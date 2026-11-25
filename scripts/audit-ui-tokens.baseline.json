@@ -57,8 +57,8 @@
   },
   "__app_modules/media/media/browser": {
     "raw-color": 0,
-    "raw-motion": 5,
-    "raw-keydown": 1,
+    "raw-motion": 1,
+    "raw-keydown": 0,
     "native-control": 0,
     "undefined-token": 0
   },

@@ -855,8 +855,7 @@
   transform: scaleX(var(--fill, 0));
   transform-origin: left center;
   background: var(--ink, #{$cl-ink});
-  // 120ms stays literal: SegmentMap.test.jsx pins the source text and the computed style.
-  transition: transform 120ms linear;
+  transition: transform var(--ds-motion-fast) linear;
 }
 
 /* Future — the lane alone, and a name the viewer can actually read. It is
@@ -973,7 +972,7 @@
      animation frame from the same interpolated widths the segments use, and a
      ramp on top of that would make it lag the boundary it sits on. Published
      by the component (review finding I2). */
-  transition: transform var(--head-ms, 120ms) linear;
+  transition: transform var(--head-ms, var(--ds-motion-fast)) linear;
 }
 
 .surround-segment-map__playhead::after {
@@ -1163,7 +1162,7 @@
     height: calc(var(--head, 0) * 100%);
     background: var(--ink, #{$cl-ink-alt});
     opacity: 0.85;
-    transition: height var(--head-ms, 120ms) linear;
+    transition: height var(--head-ms, var(--ds-motion-fast)) linear;
   }
 }
 
@@ -1290,7 +1289,7 @@
        literal that drifted. Do not copy it forward for consistency's sake;
        consistency with a wrong neighbour is not a virtue. */
     background: var(--ink, #{$cl-ink});
-    transition: transform var(--head-ms, 120ms) linear;
+    transition: transform var(--head-ms, var(--ds-motion-fast)) linear;
   }
 }
 

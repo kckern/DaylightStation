@@ -8,6 +8,8 @@ import React, {
 } from "react";
 import { DaylightAPI, DaylightMediaPath, ContentDisplayUrl } from "../../../../../frontend/src/lib/api.mjs";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
+import { useHotkey } from "@/lib/hooks/useHotkey.js";
+import { ANY_WINDOW_KEY } from "./remoteKeys.js";
 import "./Menu.scss";
 import MenuNavigationContext from "../../../../../__capabilities/screen-host/browser/menu-context.mjs";
 import { MenuSkeleton } from "./MenuSkeleton.jsx";
@@ -882,87 +884,81 @@ function MenuItems({
     }
   }, [buildLayoutCache, columns, containerRef, items, logger, selectedIndex]);
 
-  // Single stable keydown handler — never recreates
-  useEffect(() => {
-    let selectCooldown = false;
+  // Select cooldown lives in a ref so it survives re-renders and re-registration.
+  const selectCooldownRef = useRef(false);
 
-    const handler = (e) => {
-      const curItems = itemsRef.current;
+  // Window keydown for every key; ANY_WINDOW_KEY keeps dialogs, IME, repeat and typing
+  // targets reaching the handler as a bare window listener did. useHotkey always calls
+  // the latest handler, so this does not re-register on dependency changes.
+  const handleMenuKey = (e) => {
+    const curItems = itemsRef.current;
 
-      // A fullscreen video player is mounted over this menu and owns the
-      // keyboard — stand down entirely so its bindings win (Space=play/pause,
-      // arrows=seek, Esc=close). Otherwise a single keypress would both drive
-      // the player AND navigate/select a hidden menu item beneath it (Space
-      // once paused the video *and* launched a music playlist). See
-      // frontend/src/lib/Player/playerKeyboardOwnership.js.
-      if (isPlayerKeyboardActive()) return;
+    // A fullscreen video player is mounted over this menu and owns the
+    // keyboard — stand down entirely so its bindings win (Space=play/pause,
+    // arrows=seek, Esc=close). Otherwise a single keypress would both drive
+    // the player AND navigate/select a hidden menu item beneath it (Space
+    // once paused the video *and* launched a music playlist). See
+    // frontend/src/lib/Player/playerKeyboardOwnership.js.
+    if (isPlayerKeyboardActive()) return;
 
-      const key = e.key;
-      const menuAdminLink=containerRef?.current?.querySelector('[data-menu-admin-link]');
-      const adminLink=document.activeElement;
-      if (menuAdminLink && key==='ArrowUp' && adminLink!==menuAdminLink && activeIndexRef.current===0) {e.preventDefault();menuAdminLink.focus();return;}
-      if (menuAdminLink && adminLink===menuAdminLink && key.startsWith('Arrow')) {e.preventDefault();if(key==='ArrowDown') menuAdminLink.blur();return;}
-      if (menuAdminLink && adminLink===menuAdminLink && ['Enter',' ','GamepadA','GamepadB','GamepadStart','MediaPlayPause'].includes(key)) {
-        e.preventDefault();if(!e.repeat) adminLink.click();return;
-      }
-      if (!curItems.length) return;
-      const isBack = key === "Escape" || key === "GoBack" || key === "BrowserBack"
-        || key === "GamepadSelect" || e.keyCode === 4;  // Android KEYCODE_BACK = 4
-      const isModifier = key === "Shift" || key === "Control" || key === "Alt" || key === "Meta" || key === "Tab";
+    const key = e.key;
+    const menuAdminLink=containerRef?.current?.querySelector('[data-menu-admin-link]');
+    const adminLink=document.activeElement;
+    if (menuAdminLink && key==='ArrowUp' && adminLink!==menuAdminLink && activeIndexRef.current===0) {e.preventDefault();menuAdminLink.focus();return;}
+    if (menuAdminLink && adminLink===menuAdminLink && key.startsWith('Arrow')) {e.preventDefault();if(key==='ArrowDown') menuAdminLink.blur();return;}
+    if (menuAdminLink && adminLink===menuAdminLink && ['Enter',' ','GamepadA','GamepadB','GamepadStart','MediaPlayPause'].includes(key)) {
+      e.preventDefault();if(!e.repeat) adminLink.click();return;
+    }
+    if (!curItems.length) return;
+    const isBack = key === "Escape" || key === "GoBack" || key === "BrowserBack"
+      || key === "GamepadSelect" || e.keyCode === 4;  // Android KEYCODE_BACK = 4
+    const isModifier = key === "Shift" || key === "Control" || key === "Alt" || key === "Meta" || key === "Tab";
 
-      if (isModifier) return;
+    if (isModifier) return;
 
-      const current = activeIndexRef.current;
-      const isArrow = key.startsWith("Arrow");
-      const isSelect = key === "Enter" || key === " "
-        || key === "GamepadA" || key === "GamepadB"
-        || key === "GamepadStart" || key === "MediaPlayPause";
+    const current = activeIndexRef.current;
+    const isArrow = key.startsWith("Arrow");
+    const isSelect = key === "Enter" || key === " "
+      || key === "GamepadA" || key === "GamepadB"
+      || key === "GamepadStart" || key === "MediaPlayPause";
 
-      // Log all meaningful key events (sampled to avoid flood)
-      if (!isArrow) {
-        logger.sampled('menu.keydown', {
-          key, code: e.code, keyCode: e.keyCode, isBack, isSelect,
-          repeat: e.repeat, currentIndex: current, itemCount: curItems.length,
-        }, { maxPerMinute: 30 });
-      }
+    // Log all meaningful key events (sampled to avoid flood)
+    if (!isArrow) {
+      logger.sampled('menu.keydown', {
+        key, code: e.code, keyCode: e.keyCode, isBack, isSelect,
+        repeat: e.repeat, currentIndex: current, itemCount: curItems.length,
+      }, { maxPerMinute: 30 });
+    }
 
-      if (isArrow) {
-        e.preventDefault();
-        let next;
-        if (key === "ArrowUp") next = (current - columns + curItems.length) % curItems.length;
-        else if (key === "ArrowDown") next = (current + columns) % curItems.length;
-        else if (key === "ArrowLeft") next = (current - 1 + curItems.length) % curItems.length;
-        else next = (current + 1) % curItems.length;
-        navigateTo(next);
-      } else if (isBack) {
-        e.preventDefault();
-        logger.info('menu.back', { key, code: e.code, keyCode: e.keyCode, currentIndex: current });
-        handleCloseRef.current?.();
-      } else if (isSelect) {
-        e.preventDefault();
-        // Guard: ignore key repeat and rapid duplicate events.
-        // Shield TV remote fires repeated Enter at ~150ms when held,
-        // each pushing a menu level — this prevents nav stack bloat.
-        if (e.repeat || selectCooldown) return;
-        selectCooldown = true;
-        setTimeout(() => { selectCooldown = false; }, 300);
-        // Sync React state on selection (Enter) — this is the only time React needs to know
-        const idx = activeIndexRef.current;
-        if (curItems[idx]?.disabled) return;
-        logger.info('menu.select', { key, index: idx, title: curItems[idx]?.label });
-        setSelectedIndex(idx, findKeyForItem(curItems[idx]));
-        onSelectRef.current?.(curItems[idx]);
-      }
-    };
-
-    // Kept as a raw window listener, not useHotkey: the 300ms select cooldown is a local
-    // variable of this effect, so it resets whenever a dependency (columns, navigateTo,
-    // setSelectedIndex, ...) re-registers the listener. The hook registers once and would
-    // need the cooldown in a ref, which lets a re-registration inside the window no longer
-    // clear it. Same options as ANY_WINDOW_KEY otherwise (see remoteKeys.js).
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [columns, findKeyForItem, logger, navigateTo, setSelectedIndex]);
+    if (isArrow) {
+      e.preventDefault();
+      let next;
+      if (key === "ArrowUp") next = (current - columns + curItems.length) % curItems.length;
+      else if (key === "ArrowDown") next = (current + columns) % curItems.length;
+      else if (key === "ArrowLeft") next = (current - 1 + curItems.length) % curItems.length;
+      else next = (current + 1) % curItems.length;
+      navigateTo(next);
+    } else if (isBack) {
+      e.preventDefault();
+      logger.info('menu.back', { key, code: e.code, keyCode: e.keyCode, currentIndex: current });
+      handleCloseRef.current?.();
+    } else if (isSelect) {
+      e.preventDefault();
+      // Guard: ignore key repeat and rapid duplicate events.
+      // Shield TV remote fires repeated Enter at ~150ms when held,
+      // each pushing a menu level — this prevents nav stack bloat.
+      if (e.repeat || selectCooldownRef.current) return;
+      selectCooldownRef.current = true;
+      setTimeout(() => { selectCooldownRef.current = false; }, 300);
+      // Sync React state on selection (Enter) — this is the only time React needs to know
+      const idx = activeIndexRef.current;
+      if (curItems[idx]?.disabled) return;
+      logger.info('menu.select', { key, index: idx, title: curItems[idx]?.label });
+      setSelectedIndex(idx, findKeyForItem(curItems[idx]));
+      onSelectRef.current?.(curItems[idx]);
+    }
+  };
+  useHotkey(null, handleMenuKey, ANY_WINDOW_KEY);
 
   // Gamepad input now flows through GamepadAdapter (single source of truth):
   // it dispatches synthetic Enter / Escape / Arrow* keydown events that
