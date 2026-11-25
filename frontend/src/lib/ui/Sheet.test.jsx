@@ -275,4 +275,19 @@ describe('Sheet', () => {
     fireEvent.click(screen.getByLabelText('Close'));
     await waitFor(() => expect(document.activeElement).toBe(opener2));
   });
+
+  it('closes on Escape without a dismiss stack, unless closeOnEscape is false', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<MantineProvider><Sheet open onClose={onClose} title="T" closeOnEscape={false}>x</Sheet></MantineProvider>);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(<MantineProvider><Sheet open onClose={onClose} title="T">x</Sheet></MantineProvider>);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts closeClassName on the Close button', () => {
+    wrap(<Sheet open onClose={() => {}} title="T" closeClassName="mine">x</Sheet>);
+    expect(screen.getByLabelText('Close').classList.contains('mine')).toBe(true);
+  });
 });

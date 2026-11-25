@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Modal, TextInput } from '@mantine/core';
+import { Button, TextInput } from '@mantine/core';
+import { Sheet } from '../../../../../frontend/src/lib/ui/Sheet.jsx';
 import { createAppLogger } from '../../../../../frontend/src/lib/ui/createAppLogger.js';
-import { useDismissLayer } from '../../../../../frontend/src/lib/ui/dismiss/useDismissLayer.js';
 import { useFoodMutation } from '../operations/useFoodMutation.js';
 import { VoiceCapture } from '../capture/VoiceCapture.jsx';
 import { MoveDayControl } from './MoveDayControl.jsx';
@@ -65,7 +65,6 @@ const MoveDayIcon = () => <svg width="18" height="18" viewBox="0 0 18 18" fill="
  * itself. What shows as moving is exactly what moves.
  */
 function MoveDaySheet({ date, today, entries, onMove, onClose, onClaimMove, onMoveHandedBack }) {
-  const stackHandlesEscape = useDismissLayer(true, onClose);
   const [unticked, setUnticked] = useState(() => new Set());
   const [strandedTicks, setStrandedTicks] = useState(() => new Set());
   const [note, setNote] = useState(null);
@@ -104,7 +103,7 @@ function MoveDaySheet({ date, today, entries, onMove, onClose, onClaimMove, onMo
     if (!focused || focused === document.body || focused.closest?.('[data-menu-item]')) noteLine.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note]);
-  const findModalRoot = useCallback(node => { if (node) setModalRoot(node.closest('.mantine-Modal-root')); }, []);
+  const findModalRoot = useCallback(node => { if (node) setModalRoot(node.closest('.ds-sheet')); }, []);
   const dishes = new Map(entries.filter(row => row.kind === 'group').flatMap(row => [row.uuid, row.id].filter(Boolean).map(id => [String(id), row])));
   const dishOf = row => { const dish = row.parentId ? dishes.get(String(row.parentId)) : null; return dish !== row ? dish : null; };
   const isTicked = row => (dishOf(row) ? strandedTicks.has(entryId(row)) : !unticked.has(entryId(row)));
@@ -140,8 +139,7 @@ function MoveDaySheet({ date, today, entries, onMove, onClose, onClaimMove, onMo
   }));
   const locked = working || Boolean(retry);
   // Above the toast layer (350), so no earlier toast can sit over the sheet's controls.
-  return <Modal opened onClose={onClose} title="Move this day's food" centered returnFocus={false} closeOnEscape={!stackHandlesEscape && !menuOpen}
-    zIndex={360} classNames={{ close: 'health-day-move__close' }}>
+  return <Sheet open onClose={onClose} title="Move this day's food" returnFocus={false} layer="toast-above" closeOnEscape={!menuOpen} closeClassName="health-day-move__close">
     <div className="health-day-move" ref={findModalRoot}>
       <div className="health-day-move__list">
         {entries.map(row => {
@@ -158,7 +156,7 @@ function MoveDaySheet({ date, today, entries, onMove, onClose, onClaimMove, onMo
       {retry ? <Button ref={retryButton} size="compact-sm" variant="light" loading={working} onClick={() => attempt(retry.iso, retry.run)}>Try again</Button>
         : picked.length ? <MoveDayControl date={date} today={today} count={picked.length} onMove={move} portalTarget={modalRoot} onMenuChange={setMenuOpen} /> : null}
     </div>
-  </Modal>;
+  </Sheet>;
 }
 
 /**
