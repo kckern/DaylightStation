@@ -197,5 +197,50 @@ describe('useHotkey', () => {
       expect(letters).toHaveBeenCalledTimes(1);
       expect(asCombo).toHaveBeenCalledTimes(1);
     });
+
+    it('ignoreModal: false fires inside an aria-modal dialog; default does not', () => {
+      const def = vi.fn(); const open = vi.fn();
+      renderHook(() => {
+        useHotkey(null, def, { key: () => true });
+        useHotkey(null, open, { key: () => true, ignoreModal: false });
+      });
+      const { getByRole } = render(<div role="dialog" aria-modal="true"><button>OK</button></div>);
+      const button = getByRole('button', { name: 'OK' });
+      button.focus();
+      type(button, 'x');
+      expect(def).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignoreComposing: false fires during IME composition; default does not', () => {
+      const def = vi.fn(); const open = vi.fn();
+      renderHook(() => {
+        useHotkey('m', def);
+        useHotkey('m', open, { ignoreComposing: false });
+      });
+      press('m', { isComposing: true });
+      expect(def).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
+    it('calls the latest handler, so a closure over changing state sees the new state', () => {
+      const seen = [];
+      const { rerender } = renderHook(({ n }) => useHotkey('n', () => { seen.push(n); }), { initialProps: { n: 1 } });
+      press('n');
+      rerender({ n: 2 });
+      press('n');
+      rerender({ n: 3 });
+      press('n');
+      expect(seen).toEqual([1, 2, 3]);
+    });
+
+    it('registers once across rerenders with a new handler', () => {
+      const add = vi.spyOn(document, 'addEventListener');
+      const { rerender } = renderHook(({ n }) => useHotkey('n', () => n), { initialProps: { n: 1 } });
+      rerender({ n: 2 });
+      rerender({ n: 3 });
+      expect(add.mock.calls.filter(c => c[0] === 'keydown')).toHaveLength(1);
+      add.mockRestore();
+    });
   });
 });

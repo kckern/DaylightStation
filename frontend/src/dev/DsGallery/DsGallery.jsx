@@ -77,6 +77,7 @@ function ResidualExamples() {
   const dialogRef = useRef(null);
   useHotkey(null, event => { setHotkeyLast(event.key); }, {
     key: event => /^[a-d]$/i.test(event.key), target: 'window', capture: true, preventDefault: false,
+    ignoreModal: false, ignoreComposing: false,
   });
   return (
     <Demo primitives="Button Sheet FormDialog">
@@ -88,7 +89,7 @@ function ResidualExamples() {
             <Button density="compact" variant="secondary" onClick={() => setNoReturn(true)}>Sheet without focus return</Button>
             <Button density="compact" variant="secondary" onClick={() => setDialogOpen(true)}>Dialog with ref</Button>
           </Group>
-          <p>Hotkey (a to d, any phase, any target): {hotkeyLast}</p>
+          <p>Hotkey (a to d, any phase, any target, also inside dialogs and IME composition): {hotkeyLast}</p>
         </Stack>
         <Sheet open={overToasts} onClose={() => setOverToasts(false)} title="Above toasts" layer="toast-above">
           <p>This sheet stacks over the toast region.</p>

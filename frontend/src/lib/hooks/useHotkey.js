@@ -27,6 +27,11 @@ const isTypingTarget = (el) => {
  *   with or without Meta/Ctrl/Alt held ('mod+' still requires Meta or Ctrl).
  * - ignoreDefaultPrevented (true): skip events another handler already
  *   claimed. `false` handles them anyway.
+ * - ignoreModal (true): skip events whose target or focus sits inside an
+ *   aria-modal="true" ancestor. `false` fires there too, for screen-level
+ *   remote and gamepad handlers that run while a dialog is open.
+ * - ignoreComposing (true): skip events during IME composition. `false`
+ *   fires on them too.
  * - capture (false): listen in the capture phase.
  * - target ('document'): 'document' or 'window'.
  * - preventDefault (true): call preventDefault unless the handler returns
@@ -39,6 +44,7 @@ export function useHotkey(combo, handler, {
   capture = false, target = 'document', allowModifiers = false,
   stopPropagation = false, preventDefault = true,
   ignoreTypingTargets, ignoreDefaultPrevented = true, key: keyMatcher,
+  ignoreModal = true, ignoreComposing = true,
 } = {}) {
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
@@ -56,7 +62,7 @@ export function useHotkey(combo, handler, {
     const host = target === 'window' ? window : document;
 
     const onKey = (e) => {
-      if ((ignoreDefaultPrevented && e.defaultPrevented) || e.isComposing || (e.repeat && !allowRepeat)) return;
+      if ((ignoreDefaultPrevented && e.defaultPrevented) || (ignoreComposing && e.isComposing) || (e.repeat && !allowRepeat)) return;
       if (e.altKey && !allowModifiers) return;
       if (hasMatcher) {
         if (!matcherRef.current(e)) return;
@@ -65,7 +71,7 @@ export function useHotkey(combo, handler, {
       if (!wantMod && !allowModifiers && (e.metaKey || e.ctrlKey)) return;
       if (hasMatcher || wantKey !== 'escape') {
         const targets = [e.target, document.activeElement];
-        const owned = targets.some(el => el?.closest?.('[aria-modal="true"]') ||
+        const owned = targets.some(el => (ignoreModal && el?.closest?.('[aria-modal="true"]')) ||
           (skipTyping && isTypingTarget(el)));
         if (owned) return;
       }
@@ -76,7 +82,7 @@ export function useHotkey(combo, handler, {
     host.addEventListener('keydown', onKey, capture);
     return () => host.removeEventListener('keydown', onKey, capture);
   }, [comboKey, hasMatcher, skipTyping, allowRepeat, code, capture, target, allowModifiers,
-    stopPropagation, preventDefault, ignoreDefaultPrevented]);
+    stopPropagation, preventDefault, ignoreDefaultPrevented, ignoreModal, ignoreComposing]);
 }
 
 export default useHotkey;
