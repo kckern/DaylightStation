@@ -9,6 +9,7 @@ HighchartsTreeMap(Highcharts);
 HC_More(Highcharts); // waterfall chart type lives in highcharts-more — keep
 
 import { TextInput } from '@mantine/core';
+import { Button } from '@/lib/ui/Button.jsx';
 import { formatAsCurrency, formatCompactCurrency, PALETTE } from "./lib/format.mjs";
 import { matchesTransactionFilter } from "./lib/transactionFilter.mjs";
 import { pressable } from "./lib/a11y.mjs";
@@ -130,7 +131,7 @@ export function Drawer({ cellKey, transactions, periodData }) {
 
     summary.netspend = summary.spent - summary.gained;
 
-    const unfilterButton = <button onClick={() => setTransactionFilter({})}>x</button>;
+    const unfilterButton = <Button bare onClick={() => setTransactionFilter({})}>x</Button>;
 
     return (
         <div className="budget-drawer">
@@ -149,13 +150,13 @@ export function Drawer({ cellKey, transactions, periodData }) {
                     onChange={(e) => setPairDesc(e.target.value)}
                     style={{ flex: 1 }}
                   />
-                  <button className="pair-banner-cancel" onClick={() => { setPairMode(null); setPairDesc(''); }}>Cancel</button>
+                  <Button bare className="pair-banner-cancel" onClick={() => { setPairMode(null); setPairDesc(''); }}>Cancel</Button>
                 </div>
               )}
               {pairNotice && (
                 <div className="pair-notice">
                   <span>{pairNotice}</span>
-                  <button className="pair-notice-dismiss" onClick={() => setPairNotice(null)}>×</button>
+                  <Button bare className="pair-notice-dismiss" onClick={() => setPairNotice(null)}>×</Button>
                 </div>
               )}
                 <table className="transactions-table">
@@ -235,19 +236,19 @@ export function Drawer({ cellKey, transactions, periodData }) {
                                         <td className="actions-col" onClick={(e) => e.stopPropagation()}>
                                           {hasId && !pairMode && (
                                             <div className="txn-menu-wrap">
-                                              <button
+                                              <Button bare
                                                 className="txn-menu-btn"
                                                 onClick={() => setMenuOpenId(menuOpenId === transaction.id ? null : transaction.id)}
                                                 aria-label="Transaction actions"
-                                              >⋯</button>
+                                              >⋯</Button>
                                               {menuOpenId === transaction.id && (
                                                 <div className="txn-menu-dropdown">
                                                   {transaction.paired ? (
-                                                    <button className="txn-menu-item" onClick={() => handleUnpair(transaction)}
-                                                    >Unpair</button>
+                                                    <Button bare className="txn-menu-item" onClick={() => handleUnpair(transaction)}
+                                                    >Unpair</Button>
                                                   ) : (
-                                                    <button className="txn-menu-item" onClick={() => handleStartPair(transaction)}
-                                                    >Pair</button>
+                                                    <Button bare className="txn-menu-item" onClick={() => handleStartPair(transaction)}
+                                                    >Pair</Button>
                                                   )}
                                                 </div>
                                               )}

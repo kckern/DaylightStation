@@ -613,11 +613,11 @@ Final counts from `node scripts/audit-ui-tokens.mjs` (raw-color / raw-motion / r
 | Root | motion | keydown | native | Notes |
 | --- | --- | --- | --- | --- |
 | `frontend/src/Apps`, `frontend/src/lib/ui`, Home, Health, Life | 0 | 0 | 0 | clean |
-| `frontend/src/modules/Admin` | 0 | 3 | 6 | Keydown: capture-phase review keys (`ContentFilter/useReviewKeys.js`) and dynamic-letter menus that `useHotkey` cannot express. Native: custom tabs and marks whose geometry is not a Button. |
-| `household/auto/browser` | 0 | 0 | 1 | one native control kept |
+| `frontend/src/modules/Admin` | 0 | 0 | 0 | clean. Review keys (`ContentFilter/useReviewKeys.js`: capture phase, own typing, menu and dialog rules) and the effect and part menus (`EffectMenu.jsx`, `PartMenu.jsx`: a dynamic letter list, stopped) run on `useHotkey` options that reproduce the old listeners; the rail tabs, marks and key-bar chips are `Button bare`. |
+| `household/auto/browser` | 0 | 0 | 0 | clean |
 | `media/feed/browser` | 1 | 2 | 0 | Motion: the one `keyframes()` mixin in `feedMixins.scss` (three keyframes included from it). Keydown: two scroll-restore interrupt listeners (element-scoped, and capture-phase any-key including keys inside dialogs) that `useHotkey` cannot express. Native: all on `Button bare`. Toasts: `feedToasts.jsx` (store plus `FeedToastHost` on the shared `Toast`); the scroll `matchMedia(min-width:900px)` stays; the audit does not count it. |
 | `media/media/browser` | 5 | 1 | 0 | Motion: the `keyframes()` mixin definition in `theme/_motion.scss` (1) and four 120ms transitions in `SegmentMap.scss`, which `SegmentMap.test.jsx` pins as literal source text and computed style. Keydown: SeasonView, ShowView, ArcadeSelector, LaunchCard, AndroidLaunchCard and the any-key aim renewal in `CastTargetProvider` are on `useHotkey` with `menu/remoteKeys.js` (`ANY_WINDOW_KEY`: the options that reproduce a bare window listener, including `ignoreModal: false` and `ignoreComposing: false`). `Menu.jsx` stays raw: its 300ms Enter cooldown is a local variable that resets when a dependency re-registers the listener, which the register-once hook would not reproduce. Native: all on `Button bare` (QueuePanel and SearchMode import it as `DsButton` beside Mantine's Button). Four raw fetches remain: the LaunchCard schedule/intent/launch chain (never aborted, non-ok means no data, POST error body picks the blocked state) and the module-level promise in `countryMapGeoCache.js`. |
-| `money/finance/browser` | 0 | 0 | 8 | native controls kept |
+| `money/finance/browser` | 0 | 0 | 0 | clean |
 
 Other known gaps:
 
@@ -625,7 +625,7 @@ Other known gaps:
 
 ### Next shared-layer work
 
-The Sheet focus-return opt-out and layer, the FormDialog ref, the `useHotkey` options and `Button bare` are built. What remains is adoption: Finance and the Admin tabs/marks onto `Button bare`, and Admin's capture-phase review keys and dynamic-letter menus onto `useHotkey` options.
+The Sheet focus-return opt-out and layer, the FormDialog ref, the `useHotkey` options and `Button bare` are built and adopted across the audited roots. The only reviewed keydown listeners left are `Menu.jsx` in Media and the two Feed scroll-restore interrupts.
 
 ## Visual verification
 

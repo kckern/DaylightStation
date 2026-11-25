@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useHotkey } from '../../../lib/hooks/useHotkey.js';
 
 /**
  * The review station's keymap. One capture-phase listener on the document, so a key reaches the
@@ -54,80 +55,82 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     setRedoOpen(false);
   }, [activeRedoOwner]);
 
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const onKey = (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      const h = ref.current;
-      const { key } = e;
-      const lower = key.length === 1 ? key.toLowerCase() : key;
-      const active = document.activeElement;
-      if (key !== 'Escape' && isTypingTarget(active)) return;
-      // Keep the station shortcuts quiet and leave native dialog navigation alone.
-      if (h.helpOpen) {
-        if (key === '?' || key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!e.repeat) h.escape?.();
-        }
-        return;
+  // One capture-phase listener on the document. Every skip rule lives in the handler below (typing
+  // targets, open menus and dialogs, tabs and sliders), so the hook's own are off; only the
+  // modifier and IME skips stay. The handler stands down when the station is disabled.
+  useHotkey(null, (e) => {
+    if (!enabled) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const h = ref.current;
+    const { key } = e;
+    const lower = key.length === 1 ? key.toLowerCase() : key;
+    const active = document.activeElement;
+    if (key !== 'Escape' && isTypingTarget(active)) return;
+    // Keep the station shortcuts quiet and leave native dialog navigation alone.
+    if (h.helpOpen) {
+      if (key === '?' || key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) h.escape?.();
       }
-      // An open menu (the header's ⋯) owns the keyboard: keys must not act behind it.
-      // Esc included: it closes the menu and nothing else (it used to drop unsaved timing behind an
-      // open menu, review 2026-11-22). The effect menu takes its own letters (EffectMenu.jsx).
-      // A closed menu can stay in the document, so a menu counts while its target says it is expanded.
-      if ([...(document.querySelectorAll?.('[role="menu"]') || [])].some(menu => {
-        const target = document.getElementById(menu.getAttribute('aria-labelledby') || '');
-        return target ? target.getAttribute('aria-expanded') === 'true' : menu.getClientRects().length > 0;
-      })) return;
-      // A modal owns the keyboard; a focused button keeps Space/Enter to press itself.
-      if (key !== 'Escape' && (active?.closest?.('[role=dialog]') || e.target?.closest?.('[role=dialog]'))) return;
-      // A focused rail tab (ReviewRail.jsx) or timing handle (TimingStrip.jsx) keeps the keys that move it.
-      if ((active?.getAttribute?.('role') === 'tab' || active?.getAttribute?.('role') === 'slider') && (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Home' || key === 'End')) return;
-      const take = (fn) => { e.preventDefault(); e.stopPropagation(); fn?.(); };
-      // Space is the film's play/pause wherever focus is: a clicked button must not take it (it
-      // outlined the page instead of pausing, owner 2026-11-21). The button loses focus too.
-      if (key === ' ' && !redoRef.current) {
-        if (e.repeat) return take();
-        if (active?.tagName === 'BUTTON' || active?.getAttribute?.('role') === 'button') active.blur?.();
-        return take(h.togglePlay);
-      }
-      // A focused button or link keeps Enter to press itself.
-      if (key === 'Enter' && (active?.tagName === 'BUTTON' || active?.tagName === 'A' || active?.getAttribute?.('role') === 'button')) return;
-      if (e.repeat && !REPEATABLE.has(key)) { if (redoRef.current || key === ' ' || /^[a-z0-9?[\]]$/.test(lower)) take(); return; }
+      return;
+    }
+    // An open menu (the header's ⋯) owns the keyboard: keys must not act behind it.
+    // Esc included: it closes the menu and nothing else (it used to drop unsaved timing behind an
+    // open menu, review 2026-11-22). The effect menu takes its own letters (EffectMenu.jsx).
+    // A closed menu can stay in the document, so a menu counts while its target says it is expanded.
+    if ([...(document.querySelectorAll?.('[role="menu"]') || [])].some(menu => {
+      const target = document.getElementById(menu.getAttribute('aria-labelledby') || '');
+      return target ? target.getAttribute('aria-expanded') === 'true' : menu.getClientRects().length > 0;
+    })) return;
+    // A modal owns the keyboard; a focused button keeps Space/Enter to press itself.
+    if (key !== 'Escape' && (active?.closest?.('[role=dialog]') || e.target?.closest?.('[role=dialog]'))) return;
+    // A focused rail tab (ReviewRail.jsx) or timing handle (TimingStrip.jsx) keeps the keys that move it.
+    if ((active?.getAttribute?.('role') === 'tab' || active?.getAttribute?.('role') === 'slider') && (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Home' || key === 'End')) return;
+    const take = (fn) => { e.preventDefault(); e.stopPropagation(); fn?.(); };
+    // Space is the film's play/pause wherever focus is: a clicked button must not take it (it
+    // outlined the page instead of pausing, owner 2026-11-21). The button loses focus too.
+    if (key === ' ' && !redoRef.current) {
+      if (e.repeat) return take();
+      if (active?.tagName === 'BUTTON' || active?.getAttribute?.('role') === 'button') active.blur?.();
+      return take(h.togglePlay);
+    }
+    // A focused button or link keeps Enter to press itself.
+    if (key === 'Enter' && (active?.tagName === 'BUTTON' || active?.tagName === 'A' || active?.getAttribute?.('role') === 'button')) return;
+    if (e.repeat && !REPEATABLE.has(key)) { if (redoRef.current || key === ' ' || /^[a-z0-9?[\]]$/.test(lower)) take(); return; }
 
-      if (redoRef.current) {
-        if (key === 'Escape') return take(() => openRedo(false));
-        if (REASONS[key]) return take(() => { openRedo(false); h.verdict?.('redo', REASONS[key]); });
-        if (key === 'Enter') return take(() => { openRedo(false); h.verdict?.('redo', undefined); });
-        return take(() => openRedo(false));
-      }
-      if (key === 'Escape') { if (h.escape?.()) take(); return; }
-      if (key === '?') return take(h.help);
-      if (!partKeysRef.current) return;
-      if (key === 'Enter' && h.retryPreview) return take(h.retryPreview);
-      if (key === 'ArrowRight') return take(h.next);
-      if (key === 'ArrowLeft') return take(h.prev);
-      if (key === 'Enter') return take(h.replay);
-      if (key === '[') return take(() => h.bleepLevel?.(-BLEEP_LEVEL_STEP));
-      if (key === ']') return take(() => h.bleepLevel?.(BLEEP_LEVEL_STEP));
-      if (lower === 'a') return take(() => h.verdict?.('approve', undefined));
-      if (lower === 'x') return take(() => h.verdict?.('remove', undefined));
-      if (lower === 'r' && e.shiftKey) return take(h.refineAll);
-      if (lower === 'r') return take(h.refine);
-      if (lower === 'd' && e.shiftKey) return take(h.rework);
-      if (lower === 'd') return take(() => openRedo(true));
-      if (lower === 'u') return take(h.undo);
-      if (lower === 'w') return take(h.playWithout);
-      if (lower === 'e') return take(h.openEffect);
-      // I and O: the part's in and out points at the playhead, as drafts (owner, 2026-11-22).
-      if (lower === 'i') return take(h.markIn);
-      if (lower === 'o') return take(h.markOut);
-      if (EFFECT_KEYS.has(lower)) return take(() => h.effect?.(lower));
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [enabled]);
+    if (redoRef.current) {
+      if (key === 'Escape') return take(() => openRedo(false));
+      if (REASONS[key]) return take(() => { openRedo(false); h.verdict?.('redo', REASONS[key]); });
+      if (key === 'Enter') return take(() => { openRedo(false); h.verdict?.('redo', undefined); });
+      return take(() => openRedo(false));
+    }
+    if (key === 'Escape') { if (h.escape?.()) take(); return; }
+    if (key === '?') return take(h.help);
+    if (!partKeysRef.current) return;
+    if (key === 'Enter' && h.retryPreview) return take(h.retryPreview);
+    if (key === 'ArrowRight') return take(h.next);
+    if (key === 'ArrowLeft') return take(h.prev);
+    if (key === 'Enter') return take(h.replay);
+    if (key === '[') return take(() => h.bleepLevel?.(-BLEEP_LEVEL_STEP));
+    if (key === ']') return take(() => h.bleepLevel?.(BLEEP_LEVEL_STEP));
+    if (lower === 'a') return take(() => h.verdict?.('approve', undefined));
+    if (lower === 'x') return take(() => h.verdict?.('remove', undefined));
+    if (lower === 'r' && e.shiftKey) return take(h.refineAll);
+    if (lower === 'r') return take(h.refine);
+    if (lower === 'd' && e.shiftKey) return take(h.rework);
+    if (lower === 'd') return take(() => openRedo(true));
+    if (lower === 'u') return take(h.undo);
+    if (lower === 'w') return take(h.playWithout);
+    if (lower === 'e') return take(h.openEffect);
+    // I and O: the part's in and out points at the playhead, as drafts (owner, 2026-11-22).
+    if (lower === 'i') return take(h.markIn);
+    if (lower === 'o') return take(h.markOut);
+    if (EFFECT_KEYS.has(lower)) return take(() => h.effect?.(lower));
+  }, {
+    key: () => true, capture: true, allowRepeat: true, preventDefault: false,
+    ignoreTypingTargets: false, ignoreDefaultPrevented: false, ignoreModal: false,
+  });
 
   return { redoOpen, openRedo: () => openRedo(true), closeRedo: () => openRedo(false) };
 }

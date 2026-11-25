@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
+import { useHotkey } from '../../../lib/hooks/useHotkey.js';
 import { Menu } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
 import { effectOptions, isCurrentEffect } from './EffectMenu.jsx';
@@ -45,27 +46,26 @@ export function PartMenu({ row, at = null, onClose = () => {}, onAction = () => 
   // The keys the items show work while the menu is open (the station's keys stand aside for an
   // open menu: useReviewKeys.js). A document listener, as in EffectMenu.jsx. Enter is Play filtered
   // (↵) unless an item has focus: then Mantine's Enter presses that item.
-  useEffect(() => {
-    if (!opened || !row) return undefined;
+  const letterHit = (e) => {
+    if (!opened || !row || e.key.length !== 1) return undefined;
     const { play, effects, judge, timing } = partMenuItems(row);
     const letters = [...play, ...effects, ...judge, ...timing].filter(([k]) => k && /^[A-Z]$/.test(k));
-    const onKey = (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === 'Enter') {
-        if (document.activeElement?.closest?.('[role="menuitem"]')) return;
-        e.preventDefault(); e.stopPropagation();
-        runRef.current('play');
-        return;
-      }
-      if (e.key.length !== 1) return;
-      const hit = letters.find(([k]) => k.toLowerCase() === e.key.toLowerCase());
-      if (!hit) return;
-      e.preventDefault(); e.stopPropagation();
-      runRef.current(hit[2], hit[3]);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [opened, row]);
+    return letters.find(([k]) => k.toLowerCase() === e.key.toLowerCase());
+  };
+  useHotkey(null, (e) => {
+    if (e.key === 'Enter') {
+      // An item with focus: Mantine's Enter presses that item.
+      if (document.activeElement?.closest?.('[role="menuitem"]')) return false;
+      runRef.current('play');
+      return undefined;
+    }
+    const hit = letterHit(e);
+    runRef.current(hit[2], hit[3]);
+    return undefined;
+  }, {
+    key: (e) => Boolean(opened && row && (e.key === 'Enter' || letterHit(e))), stopPropagation: true, allowRepeat: true,
+    ignoreTypingTargets: false, ignoreDefaultPrevented: false, ignoreModal: false, ignoreComposing: false,
+  });
   if (!row) return null;
   const item = ([k, label, action, value, effect]) => {
     const current = action === 'effect' && isCurrentEffect(row, effect);

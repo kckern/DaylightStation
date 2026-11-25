@@ -16,8 +16,8 @@
   "frontend/src/modules/Admin": {
     "raw-color": 0,
     "raw-motion": 0,
-    "raw-keydown": 3,
-    "native-control": 6,
+    "raw-keydown": 0,
+    "native-control": 0,
     "undefined-token": 0
   },
   "__app_modules/household/home/browser": {
@@ -38,7 +38,7 @@
     "raw-color": 0,
     "raw-motion": 0,
     "raw-keydown": 0,
-    "native-control": 1,
+    "native-control": 0,
     "undefined-token": 0
   },
   "__app_modules/personal/life/browser": {
@@ -66,7 +66,7 @@
     "raw-color": 0,
     "raw-motion": 0,
     "raw-keydown": 0,
-    "native-control": 8,
+    "native-control": 0,
     "undefined-token": 0
   }
 }

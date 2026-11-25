@@ -32,10 +32,10 @@ export function ReviewKeyBar({ redoOpen = false, helpOpen = false, onCloseHelp, 
           <Text size="sm" fw={600}>Redo:</Text>
           {/* The same prompt for D and for the Redo button: each reason is a key and a click. */}
           {REDO_REASONS.map(([k, label]) => (onRedo
-            ? <button key={k} type="button" className="cf-keybar__pick" onMouseDown={(e) => e.preventDefault()} onClick={() => onRedo(label)}><Key k={k}>{label}</Key></button>
+            ? <Button bare key={k} className="cf-keybar__pick" onMouseDown={(e) => e.preventDefault()} onClick={() => onRedo(label)}><Key k={k}>{label}</Key></Button>
             : <Key key={k} k={k}>{label}</Key>))}
-          {onRedo ? <button type="button" className="cf-keybar__pick" onMouseDown={(e) => e.preventDefault()} onClick={() => onRedo(undefined)}><Key k="Enter">no reason</Key></button> : <Key k="Enter">no reason</Key>}
-          {onRedo ? <button type="button" className="cf-keybar__pick" onMouseDown={(e) => e.preventDefault()} onClick={() => onRedo(null)}><Key k="Esc">cancel</Key></button> : <Key k="Esc">cancel</Key>}
+          {onRedo ? <Button bare className="cf-keybar__pick" onMouseDown={(e) => e.preventDefault()} onClick={() => onRedo(undefined)}><Key k="Enter">no reason</Key></Button> : <Key k="Enter">no reason</Key>}
+          {onRedo ? <Button bare className="cf-keybar__pick" onMouseDown={(e) => e.preventDefault()} onClick={() => onRedo(null)}><Key k="Esc">cancel</Key></Button> : <Key k="Esc">cancel</Key>}
         </Group>
       ) : null}
       {message ? <Text size="sm" role="status" className="cf-keybar__message">{message}</Text> : null}

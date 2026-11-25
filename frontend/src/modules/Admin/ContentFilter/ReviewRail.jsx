@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useFocusRegion } from '../../../lib/ui/index.js';
 import { Button, Text, VisuallyHidden } from '@mantine/core';
+import { Button as DsButton } from '../../../lib/ui/Button.jsx';
 import { ApproveButton } from './ReviewHeader.jsx';
 import { SignOffPanel } from './SignOffPanel.jsx';
 import { ApprovalFeedback } from './FilmApprovalControls.jsx';
@@ -40,7 +41,7 @@ export function ReviewRail({ stages = [], plays = 0, value, onChange = () => {} 
     <div className="cf-rail" role="tablist" aria-label="Stages" onKeyDown={onKeyDown}>
       {stages.map((s, i) => (
         // `check`: the stage has run, but parts of it wait for a look (amber, never a plain green check).
-        <button key={s.key} {...tab(s.key, value === s.key)} data-state={s.state} data-check={s.check || undefined} title={s.title}
+        <DsButton bare key={s.key} {...tab(s.key, value === s.key)} data-state={s.state} data-check={s.check || undefined} title={s.title}
           className={`cf-rail__stage is-${s.state}${s.check ? ' has-check' : ''}`}>
           <span className="cf-rail__in">
             <span className="cf-rail__mark" aria-hidden="true">{s.check ? '!' : MARK[s.state] || i + 1}</span>
@@ -48,12 +49,12 @@ export function ReviewRail({ stages = [], plays = 0, value, onChange = () => {} 
             <VisuallyHidden>{`, ${s.check ? 'timing unsure' : STATE_WORD[s.state]}: `}</VisuallyHidden>
             <span className="cf-rail__text">{s.text}</span>
           </span>
-        </button>
+        </DsButton>
       ))}
-      <button {...tab('plays', value === 'plays')} title="Parts that play as they are: browse only"
+      <DsButton bare {...tab('plays', value === 'plays')} title="Parts that play as they are: browse only"
         className="cf-rail__plays">
         <span className="cf-rail__in">Plays <span className="cf-rail__count">{plays}</span></span>
-      </button>
+      </DsButton>
     </div>
   );
 }
