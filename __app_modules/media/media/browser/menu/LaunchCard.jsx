@@ -45,6 +45,11 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
       retryCount,
     });
 
+    // Raw fetch chain kept, not useApiResource/DaylightAPI: the chain is one effect keyed on
+    // status/contentId/retryCount that is never aborted, treats a non-ok schedule or intent
+    // response as "no data" (null) rather than an error, and reads the error body of a failed
+    // POST (code OUTSIDE_SCHEDULE, details.nextWindow) to pick the blocked or error state.
+    // The shared client throws its own error shape, so none of that is provably identical.
     fetch(`/api/v1/content/schedule/${source}`)
       .then(res => res.ok ? res.json() : null)
       .then(scheduleData => {
@@ -153,6 +158,10 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
         onClose?.();
       }
     };
+    // Kept as a raw window listener, not useHotkey: window listener for TV remote and gamepad keys. useHotkey would skip
+    // keys while focus is inside an aria-modal dialog (HeldPlaybackQualityDialog, Sheet,
+    // ProfilePicker can sit over a screen) and during IME composition; this handler
+    // fires in both today, so the swap would change behavior.
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, status]);

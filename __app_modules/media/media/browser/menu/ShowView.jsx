@@ -177,6 +177,10 @@ export function ShowView({ grandparentId, contentId, depth, onSelect, onEscape, 
 
   // Attach keyboard listener
   useEffect(() => {
+    // Kept as a raw window listener, not useHotkey: window listener, every key, repeat and modifiers kept. useHotkey would skip
+    // keys while focus is inside an aria-modal dialog (HeldPlaybackQualityDialog, Sheet,
+    // ProfilePicker can sit over a screen) and during IME composition; this handler
+    // fires in both today, so the swap would change behavior.
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);

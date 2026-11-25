@@ -1,7 +1,10 @@
 // countryMapGeoCache.js — lazy, shared fetch of the Europe geodata used by
 // CountryMap.jsx, split out so Fast Refresh can hot-reload the map component
 // on its own. The cache lives at module scope because every card on screen
-// shares one fetch rather than issuing its own.
+// shares one fetch rather than issuing its own. It stays a plain fetch: useApiResource is a
+// React hook and cannot hold a module-level promise shared by every card, and the static
+// media asset is not a JSON API call (the failure is cached as null so a dead asset costs
+// one request).
 import { DaylightMediaPath } from "../../../../../../frontend/src/lib/api.mjs";
 
 const GEO_PATH = 'media/img/library/_maps/europe.geo.json';

@@ -811,7 +811,7 @@ $transition-normal: 0.25s ease;
 // SKELETON LOADING STYLES
 // ============================================
 
-@keyframes skeleton-pulse {
+@include keyframes(skeleton-pulse) {
   0%, 100% {
     opacity: 0.4;
   }

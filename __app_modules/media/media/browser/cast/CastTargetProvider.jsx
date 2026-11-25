@@ -84,6 +84,9 @@ export function CastTargetProvider({ children }) {
         return next;
       });
     };
+    // The keydown renewal stays a raw capture listener, not useHotkey: it renews on any key,
+    // including keys inside aria-modal dialogs and during IME composition, and useHotkey
+    // skips both, so the swap would let the aim lapse while a dialog has focus.
     document.addEventListener('pointerdown', renew, { capture: true });
     document.addEventListener('keydown', renew, { capture: true });
     return () => {

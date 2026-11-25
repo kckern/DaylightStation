@@ -375,7 +375,7 @@ $item-radius: 0.75rem;
     animation-delay: 0s !important;
   }
 
-  @keyframes coverPanVertical {
+  @include keyframes(coverPanVertical) {
     0%   { object-position: center top; }
     45%  { object-position: center bottom; }
     55%  { object-position: center bottom; }

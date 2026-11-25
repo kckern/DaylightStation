@@ -855,6 +855,7 @@
   transform: scaleX(var(--fill, 0));
   transform-origin: left center;
   background: var(--ink, #{$cl-ink});
+  // 120ms stays literal: SegmentMap.test.jsx pins the source text and the computed style.
   transition: transform 120ms linear;
 }
 
