@@ -187,10 +187,15 @@ function BarcodeSession({ onClose, onDecode, onConfirm, onDone, onView, onUnknow
     if (success && live.current) setUndoFeedback({ token, undone: true });
   };
 
+  // The in-app scanner is a full-screen stage while it waits for a barcode (reference/health/README.md,
+  // 8af94c15de): the camera fills the screen and the controls ride along the bottom, inside the safe area.
+  // 0337540cf2 restored it after da70dff5e3 dropped it; the main merge dropped it again.
+  const stage = ['scanning', 'paused', 'lookup-error'].includes(phase);
   const camera = phase === 'scanning' && cameraState !== 'denied' && (
     <div onPointerDown={unlockSound} style={{
-      position: 'relative', overflow: 'hidden', borderRadius: 14, background: '#12211b', // data-color: camera stage
-      aspectRatio: '4 / 3',
+      position: stage ? 'absolute' : 'relative', inset: stage ? 0 : undefined,
+      overflow: 'hidden', borderRadius: stage ? 0 : 14, background: '#12211b', // data-color: camera stage
+      aspectRatio: stage ? undefined : '4 / 3',
     }}>
       {/* The WebView paints a stretched play glyph on a <video> until its first frame: the poster is
           blank and the element stays hidden until this start's stream is live (every rescan, too). */}
@@ -200,7 +205,7 @@ function BarcodeSession({ onClose, onDecode, onConfirm, onDone, onView, onUnknow
           display: 'block', objectFit: 'cover', objectPosition: 'center',
           opacity: cameraState === 'live' ? 1 : 0, transition: 'opacity 120ms' }} />
       <div aria-hidden="true" style={{ position: 'absolute', left: '8%', right: '8%', top: '50%',
-        transform: 'translateY(-50%)', height: '30%',
+        transform: 'translateY(-50%)', height: stage ? 'min(22vw, 22dvh)' : '30%',
         border: '2px solid white', borderRadius: 10, boxShadow: '0 0 0 100vmax #0006', // data-color: scan guide
         pointerEvents: 'none' }} />
       <div aria-hidden="true" style={{ position: 'absolute', top: '50%', left: '8%',
@@ -222,10 +227,9 @@ function BarcodeSession({ onClose, onDecode, onConfirm, onDone, onView, onUnknow
   );
   const manual = <form className="health-barcode__manual" onSubmit={submitManual}>{manualControls}</form>;
 
-  return (
-    <Sheet open onClose={close} title="Scan barcode">
+  const body = (
+    <>
       {error && <Text role="alert" c="red" size="sm">{error}</Text>}
-      {camera}
       {phase === 'scanning' && cameraState === 'denied' && (
         <Text size="sm" c="dimmed">Camera unavailable — enter the barcode number instead.</Text>
       )}
@@ -264,6 +268,16 @@ function BarcodeSession({ onClose, onDecode, onConfirm, onDone, onView, onUnknow
           <Button onClick={onDone}>Done</Button>
         </>}
       </Group>
+    </>
+  );
+  return (
+    <Sheet open onClose={close} title="Scan barcode" placement={stage ? 'fullscreen' : undefined}>
+      {stage ? (
+        <div className="health-barcode">
+          {camera}
+          <div className="health-barcode__bottom">{body}</div>
+        </div>
+      ) : <>{camera}{body}</>}
     </Sheet>
   );
 }

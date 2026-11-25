@@ -19,6 +19,17 @@ describe('BarcodeCapture over the shared scanner', () => {
     expect(scanner.args.active).toBe(true);
   });
 
+  it('the in-app scanner is a full-screen stage while scanning and a plain sheet once a code is read', async () => {
+    const onDecode = vi.fn(async upc => ({ upc, product: { name: 'Granola', amount: 40, unit: 'g', calories: 170 } }));
+    const { container } = wrap(<BarcodeCapture open onClose={vi.fn()} onDecode={onDecode} bucket="breakfast" />);
+    const dialog = screen.getByRole('dialog', { name: 'Scan barcode' });
+    expect(dialog.classList.contains('ds-sheet--fullscreen')).toBe(true);
+    expect(container.ownerDocument.querySelector('.health-barcode .health-barcode__bottom')).toBeTruthy();
+    await act(async () => { scanner.args.onDecode('012345678905'); });
+    await waitFor(() => expect(screen.getByText('Granola')).toBeTruthy());
+    expect(screen.getByRole('dialog', { name: 'Scan barcode' }).classList.contains('ds-sheet--fullscreen')).toBe(false);
+  });
+
   it('quick scan is fullscreen, aspect-preserving, continuous, with no manual entry while the camera works', () => {
     const { container } = wrap(<BarcodeCapture open quickScan onClose={vi.fn()} onDecode={vi.fn()} />);
     expect(screen.getByRole('dialog', { name: 'Scan barcode' }).classList.contains('ds-sheet--fullscreen')).toBe(true);

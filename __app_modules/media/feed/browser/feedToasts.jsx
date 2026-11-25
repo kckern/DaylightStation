@@ -5,7 +5,9 @@ import { Toast, ToastRegion } from '@/lib/ui/Toast.jsx';
 // Feed's post-action feedback, on the shared Toast. A tiny module store so the
 // workspace provider, Paper, Headlines and the offline button can show a toast
 // without a Mantine notification root. A toast is {id, tone, title, message,
-// autoCloseMs}: `message` may be an element (the Undo button), and showing an
+// autoCloseMs}: every Feed toast is role="alert", as the Mantine notifications it
+// replaced were (an Undo or offline notice is announced assertively). `message` may
+// be an element (the Undo button), and showing an
 // existing id updates that toast in place. Mantine defaults are kept: 4s
 // auto-close (paused while hovered or focused by Toast), newest on top, five at once.
 export const FEED_TOAST_MS = 4000;
@@ -54,7 +56,7 @@ function FeedToastItem({ toast }) {
     </>
   ), [toast]);
   return (
-    <Toast tone={toast.tone} autoCloseMs={toast.autoCloseMs} message={message}
+    <Toast tone={toast.tone} role="alert" autoCloseMs={toast.autoCloseMs} message={message}
       onAutoClose={() => hideFeedToast(toast.id)}>
       <Button bare className="feed-toast__close" aria-label="Dismiss notification"
         onClick={() => hideFeedToast(toast.id)}>×</Button>

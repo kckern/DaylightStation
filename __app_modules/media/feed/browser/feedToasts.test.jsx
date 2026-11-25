@@ -7,13 +7,16 @@ describe('Feed toasts', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { act(() => clearFeedToasts()); vi.useRealTimers(); });
 
-  test('shows title and message in a labelled live region, errors as alerts', () => {
+  test('shows title and message in a labelled live region, every toast an alert as the Mantine ones were', () => {
     render(<div className="ds-root"><FeedToastHost /></div>);
     act(() => { showFeedToast({ title: 'Saved', message: 'Change saved.' }); });
     act(() => { showFeedToast({ tone: 'error', title: 'Change not saved', message: 'Try again.' }); });
     expect(screen.getByRole('region', { name: 'Feed notifications' })).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toContain('Change saved.');
-    expect(screen.getByRole('alert').textContent).toContain('Change not saved');
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0].textContent).toContain('Change saved.');
+    expect(alerts[1].textContent).toContain('Change not saved');
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   test('retires after 4s by default and after the stated duration otherwise', () => {
