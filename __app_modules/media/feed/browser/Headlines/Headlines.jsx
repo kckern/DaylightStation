@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from '../feedToasts.jsx';
 import { SourcePanel } from "./SourcePanel.jsx";
 import { DaylightAPI } from "../../../../../frontend/src/lib/api.mjs";
 import { useRefreshableRead } from "../../../../../frontend/src/lib/hooks/useRefreshableRead.js";
@@ -85,7 +85,7 @@ export default function Headlines({ pageId }) {
       const reader = getActiveReaderForEdition();
       if (reader) {
         setFailedHarvest(reader.edition);
-        notifications.show({ color: 'red', title: 'Refresh failed', message: 'Showing the last available edition.' });
+        showFeedToast({ tone: 'error', title: 'Refresh failed', message: 'Showing the last available edition.' });
       }
     } finally {
       setHarvesting(current => {

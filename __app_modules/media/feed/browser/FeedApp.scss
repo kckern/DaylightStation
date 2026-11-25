@@ -380,3 +380,23 @@
     scroll-behavior: auto !important;
   }
 }
+
+// Feed toasts (feedToasts.jsx) ride the shared `.ds-toasts` region. The mini
+// player bar is fixed full-width along the bottom edge, so while it is up the
+// region sits above it (the shared offsets assume bottom tabs or a bare corner).
+.ds-root:has(.feed-mini-bar) .ds-toasts[aria-label="Feed notifications"] {
+  bottom: calc(6rem + var(--browser-safe-area-bottom));
+}
+
+.feed-toast__title { display: block; font-weight: 600; }
+.feed-toast__body { color: var(--ds-text-mid); }
+.feed-toast__close {
+  min-width: var(--ds-control-touch-target, 44px);
+  min-height: var(--ds-control-touch-target, 44px);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}

@@ -615,7 +615,7 @@ Final counts from `node scripts/audit-ui-tokens.mjs` (raw-color / raw-motion / r
 | `frontend/src/Apps`, `frontend/src/lib/ui`, Home, Health, Life | 0 | 0 | 0 | clean |
 | `frontend/src/modules/Admin` | 0 | 3 | 6 | Keydown: capture-phase review keys (`ContentFilter/useReviewKeys.js`) and dynamic-letter menus that `useHotkey` cannot express. Native: custom tabs and marks whose geometry is not a Button. |
 | `household/auto/browser` | 0 | 0 | 1 | one native control kept |
-| `media/feed/browser` | 3 | 5 | 111 | Motion: bespoke keyframes. Native: the feed-chip and feed-quiet treatment does not fit the `.ds-touch` Button geometry (see next work). Also 17 `notifications.show` sites and the scroll `matchMedia(min-width:900px)` stay; the audit does not count them. |
+| `media/feed/browser` | 1 | 2 | 0 | Motion: the one `keyframes()` mixin in `feedMixins.scss` (three keyframes included from it). Keydown: two scroll-restore interrupt listeners (element-scoped, and capture-phase any-key including keys inside dialogs) that `useHotkey` cannot express. Native: all on `Button bare`. Toasts: `feedToasts.jsx` (store plus `FeedToastHost` on the shared `Toast`); the scroll `matchMedia(min-width:900px)` stays; the audit does not count it. |
 | `media/media/browser` | 14 | 7 | 76 | Motion: provenance and menu keyframes, and the SegmentMap test pins 120ms. Keydown: window-level TV-remote listeners. Native: same chip geometry issue as Feed. Four raw fetches remain (LaunchCard chain, countryMapGeoCache). |
 | `money/finance/browser` | 0 | 0 | 8 | native controls kept |
 
@@ -625,7 +625,7 @@ Other known gaps:
 
 ### Next shared-layer work
 
-The Sheet focus-return opt-out and layer, the FormDialog ref, the `useHotkey` options and `Button bare` are built. What remains is adoption: moving Feed and Media chips and classed buttons (about 187 native controls), Finance and the Admin tabs/marks onto `Button bare`, and Admin's capture-phase review keys and dynamic-letter menus onto `useHotkey` options.
+The Sheet focus-return opt-out and layer, the FormDialog ref, the `useHotkey` options and `Button bare` are built. What remains is adoption: moving Media chips and classed buttons (about 76 native controls), Finance and the Admin tabs/marks onto `Button bare`, and Admin's capture-phase review keys and dynamic-letter menus onto `useHotkey` options.
 
 ## Visual verification
 

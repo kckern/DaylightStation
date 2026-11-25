@@ -3,7 +3,7 @@
 // /feed/paper/:date. Spec: ops:docs/superpowers/specs/2026-11-23-office-paper-design.md §7.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from '../feedToasts.jsx';
 import { Button } from '@/lib/ui/Button.jsx';
 import { Select } from '@/lib/ui/Select.jsx';
 import { EmptyState, ErrorState, LoadingState } from '@/lib/ui/states.jsx';
@@ -152,7 +152,7 @@ function PaperDesk({ reporter, reporters, routeDate, onPickReporter }) {
         action, reporterId: reporter.id, date: viewingDate, error: error?.message, status: error?.status ?? null,
       });
       if (mounted.current) {
-        notifications.show({ color: 'red', title: request.failTitle, message: error?.message || 'The server did not answer.' });
+        showFeedToast({ tone: 'error', title: request.failTitle, message: error?.message || 'The server did not answer.' });
       }
     } finally {
       if (mounted.current) setBusy(null);
@@ -165,7 +165,7 @@ function PaperDesk({ reporter, reporters, routeDate, onPickReporter }) {
     log: { printer: target },
     failTitle: 'Print failed',
   }, result => {
-    notifications.show(deliverOutcome(result?.status, target || result?.printer || null));
+    showFeedToast(deliverOutcome(result?.status, target || result?.printer || null));
     setChoosingPrinter(false);
     refresh();
   });
@@ -177,8 +177,8 @@ function PaperDesk({ reporter, reporters, routeDate, onPickReporter }) {
   }, result => {
     setPreview(null);
     const number = result?.number ?? result?.edition?.number;
-    notifications.show({
-      color: 'green',
+    showFeedToast({
+      tone: 'success',
       title: action === 'keep' ? 'Edition kept' : 'Recomposed',
       message: `${number != null ? `No. ${number} is` : 'The new edition is'} on the stand. Print it when you want it on paper.`,
     });
@@ -193,7 +193,7 @@ function PaperDesk({ reporter, reporters, routeDate, onPickReporter }) {
     const src = previewSource(result);
     if (!src) {
       logger().warn('paper.preview.no_image', { reporterId: reporter.id, date: viewingDate });
-      notifications.show({ color: 'red', title: 'Preview failed', message: 'The preview came back without an image.' });
+      showFeedToast({ tone: 'error', title: 'Preview failed', message: 'The preview came back without an image.' });
       return;
     }
     setPreview({ src, date: viewingDate });

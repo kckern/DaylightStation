@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from '../feedToasts.jsx';
 import { getOfflineEdition, removeOfflineEdition, saveOfflineEdition } from "./feedOfflineStore.js";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { Button } from '@/lib/ui/Button.jsx';
@@ -53,20 +53,20 @@ export default function OfflineEditionButton({ item, detail = null, onRemoved, a
           : current);
         onRemoved?.(item.id);
         if (announce && activeVisit.current === visit) setAnnouncement('Download removed');
-        notifications.show({ title: 'Download removed', message: 'The article remains available while online.' });
+        showFeedToast({ title: 'Download removed', message: 'The article remains available while online.' });
       } else {
         await saveOfflineEdition(item, detail);
         setEdition(current => current.itemId === item.id
           ? { itemId: item.id, status: 'ready', downloaded: true }
           : current);
         if (announce && activeVisit.current === visit) setAnnouncement('Available offline');
-        notifications.show({ title: 'Available offline', message: 'The article and its current readable content were downloaded to this device.' });
+        showFeedToast({ title: 'Available offline', message: 'The article and its current readable content were downloaded to this device.' });
       }
     } catch (error) {
       log.warn('feed.offline_edition.failed', { itemId: item.id, error: error.message });
       if (announce && activeVisit.current === visit) setAnnouncement(downloaded ? "Couldn't remove the offline copy" : 'This browser could not store the article');
-      notifications.show({
-        color: 'red',
+      showFeedToast({
+        tone: 'error',
         title: downloaded ? 'Offline removal failed' : 'Offline download failed',
         message: downloaded ? "Couldn't remove the offline copy." : 'This browser could not store the article.',
       });

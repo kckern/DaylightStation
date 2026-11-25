@@ -9,9 +9,7 @@ import { AppThemeProvider } from '@/lib/ui/AppThemeProvider.jsx';
 import { DismissStackProvider } from '@/lib/ui/dismiss/DismissStackProvider.jsx';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
 import { useElementSize } from '@mantine/hooks';
-import { Notifications } from '@mantine/notifications';
 import '@mantine/core/styles.css';
-import '@mantine/notifications/styles.css';
 import useDocumentTitle from "../../../../frontend/src/hooks/useDocumentTitle.js";
 import { FeedPlayerProvider, useFeedPlayer } from "./players/FeedPlayerContext.jsx";
 import { FeedWorkspaceProvider, useFeedWorkspace } from "./FeedWorkspaceContext.jsx";
@@ -26,6 +24,7 @@ import getLogger, { configure as configureLogger } from "../../../../frontend/sr
 import { wsService } from "../../../../frontend/src/services/WebSocketService.js";
 import "./FeedApp.scss";
 import { Button } from '@/lib/ui/Button.jsx';
+import { FeedToastHost } from './feedToasts.jsx';
 
 const Headlines = lazy(() => import("./Headlines/Headlines.jsx"));
 const Scroll = lazy(() => import("./Scroll/Scroll.jsx"));
@@ -278,7 +277,7 @@ const FeedApp = () => {
   const owner = useSyncExternalStore(subscribeToken, feedQueueOwner);
   return (
     <AppThemeProvider pack="feed">
-      <Notifications position="bottom-center" withinPortal={false} data-safe-area-center />
+      <FeedToastHost />
       <DismissStackProvider>
         <FeedWorkspaceProvider key={JSON.stringify(owner)} owner={owner}>
           <FeedPlayerProvider>
