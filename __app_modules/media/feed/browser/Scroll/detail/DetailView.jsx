@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { getReducedMotionQuery } from '@/lib/ui/browserMotion.js';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import { StateMessage } from '@/lib/ui/states.jsx';
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { formatAge, proxyIcon, proxyImage, colorFromLabel, safeImage } from "../cards/utils.js";
@@ -187,14 +188,12 @@ export default function DetailView({ renderDialog, focusOnEntry = false, item, s
     };
   }, [cancelArticleTransition]);
 
-  useEffect(() => {
-    if (inModal || usesDismissStack) return undefined;
-    const handleEscape = event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) onBack();
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [inModal, usesDismissStack, onBack]);
+  // Window Escape fallback: never prevents or stops the event.
+  useHotkey('escape', () => {
+    if (inModal || usesDismissStack) return false;
+    onBack();
+    return undefined;
+  }, { target: 'window', allowModifiers: true, allowRepeat: true, preventDefault: false });
 
   const handleArticleArrows = event => {
     const { key, target, currentTarget } = event;

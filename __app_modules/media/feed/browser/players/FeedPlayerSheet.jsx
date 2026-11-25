@@ -3,6 +3,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { useDialogFocus } from '@/lib/ui/dismiss/useDialogFocus.js';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import { useOverlayFocusReturn } from '@/lib/ui/dismiss/useOverlayFocusReturn.js';
 import { proxyImage, safeImage } from "../Scroll/cards/utils.js";
 import { feedLog } from "../Scroll/feedLog.js";
@@ -80,16 +81,11 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
     }
   }, [cancelSwipe, onClose]);
 
-  useEffect(() => {
-    if (!active || usesDismissStack) return;
-    const handleEscape = event => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      onClose();
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [active, usesDismissStack, onClose]);
+  useHotkey('escape', () => {
+    if (!active || usesDismissStack) return false;
+    onClose();
+    return undefined;
+  }, { allowModifiers: true, allowRepeat: true });
 
   // --- Seek scrubber ---
   const [scrubTime, setScrubTime] = useState(null);

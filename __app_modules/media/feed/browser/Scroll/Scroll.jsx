@@ -478,6 +478,8 @@ export default function Scroll() {
     frame = requestAnimationFrame(restore);
     el.addEventListener('wheel', stop, { passive: true });
     el.addEventListener('touchstart', stop, { passive: true });
+    // Not a hotkey: any key pressed on this scroller (element-scoped, no combo)
+    // cancels the restore; useHotkey binds only document or window.
     el.addEventListener('keydown', stop);
     return () => {
       cancelAnimationFrame(frame);
@@ -831,6 +833,8 @@ export default function Scroll() {
     }
     document.addEventListener('wheel', stop, { capture: true, passive: true });
     document.addEventListener('touchstart', stop, { capture: true, passive: true });
+    // Not a hotkey: any key, in the capture phase, including keys inside modal
+    // dialogs, interrupts the restore. useHotkey yields to aria-modal owners.
     document.addEventListener('keydown', stop, true);
     frame = requestAnimationFrame(restore);
     return stop;

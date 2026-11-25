@@ -50,8 +50,8 @@
   },
   "__app_modules/media/feed/browser": {
     "raw-color": 0,
-    "raw-motion": 3,
-    "raw-keydown": 5,
+    "raw-motion": 1,
+    "raw-keydown": 2,
     "native-control": 111,
     "undefined-token": 0
   },

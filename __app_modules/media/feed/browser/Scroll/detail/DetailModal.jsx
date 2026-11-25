@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useDialogFocus } from '@/lib/ui/dismiss/useDialogFocus.js';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import DetailView from "./DetailView.jsx";
 import "./DetailView.scss";
 
@@ -16,17 +17,14 @@ export default function DetailModal({ item, sections, detailActions, ogImage, og
     }
   }, [item?.id]);
 
-  useEffect(() => {
-    if (usesDismissStack) return;
-    const handleEscape = event => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (event.target?.getAttribute?.('data-mantine-stop-propagation') === 'true') return;
-      event.preventDefault();
-      onBack();
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [usesDismissStack, onBack]);
+  // Document Escape fallback when no dismiss stack owns it. Returning false
+  // leaves the event untouched, so a Mantine-owned Escape still reaches Mantine.
+  useHotkey('escape', event => {
+    if (usesDismissStack) return false;
+    if (event.target?.getAttribute?.('data-mantine-stop-propagation') === 'true') return false;
+    onBack();
+    return undefined;
+  }, { allowModifiers: true, allowRepeat: true });
 
   const renderDialog = (article, onKeyDown) => (
     <div
