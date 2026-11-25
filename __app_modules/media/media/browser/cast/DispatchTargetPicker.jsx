@@ -28,6 +28,7 @@ import { aimName } from "./AimLabel.jsx";
 import { screenRoomsFromRegistry, sharedRoomGroups, neighbouringRoomGroups, driftWarningText } from "./screenRooms.js";
 import mediaLog from "../logging/mediaLog.js";
 import { MediaRadioOption } from '../shared/MediaRadioOption.jsx';
+import { Button } from '@/lib/ui/Button.jsx';
 import "./Cast.scss";
 
 function DeviceTile({ device, pressed, onSelect }) {
@@ -35,7 +36,7 @@ function DeviceTile({ device, pressed, onSelect }) {
   const status = deviceStatusLine(entry);
   const location = deviceLocation(device);
   return (
-    <button
+    <Button bare
       type="button"
       data-testid={`picker-device-${device.id}`}
       className={`cast-tile ${pressed ? 'cast-tile--selected' : ''}`}
@@ -56,7 +57,7 @@ function DeviceTile({ device, pressed, onSelect }) {
         )}
       </span>
       <span className="cast-tile-check" aria-hidden>{pressed ? '✓' : ''}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -132,7 +133,7 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
       )}
       <div className="cast-picker-devices">
         {isDestination && (
-          <button
+          <Button bare
             type="button"
             data-testid="picker-this-device"
             className={`cast-tile ${selected.size === 0 ? 'cast-tile--selected' : ''}`}
@@ -144,14 +145,14 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
               <span className="cast-tile-name">This device</span>
             </span>
             <span className="cast-tile-check" aria-hidden>{selected.size === 0 ? '✓' : ''}</span>
-          </button>
+          </Button>
         )}
         {devices.map((d) => (
           <DeviceTile key={d.id} device={d} pressed={selected.has(d.id)} onSelect={select} />
         ))}
       </div>
       {devices.length > 1 && (
-        <button
+        <Button bare
           type="button"
           data-testid="picker-multi-toggle"
           className="cast-picker-multi"
@@ -159,7 +160,7 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
           onClick={toggleMulti}
         >
           {multi ? 'Several screens: on' : 'Choose several screens'}
-        </button>
+        </Button>
       )}
       {selectedDevices.map((d) => <BusyWarning key={d.id} device={d} intent={intent} />)}
       {multi && selectedDevices.length > 1 && <DriftWarning targetIds={selectedDevices.map((d) => d.id)} devices={devices} />}
@@ -201,7 +202,7 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
         </div>
       )}
       {dispatchError && <div data-testid="picker-dispatch-failed" className="cast-picker-warning" role="status">{dispatchError}</div>}
-      <button
+      <Button bare
         type="button"
         data-testid="picker-submit"
         className="cast-picker-cta"
@@ -210,7 +211,7 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
         onClick={() => submit()}
       >
         {ctaLabel}
-      </button>
+      </Button>
     </div>
   );
 }

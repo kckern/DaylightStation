@@ -24,6 +24,7 @@ import { SessionControlsPanel } from "./SessionControlsPanel.jsx";
 import { LineUpOffer } from "./LineUpOffer.jsx";
 import { AddToHomeScreenButton } from "./AddToHomeScreenButton.jsx";
 import { pinTarget } from "./homeScreenPin.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./NowPlaying.scss";
 
 // Format enrichment may not arrive before a paused/autoplay-blocked video
@@ -101,7 +102,7 @@ export function NowPlayingView({ destinationControlRef }) {
             {playbackStateLabel(snapshot?.state)}
           </span>
           {item && expandableKind && (
-            <button
+            <Button bare
               type="button"
               className="np-expand-btn"
               aria-label={expanded ? `Shrink ${expandableKind}` : `Expand ${expandableKind}`}
@@ -109,7 +110,7 @@ export function NowPlayingView({ destinationControlRef }) {
             >
               {expanded ? <IconArrowsMinimize size={20} /> : <UiIcon name="expand" size={20} />}
               <span>{expanded ? `Shrink ${expandableKind}` : `Expand ${expandableKind}`}</span>
-            </button>
+            </Button>
           )}
         </div>
   );
@@ -120,14 +121,14 @@ export function NowPlayingView({ destinationControlRef }) {
       className={`now-playing-view ${expanded ? 'now-playing-view--expanded' : ''}`}
     >
       <div className="now-playing-toolbar">
-        <button
+        <Button bare
           type="button"
           data-testid="now-playing-back"
           className="np-back-btn"
           onClick={() => pop()}
         >
           <UiIcon name="back" /> {backDestination ?? 'Home'}
-        </button>
+        </Button>
         {!showMeta && statusBlock}
       </div>
 

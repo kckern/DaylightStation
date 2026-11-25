@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '@/lib/ui/Button.jsx';
 
 // When libraries FAILED (timed out / errored) and nothing came back, a
 // definitive "No results" is a lie — the thing they searched for probably
@@ -12,14 +13,14 @@ export function SearchEmptyState({ query, sourceErrors = [], onRetry }) {
           Some libraries didn&rsquo;t respond, so &ldquo;{query}&rdquo; may have been missed.
         </span>
         {typeof onRetry === 'function' && (
-          <button
+          <Button bare
             type="button"
             data-testid="search-empty-retry"
             className="search-empty-retry"
             onClick={onRetry}
           >
             Try again
-          </button>
+          </Button>
         )}
       </div>
     );

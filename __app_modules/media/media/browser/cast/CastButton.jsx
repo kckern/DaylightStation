@@ -4,6 +4,7 @@ import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
 import { observeVisualViewport } from '@/lib/ui/observeVisualViewport.js';
 import { DispatchTargetPicker } from "./DispatchTargetPicker.jsx";
 import { isContainer } from "../../../../../__capabilities/content-catalog/browser/combobox-state.mjs";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const PICKER_WIDTH = 280; // mirrors .cast-picker min-width (Cast.scss)
 const VIEWPORT_MARGIN = 8;
@@ -65,7 +66,7 @@ export function CastButton({ contentId, queue, title, item, onAction }) {
 
   return (
     <>
-      <button
+      <Button bare
         ref={buttonRef}
         type="button"
         aria-haspopup="dialog"
@@ -75,7 +76,7 @@ export function CastButton({ contentId, queue, title, item, onAction }) {
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
       >
         Cast
-      </button>
+      </Button>
       {open && createPortal(
         <div
           ref={popoverRef}

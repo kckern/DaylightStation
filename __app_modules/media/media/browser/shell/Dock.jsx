@@ -20,6 +20,7 @@ import { StartFreshDialog } from "./StartFreshDialog.jsx";
 import { CastTargetChip } from "../cast/CastTargetChip.jsx";
 import { FirstUseCard } from "../identity/FirstUseCard.jsx";
 import { DestinationInteractionContext } from "../cast/destinationInteraction.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 export function Dock({ onOpenSearch, searchInputRef, launcherRef, destinationControlRef }) {
   const [startFreshOpen, setStartFreshOpen] = useState(false);
@@ -36,7 +37,7 @@ export function Dock({ onOpenSearch, searchInputRef, launcherRef, destinationCon
       <div className="media-dock-destination">
         <FirstUseCard><CastTargetChip controlRef={destinationControlRef} /></FirstUseCard>
       </div>
-      <button
+      <Button bare
         type="button"
         ref={launcherRef}
         className="media-search-launcher"
@@ -45,7 +46,7 @@ export function Dock({ onOpenSearch, searchInputRef, launcherRef, destinationCon
       >
         <UiIcon name="search" size={18} />
         <span>Search media…</span>
-      </button>
+      </Button>
       {/* No wrapper div: MediaContentSearch's own root, `.media-search-bar`,
           must stay a DIRECT flex child of `.media-dock` — it carries
           `flex: 1` itself (MediaShell.scss), and a wrapper wraps it in an

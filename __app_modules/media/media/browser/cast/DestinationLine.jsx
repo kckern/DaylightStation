@@ -20,6 +20,7 @@ import { GlobalAimLabel } from "./AimLabel.jsx";
 import { useDismissLayer } from "@/lib/ui/dismiss/useDismissLayer.js";
 import { FormDialog } from "@/lib/ui/FormDialog.jsx";
 import mediaLog from "../logging/mediaLog.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./Cast.scss";
 
 // SearchMode is a fixed phone surface at Mantine's modal tier (z-index 200). Mantine portals Modal
@@ -151,7 +152,7 @@ export function DestinationLine({ surface, onInteractionStart, onInteractionEnd,
 
   return (
     <>
-      <button
+      <Button bare
         type="button"
         ref={triggerRef}
         data-testid="destination-line"
@@ -165,7 +166,7 @@ export function DestinationLine({ surface, onInteractionStart, onInteractionEnd,
           <GlobalAimLabel compact />
         </span>
         <IconChevronDown size={16} aria-hidden="true" />
-      </button>
+      </Button>
       <FormDialog
         ref={dialogRef}
         opened={open}

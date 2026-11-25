@@ -3,6 +3,7 @@ import { useContentFilter } from "./useContentFilter.js";
 import { useFilterData } from "./useFilterData.js";
 import { FilterOverlay } from "./FilterOverlay.jsx";
 import { FILTER_BLACK } from "./filterInks.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 /**
  * Content-filter POC harness (dev/test only, route: /filter-poc).
@@ -107,12 +108,12 @@ export default function FilterPoc() {
         <FilterOverlay activeOverlays={activeOverlays} activeCard={activeCard} theme={profile?.theme || PROFILE.theme} />
       </div>
       <div style={{ marginTop: 12 }}>
-        <button
+        <Button bare
           data-testid="poc-play"
           onClick={() => { const el = videoRef.current; if (el) { el.playbackRate = 2; el.muted = false; el.play?.(); } }}
         >
           Play
-        </button>
+        </Button>
       </div>
       <pre data-testid="poc-status" style={{ marginTop: 12, background: FILTER_BLACK, padding: 8 }}>
         {JSON.stringify(status)}

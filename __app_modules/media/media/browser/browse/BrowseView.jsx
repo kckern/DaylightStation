@@ -193,23 +193,23 @@ export function BrowseView({
   return (
     <Stack role="region" aria-label="Browse results" {...regionProps} data-testid="browse-view" className="browse-view" gap="md">
       <nav className="browse-breadcrumb" aria-label="Breadcrumb">
-        <button
+        <Button bare
           data-testid="browse-crumb-home"
           className="browse-crumb browse-crumb--home"
           onClick={() => replace('home', {})}
         >
           Home
-        </button>
+        </Button>
         {/* When Back would land on Home the Home crumb already says so; two Homes is clutter. */}
         {depth > 1 && breadcrumbs.length === 0 && backDestination && backDestination !== 'Home' && (
-          <button data-testid="browse-crumb-back" className="browse-crumb" onClick={() => pop()}>
+          <Button bare data-testid="browse-crumb-back" className="browse-crumb" onClick={() => pop()}>
             <UiIcon name="back" /> {backDestination}
-          </button>
+          </Button>
         )}
         {breadcrumbs.map((crumb, index) => (
           <React.Fragment key={`${crumb.path}-${index}`}>
             <span className="browse-crumb-sep" aria-hidden="true">/</span>
-            <button
+            <Button bare
               type="button"
               className="browse-crumb"
               data-testid={`browse-crumb-parent-${index}`}
@@ -219,7 +219,7 @@ export function BrowseView({
               })}
             >
               {crumb.label}
-            </button>
+            </Button>
           </React.Fragment>
         ))}
         <span className="browse-crumb-sep" aria-hidden="true">/</span>
@@ -229,30 +229,30 @@ export function BrowseView({
       {isContainerView && (
         <div className="browse-dispatch-header" data-testid="browse-dispatch-header">
           <div className="browse-dispatch-actions">
-            <button
+            <Button bare
               type="button"
               data-testid="browse-dispatch-play"
               className="browse-dispatch-btn browse-dispatch-btn--primary"
               onClick={() => runHeaderVerb('play', playContainerAsQueue)}
             >
               <IconPlayerPlay size={16} aria-hidden="true" /> Play
-            </button>
-            <button
+            </Button>
+            <Button bare
               type="button"
               data-testid="browse-dispatch-shuffle"
               className="browse-dispatch-btn"
               onClick={() => runHeaderVerb('shuffle', (id, item) => playContainerAsQueue(id, item, { shuffle: true }))}
             >
               <IconArrowsShuffle size={16} aria-hidden="true" /> Shuffle
-            </button>
-            <button
+            </Button>
+            <Button bare
               type="button"
               data-testid="browse-dispatch-queue"
               className="browse-dispatch-btn"
               onClick={() => runHeaderVerb('queue', addContainerToQueue)}
             >
               <IconPlus size={16} aria-hidden="true" /> Queue
-            </button>
+            </Button>
           </div>
           <DestinationLine surface="browse-header" />
         </div>

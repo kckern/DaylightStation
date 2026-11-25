@@ -73,14 +73,14 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker.mjs", () =
     const container = { id: 'plex:663508', title: 'Tuttle Twins', type: 'show' };
     return (
       <>
-        <button data-testid="pick-episode" onClick={() => props.onChange(leaf.id, leaf)}>pick</button>
-        <button data-testid="pick-container" onClick={() => props.onChange(container.id, container)}>pick container</button>
-        <button data-testid="play-all-container" onClick={() => props.onPlayAll?.(container)}>play all</button>
-        <button data-testid="more-play-next" onClick={() => props.onMore?.('playNext', leaf)}>play next</button>
-        <button data-testid="more-play-now" onClick={() => props.onMore?.('playNow', leaf)}>play now</button>
-        <button data-testid="more-add" onClick={() => props.onMore?.('add', leaf)}>add</button>
-        <button data-testid="more-detail" onClick={() => props.onMore?.('detail', leaf)}>open detail</button>
-        <button data-testid="close-search" onClick={() => props.onClose?.('escape')}>close</button>
+        <Button bare data-testid="pick-episode" onClick={() => props.onChange(leaf.id, leaf)}>pick</Button>
+        <Button bare data-testid="pick-container" onClick={() => props.onChange(container.id, container)}>pick container</Button>
+        <Button bare data-testid="play-all-container" onClick={() => props.onPlayAll?.(container)}>play all</Button>
+        <Button bare data-testid="more-play-next" onClick={() => props.onMore?.('playNext', leaf)}>play next</Button>
+        <Button bare data-testid="more-play-now" onClick={() => props.onMore?.('playNow', leaf)}>play now</Button>
+        <Button bare data-testid="more-add" onClick={() => props.onMore?.('add', leaf)}>add</Button>
+        <Button bare data-testid="more-detail" onClick={() => props.onMore?.('detail', leaf)}>open detail</Button>
+        <Button bare data-testid="close-search" onClick={() => props.onClose?.('escape')}>close</Button>
       </>
     );
   },
@@ -92,6 +92,7 @@ vi.mock("../../../../../frontend/src/lib/logging/Logger.js", () => {
 });
 
 import { MediaContentSearch } from "./MediaContentSearch.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 
 beforeEach(() => {
   dispatch.mockReset();

@@ -13,6 +13,7 @@ import { deviceName } from "../fleet/deviceDisplay.js";
 import { EndOfQueueChoice } from "./EndOfQueueChoice.jsx";
 import { getDeviceId } from "../../../../../frontend/src/lib/deviceIdentity.js";
 import { PlayedEarlier } from "../household/PlayedEarlier.jsx";
+import { Button as DsButton } from '@/lib/ui/Button.jsx';
 
 const REPEAT_NEXT = { off: 'all', all: 'one', one: 'off' };
 const REPEAT_LABEL = { off: 'Repeat off', all: 'Repeat all', one: 'Repeat one' };
@@ -155,7 +156,7 @@ export function QueuePanel({ target = 'local', availability = null }) {
               className={cls}
               aria-current={isCurrent ? 'true' : undefined}
             >
-              <button
+              <DsButton bare
                 className="queue-item-title"
                 data-testid={`queue-jump-${it.queueItemId}`}
                 onClick={() => dispatch(() => queue.jump?.(it.queueItemId))}
@@ -163,7 +164,7 @@ export function QueuePanel({ target = 'local', availability = null }) {
               >
                 <span className="queue-item-index">{idx + 1}.</span>
                 {it.title ?? it.contentId}
-              </button>
+              </DsButton>
               {it.priority === 'upNext' && (
                 <Badge size="xs" color="amber" variant="light" className="queue-badge">up next</Badge>
               )}

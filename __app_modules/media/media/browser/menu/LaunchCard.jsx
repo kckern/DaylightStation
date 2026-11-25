@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { DaylightMediaPath } from "../../../../../frontend/src/lib/api.mjs";
 import { isFKBAvailable, launchIntent, scheduleDismissAfterLaunch } from "../../../../../frontend/src/lib/fkb.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./LaunchCard.scss";
 
 const LOAD_MS = 3000;
@@ -185,7 +186,7 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
             {status === 'error' && (
               <div className="launch-card__error">
                 <span>{errorMsg}</span>
-                <button onClick={() => { logger.info('launch.retry', { contentId: launch?.contentId, retryCount: retryCount + 1 }); setStatus('loading'); setErrorMsg(null); setRetryCount(c => c + 1); }}>Retry</button>
+                <Button bare onClick={() => { logger.info('launch.retry', { contentId: launch?.contentId, retryCount: retryCount + 1 }); setStatus('loading'); setErrorMsg(null); setRetryCount(c => c + 1); }}>Retry</Button>
               </div>
             )}
           </div>

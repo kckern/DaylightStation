@@ -107,6 +107,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { SearchProvider } from "./SearchProvider.jsx";
 import { CastTargetProvider } from "../cast/CastTargetProvider.jsx";
 import { SearchMode } from "./SearchMode.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 
 // Mirrors how MediaAppShell actually wires this: SearchProvider/CastTargetProvider
 // stay mounted across the app's life; only SearchMode's presence toggles.
@@ -116,7 +117,7 @@ function Harness({ initialOpen = true }) {
     <MantineProvider>
       <CastTargetProvider>
         <SearchProvider>
-          <button data-testid="harness-reopen" onClick={() => setOpen(true)}>reopen</button>
+          <Button bare data-testid="harness-reopen" onClick={() => setOpen(true)}>reopen</Button>
           {open && <SearchMode onClose={() => setOpen(false)} />}
         </SearchProvider>
       </CastTargetProvider>

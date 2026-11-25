@@ -18,6 +18,7 @@ import { useSessionController } from "../controller/useSessionController.js";
 import { commandFailureCopy, playbackRateLabel } from "./stateCopy.js";
 import { PlayerFeatureControls, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
 import { FlingButton } from "./FlingButton.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./NowPlaying.scss";
 
 const PLAYING_STATES = new Set(['playing', 'buffering']);
@@ -116,7 +117,7 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
     <div className="np-transport" data-testid="np-transport">
       {targetLabel && <div className="np-target-label" data-testid="np-target-label">{targetLabel}</div>}
       <div className="np-transport-main">
-        <button
+        <Button bare
           type="button"
           data-testid="np-prev"
           className="np-icon-btn"
@@ -125,9 +126,9 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={() => runCommand('skipPrev', () => transport.skipPrev?.())}
         >
           <IconPlayerSkipBackFilled size={22} />
-        </button>
+        </Button>
         {showSeek && (
-          <button
+          <Button bare
             type="button"
             data-testid="np-rew"
             className="np-icon-btn"
@@ -136,9 +137,9 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={() => runCommand('seekRel', () => transport.seekRel?.(-SKIP_STEP_S))}
           >
             <IconRewindBackward10 size={22} />
-          </button>
+          </Button>
         )}
-        <button
+        <Button bare
           type="button"
           data-testid="np-toggle"
           className="np-icon-btn np-icon-btn--primary"
@@ -147,9 +148,9 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={() => runCommand(isPlaying ? 'pause' : 'play', () => (isPlaying ? transport.pause?.() : transport.play?.()))}
         >
           <UiIcon name={isPlaying ? 'pause' : 'play'} size={30} />
-        </button>
+        </Button>
         {showSeek && (
-          <button
+          <Button bare
             type="button"
             data-testid="np-ffw"
             className="np-icon-btn"
@@ -158,9 +159,9 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={() => runCommand('seekRel', () => transport.seekRel?.(SKIP_STEP_S))}
           >
             <IconRewindForward10 size={22} />
-          </button>
+          </Button>
         )}
-        <button
+        <Button bare
           type="button"
           data-testid="np-next"
           className="np-icon-btn"
@@ -169,7 +170,7 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={() => runCommand('skipNext', () => transport.skipNext?.())}
         >
           <IconPlayerSkipForwardFilled size={22} />
-        </button>
+        </Button>
       </div>
 
       {!!currentItem && !canSeek && (
@@ -178,7 +179,7 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
 
       <div className="np-transport-secondary">
         {/* Shuffle and Repeat live with the queue header (once); not repeated here. */}
-        <button
+        <Button bare
           type="button"
           data-testid="np-rate"
           className={`np-rate-btn ${rate !== 1 ? 'np-rate-btn--engaged' : ''}`}
@@ -187,11 +188,11 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={() => runCommand('setPlaybackRate', () => config.setPlaybackRate?.(nextRate(rate)))}
         >
           {playbackRateLabel(rate)}
-        </button>
+        </Button>
         {controlsAvailable && !canSetRate && <div className="np-control-unavailable" role="status">{speedUnavailableReason}</div>}
         <span className="np-volume-group">
           <IconVolume size={18} aria-hidden="true" />
-          <button
+          <Button bare
             type="button"
             className="np-volume-step"
             aria-label="Decrease volume"
@@ -199,7 +200,7 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
             onClick={() => setVolume(volume - VOLUME_STEP)}
           >
             −
-          </button>
+          </Button>
           <input
             type="range"
             data-testid="np-volume"
@@ -214,7 +215,7 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
             onChange={(e) => setVolume(Number(e.target.value))}
           />
           <span className="np-volume-level" data-testid="np-volume-level">{volumeLabel}</span>
-          <button
+          <Button bare
             type="button"
             className="np-volume-step"
             aria-label="Increase volume"
@@ -222,9 +223,9 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
             onClick={() => setVolume(volume + VOLUME_STEP)}
           >
             +
-          </button>
+          </Button>
         </span>
-        <button
+        <Button bare
           type="button"
           data-testid="np-stop"
           className="np-icon-btn"
@@ -233,7 +234,7 @@ export function TransportBar({ target, snapshot: snapshotOverride = null, onComm
           onClick={event => guardStop((opts) => runCommand('stop', () => transport.stop?.(opts)), event.currentTarget)}
         >
           <IconPlayerStopFilled size={20} />
-        </button>
+        </Button>
         {/* Fling: local playback only — a remote screen's transport has Move to… */}
         {target === 'local' && <FlingButton position="top-end" variant="outline" />}
       </div>

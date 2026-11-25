@@ -29,6 +29,7 @@ import { formatTime } from "./formatTime.js";
 import { useDismissLayer } from "@/lib/ui/dismiss/useDismissLayer.js";
 import { MediaRadioOption } from '../shared/MediaRadioOption.jsx';
 import mediaLog from "../logging/mediaLog.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./Fling.scss";
 
 const ACTIVE_STATES = new Set(['playing', 'paused', 'buffering', 'stalled']);
@@ -211,7 +212,7 @@ function FlingControl({ fleet, outcomes, position: placement = 'top-end', size =
             const location = deviceLocation(device);
             const pending = pendingId === device.id;
             return (
-              <button
+              <Button bare
                 key={device.id}
                 type="button"
                 data-testid={`fling-target-${device.id}`}
@@ -229,7 +230,7 @@ function FlingControl({ fleet, outcomes, position: placement = 'top-end', size =
                     <span className="fling-target-sub">{pending ? 'Starting…' : location}</span>
                   )}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>

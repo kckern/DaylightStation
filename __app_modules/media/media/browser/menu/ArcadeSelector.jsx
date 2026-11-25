@@ -11,6 +11,7 @@ import MenuNavigationContext from "../../../../../__capabilities/screen-host/bro
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { packLayout } from "./arcadePacker.js";
 import { RetryImg } from "./RetryImg.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./ArcadeSelector.scss";
 import { ControllerManager, currentBluetoothDeviceId } from '../../../../games/emulator/browser/bluetooth.mjs';
 
@@ -341,9 +342,9 @@ export function ArcadeSelector({
 
   return (
     <div className="arcade-selector" ref={rootRef}>
-      <button type="button" ref={controllerEntry} className="arcade-selector__controllers"
+      <Button bare type="button" ref={controllerEntry} className="arcade-selector__controllers"
         aria-expanded={recoveryOpen} onFocus={() => setControllerEntryFocused(true)}
-        onClick={() => setRecoveryOpen(true)}>Controllers</button>
+        onClick={() => setRecoveryOpen(true)}>Controllers</Button>
       {recoveryOpen && <ControllerManager deviceId={currentBluetoothDeviceId()} onClose={closeRecovery} />}
       {/* LEFT: Hero panel */}
       <div className="arcade-selector__hero">

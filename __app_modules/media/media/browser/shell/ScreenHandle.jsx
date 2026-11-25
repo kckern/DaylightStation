@@ -18,6 +18,7 @@ import { presentTitle } from "../browse/tilePresentation.js";
 import { pickHandleScreen } from "./screenHandleModel.js";
 import { playbackStateLabel } from "./stateCopy.js";
 import mediaLog from "../logging/mediaLog.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./NowPlaying.scss";
 
 function HandleBar({ deviceId, why }) {
@@ -50,7 +51,7 @@ function HandleBar({ deviceId, why }) {
 
   return (
     <div className="screen-handle" data-testid="screen-handle" data-device-id={deviceId}>
-      <button
+      <Button bare
         type="button"
         className="screen-handle-open"
         data-testid="screen-handle-open"
@@ -59,8 +60,8 @@ function HandleBar({ deviceId, why }) {
       >
         <span className="screen-handle-name" data-testid="screen-handle-name">{name} · {playbackStateLabel(snapshot.state)}</span>
         <span className="screen-handle-title">{title}</span>
-      </button>
-      <button
+      </Button>
+      <Button bare
         type="button"
         className={`np-icon-btn np-icon-btn--primary${playing ? '' : ' mini-resume'}`}
         data-testid="screen-handle-toggle"
@@ -68,7 +69,7 @@ function HandleBar({ deviceId, why }) {
         onClick={toggle}
       >
         {playing ? <IconPlayerPauseFilled size={20} /> : <IconPlayerPlayFilled size={18} />}
-      </button>
+      </Button>
     </div>
   );
 }

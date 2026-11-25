@@ -1,5 +1,5 @@
 // frontend/src/modules/Media/search/ScopeChips.jsx
-// Tappable scope chips replacing the native scope <select> (spec D5). A
+// Tappable scope chips replacing the native scope select element (spec D5). A
 // 360px dock rendered the select at 96px/13px, and CSS hid it entirely
 // while the search field had focus — the one moment scope mattered. Chips
 // are laid out as a horizontally scrollable row instead of squeezing a
@@ -22,6 +22,7 @@ import React, { useMemo, useState } from 'react';
 import { IconRefresh } from '@tabler/icons-react';
 import { useSearchContext } from "./useSearchContext.js";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 export function ScopeChips() {
   const { scopes, currentScopeKey, scopeError, retryScopes, setScopeKey } = useSearchContext();
@@ -69,7 +70,7 @@ export function ScopeChips() {
     <div className="media-scope-chips" data-testid="scope-chips">
       <div className="media-scope-chip-row" role="group" aria-label="Search scope">
         {scopes.map((scope) => (
-          <button
+          <Button bare
             key={scope.key}
             type="button"
             className="media-scope-chip"
@@ -86,7 +87,7 @@ export function ScopeChips() {
             onClick={() => handleTopLevelClick(scope)}
           >
             {scope.label}
-          </button>
+          </Button>
         ))}
       </div>
       {childScopes.length > 0 && (
@@ -96,7 +97,7 @@ export function ScopeChips() {
           aria-label={`${expandedScope.label} scopes`}
         >
           {childScopes.map((child) => (
-            <button
+            <Button bare
               key={child.key}
               type="button"
               className="media-scope-chip"
@@ -107,12 +108,12 @@ export function ScopeChips() {
               onClick={() => selectScope(child)}
             >
               {child.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}
       {scopeError && (
-        <button
+        <Button bare
           type="button"
           className="media-scope-retry"
           aria-label="Retry loading search scopes"
@@ -122,7 +123,7 @@ export function ScopeChips() {
         >
           <IconRefresh size={16} aria-hidden="true" />
           <span>Scopes unavailable · Retry</span>
-        </button>
+        </Button>
       )}
     </div>
   );

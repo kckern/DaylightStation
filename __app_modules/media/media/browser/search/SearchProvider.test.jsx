@@ -30,6 +30,7 @@ vi.mock("../../../../../frontend/src/lib/api.mjs", () => ({
 import { invalidateApiResources } from '../../../../../frontend/src/lib/hooks/useApiResource.js';
 import { SearchProvider } from "./SearchProvider.jsx";
 import { useSearchContext } from "./useSearchContext.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 // Legacy persistence key from the pre-session-only scope behavior. No longer
 // exported by SearchProvider (nothing reads/writes it anymore) — a literal
@@ -44,9 +45,9 @@ function Probe() {
       <span data-testid="current">{currentScopeKey}</span>
       <span data-testid="current-params">{currentScope?.params ?? ''}</span>
       <span data-testid="scope-error">{scopeError ? scopeError.message : ''}</span>
-      <button onClick={() => setScopeKey('video')} data-testid="pick-video">video</button>
-      <button onClick={() => setScopeKey('video-movies')} data-testid="pick-video-movies">video-movies</button>
-      <button onClick={() => resetScope()} data-testid="reset-scope">reset</button>
+      <Button bare onClick={() => setScopeKey('video')} data-testid="pick-video">video</Button>
+      <Button bare onClick={() => setScopeKey('video-movies')} data-testid="pick-video-movies">video-movies</Button>
+      <Button bare onClick={() => resetScope()} data-testid="reset-scope">reset</Button>
     </div>
   );
 }
