@@ -3,6 +3,8 @@ import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { DaylightMediaPath } from "../../../../../frontend/src/lib/api.mjs";
 import { isFKBAvailable, launchIntent, scheduleDismissAfterLaunch } from "../../../../../frontend/src/lib/fkb.js";
 import { Button } from '@/lib/ui/Button.jsx';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from './remoteKeys.js';
 import "./LaunchCard.scss";
 
 const LOAD_MS = 3000;
@@ -138,33 +140,25 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, launch?.contentId, retryCount]);
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      const key = e.key;
-      const isBack = key === 'Escape' || key === 'GamepadSelect';
-      const isSelect = key === 'Enter' || key === ' '
-        || key === 'GamepadA' || key === 'GamepadB'
-        || key === 'GamepadX' || key === 'GamepadY'
-        || key === 'GamepadL1' || key === 'GamepadR1'
-        || key === 'GamepadStart';
+  useHotkey(null, (e) => {
+    const key = e.key;
+    const isBack = key === 'Escape' || key === 'GamepadSelect';
+    const isSelect = key === 'Enter' || key === ' '
+      || key === 'GamepadA' || key === 'GamepadB'
+      || key === 'GamepadX' || key === 'GamepadY'
+      || key === 'GamepadL1' || key === 'GamepadR1'
+      || key === 'GamepadStart';
 
-      if (isBack) {
-        e.preventDefault();
-        onClose?.();
-        return;
-      }
-      if (status === 'blocked' && (isSelect || e.code === 'MediaPlayPause')) {
-        e.preventDefault();
-        onClose?.();
-      }
-    };
-    // Kept as a raw window listener, not useHotkey: window listener for TV remote and gamepad keys. useHotkey would skip
-    // keys while focus is inside an aria-modal dialog (HeldPlaybackQualityDialog, Sheet,
-    // ProfilePicker can sit over a screen) and during IME composition; this handler
-    // fires in both today, so the swap would change behavior.
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, status]);
+    if (isBack) {
+      e.preventDefault();
+      onClose?.();
+      return;
+    }
+    if (status === 'blocked' && (isSelect || e.code === 'MediaPlayPause')) {
+      e.preventDefault();
+      onClose?.();
+    }
+  }, ANY_WINDOW_KEY);
 
   const sonicGif = DaylightMediaPath('media/img/ui/sonic-nonono.gif');
 

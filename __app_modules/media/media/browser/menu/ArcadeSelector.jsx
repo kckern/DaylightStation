@@ -11,6 +11,8 @@ import MenuNavigationContext from "../../../../../__capabilities/screen-host/bro
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { packLayout } from "./arcadePacker.js";
 import { RetryImg } from "./RetryImg.jsx";
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from './remoteKeys.js';
 import { Button } from '@/lib/ui/Button.jsx';
 import "./ArcadeSelector.scss";
 import { ControllerManager, currentBluetoothDeviceId } from '../../../../games/emulator/browser/bluetooth.mjs';
@@ -243,14 +245,8 @@ export function ArcadeSelector({
     [items, selectedIndex, findNearest, onSelect, handleClose, setSelectedIndex, findKeyForItem, logger, recoveryOpen, controllerEntryFocused]
   );
 
-  useEffect(() => {
-    // Kept as a raw window listener, not useHotkey: window listener, every key, own 300ms select cooldown. useHotkey would skip
-    // keys while focus is inside an aria-modal dialog (HeldPlaybackQualityDialog, Sheet,
-    // ProfilePicker can sit over a screen) and during IME composition; this handler
-    // fires in both today, so the swap would change behavior.
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleKeyDown]);
+  // Window keydown for every key (own 300ms select cooldown); ANY_WINDOW_KEY keeps dialogs, IME and repeat as before
+  useHotkey(null, handleKeyDown, ANY_WINDOW_KEY);
 
   // Gamepad input now flows through GamepadAdapter (single source of truth):
   // it dispatches synthetic Enter / Escape / Arrow* keydown events that

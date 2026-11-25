@@ -3,6 +3,8 @@ import { browserPreference } from "../../../../../frontend/src/lib/browserPrefer
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
 import mediaLog from "../logging/mediaLog.js";
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from '../menu/remoteKeys.js';
 import {
   AIM_IDLE_MS,
   advanceAimLifetime,
@@ -76,24 +78,20 @@ export function CastTargetProvider({ children }) {
     return () => clearTimeout(timer);
   }, [aim.activityAt, aim.targetIds.length, exemption, reconcileLifetime]);
 
-  useEffect(() => {
-    const renew = () => {
-      setAim((previous) => {
-        const next = renewAimActivity(previous, { now: Date.now() });
-        mediaLog.aimActivity({ source: 'interaction', targetIds: previous.targetIds });
-        return next;
-      });
-    };
-    // The keydown renewal stays a raw capture listener, not useHotkey: it renews on any key,
-    // including keys inside aria-modal dialogs and during IME composition, and useHotkey
-    // skips both, so the swap would let the aim lapse while a dialog has focus.
-    document.addEventListener('pointerdown', renew, { capture: true });
-    document.addEventListener('keydown', renew, { capture: true });
-    return () => {
-      document.removeEventListener('pointerdown', renew, { capture: true });
-      document.removeEventListener('keydown', renew, { capture: true });
-    };
+  const renew = useCallback(() => {
+    setAim((previous) => {
+      const next = renewAimActivity(previous, { now: Date.now() });
+      mediaLog.aimActivity({ source: 'interaction', targetIds: previous.targetIds });
+      return next;
+    });
   }, []);
+  useEffect(() => {
+    document.addEventListener('pointerdown', renew, { capture: true });
+    return () => document.removeEventListener('pointerdown', renew, { capture: true });
+  }, [renew]);
+  // Any key renews the aim, in the capture phase, including keys inside aria-modal
+  // dialogs and during IME composition (ANY_WINDOW_KEY opts out of both skips).
+  useHotkey(null, renew, { ...ANY_WINDOW_KEY, target: 'document', capture: true });
 
   const setMode = useCallback((m) => {
     if (m !== 'transfer' && m !== 'fork') return;

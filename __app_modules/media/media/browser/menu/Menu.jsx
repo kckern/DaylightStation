@@ -955,10 +955,11 @@ function MenuItems({
       }
     };
 
-    // Kept as a raw window listener, not useHotkey: window listener, every key, own 300ms select cooldown. useHotkey would skip
-    // keys while focus is inside an aria-modal dialog (HeldPlaybackQualityDialog, Sheet,
-    // ProfilePicker can sit over a screen) and during IME composition; this handler
-    // fires in both today, so the swap would change behavior.
+    // Kept as a raw window listener, not useHotkey: the 300ms select cooldown is a local
+    // variable of this effect, so it resets whenever a dependency (columns, navigateTo,
+    // setSelectedIndex, ...) re-registers the listener. The hook registers once and would
+    // need the cooldown in a ref, which lets a re-registration inside the window no longer
+    // clear it. Same options as ANY_WINDOW_KEY otherwise (see remoteKeys.js).
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [columns, findKeyForItem, logger, navigateTo, setSelectedIndex]);

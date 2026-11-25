@@ -32,6 +32,8 @@ function InitialProbe({ onInitial }) {
   return null;
 }
 
+import mediaLogStub from "../logging/mediaLog.js";
+
 describe('CastTargetProvider', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
@@ -197,5 +199,19 @@ describe('CastTargetProvider', () => {
     view.rerender(renderTree(newerFleet));
     expect(screen.getByTestId('targets')).toHaveTextContent('office');
     expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({ exemptionStartedAt: null });
+  });
+
+  it('renews the aim on any key, including inside an aria-modal dialog and during IME composition', () => {
+    mediaLogStub.aimActivity.mockClear();
+    render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.innerHTML = '<button>ok</button>';
+    document.body.appendChild(dialog);
+    const button = dialog.querySelector('button');
+    button.focus();
+    act(() => { button.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, isComposing: true, ctrlKey: true, repeat: true })); });
+    expect(mediaLogStub.aimActivity).toHaveBeenCalledWith(expect.objectContaining({ source: 'interaction' }));
+    dialog.remove();
   });
 });
