@@ -25,6 +25,7 @@ import { useApiResource } from "../../../../frontend/src/lib/hooks/useApiResourc
 import getLogger, { configure as configureLogger } from "../../../../frontend/src/lib/logging/Logger.js";
 import { wsService } from "../../../../frontend/src/services/WebSocketService.js";
 import "./FeedApp.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const Headlines = lazy(() => import("./Headlines/Headlines.jsx"));
 const Scroll = lazy(() => import("./Scroll/Scroll.jsx"));
@@ -96,7 +97,7 @@ function ReadingAppearance({ pathname }) {
         <label>Reading width<Select density="compact" value={readingPreferences.measure} onChange={event => setReadingPreference('measure', Number(event.target.value))}><option value="56">Narrow</option><option value="72">Standard</option><option value="88">Wide</option></Select></label>
         <label>Scroll session<Select density="compact" value={readingPreferences.sessionBudget} onChange={event => setReadingPreference('sessionBudget', Number(event.target.value))}><option value="0">Until caught up</option><option value="30">30 items</option><option value="60">60 items</option><option value="100">100 items</option></Select></label>
         <FeedDataControls onImported={() => Promise.all([refreshWorkspace(), refreshSummary()])} />
-        {!!Object.keys(sourcePreferences).length && <div className="feed-source-preferences"><span>Adjusted sources</span>{Object.entries(sourcePreferences).map(([source, level]) => <div key={source}><span>{source} · {level}</span><button type="button" aria-label={`Reset ${source} to normal`} onClick={() => setSourcePreference(source, 'normal').catch(() => {})}>Reset</button></div>)}</div>}
+        {!!Object.keys(sourcePreferences).length && <div className="feed-source-preferences"><span>Adjusted sources</span>{Object.entries(sourcePreferences).map(([source, level]) => <div key={source}><span>{source} · {level}</span><Button bare type="button" aria-label={`Reset ${source} to normal`} onClick={() => setSourcePreference(source, 'normal').catch(() => {})}>Reset</Button></div>)}</div>}
       </div>
     </details>
   );
@@ -253,11 +254,11 @@ function FeedLayout() {
           </label>
         )}
         <NavLink to={SEARCH_PATH} aria-label="Search feed history" className={({ isActive }) => `feed-tabs__icon ${isActive ? 'active' : ''}`}>Search</NavLink>
-        <button className="feed-density-toggle" onClick={() => setDensity(density === 'compact' ? 'comfortable' : 'compact')} aria-label={`Use ${density === 'compact' ? 'comfortable' : 'compact'} density`}>
+        <Button bare className="feed-density-toggle" onClick={() => setDensity(density === 'compact' ? 'comfortable' : 'compact')} aria-label={`Use ${density === 'compact' ? 'comfortable' : 'compact'} density`}>
           {density === 'compact' ? 'Comfort' : 'Compact'}
-        </button>
+        </Button>
         <ReadingAppearance pathname={location.pathname} />
-        {(summary.pendingSync + pendingMutations) > 0 && <button className="feed-sync-status" onClick={retrySync} title="Retry synchronization" aria-label={`Retry ${summary.pendingSync + pendingMutations} pending change${summary.pendingSync + pendingMutations === 1 ? '' : 's'}`}><span aria-hidden="true">↻</span><span className="feed-sync-status__label">{summary.pendingSync + pendingMutations} pending</span></button>}
+        {(summary.pendingSync + pendingMutations) > 0 && <Button bare className="feed-sync-status" onClick={retrySync} title="Retry synchronization" aria-label={`Retry ${summary.pendingSync + pendingMutations} pending change${summary.pendingSync + pendingMutations === 1 ? '' : 's'}`}><span aria-hidden="true">↻</span><span className="feed-sync-status__label">{summary.pendingSync + pendingMutations} pending</span></Button>}
       </nav>
       <main className="feed-content" ref={scrollRef} tabIndex={-1} aria-label="Feed">
         {workspaceReady ? (

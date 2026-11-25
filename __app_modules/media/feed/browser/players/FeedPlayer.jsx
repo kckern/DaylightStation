@@ -9,6 +9,7 @@ import { getSeekMax } from './seekRange.js';
 import { formatFeedVolume } from './formatVolume.js';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import "./FeedPlayer.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 // Recreate child each call to pick up sessionLog context set by FeedApp
 function log() { return getLogger().child({ module: 'feed-player' }); }
@@ -268,13 +269,13 @@ export default function FeedPlayer({ playerData, onError, aspectRatio = '16 / 9'
         </div>
 
         {/* Play/Pause */}
-        <button
+        <Button bare
           onClick={toggle}
           aria-label={playing ? 'Pause' : 'Play'}
           style={{ background: 'none', border: 'none', color: 'var(--feed-pure-white)', cursor: 'pointer', padding: '2px', display: 'flex' }}
         >
           <UiIcon name={playing ? 'pause' : 'play'} size={20} />
-        </button>
+        </Button>
 
         {/* Time */}
         <span style={{ color: 'var(--feed-pure-white)', fontSize: '12px', fontVariantNumeric: 'tabular-nums' }}>
@@ -284,13 +285,13 @@ export default function FeedPlayer({ playerData, onError, aspectRatio = '16 / 9'
         <span style={{ flex: 1 }} />
 
         {/* Mute toggle */}
-        <button
+        <Button bare
           onClick={toggleMute}
           aria-label={muted ? 'Unmute' : 'Mute'}
           style={{ background: 'none', border: 'none', color: 'var(--feed-pure-white)', cursor: 'pointer', padding: '2px', display: 'flex' }}
         >
           <SpeakerIcon volume={volume} muted={muted} />
-        </button>
+        </Button>
 
         {/* Volume slider */}
         <input
@@ -306,13 +307,13 @@ export default function FeedPlayer({ playerData, onError, aspectRatio = '16 / 9'
         />
 
         {/* Speed */}
-        <button
+        <Button bare
           onClick={cycleSpeed}
           aria-label={`Playback speed ${speed}x`}
           style={{ background: 'none', border: '1px solid color-mix(in srgb, var(--feed-pure-white) 40%, transparent)', color: 'var(--feed-pure-white)', cursor: 'pointer', padding: '1px 6px', borderRadius: '3px', fontSize: '11px' }}
         >
           {speed}x
-        </button>
+        </Button>
       </div>
     </div>
   );

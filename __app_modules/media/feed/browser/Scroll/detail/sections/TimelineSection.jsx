@@ -1,3 +1,4 @@
+import { Button } from '@/lib/ui/Button.jsx';
 export default function TimelineSection({ data, onNavigateToItem }) {
   if (!data?.items?.length) return null;
 
@@ -7,7 +8,7 @@ export default function TimelineSection({ data, onNavigateToItem }) {
       <ol className="detail-timeline-list">
         {data.items.map(entry => (
           <li key={entry.id}>
-            <button
+            <Button bare
               type="button"
               className={`detail-timeline-entry${entry.isCurrent ? ' detail-timeline-entry--current' : ''}`}
               onClick={() => onNavigateToItem?.(entry)}
@@ -19,7 +20,7 @@ export default function TimelineSection({ data, onNavigateToItem }) {
                 <span className="detail-timeline-date">{entry.title}</span>
                 <span className="detail-timeline-preview">{entry.preview}</span>
               </span>
-            </button>
+            </Button>
           </li>
         ))}
       </ol>

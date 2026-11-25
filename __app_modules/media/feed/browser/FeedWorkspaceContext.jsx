@@ -6,6 +6,7 @@ import { DaylightAPI } from "../../../../frontend/src/lib/api.mjs";
 import getLogger from "../../../../frontend/src/lib/logging/Logger.js";
 import { createBrowserMutationQueue } from "../../../../frontend/src/lib/browserMutationQueue.js";
 import { feedQueueOwner } from "./offline/feedOfflineStore.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const FeedWorkspaceContext = createContext(null);
 const log = getLogger().child({ app: 'feed', module: 'workspace' });
@@ -472,7 +473,7 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
         message: (
           <span>
             {result.items?.some(item => item.state?.syncStatus === 'pending') ? 'Saved locally; source sync will retry. ' : 'Change saved. '}
-            {inverse && <button type="button" className="feed-toast-undo" onClick={() => mutateItems(settled, inverse, { onApply, onSettled }).catch(() => {})}>Undo</button>}
+            {inverse && <Button bare type="button" className="feed-toast-undo" onClick={() => mutateItems(settled, inverse, { onApply, onSettled }).catch(() => {})}>Undo</Button>}
           </span>
         ),
         autoClose: 5000,

@@ -4,6 +4,7 @@ import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
 import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import DetailView from "./DetailView.jsx";
 import "./DetailView.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 export default function DetailModal({ item, sections, detailActions, ogImage, ogDescription, loading, error, onRetry, onBack, onNext, onPrev, onPlay, activeMedia, playback, onNavigateToItem, onStateAction }) {
   const dialogRef = useRef(null);
@@ -44,24 +45,24 @@ export default function DetailModal({ item, sections, detailActions, ogImage, og
         {article}
       </div>
       {onPrev && (
-        <button
+        <Button bare
           type="button"
           className="detail-modal-arrow detail-modal-arrow--left"
           onClick={() => onPrev()}
           aria-label="Previous item"
         >
           ‹
-        </button>
+        </Button>
       )}
       {onNext && (
-        <button
+        <Button bare
           type="button"
           className="detail-modal-arrow detail-modal-arrow--right"
           onClick={() => onNext()}
           aria-label="Next item"
         >
           ›
-        </button>
+        </Button>
       )}
     </div>
   );

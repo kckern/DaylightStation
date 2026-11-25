@@ -8,6 +8,7 @@ import AnnotationPanel from "../Annotations/AnnotationPanel.jsx";
 import OfflineEditionButton from "../offline/OfflineEditionButton.jsx";
 import FeedLoadingIndicator from "../FeedLoadingIndicator.jsx";
 import { webLink } from "../../shared/webLink.mjs";
+import { Button } from '@/lib/ui/Button.jsx';
 
 /**
  * Single article row with collapsed/expanded accordion states.
@@ -96,7 +97,7 @@ export default function ArticleRow({ article, isNew = false, initiallyExpanded =
 
   return (
     <div ref={rowRef} className={`article-row ${expanded ? 'expanded' : ''} ${isRead ? 'read' : 'unread'}`}>
-      <button className="article-row-header" onClick={handleExpand} aria-expanded={expanded} aria-controls={`article-${encodeURIComponent(article.id)}`}>
+      <Button bare className="article-row-header" onClick={handleExpand} aria-expanded={expanded} aria-controls={`article-${encodeURIComponent(article.id)}`}>
         {faviconUrl && (
           <img className="article-favicon" src={faviconUrl} alt="" width="16" height="16" />
         )}
@@ -118,7 +119,7 @@ export default function ArticleRow({ article, isNew = false, initiallyExpanded =
             {primaryTag}
           </span>
         )}
-      </button>
+      </Button>
 
       {expanded && (
         <div className="article-expanded" id={`article-${encodeURIComponent(article.id)}`}>
@@ -130,9 +131,9 @@ export default function ArticleRow({ article, isNew = false, initiallyExpanded =
             )}
           </div>
           <div className="article-state-actions">
-            <button type="button" aria-pressed={!!article.state?.isSaved} onClick={() => onStateAction?.(article, article.state?.isSaved ? 'unsave' : 'save')}>{article.state?.isSaved ? 'Saved' : 'Save'}</button>
-            <button type="button" onClick={() => onStateAction?.(article, article.state?.isArchived ? 'unarchive' : 'archive')}>{article.state?.isArchived ? 'Restore' : 'Archive'}</button>
-            <button type="button" onClick={() => onStateAction?.(article, isRead ? 'unread' : 'read')}>{isRead ? 'Mark unread' : 'Mark read'}</button>
+            <Button bare type="button" aria-pressed={!!article.state?.isSaved} onClick={() => onStateAction?.(article, article.state?.isSaved ? 'unsave' : 'save')}>{article.state?.isSaved ? 'Saved' : 'Save'}</Button>
+            <Button bare type="button" onClick={() => onStateAction?.(article, article.state?.isArchived ? 'unarchive' : 'archive')}>{article.state?.isArchived ? 'Restore' : 'Archive'}</Button>
+            <Button bare type="button" onClick={() => onStateAction?.(article, isRead ? 'unread' : 'read')}>{isRead ? 'Mark unread' : 'Mark read'}</Button>
             <OfflineEditionButton item={article} onRemoved={() => {
               const row = rowRef.current;
               const activeElement = row?.ownerDocument?.activeElement;
@@ -166,13 +167,13 @@ export default function ArticleRow({ article, isNew = false, initiallyExpanded =
                   dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(article.content) }}
                 /> : <p ref={contentRef} tabIndex={-1} className={contentClassName}>{article.preview || 'No article text is available.'}</p>}
               {overflows && !fullHeight && (
-                <button className="article-readmore" onClick={(e) => {
+                <Button bare className="article-readmore" onClick={(e) => {
                   e.stopPropagation();
                   readMoreOwnsFocus.current = document.activeElement === e.currentTarget;
                   setFullHeight(true);
                 }}>
                   Read more
-                </button>
+                </Button>
               )}
               {sourceLink && (
                 <a

@@ -4,6 +4,7 @@ import { localDateKey } from "../../../../frontend/src/lib/calendarDay.js";
 import getLogger from "../../../../frontend/src/lib/logging/Logger.js";
 import { useRetryRegion } from "../../../../frontend/src/lib/ui/useRetryRegion.js";
 import { feedQueueOwner } from "./offline/feedOfflineStore.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const log = getLogger().child({ app: 'feed', module: 'data-controls' });
 
@@ -113,8 +114,8 @@ export default function FeedDataControls({ onImported }) {
     <div className="feed-data-controls">
       <span>Portable data</span>
       <div>
-        <button type="button" disabled={busy} onClick={exportData}>Export</button>
-        <button type="button" disabled={busy} onClick={() => inputRef.current?.click()}>Import</button>
+        <Button bare type="button" disabled={busy} onClick={exportData}>Export</Button>
+        <Button bare type="button" disabled={busy} onClick={() => inputRef.current?.click()}>Import</Button>
         <input ref={inputRef} type="file" accept="application/json,.json" onChange={importData} hidden />
       </div>
       {status && (
@@ -123,7 +124,7 @@ export default function FeedDataControls({ onImported }) {
           {refreshFailed && (
             <>
               <small>The import succeeded, but the current view could not refresh.</small>
-              <button type="button" disabled={busy} onClick={retry}>Refresh view</button>
+              <Button bare type="button" disabled={busy} onClick={retry}>Refresh view</Button>
             </>
           )}
         </div>

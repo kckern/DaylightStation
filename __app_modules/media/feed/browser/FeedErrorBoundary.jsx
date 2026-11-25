@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import getLogger from "../../../../frontend/src/lib/logging/Logger.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const log = getLogger().child({ app: 'feed', module: 'error-boundary' });
 
@@ -29,8 +30,8 @@ export default class FeedErrorBoundary extends Component {
         <h1>This view couldn’t load</h1>
         <p>Your reading state is safe. Try the view again, or reload if the problem continues.</p>
         <div className="feed-error__actions">
-          <button type="button" onClick={() => this.setState({ error: null })}>Try again</button>
-          <button type="button" onClick={() => window.location.reload()}>Reload Feed</button>
+          <Button bare type="button" onClick={() => this.setState({ error: null })}>Try again</Button>
+          <Button bare type="button" onClick={() => window.location.reload()}>Reload Feed</Button>
         </div>
       </section>
     );

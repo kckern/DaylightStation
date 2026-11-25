@@ -5,6 +5,7 @@ import { useFocusAfterRemoval, useFocusRegion } from "../../../../../frontend/sr
 import "./Headlines.scss";
 import { webLink } from "../../shared/webLink.mjs";
 import { safeImage } from "../Scroll/cards/utils.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 // Default neutral color palette (used if no col_colors in config)
 const DEFAULT_COL_COLOR = 'hsl(220, 15%, 35%)'; // data-color: neutral column header default
@@ -75,7 +76,7 @@ export function SourcePanel({ source, col, totalCols, paywallProxy, onRefresh, o
         <span className="source-meta">
           {source.lastHarvest ? formatTime(source.lastHarvest) : ''}
         </span>
-        <button
+        <Button bare
           className="source-refresh-btn"
           onClick={handleRefresh}
           disabled={refreshing}
@@ -83,7 +84,7 @@ export function SourcePanel({ source, col, totalCols, paywallProxy, onRefresh, o
           aria-label={`Refresh ${source.label}`}
         >
           {refreshing ? '...' : '↻'}
-        </button>
+        </Button>
       </div>
       {items.length > 0 && (
         <ul className="source-headlines">
@@ -122,9 +123,9 @@ export function SourcePanel({ source, col, totalCols, paywallProxy, onRefresh, o
                   {smartQuotes(item.title)}
                 </a>
                 <div className="headline-quick-actions">
-                  <button type="button" aria-label={`${item.state?.isSaved ? 'Unsave' : 'Save'} ${item.title}`} aria-pressed={!!item.state?.isSaved} onClick={() => onStateAction?.(item, item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? '★' : '☆'}</button>
-                  <button type="button" aria-label={`Archive ${item.title}`} onClick={() => onStateAction?.(item, 'archive')}>×</button>
-                  <button type="button" aria-label={`Mark ${item.state?.isRead ? 'unread' : 'read'}: ${item.title}`} onClick={() => onStateAction?.(item, item.state?.isRead ? 'unread' : 'read')}>{item.state?.isRead ? '○' : '●'}</button>
+                  <Button bare type="button" aria-label={`${item.state?.isSaved ? 'Unsave' : 'Save'} ${item.title}`} aria-pressed={!!item.state?.isSaved} onClick={() => onStateAction?.(item, item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? '★' : '☆'}</Button>
+                  <Button bare type="button" aria-label={`Archive ${item.title}`} onClick={() => onStateAction?.(item, 'archive')}>×</Button>
+                  <Button bare type="button" aria-label={`Mark ${item.state?.isRead ? 'unread' : 'read'}: ${item.title}`} onClick={() => onStateAction?.(item, item.state?.isRead ? 'unread' : 'read')}>{item.state?.isRead ? '○' : '●'}</Button>
                 </div>
                 {activePreview === previewId && <div className="headline-tooltip" aria-hidden="true">
                   <div className="headline-tooltip-header">
@@ -144,7 +145,7 @@ export function SourcePanel({ source, col, totalCols, paywallProxy, onRefresh, o
           })}
         </ul>
       )}
-      {refreshError && <div className="source-refresh-error" role="alert">Refresh failed for {source.label}. <button type="button" aria-label={`Try again: refresh ${source.label}`} disabled={refreshing} onClick={handleRefresh}>Try again</button></div>}
+      {refreshError && <div className="source-refresh-error" role="alert">Refresh failed for {source.label}. <Button bare type="button" aria-label={`Try again: refresh ${source.label}`} disabled={refreshing} onClick={handleRefresh}>Try again</Button></div>}
     </div>
   );
 }

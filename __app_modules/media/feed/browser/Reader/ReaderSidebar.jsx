@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { Button } from '@/lib/ui/Button.jsx';
 
 /**
  * Sidebar with collapsible categories and feed filter toggles.
@@ -66,36 +67,36 @@ export default function ReaderSidebar({ feeds, loaded, activeFeeds, onToggleFeed
     <div className="reader-sidebar">
       <h4 className="reader-sidebar-title">Feeds</h4>
       {activeFeeds.size > 0 && (
-        <button className="reader-view-all" onClick={onClearFilters}>View All</button>
+        <Button bare className="reader-view-all" onClick={onClearFilters}>View All</Button>
       )}
       {grouped.map(([category, catFeeds]) => {
         const pressed = categoryPressState(catFeeds);
         return (
           <div key={category} className="reader-category">
             <div className={`reader-category-header ${pressed === true ? 'active' : ''}`}>
-              <button
+              <Button bare
                 type="button"
                 className={`reader-category-arrow ${collapsed[category] ? 'collapsed' : ''}`}
                 onClick={() => toggleCollapse(category)}
                 aria-expanded={!collapsed[category]}
                 aria-label={`${collapsed[category] ? 'Expand' : 'Collapse'} ${category}`}
-              >▾</button>
-              <button
+              >▾</Button>
+              <Button bare
                 type="button"
                 className="reader-category-label"
                 onClick={() => handleCategoryClick(catFeeds)}
                 aria-pressed={pressed}
-              >{category}</button>
+              >{category}</Button>
             </div>
             {!collapsed[category] && catFeeds.map(feed => (
-              <button
+              <Button bare
                 key={feed.id}
                 className={`reader-feed-item ${activeFeeds.has(feed.id) ? 'active' : ''}`}
                 onClick={() => handleFeedClick(feed.id)}
                 aria-pressed={activeFeeds.has(feed.id)}
               >
                 <span aria-hidden="true">{activeFeeds.has(feed.id) ? '✓' : '○'}</span> {feed.title}
-              </button>
+              </Button>
             ))}
           </div>
         );

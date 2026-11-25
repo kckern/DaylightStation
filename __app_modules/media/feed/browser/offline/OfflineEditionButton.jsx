@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { notifications } from '@mantine/notifications';
 import { getOfflineEdition, removeOfflineEdition, saveOfflineEdition } from "./feedOfflineStore.js";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const log = getLogger().child({ app: 'feed', module: 'offline-edition' });
 
@@ -75,9 +76,9 @@ export default function OfflineEditionButton({ item, detail = null, onRemoved, a
   };
 
   return <>
-    <button type="button" aria-pressed={downloaded} aria-busy={busy || checking} disabled={busy || checking} onClick={toggle}>
+    <Button bare type="button" aria-pressed={downloaded} aria-busy={busy || checking} disabled={busy || checking} onClick={toggle}>
       {busy ? 'Working…' : checking ? 'Checking…' : lookupFailed ? 'Retry check' : downloaded ? 'Downloaded' : 'Download'}
-    </button>
+    </Button>
     {detail && announce && <span className="feed-visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>}
   </>;
 }
