@@ -101,4 +101,101 @@ describe('useHotkey', () => {
     press('k', { metaKey: true });
     expect(fn).not.toHaveBeenCalled();
   });
+
+  describe('options', () => {
+    const type = (el, key, opts = {}) =>
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...opts }));
+
+    it('capture runs before a bubble-phase document handler that stops propagation', () => {
+      const fn = vi.fn();
+      const stop = e => e.stopPropagation();
+      const child = document.createElement('div');
+      document.body.appendChild(child);
+      child.addEventListener('keydown', stop);
+      renderHook(() => useHotkey('x', fn, { capture: true }));
+      type(child, 'x');
+      expect(fn).toHaveBeenCalledTimes(1);
+      child.remove();
+    });
+
+    it('target window sees events dispatched on window only when asked', () => {
+      const onDoc = vi.fn();
+      const onWin = vi.fn();
+      renderHook(() => { useHotkey('x', onDoc); useHotkey('x', onWin, { target: 'window' }); });
+      type(window, 'x');
+      expect(onDoc).not.toHaveBeenCalled();
+      expect(onWin).toHaveBeenCalledTimes(1);
+    });
+
+    it('allowRepeat is off by default', () => {
+      const a = vi.fn(); const b = vi.fn();
+      renderHook(() => { useHotkey('j', a); useHotkey('j', b, { allowRepeat: true }); });
+      press('j', { repeat: true });
+      expect(a).not.toHaveBeenCalled();
+      expect(b).toHaveBeenCalledTimes(1);
+    });
+
+    it('allowModifiers lets a plain key fire with ctrl or alt held', () => {
+      const plain = vi.fn(); const any = vi.fn();
+      renderHook(() => { useHotkey('k', plain); useHotkey('k', any, { allowModifiers: true }); });
+      press('k', { ctrlKey: true });
+      press('k', { altKey: true });
+      expect(plain).not.toHaveBeenCalled();
+      expect(any).toHaveBeenCalledTimes(2);
+    });
+
+    it('preventDefault: false leaves the event unprevented; default prevents', () => {
+      renderHook(() => { useHotkey('p', () => {}, { preventDefault: false }); });
+      const e = new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true });
+      document.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(false);
+      renderHook(() => useHotkey('q', () => {}));
+      const e2 = new KeyboardEvent('keydown', { key: 'q', bubbles: true, cancelable: true });
+      document.dispatchEvent(e2);
+      expect(e2.defaultPrevented).toBe(true);
+    });
+
+    it('stopPropagation stops later listeners', () => {
+      const later = vi.fn();
+      window.addEventListener('keydown', later);
+      renderHook(() => useHotkey('s', () => {}, { stopPropagation: true }));
+      press('s');
+      expect(later).not.toHaveBeenCalled();
+      window.removeEventListener('keydown', later);
+    });
+
+    it('ignoreTypingTargets: false fires from an input; default does not', () => {
+      const def = vi.fn(); const open = vi.fn();
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      renderHook(() => { useHotkey('t', def); useHotkey('t', open, { ignoreTypingTargets: false }); });
+      input.focus();
+      type(input, 't');
+      expect(def).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledTimes(1);
+      input.remove();
+    });
+
+    it('ignoreDefaultPrevented: false handles an event another listener claimed', () => {
+      const def = vi.fn(); const claimed = vi.fn();
+      const claim = e => e.preventDefault();
+      document.addEventListener('keydown', claim);
+      renderHook(() => { useHotkey('d', def); useHotkey('d', claimed, { ignoreDefaultPrevented: false }); });
+      press('d');
+      document.removeEventListener('keydown', claim);
+      expect(def).not.toHaveBeenCalled();
+      expect(claimed).toHaveBeenCalledTimes(1);
+    });
+
+    it('key function matches a dynamic set, as option or as the combo', () => {
+      const letters = vi.fn(); const asCombo = vi.fn();
+      renderHook(() => {
+        useHotkey(null, letters, { key: e => 'abc'.includes(e.key) });
+        useHotkey(e => e.key === 'z', asCombo);
+      });
+      press('b'); press('q'); press('z');
+      expect(letters).toHaveBeenCalledTimes(1);
+      expect(asCombo).toHaveBeenCalledTimes(1);
+    });
+  });
 });

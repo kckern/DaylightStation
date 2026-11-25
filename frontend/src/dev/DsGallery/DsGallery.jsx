@@ -3,7 +3,8 @@
 // Every DS primitive in every state on one page — the standing visual
 // verification surface. Dev-only route; lazy-loaded so it never rides in
 // the main bundle.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useHotkey } from '../../lib/hooks/useHotkey.js';
 import { Checkbox, Chip, Group, Menu, Radio, Stack, TextInput } from '@mantine/core';
 import { IconAdjustments, IconLayoutDashboard, IconListCheck } from '@tabler/icons-react';
 import {
@@ -60,6 +61,44 @@ function OverlayExamples() {
               <SubmitButton pending={saving}>Save</SubmitButton>
             </Stack>
           </form>
+        </FormDialog>
+      </SectionCard>
+    </Demo>
+  );
+}
+
+// Options an app reaches for when it replaces a Mantine modal or a hand-built button.
+function ResidualExamples() {
+  const [overToasts, setOverToasts] = useState(false);
+  const [noReturn, setNoReturn] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogState, setDialogState] = useState('ref not read');
+  const [hotkeyLast, setHotkeyLast] = useState('none yet');
+  const dialogRef = useRef(null);
+  useHotkey(null, event => { setHotkeyLast(event.key); }, {
+    key: event => /^[a-d]$/i.test(event.key), target: 'window', capture: true, preventDefault: false,
+  });
+  return (
+    <Demo primitives="Button Sheet FormDialog">
+      <SectionCard title="Shared-layer options">
+        <Stack gap="var(--ds-space-sm)">
+          <Group gap="var(--ds-space-sm)">
+            <Button bare className="ds-gallery-bare" data-testid="gallery-bare" onClick={() => setHotkeyLast('bare click')}>Bare button</Button>
+            <Button density="compact" variant="secondary" onClick={() => setOverToasts(true)}>Sheet above toasts</Button>
+            <Button density="compact" variant="secondary" onClick={() => setNoReturn(true)}>Sheet without focus return</Button>
+            <Button density="compact" variant="secondary" onClick={() => setDialogOpen(true)}>Dialog with ref</Button>
+          </Group>
+          <p>Hotkey (a to d, any phase, any target): {hotkeyLast}</p>
+        </Stack>
+        <Sheet open={overToasts} onClose={() => setOverToasts(false)} title="Above toasts" layer="toast-above">
+          <p>This sheet stacks over the toast region.</p>
+        </Sheet>
+        <Sheet open={noReturn} onClose={() => setNoReturn(false)} title="No focus return" returnFocus={false}>
+          <p>Closing leaves focus where the caller puts it.</p>
+        </Sheet>
+        <FormDialog ref={dialogRef} opened={dialogOpen} onClose={() => setDialogOpen(false)} title="Dialog with ref"
+          onEnterTransitionEnd={() => setDialogState(dialogRef.current ? 'ref reached the dialog' : 'ref empty')}>
+          <p data-testid="gallery-dialog-ref">{dialogState}</p>
         </FormDialog>
       </SectionCard>
     </Demo>
@@ -221,6 +260,7 @@ export default function DsGallery() {
                 <DateStepper date={date} onChange={setDate} max="2026-09-02" />
               </SectionCard></Demo>
               <OverlayExamples />
+              <ResidualExamples />
               <FeedbackExamples />
               <KioskExamples />
             </div>

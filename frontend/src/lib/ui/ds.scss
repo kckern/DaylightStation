@@ -145,6 +145,8 @@ html[data-browser-app-viewport] {
   position: fixed; z-index: 300;
   inset: var(--browser-safe-area-top) var(--browser-safe-area-right)
     var(--browser-safe-area-bottom) var(--browser-safe-area-left);
+  // Above the toast region (350), for a sheet that replaced a Mantine modal at 360.
+  &--toast-above { z-index: 360; }
 
   &__scrim {
     position: fixed; inset: 0;

@@ -15,8 +15,14 @@ import './ds.scss';
  * default. Use `placement="side"` for a desktop drill-in or
  * `placement="fullscreen"` for an edge-to-edge camera stage. A visible sheet
  * registers on the dismiss stack and locks its frame and the document.
+ *
+ * `returnFocus={false}` skips returning focus to the opener (and to the
+ * fallback target) on close; the caller then owns where focus lands.
+ * `layer="toast-above"` stacks the sheet over the toast region (z 360, toasts
+ * are 350) so its toasts and Try again controls stay reachable beneath it only
+ * when the sheet is closed; the default layer sits below toasts (z 300).
  */
-export function Sheet({ open, onClose, title, children, placement = 'center', scrollRef, returnFocusRef, getFallbackFocusTarget }) {
+export function Sheet({ open, onClose, title, children, placement = 'center', scrollRef, returnFocusRef, getFallbackFocusTarget, returnFocus = true, layer = 'default' }) {
   const overlaysActive = useViewOverlaysActive();
   const visible = open && overlaysActive;
   const sheetRef = useKeyboardViewport(visible);
@@ -24,13 +30,16 @@ export function Sheet({ open, onClose, title, children, placement = 'center', sc
   const setPanelRef = useMergedRef(panelRef, scrollRef);
   const closeRef = useRef(null);
   useDismissLayer(open, onClose, { isActive: () => visible });
-  useOverlayFocusReturn(open, returnFocusRef, getFallbackFocusTarget);
+  useOverlayFocusReturn(open && returnFocus, returnFocusRef, getFallbackFocusTarget);
   useOverlayScrollLock(visible);
   const handleKeys = useDialogFocus(visible, panelRef, closeRef);
 
   if (!open) return null;
-  const className = placement === 'side' || placement === 'fullscreen'
-    ? `ds-sheet ds-sheet--${placement}` : 'ds-sheet';
+  const className = [
+    'ds-sheet',
+    placement === 'side' || placement === 'fullscreen' ? `ds-sheet--${placement}` : '',
+    layer === 'toast-above' ? 'ds-sheet--toast-above' : '',
+  ].filter(Boolean).join(' ');
   return (
     <div ref={sheetRef} className={className} hidden={!visible} role="dialog" aria-modal={visible || undefined} aria-label={title}>
       <div className="ds-sheet__scrim" onClick={onClose} />

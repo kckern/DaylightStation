@@ -48,4 +48,15 @@ describe('DsGallery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Info toast' }));
     expect(await screen.findByText('Saved.')).toBeTruthy();
   });
+
+  it('shows the shared-layer options: bare button, sheet layer, dialog ref', async () => {
+    const { container } = renderGallery();
+    const bare = screen.getByTestId('gallery-bare');
+    expect(bare.className).toContain('ds-bare');
+    expect(bare.querySelector('.ds-touch__label')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sheet above toasts' }));
+    expect(container.ownerDocument.querySelector('.ds-sheet--toast-above')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Dialog with ref', hidden: true }));
+    expect(await screen.findByTestId('gallery-dialog-ref')).toBeTruthy();
+  });
 });
