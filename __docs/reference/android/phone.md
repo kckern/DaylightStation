@@ -1767,6 +1767,15 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Following a playlist share (shell 262).** A playlist is `pl-` and eight hex digits; the send answer's
+  `share:{kind:'playlist', playlistId}` is the hand-off's id (`ShareStart` and `ShareHandoff` accept both `s<12hex>` and
+  `pl-<8hex>`, and `share:pl-<8hex>` as a content id). The payload's `share-status` op takes a playlist id (and `held`,
+  the content id the screen's player holds): `GET /api/v1/share/playlists/<pl>` picks the CURRENT item
+  (`SharePlaylistFollow.current`: the item the screen holds, else the first with a job, else the first), asks that
+  item's own `/share/jobs/<jobId>`, and answers it with a `playlist:{index, count, title}` place; an item whose job the
+  screen has not created yet reads as starting (quickstart wording, no download); `supersededBy` reads as a failed job
+  "Replaced by a newer share on <screen>". The Starting frame shows "1 of 24 · <playlist title>" on a second line.
+  Not built: the per-item Starting frame on a skip, and "This phone" playing `share:pl-<id>` as the local queue.
 - **YouTube playlist shares, the sheet (shell 261).** The preview's `kind: playlist` (count, `capped`, the backend's
   note) or a video's `playlist:{title, count}` reaches the sheet. A playlist link's card reads "Playlist · 24 videos"
   (and the note when capped); a video inside a playlist reads "From <playlist> · 24 videos" under its own card, with a

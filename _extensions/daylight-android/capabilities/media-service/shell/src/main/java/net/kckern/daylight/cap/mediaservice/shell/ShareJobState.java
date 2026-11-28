@@ -31,10 +31,17 @@ final class ShareJobState {
     final long readyAt;
     /** A quickstart share: the screen starts streaming within about a second and swaps to the file itself, so there is no download to show. */
     final boolean quickstart;
+    /** A playlist share's place: the current item's index (0-based), the count and the playlist's title; count 0 when this is not a playlist. */
+    final int playlistIndex, playlistCount;
+    final String playlistTitle;
 
     private ShareJobState(Kind kind, float progress, String failure, boolean retrying, String title, String channel, String thumbnail,
-                          String stage, String target, int durationSec, int errors, long errorSince, long readyAt, boolean quickstart) {
+                          String stage, String target, int durationSec, int errors, long errorSince, long readyAt, boolean quickstart,
+                          int playlistIndex, int playlistCount, String playlistTitle) {
         this.quickstart = quickstart;
+        this.playlistIndex = playlistIndex;
+        this.playlistCount = playlistCount;
+        this.playlistTitle = playlistTitle == null ? "" : playlistTitle;
         this.kind = kind;
         this.progress = progress;
         this.failure = failure == null ? "" : failure;
@@ -52,7 +59,7 @@ final class ShareJobState {
 
     /** A job just started: fetching, from nothing. */
     static ShareJobState start() {
-        return new ShareJobState(Kind.FETCHING, 0f, "", false, "", "", "", "", "", 0, 0, -1, -1, false);
+        return new ShareJobState(Kind.FETCHING, 0f, "", false, "", "", "", "", "", 0, 0, -1, -1, false, 0, 0, "");
     }
 
     boolean terminal() { return kind == Kind.FAILED || kind == Kind.GONE; }
@@ -60,7 +67,7 @@ final class ShareJobState {
     boolean handOff() { return kind == Kind.READY || kind == Kind.STREAMING; }
 
     private ShareJobState with(Kind k, float p, String failure, boolean retrying, int errors, long errorSince, long readyAt) {
-        return new ShareJobState(k, p, failure, retrying, title, channel, thumbnail, stage, target, durationSec, errors, errorSince, readyAt, quickstart);
+        return new ShareJobState(k, p, failure, retrying, title, channel, thumbnail, stage, target, durationSec, errors, errorSince, readyAt, quickstart, playlistIndex, playlistCount, playlistTitle);
     }
 
     /** The same live job asked for again (a retry that reused it): what was known stays, the error streak and the ready clock start again. */
@@ -90,7 +97,10 @@ final class ShareJobState {
         ShareJobState words = new ShareJobState(kind, p, failure, false,
                 text(job, "title", title), text(job, "channel", channel), text(job, "thumbnail", thumbnail),
                 text(job, "stage", stage), text(job, "target", target), seconds(job, durationSec), 0, -1, readyAt,
-                quickstart || job.optBoolean("quickstart", false));
+                quickstart || job.optBoolean("quickstart", false),
+                job.optJSONObject("playlist") != null ? job.optJSONObject("playlist").optInt("index", 0) : playlistIndex,
+                job.optJSONObject("playlist") != null ? job.optJSONObject("playlist").optInt("count", 0) : playlistCount,
+                job.optJSONObject("playlist") != null ? job.optJSONObject("playlist").optString("title", "") : playlistTitle);
         switch (state) {
             case "failed": {
                 String code = job.isNull("failure") ? "other" : job.optString("failure", "other");
@@ -116,7 +126,7 @@ final class ShareJobState {
 
     static boolean known(String code) {
         return "unavailable".equals(code) || "fetch-failed".equals(code) || "screen-unreachable".equals(code)
-                || "stale".equals(code) || "other".equals(code);
+                || "stale".equals(code) || "superseded".equals(code) || "other".equals(code);
     }
 
     private static String text(JSONObject o, String key, String before) {

@@ -36,7 +36,7 @@ public final class ShareHandoff {
     /** Int: the video's length in whole seconds. Optional; absent when unknown. */
     public static final String EXTRA_SHARE_DURATION_SEC = "net.kckern.daylight.EXTRA_SHARE_DURATION_SEC";
 
-    private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}");
+    private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}|pl-[0-9a-f]{8}");
     private static final Pattern TARGET = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
 
     private ShareHandoff() { }

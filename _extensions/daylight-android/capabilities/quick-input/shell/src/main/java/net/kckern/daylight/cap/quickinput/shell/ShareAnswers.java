@@ -105,6 +105,13 @@ final class ShareAnswers {
             if (ok && "sent".equals(state)) {
                 JSONObject share = reply.optJSONObject("share");
                 if (share != null && "journal".equals(share.optString("kind", ""))) return new Send(Kind.SENT, null, "journal", null);
+                // A playlist share: its id (pl- and eight hex digits) is the hand-off's job, so Now playing follows the playlist.
+                if (share != null && "playlist".equals(share.optString("kind", ""))) {
+                    String pl = share.optString("playlistId", "");
+                    String pt = share.optString("target", "");
+                    boolean okPl = pl.matches("pl-[0-9a-f]{8}") && pt.matches("[a-z0-9][a-z0-9-]{0,31}");
+                    return new Send(Kind.SENT, okPl ? pl : null, okPl ? pt : null, null);
+                }
                 String job = share == null ? null : share.optString("jobId", "");
                 String target = share == null ? null : share.optString("target", "");
                 boolean ours = job != null && job.matches("s[0-9a-f]{12}") && target != null && target.matches("[a-z0-9][a-z0-9-]{0,31}");

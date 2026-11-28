@@ -359,6 +359,8 @@ public final class MediaServiceCapability implements Capability {
      */
     private Outcome shareStatus(JSONObject request) throws Exception {
         String job = Json.str(request, "jobId");
+        String playlist = SharePlaylistFollow.idOf(job);
+        if (!playlist.isEmpty()) return playlistStatus(playlist, Json.str(request, "held"));
         if (!SHARE_JOB.matcher(job).matches()) return failure(400, "bad_request");
         ShareReply r = api.shareStatus(job);
         health.answered();
@@ -367,6 +369,30 @@ public final class MediaServiceCapability implements Capability {
         JSONObject body = r.status >= 200 && r.status < 300 ? parseObject(r.body) : null;
         if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", r.status));
         return new Outcome(200, Replies.ok().put("result", "ok").put("job", body));
+    }
+
+    /**
+     * A YouTube playlist share, for the same poll: the playlist's status picks the CURRENT item (the one the screen
+     * holds: {@code held}), and the answer is that item's own job, annotated with its place in the playlist; an item
+     * whose job the screen has not created yet reads as still starting. A gone playlist is "gone".
+     */
+    private Outcome playlistStatus(String playlist, String held) throws Exception {
+        ShareReply pr = api.sharePlaylist(playlist);
+        health.answered();
+        if (pr.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
+        JSONObject body = pr.status >= 200 && pr.status < 300 ? parseObject(pr.body) : null;
+        if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", pr.status));
+        org.json.JSONArray items = body.optJSONArray("items");
+        int pos = SharePlaylistFollow.current(items, playlist, held);
+        if (pos < 0) return new Outcome(200, Replies.ok().put("result", "ok").put("job", SharePlaylistFollow.statusFor(body, 0, null)));
+        String itemJob = SharePlaylistFollow.jobOf(items, pos);
+        JSONObject job = null;
+        if (SHARE_JOB.matcher(itemJob).matches()) {
+            ShareReply jr = api.shareStatus(itemJob);
+            JSONObject jb = jr.status >= 200 && jr.status < 300 ? parseObject(jr.body) : null;
+            if (jb != null) job = jb;
+        }
+        return new Outcome(200, Replies.ok().put("result", "ok").put("job", SharePlaylistFollow.statusFor(body, pos, job)));
     }
 
     /**

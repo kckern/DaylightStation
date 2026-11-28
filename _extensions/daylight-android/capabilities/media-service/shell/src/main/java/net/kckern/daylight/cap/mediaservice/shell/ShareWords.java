@@ -27,6 +27,7 @@ final class ShareWords {
             case "fetch-failed": return "Couldn't get that video";
             case "screen-unreachable": return (screenName == null || screenName.isEmpty() ? "The screen" : screenName) + " didn't start";
             case "stale": return "That share was too old";
+            case "superseded": return "Replaced by a newer share on " + (screenName == null || screenName.isEmpty() ? "the screen" : screenName);
             case "gone": return "That share is no longer there";
             case UNREACHABLE: return "Can't reach home";
             case SLOW: return "That's taking too long";
@@ -55,6 +56,13 @@ final class ShareWords {
             default:
                 return failure(codeOf(s), screenName);
         }
+    }
+
+    /** A playlist share's second line: "1 of 24 \u00b7 <playlist title>" (the item's place is shown from 1); "" for one video. */
+    static String playlistLine(ShareJobState s) {
+        if (s.playlistCount <= 0) return "";
+        String place = (s.playlistIndex + 1) + " of " + s.playlistCount;
+        return s.playlistTitle.isEmpty() ? place : place + " \u00b7 " + s.playlistTitle;
     }
 
     /** The failure code of a failed or gone job ("" for one still going). A gone job reads as too old. */

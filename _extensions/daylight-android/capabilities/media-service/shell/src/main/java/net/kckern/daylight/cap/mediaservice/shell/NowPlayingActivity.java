@@ -1674,7 +1674,7 @@ public class NowPlayingActivity extends Activity {
         shareAsked = true;
         io.execute(() -> {
             JSONObject reply = null;
-            try { reply = new JSONObject(media.shareStatus(job, 6000)); } catch (Exception unreachable) { /* the run counts it */ }
+            try { reply = new JSONObject(media.shareStatus(job, run.isPlaylist() ? heldContentId() : "", 6000)); } catch (Exception unreachable) { /* the run counts it */ }
             final JSONObject answer = reply;
             main.post(() -> onShareReply(run, job, answer));
         });
@@ -1689,7 +1689,7 @@ public class NowPlayingActivity extends Activity {
         if (s != null && s.isShare() && !s.shareFailed()) {
             if (!run.title().equals(s.title) || (s.art.isEmpty() && !run.art().isEmpty())) showShareStart(s.askedAt);
             s = starting;
-            if (s != null) s.live(run.line(targetName));
+            if (s != null) s.live(run.liveWords(targetName));
         }
         switch (step.act) {
             case PLAY_HERE:

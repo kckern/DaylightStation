@@ -76,6 +76,8 @@ final class ShareRun {
     static boolean isShareRequest(String mediaId) { return mediaId != null && mediaId.startsWith("p:share:"); }
 
     String jobId() { return jobId; }
+
+    boolean isPlaylist() { return jobId.startsWith("pl-"); }
     String target() { return target; }
     boolean onThisPhone() { return NowPlayingActivity.LOCAL.equals(target); }
     String contentId() { return "share:" + jobId; }
@@ -144,6 +146,15 @@ final class ShareRun {
 
     /** The live line while the share is on its way. */
     String line(String screenName) { return ShareWords.line(state, onThisPhone(), screenName); }
+
+    /** A playlist's second line ("1 of 24 \u00b7 Piano lessons"), or "". */
+    String playlistLine() { return ShareWords.playlistLine(state); }
+
+    /** The Starting frame's live words: the line, then the playlist's place on a second line when it is one. */
+    String liveWords(String screenName) {
+        String second = playlistLine();
+        return second.isEmpty() ? line(screenName) : line(screenName) + "\n" + second;
+    }
 
     /** One answer of the status op, or null when none came. */
     Step onReply(JSONObject reply, long now) { return onReply(reply, now, ""); }

@@ -115,6 +115,9 @@ interface MediaApi {
      */
     default ShareReply shareStatus(String jobId) throws Exception { throw new Refused("share", 404); }
 
+    /** GET /api/v1/share/playlists/<pl-id>: a YouTube playlist share (its items and their jobs), or 404 {state:'gone'}. */
+    default ShareReply sharePlaylist(String playlistId) throws Exception { throw new Refused("share", 404); }
+
     /** POST /api/v1/share/jobs/<id>/retry {target?}: the new (or same) job, or why not. Same contract as {@link #shareStatus}. */
     default ShareReply shareRetry(String jobId, String target) throws Exception { throw new Refused("share retry", 404); }
 }

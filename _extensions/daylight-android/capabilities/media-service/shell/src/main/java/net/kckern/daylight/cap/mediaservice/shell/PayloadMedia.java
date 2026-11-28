@@ -177,8 +177,13 @@ final class PayloadMedia {
     }
 
     /** A shared video's job: {ok, result:"ok", job} | {ok, result:"gone"} | {ok, result:"error"}; a 502 when home is not reached. */
-    String shareStatus(String jobId, long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "share-status").put("jobId", jobId).toString(), waitMs);
+    String shareStatus(String jobId, long waitMs) throws Exception { return shareStatus(jobId, "", waitMs); }
+
+    /** {@code held}: the content id the target's player holds, so a playlist follows the item the screen is on. */
+    String shareStatus(String jobId, String held, long waitMs) throws Exception {
+        JSONObject req = new JSONObject().put("op", "share-status").put("jobId", jobId);
+        if (held != null && !held.isEmpty()) req.put("held", held);
+        return port.call(req.toString(), waitMs);
     }
 
     /**

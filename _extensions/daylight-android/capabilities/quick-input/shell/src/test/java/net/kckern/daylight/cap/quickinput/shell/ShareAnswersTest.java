@@ -113,4 +113,15 @@ public class ShareAnswersTest {
         ShareAnswers.Preview gone = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"kind\":\"playlist\",\"failure\":\"playlist-unavailable\",\"message\":\"Private\"}}");
         assertEquals("playlist-unavailable", gone.failure);
     }
+
+    @Test public void aPlaylistSendAnswerHandsOffThePlaylistId() {
+        ShareAnswers.Send sent = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\",\"share\":{\"kind\":\"playlist\",\"provider\":\"youtube\",\"target\":\"office\","
+                + "\"playlistId\":\"pl-1a2b3c4d\",\"contentId\":\"share:pl-1a2b3c4d\",\"count\":24,\"total\":30,\"capped\":false}}");
+        assertEquals(ShareAnswers.Kind.SENT, sent.kind);
+        assertEquals("pl-1a2b3c4d", sent.jobId);
+        assertEquals("office", sent.target);
+        ShareAnswers.Send bad = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\",\"share\":{\"kind\":\"playlist\",\"target\":\"office\",\"playlistId\":\"nope\"}}");
+        assertEquals(ShareAnswers.Kind.SENT, bad.kind);
+        assertNull(bad.jobId);
+    }
 }

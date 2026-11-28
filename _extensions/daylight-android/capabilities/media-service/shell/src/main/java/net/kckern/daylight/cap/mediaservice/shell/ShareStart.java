@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
  * short lowercase id, a cover is a web address. Anything else is no hand-off. Pure.
  */
 final class ShareStart {
-    private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}");
+    private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}|pl-[0-9a-f]{8}");
     private static final Pattern TARGET = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
     static final String DEFAULT_TITLE = "Shared video";
     private static final int MAX_DURATION_SEC = 7 * 24 * 3600;
@@ -35,7 +35,9 @@ final class ShareStart {
     }
 
     /** The hand-off, or null when the job or the target is not one. */
-    static ShareStart of(String jobId, String target, String title, String art, String channel, int durationSec) {
+    static ShareStart of(String rawJobId, String target, String title, String art, String channel, int durationSec) {
+        // A playlist's content id ("share:pl-1a2b3c4d") is the same hand-off as its bare id.
+        String jobId = rawJobId != null && rawJobId.startsWith("share:") ? rawJobId.substring(6) : rawJobId;
         if (jobId == null || !JOB.matcher(jobId).matches()) return null;
         if (target == null || !TARGET.matcher(target).matches() || NowPlayingActivity.LOCAL.equals(target)) return null;
         String t = clean(title, 200);
@@ -72,6 +74,9 @@ final class ShareStart {
 
     /** The play request id: a leaf with no container. */
     String mediaId() { return "p:" + contentId(); }
+
+    /** A YouTube playlist share (pl- and eight hex digits) rather than one video's job. */
+    boolean isPlaylist() { return jobId.startsWith("pl-"); }
 
     boolean onThisPhone() { return NowPlayingActivity.LOCAL.equals(target); }
 }

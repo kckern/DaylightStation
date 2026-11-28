@@ -141,4 +141,28 @@ public class ShareOpsTest {
         api.shareRetryCode = 500;
         assertEquals("error", retry(JOB, null).getString("result"));
     }
+
+    @Test public void aPlaylistsStatusIsItsCurrentItemsJobWithItsPlace() throws Exception {
+        api.sharePlaylistBody = "{\"id\":\"pl-1a2b3c4d\",\"title\":\"Piano\",\"count\":2,\"target\":\"office\",\"items\":["
+                + "{\"index\":0,\"contentId\":\"share:pl-1a2b3c4d:0\",\"jobId\":\"s000000000001\"},{\"index\":1,\"contentId\":\"share:pl-1a2b3c4d:1\",\"jobId\":\"s000000000002\"}]}";
+        api.shareStatusBody = "{\"state\":\"streaming\",\"title\":\"Two\"}";
+        JSONObject r = cap.call(new JSONObject().put("op", "share-status").put("jobId", "share:pl-1a2b3c4d").put("held", "share:pl-1a2b3c4d:1")).body;
+        assertEquals("ok", r.getString("result"));
+        assertEquals("streaming", r.getJSONObject("job").getString("state"));
+        assertEquals(1, r.getJSONObject("job").getJSONObject("playlist").getInt("index"));
+        assertEquals(Arrays.asList("sharePlaylist pl-1a2b3c4d", "shareStatus s000000000002"), api.calls);
+    }
+
+    @Test public void aPlaylistItemWithNoJobYetAsksNoJobAndReadsAsStarting() throws Exception {
+        api.sharePlaylistBody = "{\"id\":\"pl-1a2b3c4d\",\"title\":\"Piano\",\"count\":1,\"items\":[{\"index\":0,\"contentId\":\"share:pl-1a2b3c4d:0\",\"jobId\":null,\"title\":\"One\"}]}";
+        JSONObject r = status("pl-1a2b3c4d");
+        assertEquals("downloading", r.getJSONObject("job").getString("state"));
+        assertEquals(Arrays.asList("sharePlaylist pl-1a2b3c4d"), api.calls);
+    }
+
+    @Test public void aGonePlaylistIsGone() throws Exception {
+        api.sharePlaylistCode = 404;
+        api.sharePlaylistBody = "{\"state\":\"gone\"}";
+        assertEquals("gone", status("pl-1a2b3c4d").getString("result"));
+    }
 }
