@@ -13,8 +13,7 @@ final class SeekCue {
      */
     static String announcement(String before, String now) {
         if (now == null || now.isEmpty() || now.equals(before)) return null;
-        if (seeking(now)) return now.endsWith("\u2026") ? now.substring(0, now.length() - 1) : now;
-        if (now.startsWith("The screen didn\u2019t move")) return now;
-        return null;
+        // Every intent's cue and plain words are said once per gap ("Seeking to 1:20", "Starting\u2026", "Office didn\u2019t move to 1:20").
+        return now.endsWith("\u2026") ? now.substring(0, now.length() - 1) : now;
     }
 }

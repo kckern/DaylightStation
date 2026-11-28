@@ -1716,6 +1716,24 @@ One screen, `BrowseActivity` (not exported), in three modes:
   phone" when the backend names the sharer (`meta.origin` of kind `share`), never "Automation" or
   "Shared video". While a seek is held the elapsed time pulses softly and TalkBack hears "Seeking to
   1:20" once (`SeekCue`), beside the status line.
+- **Intent versus actual (one machine per control, `Intent<T>`; the spec is
+  ops:docs/superpowers/specs/2026-11-28-player-intent-vs-actual.md).** The UI always shows what the person
+  last asked for; the player, here or on a screen, owns the outcome. A gap opens when a control is used
+  and shows the intent: no cue for the first 300 ms (**Sent**), then a quiet cue (**Pending**: "Seeking to
+  8:56…", "Starting…", "Setting volume to 40…", "Starting <title>…", "<target> · Connecting…"), a loading cue
+  while the screen buffers (**Catching up**), and the intent greyed with "Can't reach Office · trying" when
+  it cannot be reached (**Lost**: the clock waits for contact). A report matching within the control's
+  tolerance closes it (seek ±3 s, volume ±2, play/pause and speed equal, next/previous the item asked
+  for, a queue edit its revision); a report stamped before the intent can neither close nor contradict
+  it; the newest intent drops the older one silently. After 15 s (30 s while buffering), or a settled
+  report that differs after the screen took the command, the actual is shown with plain words for 4 s
+  ("Office didn't move to 8:56", "Office is still paused", "Office stayed on <title>", "Office's volume
+  didn't change", "Office didn't change speed", "<target> didn't answer", "Office didn't take that
+  change"); someone else's change (a note "by the TV remote") shows the actual and who ("Changed by the TV
+  remote"). Each cue is announced to TalkBack once per gap. Wired to a screen's seek, play/pause, volume
+  and next/previous (`ScreenPlayer`); speed, the target switch, queue edits and the share landing have their
+  tolerances and words (`PlayerIntents`) but are not yet routed through it, and the screen's command
+  acknowledgement is not yet fed to `acknowledged()`.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

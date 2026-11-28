@@ -1,59 +1,37 @@
 package net.kckern.daylight.cap.mediaservice.shell;
 
 /**
- * A seek on a screen that has not finished yet. The phone moves the bar to the target at once; the
- * snapshots that follow still carry the old place until the screen has seeked and its stream caught
- * up, which used to snap the bar back and then forward again. While held, the position shown stays at
- * the target and snapshots away from it are ignored; it is released by a snapshot within
- * {@link #TOLERANCE_MS} of the target from a screen that is not buffering, or after {@link #TIMEOUT_MS}
- * (a buffering screen waits longer, never past {@link #MAX_MS}), when the screen's own position is shown
- * again with a plain line for {@link #LINE_MS}. A second seek replaces the target. Pure: time comes in.
+ * A seek on a screen that has not finished yet: the seek control's {@link Intent} (PlayerIntents.seek)
+ * with the times passed in. The bar and time stay at the target while snapshots still carry the old
+ * place; released by a snapshot within 3 s of the target from a screen that is not buffering, or after
+ * 15 s (30 s while it buffers), when the screen's position is shown with a plain line for
+ * {@link #LINE_MS}. A second seek replaces the target. Pure.
  */
 final class PendingSeek {
-    static final long TOLERANCE_MS = 3_000, TIMEOUT_MS = 15_000, MAX_MS = 30_000, EXTEND_MS = 5_000, LINE_MS = 4_000;
+    static final long LINE_MS = Intent.LINE_MS;
 
-    private boolean active;
-    private long target, began, deadline, timedOutAt = -1, timedOutTarget;
+    private long now;
+    private final Intent<Long> intent = PlayerIntents.seek(() -> now);
 
-    /** A seek to {@code targetMs} was sent at {@code now}. */
-    void begin(long targetMs, long now) {
-        active = true;
-        target = Math.max(0, targetMs);
-        began = now;
-        deadline = now + TIMEOUT_MS;
-        timedOutAt = -1;
-    }
+    /** A seek to {@code targetMs} was sent at {@code at}. */
+    void begin(long targetMs, long at) { now = at; intent.ask(Math.max(0, targetMs)); }
 
-    /** The screen's answer: its position and state word. Releases the hold, or extends it while it buffers. */
-    void onSnapshot(long positionMs, String state, long now) {
-        if (!active) return;
+    /** The screen's answer: its position and state word. */
+    void onSnapshot(long positionMs, String state, long at) {
+        now = at;
         boolean buffering = "buffering".equals(state) || "loading".equals(state) || "stalled".equals(state);
-        if (buffering) deadline = Math.min(began + MAX_MS, Math.max(deadline, now + EXTEND_MS));
-        if (now >= deadline) { expire(now); return; }
-        if (!buffering && Math.abs(positionMs - target) <= TOLERANCE_MS) active = false;
+        intent.report(positionMs, at, buffering, false, "");
     }
 
-    /** Whether the target is still being held at {@code now}. */
-    boolean held(long now) {
-        if (active && now >= deadline) expire(now);
-        return active;
-    }
+    boolean held(long at) { now = at; return intent.isOpen(); }
 
-    private void expire(long now) {
-        active = false;
-        timedOutAt = now;
-        timedOutTarget = target;
-    }
+    long shown(long reportedMs, long at) { now = at; return intent.shown(reportedMs); }
 
-    /** The position to draw: the target while held, else what the screen reported. */
-    long shown(long reportedMs, long now) { return held(now) ? target : reportedMs; }
+    /** "Seeking to 1:20…" while held (after a moment), a plain note after a timeout, else "". */
+    String line(long at) { now = at; return intent.line("The screen"); }
 
-    /** The status line: "Seeking to 1:20…" while held, a plain note after a timeout, else "". */
-    String line(long now) {
-        if (held(now)) return "Seeking to " + clock(target) + "…";
-        if (timedOutAt >= 0 && now - timedOutAt <= LINE_MS) return "The screen didn’t move to " + clock(timedOutTarget);
-        return "";
-    }
+    /** The same intent, for the cues (TalkBack, the pulse). */
+    Intent<Long> intent(long at) { now = at; return intent; }
 
     static String clock(long ms) {
         long s = Math.max(0, ms) / 1000, h = s / 3600, m = s % 3600 / 60, sec = s % 60;
