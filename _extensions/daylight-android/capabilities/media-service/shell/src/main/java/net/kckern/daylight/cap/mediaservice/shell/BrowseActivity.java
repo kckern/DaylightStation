@@ -349,6 +349,26 @@ public final class BrowseActivity extends Activity {
 
     private boolean detail() { return "level".equals(mode) && MediaKind.detail(kind); }
 
+    /** A Movies or Shows page or level (Phase B1): library-movies, library-shows, show, season, movie, episode. */
+    private boolean video() { return "level".equals(mode) && MediaKind.isVideo(kind); }
+
+    /** A video level the payload reads as video (a list of films, shows, seasons or episodes), or null. */
+    private String videoLevelKind() {
+        if (!"level".equals(mode)) return null;
+        switch (kind) {
+            case "library-movies": case "library-shows": case "show": case "season": return kind;
+            default: return null;
+        }
+    }
+
+    /** A film's or an episode's own page: no rows, only its header. */
+    private boolean videoLeafPage() { return video() && !MediaKind.listsRows(kind); }
+
+    /** Whether this video page is marked watched (home's about, else the words of the row it came from). */
+    private boolean pageWatched() {
+        return about != null ? about.optBoolean("watched", false) : subtitle.endsWith("Watched");
+    }
+
     /** The page's frame: header (a detail page), status, the A–Z strip and the rows. */
     private void buildPage() {
         column.removeAllViews();
@@ -420,7 +440,9 @@ public final class BrowseActivity extends Activity {
     }
 
     private void startLevel() {
-        if (detail() && !MediaKind.listsRows(kind)) {
+        if (videoLeafPage()) {
+            // A film or an episode: its header only; home's about fills it.
+        } else if (detail() && !MediaKind.listsRows(kind)) {
             status.setText("Plays as a radio station: its songs with station IDs between them.");
         } else {
             showCached();
@@ -430,7 +452,7 @@ public final class BrowseActivity extends Activity {
         // its title, by-line and cover come from home's info.
         // An album's too: its artist and year for the by-line ("Rush · 2007"); a book's for its
         // author, whose page the by-line opens.
-        if ((MediaKind.aboutPerson(kind) || "album".equals(MediaKind.normal(kind)) || "book".equals(kind) || (detail() && title.isEmpty())) && "level".equals(mode)) loadAbout();
+        if ((MediaKind.aboutPerson(kind) || "album".equals(MediaKind.normal(kind)) || "book".equals(kind) || (detail() && title.isEmpty()) || (video() && detail())) && "level".equals(mode)) loadAbout();
         prefetchNeighbours();
     }
 
@@ -741,7 +763,7 @@ public final class BrowseActivity extends Activity {
             JSONObject answer;
             String reason = "";
             try {
-                answer = new JSONObject(MODE_LIBRARY.equals(mode) ? media.library(WAIT_MS) : media.browse(browseId(kind, asked), page, 50, WAIT_MS));
+                answer = new JSONObject(MODE_LIBRARY.equals(mode) ? media.library(WAIT_MS) : media.browse(browseId(kind, asked), page, 50, WAIT_MS, videoLevelKind()));
             } catch (Exception failed) {
                 answer = null;
                 reason = reasonOf(failed);
@@ -764,6 +786,18 @@ public final class BrowseActivity extends Activity {
             boolean retry = net.kckern.daylight.shellkit.FailureWords.retryable(cause)
                     || cause == net.kckern.daylight.shellkit.FailureWords.Cause.STARTING;
             if (cause == net.kckern.daylight.shellkit.FailureWords.Cause.STARTING) whenUp(() -> load(0));
+            if (video() && rows.isEmpty()) {
+                // Video is not kept on this phone: nothing else to show, so the page says what it needs.
+                clearResults();
+                status.setText(VideoPage.words(cause));
+                if (VideoPage.canTryAgain(cause)) {
+                    LinearLayout again = new LinearLayout(this);
+                    again.addView(link("Try again", "browse.retry", () -> { status.setText(loadingWords(false, title)); load(0); }));
+                    results.addView(again);
+                }
+                UiTelemetry.event("Browse", "browse.video_away", new JSONObject(java.util.Map.of("kind", kind, "cause", cause.name())));
+                return;
+            }
             if (!rows.isEmpty()) {
                 status.setText(net.kckern.daylight.shellkit.FailureWords.head(cause) + " · showing the last answer" + (retry ? " · Retry" : ""));
                 if (retry) status.setOnClickListener(v -> { status.setOnClickListener(null); load(0); });
@@ -818,6 +852,110 @@ public final class BrowseActivity extends Activity {
         if (progressLine != null) loadProgress();
         // An artist's album count is the rows once home gives no count of its own.
         if (MediaKind.aboutPerson(kind)) refreshFacts();
+    }
+
+    // ── Movies and Shows (Phase B1) ─────────────────────────────────────────
+
+    /** After Mark watched / unwatched: the rows and the page say so at once, without waiting on a list home may still hold fresh. */
+    private void videoMarked(List<String> ids, boolean finished) {
+        java.util.Set<String> marked = new java.util.HashSet<>(ids);
+        boolean changed = false;
+        for (int i = 0; i < rows.size(); i++) {
+            JSONObject r = rows.get(i);
+            if (!marked.contains(contentIdOf(r.optString("id"))) || !r.optBoolean("video")) continue;
+            try {
+                r.put("watched", finished).put("subtitle", VideoHeader.rowWords(r.optString("subtitle", ""), finished));
+                changed = true;
+            } catch (org.json.JSONException ignored) { }
+        }
+        if (changed) redrawRows();
+        if (videoLeafPage() && marked.contains(contentIdOf(parent))) {
+            subtitle = VideoHeader.rowWords(subtitle, finished);
+            if (about != null) {
+                try { about.put("watched", finished); if (finished) about.remove("resumeSec"); } catch (org.json.JSONException ignored) { }
+            }
+            fillHeader();
+            loadAbout();
+        }
+    }
+
+    /** One film, show, season or episode: its cover (a poster, or an episode's still), words, a watched check; a tap opens its page, a long-press its sheet. */
+    private View videoRow(JSONObject n) {
+        final String id = n.optString("id");
+        final String name = n.optString("title", "Untitled");
+        final String line = n.optString("subtitle", "");
+        final String vk = n.optString("kind", "movie");
+        final boolean still = "episode".equals(vk), watched = n.optBoolean("watched");
+        boolean playing = isPlayingRow(n);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(t.pressable(null));
+        row.setTag(R.id.daylight_browse_row_id, id);
+        row.setMinimumHeight(dp(still ? 72 : 88));
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        img.setClipToOutline(true);
+        final int w = still ? 96 : 52, h = still ? 54 : 78;
+        net.kckern.daylight.shellkit.CoverGlyph.behind(img, t, net.kckern.daylight.shellkit.CoverGlyph.of(vk), dp(Math.min(w, h)), dp(6));
+        img.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(w), dp(h));
+        ip.topMargin = dp(5);
+        ip.bottomMargin = dp(5);
+        row.addView(img, ip);
+        loadCover(img, n.optString("artUrl", ""), still ? 288 : 156);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(12), 0, dp(4), 0);
+        TextView top = playing ? t.text(this, name, Type.BODY, t.ink, true) : t.listTitle(this, name);
+        top.setMaxLines(2);
+        top.setEllipsize(TextUtils.TruncateAt.END);
+        words.addView(top);
+        if (!line.isEmpty()) {
+            TextView bottom = t.text(this, line, Type.LABEL, t.inkMuted, false);
+            bottom.setMaxLines(1);
+            bottom.setEllipsize(TextUtils.TruncateAt.END);
+            words.addView(bottom);
+        }
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (watched && !"show".equals(vk) && !"season".equals(vk)) {
+            ImageView check = new ImageView(this);
+            check.setImageResource(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check);
+            check.setImageTintList(ColorStateList.valueOf(t.inkMuted));
+            check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(check, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        }
+        row.setOnClickListener(v -> { UiTelemetry.tag(row, "browse.open"); openDetail(n, vk, null); });
+        attachMenu(row, MediaKind.videoRowMenu(vk), n);
+        UiTelemetry.tag(row, "browse.video_row");
+        row.setContentDescription(n.optString("spoken", name) + (playing ? ", playing" : ""));
+        row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    /** The page's summary under the cover and buttons: three lines, More for the rest. Nothing (no reserved gap) until home gives one. */
+    private View videoSummary() {
+        String summary = about == null ? "" : about.optString("summary", "");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        if (summary.isEmpty()) return box;
+        box.setPadding(0, dp(10), 0, dp(2));
+        TextView text = t.text(this, summary, Type.BODY, t.ink, false);
+        text.setMaxLines(3);
+        text.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(text);
+        if (summary.length() > 140) {
+            TextView more = link("More", "browse.summary_more", null);
+            more.setTextColor(t.inkMuted);
+            more.setOnClickListener(v -> {
+                boolean open = text.getMaxLines() <= 3;
+                action(open ? "summary_more" : "summary_less");
+                text.setMaxLines(open ? Integer.MAX_VALUE : 3);
+                text.setEllipsize(open ? null : TextUtils.TruncateAt.END);
+                more.setText(open ? "Less" : "More");
+            });
+            box.addView(more);
+        }
+        return box;
     }
 
     // ── A–Z ─────────────────────────────────────────────────────────────────
@@ -1000,15 +1138,23 @@ public final class BrowseActivity extends Activity {
         if (ids.isEmpty()) { Toast.makeText(this, "Open the book's parts first", Toast.LENGTH_SHORT).show(); return; }
         Runnable run = () -> {
             action(finished ? "mark_finished" : "mark_unfinished");
+            final int[] n0 = { 0 };
             io.execute(() -> {
                 String line;
                 try {
                     List<String> use = wholeBook ? allPartIds(ids) : ids;
                     int n = new JSONObject(media.markFinished(use, finished, WAIT_MS)).optInt("marked");
+                    n0[0] = n;
                     line = n > 0 ? (finished ? "Marked finished" : "Marked not finished") : "Could not mark it";
                 } catch (Exception e) { line = "Can't reach home"; }
                 String said = line;
-                main.post(() -> { if (!isFinishing()) { Toast.makeText(this, said, Toast.LENGTH_SHORT).show(); loadProgress(); } });
+                final int done = n0[0];
+                main.post(() -> {
+                    if (isFinishing()) return;
+                    Toast.makeText(this, said, Toast.LENGTH_SHORT).show();
+                    if (video()) { if (done > 0) videoMarked(ids, finished); }
+                    else loadProgress();
+                });
             });
         };
         if (!ask) { run.run(); return; }
@@ -1054,7 +1200,11 @@ public final class BrowseActivity extends Activity {
     // ── a detail page's header ──────────────────────────────────────────────
 
     /** The collection itself, as the player and Keep take it (c:<id>), whatever id reached this page. */
-    private String self() { return parent.startsWith("c:") ? parent : "c:" + contentIdOf(parent); }
+    private String self() {
+        // A film's or an episode's page is a leaf (p:<id>): it plays as itself, never as a container.
+        if (video() && parent.startsWith("p:")) return parent;
+        return parent.startsWith("c:") ? parent : "c:" + contentIdOf(parent);
+    }
 
     /** The header's cover or portrait, square. */
     private static final int COVER_DP = 132;
@@ -1078,7 +1228,7 @@ public final class BrowseActivity extends Activity {
         if (!detail()) return;
         boolean person = MediaKind.aboutPerson(kind);
         JSONObject cont = about == null ? null : about.optJSONObject("continue");
-        MediaKind.ActionSet set = MediaKind.actions(kind, "book".equals(kind) || cont != null);
+        MediaKind.ActionSet set = MediaKind.actions(kind, "book".equals(kind) || cont != null || (video() && VideoHeader.started(about)));
 
         // A person's page while home's about is on its way: the facts, the summary and the
         // Continue row keep their places (no jump when it lands, 2026-11-27).
@@ -1088,10 +1238,13 @@ public final class BrowseActivity extends Activity {
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cover.setClipToOutline(true);
-        net.kckern.daylight.shellkit.CoverGlyph.behind(cover, t, net.kckern.daylight.shellkit.CoverGlyph.of(kind), dp(COVER_DP), dp(8));
+        // A film's, show's or season's cover is a poster (2:3); an episode's a still (16:9).
+        final boolean still = "episode".equals(kind);
+        final int coverW = video() ? (still ? 132 : 88) : COVER_DP, coverH = video() ? (still ? 74 : COVER_DP) : COVER_DP;
+        net.kckern.daylight.shellkit.CoverGlyph.behind(cover, t, net.kckern.daylight.shellkit.CoverGlyph.of(kind), dp(Math.min(coverW, coverH)), dp(8));
         cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        top.addView(cover, new LinearLayout.LayoutParams(dp(COVER_DP), dp(COVER_DP)));
-        String portrait = about == null ? "" : about.optString("portrait", "");
+        top.addView(cover, new LinearLayout.LayoutParams(dp(coverW), dp(coverH)));
+        String portrait = about == null ? "" : about.optString(video() ? "art" : "portrait", "");
         loadHeaderCover(cover, !portrait.isEmpty() && (person || art.isEmpty()) ? portrait : art);
         LinearLayout side = new LinearLayout(this);
         side.setOrientation(LinearLayout.VERTICAL);
@@ -1102,6 +1255,7 @@ public final class BrowseActivity extends Activity {
         // A person's side is the portrait's height exactly: what arrives later moves nothing below it.
         top.addView(side, new LinearLayout.LayoutParams(0, person ? dp(COVER_DP) : -2, 1));
         headerBox.addView(top);
+        if (video()) headerBox.addView(videoSummary());
         if (rest != null) headerBox.addView(rest);
         if (person) headerBox.addView(personActions(set, cont, loading));
         if (neighbours.pages()) headerBox.addView(neighbourLine());
@@ -1119,10 +1273,11 @@ public final class BrowseActivity extends Activity {
         // An album's or a book's by-line always keeps its one line, at the height it has as a
         // link (DetailLook.slots): home's about landing, or not, never moves the list.
         DetailLook.Slots slots = DetailLook.slots(kind, true);
-        if (!by.isEmpty() || slots.bylineLines > 0) {
+        final boolean vid = MediaKind.isVideo(kind);
+        if (!by.isEmpty() || slots.bylineLines > 0 || vid) {
             TextView facts = t.text(this, by.isEmpty() ? "\u00A0" : by, Type.BODY, t.inkMuted, false);
             facts.setTag("facts");
-            facts.setMaxLines(slots.bylineLines > 0 ? slots.bylineLines : 2);
+            facts.setMaxLines(vid ? 3 : slots.bylineLines > 0 ? slots.bylineLines : 2);
             facts.setEllipsize(TextUtils.TruncateAt.END);
             if (slots.bylineLines > 0) { facts.setMinHeight(dp(32)); facts.setGravity(Gravity.CENTER_VERTICAL); }
             linkArtist(facts);
@@ -1134,9 +1289,10 @@ public final class BrowseActivity extends Activity {
             progressLine.setPadding(0, dp(2), 0, 0);
             side.addView(progressLine);
         }
-        String autoLine = KeepLabels.collectionLine(this, contentIdOf(parent));
+        // A video is never kept: no keep line, no reserved place for one.
+        String autoLine = vid ? "" : KeepLabels.collectionLine(this, contentIdOf(parent));
         // The keep line keeps its place even when empty: a keep landing redraws it in place.
-        if (!autoLine.isEmpty() || slots.keepLines > 0) {
+        if (!autoLine.isEmpty() || (slots.keepLines > 0 && !vid)) {
             TextView keepLine = t.text(this, autoLine.isEmpty() ? "\u00A0" : autoLine, Type.LABEL, t.inkMuted, false);
             keepLine.setMaxLines(1);
             keepLine.setEllipsize(TextUtils.TruncateAt.END);
@@ -1322,6 +1478,7 @@ public final class BrowseActivity extends Activity {
 
     /** The by-line under a page's name: an album's "Rush · 2007" (RowLine.albumBy), else the row's subtitle. */
     private String byLine() {
+        if (MediaKind.isVideo(kind)) return VideoHeader.byLine(kind, subtitle, about);
         if ("album".equals(MediaKind.normal(kind))) return RowLine.albumBy(subtitle, about);
         if (subtitle.isEmpty() && "book".equals(kind) && about != null) return about.optString("byline", "");
         return subtitle;
@@ -1363,7 +1520,7 @@ public final class BrowseActivity extends Activity {
         for (JSONObject r : rows) {
             String id = r.optString("id");
             if (id.startsWith("m:")) { if (!"book".equals(kind)) showCount(0, 0); return; }
-            if (!id.startsWith("p:")) continue;
+            if (!id.startsWith("p:") && !"show".equals(kind)) continue;
             n++;
             total += Math.max(0, r.optLong("durationSec", 0));
         }
@@ -1489,7 +1646,14 @@ public final class BrowseActivity extends Activity {
         for (MediaKind.Action a : actions) {
             switch (a) {
                 case PLAY_FROM_START: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Play from the start", this::playFromStart); break;
-                case MARK_FINISHED: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, "Mark finished", () -> markFinished(trackIds(), true, title, true, true)); break;
+                case MARK_FINISHED:
+                    if (video()) {
+                        final boolean was = pageWatched();
+                        sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, VideoHeader.markWords(was),
+                                () -> markFinished(java.util.Collections.singletonList(contentIdOf(parent)), !was, title, false));
+                        break;
+                    }
+                    sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, "Mark finished", () -> markFinished(trackIds(), true, title, true, true)); break;
                 case ADD_TO_PLAYLISTS: {
                     boolean staged = new net.kckern.daylight.shellkit.DrivingRadioSettings(this).isStaged(contentIdOf(parent));
                     sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_queue_add, staged ? "In Your playlists" : "Add to Your playlists", this::addToYourPlaylists);
@@ -1549,6 +1713,8 @@ public final class BrowseActivity extends Activity {
 
     /** Play from the start: the first part at 0, whatever place the book has. */
     private void playFromStart() {
+        // A film or an episode: itself, from 0 (the explicit position makes home start it over).
+        if (videoLeafPage()) { play(self(), false, title, subtitle, art, null, 0); return; }
         String first = null;
         for (JSONObject r : rows) if (r.optString("id").startsWith("p:")) { first = r.optString("id"); break; }
         if (first == null) { Toast.makeText(this, "Open the book's parts first", Toast.LENGTH_SHORT).show(); return; }
@@ -1569,7 +1735,7 @@ public final class BrowseActivity extends Activity {
         final boolean books = MediaKind.hasBooks(kind);
         io.execute(() -> {
             JSONObject got = null;
-            try { got = new JSONObject(media.about(cid, books, WAIT_MS)).optJSONObject("about"); }
+            try { got = new JSONObject(video() ? media.aboutVideo(cid, WAIT_MS) : media.about(cid, books, WAIT_MS)).optJSONObject("about"); }
             catch (Exception unreachable) { Log.w(TAG, "about failed: " + unreachable.getClass().getSimpleName()); }
             JSONObject a = got;
             main.post(() -> {
@@ -1596,7 +1762,7 @@ public final class BrowseActivity extends Activity {
         if (named.isEmpty()) return;
         title = named;
         if (subtitle.isEmpty()) subtitle = a.optString("byline", "");
-        if (art.isEmpty()) art = a.optString("portrait", "");
+        if (art.isEmpty()) art = a.optString("portrait", "").isEmpty() ? a.optString("art", "") : a.optString("portrait", "");
         setTitle(title);
         if (barTitle != null) barTitle.setText(title);
         Log.i(TAG, "browse named from info " + contentIdOf(parent));
@@ -1716,6 +1882,7 @@ public final class BrowseActivity extends Activity {
 
     /** @param searchGroup the search group the row is in, or null on a level */
     private View row(JSONObject n, String searchGroup) {
+        if (n.optBoolean("video") && !n.optString("id").startsWith("m:")) return videoRow(n);
         final String id = n.optString("id");
         final String name = n.optString("title", "Untitled");
         final String sub = n.optString("subtitle", "");
@@ -1892,7 +2059,8 @@ public final class BrowseActivity extends Activity {
                 .putExtra("title", n.optString("title")).putExtra("subtitle", n.optString("subtitle", "")).putExtra("art", n.optString("artUrl", ""));
         List<JSONObject> from = searchGroup != null ? searchGroups.get(searchGroup) : rows;
         String childDefault = searchGroup != null ? k : childKind(kind, id);
-        Neighbours set = from == null ? Neighbours.NONE : Neighbours.fromRows(from, id, childDefault);
+        // A film's or show's page does not page through its neighbours (a swipe is for books and albums).
+        Neighbours set = from == null || MediaKind.isVideo(k) ? Neighbours.NONE : Neighbours.fromRows(from, id, childDefault);
         if (set.pages()) i.putExtra(EXTRA_NEIGHBOURS, set.toJson()).putExtra(EXTRA_INDEX, set.index);
         startActivityForResult(i, REQ_DETAIL);
     }
@@ -1907,7 +2075,7 @@ public final class BrowseActivity extends Activity {
         io.execute(() -> {
             JSONObject answer;
             String reason = "";
-            try { answer = new JSONObject(media.browse(moreId, 0, 50, WAIT_MS)); } catch (Exception e) { answer = null; reason = reasonOf(e); }
+            try { answer = new JSONObject(media.browse(moreId, 0, 50, WAIT_MS, videoLevelKind())); } catch (Exception e) { answer = null; reason = reasonOf(e); }
             JSONObject a = answer;
             String why = reason;
             main.post(() -> {
@@ -1928,7 +2096,7 @@ public final class BrowseActivity extends Activity {
         final String id = n.optString("id"), name = n.optString("title", "Untitled"), sub = n.optString("subtitle", ""), cover = n.optString("artUrl", "");
         // The sheet's header says what a compact row has no second line for: a compilation's own
         // artist, a part's place (RowLine.sheetLine).
-        String said = "level".equals(mode) ? RowLine.sheetLine(kind, n, pageArtist(), partPlaces == null ? null : partPlaces.optJSONObject(contentIdOf(id))) : sub;
+        String said = video() ? sub : "level".equals(mode) ? RowLine.sheetLine(kind, n, pageArtist(), partPlaces == null ? null : partPlaces.optJSONObject(contentIdOf(id))) : sub;
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Browse")
                 .item(cover.isEmpty() ? art : cover, net.kckern.daylight.shellkit.CoverFace.glyphKind(
                         net.kckern.daylight.shellkit.CoverFace.isVideo(n.optBoolean("video"), n.optString("kind")),
@@ -1951,6 +2119,9 @@ public final class BrowseActivity extends Activity {
                     for (String t : trackIds()) { upTo.add(t); if (t.equals(contentIdOf(id))) break; }
                     markFinished(upTo, true, "everything up to " + name, true);
                 }); break;
+                case PLAY: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, "Play", () -> play(id, false, name, sub, cover)); break;
+                case PLAY_ON: sheet.row(R.drawable.daylight_np_cast, "Play on…", () -> playOn(id, name, sub, cover)); break;
+                case PLAY_FROM_START: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Play from the start", () -> play(id, false, name, sub, cover, null, 0)); break;
                 case MARK_WATCHED: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, "Mark watched", () -> markFinished(java.util.Collections.singletonList(contentIdOf(id)), true, name, false)); break;
                 case MARK_UNWATCHED: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Mark unwatched", () -> markFinished(java.util.Collections.singletonList(contentIdOf(id)), false, name, false)); break;
                 default: break;
@@ -2040,6 +2211,8 @@ public final class BrowseActivity extends Activity {
      */
     /** @param longItem a book, a talk or a part of one: Now playing's Starting frame is a book's (StartFrame) */
     private void play(String mediaId, boolean shuffle, String name, String by, String cover, String stage, long atMs, boolean longItem) {
+        // A Movies or Shows page plays as video: the explicit flag, never a guess from the id (a video is never shuffled).
+        final boolean video = MediaKind.isVideo(kind) && !shuffle;
         // A second tap on the same item within a second, or while the first is starting, is dropped.
         if (!playGuard.admit((shuffle ? "shuffle|" : "play|") + mediaId, SystemClock.elapsedRealtime())) return;
         action(shuffle ? "shuffle" : "play");
@@ -2061,7 +2234,7 @@ public final class BrowseActivity extends Activity {
         String source = QueueVerbs.label(mediaId, name, title, MODE_SEARCH.equals(mode) && field != null ? field.getText().toString() : "");
         QueueVerbs.notePlay(source);
         withController(mediaId, c -> {
-            MediaItem request = QueueTag.request(NowPlayingActivity.playRequest(mediaId, shuffle), source);
+            MediaItem request = QueueTag.request(NowPlayingActivity.playRequest(mediaId, shuffle, video), source);
             if (atMs >= 0) c.setMediaItem(request, atMs);
             else c.setMediaItem(request);
             c.prepare();

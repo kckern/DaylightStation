@@ -1565,6 +1565,61 @@ One screen, `BrowseActivity` (not exported), in three modes:
   list sources (Plex's audio playlists as **Playlists**, programs, watchlists, custom
   lists). Offline: what is kept, "Offline · showing what's on this phone" (or "Home
   isn't answering · …").
+- **Movies and Shows** (the same Library, after the audio libraries and before the
+  lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
+  (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the
+  route that already lists the libraries; no config says which libraries are video, and
+  `play_on_demand.library_kinds` stays audio-only (a video word in it is not a kind).
+  `LibraryKinds.visibleIn(surface, kind)` is the rule: the `phone` surface lists every kind,
+  any other surface (the car, an unknown one) only audio. The shell's `library` request names
+  `surface: phone`; Android Auto's tree is built from `media.roots` and `BrowseTree.fromList`,
+  which still drop video, so the car never sees a film. Home not listing its libraries costs
+  the video entries only; the audio ones and the lists stay.
+- **Video levels** (`BrowseTree.fromVideoList`, asked with the browse request's `kind`:
+  `library-movies`, `library-shows`, `show`, `season`): a library lists poster rows (52 x 78
+  dp cover, title, "2011 · 1 h 42 min", a check once watched); a show lists its seasons
+  ("Season 1", "12 episodes"); a season lists episodes with a 16:9 still ("S1 E3 · 42 min").
+  Watched is home's `isWatched` or a `playCount` above zero. A season is asked with the
+  `expand` modifier (`GET /api/v1/list/plex/<season>/expand?take=&skip=`, as the media web
+  app does): without it the list route wraps a season as one show item
+  (`__capabilities/content-catalog/server/api/list.mjs`), so it would list itself. A movie is a
+  leaf with no container (playing it never queues its library); an episode is a leaf inside
+  its season (`p:<episode>|<season>`), so Play queues the season and starts at the episode.
+  Paging is the audio levels' (50 a page, **More**, the A–Z strip from 40 rows), read from
+  `take`/`skip`; the order is home's (Plex's). The first time a level is opened it shows the
+  fixed placeholders and "Loading <title>…", never an empty list.
+- **A movie, show, season or episode page** (`MediaKind` `movie`, `show`, `season`,
+  `episode`; the book page's layout): the name in the top bar, a poster (an episode's still)
+  left, the one line of year, runtime, content rating and rating (an episode's: show, "S1
+  E3", then those) beside it, the round **Play** (**Resume** when home knows a place:
+  `resumeSec` from `GET /api/v1/info/plex/<id>`, unverified against a part-watched item), then
+  **Play on…** and ⋮. Under them the summary, three lines with **More**. ⋮ holds **Play from
+  the start** (a film or episode with a place) and **Mark watched** / **Mark unwatched**
+  (`POST /api/v1/media/household/watched`). A film or an episode lists no rows; a show lists
+  its seasons and a season its episodes, under the count ("3 seasons", "12 episodes · 8 h
+  20 min"). There is no Shuffle, no Keep, no speed or chapters on any of them, and no
+  "Next up" line on a show until Continue watching exists.
+- **A video row's sheet** (long-press, or TalkBack's "More options"): **Play**, **Play next**,
+  **Add to queue** (a video queue is ordered, never shuffled), **Play on…** (the screen
+  picker; a screen plays it through the existing remote path), and for a film or an episode
+  **Play from the start**, **Mark watched** and **Mark unwatched**. A show or season row has
+  the first four. Mark watched is shown on the row at once (the check and "Watched" in its
+  line) before home is asked again. A tap on any video row opens its page.
+- **Playing a video**: Play on a film or episode sends `video: true` to the payload's resolve
+  (`LibraryCallback.EXTRA_VIDEO` on the media request, read by `videoAsked`, then
+  `PayloadMedia.resolve(…, video, …)`), so home is asked for the unfiltered queue at once
+  and the first-tap race (an audio shortcut) is skipped. A film plays by `GET
+  /api/v1/play/plex:<id>`; an episode, a season or a show by `GET /api/v1/queue/plex/<id>`
+  with no `profile`, in home's own order (unwatched first, no `startIndex`), so a show or
+  season starts at its first unwatched episode and an episode starts at itself. Now playing
+  opens on the tapped item at once (the Starting frame from the title and cover the row
+  already holds) and plays it in the video stage. Play next and Add to queue resolve the
+  one item the older way (audio first, then the unfiltered queue), which keeps video.
+- **Offline**: a video is never kept (D6), so a Movies or Shows level that home cannot
+  answer says **Needs a connection** (with "· Home isn't answering" when the network is up
+  and home is not) and **Try again**, never an empty list and never the kept collections
+  (`VideoPage`). A level already drawn from the last answer stays under "Offline · showing
+  the last answer · Retry".
 - **A level**: rows of a fixed 64 dp height, flat (no card behind them; covers carry
   their own 8 dp radius), the last answer drawn at once from the phone and updated in
   place row by row, fixed placeholders the first time; a long level ends in **More**,

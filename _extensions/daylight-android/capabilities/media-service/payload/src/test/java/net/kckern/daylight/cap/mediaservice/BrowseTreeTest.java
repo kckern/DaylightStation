@@ -218,4 +218,94 @@ public class BrowseTreeTest {
         assertTrue(BrowseTree.ownArt(part));
         assertFalse(BrowseTree.ownArt(new org.json.JSONObject().put("albumId", 1)));
     }
+
+    // ── video levels (Phase B1): movies, shows, seasons, episodes ───────────────
+
+    private static final String MOVIES_PAGE = "{\"total\":3,\"items\":["
+            + "{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"itemType\":\"leaf\",\"type\":\"movie\",\"year\":2011,\"duration\":6120,"
+            + "\"thumbnail\":\"/api/v1/proxy/plex/library/metadata/101/thumb/1\",\"play\":{\"contentId\":\"plex:101\"},\"playCount\":1},"
+            + "{\"id\":\"plex:102\",\"title\":\"Another Film\",\"itemType\":\"leaf\",\"type\":\"movie\",\"duration\":5400,\"play\":{\"contentId\":\"plex:102\"}},"
+            + "{\"id\":\"plex:103\",\"title\":\"A Clip With No Type\",\"itemType\":\"leaf\",\"type\":\"clip\",\"play\":{\"contentId\":\"plex:103\"}}]}";
+
+    @Test public void aMoviesLibraryListsMovieTilesWithYearAndRuntime() throws Exception {
+        BrowseTree.Level level = BrowseTree.fromVideoList(new JSONObject(MOVIES_PAGE), "plex:library/sections/3/all", "library-movies", backend);
+        assertEquals("only movies, shows, seasons and episodes are listed", 2, level.nodes.size());
+        assertEquals(3, level.total);
+        MediaNode film = level.nodes.get(0);
+        assertEquals("a movie is a leaf with no container: playing it never queues the library", "p:plex:101", film.id);
+        assertTrue(film.playable);
+        assertFalse(film.browsable);
+        assertEquals("2011 \u00b7 1 h 42 min \u00b7 Watched", film.subtitle);
+        assertEquals("https://kiosk.example/api/v1/proxy/plex/library/metadata/101/thumb/1", film.artUrl);
+        JSONObject json = film.toJson();
+        assertEquals("movie", json.getString("kind"));
+        assertTrue(json.getBoolean("video"));
+        assertTrue(json.getBoolean("watched"));
+        assertEquals(6120, json.getLong("durationSec"));
+        assertEquals("2011", json.getString("year"));
+        assertEquals("", level.nodes.get(1).toJson().optString("year"));
+        assertFalse(level.nodes.get(1).toJson().getBoolean("watched"));
+    }
+
+    @Test public void aShowIsAContainerWithItsSeasonCount() throws Exception {
+        JSONObject page = new JSONObject("{\"total\":1,\"items\":[{\"id\":\"plex:200\",\"title\":\"Sample Show\",\"itemType\":\"container\","
+                + "\"type\":\"show\",\"year\":2008,\"childCount\":3}]}");
+        MediaNode show = BrowseTree.fromVideoList(page, "plex:library/sections/4/all", "library-shows", backend).nodes.get(0);
+        assertEquals("c:plex:200", show.id);
+        assertTrue(show.browsable);
+        assertEquals("2008 \u00b7 3 seasons", show.subtitle);
+        assertEquals("show", show.toJson().getString("kind"));
+    }
+
+    @Test public void aShowListsItsSeasonsInOrder() throws Exception {
+        JSONObject page = new JSONObject("{\"total\":2,\"items\":["
+                + "{\"id\":\"plex:301\",\"title\":\"Season 1\",\"itemType\":\"container\",\"type\":\"season\",\"itemIndex\":1,\"childCount\":12},"
+                + "{\"id\":\"plex:302\",\"title\":\"Season 2\",\"itemType\":\"container\",\"type\":\"season\",\"itemIndex\":2,\"childCount\":1}]}");
+        List<MediaNode> seasons = BrowseTree.fromVideoList(page, "plex:200", "show", backend).nodes;
+        assertEquals("c:plex:301", seasons.get(0).id);
+        assertEquals("Season 1", seasons.get(0).title);
+        assertEquals("12 episodes", seasons.get(0).subtitle);
+        assertEquals("1 episode", seasons.get(1).subtitle);
+        assertEquals(1, seasons.get(0).toJson().getInt("season"));
+    }
+
+    @Test public void aSeasonListsEpisodesThatPlayFromTheirSeason() throws Exception {
+        JSONObject page = new JSONObject("{\"total\":2,\"items\":["
+                + "{\"id\":\"plex:401\",\"title\":\"First Episode\",\"itemType\":\"leaf\",\"type\":\"episode\",\"parentIndex\":1,\"itemIndex\":1,"
+                + "\"duration\":2520,\"grandparentTitle\":\"Sample Show\",\"play\":{\"contentId\":\"plex:401\"},\"playCount\":2},"
+                + "{\"id\":\"plex:402\",\"title\":\"Second Episode\",\"itemType\":\"leaf\",\"type\":\"episode\",\"parentIndex\":1,\"itemIndex\":2,"
+                + "\"duration\":2400,\"grandparentTitle\":\"Sample Show\",\"play\":{\"contentId\":\"plex:402\"}}]}");
+        List<MediaNode> eps = BrowseTree.fromVideoList(page, "plex:301", "season", backend).nodes;
+        assertEquals("p:plex:401|plex:301", eps.get(0).id);
+        assertEquals("S1 E1 \u00b7 42 min \u00b7 Watched", eps.get(0).subtitle);
+        assertEquals("S1 E2 \u00b7 40 min", eps.get(1).subtitle);
+        JSONObject json = eps.get(0).toJson();
+        assertEquals("episode", json.getString("kind"));
+        assertEquals("Sample Show", json.getString("show"));
+        assertEquals(1, json.getInt("episode"));
+        assertTrue(json.getBoolean("watched"));
+        assertEquals("S1 E1, First Episode, 42 min, watched", json.getString("spoken"));
+    }
+
+    @Test public void aVideoRowWithoutATitleOrAValidIdIsLeftOut() throws Exception {
+        JSONObject page = new JSONObject("{\"items\":["
+                + "{\"id\":\"plex:1\",\"title\":\"\",\"type\":\"movie\",\"itemType\":\"leaf\"},"
+                + "{\"id\":\"../x\",\"title\":\"Bad\",\"type\":\"movie\",\"itemType\":\"leaf\"},"
+                + "{\"title\":\"No id\",\"type\":\"movie\"}]}");
+        BrowseTree.Level level = BrowseTree.fromVideoList(page, "plex:library/sections/3/all", "library-movies", backend);
+        assertTrue(level.nodes.isEmpty());
+        assertEquals(3, level.received);
+        assertEquals(-1, level.total);
+        assertTrue(BrowseTree.fromVideoList(null, "plex:1", "show", backend).nodes.isEmpty());
+    }
+
+    @Test public void aLongVideoLevelPagesLikeAnyOther() throws Exception {
+        org.json.JSONArray items = new org.json.JSONArray();
+        for (int i = 0; i < 50; i++) items.put(new JSONObject().put("id", "plex:" + (500 + i)).put("title", "Film " + i)
+                .put("type", "movie").put("itemType", "leaf"));
+        BrowseTree.Level level = BrowseTree.fromVideoList(new JSONObject().put("total", 120).put("items", items), "plex:library/sections/3/all", "library-movies", backend);
+        List<MediaNode> page = BrowseTree.paged(level, "plex:library/sections/3/all", 0, 50);
+        assertEquals(51, page.size());
+        assertEquals("m:50|plex:library/sections/3/all", page.get(50).id);
+    }
 }

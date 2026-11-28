@@ -970,4 +970,83 @@ public class MediaServiceCapabilityTest {
         assertEquals("Henry VI Part 3", items.getJSONObject(0).getString("title"));
         assertEquals("A single-file book", items.getJSONObject(1).getString("title"));
     }
+
+    // ── video: Movies and Shows (Phase B1) ──────────────────────────────────────
+
+    private void videoLibraries() throws Exception {
+        api.responses.put("audioLibraries", new JSONObject().put("items", new org.json.JSONArray()
+                .put(new JSONObject().put("id", "plex:library/sections/5/all").put("title", "Music").put("sectionId", "5").put("kind", "music"))).toString());
+        api.responses.put("audioSources", "{\"items\":[{\"id\":\"plex:playlists\",\"title\":\"Playlists\"}]}");
+        api.responses.put("libraries", "{\"items\":["
+                + "{\"id\":\"plex:library/sections/3/all\",\"title\":\"Films\",\"type\":\"movie\"},"
+                + "{\"id\":\"plex:library/sections/4/all\",\"title\":\"Series\",\"type\":\"show\"},"
+                + "{\"id\":\"plex:library/sections/5/all\",\"title\":\"Music\",\"type\":\"artist\"},"
+                + "{\"id\":\"plex:library/sections/6/all\",\"title\":\"Pictures\",\"type\":\"photo\"}]}");
+    }
+
+    @Test public void thePhonesLibraryListsMoviesAndShowsByTheirSectionType() throws Exception {
+        videoLibraries();
+        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library")).body.getJSONArray("items");
+        java.util.List<String> got = new ArrayList<>();
+        for (int i = 0; i < items.length(); i++) got.add(items.getJSONObject(i).getString("kind") + "=" + items.getJSONObject(i).getString("title"));
+        assertEquals(java.util.Arrays.asList("library=Music", "library-movies=Films", "library-shows=Series", "lists=Playlists"), got);
+        assertEquals("c:plex:library/sections/3/all", items.getJSONObject(1).getString("id"));
+    }
+
+    @Test public void theCarsSurfaceNeverListsVideoLibraries() throws Exception {
+        videoLibraries();
+        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library").put("surface", "car")).body.getJSONArray("items");
+        for (int i = 0; i < items.length(); i++) assertFalse(items.getJSONObject(i).getString("kind").startsWith("library-m") || items.getJSONObject(i).getString("kind").equals("library-shows"));
+        assertEquals(2, items.length());
+    }
+
+    @Test public void theLibraryStillListsAudioWhenHomeCannotListVideoLibraries() throws Exception {
+        videoLibraries();
+        api.responses.remove("libraries");
+        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library")).body.getJSONArray("items");
+        assertEquals(2, items.length());
+        assertFalse(cap.call(new JSONObject().put("op", "library")).body.getBoolean("offline"));
+    }
+
+    @Test public void aVideoLevelIsAskedAsVideoAndTheAudioLevelOfTheSameIdStaysAudio() throws Exception {
+        api.responses.put("list plex:library/sections/3/all 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:101\",\"title\":\"Sample Film\","
+                + "\"itemType\":\"leaf\",\"type\":\"movie\",\"year\":2011,\"duration\":6120,\"play\":{\"contentId\":\"plex:101\"}}]}");
+        JSONObject video = cap.call(new JSONObject().put("op", "browse").put("parent", "c:plex:library/sections/3/all").put("kind", "library-movies")).body;
+        assertEquals("p:plex:101", video.getJSONArray("items").getJSONObject(0).getString("id"));
+        assertEquals("movie", video.getJSONArray("items").getJSONObject(0).getString("kind"));
+        JSONObject audio = cap.call(new JSONObject().put("op", "browse").put("parent", "c:plex:library/sections/3/all")).body;
+        assertEquals("the same level without a video kind (the car) drops the film", 0, audio.getJSONArray("items").length());
+    }
+
+    @Test public void aSeasonIsAskedWithExpandSoItsEpisodesComeBack() throws Exception {
+        api.responses.put("listExpanded plex:301 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:401\",\"title\":\"First Episode\",\"itemType\":\"leaf\","
+                + "\"type\":\"episode\",\"parentIndex\":1,\"itemIndex\":1,\"duration\":2520,\"play\":{\"contentId\":\"plex:401\"}}]}");
+        JSONObject r = cap.call(new JSONObject().put("op", "browse").put("parent", "c:plex:301").put("kind", "season")).body;
+        assertEquals("p:plex:401|plex:301", r.getJSONArray("items").getJSONObject(0).getString("id"));
+        assertTrue(api.calls.contains("listExpanded plex:301 50 0"));
+        api.responses.put("list plex:200 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:301\",\"title\":\"Season 1\",\"itemType\":\"container\",\"type\":\"season\",\"itemIndex\":1,\"childCount\":12}]}");
+        JSONObject show = cap.call(new JSONObject().put("op", "browse").put("parent", "c:plex:200").put("kind", "show")).body;
+        assertEquals("12 episodes", show.getJSONArray("items").getJSONObject(0).getString("subtitle"));
+    }
+
+    @Test public void aVideoLevelNeverFallsBackToWhatIsKeptWhenHomeIsAway() throws Exception {
+        api.down = true;
+        MediaServiceCapability.Outcome r = cap.call(new JSONObject().put("op", "browse").put("parent", "c:plex:library/sections/3/all").put("kind", "library-movies"));
+        assertEquals(502, r.status);
+        assertEquals("unreachable", r.body.getString("reason"));
+        assertFalse(r.body.has("offline"));
+    }
+
+    @Test public void aVideosPageHasItsSummaryYearRuntimeAndRating() throws Exception {
+        api.responses.put("info plex:101", "{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"duration\":6120,"
+                + "\"metadata\":{\"summary\":\"A short plot.\",\"year\":2011,\"rating\":7.4},\"thumbnail\":\"/api/v1/proxy/plex/library/metadata/101/thumb/1\",\"type\":\"movie\"}");
+        JSONObject about = cap.call(new JSONObject().put("op", "about").put("id", "plex:101").put("video", true)).body.getJSONObject("about");
+        assertEquals("Sample Film", about.getString("title"));
+        assertEquals("A short plot.", about.getString("summary"));
+        assertEquals("2011", about.getString("year"));
+        assertEquals(6120, about.getLong("durationSec"));
+        assertEquals("1 h 42 min", about.getString("runtime"));
+        assertEquals("7.4", about.getString("rating"));
+        assertEquals("movie", about.getString("kind"));
+    }
 }

@@ -55,6 +55,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * never shuffled or unshuffled in front of the person first.
      */
     static final String EXTRA_SHUFFLE = "daylight.shuffle";
+    /** A play request from a Movies or Shows page: resolved as video (the payload asks for the unfiltered queue). */
+    static final String EXTRA_VIDEO = "daylight.video";
     /** The track-alone question of a first tap (FirstTap), apart from the list's. */
     private final ExecutorService firstIo = java.util.concurrent.Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "Daylight-media-first");
@@ -339,6 +341,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         final SettableFuture<MediaSession.MediaItemsWithStartPosition> future = SettableFuture.create();
         final Boolean order = orderAsked(requested);
         final boolean shuffle = Boolean.TRUE.equals(order);
+        final boolean video = videoAsked(requested);
         List<String> ids = new ArrayList<>(), queries = new ArrayList<>();
         for (MediaItem item : requested) {
             ids.add(item.mediaId);
@@ -356,14 +359,14 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 if (p instanceof QueuePlayer) ((QueuePlayer) p).showStarting(requested.get(0));
             });
         }
-        if (!shuffle && FirstTap.races(ids, queries, startPositionMs)) {
+        if (!shuffle && !video && FirstTap.races(ids, queries, startPositionMs)) {
             race(session, ids.get(0), order != null, requested, future, isCar(controller));
             return future;
         }
         try {
             io.execute(() -> {
                 try {
-                    TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle));
+                    TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle, video));
                     long defaultPosition = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
                     long position = r.selectionResolved && startPositionMs >= 0 ? startPositionMs : defaultPosition;
                     // The start item carries the source's name to the queue (QueueTag).
@@ -387,6 +390,14 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         MediaItem.RequestMetadata m = requested.get(0).requestMetadata;
         Bundle extras = m == null ? null : m.extras;
         return extras == null || !extras.containsKey(EXTRA_SHUFFLE) ? null : extras.getBoolean(EXTRA_SHUFFLE);
+    }
+
+    /** Whether one of this app's pages asked for video (EXTRA_VIDEO): the explicit flag, never a guess from an id. */
+    static boolean videoAsked(List<MediaItem> requested) {
+        if (requested == null || requested.size() != 1) return false;
+        MediaItem.RequestMetadata m = requested.get(0).requestMetadata;
+        Bundle extras = m == null ? null : m.extras;
+        return extras != null && extras.getBoolean(EXTRA_VIDEO, false);
     }
 
     /** Hands the queue over; when the order was chosen, the player's shuffle goes off in the same step. */
@@ -556,6 +567,10 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     }
 
     private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle) throws Exception {
+        return resolve(requested, startIndex, startPositionMs, shuffle, false);
+    }
+
+    private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle, boolean video) throws Exception {
         List<String> ids = new ArrayList<>();
         List<String> queries = new ArrayList<>();
         for (MediaItem item : requested) {
@@ -582,7 +597,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         }
         int selected = startIndex >= 0 && startIndex < ids.size() ? startIndex : C.INDEX_UNSET;
         boolean explicitPosition = startPositionMs >= 0 && (startIndex == C.INDEX_UNSET || selected >= 0);
-        return resolveIds(ids, selected, explicitPosition, shuffle);
+        return resolveIds(ids, selected, explicitPosition, shuffle, video);
     }
 
     /**
@@ -590,13 +605,17 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * nothing for a few seconds: one more try after RETRY_MS rather than a failed play.
      */
     private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle) throws Exception {
+        return resolveIds(ids, selected, explicitPosition, shuffle, false);
+    }
+
+    private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle, boolean video) throws Exception {
         try {
-            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, PLAY_WAIT_MS));
+            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, PLAY_WAIT_MS));
         } catch (BrowseAnswer.Failed failed) {
             if (!RETRYABLE.contains(failed.getMessage())) throw failed;
             Log.i(TAG, "play request: " + failed.getMessage() + ", trying once more");
             Thread.sleep(RETRY_MS);
-            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, PLAY_WAIT_MS));
+            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, PLAY_WAIT_MS));
         }
     }
 

@@ -24,8 +24,14 @@ final class PayloadMedia {
 
     /** @throws PayloadPort.NotReadyException when no payload attached within the wait */
     String browse(String parent, int page, int pageSize, long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "browse").put("parent", parent).put("page", page)
-                .put("pageSize", pageSize).toString(), waitMs);
+        return browse(parent, page, pageSize, waitMs, null);
+    }
+
+    /** {@code videoKind}: a Movies or Shows level (library-movies, library-shows, show, season), read as video; null for audio. */
+    String browse(String parent, int page, int pageSize, long waitMs, String videoKind) throws Exception {
+        JSONObject request = new JSONObject().put("op", "browse").put("parent", parent).put("page", page).put("pageSize", pageSize);
+        if (videoKind != null && !videoKind.isEmpty()) request.put("kind", videoKind);
+        return port.call(request.toString(), waitMs);
     }
 
     TrackAnswer resolveShortcut(String mediaId, long waitMs) throws Exception {
@@ -41,10 +47,16 @@ final class PayloadMedia {
     }
 
     String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, long waitMs) throws Exception {
+        return resolve(mediaIds, startIndex, explicitPosition, shuffle, false, waitMs);
+    }
+
+    /** {@code video}: the caller says "play this as video" (a Movies or Shows page): the payload asks for the unfiltered queue directly. */
+    String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, boolean video, long waitMs) throws Exception {
         JSONObject request = new JSONObject().put("op", "resolve").put("ids", new JSONArray(mediaIds));
         if (startIndex >= 0) request.put("startIndex", startIndex);
         if (explicitPosition) request.put("explicitPosition", true);
         if (shuffle) request.put("shuffle", true);
+        if (video) request.put("video", true);
         return port.call(request.toString(), waitMs);
     }
 
@@ -83,9 +95,14 @@ final class PayloadMedia {
         return port.call(new JSONObject().put("op", "about").put("id", contentId).put("books", books).toString(), waitMs);
     }
 
+    /** A film's, show's, season's or episode's page header: {about:{title, summary?, year?, runtime?, rating?, art?, resumeSec?, watched…}}. */
+    String aboutVideo(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "about").put("id", contentId).put("video", true).toString(), waitMs);
+    }
+
     /** The library's first level: the audio libraries and the household's list sources. */
     String library(long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "library").toString(), waitMs);
+        return port.call(new JSONObject().put("op", "library").put("surface", "phone").toString(), waitMs);
     }
 
     /** A car's voice search. The query goes to the payload as it came; the payload cuts and cleans it. */

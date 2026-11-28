@@ -456,7 +456,7 @@ public final class MediaServiceCapability implements Capability {
             if ("action".equals(op)) return action(request);
             if ("search".equals(op)) return search(request);
             if ("lookup".equals(op)) return lookup(request);
-            if ("library".equals(op)) return library();
+            if ("library".equals(op)) return library(request);
             if ("parents".equals(op)) {
                 String cid = Json.str(request, "id");
                 if (!ContentId.valid(cid)) return failure(400, "bad_request");
@@ -655,11 +655,16 @@ public final class MediaServiceCapability implements Capability {
         final MediaId id = MediaId.parse(parent);
         if (id.kind == MediaId.Kind.LEAF) throw new IllegalArgumentException("unknown media id");
         final int pageSize = (Integer) core.settings().get(PAGE_SIZE);
+        final String videoKind = VideoLevels.of(Json.str(request, "kind"));
         List<MediaNode> nodes;
         // A level is one page and, in a long container, an entry that leads to the next.
         // A browser's own paging has nothing further to show.
         if (request.optInt("page", 0) > 0) {
             nodes = new ArrayList<>();
+        } else if (videoKind != null && id.kind == MediaId.Kind.CONTAINER) {
+            // Movies and Shows: the phone's own pages only (a car sends no kind). Video is never kept,
+            // so a level that cannot be read says so; it never shows what is kept instead.
+            nodes = cache.get("v|" + videoKind + "|" + parent, clock.getAsLong(), () -> loadVideo(id, videoKind, pageSize));
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
         } else if (!BrowseCache.cacheable(id.kind)) {
@@ -670,6 +675,20 @@ public final class MediaServiceCapability implements Capability {
         JSONArray items = new JSONArray();
         for (MediaNode n : nodes) items.put(n.toJson());
         return new Outcome(200, Replies.ok().put("parent", parent).put("items", items));
+    }
+
+    /** A video level from home: a library's movies or shows, a show's seasons, a season's episodes (with expand). */
+    private List<MediaNode> loadVideo(MediaId id, String levelKind, int pageSize) throws Exception {
+        try {
+            JSONObject answer = "season".equals(levelKind) ? api.listExpanded(id.contentId, pageSize, id.skip) : api.list(id.contentId, pageSize, id.skip);
+            List<MediaNode> nodes = BrowseTree.paged(BrowseTree.fromVideoList(answer, id.contentId, levelKind, backend), id.contentId, id.skip, pageSize);
+            health.answered();
+            return nodes;
+        } catch (Exception unreachable) {
+            if (unreachable instanceof IllegalArgumentException) throw unreachable;
+            if (!(unreachable instanceof MediaApi.Refused) || ((MediaApi.Refused) unreachable).status >= 500) health.failed(clock.getAsLong());
+            throw unreachable;
+        }
     }
 
     private List<MediaNode> load(MediaId id, int pageSize) throws Exception {
@@ -1831,6 +1850,10 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "id");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         JSONObject info = api.info(id);
+        if (request.optBoolean("video")) {
+            health.answered();
+            return new Outcome(200, Replies.ok().put("about", VideoAbout.of(info, backend)));
+        }
         JSONObject leaves = null, recent = null;
         if (request.optBoolean("books")) {
             String local = ContentId.local(id);
@@ -1912,7 +1935,8 @@ public final class MediaServiceCapability implements Capability {
     }
 
     /** The library's first level: the audio Plex libraries, then the household's list sources; offline, what is kept. */
-    private Outcome library() throws Exception {
+    private Outcome library(JSONObject request) throws Exception {
+        final String surface = Json.first(Json.str(request, "surface"), "phone");
         try {
             JSONObject libraries;
             try {
@@ -1925,6 +1949,12 @@ public final class MediaServiceCapability implements Capability {
                 libraries = api.libraries();
             }
             JSONArray items = Lookup.libraryRoot(libraries, api.audioSources(), kinds());
+            // Movies and Shows (Phase B1): by the Plex section type, for the phone only. Home not
+            // listing its libraries costs the video entries, never the audio ones.
+            if (LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES)) {
+                try { items = Lookup.withVideo(items, Lookup.videoLibraries(api.libraries(), surface)); }
+                catch (Exception noVideoNow) { /* audio and lists as they are */ }
+            }
             health.answered();
             return new Outcome(200, Replies.ok().put("items", items).put("offline", false));
         } catch (Exception unreachable) {

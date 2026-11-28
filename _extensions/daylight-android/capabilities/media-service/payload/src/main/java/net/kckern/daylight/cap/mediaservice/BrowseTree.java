@@ -104,6 +104,64 @@ final class BrowseTree {
     }
 
     /**
+     * A video level (the phone's Movies and Shows, Phase B1): a library's movies or shows, a
+     * show's seasons, a season's episodes. Kept apart from {@link #fromList} on purpose: that
+     * one drops video (the car reads it); this one is asked for only by the phone's own video
+     * pages. A movie is a leaf with no container (playing it never queues its library); an
+     * episode is a leaf inside its season (the season queues, the episode is where it starts);
+     * a show and a season are containers. Each carries its row words ({@link VideoRows}), and
+     * the facts the page needs: kind, video, watched, season, episode, show, resumeSec.
+     */
+    static Level fromVideoList(JSONObject response, String parentContentId, String levelKind, Backend backend) {
+        List<MediaNode> out = new ArrayList<>();
+        JSONArray items = response == null ? null : response.optJSONArray("items");
+        int received = items == null ? 0 : items.length();
+        for (int i = 0; i < received; i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String id = Json.str(item, "id");
+            String title = Json.first(Json.str(item, "title"), Json.str(item, "label"));
+            String kind = VideoRows.kindOf(item);
+            if (!ContentId.valid(id) || title.isEmpty() || kind == null) continue;
+            boolean container = "show".equals(kind) || "season".equals(kind);
+            String line = VideoRows.line(kind, item);
+            String art = art(backend, Json.str(item, "thumbnail"));
+            MediaNode n;
+            if (container) n = new MediaNode(MediaId.container(id), title, line, art, true, true);
+            else {
+                String inside = "episode".equals(kind) && "season".equals(levelKind) ? parentContentId : null;
+                n = new MediaNode(MediaId.leaf(id, inside), title, line, art, false, true);
+            }
+            try {
+                JSONObject f = new JSONObject();
+                String year = Json.str(item, "year");
+                if (!year.isEmpty() && !"0".equals(year)) f.put("year", year);
+                long duration = item.optLong("duration", 0);
+                if (duration > 0) f.put("durationSec", duration);
+                f.put("kind", kind).put("video", true).put("watched", VideoRows.watched(item))
+                        .put("spoken", VideoRows.spoken(kind, title, item));
+                if ("season".equals(kind)) f.put("season", VideoRows.seasonNumber(item));
+                if ("episode".equals(kind)) {
+                    if (item.optInt("parentIndex", 0) > 0) f.put("season", item.optInt("parentIndex"));
+                    if (item.optInt("itemIndex", 0) > 0) f.put("episode", item.optInt("itemIndex"));
+                    String show = Json.str(item, "grandparentTitle");
+                    if (!show.isEmpty()) f.put("show", show);
+                }
+                int count = item.optInt("childCount", item.optInt("leafCount", 0));
+                if (container && count > 0) f.put("trackCount", count);
+                long place = item.optLong("watchSeconds", 0);
+                if (place > 0 && !VideoRows.watched(item)) f.put("resumeSec", place);
+                n.facts = f;
+            } catch (JSONException impossible) {
+                continue;
+            }
+            out.add(n);
+        }
+        int total = response != null && response.opt("total") instanceof Number ? response.optInt("total", -1) : -1;
+        return new Level(out, received, total);
+    }
+
+    /**
      * A list item's facts for a phone row (year, durationSec, trackCount, artist), so the
      * shell never guesses them; null when it has none. The list route copies metadata onto
      * the item.

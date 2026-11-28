@@ -1824,11 +1824,15 @@ public class NowPlayingActivity extends Activity {
      * A play request for {@code mediaId}. A shuffled list is asked of home shuffled (the
      * session reads the flag), never by shuffling the queue that is there first.
      */
-    static MediaItem playRequest(String mediaId, boolean shuffle) {
+    static MediaItem playRequest(String mediaId, boolean shuffle) { return playRequest(mediaId, shuffle, false); }
+
+    /** {@code video}: a Movies or Shows page's play, resolved as video (LibraryCallback.EXTRA_VIDEO); a video is never shuffled. */
+    static MediaItem playRequest(String mediaId, boolean shuffle, boolean video) {
         MediaItem.Builder b = new MediaItem.Builder().setMediaId(mediaId);
-        if (shuffle) {
+        if (shuffle || video) {
             Bundle extras = new Bundle();
-            extras.putBoolean(LibraryCallback.EXTRA_SHUFFLE, true);
+            if (shuffle && !video) extras.putBoolean(LibraryCallback.EXTRA_SHUFFLE, true);
+            if (video) extras.putBoolean(LibraryCallback.EXTRA_VIDEO, true);
             b.setRequestMetadata(new MediaItem.RequestMetadata.Builder().setExtras(extras).build());
         }
         return b.build();

@@ -15,6 +15,12 @@ interface MediaApi {
 
     JSONObject rootList() throws Exception;
     JSONObject list(String contentId, int take, int skip) throws Exception;
+    /**
+     * GET /api/v1/list/&lt;source&gt;/&lt;id&gt;/expand: a season's real episodes. Without
+     * {@code expand} the list route wraps a season as one show item (list.mjs, the
+     * "season-as-show" wrapping); the media web app asks with it for the same reason.
+     */
+    default JSONObject listExpanded(String contentId, int take, int skip) throws Exception { return list(contentId, take, skip); }
     JSONObject recent(int limit) throws Exception;
     JSONObject audioSources() throws Exception;
     JSONObject audioLists(String source, int cursor) throws Exception;

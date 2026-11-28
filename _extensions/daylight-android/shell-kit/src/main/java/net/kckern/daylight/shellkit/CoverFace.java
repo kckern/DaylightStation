@@ -16,7 +16,8 @@ public final class CoverFace {
         if (flag) return true;
         if (kind == null) return false;
         switch (kind.toLowerCase(java.util.Locale.ROOT)) {
-            case "video": case "movie": case "episode": case "clip": case "film": return true;
+            case "video": case "movie": case "episode": case "clip": case "film":
+            case "show": case "season": case "library-movies": case "library-shows": return true;
             default: return false;
         }
     }

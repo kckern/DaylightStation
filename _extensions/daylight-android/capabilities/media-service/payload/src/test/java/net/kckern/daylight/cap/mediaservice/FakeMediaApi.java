@@ -26,6 +26,10 @@ class FakeMediaApi implements MediaApi {
 
     @Override public JSONObject rootList() throws Exception { return answer("list", "rootList"); }
     @Override public JSONObject list(String contentId, int take, int skip) throws Exception { return answer("list", "list " + contentId + " " + take + " " + skip); }
+    @Override public JSONObject listExpanded(String contentId, int take, int skip) throws Exception {
+        return answer("list", "listExpanded " + contentId + " " + take + " " + skip);
+    }
+    @Override public JSONObject libraries() throws Exception { return answer("libraries", "libraries"); }
     @Override public JSONObject recent(int limit) throws Exception { return answer("recent", "recent " + limit); }
     @Override public JSONObject audioSources() throws Exception { return answer("audio list sources", "audioSources"); }
     @Override public JSONObject audioLists(String source, int cursor) throws Exception {

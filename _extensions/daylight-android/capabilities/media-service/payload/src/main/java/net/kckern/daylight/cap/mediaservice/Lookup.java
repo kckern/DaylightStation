@@ -72,6 +72,43 @@ final class Lookup {
     }
 
     /**
+     * The video libraries of the Plex libraries answer (GET /api/v1/list/plex), each by its
+     * section type: movie is Movies, show is Shows, any other type (artist, photo) is left out.
+     * Each entry is {id: a browse media id, title, kind: library-movies | library-shows}, in
+     * home's order, and only for a surface that lists video (LibraryKinds.visibleIn).
+     */
+    static JSONArray videoLibraries(JSONObject libraries, String surface) throws JSONException {
+        JSONArray out = new JSONArray();
+        JSONArray libs = libraries == null ? null : libraries.optJSONArray("items");
+        for (int i = 0; libs != null && i < libs.length(); i++) {
+            JSONObject l = libs.optJSONObject(i);
+            if (l == null) continue;
+            JSONObject meta = l.optJSONObject("metadata");
+            String kind = LibraryKinds.ofSectionType(Json.first(meta == null ? "" : Json.str(meta, "type"), Json.str(l, "type")));
+            String id = Json.str(l, "id"), title = Json.str(l, "title");
+            if (kind == null || !LibraryKinds.visibleIn(surface, kind) || !ContentId.valid(id) || title.isEmpty()) continue;
+            out.put(new JSONObject().put("id", MediaId.container(id)).put("title", title).put("kind", LibraryKinds.libraryTag(kind)));
+        }
+        return out;
+    }
+
+    /** {@code root} with {@code video} put in before the first list source (audio libraries, video libraries, lists). */
+    static JSONArray withVideo(JSONArray root, JSONArray video) throws JSONException {
+        JSONArray out = new JSONArray();
+        boolean placed = false;
+        for (int i = 0; i < root.length(); i++) {
+            JSONObject e = root.getJSONObject(i);
+            if (!placed && "lists".equals(e.optString("kind"))) {
+                for (int v = 0; v < video.length(); v++) out.put(video.get(v));
+                placed = true;
+            }
+            out.put(e);
+        }
+        if (!placed) for (int v = 0; v < video.length(); v++) out.put(video.get(v));
+        return out;
+    }
+
+    /**
      * The kind of a search item (album, author, lecture…), or null when the phone does not
      * play it.
      */

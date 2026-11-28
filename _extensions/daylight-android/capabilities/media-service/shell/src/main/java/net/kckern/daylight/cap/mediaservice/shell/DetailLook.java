@@ -52,6 +52,8 @@ final class DetailLook {
         switch (MediaKind.normal(kind)) {
             case "book": noun = n == 1 ? "part" : "parts"; break;
             case "series": noun = n == 1 ? "lecture" : "lectures"; break;
+            case "show": noun = n == 1 ? "season" : "seasons"; break;
+            case "season": noun = n == 1 ? "episode" : "episodes"; break;
             default: noun = n == 1 ? "track" : "tracks";
         }
         String count = n + RowLine.NB + noun;

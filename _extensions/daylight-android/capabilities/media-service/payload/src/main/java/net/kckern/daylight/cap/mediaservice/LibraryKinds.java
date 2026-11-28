@@ -16,6 +16,8 @@ import java.util.Map;
  */
 final class LibraryKinds {
     static final String MUSIC = "music", BOOKS = "books", TALKS = "talks";
+    /** The video kinds (Phase B of the phone video plan): from a Plex section's type, never from home's audio-library config. */
+    static final String MOVIES = "movies", SHOWS = "shows";
 
     private final Map<String, String> byId = new HashMap<>(), byTitle = new HashMap<>();
     private final String fallback;
@@ -69,7 +71,25 @@ final class LibraryKinds {
 
     /** "library-books", "library-talks" or "library" (music): what the phone's page for the library is. */
     static String libraryTag(String kind) {
-        return BOOKS.equals(kind) ? "library-books" : TALKS.equals(kind) ? "library-talks" : "library";
+        return BOOKS.equals(kind) ? "library-books" : TALKS.equals(kind) ? "library-talks"
+                : MOVIES.equals(kind) ? "library-movies" : SHOWS.equals(kind) ? "library-shows" : "library";
+    }
+
+    /** The video kind of a Plex section type ("movie", "show"), or null for any other type (artist, photo, unknown). */
+    static String ofSectionType(String type) {
+        if ("movie".equals(type)) return MOVIES;
+        if ("show".equals(type)) return SHOWS;
+        return null;
+    }
+
+    static boolean isVideo(String kind) { return MOVIES.equals(kind) || SHOWS.equals(kind); }
+
+    /**
+     * Whether a surface lists a kind of library. The phone lists them all; the car (Android
+     * Auto does not allow video) only audio, and any surface not known is treated as the car.
+     */
+    static boolean visibleIn(String surface, String kind) {
+        return "phone".equals(surface) || !isVideo(kind);
     }
 
     /** The section id of a "plex:library/sections/<n>/all" id, or "". */

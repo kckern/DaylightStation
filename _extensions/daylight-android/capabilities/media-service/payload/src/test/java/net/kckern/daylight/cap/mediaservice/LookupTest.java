@@ -181,4 +181,29 @@ public class LookupTest {
         assertEquals(1, out.getJSONArray("groups").length());
         assertEquals("snakes and arrows", Lookup.fold("Snakes  &  Arrows"));
     }
+
+    @Test public void videoLibrariesComeFromThePlexSectionTypeInHomesOrder() throws Exception {
+        JSONObject libs = new JSONObject().put("items", new JSONArray()
+                .put(new JSONObject().put("id", "plex:library/sections/3/all").put("title", "Films").put("type", "movie"))
+                .put(new JSONObject().put("id", "plex:library/sections/5/all").put("title", "Music").put("type", "artist"))
+                .put(new JSONObject().put("id", "plex:library/sections/4/all").put("title", "Series").put("metadata", new JSONObject().put("type", "show")))
+                .put(new JSONObject().put("id", "plex:library/sections/6/all").put("title", "Pictures").put("type", "photo"))
+                .put(new JSONObject().put("id", "plex:library/sections/7/all").put("title", "").put("type", "movie")));
+        JSONArray video = Lookup.videoLibraries(libs, "phone");
+        assertEquals(2, video.length());
+        assertEquals("library-movies", video.getJSONObject(0).getString("kind"));
+        assertEquals("c:plex:library/sections/3/all", video.getJSONObject(0).getString("id"));
+        assertEquals("library-shows", video.getJSONObject(1).getString("kind"));
+        assertEquals(0, Lookup.videoLibraries(libs, "car").length());
+        assertEquals(0, Lookup.videoLibraries(null, "phone").length());
+    }
+
+    @Test public void videoLibrariesGoBeforeTheListSources() throws Exception {
+        JSONArray root = new JSONArray().put(new JSONObject().put("kind", "library")).put(new JSONObject().put("kind", "lists"));
+        JSONArray video = new JSONArray().put(new JSONObject().put("kind", "library-movies"));
+        JSONArray merged = Lookup.withVideo(root, video);
+        assertEquals("library-movies", merged.getJSONObject(1).getString("kind"));
+        assertEquals("lists", merged.getJSONObject(2).getString("kind"));
+        assertEquals("library-movies", Lookup.withVideo(new JSONArray(), video).getJSONObject(0).getString("kind"));
+    }
 }

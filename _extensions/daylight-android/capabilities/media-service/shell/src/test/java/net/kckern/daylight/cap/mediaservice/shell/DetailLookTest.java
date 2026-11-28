@@ -89,4 +89,11 @@ public class DetailLookTest {
         assertEquals(0, s.bylineLines);
         assertEquals(0, s.keepLines);
     }
+
+    @Test public void aShowCountsSeasonsAndASeasonCountsEpisodes() {
+        assertEquals("3" + RowLine.NB + "seasons", DetailLook.countLine("show", 3, 0));
+        assertEquals("1" + RowLine.NB + "season", DetailLook.countLine("show", 1, 0));
+        assertEquals("12" + RowLine.NB + "episodes \u00b7 8 h 20 min", DetailLook.countLine("season", 12, 30_000));
+        assertEquals("1" + RowLine.NB + "episode", DetailLook.countLine("season", 1, 0));
+    }
 }

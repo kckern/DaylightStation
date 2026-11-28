@@ -26,6 +26,10 @@ final class BackendMediaApi implements MediaApi {
         return get("list", ContentPath.of("list", contentId) + "?take=" + take + "&skip=" + skip);
     }
 
+    @Override public JSONObject listExpanded(String contentId, int take, int skip) throws Exception {
+        return get("list", ContentPath.of("list", contentId) + "/expand?take=" + take + "&skip=" + skip);
+    }
+
     @Override public JSONObject recent(int limit) throws Exception {
         return get("recent", "/api/v1/media/household/recent?limit=" + limit);
     }
