@@ -109,6 +109,34 @@ export function buildDescribeArgs(url) {
 }
 
 /**
+ * The argv for reading a playlist FLAT: its entries (id, title, length) with no video resolved, the
+ * first `limit` only. `--` ends the options, so the URL (untrusted) is always a positional.
+ */
+export function buildPlaylistArgs(url, limit = 50) {
+  const n = Math.max(1, Math.min(200, Math.floor(Number(limit)) || 50));
+  return ['--js-runtimes', 'node', '--flat-playlist', '-J', '--no-warnings', '--playlist-end', String(n), '--', url];
+}
+
+/**
+ * The playlist yt-dlp's flat read (`-J --flat-playlist`) answers, as { title, channel, count, items }.
+ * Entries yt-dlp could not name (a private or deleted video shows as `[Private video]`) are dropped;
+ * a missing length stays null; `count` is the playlist's real size, which may exceed the entries read.
+ */
+export function parsePlaylistInfo(info) {
+  const entries = Array.isArray(info?.entries) ? info.entries : [];
+  const unavailable = (e) => /^\[(?:private|deleted|unavailable)[^\]]*\]$/i.test(String(e?.title ?? '')) || e?.availability === 'private';
+  const items = entries
+    .filter((e) => e && typeof e.id === 'string' && e.id && !unavailable(e))
+    .map((e) => ({ id: e.id, title: e.title ?? null, duration: Number.isFinite(Number(e.duration)) && Number(e.duration) > 0 ? Number(e.duration) : null }));
+  return {
+    title: info?.title ?? null,
+    channel: info?.channel || info?.uploader || null,
+    count: Number(info?.playlist_count) || items.length,
+    items,
+  };
+}
+
+/**
  * One line of the progress template `downloadOne` asks yt-dlp for:
  *   `share-progress|<downloaded bytes>|<total bytes>|<estimated total>|<file name>`
  * Fields yt-dlp does not know print as `NA`. null for any other line.
@@ -494,6 +522,17 @@ export class YtDlpAdapter extends IVideoSourceGateway {
       url: chosen.url,
       protocol: chosen.protocol || info.protocol || null
     };
+  }
+
+  /**
+   * A playlist, flat: { title, channel, count, items: [{ id, title, duration }] }. No video is resolved
+   * or downloaded; killed at the budget or by the signal.
+   */
+  async describePlaylist(url, { limit = 50, timeoutMs = 8000, signal } = {}) {
+    const { stdout } = await execFileAsync('yt-dlp', buildPlaylistArgs(url, limit), {
+      timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16, killSignal: 'SIGKILL', ...(signal ? { signal } : {}),
+    });
+    return parsePlaylistInfo(JSON.parse(stdout.trim()));
   }
 
   /**

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { ShareContentSource } from './ShareContentSource.mjs';
 import { PlayResponseService } from '../../../../../../__capabilities/playback/server/application/services/PlayResponseService.mjs';
 import { readContentPosition } from '../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js';
@@ -160,5 +160,45 @@ describe('ShareContentSource', () => {
       expect(item.metadata).toMatchObject({ shareState: 'ready', mimeType: 'video/mp4', fileReady: true, ephemeral: true });
       expect(item.id).toBe('share:s000000000001');
     });
+  });
+});
+
+describe('a shared playlist: items with no job yet, resolved lazily', () => {
+  const PL = 'pl-0a1b2c3d';
+  const status = { id: PL, count: 3, title: 'A list', supersededBy: null, items: [0, 1, 2].map((i) => ({ index: i, contentId: `share:${PL}:${i}`, title: `Item ${i}`, thumbnail: `https://i.ytimg.com/vi/${i}/hq.jpg`, durationSec: 100 + i, jobId: null })) };
+  const jobFor = { id: 's000000000009', state: 'downloading', provider: 'youtube', title: null, duration: null, thumbnail: null, streamContentId: null, playlist: { id: PL, index: 1, count: 3, title: 'A list' } };
+  const make = (over = {}) => {
+    const playlistItem = vi.fn((pl, i) => (pl === PL && i < 3 ? { jobId: 's000000000009', index: i, count: 3, item: status.items[i] } : null));
+    const handler = { item: async (id) => (id === 's000000000009' ? jobFor : null), playlistItem, playlistStatus: (pl) => (pl === PL ? status : null), ...over };
+    return { source: new ShareContentSource({ jobs: handler, logger: { warn() {} } }), playlistItem };
+  };
+
+  it('the queue lists every item (title, still, length) and creates no job', async () => {
+    const { source, playlistItem } = make();
+    const items = await source.resolvePlayables(`share:${PL}`);
+    expect(items.map((i) => [i.id, i.title, i.duration])).toEqual([[`share:${PL}:0`, 'Item 0', 100], [`share:${PL}:1`, 'Item 1', 101], [`share:${PL}:2`, 'Item 2', 102]]);
+    expect(items[0].thumbnail).toBe('https://i.ytimg.com/vi/0/hq.jpg');
+    expect(items[0].mediaUrl).toBe(`/api/v1/share/playlists/${PL}/items/0/media`);
+    expect(items[0].metadata).toMatchObject({ ephemeral: true, playlist: { id: PL, index: 0, count: 3 } });
+    expect(playlistItem).not.toHaveBeenCalled();
+    expect((await source.getList(`share:${PL}`)).length).toBe(3);
+  });
+
+  it('an item the queue reaches creates its job now and answers under the queue id, with the playlist\'s own title until the video\'s arrives', async () => {
+    const { source, playlistItem } = make();
+    const item = await source.getItem(`share:${PL}:1`);
+    expect(playlistItem).toHaveBeenCalledWith(PL, 1);
+    expect(item.id).toBe(`share:${PL}:1`);
+    expect(item.title).toBe('Item 1');
+    expect(item.metadata).toMatchObject({ ephemeral: true, jobId: 's000000000009', playlist: { id: PL, index: 1, count: 3 } });
+  });
+
+  it('a replaced or unknown playlist, or an item past the end, is no item', async () => {
+    const { source } = make();
+    expect(await source.getItem(`share:${PL}:7`)).toBeNull();
+    expect(await source.getItem('share:pl-ffffffff:0')).toBeNull();
+    expect(await source.resolvePlayables('share:pl-ffffffff')).toEqual([]);
+    const replaced = make({ playlistStatus: () => ({ ...status, supersededBy: 'pl-other000' }) });
+    expect(await replaced.source.resolvePlayables(`share:${PL}`)).toEqual([]);
   });
 });

@@ -50,3 +50,17 @@ describe('swapShareToFile', () => {
     expect(swapShareToFile({ source: null, jobId: ID }).swapped).toBe(false);
   });
 });
+
+describe('swapShareToFile for a playlist item', () => {
+  const PLID = 'share:pl-0a1b2c3d:2';
+  it('matches the screen on the item\'s queue id, not only on share:<job>', () => {
+    const s = source(snap({ currentItem: { contentId: PLID } }));
+    expect(swapShareToFile({ source: s, jobId: ID, contentId: PLID })).toMatchObject({ swapped: true });
+    expect(s.adopt).toHaveBeenCalledTimes(1);
+  });
+  it('another item of the playlist, or a single share of that job id, is not this swap', () => {
+    const s = source(snap({ currentItem: { contentId: 'share:pl-0a1b2c3d:3' } }));
+    expect(swapShareToFile({ source: s, jobId: ID, contentId: PLID })).toMatchObject({ swapped: false, reason: 'not-on-share' });
+    expect(s.adopt).not.toHaveBeenCalled();
+  });
+});

@@ -7,13 +7,13 @@ vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({
   daylightApiResponse: vi.fn(async () => {
     const next = answers.length > 1 ? answers.shift() : answers[0];
     if (next.throws) throw new Error('network down');
-    return { ok: next.status === 200, status: next.status, json: async () => next.body };
+    return { ok: next.status === 200, status: next.status, headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? (next.retryAfter ?? null) : null) }, json: async () => next.body };
   }),
 }));
 
 class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 0); } get src() { return this._src; } }
 
-const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS } = await import('./useShareIntro.jsx');
+const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS, resetPlaylistJobsForTests } = await import('./useShareIntro.jsx');
 const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
 const { wasSwapped: wasSwappedForTest, shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
@@ -348,5 +348,128 @@ describe('a swap that ran out of tries is re-armed once, at the next play', () =
     player.setState('playing');                         // re-armed: tries again, fails again
     await new Promise((r) => setTimeout(r, 100));
     expect(player.subscribers).toBe(0);                 // and does not subscribe a second time
+  });
+});
+
+describe('an item of a shared playlist (a job created when the queue reaches it)', () => {
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks the backend for the item\'s job, holds the request meanwhile, then follows that job like any share', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answers.push({ status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('downloading', 0.2), job('ready', 1));
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    expect(result.current).toMatchObject({ holdRequest: true });          // held from the first render, before any job exists
+    await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job');
+    expect(daylightApiResponse.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    expect(daylightApiResponse.mock.calls[1][0]).toBe('/api/v1/share/jobs/s000000000001');
+    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+  }, 8000);
+
+  it('an id that is not a share or a playlist item draws nothing', () => {
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'plex:9' } }));
+    expect(result.current).toBeNull();
+  });
+});
+
+describe('a playlist item whose job cannot be created', () => {
+  const answerSeq = (...a) => { answers.length = 0; answers.push(...a); };
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetPlaylistJobsForTests(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a 404 (the playlist is gone after a restart) shows ONE failed scene, then abandons the QUEUE (not item by item); later items do not ask again', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq({ status: 404, body: { state: 'gone' } });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const first = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+      expect(first.result.current).toMatchObject({ holdRequest: true, abandon: false });
+      await waitFor(() => expect(first.result.current.status).toBe('none'));
+      expect(first.result.current.abandon).toBe(false);                     // the scene is shown first
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(first.result.current.abandon).toBe('queue'));
+      const asked = daylightApiResponse.mock.calls.length;
+      // an item of the same queue that still mounts: no new ask, and it too says "the queue", after the scene, never at once
+      const second = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:2' } }));
+      await waitFor(() => expect(second.result.current.status).toBe('none'));
+      expect(second.result.current.abandon).toBe(false);
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(second.result.current.abandon).toBe('queue'));
+      expect(daylightApiResponse.mock.calls.length).toBe(asked);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('giving up on ONE item (the job route keeps failing) advances past it, not the whole queue', async () => {
+    answerSeq({ status: 503, body: {} });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:4' } }));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILING_GIVE_UP_MS + 10_000);
+      await waitFor(() => expect(result.current.status).toBe('none'));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(result.current.abandon).toBe(true));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a 429 waits as long as Retry-After says WITHOUT spending the give-up time', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq({ status: 429, body: {}, retryAfter: '30' }, { status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILING_GIVE_UP_MS - 5_000);   // more than one 429 wait inside the give-up window
+      expect(result.current.status).not.toBe('none');                        // not given up
+      await vi.advanceTimersByTimeAsync(40_000);
+      await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a successful ask forgets remembered jobs outside {i, i+1} of that playlist (skipping back never flashes a superseded job)', async () => {
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 1, count: 9 } }, job('ready', 1),
+      { status: 200, body: { jobId: 's000000000005', index: 5, count: 9 } }, job('ready', 1),
+      { status: 200, body: { jobId: 's000000000001', index: 1, count: 9 } }, job('ready', 1));
+    const one = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    await waitFor(() => expect(one.result.current.status).toBe('ready'));
+    one.unmount();
+    const five = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:5' } }));
+    await waitFor(() => expect(five.result.current.status).toBe('ready'));
+    five.unmount();
+    // back to item 1: its remembered job was dropped when item 5 resolved, so the hook asks again and holds
+    const back = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    expect(back.result.current.holdRequest).toBe(true);
+  });
+  it('any other failure is retried with a backoff, and the item plays when a retry succeeds', async () => {
+    answerSeq({ status: 503, body: {} }, { status: 503, body: {} }, { status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    expect(result.current.holdRequest).toBe(true);
+    await waitFor(() => expect(result.current.status).toBe('ready'), { timeout: 9000 });
+    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+  }, 20000);
+
+  it('a job once resolved is remembered for the page: a remount knows it without a flash of the hold', async () => {
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    const first = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    await waitFor(() => expect(first.result.current.status).toBe('ready'));
+    first.unmount();
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    const again = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    // seeded synchronously: the job id is known on the first render (no "creating the job" gap)
+    expect(again.result.current).not.toBeNull();
+  });
+});
+
+describe('the quickstart swap for a playlist item', () => {
+  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); });
+  it('asks the screen to swap the item by its QUEUE id (share:pl-…:i), which is what the screen shows', async () => {
+    const asked = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked.push([req.jobId, req.contentId]); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 3, paused: false }; });
+    markStreamed('s000000000001');
+    renderHook(() => useShareFileSwap('s000000000001', { quickstart: true, fileReady: true, state: 'streaming' }, { contentId: 'share:pl-0a1b2c3d:1' }));
+    await waitFor(() => expect(asked).toEqual([['s000000000001', 'share:pl-0a1b2c3d:1']]));
   });
 });

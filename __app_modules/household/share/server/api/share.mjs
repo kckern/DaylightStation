@@ -10,6 +10,8 @@
  *   GET  /preview?url=|text=1  what a URL is (title, channel, thumbnail, length), fetching nothing; for
  *                              what nothing can cast: { kind:'text', castable:false, destination, destinations }
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
+ *   GET  /playlists/:pl        a shared playlist: its items and their jobs
+ *   POST /playlists/:pl/items/:i/job   the queue reached an item: its job (and the next item's) now
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
  *   GET  /jobs/:id/thumbnail   the job's own thumbnail, relayed (image only; no URL from the client)
  *   GET  /jobs/:id/media       the fetched video (Range supported); 404 until it is fetched
@@ -23,7 +25,7 @@
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
 import { streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
-import { quickInputRoute, quickInputPreflight } from '../../../../../__capabilities/quick-input/server/api.mjs';
+import { quickInputRoute, quickInputPreflight, parseClientFeatures } from '../../../../../__capabilities/quick-input/server/api.mjs';
 
 /** A device id the site's own requests carry (`X-Daylight-Device`), as the screen's note may name it. */
 const ORIGIN_DEVICE_ID = /^(fleet|browser|ephemeral):[A-Za-z0-9._-]{1,96}$/;
@@ -108,7 +110,8 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     } catch { /* not a URL: maybe plain text below */ }
     if (!url && !plainText) return res.status(400).json({ error: 'bad url' });
     res.set('Cache-Control', 'no-store');
-    const preview = url ? await shareRouter.preview(url) : null;
+    const features = parseClientFeatures(req.get('X-Daylight-Share-Features'));
+    const preview = url ? await shareRouter.preview(url, { features }) : null;
     if (preview) return res.json(preview);
     // Nothing casts it: what the share sheet offers instead (the default destination), never a refusal.
     // The host only is logged: the rest of a link can say who or what it is about.
@@ -166,6 +169,64 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     const image = await shareRouter.thumbnail(id);
     const type = String(image?.contentType || '').split(';')[0].trim().toLowerCase();
     if (!image?.body || !IMAGE_TYPES.test(type)) return res.status(404).json({ error: 'no thumbnail' });
+    res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+    return res.send(image.body);
+  }));
+
+  const PLAYLIST = /^pl-[0-9a-f]{8}$/;
+  const playlistParams = (req) => {
+    const pl = String(req.params.pl);
+    const index = Number(req.params.i);
+    return PLAYLIST.test(pl) && Number.isInteger(index) && index >= 0 && index < 200 ? { pl, index } : null;
+  };
+
+  // A shared playlist: every item (title, still, length) and which already have a job.
+  router.get('/playlists/:pl', (req, res) => {
+    if (!PLAYLIST.test(String(req.params.pl))) return res.status(400).json({ error: 'bad playlist id' });
+    res.set('Cache-Control', 'no-store');
+    const status = shareRouter.playlistStatus(String(req.params.pl));
+    return status ? res.json(status) : res.status(404).json({ state: 'gone' });
+  });
+
+  // The queue reached an item: its job is created now (idempotent), and the next item's. The screen's intro asks this.
+  // Bounded per playlist (a stuck client must not churn jobs): 60 asks a minute.
+  const asks = new Map();
+  // Only asks that CHANGE the item count: the same item again is idempotent and free.
+  const tooMany = (pl, index) => {
+    const now = Date.now();
+    const state = asks.get(pl) ?? { last: null, times: [] };
+    state.times = state.times.filter((t) => now - t < 60_000);
+    if (index !== state.last) { state.times.push(now); state.last = index; }
+    asks.set(pl, state);
+    if (asks.size > 100) asks.delete(asks.keys().next().value);
+    return state.times.length > 60;
+  };
+  router.post('/playlists/:pl/items/:i/job', (req, res) => {
+    const p = playlistParams(req);
+    if (!p) return res.status(400).json({ error: 'bad playlist item' });
+    res.set('Cache-Control', 'no-store');
+    if (tooMany(p.pl, p.index)) return res.status(429).set('Retry-After', '60').json({ error: 'too many asks' });
+    const r = shareRouter.playlistItem(p.pl, p.index);
+    return r ? res.json({ jobId: r.jobId, index: r.index, count: r.count }) : res.status(404).json({ state: 'gone' });
+  });
+
+  // The item's file, like /jobs/<id>/media. READ-ONLY: it never creates a job (only the queue reaching the item does).
+  router.get('/playlists/:pl/items/:i/media', asyncHandler(async (req, res) => {
+    const p = playlistParams(req);
+    if (!p) return res.status(400).json({ error: 'bad playlist item' });
+    const jobId = shareRouter.playlistItemJobId(p.pl, p.index);
+    const media = jobId ? await shareRouter.media(jobId) : null;
+    if (!media) return res.status(404).json({ error: 'not fetched' });
+    return streamMediaResourceWithRanges(req, res, media, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  }));
+
+  // An item's still, through the relay (no job, read-only): the phone takes only backend-origin art.
+  router.get('/playlists/:pl/items/:i/thumbnail', asyncHandler(async (req, res) => {
+    const p = playlistParams(req);
+    if (!p) return res.status(400).json({ error: 'bad playlist item' });
+    const image = await shareRouter.playlistThumbnail(p.pl, p.index);
+    const type = String(image?.contentType || '').split(';')[0].trim().toLowerCase();
+    if (!image?.body || !/^image\/(jpeg|png|webp|gif)$/.test(type)) return res.status(404).json({ error: 'no thumbnail' });
     res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
     return res.send(image.body);
   }));

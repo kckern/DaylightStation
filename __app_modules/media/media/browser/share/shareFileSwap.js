@@ -40,8 +40,9 @@ export const dueForSwap = (jobId, job) => shouldSwapToFile(job) && wasStreamed(j
  * no answer (a screen without the host) is not a swap and not worth retrying.
  * @returns {{ swapped: true, ... }|{ swapped: false, retry: boolean, reason: string }}
  */
-export function requestFileSwap(bus, jobId) {
-  const request = { jobId, result: null };
+export function requestFileSwap(bus, jobId, contentId = null) {
+  // `contentId`: what the screen shows for this job (a playlist item is `share:pl-<id>:<index>`, not `share:<job>`).
+  const request = { jobId, contentId, result: null };
   try { bus.emit('media:share-file-ready', request); } catch { /* answered below */ }
   return request.result ?? { swapped: false, retry: false, reason: 'no-host' };
 }

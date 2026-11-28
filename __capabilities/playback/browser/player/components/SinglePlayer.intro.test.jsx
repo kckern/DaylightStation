@@ -206,4 +206,23 @@ describe('SinglePlayer intro from the play request', () => {
     expect(advance).toHaveBeenCalledTimes(1);
     expect(fetchMediaInfo).not.toHaveBeenCalled();
   });
+
+  it('a queue the intro says is gone is cleared ONCE, never advanced item by item (no remount storm)', () => {
+    introState.holdRequest = true;
+    introState.abandon = 'queue';
+    const advance = vi.fn();
+    const clear = vi.fn();
+    const view = render(<SinglePlayer contentId="share:pl-0a1b2c3d:1" clear={clear} advance={advance} />);
+    view.rerender(<SinglePlayer contentId="share:pl-0a1b2c3d:1" clear={clear} advance={advance} />);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(advance).not.toHaveBeenCalled();
+  });
+
+  it('without a clear, a gone queue still advances (nothing else can end it)', () => {
+    introState.holdRequest = true;
+    introState.abandon = 'queue';
+    const advance = vi.fn();
+    render(<SinglePlayer contentId="share:pl-0a1b2c3d:1" advance={advance} />);
+    expect(advance).toHaveBeenCalledTimes(1);
+  });
 });

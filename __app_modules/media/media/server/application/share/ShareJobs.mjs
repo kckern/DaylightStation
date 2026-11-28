@@ -25,11 +25,15 @@ export class ShareJobs {
   #jobs = new Map();
   #clock;
   #newId;
+  #protected = () => false;
 
   constructor({ clock = Date.now, newId = randomShareId } = {}) {
     this.#clock = clock;
     this.#newId = newId;
   }
+
+  /** `fn(job) -> boolean`: jobs the trim must not evict (shown on a screen now). */
+  setProtector(fn) { if (typeof fn === 'function') this.#protected = fn; }
 
   /** @returns {object} the new job (a copy) */
   create({ provider, sourceId, target, username = null, sourceUrl = null, inputId = null, origin = null }) {
@@ -38,7 +42,7 @@ export class ShareJobs {
     const now = this.#clock();
     const job = {
       id, provider, sourceId, sourceUrl, target, username, inputId, origin,
-      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null, backgroundFetch: null, seenOnScreen: false,
+      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null, backgroundFetch: null, seenOnScreen: false, playlist: null,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -206,6 +210,12 @@ export class ShareJobs {
     return [...this.#jobs.values()].filter((j) => j.target === target && j.state === 'streaming' && j.quickstart && !j.fileReady).map((j) => ({ ...j }));
   }
 
+  /** This job is one item of a shared playlist: { id, index, count, title }. */
+  inPlaylist(id, playlist) {
+    const job = this.#jobs.get(id);
+    if (job) job.playlist = playlist;
+  }
+
   /** A newer share took this screen: the job ends, naming its successor. */
   supersede(id, byId) {
     const job = this.#jobs.get(id);
@@ -253,9 +263,11 @@ export class ShareJobs {
   #trim() {
     while (this.#jobs.size > KEEP) {
       const entries = [...this.#jobs.values()];
-      const victim = entries.find((j) => j.state === 'failed')
-        || entries.find((j) => j.state === 'ready' || j.state === 'streaming')
-        || entries[0];
+      const free = entries.filter((j) => !this.#protected(j));   // a job shown on a screen is never the one to go
+      const pool = free.length ? free : entries;
+      const victim = pool.find((j) => j.state === 'failed')
+        || pool.find((j) => j.state === 'ready' || j.state === 'streaming')
+        || pool[0];
       this.#jobs.delete(victim.id);
     }
   }

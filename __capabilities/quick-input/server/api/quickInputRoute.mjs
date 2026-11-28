@@ -23,6 +23,7 @@
  *                 | 'unusable_input' | 'daily_limit' | 'unavailable', ... }
  */
 
+import { parseClientFeatures } from './clientFeatures.mjs';
 import express from 'express';
 import { sendInternalError } from '#api/utils/internalError.mjs';
 
@@ -285,6 +286,7 @@ export function quickInputRoute(endpoint, options = {}) {
     let result;
     try {
       result = await endpoint.submit({ conversationId, username, inputId, body, mimeType, recordedAt,
+        clientFeatures: parseClientFeatures(req.get?.('X-Daylight-Share-Features')),
         ...(wantsFinalReceipt && { wantsFinalReceipt }) });
     } catch {
       log('error', 'failed', input, {

@@ -262,7 +262,8 @@ export function SinglePlayer(props = {}) {
   // An intro whose title cannot come (a shared video that failed, or was lost)
   // abandons the play: the Player advances past it, once, as for an item that
   // will not play. The intro has already shown why.
-  const introAbandons = !isReady && intro?.abandon === true;
+  const introAbandons = !isReady && Boolean(intro?.abandon);
+  const abandonsQueue = intro?.abandon === 'queue';
   const holdDetail = introHoldsRequest ? intro?.hold ?? null : null;
   const heldContentId = introHoldsRequest ? effectiveContentId : null;
   const onRequestHoldRef = useRef(onRequestHold);
@@ -280,8 +281,10 @@ export function SinglePlayer(props = {}) {
     if (!introAbandons || abandonedRef.current === effectiveContentId) return;
     abandonedRef.current = effectiveContentId;
     playbackLog('intro-abandoned', { contentId: effectiveContentId }, { level: 'warn' });
-    advance?.();
-  }, [introAbandons, effectiveContentId, advance]);
+    // A queue that is gone is ended once; advancing item by item would storm the Player's remount brake.
+    if (abandonsQueue && typeof clear === 'function') clear();
+    else advance?.();
+  }, [introAbandons, abandonsQueue, effectiveContentId, advance, clear]);
 
   const readVideoInfo = useCallback(async (isCurrent, signal) => {
     setIsReady(false);

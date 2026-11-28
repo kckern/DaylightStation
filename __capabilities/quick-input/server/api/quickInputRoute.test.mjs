@@ -68,7 +68,7 @@ for (const kind of ['voice', 'text', 'photo']) {
     const [command] = seen.commands;
     assert.deepEqual(
       { ...command, body: null },
-      { conversationId: 'telegram:b1_c2', username: 'user_1', inputId: 'i1', body: null, mimeType: TYPE[kind].split(';')[0], recordedAt: 1700000000000 },
+      { conversationId: 'telegram:b1_c2', username: 'user_1', inputId: 'i1', body: null, mimeType: TYPE[kind].split(';')[0], recordedAt: 1700000000000, clientFeatures: [] },
     );
     assert.ok(command.body.equals(Buffer.from(BODY[kind])));
     const accepted = events(seen, 'quick_input.accepted')[0].data;
@@ -325,4 +325,18 @@ test('a refusal\'s failure word reaches the 422 body', async () => {
   const res = await post(app, 'text');
   assert.equal(res.status, 422);
   assert.deepEqual(res.body, { ok: false, error: 'unusable_input', inputId: 'i1', failure: 'not-castable' });
+});
+
+test('the features a client advertises reach the bot, lower-cased and bounded; junk is dropped', async () => {
+  const { app, seen } = harness({ kind: 'text' });
+  await request(app).post('/in').query({ user: 'user_1' }).set('Content-Type', TYPE.text).set('X-Daylight-Device', 'fleet:phone').set('X-Daylight-Input-Id', 'i7').set('X-Daylight-Share-Features', 'Playlist, ,bad feature!, ok-1').send('hello');
+  assert.deepEqual(seen.commands.at(-1).clientFeatures, ['playlist', 'ok-1']);
+});
+
+test('one parser for the advertised features, used by every route that reads them', async () => {
+  const { parseClientFeatures } = await import('./clientFeatures.mjs');
+  assert.deepEqual(parseClientFeatures('Playlist, ,bad feature!, ok-1'), ['playlist', 'ok-1']);
+  assert.deepEqual(parseClientFeatures(undefined), []);
+  assert.deepEqual(parseClientFeatures('a,b,c,d,e,f,g,h,i,j'), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+  assert.deepEqual(parseClientFeatures('x'.repeat(40)), []);
 });

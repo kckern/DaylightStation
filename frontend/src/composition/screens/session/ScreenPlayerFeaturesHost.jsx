@@ -185,7 +185,7 @@ export function ScreenPlayerFeaturesHost({ features, source }) {
       bus.subscribe('media:queue-op', supersede('media:queue-op')),
       bus.subscribe('media:adopt-snapshot', supersede('media:adopt-snapshot')),
       // A quickstart share's file is ready: the intro asks this screen to swap the stream for it (answer in `request.result`).
-      bus.subscribe('media:share-file-ready', (request) => { if (request && typeof request === 'object') request.result = swapShareToFile({ source, jobId: request.jobId }); }),
+      bus.subscribe('media:share-file-ready', (request) => { if (request && typeof request === 'object') request.result = swapShareToFile({ source, jobId: request.jobId, contentId: request.contentId ?? null }); }),
     ];
     return () => unsubs.forEach((u) => u());
   }, [features, source]);

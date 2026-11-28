@@ -1,0 +1,77 @@
+{
+ "id": "PLr7z7yWqxWRDOwwLppQfiQBjc9k7h9utW",
+ "title": "Classical Piano Music",
+ "availability": "public",
+ "channel": "Essential Classic",
+ "uploader": "Essential Classic",
+ "playlist_count": 68,
+ "_type": "playlist",
+ "entries": [
+  {
+   "id": "e955aUTel8U",
+   "title": "Classical Piano - The Essential Masterpieces",
+   "duration": 7934,
+   "live_status": null,
+   "availability": null,
+   "ie_key": "Youtube",
+   "_type": "url",
+   "channel": "Essential Classic",
+   "url": "https://www.youtube.com/watch?v=e955aUTel8U"
+  },
+  {
+   "id": "sPifhye2gQo",
+   "title": "Bach - Piano Solo",
+   "duration": 4434,
+   "live_status": null,
+   "availability": null,
+   "ie_key": "Youtube",
+   "_type": "url",
+   "channel": "Essential Classic",
+   "url": "https://www.youtube.com/watch?v=sPifhye2gQo"
+  },
+  {
+   "id": "fwUz1eF9cJ8",
+   "title": "Satie: Gymnopédies & Gnossiennes (Luke Faulkner)",
+   "duration": 1613,
+   "live_status": null,
+   "availability": null,
+   "ie_key": "Youtube",
+   "_type": "url",
+   "channel": "HALIDONMUSIC",
+   "url": "https://www.youtube.com/watch?v=fwUz1eF9cJ8"
+  },
+  {
+   "id": "bM7B8vyS1tg",
+   "title": "Mozart - Piano Sonatas",
+   "duration": 10480,
+   "live_status": null,
+   "availability": null,
+   "ie_key": "Youtube",
+   "_type": "url",
+   "channel": "Essential Classic",
+   "url": "https://www.youtube.com/watch?v=bM7B8vyS1tg"
+  },
+  {
+   "id": "TG0VsM7eqbc",
+   "title": "Beethoven - Moonlight Sonata: I. Adagio sostenuto",
+   "duration": 396,
+   "live_status": null,
+   "availability": null,
+   "ie_key": "Youtube",
+   "_type": "url",
+   "channel": "Essential Classic",
+   "url": "https://www.youtube.com/watch?v=TG0VsM7eqbc"
+  },
+  {
+   "id": "GgxCQyMN668",
+   "title": "Debussy & Chopin | Classical Piano",
+   "duration": 3720,
+   "live_status": null,
+   "availability": null,
+   "ie_key": "Youtube",
+   "_type": "url",
+   "channel": "Essential Classic",
+   "url": "https://www.youtube.com/watch?v=GgxCQyMN668"
+  }
+ ]
+}

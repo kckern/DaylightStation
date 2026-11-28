@@ -131,7 +131,7 @@ export class QuickInputIntake {
     return legacy;
   }
 
-  async #run({ conversationId, username, inputId, body, mimeType, recordedAt = null, wantsFinalReceipt = false }) {
+  async #run({ conversationId, username, inputId, body, mimeType, recordedAt = null, wantsFinalReceipt = false, clientFeatures = [] }) {
     const kind = this.#kind;
     const steps = this.#handler.replies || [];
     const noted = (step) => `${step}Sent`;
@@ -139,7 +139,7 @@ export class QuickInputIntake {
     const record = this.#ledger.record(username, kind, inputId);
     if (record?.outcome) return { kind: record.outcome, inputId, ...(record.failure && { failure: record.failure }) };
 
-    const input = { conversationId, username, inputId, body, mimeType, capturedAt: null };
+    const input = { conversationId, username, inputId, body, mimeType, capturedAt: null, clientFeatures };
     const storedReceipt = () => this.#handler.storedReceipt
       ? { finalReceipt: this.#handler.storedReceipt(input) } : {};
 

@@ -26,7 +26,7 @@ export function shareTextHandler({ router, target, destinationIds = new Set() })
       const text = input.body.toString('utf8');
       // A destination in config with no adapter behind it (not wired here): try again later, not a refusal.
       if (destinationIds.has(target) && !router.gateway?.has(target)) return { unavailable: true };
-      const result = await router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId });
+      const result = await router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId, features: input.clientFeatures ?? [] });
       if (!result.routed) {
         // A destination that cannot take it now (not set up, its allowance used) may be tried again.
         if (result.reason === 'daily_limit') return { dailyLimit: { limit: 'inputs', retryAfterSeconds: result.retryAfterSeconds ?? 3600 } };

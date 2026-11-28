@@ -34,6 +34,10 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     matches: (url) => url.startsWith('https://video.example/'),
     accept: vi.fn(({ target }) => ({ kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
+    playlistStatus: (pl) => (pl === 'pl-0a1b2c3d' ? { id: pl, kind: 'playlist', title: 'A list', count: 2, items: [{ index: 0, contentId: 'share:pl-0a1b2c3d:0', title: 'One', jobId: 's000000000001' }, { index: 1, contentId: 'share:pl-0a1b2c3d:1', title: 'Two', jobId: null }] } : null),
+    playlistItemJobId: (pl, i) => (pl === 'pl-0a1b2c3d' && i === 0 ? 's000000000001' : null),
+    playlistThumbnail: vi.fn(async (pl, i) => (pl === 'pl-0a1b2c3d' && i < 2 ? { contentType: 'image/jpeg', body: Buffer.from('still') } : null)),
+    playlistItem: vi.fn((pl, i) => (pl === 'pl-0a1b2c3d' && i < 2 ? { jobId: 's000000000001', index: i, count: 2 } : null)),
     thumbnail: vi.fn(async (id) => (id === 's000000000001' ? { contentType: 'image/jpeg', body: Buffer.from('jpegbytes') } : (id === 's0000000000bb' ? { contentType: 'text/html', body: Buffer.from('<x>') } : null))),
     retry: vi.fn(async (id, { target }) => {
       if (id === 's0000000000ff') return { ok: false, reason: 'stale' };
@@ -85,7 +89,7 @@ describe('share routes', () => {
     const res = await share(app, '/api/v1/share/text', 'Watch this https://video.example/v/1 !');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, inputId: 'in_1', duplicate: false, share: { jobId: 's000000000001', target: 'livingroom-tv' } });
-    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'livingroom-tv', username: 'user_1', inputId: 'in_1' });
+    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'livingroom-tv', username: 'user_1', inputId: 'in_1', features: [] });
   });
 
   it('a duplicate answers with the same share summary, so a retrying phone can follow the job', async () => {
@@ -102,7 +106,7 @@ describe('share routes', () => {
     const { app, handler } = build();
     const res = await share(app, '/api/v1/share/to/phone/text', 'https://video.example/v/1');
     expect(res.status).toBe(200);
-    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'phone', username: 'user_1', inputId: 'in_1' });
+    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'phone', username: 'user_1', inputId: 'in_1', features: [] });
     expect((await request(app).get('/api/v1/share/targets')).body).toMatchObject({ phone: true });
   });
 
@@ -429,6 +433,68 @@ describe('share routes', () => {
     });
   });
 
+  describe('a shared playlist', () => {
+    it('lists its items, and 404s an unknown playlist', async () => {
+      const { app } = build();
+      const res = await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d');
+      expect(res.status).toBe(200);
+      expect(res.body.items.map((i) => [i.contentId, i.jobId])).toEqual([['share:pl-0a1b2c3d:0', 's000000000001'], ['share:pl-0a1b2c3d:1', null]]);
+      expect((await request(app).get('/api/v1/share/playlists/pl-ffffffff')).status).toBe(404);
+      expect((await request(app).get('/api/v1/share/playlists/nope')).status).toBe(400);
+    });
+
+    it('the queue reaching an item creates its job through the route (idempotent), 404 past the end', async () => {
+      const { app, handler } = build();
+      const ok = await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job');
+      expect(ok.body).toEqual({ jobId: 's000000000001', index: 1, count: 2 });
+      expect(handler.playlistItem).toHaveBeenCalledWith('pl-0a1b2c3d', 1);
+      expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/9/job')).status).toBe(404);
+      expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/x/job')).status).toBe(400);
+    });
+
+    it('the item\'s file streams like a job\'s, READ-ONLY: it never creates a job', async () => {
+      const { app, handler } = build();
+      const res = await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d/items/0/media');
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/video\/mp4/);
+      expect((await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d/items/1/media')).status).toBe(404);   // no job yet
+      expect(handler.playlistItem).not.toHaveBeenCalled();
+    });
+
+    it('an item\'s still comes through the relay, with no job', async () => {
+      const { app, handler } = build();
+      const res = await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d/items/1/thumbnail');
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/image\/jpeg/);
+      expect((await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d/items/9/thumbnail')).status).toBe(404);
+      expect((await request(app).get('/api/v1/share/playlists/nope/items/1/thumbnail')).status).toBe(400);
+      expect(handler.playlistItem).not.toHaveBeenCalled();
+    });
+
+    it('a stuck client cannot churn jobs: more than 60 DIFFERENT-item asks a minute is a 429; repeating one item is idempotent and free', async () => {
+      const { app } = build();
+      for (let i = 0; i < 100; i += 1) expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/0/job')).status).toBe(200);
+      let last;
+      for (let i = 0; i < 70; i += 1) last = await request(app).post(`/api/v1/share/playlists/pl-0a1b2c3d/items/${i % 2}/job`);
+      expect(last.status).toBe(429);
+      expect(last.headers['retry-after']).toBe('60');
+    });
+
+    it('the client\'s advertised features reach the handler (a phone that supports playlists says so)', async () => {
+      const { app, handler } = build({ journal: null });
+      await share(app, '/api/v1/share/to/phone/text', 'https://video.example/v/1').set('X-Daylight-Share-Features', 'Playlist, other');
+      expect(handler.accept).toHaveBeenCalledWith(expect.objectContaining({ features: ['playlist', 'other'] }));
+    });
+
+    it('a playlist share answers its queue id, count and cap in the share summary', async () => {
+      const { app, handler } = build();
+      handler.matches = () => true;
+      handler.accept.mockResolvedValueOnce({ kind: 'playlist', provider: 'youtube', target: 'office-tv', playlistId: 'pl-0a1b2c3d', contentId: 'share:pl-0a1b2c3d', count: 50, total: 120, capped: true });
+      const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://www.youtube.com/playlist?list=PLabcdefghijklmnop');
+      expect(res.body.share).toEqual({ kind: 'playlist', provider: 'youtube', target: 'office-tv', playlistId: 'pl-0a1b2c3d', contentId: 'share:pl-0a1b2c3d', count: 50, total: 120, capped: true });
+    });
+  });
+
   describe('GET /preview log hygiene', () => {
     const spy = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
     const everything = (l) => JSON.stringify([l.debug.mock.calls, l.info.mock.calls, l.warn.mock.calls, l.error.mock.calls]);
@@ -511,7 +577,7 @@ describe('share routes: a link played from the household site', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ kind: 'video', jobId: 's000000000001', target: 'office-tv' });
     expect(handler.accept).toHaveBeenCalledWith({
-      url: 'https://video.example/v/1?si=track', target: 'office-tv', username: null, inputId: null,
+      url: 'https://video.example/v/1?si=track', target: 'office-tv', username: null, inputId: null, features: [],
       origin: { kind: 'device', id: 'browser:abc123', name: 'Kitchen iPad' },
     });
   });
