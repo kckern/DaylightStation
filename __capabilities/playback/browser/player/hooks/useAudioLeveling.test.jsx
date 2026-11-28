@@ -12,22 +12,22 @@ const element = (src = '/api/v1/proxy/plex/stream/1') => {
 
 describe('useAudioLeveling', () => {
   it('routes the mounted element with its item when leveling is on', () => {
-    const leveler = { attach: vi.fn(async () => ({ ok: true })), detach: vi.fn() };
+    const leveler = { attach: vi.fn(async () => ({ ok: true })), release: vi.fn() };
     const el = element();
     renderHook(() => useAudioLeveling({
       enabled: true, getMediaEl: () => el, signal: 1, item: { contentId: 'plex:1', metadata: { loudness: -24 } }, leveler,
     }));
-    expect(leveler.attach).toHaveBeenCalledWith(el, { contentId: 'plex:1', loudness: -24 });
+    expect(leveler.attach).toHaveBeenCalledWith(el, expect.objectContaining({ contentId: 'plex:1', loudness: -24 }));
   });
 
   it('never touches the element when leveling is off (every screen but office and living room)', () => {
-    const leveler = { attach: vi.fn(), detach: vi.fn() };
+    const leveler = { attach: vi.fn(), release: vi.fn() };
     renderHook(() => useAudioLeveling({ enabled: false, getMediaEl: () => element(), signal: 1, item: { contentId: 'plex:1' }, leveler }));
     expect(leveler.attach).not.toHaveBeenCalled();
   });
 
   it('an element without its source yet is routed once it loads one', () => {
-    const leveler = { attach: vi.fn(async () => ({ ok: true })), detach: vi.fn() };
+    const leveler = { attach: vi.fn(async () => ({ ok: true })), release: vi.fn() };
     let src = '';
     const el = document.createElement('video');
     Object.defineProperty(el, 'currentSrc', { configurable: true, get: () => src });
@@ -35,23 +35,43 @@ describe('useAudioLeveling', () => {
     expect(leveler.attach).not.toHaveBeenCalled();
     src = '/api/v1/share/jobs/s1/media';
     el.dispatchEvent(new Event('loadedmetadata'));
-    expect(leveler.attach).toHaveBeenCalledWith(el, { contentId: 'share:s1', loudness: null });
+    expect(leveler.attach).toHaveBeenCalledWith(el, expect.objectContaining({ contentId: 'share:s1', loudness: null }));
   });
 
   it('a remount (a new element) or a new item routes again; the same element and item do not', () => {
-    const leveler = { attach: vi.fn(async () => ({ ok: true })), detach: vi.fn() };
+    const leveler = { attach: vi.fn(async () => ({ ok: true })), release: vi.fn() };
     let el = element();
     let item = { contentId: 'plex:1' };
     let signal = 1;
     const { rerender } = renderHook(() => useAudioLeveling({ enabled: true, getMediaEl: () => el, signal, item, leveler }));
     rerender();
     expect(leveler.attach).toHaveBeenCalledTimes(1);
+    const first = el;
     el = element(); signal = 2;
     rerender();
     expect(leveler.attach).toHaveBeenCalledTimes(2);
+    expect(leveler.release).toHaveBeenCalledWith(first);       // the old element leaves the chain
     item = { contentId: 'plex:2' };
     rerender();
     expect(leveler.attach).toHaveBeenCalledTimes(3);
+  });
+
+  it('releases its element when the Player goes (a brief Player ends: the programme is untouched)', () => {
+    const leveler = { attach: vi.fn(async () => ({ ok: true })), release: vi.fn() };
+    const el = element();
+    const { unmount } = renderHook(() => useAudioLeveling({ enabled: true, getMediaEl: () => el, signal: 1, item: { contentId: 'plex:2' }, leveler }));
+    unmount();
+    expect(leveler.release).toHaveBeenCalledTimes(1);
+    expect(leveler.release).toHaveBeenCalledWith(el);
+  });
+
+  it('hands the leveler the Player\'s reload for a context that closed', () => {
+    const leveler = { attach: vi.fn(async () => ({ ok: true })), release: vi.fn() };
+    const onLost = vi.fn();
+    const el = element();
+    renderHook(() => useAudioLeveling({ enabled: true, getMediaEl: () => el, signal: 1, item: { contentId: 'plex:1' }, leveler, onLost }));
+    leveler.attach.mock.calls[0][1].onLost('context-closed');
+    expect(onLost).toHaveBeenCalledWith('context-closed');
   });
 });
 

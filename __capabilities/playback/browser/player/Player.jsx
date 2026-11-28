@@ -2715,8 +2715,19 @@ const Player = forwardRef(function Player(props, ref) {
   const { input: surfaceInput, leveling: surfaceLeveling } = usePlaybackSurface();
   // Loudness leveling, on the screens that ask for it (screen config `audio.leveling`).
   // A renderer registering its element (mediaAccess) is the remount signal.
+  // An auxiliary Player (music behind a slideshow, a brief) always plays directly.
   const getLevelingMediaEl = useCallback(() => _getMediaElFallback(), []);
-  useAudioLeveling({ enabled: surfaceLeveling === true, getMediaEl: getLevelingMediaEl, signal: mediaAccess, item: effectiveMeta });
+  // A routed element whose audio context closed can never sound again: reload the
+  // same item at its position, on a new element.
+  const reloadForLostAudio = useCallback((reason) => {
+    const seconds = Number(_getMediaElFallback()?.currentTime);
+    playbackLog('audio-leveling.reload', { reason, seconds: Number.isFinite(seconds) ? seconds : null }, { level: 'warn' });
+    forceSinglePlayerRemount({ seekSeconds: Number.isFinite(seconds) ? seconds : 0, reason: 'audio-context-closed', source: 'audio-leveling' });
+  }, [forceSinglePlayerRemount]);
+  useAudioLeveling({
+    enabled: surfaceLeveling === true && !auxiliary, getMediaEl: getLevelingMediaEl,
+    signal: mediaAccess, item: effectiveMeta, onLost: reloadForLostAudio,
+  });
   const heldExhausted = heldForCurrentVisit || overlayProps?.isExhausted === true;
   const heldNext = useMemo(() => {
     if (!(isQueue && hasNextQueueItem)) return null;
