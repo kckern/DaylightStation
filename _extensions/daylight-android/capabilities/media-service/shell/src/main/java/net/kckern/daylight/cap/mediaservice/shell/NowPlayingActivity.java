@@ -200,6 +200,17 @@ public class NowPlayingActivity extends Activity {
     /** On the cover when the track has lyrics: says so, and opens them. */
     private TextView lyricsBadge;
     private AspectFrame artFrame;
+    // The video stage (VideoStage has the states): the picture in the cover's box, the cover as its poster.
+    private final VideoStage videoStage = new VideoStage();
+    private android.view.SurfaceView videoSurface;
+    private android.widget.ProgressBar videoSpinner;
+    private LinearLayout videoError;
+    /** The controller the surface is attached to (a surface binds to one at a time), or null. */
+    private MediaController surfaceOn;
+    /** The poster has faded away because the first frame came. */
+    private boolean posterGone;
+    /** The controls are dimmed so the picture has the page (a tap on the picture toggles it). */
+    private boolean controlsDim;
     private LinearLayout pick, transport, bottom;
     private WaveformBar wave;
     private LyricsView lyricsView;
@@ -739,6 +750,7 @@ public class NowPlayingActivity extends Activity {
                         @Override public void onDisconnected(MediaController c) {
                             if (c == controller) {
                                 controller = null;
+                                if (surfaceOn == c) surfaceOn = null;   // the controller is gone with its surface binding
                                 // The last state stays on screen, greyed, rather than "Nothing playing".
                                 frame = FirstFrame.lost(lastDrawn);
                                 lostPlayer("Reconnecting…");
@@ -765,7 +777,13 @@ public class NowPlayingActivity extends Activity {
                             }
                             render();
                         }
+                        @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); render(); }
+                        @Override public void onPlaybackStateChanged(int state) { videoStage.onBuffering(state == Player.STATE_BUFFERING); render(); }
+                        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); render(); }
+                        @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) { render(); }
                     });
+                    // Every connect: a fresh controller has no surface (a rotation or onStart builds a new one).
+                    syncVideoSurface();
                     if (remote()) {
                         Bundle args = new Bundle();
                         args.putString(RemoteControlService.EXTRA_DEVICE, target);
@@ -800,9 +818,97 @@ public class NowPlayingActivity extends Activity {
         MediaController c = controller;
         controller = null;
         if (c == null) return;
+        // Detach the picture first: a surface must never stay attached to a released controller.
+        detachVideoSurface(c);
         // Releasing the controller does not stop anything: the session keeps its player.
         if (remote() && c.isConnected()) watch(c, false);
         c.release();
+    }
+
+    /**
+     * Attaches the picture to this phone's controller when a video is current, and takes it off
+     * when it is not (spike A0: setVideoSurfaceView through the queue player works as is; a
+     * surface binds to one controller at a time). A screen target never attaches. Idempotent:
+     * called after every connect and from every render.
+     */
+    private void syncVideoSurface() {
+        MediaController c = controller;
+        MediaItem item = c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        videoStage.setItem(item != null && NodeItems.isVideo(item), remote(), item == null ? "" : item.mediaId);
+        boolean want = videoStage.wantsSurface() && c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE);
+        if (want) {
+            if (surfaceOn != c) {
+                detachVideoSurface(surfaceOn);
+                try {
+                    c.setVideoSurfaceView(videoSurface);
+                    surfaceOn = c;
+                    videoStage.surfaceAttached(SystemClock.elapsedRealtime());
+                    note("player.video-surface", "attached", true);
+                } catch (RuntimeException refused) {
+                    Log.w(TAG, "now playing: video surface refused: " + refused.getClass().getSimpleName());
+                }
+            }
+        } else if (surfaceOn != null) {
+            detachVideoSurface(surfaceOn);
+        }
+    }
+
+    /** Takes the picture off {@code c} (a no-op for null or a controller it is not on). */
+    private void detachVideoSurface(MediaController c) {
+        if (c == null || surfaceOn != c) return;
+        surfaceOn = null;
+        try {
+            c.clearVideoSurfaceView(videoSurface);
+        } catch (RuntimeException gone) {
+            Log.w(TAG, "now playing: video surface clear failed: " + gone.getClass().getSimpleName());
+        }
+        note("player.video-surface", "attached", false);
+    }
+
+    /** The stage's view for the state: the picture's shape, the poster, the wait and the error. Main thread. */
+    private void renderVideoStage() {
+        VideoStage.State state = videoStage.state();
+        boolean video = state != VideoStage.State.HIDDEN;
+        MediaController c = controller;
+        androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
+        if (c != null) videoStage.onTick(c.isPlaying(), size.width > 0 && size.height > 0, SystemClock.elapsedRealtime());
+        state = videoStage.state();
+        videoSurface.setVisibility(video ? View.VISIBLE : View.GONE);
+        artFrame.setRatio(video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
+        videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
+        videoError.setVisibility(state == VideoStage.State.ERROR ? View.VISIBLE : View.GONE);
+        boolean gone = videoStage.hidesPoster();
+        if (gone && !posterGone) {
+            posterGone = true;
+            art.animate().cancel();
+            art.animate().alpha(0f).setDuration(220).start();
+        } else if (!gone && posterGone) {
+            posterGone = false;
+            art.animate().cancel();
+            art.setAlpha(1f);
+        }
+        if (!video && controlsDim) setControlsDim(false);
+        artFrame.setContentDescription(video ? "Video. Tap to dim or show the controls"
+                : "Cover. Tap for lyrics; swipe left for next, right for previous");
+    }
+
+    /** Try again on the error: ask the player to prepare the same item again. */
+    private void retryVideo() {
+        MediaController c = controller;
+        if (c == null || !c.isConnected()) return;
+        note("player.video-retry");
+        videoStage.tryAgain();
+        c.prepare();
+        c.play();
+        render();
+    }
+
+    /** Dims the deck (its controls stay in place and live) so the picture has the page, or brings it back. */
+    private void setControlsDim(boolean dim) {
+        controlsDim = dim;
+        deck.animate().cancel();
+        deck.animate().alpha(dim ? 0.3f : 1f).setDuration(160).start();
+        note("player.video-controls", "dim", dim);
     }
 
     private boolean can(int command) {
@@ -1178,7 +1284,7 @@ public class NowPlayingActivity extends Activity {
         // Lyrics to be had read as ink, not the muted grey of a toggle that is off.
         if (stage != Stage.LYRICS && !lyrics.isEmpty()) lyricsButton.setImageTintList(ColorStateList.valueOf(theme.ink));
         lyricsBadge.setText(lyrics.synced ? "Lyrics" : "Lyrics (text)");
-        lyricsBadge.setVisibility(hasItem && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
+        lyricsBadge.setVisibility(hasItem && Chrome.showsLyrics(kind()) && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
         // A book, a talk, a course or a video: no repeat and no lyrics; speed, ±30 s and sleep stay.
         repeatButton.setVisibility(set.repeat ? View.VISIBLE : View.GONE);
         lyricsButton.setVisibility(set.lyrics ? View.VISIBLE : View.GONE);
@@ -1197,8 +1303,10 @@ public class NowPlayingActivity extends Activity {
         if (padShown && SystemClock.elapsedRealtime() >= padLineUntil) padStatus.setText(line);
 
         loadDetail(hasItem ? c.getCurrentMediaItem() : null);
-        art.setAlpha(1f);
+        if (!posterGone) art.setAlpha(1f);
         renderArtwork(hasItem ? meta.artworkUri : null, hasItem);
+        syncVideoSurface();
+        renderVideoStage();
         renderTargets();
         if (stage == Stage.QUEUE) fillQueue();
         tickPosition();
@@ -1305,9 +1413,9 @@ public class NowPlayingActivity extends Activity {
         return b;
     }
 
-    /** The quality line is music's: a book, talk or course has none (and keeps no space for it). */
+    /** The quality line is music's: a book, talk, course or video has none (and keeps no space for it). */
     private void showQuality() {
-        if (longForm()) { qualityLine.setText(""); qualityLine.setVisibility(View.GONE); return; }
+        if (!Chrome.showsQuality(kind())) { qualityLine.setText(""); qualityLine.setVisibility(View.GONE); return; }
         show(qualityLine, quality);
     }
 
@@ -1414,7 +1522,10 @@ public class NowPlayingActivity extends Activity {
         quality = "";
         showQuality();
         lyrics = TrackDetail.Lyrics.NONE;
-        lyricsLoading = !id.isEmpty();
+        // A video has no waveform, quality line, lyrics or (yet) chapters: none of them is asked for.
+        final boolean asksDetail = Chrome.asksDetail(kind());
+        final boolean asksChapters = Chrome.asksChapters(kind());
+        lyricsLoading = !id.isEmpty() && asksDetail;
         if (lyricsLoading && stage == Stage.LYRICS) lyricsView.setLoading("Loading lyrics…");
         else lyricsView.setLyrics(lyrics);
         chapters = Chapters.NONE;
@@ -1424,7 +1535,8 @@ public class NowPlayingActivity extends Activity {
         final long started = SystemClock.elapsedRealtime();
         MediaController mc0 = controller;
         long knownMs = NodeItems.durationMs(item, mc0 == null ? C.TIME_UNSET : mc0.getDuration());
-        boolean askChapters = !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
+        boolean askChapters = asksChapters && !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
+        if (!asksDetail) return;
         detail(forId, () -> {
             JSONObject levels = ask(() -> media.trackLevels(forId, WAVE_SAMPLES, 8000));
             main.post(() -> {
@@ -2445,7 +2557,41 @@ public class NowPlayingActivity extends Activity {
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setClipToOutline(true);
         art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // The picture, under the cover (the poster): a SurfaceView, never a TextureView. It is gone
+        // until a video is current here; the cover fades away when the first frame is drawn.
+        videoSurface = new android.view.SurfaceView(this);
+        videoSurface.setVisibility(View.GONE);
+        artFrame.addView(videoSurface, new FrameLayout.LayoutParams(-1, -1));
         artFrame.addView(art, new FrameLayout.LayoutParams(-1, -1));
+        videoSpinner = new android.widget.ProgressBar(this);
+        videoSpinner.setIndeterminate(true);
+        videoSpinner.setIndeterminateTintList(ColorStateList.valueOf(0xffffffff));
+        videoSpinner.setVisibility(View.GONE);
+        artFrame.addView(videoSpinner, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        videoError = new LinearLayout(this);
+        videoError.setOrientation(LinearLayout.VERTICAL);
+        videoError.setGravity(Gravity.CENTER);
+        videoError.setBackgroundColor(0xb0000000);
+        videoError.setVisibility(View.GONE);
+        TextView errorWords = new TextView(this);
+        errorWords.setText("Couldn\u2019t play this video");
+        errorWords.setTextColor(0xffffffff);
+        errorWords.setGravity(Gravity.CENTER);
+        errorWords.setTextSize(16);
+        videoError.addView(errorWords);
+        TextView errorRetry = new TextView(this);
+        errorRetry.setText("Try again");
+        errorRetry.setTextColor(0xffffffff);
+        errorRetry.setTypeface(errorRetry.getTypeface(), android.graphics.Typeface.BOLD);
+        errorRetry.setPaintFlags(errorRetry.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        errorRetry.setGravity(Gravity.CENTER);
+        errorRetry.setMinHeight(dp(48));
+        errorRetry.setMinWidth(dp(96));
+        errorRetry.setContentDescription("Try playing this video again");
+        errorRetry.setOnClickListener(v -> retryVideo());
+        UiTelemetry.tag(errorRetry, "video.retry");
+        videoError.addView(errorRetry);
+        artFrame.addView(videoError, new FrameLayout.LayoutParams(-1, -1));
         lyricsBadge = new TextView(this);
         lyricsBadge.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.daylight_np_lyrics, 0, 0, 0);
         lyricsBadge.setGravity(Gravity.CENTER_VERTICAL);
@@ -2706,6 +2852,23 @@ public class NowPlayingActivity extends Activity {
         final float[] downX = new float[1];
         final long[] downAt = new long[1];
         v.setOnTouchListener((view, e) -> {
+            // A video's picture does not skip on a swipe (Chrome.swipeSkips): a tap dims or shows the controls.
+            if (videoStage.state() != VideoStage.State.HIDDEN && !Chrome.swipeSkips(MediaKind.VIDEO)) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX[0] = e.getRawX();
+                        downAt[0] = e.getEventTime();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (Math.abs(e.getRawX() - downX[0]) < dp(8) && e.getEventTime() - downAt[0] < 400) {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                            setControlsDim(!controlsDim);
+                        }
+                        return true;
+                    default:
+                        return true;
+                }
+            }
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX[0] = e.getRawX();

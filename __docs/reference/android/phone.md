@@ -523,6 +523,28 @@ queue-add event's `kind` follows the same rule. What it changes:
   current and `MUSIC` otherwise, set on each item transition only when it changes; usage
   stays `MEDIA` and focus handling stays on. (A spike found playback is the same with
   `MUSIC`; this is for the system's sake.)
+- **The video stage** (this phone only; `VideoStage`, `Chrome`). A video's picture is a
+  `SurfaceView` in the cover's box, under the cover. The cover is the poster: it stays until
+  the player's first rendered frame, then fades away; the cover color and the soft backdrop
+  still come from it. The box takes the picture's shape (`VideoStage.aspect`: the video size
+  with its pixel ratio, 16:9 until known, clamped to 0.4 to 2.6). States: poster, playing,
+  buffering (only after a first frame; before one the poster covers the wait), error ("Couldn't
+  play this video" with a **Try again** text action that prepares the same item again) and
+  hidden (not a video, or a screen is the target: the thumbnail stage stays and no surface is
+  ever made). A new video starts at the poster again. A tap on the picture dims or restores the
+  deck (its controls stay in place); the bottom row and the seek bar are the ordinary ones.
+  Hidden for a video (`Chrome`): the waveform (the bar is the plain position bar and the levels
+  are not asked for), the quality line, the lyrics badge and button, chapters (a later task) and
+  swipe-the-cover-to-skip. A swipe down on the picture still closes the sheet.
+- **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
+  (through the queue player) by `syncVideoSurface`: right after every successful connect and on
+  every render while a video is current, and only when the controller offers
+  `COMMAND_SET_VIDEO_SURFACE`. It is cleared (`clearVideoSurfaceView`) in `disconnect()` before the
+  controller is released (so `onStop` detaches it; the item goes on playing as audio), and when the
+  item stops being a video or the target becomes a screen. A surface binds to one controller at a
+  time, and a rotation builds a new activity and controller, so the new surface attaches again
+  after each connect. If the first-frame event is missed, a poster over a playing, sized video
+  gives way after 2 s (`VideoStage.ASSUME_FRAME_MS`).
 - **The mini player and the notification** carry a video's title and cover like any item;
   `NowPlayingNote.Entry` has no lyrics or waveform fields, so there is nothing music-only to
   claim.
