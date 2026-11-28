@@ -225,4 +225,46 @@ final class AutoKeepRules {
                     .put("title", title == null ? "" : title).put("art", art == null ? "" : art).toString();
         } catch (org.json.JSONException never) { return "{}"; }
     }
+
+    // ── the waiting record (review of 215) ──────────────────────────────────
+
+    /** What an automatic keep attempt came to: tried again later, settled for good, or part kept on mobile data (the rest waits). */
+    static final int RETRY = 0, SETTLED = 1, KEPT_PART = 2;
+
+    /** Whether the waiting record stays after an attempt: for a retry, and for the rest of a book kept in part on mobile data. */
+    static boolean keepsPending(int outcome) { return outcome == RETRY || outcome == KEPT_PART; }
+
+    /**
+     * "Use mobile data once" was chosen on one row: it lets that item's automatic keep go on
+     * mobile data, never another's. A manual keep's "this time" (no item chosen) opens no
+     * automatic keep.
+     */
+    static boolean mobileOnceAppliesTo(String chosenId, String id) {
+        return chosenId != null && !chosenId.isEmpty() && chosenId.equals(id);
+    }
+
+    /** Whether a waiting automatic keep may be tried now: connected, and not metered unless allowed (setting) or chosen for it. */
+    static boolean tryNow(boolean connected, boolean metered, boolean onCellular, String onceFor, String id) {
+        return KeepRules.networkAllows(connected, metered, onCellular || mobileOnceAppliesTo(onceFor, id));
+    }
+
+    /** A waiting record older than this was never settled and is let go. */
+    static final long PENDING_MAX_MS = 14 * DAY_MS;
+
+    static boolean pendingStale(long at, long now) { return at > 0 && now - at > PENDING_MAX_MS; }
+
+    /** The waiting row is drawn only while a retry can come: automatic keep on, not stale, and nothing kept holds the track. */
+    static boolean drawsPending(boolean autoKeepOn, long at, long now, boolean heldByAKeep) {
+        return autoKeepOn && !pendingStale(at, now) && !heldByAKeep;
+    }
+
+    /** The prefs keys of "removed from the waiting row" for these tracks (a manual keep clears them). */
+    static List<String> declinedKeysFor(List<String> trackIds) {
+        List<String> out = new java.util.ArrayList<>();
+        if (trackIds != null) for (String id : trackIds) out.add("autoPendingDeclined." + id);
+        return out;
+    }
+
+    /** Remove on a row is "stop waiting" only for a waiting record that no kept item holds. */
+    static boolean removesWaiting(boolean hasPendingRecord, boolean heldByAKeep) { return hasPendingRecord && !heldByAKeep; }
 }

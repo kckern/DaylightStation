@@ -1938,7 +1938,14 @@ removed.
     a refused keep) stays waiting ("Waiting for home" once the network allows) instead of
     vanishing; only a settled outcome (kept, declined, music, a manual keep, needs room) clears it.
     Every outcome is in the log: `keep: automatic keep not made: <reason>`. To check it on a
-    debug build, `files/autokeep-debug.json` `{"afterMin": 1}` shortens the minutes. Automatic
+    debug build, `files/autokeep-debug.json` `{"afterMin": 1}` shortens the minutes.
+    **Shell 216.** A book kept in part on mobile data keeps its waiting record for the rest
+    (the record is removed only when the outcome is settled: `AutoKeepRules.keepsPending`).
+    "Use mobile data once" on a waiting row lets that item's automatic keep go on mobile data and
+    no other (`cellularOnceFor`, `mobileOnceAppliesTo`); a manual keep's "this time" opens no
+    automatic keep. A waiting record older than 14 days is dropped, and with automatic keep off no
+    waiting row is drawn (no retry is coming). A manual keep clears `autoPendingDeclined` for its
+    tracks, and Remove on a row that a kept item holds removes the kept item for real. Automatic
     keeps have no notification of their own; while their bytes move Android still requires
     the downloads notification, which then reads "Keeping <title> for offline".
   - **Shown as.** "Kept automatically" in the item's state everywhere the kept index is

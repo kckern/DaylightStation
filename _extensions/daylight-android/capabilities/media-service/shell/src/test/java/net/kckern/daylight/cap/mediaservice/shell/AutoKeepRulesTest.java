@@ -183,4 +183,73 @@ public class AutoKeepRulesTest {
         // One written before titles (an older build) still reads: its row says "a book".
         assertEquals("a book", AutoKeepRules.pendingTitle(new JSONObject("{\"listId\":\"\",\"heardMs\":1}").optString("title", ""), null));
     }
+
+    // ── review of 215: what happens to the waiting record after an attempt ──
+
+    @Test public void aMobileDataPartialKeepLeavesTheRecordForTheRestAndASettledOutcomeRemovesIt() {
+        assertTrue("part kept on mobile data: the rest still waits for Wi-Fi", AutoKeepRules.keepsPending(AutoKeepRules.KEPT_PART));
+        assertFalse("kept whole", AutoKeepRules.keepsPending(AutoKeepRules.SETTLED));
+        assertTrue("a transient failure", AutoKeepRules.keepsPending(AutoKeepRules.RETRY));
+    }
+
+    // ── "Use mobile data once" is for the row it was chosen on ──
+
+    @Test public void mobileOnceAppliesToAutomaticKeepsOnlyForTheChosenItem() {
+        assertTrue(AutoKeepRules.mobileOnceAppliesTo("plex:5", "plex:5"));
+        assertFalse(AutoKeepRules.mobileOnceAppliesTo("plex:5", "plex:6"));
+        assertFalse("a manual keep's 'this time' (no chosen item) never opens automatic keeps", AutoKeepRules.mobileOnceAppliesTo("", "plex:5"));
+        assertFalse(AutoKeepRules.mobileOnceAppliesTo(null, "plex:5"));
+    }
+
+    @Test public void theWifiReturnDecisionPerItem() {
+        // connected, metered, onCellular, chosenId, id
+        assertTrue("Wi-Fi", AutoKeepRules.tryNow(true, false, false, "", "plex:5"));
+        assertFalse("mobile data, not allowed, nothing chosen", AutoKeepRules.tryNow(true, true, false, "", "plex:5"));
+        assertTrue("mobile data chosen for this item", AutoKeepRules.tryNow(true, true, false, "plex:5", "plex:5"));
+        assertFalse("mobile data chosen for another item", AutoKeepRules.tryNow(true, true, false, "plex:6", "plex:5"));
+        assertTrue("mobile data allowed in settings", AutoKeepRules.tryNow(true, true, true, "", "plex:5"));
+        assertFalse("offline", AutoKeepRules.tryNow(false, false, false, "", "plex:5"));
+    }
+
+    // ── a record that never settles ages out; no rows when automatic keep is off ──
+
+    @Test public void aWaitingRecordAgesOutAfterTwoWeeks() {
+        long now = 100 * DAY;
+        assertFalse(AutoKeepRules.pendingStale(now - 13 * DAY, now));
+        assertTrue(AutoKeepRules.pendingStale(now - 15 * DAY, now));
+        assertFalse("no time recorded: not stale", AutoKeepRules.pendingStale(0, now));
+    }
+
+    @Test public void theWaitingRowIsDrawnOnlyWhileAutomaticKeepIsOnTheRecordIsFreshAndNothingHoldsTheTrack() {
+        long now = 100 * DAY;
+        assertTrue(AutoKeepRules.drawsPending(true, now - DAY, now, false));
+        assertFalse("automatic keep is off: no retry is coming", AutoKeepRules.drawsPending(false, now - DAY, now, false));
+        assertFalse("stale", AutoKeepRules.drawsPending(true, now - 20 * DAY, now, false));
+        assertFalse("kept already (its own row shows)", AutoKeepRules.drawsPending(true, now - DAY, now, true));
+    }
+
+    // ── a manual keep clears the waiting-row decline for its tracks ──
+
+    @Test public void aManualKeepClearsTheWaitingDeclineOfItsTracks() {
+        assertEquals(Arrays.asList("autoPendingDeclined.plex:1", "autoPendingDeclined.plex:2"),
+                AutoKeepRules.declinedKeysFor(Arrays.asList("plex:1", "plex:2")));
+        assertTrue(AutoKeepRules.declinedKeysFor(null).isEmpty());
+    }
+
+    // ── the kept item's own track id is not a waiting row ──
+
+    @Test public void removingARowIsTheWaitingBranchOnlyWhenNothingKeptHoldsIt() {
+        assertTrue(AutoKeepRules.removesWaiting(true, false));
+        assertFalse("a kept single-track item is removed for real", AutoKeepRules.removesWaiting(true, true));
+        assertFalse(AutoKeepRules.removesWaiting(false, false));
+    }
+
+    @Test public void aPendingRecordReadsBackThroughThePendingJsonWriter() throws Exception {
+        String json = AutoKeepRules.pendingJson("talks", 90_000L, 7L, "Reason & Faith", "https://x/a.jpg");
+        JSONObject back = new JSONObject(json);
+        assertEquals("Reason & Faith", AutoKeepRules.pendingTitle(back.optString("title", ""), null));
+        assertEquals(90_000L, back.getLong("heardMs"));
+        assertEquals(7L, back.getLong("at"));
+        assertFalse(AutoKeepRules.pendingStale(back.getLong("at"), 7L + DAY));
+    }
 }
