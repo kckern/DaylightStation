@@ -264,7 +264,7 @@ export function ScreenSessionSurfaces({ controls }) {
   // nobody can press a button (numpad: no OK or arrows; none), a note offers
   // none, and a "replaced" note — which only repeats what the room just saw
   // change — is not shown at all. 2026-11-28, office screen.
-  const { input } = usePlaybackSurface();
+  const { input, keys } = usePlaybackSurface();
   const canPress = NOTE_BUTTON_INPUTS.has(input);
   const latestNote = state.notes[0] ?? null;
   const latest = latestNote && (canPress || latestNote.kind !== 'replaced') ? latestNote : null;
@@ -307,6 +307,7 @@ export function ScreenSessionSurfaces({ controls }) {
       </div>
       {countdown && (
         <CountdownPrompt countdown={countdown} remaining={remaining} onCancel={cancelCountdown}
+          canPress={canPress} keyLine={input === 'numpad' ? `Press ${keys?.back || 'back'} to cancel.` : null}
           onStartNow={() => controls.handleSession('start-next-now', {})} />
       )}
       <div className="screen-session-notes" aria-live="polite">
@@ -325,8 +326,10 @@ export function ScreenSessionSurfaces({ controls }) {
         {fading && (
           <div className="screen-session-note" role="status" data-testid="screen-sleep-fading">
             <span>Sleep timer — stopping</span>
-            <OkButton className="screen-session-note__action" data-testid="screen-sleep-keep-playing"
-              onClick={() => controls.handleSession('cancel-sleep-timer', {})}>Keep playing</OkButton>
+            {canPress && (
+              <OkButton className="screen-session-note__action" data-testid="screen-sleep-keep-playing"
+                onClick={() => controls.handleSession('cancel-sleep-timer', {})}>Keep playing</OkButton>
+            )}
           </div>
         )}
         {statusVisible && (
@@ -373,17 +376,22 @@ function OkButton({ children, onClick, capture = true, ...rest }) {
 }
 
 /** The next-episode countdown: modal for D-pad/OK; Cancel holds focus; Back cancels too. */
-function CountdownPrompt({ countdown, remaining, onCancel, onStartNow }) {
+function CountdownPrompt({ countdown, remaining, onCancel, onStartNow, canPress = true, keyLine = null }) {
   const rootRef = useRef(null);
   useScopedRemoteControls(rootRef, { onEscape: onCancel });
   return (
     <div ref={rootRef} className="screen-session-countdown" aria-live="off" data-testid="screen-next-countdown">
       <div className="screen-session-countdown__label">Next episode in <span aria-hidden="true" data-testid="screen-next-countdown-seconds">{remaining}</span></div>
       <div className="screen-session-countdown__title">{countdown.next.title ?? countdown.next.contentId}</div>
-      <div className="screen-session-countdown__actions">
-        <button type="button" autoFocus data-testid="screen-next-countdown-cancel" onClick={onCancel}>Cancel</button>
-        <button type="button" data-testid="screen-next-countdown-start" onClick={onStartNow}>Play now</button>
-      </div>
+      {canPress ? (
+        <div className="screen-session-countdown__actions">
+          <button type="button" autoFocus data-testid="screen-next-countdown-cancel" onClick={onCancel}>Cancel</button>
+          <button type="button" data-testid="screen-next-countdown-start" onClick={onStartNow}>Play now</button>
+        </div>
+      ) : keyLine ? (
+        // A numpad has no OK: name its own back key (which cancels), no buttons.
+        <div className="screen-session-countdown__keys" data-testid="screen-next-countdown-keys">{keyLine}</div>
+      ) : null}
     </div>
   );
 }

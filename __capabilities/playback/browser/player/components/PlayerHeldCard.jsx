@@ -47,6 +47,10 @@ export function PlayerHeldCard({ model, onAction }) {
           ))}
         </div>
       ) : null}
+      {model.keyText ? (
+        // A numpad's instructions: a sentence, never anything shaped like a button.
+        <p className="player-held-card__key-text" data-testid="player-held-keys">{model.keyText}</p>
+      ) : null}
       {model.keyHint ? (
         <div className="player-held-card__keys" data-testid="player-held-keys">
           {model.keyHint.split(/ {4}/).map((part) => {
@@ -71,6 +75,7 @@ PlayerHeldCard.propTypes = {
     actions: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string, label: PropTypes.string, disabled: PropTypes.bool })).isRequired,
     focusable: PropTypes.bool,
     keyHint: PropTypes.string,
+    keyText: PropTypes.string,
   }).isRequired,
   onAction: PropTypes.func.isRequired,
 };

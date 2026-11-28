@@ -36,11 +36,11 @@ function makeSource(initial) {
   };
 }
 
-function mount(source, controls = createScreenSessionControls({ ownerId: 'tv' }), { input } = {}) {
+function mount(source, controls = createScreenSessionControls({ ownerId: 'tv' }), { input, keys } = {}) {
   const host = <ScreenSessionControlsHost controls={controls} source={source} />;
   const view = render(
     <ScreenVolumeProvider defaultMaster={1}>
-      {input ? <PlaybackSurfaceProvider input={input}>{host}</PlaybackSurfaceProvider> : host}
+      {input ? <PlaybackSurfaceProvider input={input} keys={keys}>{host}</PlaybackSurfaceProvider> : host}
     </ScreenVolumeProvider>,
   );
   return { controls, view };
@@ -175,6 +175,17 @@ describe('ScreenSessionControlsHost', () => {
       expect(view.queryByTestId('screen-note-put-back')).toBeNull();
       act(() => { vi.advanceTimersByTime(11_000); });
       expect(view.queryByTestId('screen-note')).toBeNull();
+    });
+
+    it('numpad: the next-episode countdown has no buttons; it names the keypad\'s back key, and back still cancels', () => {
+      const { controls, view } = mount(makeSource(playing), undefined, { input: 'numpad', keys: { toggle: 'play/pause', back: 'back' } });
+      const actions = { advance: vi.fn(), stop: vi.fn(), finish: vi.fn(), restartQueue: vi.fn() };
+      act(() => { controls.naturalEndPolicy({ isQueue: true, current: { contentId: 'plex:1', title: 'Ep 1', type: 'episode' }, next: { contentId: 'plex:2', title: 'Ep 2', type: 'episode' } }, actions); });
+      const prompt = view.getByTestId('screen-next-countdown');
+      expect(prompt.querySelector('button, kbd, [role="button"], [tabindex]')).toBeNull();
+      expect(prompt.textContent).toContain('Press back to cancel.');
+      act(() => { getActionBus().emit('escape', {}); });
+      expect(actions.stop).toHaveBeenCalled();
     });
 
     it('remote: a replace keeps its note and Put it back', () => {

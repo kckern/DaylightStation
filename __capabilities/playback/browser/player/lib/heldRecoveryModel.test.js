@@ -53,15 +53,27 @@ describe('heldRecoveryModel', () => {
     expect(many.keyHint).toBe('▲ ▼  Choose    OK  Select');
   });
 
-  it('numpad: no buttons (it has no OK or arrows); names the keys that work', () => {
-    const m = heldRecoveryModel({ ...base, input: 'numpad', next: { title: 'B' } });
+  // 2026-11-28 owner, office screenshot: "Play/Pause" drawn as a key pill read
+  // as a button on a screen nobody can click. A numpad gets plain sentences
+  // that name its keys by the labels in its own key map.
+  const officeKeys = { toggle: 'play/pause', next: 'play', back: 'back' };
+  it('numpad: no buttons and no key pills; a sentence names the keypad\'s own keys', () => {
+    const m = heldRecoveryModel({ ...base, input: 'numpad', next: { title: 'B' }, keys: officeKeys });
     expect(m.actions).toEqual([]);
-    expect(m.keyHint).toBe('Play/Pause  Try again    Next  Skip to B');
-    expect(heldRecoveryModel({ ...base, input: 'numpad' }).keyHint).toBe('Play/Pause  Try again');
+    expect(m.keyHint).toBeNull();
+    expect(m.keyText).toBe('Press play/pause to try again. Press play to skip to B.');
+    expect(heldRecoveryModel({ ...base, input: 'numpad', keys: officeKeys }).keyText).toBe('Press play/pause to try again.');
   });
 
-  it('numpad: during the retry cooldown the key line says when Play/Pause will work', () => {
-    expect(heldRecoveryModel({ ...base, input: 'numpad', retryAfterMs: 8100 }).keyHint).toBe('Play/Pause  Try again in 9s');
+  it('numpad: during the retry cooldown the sentence says when the key will work', () => {
+    expect(heldRecoveryModel({ ...base, input: 'numpad', retryAfterMs: 8100, keys: officeKeys }).keyText)
+      .toBe('Press play/pause to try again in 9s.');
+  });
+
+  it('numpad without a known key map names the functions, still as plain text', () => {
+    const m = heldRecoveryModel({ ...base, input: 'numpad' });
+    expect(m.keyHint).toBeNull();
+    expect(m.keyText).toBe('Press play/pause to try again.');
   });
 
   it('no input: no buttons; the card states the automatic plan', () => {

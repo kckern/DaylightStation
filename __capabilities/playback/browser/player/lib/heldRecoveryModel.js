@@ -50,13 +50,16 @@ const BUTTON_INPUTS = new Set(['touch', 'pointer', 'remote']);
  * @param {boolean} [p.qualityHost]        the host has its own quality dialog
  * @param {number} [p.autoAttempt]         automatic retries made (input none)
  * @param {number|null} [p.autoRetryInSec] seconds to the next automatic retry
+ * @param {{toggle?:string, next?:string, back?:string}|null} [p.keys] the
+ *   numpad's own key labels (screen key map: playback toggle / next / escape)
  * @returns {{ headline: string, detail: string|null, actions: object[], focusable: boolean,
- *   keyHint: string|null, plan: string|null }}
+ *   keyHint: string|null, keyText: string|null, plan: string|null }}
+ *   keyHint: remote key pairs (drawn as keys); keyText: a numpad's plain sentence
  */
 export function heldRecoveryModel({
   input = 'pointer', state = 'exhausted', positionLabel = null, sourceNotice = null,
   next = null, retryAfterMs = 0, videoHeight = null, canChangeQuality = false,
-  qualityHost = false, autoAttempt = 0, autoRetryInSec = null,
+  qualityHost = false, autoAttempt = 0, autoRetryInSec = null, keys = null,
 }) {
   const sourceWait = state === 'source-wait';
   const nextTitle = next ? (next.title || 'the next video') : null;
@@ -81,6 +84,7 @@ export function heldRecoveryModel({
   const detail = sourceWait ? (sourceNotice || null) : (positionLabel ? `Stopped at ${positionLabel}` : null);
   let plan = null;
   let keyHint = null;
+  let keyText = null;
   let actions = [];
 
   if (BUTTON_INPUTS.has(input)) {
@@ -89,14 +93,17 @@ export function heldRecoveryModel({
     // OK needs no caption that repeats its own label.
     if (input === 'remote' && actions.length > 1) keyHint = '▲ ▼  Choose    OK  Select';
   } else if (input === 'numpad') {
-    // The keypad's own keys: play/pause retries a held video, next skips.
+    // No buttons and nothing drawn like one: a sentence that names the
+    // keypad's keys by its own labels (2026-11-28, office screen).
+    const toggle = keys?.toggle || 'play/pause';
+    const nextKey = keys?.next || 'next';
     const parts = [];
     if (!sourceWait) {
       const waitSec = retryAfterMs > 0 ? Math.ceil(retryAfterMs / 1000) : 0;
-      parts.push(waitSec ? `Play/Pause  Try again in ${waitSec}s` : 'Play/Pause  Try again');
+      parts.push(waitSec ? `Press ${toggle} to try again in ${waitSec}s.` : `Press ${toggle} to try again.`);
     }
-    if (skipLabel) parts.push(`Next  ${skipLabel}`);
-    keyHint = parts.length ? parts.join('    ') : null;
+    if (nextTitle) parts.push(`Press ${nextKey} to skip to ${nextTitle}.`);
+    keyText = parts.length ? parts.join(' ') : null;
   } else if (!sourceWait) {
     // No input: the Player retries on its own, then moves on or stops.
     if (autoAttempt < AUTO_RETRY_LIMIT) {
@@ -114,6 +121,7 @@ export function heldRecoveryModel({
     actions,
     focusable: input === 'remote' && actions.length > 0,
     keyHint,
+    keyText,
     plan,
   };
 }

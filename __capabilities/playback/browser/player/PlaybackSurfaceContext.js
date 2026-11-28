@@ -29,10 +29,27 @@ export function inputFromScreenType(type) {
   return 'none';
 }
 
-export function PlaybackSurfaceProvider({ input, children }) {
+/**
+ * The labels a keypad's own key map gives the keys the Player names
+ * (playback toggle, next, back), so on-screen text matches the hardware.
+ * @param {Record<string, {label?:string, function?:string, params?:string}>|null} keymap
+ * @returns {{toggle?:string, next?:string, back?:string}|null}
+ */
+export function keyLabelsFromKeymap(keymap) {
+  if (!keymap || typeof keymap !== 'object') return null;
+  const find = (fn, params) => Object.values(keymap).find((k) => k && k.function === fn
+    && (params === undefined || k.params === params) && typeof k.label === 'string' && k.label.trim())?.label.trim();
+  const keys = {};
+  const toggle = find('playback', 'toggle'); if (toggle) keys.toggle = toggle;
+  const next = find('playback', 'next'); if (next) keys.next = next;
+  const back = find('escape'); if (back) keys.back = back;
+  return Object.keys(keys).length ? keys : null;
+}
+
+export function PlaybackSurfaceProvider({ input, keys = null, children }) {
   const value = useMemo(
-    () => ({ input: PLAYBACK_INPUTS.includes(input) ? input : DEFAULT_SURFACE.input }),
-    [input],
+    () => ({ input: PLAYBACK_INPUTS.includes(input) ? input : DEFAULT_SURFACE.input, ...(keys ? { keys } : {}) }),
+    [input, keys],
   );
   return createElement(PlaybackSurfaceContext.Provider, { value }, children);
 }

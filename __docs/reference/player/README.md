@@ -240,7 +240,7 @@ admin) it is `pointer`.
 |---|---|---|
 | `touch` / `pointer` | fitness, portal, piano, MediaApp | Tap targets, no key hints |
 | `remote` | living room (D-pad) | The same buttons. The first enabled action takes focus, arrows move, OK activates once and never reaches page keys. A key line appears only when there is a choice |
-| `numpad` | office keypad (function keys, no OK or arrows) | No buttons. It names the keys that act: Play/Pause tries again (the Player maps `toggle` to retry while held; during the rolling-cap cooldown the key is swallowed and the line reads "Try again in Ns"), Next skips when something is next |
+| `numpad` | office keypad (function keys, no OK or arrows) | No buttons and nothing shaped like one (no key pills): a plain sentence that names the keys by the screen's own key map labels (`keyLabelsFromKeymap`; `ScreenRenderer` fetches `api/v1/home/keyboard/<keyboard_id>`), e.g. "Press play/pause to try again. Press play to skip to <next>." The `toggle` key retries while held; during the rolling-cap cooldown it is swallowed and the sentence reads "…try again in Ns." The screen's next-episode countdown and sleep fade likewise show no buttons; the countdown says "Press back to cancel." |
 | `none` | an undeclared screen | No buttons. `useAutoHeldRecovery` retries every 20 s, 3 times, then plays the next item if there is one. Otherwise the card reads "This video couldn't be loaded". A retry refused by the shared ledger's rolling cap is not an attempt: it waits out the cooldown it names. A recovery that holds for a minute gives the next stall a fresh count |
 
 The actions:

@@ -34,7 +34,7 @@ import { getPlayerSessionRegistry } from "../../../../__capabilities/playback/br
 import { ScreenSceneProvider } from "../../../../__capabilities/screen-host/browser/providers.mjs";
 import { ScreenAmbientProvider } from "../../../../__capabilities/screen-host/browser/ambient.mjs";
 import { SurroundSettingContext } from "../../../../__capabilities/playback/browser/surround-surround-setting-context.mjs";
-import { PlaybackSurfaceProvider, inputFromScreenType } from "../../../../__capabilities/playback/browser/public.mjs";
+import { PlaybackSurfaceProvider, inputFromScreenType, keyLabelsFromKeymap } from "../../../../__capabilities/playback/browser/public.mjs";
 import { MenuNavigationProvider } from "../../../../__capabilities/screen-host/browser/menu-context.mjs";
 import { useMenuNavigationContext } from "../../../../__capabilities/screen-host/browser/menu-navigation.mjs";
 import { parseAutoplayParams, autoplayToAction, AUTOPLAY_ACTIONS } from '../../lib/parseAutoplayParams.js';
@@ -231,6 +231,24 @@ function ScreenSubscriptionHandler({ subscriptions }) {
  * ScreenRenderer - Config-driven kiosk screen.
  * Fetches YAML config, sets up theme + data + input, renders panel tree.
  */
+/**
+ * A numpad screen's own key labels (its key map), so on-screen text names the
+ * keys as the keypad does — "Press play/pause to try again". Null elsewhere.
+ */
+function useScreenKeyLabels(input) {
+  const keyboardId = input?.type === 'numpad' ? input?.keyboard_id : null;
+  const [keys, setKeys] = useState(null);
+  useEffect(() => {
+    if (!keyboardId) { setKeys(null); return undefined; }
+    let live = true;
+    DaylightAPI(`api/v1/home/keyboard/${encodeURIComponent(keyboardId)}`)
+      .then((keymap) => { if (live) setKeys(keyLabelsFromKeymap(keymap)); })
+      .catch(() => { if (live) setKeys(null); });
+    return () => { live = false; };
+  }, [keyboardId]);
+  return keys;
+}
+
 export function ScreenRenderer({ screenId: propScreenId }) {
   useDocumentTitle('Screen');
   const params = useParams();
@@ -238,6 +256,7 @@ export function ScreenRenderer({ screenId: propScreenId }) {
   const screenId = propScreenId || routeScreenId(params.screenId);
 
   const [config, setConfig] = useState(null);
+  const screenKeys = useScreenKeyLabels(config?.input);
   /** True on an ad-hoc screen: its device is this browser (`$browser` resolved), not a fleet name. */
   const [browserScreen, setBrowserScreen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -538,7 +557,7 @@ export function ScreenRenderer({ screenId: propScreenId }) {
               <ScreenSceneProvider>
               {/* How this screen is operated, for the Player's held card
                   (touch / remote / numpad; undeclared = no input). */}
-              <PlaybackSurfaceProvider input={inputFromScreenType(config.input?.type)}>
+              <PlaybackSurfaceProvider input={inputFromScreenType(config.input?.type)} keys={screenKeys}>
               <ScreenOverlayProvider inputType={config.input?.type}>
                 <SessionSourceProvider source={sessionSource}>
                 <PipManager config={config.pip}>

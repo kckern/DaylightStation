@@ -60,7 +60,7 @@ export function PlayerOverlayLoading({
   autoAttempt = 0,
   autoRetryInSec = null,
 }) {
-  const { input } = usePlaybackSurface();
+  const { input, keys } = usePlaybackSurface();
   // Removed on 2026-08-16, all for the same reason: no caller anywhere in the
   // repo supplied them, so every value they ever reported came from the default
   // written on this line — `startupWatchdogState` (rendered as
@@ -425,6 +425,7 @@ export function PlayerOverlayLoading({
     qualityHost,
     autoAttempt,
     autoRetryInSec,
+    keys,
   }) : null;
   const handleHeldAction = useCallback((action) => {
     playbackLog('held-card-action', { action: action.id, input }, { level: 'info' });

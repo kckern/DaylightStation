@@ -187,8 +187,8 @@ it('numpad: no buttons it could never reach; names its keys, and Play/Pause trie
   await waitFor(() => expect(state.frame?.contentId).toBe('plex:1'));
   exhausted('stall-jolt-exhausted');
   expect(view.queryAllByRole('button')).toHaveLength(0);
-  expect(view.getByTestId('player-held-keys')).toHaveTextContent('Play/Pause');
-  expect(view.getByTestId('player-held-keys')).toHaveTextContent('Skip to Movie');
+  expect(view.getByTestId('player-held-keys')).toHaveTextContent('Press play/pause to try again.');
+  expect(view.getByTestId('player-held-keys')).toHaveTextContent('skip to Movie');
   act(() => { ref.current.toggle(); });
   expect(retry).toHaveBeenCalledTimes(1);
 });
@@ -202,7 +202,7 @@ it('numpad: during the retry cooldown Play/Pause does nothing (no refused retry,
   exhausted('stall-jolt-exhausted');
   act(() => { ref.current.toggle(); });
   expect(retry).not.toHaveBeenCalled();
-  expect(view.getByTestId('player-held-keys')).toHaveTextContent('Try again in 9s');
+  expect(view.getByTestId('player-held-keys')).toHaveTextContent('try again in 9s');
 });
 
 it('Lower quality survives a remount that leaves the element without a picture height', async () => {
