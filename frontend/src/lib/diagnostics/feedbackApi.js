@@ -1,5 +1,5 @@
 import { DaylightAPI } from '../api.mjs';
-import getLogger, { getRecentEvents } from '../logging/Logger.js';
+import getLogger, { getRecentEvents, getLogDeviceId } from '../logging/Logger.js';
 
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
@@ -27,6 +27,8 @@ export async function submitFeedback({ app, blob, durationMs = 0, context = {} }
   const fullContext = {
     route: typeof window !== 'undefined' ? window.location?.pathname : null,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+    // The screen's identity: a recorder cooldown applies to one screen.
+    deviceId: getLogDeviceId(),
     ...context,
   };
   const logs = {
@@ -65,6 +67,20 @@ export async function pollFeedbackTranscript({ app, id, timeoutMs = 20000, inter
     if (last && TERMINAL_TRANSCRIPT.has(last.transcriptStatus)) return last;
     if (Date.now() >= deadline) return { ...(last || { id, app }), transcriptStatus: 'timeout' };
     await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
+/**
+ * Is this screen's recorder paused after a silly recording?
+ * Resolves { locked, until, reason }; a failed check resolves unlocked, since
+ * the server refuses a locked submission anyway (HTTP 429).
+ */
+export async function getFeedbackCooldown() {
+  const device = getLogDeviceId();
+  try {
+    return await DaylightAPI(`api/v1/feedback/cooldown${device ? `?device=${encodeURIComponent(device)}` : ''}`);
+  } catch {
+    return { locked: false, until: null, reason: null };
   }
 }
 

@@ -61,6 +61,9 @@ export const HOUSEHOLD_APP_CONFIGS = Object.freeze({
   // maps. The earn RULES are a separate file beside it (economy/earn-rules).
   economy:          'economy/config',
   entropy:          'entropy/config',
+  // Feedback recorder review policy (`review:` cooldowns, confidence). The
+  // items themselves live beside it in feedback/{app}/{YYYY-MM}/.
+  feedback:         'feedback/config',
   finance:          'finance/config',
   fitness:          'fitness/config',
   games:            'gaming/games',

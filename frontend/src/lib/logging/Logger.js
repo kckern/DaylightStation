@@ -118,6 +118,9 @@ const recentEvents = [];
  */
 export const getRecentEvents = (n = 150) => recentEvents.slice(-Math.max(0, n));
 
+/** Which screen this is (`?device=` on the kiosk URL, persisted), or null. */
+export const getLogDeviceId = () => DEVICE_ID;
+
 /**
  * Emit a log event
  */

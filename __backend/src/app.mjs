@@ -1917,6 +1917,10 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       transcriptionService: scopedGateway(sharedAiGateway, { app: 'feedback', feature: 'transcription' }),
       notificationService: notificationStack?.notificationService || null,
       resourcePresenter: publicResourceUrl,
+      // Content review of each person's recording (FeedbackReview.mjs). Policy
+      // lives in household feedback/config.yml under `review:`.
+      decisionGateway: scopedGateway(decisionGateway, { app: 'feedback', feature: 'recording-review' }),
+      reviewPolicy: configService.getHouseholdAppConfig(householdId, 'feedback')?.review || null,
       logger: rootLogger.child({ module: 'feedback' }),
     }),
     logger: rootLogger.child({ module: 'feedback-api' }),
