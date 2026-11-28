@@ -124,3 +124,76 @@ describe('Player tracks — an opted-in owner', () => {
     expect(ref.current.setTracks({ subtitle: '999' })).toEqual({ ok: false, code: 'UNKNOWN_TRACK' });
   });
 });
+
+describe('Player tracks — sidecar subtitles (plex:655577)', () => {
+  const GODZILLA = {
+    id: 'plex:655577', format: 'hls_video', mediaType: 'hls_video',
+    mediaUrl: '/api/v1/proxy/plex/stream/655577?session=s1',
+    metadata: { type: 'movie', Media: [{ Part: [{ id: 825811, Stream: [
+      { id: 1444226, streamType: 2, codec: 'aac', languageCode: 'jpn', displayTitle: 'Japanese', selected: true },
+      { id: 1444227, streamType: 3, codec: 'pgs', languageCode: 'eng', displayTitle: 'English', extendedDisplayTitle: 'English (PGS)' },
+      { id: 1444228, streamType: 3, codec: 'srt', key: '/library/streams/1444228', languageCode: 'eng', displayTitle: 'English', extendedDisplayTitle: 'English (SRT External)' },
+    ] }] }] },
+  };
+  function owned(ref) {
+    const store = createTrackPreferenceStore({ namespace: `side-${Math.random()}`, storage: null });
+    registerTrackOwner({ isOwner: (id) => id === ref.current?.getPlayerInstanceId?.(), getPreference: store.get, setPreference: store.set, onTracks: vi.fn() });
+    return store;
+  }
+  let fetchSpy;
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({
+      ok: true, status: 200, text: async () => 'WEBVTT\n\n00:00:00.000 --> 99:00:00.000\nIs Godzilla your favorite?\n',
+    }));
+  });
+  afterEach(() => fetchSpy.mockRestore());
+
+  async function playing() {
+    const ref = createRef();
+    const store = owned(ref);
+    const view = render(<Player ref={ref} play={{ contentId: 'plex:655577' }} clear={() => {}} />);
+    await waitFor(() => expect(latest()?.onResolvedMeta).toBeTypeOf('function'));
+    act(() => { latest().onResolvedMeta(GODZILLA); });
+    return { ref, store, view };
+  }
+
+  it('turning on a text subtitle draws it without re-minting the stream', async () => {
+    const { ref, view } = await playing();
+    const framesBefore = frames.length;
+    const diagnosticsBefore = latest().remountDiagnostics ?? null;
+    let result;
+    act(() => { result = ref.current.setTracks({ subtitle: '1444228' }); });
+    expect(result).toEqual({ ok: true, appliedBy: 'sidecar' });
+    await waitFor(() => expect(view.getByTestId('player-subtitles').textContent).toBe('Is Godzilla your favorite?'));
+    expect(fetchSpy).toHaveBeenCalledWith('/api/v1/proxy/plex/subtitles/655577/1444228.vtt', expect.anything());
+    // No remount: the SinglePlayer kept its identity, and a later resolve of
+    // the item mints no subtitle (nothing to burn).
+    expect(latest().remountDiagnostics ?? null).toBe(diagnosticsBefore);
+    expect(frames.length - framesBefore).toBeLessThan(5);
+    expect(latest().resolveTracks(GODZILLA).mediaUrl).toBe(GODZILLA.mediaUrl);
+    expect(ref.current.getTracks().selected.subtitle).toBe('1444228');
+
+    act(() => { result = ref.current.setTracks({ subtitle: 'off' }); });
+    expect(result).toEqual({ ok: true, appliedBy: 'sidecar' });
+    await waitFor(() => expect(view.queryByTestId('player-subtitles')).toBeNull());
+    expect(latest().remountDiagnostics ?? null).toBe(diagnosticsBefore);
+    expect(ref.current.getTracks().selected.subtitle).toBeNull();
+  });
+
+  it('an image subtitle still re-mints, with exactly the stream that was chosen', async () => {
+    const { ref } = await playing();
+    let result;
+    act(() => { result = ref.current.setTracks({ subtitle: '1444227' }); });
+    expect(result).toEqual({ ok: true, appliedBy: 'restream' });
+    await waitFor(() => expect(latest().remountDiagnostics).toMatchObject({ reason: 'track-change', source: 'tracks' }));
+    expect(latest().resolveTracks(GODZILLA).mediaUrl).toMatch(/subtitleStreamID=1444227$/);
+  });
+
+  it('a sidecar that fails to load falls back to burning that same stream, once', async () => {
+    fetchSpy.mockImplementation(async () => ({ ok: false, status: 503, text: async () => '' }));
+    const { ref } = await playing();
+    act(() => { ref.current.setTracks({ subtitle: '1444228' }); });
+    await waitFor(() => expect(latest().remountDiagnostics).toMatchObject({ reason: 'track-change', source: 'subtitle-sidecar-failed' }));
+    expect(latest().resolveTracks(GODZILLA).mediaUrl).toMatch(/subtitleStreamID=1444228$/);
+  });
+});

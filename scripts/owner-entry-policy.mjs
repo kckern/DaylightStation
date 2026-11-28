@@ -97,6 +97,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__capabilities/content-catalog/server/application/proxy/ports/IDynamicStreamGateway.mjs': 'application',
   '__capabilities/content-catalog/server/application/proxy/ports/ICompositeImageSource.mjs': 'application',
   '__capabilities/content-catalog/server/application/proxy/ports/IPlaybackStreamGateway.mjs': 'application',
+  '__capabilities/content-catalog/server/application/proxy/ports/ISubtitleStreamGateway.mjs': 'application',
   '__capabilities/content-catalog/server/application/proxy/ports/IRemoteThumbnailSource.mjs': 'application',
   '__app_modules/media/art/server/composition/installed-runtime.mjs': 'composition',
   '__app_modules/media/art/server/composition/admin-runtime.mjs': 'composition',

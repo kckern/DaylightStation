@@ -18,6 +18,10 @@ Explicit limits and MediaApp controls are documented in
 [Playback quality overrides](./playback-quality.md), including URL parameters,
 current-item replacement and the stall remediation ladder.
 
+How a chosen subtitle reaches the screen (text subtitles drawn by the Player
+as a sidecar WebVTT, image subtitles burned by Plex) is in
+[Subtitles: sidecar vs burn](./subtitles.md).
+
 ## How It Fits
 
 ```

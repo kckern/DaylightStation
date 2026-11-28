@@ -1894,7 +1894,10 @@ still plays them, confirmed with ffprobe on the segments); **restores the
 previous selection straight away** (also when the decision fails, and for
 `subtitles off`, where the restore re-selects the previous subtitle); then
 returns a URL with `subtitles=burn` for a chosen subtitle (no direct play; no
-direct stream when burning). A mint without these params is unchanged and
+direct stream when burning). Only an IMAGE subtitle (PGS, VobSub, DVB) reaches
+the mint now: a TEXT subtitle (SRT, ASS, mov_text, WebVTT) is served as a
+sidecar WebVTT by `GET /api/v1/proxy/plex/subtitles/:ratingKey/:streamId.vtt`
+and drawn by the Player with no re-mint (`__docs/reference/player/subtitles.md`). A mint without these params is unchanged and
 writes nothing. Remaining window: the account's selection differs from its
 resting value for the length of one decision request (hundreds of ms); a
 transcode on the same file started in that window would inherit the borrowed
@@ -2285,11 +2288,19 @@ own (`lib/engineTracks.js`: native `textTracks`/`audioTracks`, hls.js
 `setTextTrack`). A choice is remembered per device under the show
 (`show:<grandparentId>`; `item:<contentId>` otherwise) in browser storage
 (`daylight.track-preferences.v1:<namespace>`, 200 entries) and matched on the
-next episode by language and name — so it carries on. A Plex choice re-mints
-the stream at the same spot (a SinglePlayer remount with
-`reason: "track-change"`; pause state is kept); an engine choice switches in
-place. Player log events: `playback.tracks.selected`,
-`playback.tracks.remembered-applied`, `playback.tracks.select-refused`.
+next episode by language, name and kind (text/image; a choice without a kind
+prefers text), and two subtitles with one name are labelled by Plex's extended
+title ("English (PGS)" / "English (SRT External)"). A choice made on the
+current item is pinned by stream id for every later resolve of it, so the
+stream chosen is the stream that plays. A Plex TEXT subtitle is drawn by the
+Player as a sidecar (`appliedBy: "sidecar"`, no re-mint; on and off in place;
+a sidecar that fails to load falls back to one burn re-mint) — see
+`__docs/reference/player/subtitles.md`. Any other Plex choice (audio, an image
+subtitle, removing a burned one) re-mints the stream at the same spot (a
+SinglePlayer remount with `reason: "track-change"`; pause state is kept); an
+engine choice switches in place. Player log events: `playback.tracks.selected`,
+`playback.tracks.remembered-applied`, `playback.tracks.select-refused`,
+`playback.subtitles.sidecar-*`.
 
 **Show briefly (RQ-PLAY-11).** `useScreenCommands` turns a brief play
 (§4.11) into `media:brief` — not a replace, so it makes no screen note and
@@ -2754,7 +2765,9 @@ Every field is present on a published block.
 ```
 `tracks`, `brief` and `musicBehind` are validated by
 `validatePlayerFeatureControls` when present. A Plex subtitle is `selected`
-only when this stream burned it in.
+only when this stream burned it in or the Player is drawing it as a sidecar.
+Plex subtitle entries also carry `codec`, `kind` (`"text"` | `"image"`) and
+`external: true` for an external file.
 
 ### 9.15 `DeviceStartStatus`
 Published on `device-start:<deviceId>`; validated by `validateDeviceStartStatus`.

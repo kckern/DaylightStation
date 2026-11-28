@@ -173,6 +173,42 @@ export class PlexClient {
   }
 
   /**
+   * The raw bytes of one subtitle stream (`GET /library/streams/:id`): the
+   * file itself for an external subtitle, Plex's extraction for an embedded
+   * one. Bounded by `timeout`; never logs the authenticated URL.
+   * @param {string|number} streamId
+   * @returns {Promise<Buffer>}
+   */
+  async getStreamBytes(streamId, { timeout = 20_000 } = {}) {
+    const id = String(streamId);
+    if (!/^\d{1,12}$/.test(id)) throw new Error('invalid stream id');
+    let url = `${this.#host}/library/streams/${id}`;
+    if (this.#token) url = `${url}?X-Plex-Token=${this.#token}`;
+    const headers = this.#token ? { 'X-Plex-Token': this.#token } : {};
+    const startedAt = Date.now();
+    try {
+      // Production wires axios (no requestRaw); the app's HttpClient has requestRaw. Support both.
+      const response = typeof this.#httpClient.requestRaw === 'function'
+        ? await this.#httpClient.requestRaw('GET', url, { headers, timeout, responseType: 'buffer' })
+        : await this.#httpClient.get(url, { headers, timeout, responseType: 'arraybuffer' });
+      const status = response?.status ?? null;
+      if (status != null && (status < 200 || status >= 300)) {
+        const error = new Error(`stream answered ${status}`);
+        error.status = status;
+        throw error;
+      }
+      const body = response?.data ?? response?.body ?? null;
+      return Buffer.from(body ?? []);
+    } catch (error) {
+      this.#logger.warn?.('plex.request.stream-failed', {
+        streamId: id, elapsedMs: Date.now() - startedAt,
+        status: error?.response?.status ?? error?.status ?? null, code: error?.code ?? null,
+      });
+      throw error;
+    }
+  }
+
+  /**
    * Alternative clear logos Plex knows for an item (the choices behind its "select art" picker).
    * @returns {Promise<Object>} MediaContainer.Metadata[] entries: { key, ratingKey, provider, selected, thumb }
    */

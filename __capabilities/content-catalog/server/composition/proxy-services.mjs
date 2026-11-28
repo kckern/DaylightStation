@@ -3,6 +3,7 @@ import { CompositeHeroService } from "../application/proxy/CompositeHeroService.
 import { RemoteThumbnailService } from "../application/proxy/RemoteThumbnailService.mjs";
 import { DynamicStreamService } from "../application/proxy/DynamicStreamService.mjs";
 import { MintPlaybackStream } from "../application/proxy/MintPlaybackStream.mjs";
+import { GetSubtitleSidecar } from "../application/proxy/GetSubtitleSidecar.mjs";
 import { openFileAudioStream, openProviderAudioStream } from "#adapters/content/media/files/FileAudioRendition.mjs";
 import { FilesystemProxyMediaRepository } from "#adapters/proxy/FilesystemProxyMediaRepository.mjs";
 import { FilesystemProxyAssetCache } from "#adapters/proxy/FilesystemProxyAssetCache.mjs";
@@ -10,6 +11,7 @@ import { KomgaCompositeImageSource } from "#adapters/proxy/KomgaCompositeImageSo
 import { XploreThumbnailSource } from "#adapters/proxy/XploreThumbnailSource.mjs";
 import { HttpDynamicStreamGateway } from "#adapters/proxy/HttpDynamicStreamGateway.mjs";
 import { RegistryPlaybackStreamGateway } from "#adapters/proxy/RegistryPlaybackStreamGateway.mjs";
+import { RegistrySubtitleStreamGateway } from "#adapters/proxy/RegistrySubtitleStreamGateway.mjs";
 import { compositeHeroImage } from "#rendering/canvas/compositeHero.mjs";
 
 export function createCatalogProxyServices({ logger, mediaBasePath, registry, proxyService, configService, retroarchProxy }) {
@@ -24,6 +26,10 @@ export function createCatalogProxyServices({ logger, mediaBasePath, registry, pr
   });
   const mintPlaybackStream = new MintPlaybackStream({
     gateway: new RegistryPlaybackStreamGateway({ registry, logger: proxyLogger }),
+  });
+  const getSubtitleSidecar = new GetSubtitleSidecar({
+    gateway: new RegistrySubtitleStreamGateway({ registry }),
+    logger: proxyLogger,
   });
   const compositeHeroService = new CompositeHeroService({
     cache: proxyAssetCache,
@@ -48,5 +54,5 @@ export function createCatalogProxyServices({ logger, mediaBasePath, registry, pr
       logger: proxyLogger,
     })
     : null;
-  return { proxyLogger, proxyMediaService, mintPlaybackStream, compositeHeroService, dynamicStreamService, remoteThumbnailService };
+  return { proxyLogger, proxyMediaService, mintPlaybackStream, getSubtitleSidecar, compositeHeroService, dynamicStreamService, remoteThumbnailService };
 }
