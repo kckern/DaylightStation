@@ -38,7 +38,7 @@ export class ShareJobs {
     const now = this.#clock();
     const job = {
       id, provider, sourceId, sourceUrl, target, username, inputId,
-      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null,
+      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -71,7 +71,8 @@ export class ShareJobs {
   /** Real progress only moves forward, and never past 0.99 before the file is there. */
   progress(id, fraction) {
     const job = this.#jobs.get(id);
-    if (!job || job.state !== 'downloading') return;
+    // A quickstart job streams while its file still downloads in the background: that is progress too.
+    if (!job || !(job.state === 'downloading' || (job.state === 'streaming' && job.quickstart && !job.fileReady))) return;
     const f = Math.max(0, Math.min(0.99, Number(fraction) || 0));
     if (f <= job.progress) return;
     job.progress = f;
@@ -103,6 +104,25 @@ export class ShareJobs {
       title: title ?? job.title, duration: duration ?? job.duration,
       updatedAt: this.#clock(),
     });
+  }
+
+  /**
+   * A long video starts from the stream at once while its file keeps downloading.
+   * @returns {boolean} whether the job moved
+   */
+  quickstart(id, streamContentId) {
+    const job = this.#jobs.get(id);
+    if (!job || job.state !== 'downloading') return false;
+    Object.assign(job, { state: 'streaming', quickstart: true, streamContentId, updatedAt: this.#clock() });
+    return true;
+  }
+
+  /** The background file is done: recorded, playback is NOT interrupted (the stream keeps playing). */
+  fileReady(id, { media, title = null, duration = null }) {
+    const job = this.#jobs.get(id);
+    if (!job || job.state !== 'streaming' || !job.quickstart) return false;
+    Object.assign(job, { fileReady: true, media, progress: 1, title: title ?? job.title, duration: duration ?? job.duration, updatedAt: this.#clock() });
+    return true;
   }
 
   /** It could not be fetched; it plays from a stream instead. */

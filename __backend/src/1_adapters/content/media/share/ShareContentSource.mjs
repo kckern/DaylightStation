@@ -68,6 +68,15 @@ export class ShareContentSource {
       ...(job.channel ? { channel: job.channel } : {}),
       ...(job.state === 'ready' ? { mimeType: 'video/mp4' } : {}),
     };
+    // A quickstart job plays the stream first; once its file is there, the FILE is what an item
+    // asked for again (the screen's error ladder reloads the item after a stream failure) resolves
+    // to: the stream's URL may be the very thing that expired.
+    if (job.fileReady) {
+      return new PlayableItem({
+        ...base, mediaType: 'video', mediaUrl: `${this.#mediaPrefix}/${job.id}/media`,
+        metadata: { ...metadata, shareState: 'ready', mimeType: 'video/mp4', fileReady: true },
+      });
+    }
     if (job.state === 'streaming' && job.streamContentId) {
       let stream = null;
       try { stream = await this.#resolveItem(job.streamContentId); } catch (error) {

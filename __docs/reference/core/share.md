@@ -156,6 +156,20 @@ Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 
 **The thumbnail relay.** The `share:` item's `thumbnail` is the backend path `/api/v1/share/jobs/<job>/thumbnail`, because the phone takes only backend-origin art for its lock screen, notification and mini player; the status and `/preview` keep the original URL for the share sheet. The route fetches ONLY the URL the job stored (never one from the client): `https`, a public host on the allow-list (the ytimg hosts, plus the configured Piped host and its subdomains: a thumbnail from any other host is not relayed, and the item then has no art), no redirects, an image content type (when the stored thumbnail's host is not allowed, or its fetch fails, the source's own `https://i.ytimg.com/vi/<id>/hqdefault.jpg` is relayed instead; a Piped proxy thumbnail is stored as that ytimg still to begin with), 2 MB at most (enforced while reading, so a body with no length is cut off at the cap), 3 s. An answer is kept 10 minutes, a failure 60 s, and concurrent requests for one job share one fetch.
 
+## Quickstart: a long video does not make the screen wait for the download
+
+A 2 hour video took minutes to fetch while the screen sat in the intro. A video whose source says it is at least `quickstart.minDurationSec` long (default 300; `share/config.yml`: `quickstart: { minDurationSec: 300 }`) starts from the stream at once:
+
+- The job goes `streaming` as soon as the preview gives the length (a second or so), through the SAME stream path the stall failover uses (`streamContentId`, the resolved stream through our proxy); the intro lets go, the screen starts within seconds. The status says `quickstart: true`; the intro's acknowledgement says "Starting…" and its lines no longer follow the background download.
+- The fetch CONTINUES in the background (`progress` still moves; the stall watchdog bounds it, and a stall or failure only gives up the file: the stream keeps playing, the sharer is not alerted). When the file is there the job records `fileReady: true` and playback is NOT interrupted.
+- After that the `share:<job>` item resolves to the FILE (`/jobs/<id>/media`, `shareState: 'ready'`, `fileReady: true`), not the stream. So when the screen's own error ladder reloads the item after a stream failure (an expired URL, a 403, a stall), it lands on the file; the position at which the ladder resumes is the Player's, as for any item. Before the file is ready a stream failure has the existing ladder.
+- Short videos, and videos of unknown length, keep download-first. With no stream to start from, or (for `phone`) one the phone cannot play, the job also stays download-first.
+- Slots: a quickstart fetch counts against `maxConcurrentFetches` but never holds a short share back: while one runs, a short share may take ONE slot beyond the cap, and a waiting short share starts before a waiting quickstart fetch.
+
+Status gains `quickstart` and `fileReady` (booleans).
+
+**Thumbnails are the 16:9 stills.** `hqdefault.jpg` is 4:3 with the picture letterboxed. The preview and the stored job thumbnail prefer `https://i.ytimg.com/vi/<id>/maxresdefault.jpg`, then `sddefault.jpg`; `maxresdefault` is not made for every video, so each is checked once per id (a HEAD, cached an hour) and the first that exists wins. The source's own thumbnail (oEmbed's is `hqdefault`) is the last fallback. The relay tries the stored URL and then the stills in the same order.
+
 ## What nothing can cast: share destinations
 
 A link a handler casts (a video) goes to a screen. Everything else (a Plex link, an article, a plain note, any URL or text) is not castable, and a screen refuses it plainly instead of "That isn't a video link":

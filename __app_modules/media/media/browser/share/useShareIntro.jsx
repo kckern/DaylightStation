@@ -125,7 +125,8 @@ export function useShareIntro({ media }) {
   const jobId = shareJobIdOf(media?.assetId);
   const { job, logo, gone } = useShareJob(jobId);
   const failed = gone || job?.state === 'failed';
-  const progress = job ? Math.max(0, Math.min(1, Number(job.progress) || 0)) : 0;
+  // A quickstart share plays from the stream at once: its background download is not what the lines follow.
+  const progress = job ? (job.quickstart ? 1 : Math.max(0, Math.min(1, Number(job.progress) || 0))) : 0;
   // Held until there is something to play: the fetched file, or the stream.
   const playable = job?.state === 'ready' || job?.state === 'streaming';
   const holdRequest = !!jobId && !playable;

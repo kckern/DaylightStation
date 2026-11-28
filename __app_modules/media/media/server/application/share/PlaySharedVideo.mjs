@@ -60,6 +60,8 @@ const FAILURES = Object.freeze(['unavailable', 'fetch-failed', 'screen-unreachab
 /** Fetches running at once, across all screens; the rest wait their turn. */
 export const SHARE_MAX_CONCURRENT_FETCHES = 2;
 /** A job waits for a fetch slot at most this long, then fails (a queue that never moves must not hold it forever). */
+/** A video at least this long (seconds, as its source says) starts from the stream while the file downloads. */
+export const SHARE_QUICKSTART_MIN_SEC = 300;
 export const SHARE_QUEUE_MAX_WAIT_MS = 3 * 60_000;
 /** A fetch kept running for a job whose screen failed is cancelled this long after the failure. */
 export const SHARE_HELD_FETCH_MAX_MS = 10 * 60_000;
@@ -69,7 +71,7 @@ export class PlaySharedVideo {
   #thumbs = new Map();
   #thumbFlight = new Map();
   #displayName;
-  #maxFetches; #fetchActive = 0; #fetchQueue = []; #queued = new Map(); #fetching = new Set(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
+  #maxFetches; #quickstartMinSec; #quickFetching = new Set(); #fetchActive = 0; #fetchQueue = []; #queued = new Map(); #fetching = new Set(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
 
   constructor({
@@ -77,6 +79,7 @@ export class PlaySharedVideo {
     logger = console, maxHeight = 1080, failureHoldMs = SHARE_FAILURE_HOLD_MS, stallMs = SHARE_STALL_MS,
     schedule, clock = Date.now, maxRetries = SHARE_MAX_RETRIES, maxLivePerUser = SHARE_MAX_LIVE_PER_USER,
     streamPlayable = null, fetchImage = null, displayName = () => null, maxConcurrentFetches = SHARE_MAX_CONCURRENT_FETCHES,
+    quickstartMinSec = SHARE_QUICKSTART_MIN_SEC,
   }) {
     if (!jobs || !screens?.load || typeof schedule !== 'function') {
       throw new Error('PlaySharedVideo requires jobs, screens and schedule');
@@ -99,6 +102,7 @@ export class PlaySharedVideo {
     this.#fetchImage = fetchImage;
     this.#displayName = displayName;
     this.#maxFetches = maxConcurrentFetches;
+    this.#quickstartMinSec = quickstartMinSec;
   }
 
   get kind() { return 'video'; }
@@ -145,9 +149,25 @@ export class PlaySharedVideo {
     }
   }
 
-  /** A fetch starts now when fewer than the cap are running; otherwise it waits its turn. */
+  /** How many of the running fetches belong to quickstart jobs (their screens already play the stream). */
+  #quickRunning() {
+    let n = 0;
+    for (const id of this.#fetching) if (this.#quickFetching.has(id)) n += 1;
+    return n;
+  }
+
+  /**
+   * Room for a fetch: `maxConcurrentFetches` in all, but a quickstart fetch does not hold a SHORT
+   * share back: while one runs, a short share may take one more slot than the cap (its screen
+   * waits on the download; the long one's screen is already playing).
+   */
+  #hasRoom(quick) {
+    return this.#fetchActive < this.#maxFetches + (quick ? 0 : Math.min(1, this.#quickRunning()));
+  }
+
+  /** A fetch starts now when there is room; otherwise it waits its turn. */
   #enqueueFetch(job, source) {
-    if (this.#fetchActive < this.#maxFetches) { this.#startFetch(job, source); return; }
+    if (this.#hasRoom(false)) { this.#startFetch(job, source); return; }
     this.#queued.set(job.id, this.#clock());
     this.#fetchQueue.push({ job, source });
     this.#logger.info?.('share.video.queued', { jobId: job.id, waiting: this.#fetchQueue.length });
@@ -160,18 +180,28 @@ export class PlaySharedVideo {
     this.#jobs.progressClock?.(job.id);
     void this.#fetch(job, source).finally(() => {
       this.#fetching.delete(job.id);
+      this.#quickFetching.delete(job.id);
       this.#fetchActive -= 1;
       this.#pump();
     });
   }
 
+  /** Waiting fetches start in this order: shares whose screen waits on the file first, quickstart background fetches last. */
   #pump() {
-    while (this.#fetchActive < this.#maxFetches && this.#fetchQueue.length) {
-      const { job, source } = this.#fetchQueue.shift();
-      const current = this.#jobs.get(job.id);
-      this.#queued.delete(job.id);
-      if (!current || current.state !== 'downloading') continue;   // superseded or failed while waiting
-      this.#startFetch(job, source);
+    for (;;) {
+      this.#fetchQueue = this.#fetchQueue.filter(({ job }) => {
+        const current = this.#jobs.get(job.id);
+        const alive = current && (current.state === 'downloading' || (current.state === 'streaming' && current.quickstart));
+        if (!alive) this.#queued.delete(job.id);   // superseded or failed while waiting
+        return alive;
+      });
+      const isQuick = (e) => this.#jobs.get(e.job.id)?.quickstart === true;
+      const next = this.#fetchQueue.find((e) => !isQuick(e) && this.#hasRoom(false))
+        ?? this.#fetchQueue.find((e) => isQuick(e) && this.#hasRoom(true));
+      if (!next) return;
+      this.#fetchQueue = this.#fetchQueue.filter((e) => e !== next);
+      this.#queued.delete(next.job.id);
+      this.#startFetch(next.job, next.source);
     }
   }
 
@@ -353,6 +383,25 @@ export class PlaySharedVideo {
     if (!p && !still) return;
     this.#jobs.preview(job.id, { ...(p || {}), thumbnail: p?.thumbnail ?? still });
     this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!(p?.thumbnail || still) });
+    await this.#maybeQuickstart(job.id, source, p?.durationSec ?? null);
+  }
+
+  /**
+   * A long video (its source's own length at or over `quickstartMinSec`) starts from the stream
+   * NOW, so the screen plays within seconds, while the fetch goes on in the background. A short
+   * one, or one of unknown length, keeps download-first. The phone only takes a stream it can play.
+   */
+  async #maybeQuickstart(jobId, source, durationSec) {
+    if (!Number.isFinite(durationSec) || durationSec < this.#quickstartMinSec) return;
+    const job = this.#jobs.get(jobId);
+    if (!job || job.state !== 'downloading') return;
+    const contentId = source?.streamContentId?.(job.sourceId) || null;
+    if (!contentId) return;
+    if (job.target === PHONE_TARGET && !(await this.#playableOnPhone(contentId))) return;
+    if (this.#jobs.get(jobId)?.state !== 'downloading') return;   // it moved while the check ran
+    if (!this.#jobs.quickstart(jobId, contentId)) return;
+    this.#quickFetching.add(jobId);
+    this.#logger.info?.('share.video.quickstart', { jobId, durationSec: Math.round(durationSec) });
   }
 
   /** The job, adopted again from a source after a restart when one still holds its video. */
@@ -390,6 +439,8 @@ export class PlaySharedVideo {
       failure: job.state === 'failed' ? (FAILURES.includes(job.failure) ? job.failure : 'other') : null,
       target: job.target ?? null,
       supersededBy: job.supersededBy ?? null,
+      quickstart: job.quickstart === true,
+      fileReady: job.fileReady === true,
       sharedBy: this.#sharerName(job),
       queued: this.#queued.has(job.id),
       stage: job.state === 'failed' ? (job.failedStage || 'fetch') : (job.state === 'downloading' ? 'fetch' : 'play'),
@@ -404,6 +455,7 @@ export class PlaySharedVideo {
     return {
       id: job.id, state: job.state, title: job.title, duration: job.duration, thumbnail: job.thumbnail ?? null, channel: job.channel ?? null,
       provider: job.provider, streamContentId: job.streamContentId, target: job.target ?? null,
+      quickstart: job.quickstart === true, fileReady: job.fileReady === true,
     };
   }
 
@@ -428,11 +480,18 @@ export class PlaySharedVideo {
       };
       value = await tryFetch(job.thumbnail);
       if (!value) {
-        // The stored thumbnail's host is not one the relay takes (a Piped proxy), or it failed:
-        // the source's own deterministic still stands in.
-        let still = null;
-        try { still = this.#sourceOf.get(job.id)?.fallbackThumbnail?.(job.sourceId) ?? null; } catch { still = null; }
-        if (still && still !== job.thumbnail) value = await tryFetch(still);
+        // The stored thumbnail's host is not one the relay takes (a Piped proxy), the still does not
+        // exist, or its fetch failed: the source's own stills stand in, 16:9 first.
+        let candidates = [];
+        try { candidates = this.#sourceOf.get(job.id)?.thumbnailCandidates?.(job.sourceId) ?? []; } catch { candidates = []; }
+        if (!candidates.length) {
+          try { const one = this.#sourceOf.get(job.id)?.fallbackThumbnail?.(job.sourceId); if (one) candidates = [one]; } catch { /* none */ }
+        }
+        for (const url of candidates) {
+          if (url === job.thumbnail) continue;
+          value = await tryFetch(url);
+          if (value) break;
+        }
       }
       // A failure is remembered briefly too, so a loop on one job costs one fetch a minute.
       this.#thumbs.set(job.id, { at: this.#clock(), value });
@@ -446,7 +505,7 @@ export class PlaySharedVideo {
   /** The fetched video's opaque media resource, or null. */
   async media(jobId) {
     const job = await this.#job(jobId);
-    return job?.state === 'ready' ? job.media : null;
+    return job?.state === 'ready' || job?.fileReady ? job.media : null;
   }
 
   async #fetch(job, source) {
@@ -472,6 +531,16 @@ export class PlaySharedVideo {
         this.#logger.info?.('share.video.held', { jobId: job.id });
         return;
       }
+      // A quickstart job already plays from the stream: the file is recorded, nothing is interrupted.
+      if (now?.state === 'streaming' && now.quickstart) {
+        if (result?.kind === 'downloaded') {
+          this.#jobs.fileReady(job.id, { media: result.media, title: result.title, duration: result.duration });
+          this.#logger.info?.('share.video.file-ready', { jobId: job.id, ms: this.#clock() - startedAt });
+        } else if (result?.reason !== 'cancelled') {
+          this.#logger.warn?.('share.video.background-fetch-failed', { jobId: job.id, reason: result?.reason ?? 'error' });
+        }
+        return;
+      }
       if (now?.state !== 'downloading') return;
       if (result?.kind === 'downloaded') {
         this.#jobs.ready(job.id, { media: result.media, title: result.title, duration: result.duration });
@@ -482,6 +551,7 @@ export class PlaySharedVideo {
       void this.#notFetchable(job, source, result?.error || 'fetch failed', result?.reason || 'error');
     } catch (error) {
       if (this.#jobs.get(job.id)?.state === 'downloading') void this.#notFetchable(job, source, error.message, 'error');
+      else this.#logger.debug?.('share.video.background-fetch-threw', { jobId: job.id });
     }
   }
 
@@ -535,8 +605,10 @@ export class PlaySharedVideo {
       if (this.#queued.has(jobId)) {
         if (this.#clock() - this.#queued.get(jobId) >= SHARE_QUEUE_MAX_WAIT_MS) {
           this.#queued.delete(jobId);
-          this.#logger.warn?.('share.video.queue-timeout', { jobId });
-          this.#failed(job, 'waited too long for a fetch slot', 'fetch', 'fetch-failed');
+          this.#fetchQueue = this.#fetchQueue.filter((e) => e.job.id !== jobId);
+          this.#logger.warn?.('share.video.queue-timeout', { jobId, quickstart: job.quickstart === true });
+          // A quickstart job already plays from the stream: only its file is given up.
+          if (job.state === 'downloading') this.#failed(job, 'waited too long for a fetch slot', 'fetch', 'fetch-failed');
           return;
         }
         this.#schedule(check, every);
@@ -548,6 +620,17 @@ export class PlaySharedVideo {
           this.#logger.warn?.('share.video.stalled', { jobId, progress: job.progress, stallMs: this.#stallMs });
           Promise.resolve(source?.cancel?.(jobId)).catch(() => {});
           void this.#notFetchable(job, source, `no progress for ${Math.round(this.#stallMs / 1000)}s`, 'stalled');
+          return;
+        }
+        this.#schedule(check, every);
+        return;
+      }
+      if (job.state === 'streaming' && job.quickstart && !job.fileReady && this.#fetching.has(jobId)) {
+        // The background fetch of a quickstart job: bounded like any other, but a stall only ends the
+        // fetch (the stream keeps playing; the file simply never arrives).
+        if (this.#clock() - job.progressAt >= this.#stallMs) {
+          this.#logger.warn?.('share.video.background-fetch-stalled', { jobId });
+          Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});
           return;
         }
         this.#schedule(check, every);

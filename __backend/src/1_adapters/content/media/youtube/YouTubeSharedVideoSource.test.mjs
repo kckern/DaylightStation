@@ -261,8 +261,8 @@ describe('thumbnail scheme and host rule', () => {
 describe('YouTubeSharedVideoSource.preview: oEmbed first', () => {
   const ID = 'dQw4w9WgXcQ';
   const OE = { title: 'oEmbed title', author: 'oEmbed channel', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' };
-  const make = ({ oembed, piped, ytdlp, now = () => 1_000 } = {}) => new YouTubeSharedVideoSource({
-    fetcher: { fetch: vi.fn() }, metadata: { oembed, piped, ytdlp }, clock: now, previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} },
+  const make = ({ oembed, piped, ytdlp, now = () => 1_000, probeImage } = {}) => new YouTubeSharedVideoSource({
+    fetcher: { fetch: vi.fn() }, metadata: { oembed, piped, ytdlp }, clock: now, ...(probeImage ? { probeImage } : {}), previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} },
   });
   const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
 
@@ -356,5 +356,41 @@ describe('YouTubeSharedVideoSource.preview: oEmbed first', () => {
     const piped = { getVideoMeta: vi.fn(async () => null) };
     expect((await make({ oembed, piped, ytdlp }).preview(ID)).durationSec).toBe(77);
     expect(ytdlp.describe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('YouTubeSharedVideoSource thumbnails: 16:9 first', () => {
+  const ID = 'dQw4w9WgXcQ';
+  const still = (n) => `https://i.ytimg.com/vi/${ID}/${n}.jpg`;
+  const oembed = { get: vi.fn(async () => ({ title: 'T', author: 'C', thumbnail: still('hqdefault') })) };
+  const make = (probeImage, over = {}) => new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} }, ...over });
+  const exists = (...names) => vi.fn(async (url) => names.some((n) => url.endsWith(`/${n}.jpg`)));
+
+  it('maxresdefault when it exists', async () => {
+    expect((await make(exists('maxresdefault', 'sddefault', 'hqdefault')).preview(ID)).thumbnail).toBe(still('maxresdefault'));
+  });
+  it('sddefault when maxres does not exist (404), in that order', async () => {
+    const probe = exists('sddefault', 'hqdefault');
+    expect((await make(probe).preview(ID)).thumbnail).toBe(still('sddefault'));
+    expect(probe.mock.calls.map(([u]) => u.split('/').pop())).toEqual(['maxresdefault.jpg', 'sddefault.jpg']);
+  });
+  it('the source\'s own hqdefault only as the last fallback', async () => {
+    expect((await make(exists()).preview(ID)).thumbnail).toBe(still('hqdefault'));
+    expect((await make(vi.fn(async () => { throw new Error('down'); })).preview(ID)).thumbnail).toBe(still('hqdefault'));
+  });
+  it('checks once per id', async () => {
+    const probe = exists('maxresdefault');
+    const source = make(probe, { negativeTtlMs: 0 });
+    await source.preview(ID);
+    const calls = probe.mock.calls.length;
+    await source.preview(ID);
+    expect(probe.mock.calls.length).toBe(calls);
+  });
+  it('no probe wired: the source\'s own thumbnail, as before', async () => {
+    expect((await make(null).preview(ID)).thumbnail).toBe(still('hqdefault'));
+  });
+  it('lists the stills for the relay, 16:9 first', () => {
+    expect(make(null).thumbnailCandidates(ID)).toEqual([still('maxresdefault'), still('sddefault'), still('hqdefault')]);
+    expect(make(null).thumbnailCandidates('bad')).toEqual([]);
   });
 });

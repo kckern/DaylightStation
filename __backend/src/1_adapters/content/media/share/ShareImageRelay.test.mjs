@@ -75,3 +75,21 @@ describe('the thumbnail relay', () => {
     expect(await fetchShareImage('https://i.ytimg.com/a.jpg')).toBeNull();
   });
 });
+
+describe('probeShareImage (does the still exist)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const head = (status, type) => ({ ok: status < 400, status, headers: { get: () => type } });
+
+  it('a ytimg still that answers 200 image is true; a 404 is false; nothing else is asked', async () => {
+    const { probeShareImage } = await import('./ShareImageRelay.mjs');
+    const f = vi.fn(async (u) => (String(u).includes('maxres') ? head(404, 'text/html') : head(200, 'image/jpeg')));
+    vi.stubGlobal('fetch', f);
+    expect(await probeShareImage('https://i.ytimg.com/vi/x/maxresdefault.jpg')).toBe(false);
+    expect(await probeShareImage('https://i.ytimg.com/vi/x/sddefault.jpg')).toBe(true);
+    expect(f.mock.calls[0][1]).toMatchObject({ method: 'HEAD', redirect: 'error' });
+    for (const bad of ['http://i.ytimg.com/a.jpg', 'https://evil.example/a.jpg', 'https://10.0.0.1/a.jpg', 'x', null]) expect(await probeShareImage(bad)).toBe(false);
+    expect(f).toHaveBeenCalledTimes(2);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+    expect(await probeShareImage('https://i.ytimg.com/vi/x/sddefault.jpg')).toBe(false);
+  });
+});

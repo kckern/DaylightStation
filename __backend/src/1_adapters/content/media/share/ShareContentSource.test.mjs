@@ -101,4 +101,22 @@ describe('ShareContentSource', () => {
       expect(item.title).toBe('The real title');
     });
   });
+
+  describe('quickstart: the stream first, the file once it is there', () => {
+    const stream = { title: 'S', mediaType: 'video', mediaUrl: 'https://cdn.example/v.m3u8', metadata: { contentFormat: 'hls_video' } };
+    const q = (extra) => source(job('streaming', { streamContentId: 'stream:abc', quickstart: true, ...extra }), async () => stream).getItem('share:s000000000001');
+
+    it('before the file is ready the stream plays', async () => {
+      const item = await q({ fileReady: false });
+      expect(item.mediaUrl).toBe('https://cdn.example/v.m3u8');
+      expect(item.metadata).toMatchObject({ shareState: 'streaming' });
+    });
+
+    it('once the file is ready an item asked for again is the FILE (a stream failure reloads onto it)', async () => {
+      const item = await q({ fileReady: true });
+      expect(item.mediaUrl).toBe('/api/v1/share/jobs/s000000000001/media');
+      expect(item.metadata).toMatchObject({ shareState: 'ready', mimeType: 'video/mp4', fileReady: true, ephemeral: true });
+      expect(item.id).toBe('share:s000000000001');
+    });
+  });
 });

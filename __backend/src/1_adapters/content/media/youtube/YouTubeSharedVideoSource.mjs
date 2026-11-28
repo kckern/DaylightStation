@@ -63,6 +63,8 @@ const seconds = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round
 
 /** The still every YouTube video has, from its id alone (no network call). */
 export const ytimgThumbnail = (videoId) => `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+/** 16:9 stills first (maxresdefault does not exist for every video), the 4:3 letterboxed hqdefault last. */
+export const ytimgStills = (videoId) => ['maxresdefault', 'sddefault', 'hqdefault'].map((n) => `https://i.ytimg.com/vi/${videoId}/${n}.jpg`);
 
 /**
  * The thumbnail a job stores: a source's own only when it is already YouTube's (ytimg),
@@ -111,7 +113,7 @@ export function safeThumbnail(raw, videoId) {
 export class YouTubeSharedVideoSource extends ISharedVideoSource {
   #fetcher;
   #running = new Map();
-  #oembed; #piped; #ytdlp; #clock; #fillGraceMs; #budgetMs; #negativeTtlMs; #maxProbes; #logger;
+  #probeImage; #stills = new Map(); #oembed; #piped; #ytdlp; #clock; #fillGraceMs; #budgetMs; #negativeTtlMs; #maxProbes; #logger;
   #probing = 0;
   /** videoId -> { until, value } (value null = nothing found) or { promise } (in flight) */
   #previews = new Map();
@@ -130,11 +132,12 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
    */
   constructor({
     fetcher, metadata = {}, clock = Date.now, previewBudgetMs = PREVIEW_BUDGET_MS,
-    negativeTtlMs = PREVIEW_NEGATIVE_TTL_MS, maxProbes = PREVIEW_MAX_PROBES, fillGraceMs = PREVIEW_FILL_GRACE_MS, logger = console,
+    probeImage = null, negativeTtlMs = PREVIEW_NEGATIVE_TTL_MS, maxProbes = PREVIEW_MAX_PROBES, fillGraceMs = PREVIEW_FILL_GRACE_MS, logger = console,
   }) {
     super();
     if (!fetcher?.fetch) throw new Error('YouTubeSharedVideoSource requires a fetcher');
     this.#fetcher = fetcher;
+    this.#probeImage = typeof probeImage === 'function' ? probeImage : null;
     this.#oembed = metadata?.oembed || null;
     this.#fillGraceMs = fillGraceMs;
     this.#piped = metadata?.piped || null;
@@ -144,6 +147,29 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     this.#negativeTtlMs = negativeTtlMs;
     this.#maxProbes = maxProbes;
     this.#logger = logger;
+  }
+
+  /** The stills to try for this video, 16:9 first (the relay falls back through them). */
+  thumbnailCandidates(sourceId) {
+    const id = idOrNull(sourceId);
+    return id ? ytimgStills(id.value) : [];
+  }
+
+  /**
+   * The best still that exists: maxresdefault (16:9), then sddefault, else what the source gave
+   * (oEmbed's is the 4:3 hqdefault). Asked once per id (an hour) and only when a probe is wired.
+   */
+  async #bestStill(id, current) {
+    if (!this.#probeImage) return current;
+    const hit = this.#stills.get(id.value);
+    if (hit && hit.until > this.#clock()) return hit.url ?? current;
+    let url = null;
+    for (const candidate of ytimgStills(id.value).slice(0, 2)) {
+      try { if (await this.#probeImage(candidate)) { url = candidate; break; } } catch { /* try the next */ }
+    }
+    this.#stills.set(id.value, { until: this.#clock() + 60 * 60_000, url });
+    while (this.#stills.size > PREVIEW_CACHE_MAX) this.#stills.delete(this.#stills.keys().next().value);
+    return url ?? current;
   }
 
   /** The id's own still, for a job whose lookups all failed. null for a bad id. */
@@ -234,7 +260,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     try {
       const got = await this.#oembed.get(id.value, { timeoutMs: Math.min(1500, Math.ceil(left)), signal: ctx.signal });
       if (!got?.title) return null;
-      return { title: clean(got.title), channel: clean(got.author), thumbnail: storedThumbnail(got.thumbnail, id.value), durationSec: null };
+      return { title: clean(got.title), channel: clean(got.author), thumbnail: await this.#bestStill(id, storedThumbnail(got.thumbnail, id.value)), durationSec: null };
     } catch (error) {
       this.#logger.debug?.('share.preview.oembed-failed', { videoId: id.value, error: error.message });
       return null;
@@ -269,7 +295,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
         if (meta?.title) {
           return {
             title: clean(meta.title), channel: clean(meta.uploader),
-            thumbnail: storedThumbnail(meta.thumbnailUrl, id.value), durationSec: seconds(meta.duration),
+            thumbnail: await this.#bestStill(id, storedThumbnail(meta.thumbnailUrl, id.value)), durationSec: seconds(meta.duration),
           };
         }
       } catch (error) {
@@ -279,7 +305,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     const info = await this.#describeWithYtdlp(id, ctx);
     if (info === BUSY) return BUSY;
     if (info?.title) {
-      return { title: clean(info.title), channel: clean(info.channel), thumbnail: storedThumbnail(info.thumbnail, id.value), durationSec: seconds(info.duration) };
+      return { title: clean(info.title), channel: clean(info.channel), thumbnail: await this.#bestStill(id, storedThumbnail(info.thumbnail, id.value)), durationSec: seconds(info.duration) };
     }
     return null;
   }

@@ -47,6 +47,7 @@
 
   &__channel { font-size: 0.95rem; color: chalk(0.6); animation: share-ack-in sweep(600) ease both; }
   &__from { font-size: 0.85rem; color: chalk(0.45); }
+  &__starting { font-size: 0.85rem; color: chalk(0.6); animation: share-ack-in sweep(600) ease both; }
 }
 
 @include keyframes(share-ack-in) { from { opacity: 0; } to { opacity: 1; } }

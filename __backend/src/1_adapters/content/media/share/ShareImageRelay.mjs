@@ -50,3 +50,20 @@ export async function fetchShareImage(url, { allowHosts = [] } = {}) {
     return null;
   }
 }
+
+/**
+ * Whether a ytimg still exists (HEAD, 1 s): `maxresdefault` is not made for every video, and a
+ * missing one answers 404. Only ytimg hosts over https; anything else is false.
+ * @param {string} url
+ * @returns {Promise<boolean>}
+ */
+export async function probeShareImage(url) {
+  let parsed;
+  try { parsed = new URL(String(url ?? '')); } catch { return false; }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== 'https:' || isPrivateHost(host) || !SHARE_IMAGE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return false;
+  try {
+    const res = await fetch(parsed, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(1000) });
+    return Boolean(res?.ok) && /^image\//i.test(String(res.headers.get('content-type') || ''));
+  } catch { return false; }
+}

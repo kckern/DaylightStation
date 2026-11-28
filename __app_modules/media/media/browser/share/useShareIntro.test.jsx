@@ -103,4 +103,24 @@ describe('the screen acknowledges what is loading', () => {
     document.querySelector('.share-ack__thumb').dispatchEvent(new Event('error'));
     return waitFor(() => expect(document.querySelector('.share-ack__thumb')).toBeNull());
   });
+
+  it('says "Starting…" for a quickstart share, and nothing of the kind for a normal one', () => {
+    render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'T', quickstart: true }} />);
+    expect(screen.getByText('Starting…')).toBeTruthy();
+    document.body.innerHTML = '';
+    render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'T', quickstart: false }} />);
+    expect(screen.queryByText('Starting…')).toBeNull();
+  });
+});
+
+describe('a quickstart share in the intro hook', () => {
+  it('lets go at once (the stream plays) and its scene does not follow the background download', async () => {
+    answers.length = 0;
+    vi.stubGlobal('Image', FakeImage);
+    answers.push({ status: 200, body: { id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.02, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.holdRequest).toBe(false);
+    vi.unstubAllGlobals();
+  });
 });
