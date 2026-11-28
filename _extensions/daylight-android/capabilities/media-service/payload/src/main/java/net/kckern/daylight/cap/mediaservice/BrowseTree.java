@@ -515,6 +515,9 @@ final class BrowseTree {
             String subtitle = Json.first(meta == null ? "" : Json.str(meta, "artist"), Json.str(item, "subtitle"));
             String art = art(backend, Json.str(item, "thumbnail"));
             if ("container".equals(Json.str(item, "itemType"))) {
+                // The car plays no video (D3): a show or a season is not offered; the phone's search is Lookup's.
+                String videoKind = VideoRows.kindOf(item);
+                if (videoKind != null) continue;
                 out.add(new MediaNode(MediaId.container(id), title, subtitle, art, true, false));
                 continue;
             }

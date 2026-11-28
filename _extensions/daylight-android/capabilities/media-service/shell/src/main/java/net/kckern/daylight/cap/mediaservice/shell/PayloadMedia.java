@@ -60,9 +60,9 @@ final class PayloadMedia {
         return port.call(request.toString(), waitMs);
     }
 
-    /** The phone's search: results grouped by kind, audio only; offline, what is kept. */
+    /** The phone's search: results grouped by kind (music, books, talks, and for the phone Movies and Shows); offline, what is kept (audio only). */
     String lookup(String query, long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "lookup").put("query", query == null ? "" : query).toString(), waitMs);
+        return port.call(new JSONObject().put("op", "lookup").put("surface", "phone").put("query", query == null ? "" : query).toString(), waitMs);
     }
 
     /** A track's album and artist as library pages: {parents:{album?, artist?}}. */

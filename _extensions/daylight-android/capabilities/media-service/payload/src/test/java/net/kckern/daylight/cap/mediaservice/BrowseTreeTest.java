@@ -180,6 +180,19 @@ public class BrowseTreeTest {
         assertNull("art on another host is left out", nodes.get(2).artUrl);
     }
 
+    /** The car's search is audio only (D3): a show or a season is a container, but not one the car can play. */
+    @Test public void theCarsSearchLeavesOutShowsSeasonsAndFilms() throws Exception {
+        org.json.JSONObject r = new org.json.JSONObject("{\"items\":["
+                + "{\"id\":\"plex:200\",\"title\":\"A show\",\"itemType\":\"container\",\"metadata\":{\"type\":\"show\"}},"
+                + "{\"id\":\"plex:201\",\"title\":\"A season\",\"itemType\":\"container\",\"metadata\":{\"type\":\"season\"}},"
+                + "{\"id\":\"plex:202\",\"title\":\"A film\",\"itemType\":\"leaf\",\"metadata\":{\"type\":\"movie\"},\"mediaUrl\":\"/v\"},"
+                + "{\"id\":\"plex:100\",\"title\":\"An album\",\"itemType\":\"container\",\"metadata\":{\"type\":\"album\"}}"
+                + "]}");
+        java.util.List<MediaNode> nodes = BrowseTree.fromSearch(r, backend, 50);
+        assertEquals(1, nodes.size());
+        assertEquals("c:plex:100", nodes.get(0).id);
+    }
+
     @Test public void searchResultsAreBoundedAndAnAnswerThatIsNotOneIsEmpty() throws Exception {
         StringBuilder many = new StringBuilder("{\"items\":[");
         for (int i = 0; i < 80; i++) many.append(i == 0 ? "" : ",").append("{\"id\":\"plex:").append(i).append("\",\"title\":\"T\",\"itemType\":\"container\"}");

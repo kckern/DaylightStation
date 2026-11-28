@@ -1680,10 +1680,12 @@ public final class MediaServiceCapability implements Capability {
         Object raw = request.opt("query");
         if (raw != null && raw != JSONObject.NULL && !(raw instanceof String)) throw new IllegalArgumentException("query must be text");
         final String text = BrowseTree.searchText(raw instanceof String ? (String) raw : "");
+        // Movies and Shows are the phone's alone: a caller that names no surface gets audio (LibraryKinds.visibleIn).
+        final String surface = Json.str(request, "surface");
         if (text.isEmpty()) return new Outcome(200, Replies.ok().put("groups", new JSONArray()).put("offline", false));
         JSONObject body;
         String reason = null, failure = null, branch = "search";
-        JSONObject remembered = lookups.get(text, clock.getAsLong());
+        JSONObject remembered = lookups.get(surface + "|" + text, clock.getAsLong());
         if (remembered != null) {
             // The same search a moment ago (typing back over a word, Back to the results): no new round trip.
             JSONObject out = Replies.ok();
@@ -1695,7 +1697,7 @@ public final class MediaServiceCapability implements Capability {
             branch = "kinds";
             LibraryKinds kinds = kinds();
             branch = "groups";
-            body = Lookup.groups(found, backend, 5, kinds);
+            body = Lookup.groups(found, backend, 5, kinds, surface);
             health.answered();
             // An author found by name shows their books too (at most two authors, eight books
             // each), the authors asked at once rather than one after the other (audit).
@@ -1712,7 +1714,7 @@ public final class MediaServiceCapability implements Capability {
                     if (listed != null) Lookup.prependBooks(body, Lookup.booksOf(listed, authors.get(i)[1], backend, 8));
                 } catch (Exception oneAuthor) { /* the author row still leads to them */ }
             }
-            lookups.put(text, body, clock.getAsLong());
+            lookups.put(surface + "|" + text, body, clock.getAsLong());
         } catch (IllegalArgumentException bad) {
             throw bad;
         } catch (Exception unreachable) {

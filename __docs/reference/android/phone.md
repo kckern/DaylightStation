@@ -1550,13 +1550,21 @@ anything the household has can be found in two taps; nothing is proposed. Audio 
 One screen, `BrowseActivity` (not exported), in three modes:
 
 - **Search**: the box at the top of the Play tab. Results as you type (250 ms after the
-  last key), grouped **Books · Talks and courses · Albums · Artists · Playlists ·
-  Tracks**, five each with "N more". Tracks is music only: a book part is under Books and
+  last key), grouped **Books · Movies · Shows · Talks and courses · Albums · Artists ·
+  Playlists · Tracks**, five each with "N more". Movies and Shows are the phone's alone
+  (the shell's `lookup` names `surface: phone`; a caller that names none, and the car's
+  voice search, stay audio only: `LibraryKinds.visibleIn`, and `BrowseTree.fromSearch`
+  drops shows and seasons as it drops films). A film (hub search's `metadata.type: movie`)
+  and a show (`show`) are video rows like the Movies and Shows levels': cover, title,
+  "year · library" (for example "2011 · Films"), and a tap opens its page, which has Play;
+  episodes and seasons are not listed, they are reached through their show. Tracks is music only: a book part is under Books and
   a lecture under Talks and courses. An author is in Books (with their books first), a
   speaker in Talks and courses; Artists is music artists. The last ten searches show under
   an empty box (kept on the phone; Clear recent searches). No home: the kept collections
   whose title holds every word, under "Offline · searching what's on this phone" or
-  "Home isn't answering · searching what's on this phone". "&" and "and" are the same word
+  "Home isn't answering · searching what's on this phone", and the line ends "movies and
+  shows need a connection" (video is never kept, so the offline search holds none). The
+  `search.query` event carries `video`, the count of film and show results. "&" and "and" are the same word
   everywhere a search compares titles: home's relevance filter (`RelevanceScoringService`
   `normalizeText`, which used to drop "&" and score "Snakes & Arrows" 0 for "snakes and
   arrows" although Plex returned it), Plex playlist titles (`PlexAdapter` `andFold`) and the

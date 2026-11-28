@@ -30,12 +30,12 @@ public class SearchStateTest {
 
     @Test public void keptOnlyAnswersSaySoAndOfferTryAgain() {
         SearchState some = SearchState.of("x", true, true, 3, Cause.HOME_SLOW, TIMER);
-        assertEquals("Home isn't answering · searching what's on this phone · trying again", some.line);
+        assertEquals("Home isn't answering · searching what's on this phone · movies and shows need a connection · trying again", some.line);
         assertTrue(some.tryAgain);
         SearchState none = SearchState.of("abbey", true, true, 0, Cause.OFFLINE, NET);
-        assertEquals("Offline · searching what's on this phone · nothing kept matches \"abbey\". Will try again when you're back online.", none.line);
+        assertEquals("Offline · searching what's on this phone · movies and shows need a connection · nothing kept matches \"abbey\". Will try again when you're back online.", none.line);
         assertTrue(none.tryAgain);
-        assertEquals("Home isn't answering · searching what's on this phone · nothing kept matches \"abbey\". Trying again…",
+        assertEquals("Home isn't answering · searching what's on this phone · movies and shows need a connection · nothing kept matches \"abbey\". Trying again…",
                 SearchState.of("abbey", true, true, 0, Cause.HOME_SLOW, TIMER).line);
     }
 

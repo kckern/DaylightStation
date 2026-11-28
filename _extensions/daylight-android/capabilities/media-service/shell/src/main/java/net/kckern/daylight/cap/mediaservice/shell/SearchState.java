@@ -25,7 +25,7 @@ final class SearchState {
         if (!offline) {
             return count == 0 ? new SearchState("Nothing called \"" + q + "\". Try fewer words.", false) : new SearchState("", false);
         }
-        String away = FailureWords.head(cause) + " · searching what's on this phone";
+        String away = FailureWords.head(cause) + " · searching what's on this phone · movies and shows need a connection";
         if (count == 0) return new SearchState(away + " · nothing kept matches \"" + q + "\"." + sentence(plan), true);
         return new SearchState(away + dot(plan), true);
     }

@@ -679,7 +679,12 @@ public final class BrowseActivity extends Activity {
             logSearchFailure(q, answer, "", "", count, true, planned);
         } else {
             retry.succeeded(q);
-            try { UiTelemetry.event("Browse", "search.query", new JSONObject().put("length", q.length()).put("results", count).put("offline", false)); }
+            int videoCount = 0;
+            for (int g = 0; groups != null && g < groups.length(); g++) {
+                String key = groups.optJSONObject(g).optString("key");
+                if ("movies".equals(key) || "shows".equals(key)) videoCount += groups.optJSONObject(g).optJSONArray("items").length();
+            }
+            try { UiTelemetry.event("Browse", "search.query", new JSONObject().put("length", q.length()).put("results", count).put("video", videoCount).put("offline", false)); }
             catch (Exception ignored) { }
         }
         // Only a real empty answer from home says "Nothing called"; kept-only answers say what was searched.
@@ -930,7 +935,12 @@ public final class BrowseActivity extends Activity {
             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(check, new LinearLayout.LayoutParams(dp(20), dp(20)));
         }
-        row.setOnClickListener(v -> { UiTelemetry.tag(row, "browse.open"); openDetail(n, vk, null); });
+        // A video row's tap is its page (MediaKind.videoTap), in a level and in the search results alike.
+        row.setOnClickListener(v -> {
+            if (MediaKind.videoTap(vk) != MediaKind.Tap.OPEN) return;
+            UiTelemetry.tag(row, "browse.open");
+            openDetail(n, vk, null);
+        });
         attachMenu(row, MediaKind.videoRowMenu(vk), n);
         UiTelemetry.tag(row, "browse.video_row");
         row.setContentDescription(n.optString("spoken", name) + (playing ? ", playing" : ""));

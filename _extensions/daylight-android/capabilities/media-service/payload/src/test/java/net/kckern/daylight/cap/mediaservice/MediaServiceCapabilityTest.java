@@ -1133,4 +1133,27 @@ public class MediaServiceCapabilityTest {
         api.responses.put("carryOn 20", CARRY);
         assertEquals(1, cap.call(new JSONObject().put("op", "continue-watching").put("limit", 1)).body.getJSONArray("items").length());
     }
+
+    // ── search finds video (Phase B3) ───────────────────────────────────────────
+
+    private static final String HUB = "{\"items\":["
+            + "{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"itemType\":\"leaf\",\"metadata\":{\"type\":\"movie\",\"year\":2011,\"librarySectionTitle\":\"Films\"}},"
+            + "{\"id\":\"plex:200\",\"title\":\"Sample Show\",\"itemType\":\"container\",\"metadata\":{\"type\":\"show\",\"librarySectionTitle\":\"Series\"}}]}";
+
+    @Test public void thePhonesLookupGroupsMoviesAndShowsAndTheCarsSearchStaysAudio() throws Exception {
+        api.responses.put("audioLibraries", "{\"items\":[]}");
+        api.responses.put("search sample 60", HUB);
+        JSONObject phone = cap.call(new JSONObject().put("op", "lookup").put("query", "sample").put("surface", "phone")).body;
+        assertEquals("movies", phone.getJSONArray("groups").getJSONObject(0).getString("key"));
+        assertEquals("shows", phone.getJSONArray("groups").getJSONObject(1).getString("key"));
+        JSONObject car = cap.call(new JSONObject().put("op", "search").put("query", "sample")).body;
+        assertFalse(car.toString().contains("Sample Film"));
+        assertFalse(car.toString().contains("Sample Show"));
+    }
+
+    @Test public void aLookupThatNamesNoSurfaceIsAudioOnly() throws Exception {
+        api.responses.put("audioLibraries", "{\"items\":[]}");
+        api.responses.put("search sample 60", HUB);
+        assertEquals(0, cap.call(new JSONObject().put("op", "lookup").put("query", "sample")).body.getJSONArray("groups").length());
+    }
 }

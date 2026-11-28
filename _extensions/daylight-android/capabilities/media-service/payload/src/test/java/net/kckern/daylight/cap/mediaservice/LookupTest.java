@@ -206,4 +206,80 @@ public class LookupTest {
         assertEquals("lists", merged.getJSONObject(2).getString("kind"));
         assertEquals("library-movies", Lookup.withVideo(new JSONArray(), video).getJSONObject(0).getString("kind"));
     }
+
+    // ── video in the phone's search (Phase B3) ──────────────────────────────────
+
+    /** What Plex's hub search gives for a film and a show: a ListableItem with metadata type, year and library, no stream. */
+    private static JSONObject film(String id, String title, String year) throws Exception {
+        JSONObject f = item(id, "leaf", "movie", "Films", title);
+        f.getJSONObject("metadata").put("year", year);
+        return f;
+    }
+
+    private static JSONObject searchWith(JSONObject... items) throws Exception {
+        JSONArray a = new JSONArray();
+        for (JSONObject i : items) a.put(i);
+        return new JSONObject().put("items", a);
+    }
+
+    @Test public void thePhoneFindsAFilmByItsTitle() throws Exception {
+        JSONObject out = Lookup.groups(searchWith(film("plex:101", "Sample Film", "2011")), null, 5, KINDS, "phone");
+        JSONArray groups = out.getJSONArray("groups");
+        assertEquals(1, groups.length());
+        assertEquals("movies", groups.getJSONObject(0).getString("key"));
+        assertEquals("Movies", groups.getJSONObject(0).getString("title"));
+        JSONObject row = groups.getJSONObject(0).getJSONArray("items").getJSONObject(0);
+        assertEquals("p:plex:101", row.getString("id"));
+        assertEquals("movie", row.getString("kind"));
+        assertTrue(row.getBoolean("video"));
+        assertEquals("2011 · Films", row.getString("subtitle"));
+        assertEquals("Sample Film, 2011", row.getString("spoken"));
+        assertFalse(row.getBoolean("browsable"));
+    }
+
+    @Test public void aShowOpensItsPageAndEpisodesAndSeasonsAreLeftOut() throws Exception {
+        JSONObject show = item("plex:200", "container", "show", "Series", "Sample Show");
+        show.getJSONObject("metadata").put("year", "2008");
+        JSONObject out = Lookup.groups(searchWith(show, item("plex:301", "container", "season", "Series", "Season 1"),
+                item("plex:401", "leaf", "episode", "Series", "Pilot")), null, 5, KINDS, "phone");
+        JSONArray groups = out.getJSONArray("groups");
+        assertEquals(1, groups.length());
+        assertEquals("shows", groups.getJSONObject(0).getString("key"));
+        JSONObject row = groups.getJSONObject(0).getJSONArray("items").getJSONObject(0);
+        assertEquals("c:plex:200", row.getString("id"));
+        assertEquals("show", row.getString("kind"));
+        assertTrue(row.getBoolean("browsable"));
+        assertEquals("2008 · Series", row.getString("subtitle"));
+    }
+
+    @Test public void theCarAndAnUnknownSurfaceNeverGetVideo() throws Exception {
+        JSONObject r = searchWith(film("plex:101", "Sample Film", "2011"), item("plex:200", "container", "show", "Series", "Sample Show"));
+        assertEquals(0, Lookup.groups(r, null, 5, KINDS, "car").getJSONArray("groups").length());
+        assertEquals(0, Lookup.groups(r, null, 5, KINDS, null).getJSONArray("groups").length());
+        assertEquals(0, Lookup.groups(r, null, 5, KINDS).getJSONArray("groups").length());
+    }
+
+    @Test public void moviesAndShowsComeAfterBooksAndBeforeTheMusicGroups() throws Exception {
+        JSONObject r = searchWith(item("plex:2", "container", "album", "Music", "Abbey Road"), film("plex:101", "Sample Film", "2011"),
+                item("plex:200", "container", "show", "Series", "Sample Show"), item("plex:1", "container", "album", "Audiobooks", "Consolations"),
+                item("plex:18", "container", "album", "Education", "A Course"));
+        JSONArray groups = Lookup.groups(r, null, 5, KINDS, "phone").getJSONArray("groups");
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        for (int i = 0; i < groups.length(); i++) keys.add(groups.getJSONObject(i).getString("key"));
+        assertEquals(Arrays.asList("books", "movies", "shows", "talks", "albums"), keys);
+    }
+
+    @Test public void theAudioExpectationsAreTheSameOnThePhone() throws Exception {
+        JSONArray items = new JSONArray()
+                .put(item("plex:1", "container", "album", "Audiobooks", "Consolations"))
+                .put(item("plex:5", "leaf", "track", "Music", "Come Together").put("mediaType", "audio").put("mediaUrl", "/x"));
+        JSONObject r = new JSONObject().put("items", items);
+        assertEquals(Lookup.groups(r, null, 5, KINDS).toString(), Lookup.groups(r, null, 5, KINDS, "phone").toString());
+    }
+
+    @Test public void aFilmWithNoYearOrLibraryStillHasARowAndNeverThrows() throws Exception {
+        JSONObject bare = new JSONObject().put("id", "plex:9").put("title", "Bare").put("itemType", "leaf").put("metadata", new JSONObject().put("type", "movie"));
+        JSONObject row = Lookup.groups(searchWith(bare), null, 5, KINDS, "phone").getJSONArray("groups").getJSONObject(0).getJSONArray("items").getJSONObject(0);
+        assertFalse(row.has("subtitle"));
+    }
 }
