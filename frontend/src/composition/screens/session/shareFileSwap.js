@@ -14,9 +14,10 @@ const operationId = () => `share-file-${globalThis.crypto?.randomUUID?.() ?? Dat
  * @returns {{ swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: number, paused: boolean }
  *   | { swapped: false, retry: boolean, reason: string }}
  */
-export function swapShareToFile({ source, jobId }) {
+export function swapShareToFile({ source, jobId, contentId = null }) {
   const current = source?.capture?.()?.snapshot ?? source?.getSnapshot?.() ?? null;
-  if (!current?.currentItem || current.currentItem.contentId !== `share:${jobId}`) return { swapped: false, retry: false, reason: 'not-on-share' };
+  const shownId = current?.currentItem?.contentId;
+  if (!current?.currentItem || (shownId !== `share:${jobId}` && shownId !== contentId)) return { swapped: false, retry: false, reason: 'not-on-share' };
   if (typeof source?.adopt !== 'function') return { swapped: false, retry: false, reason: 'unsupported' };
   const paused = current.state === 'paused';
   // Seeking, loading, buffering, ended: after it settles. Every layer reports an unknown position as 0,

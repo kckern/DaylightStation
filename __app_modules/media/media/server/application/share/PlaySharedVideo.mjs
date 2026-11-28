@@ -64,10 +64,22 @@ export const SHARE_MAX_CONCURRENT_FETCHES = 2;
 export const SHARE_QUICKSTART_MIN_SEC = 300;
 /** A shared playlist plays its first this many items ("Playing the first 50" when longer). */
 export const SHARE_PLAYLIST_MAX_ITEMS = 50;
+const PLAYLIST_READ_TTL_MS = 60_000;
+const PLAYLIST_MAX_READS = 2;
 export const SHARE_PLAYLIST_ID = /^pl-[0-9a-f]{8}$/;
 export const SHARE_QUEUE_MAX_WAIT_MS = 3 * 60_000;
 /** A fetch kept running for a job whose screen failed is cancelled this long after the failure. */
 export const SHARE_HELD_FETCH_MAX_MS = 10 * 60_000;
+
+/**
+ * Whether what a screen's session shows IS this job: `share:<job>` for a single share, or the queue id of its
+ * playlist item (`share:pl-<id>:<index>`) for an item of a shared playlist.
+ */
+export function shownIsJob(shown, job) {
+  if (typeof shown !== 'string' || !job) return false;
+  if (shown === `share:${job.id}`) return true;
+  return Boolean(job.playlist) && shown === `share:${job.playlist.id}:${job.playlist.index}`;
+}
 
 export class PlaySharedVideo {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
@@ -75,6 +87,8 @@ export class PlaySharedVideo {
   #thumbFlight = new Map();
   #displayName;
   #playlists = new Map();
+  #readCache = new Map();
+  #readsRunning = 0;
   #maxFetches; #quickstartMinSec; #quickFetching = new Set(); #fetchActive = 0; #fetchQueue = []; #queued = new Map(); #fetching = new Set(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
 
@@ -107,6 +121,11 @@ export class PlaySharedVideo {
     this.#displayName = displayName;
     this.#maxFetches = maxConcurrentFetches;
     this.#quickstartMinSec = quickstartMinSec;
+    // The 30-job cap never evicts a job a screen is showing right now.
+    jobs.setProtector?.((job) => {
+      if (!job.target || job.target === PHONE_TARGET) return false;
+      try { const shown = this.#screens.current?.(job.target); return shownIsJob(typeof shown === 'string' ? shown : null, job); } catch { return false; }
+    });
   }
 
   get kind() { return 'video'; }
@@ -128,13 +147,13 @@ export class PlaySharedVideo {
    * session cannot be read at once, only a loading job counts.
    */
   #attachable(match) {
-    const candidates = this.#jobs.liveVideoOn(match);
+    const candidates = this.#jobs.liveVideoOn(match).filter((j) => !j.playlist);
     const loading = candidates.find((j) => j.state === 'downloading');
     if (loading) return loading;
     let shown;
     try { shown = this.#screens.current?.(match.target); } catch { shown = undefined; }
     if (shown && typeof shown.then === 'function') shown = undefined;   // not readable synchronously
-    return candidates.find((j) => shown === `share:${j.id}`) ?? null;
+    return candidates.find((j) => shownIsJob(shown, j)) ?? null;
   }
 
   /**
@@ -167,11 +186,7 @@ export class PlaySharedVideo {
     if (target !== PHONE_TARGET) this.#supersedeOlder({ id: null, target });   // single shares loading there give way too
     this.#playlistItemJob(record, 0);
     if (record.items.length > 1) this.#playlistItemJob(record, 1);
-    if (target !== PHONE_TARGET) {
-      void Promise.resolve(this.#screens.load(target, { queue: `share:${id}` }, { origin: this.#originOf({ username }) })).catch((error) => {
-        this.#logger.warn?.('share.playlist.load-failed', { playlist: id, error: String(error.message).slice(0, 80) });
-      });
-    }
+    if (target !== PHONE_TARGET) void this.#loadPlaylist(record);
     this.#logger.info?.('share.playlist.accepted', { playlist: id, count: record.items.length, target });
     return {
       kind: 'playlist', provider: found.provider, target, playlistId: id, contentId: `share:${id}`,
@@ -179,10 +194,54 @@ export class PlaySharedVideo {
     };
   }
 
+  /**
+   * The screen load of a playlist's queue, as a single share's: the answer is checked, a screen on an older
+   * bundle that rejects the share origin gets the routine one, and a failure ends the playlist's jobs and tells the
+   * sharer ONCE (not once per prefetched item).
+   */
+  async #loadPlaylist(record) {
+    const { id, target } = record;
+    const asked = { queue: `share:${id}` };
+    const gone = () => record.supersededBy !== null;
+    try {
+      let result = await this.#screens.load(target, asked, { origin: this.#originOf({ username: record.username }) });
+      if (result && result.ok === false && /origin\.kind/.test(String(result.steps?.load?.wsError ?? ''))) {
+        if (gone()) return;
+        result = await this.#screens.load(target, asked, { origin: this.#routineOriginOf({ username: record.username }) });
+      }
+      if (gone()) return;
+      if (result && result.ok === false) { this.#playlistFailed(record, result.error || 'the screen did not start'); return; }
+      this.#logger.info?.('share.playlist.screen-loaded', { playlist: id, target });
+    } catch (error) {
+      if (!gone()) this.#playlistFailed(record, error.message);
+    }
+  }
+
+  /** A playlist whose screen would not start: its jobs end `screen-unreachable`-style and the sharer hears once. */
+  #playlistFailed(record, error) {
+    record.supersededBy = record.supersededBy ?? 'failed';
+    this.#logger.warn?.('share.playlist.failed', { playlist: record.id, target: record.target, error: String(error).slice(0, 120) });
+    for (const item of record.items) {
+      if (!item.jobId) continue;
+      this.#jobs.fail(item.jobId, error, { code: 'screen-unreachable', stage: 'screen' });
+      Promise.resolve(this.#sourceOf.get(item.jobId)?.cancel?.(item.jobId)).catch(() => {});
+      this.#queued.delete(item.jobId);
+    }
+    this.#notifyPlaylistOnce(record, 'The screen did not start, so the shared playlist was not played.');
+  }
+
+  #notifyPlaylistOnce(record, body) {
+    if (record.notified || !record.username) return;
+    record.notified = true;
+    Promise.resolve(this.#notify(record.username, { title: 'Share did not play', body })).catch(() => {});
+  }
+
   /** The newest share replaces the whole playlist a screen had: its jobs end `superseded`. */
   #supersedePlaylists(next) {
     for (const old of this.#playlists.values()) {
+      // A screen has one playlist; the phone has none of its own to replace (one person's phone only).
       if (old.target !== next.target || old.supersededBy || old.id === next.id) continue;
+      if (next.target === PHONE_TARGET && old.username !== next.username) continue;
       old.supersededBy = next.id;
       for (const item of old.items) {
         if (!item.jobId) continue;
@@ -192,6 +251,15 @@ export class PlaySharedVideo {
         }
       }
       this.#logger.info?.('share.playlist.superseded', { playlist: old.id, by: next.id });
+    }
+  }
+
+  /** A single share to a screen replaces the playlist it was playing: the record says so (its queue can create no more jobs). */
+  #supersedeScreenPlaylists(job) {
+    for (const old of this.#playlists.values()) {
+      if (old.target !== job.target || old.supersededBy) continue;
+      old.supersededBy = job.id;
+      this.#logger.info?.('share.playlist.superseded', { playlist: old.id, by: job.id });
     }
   }
 
@@ -221,14 +289,41 @@ export class PlaySharedVideo {
     if (!record || record.supersededBy || !Number.isInteger(i) || i < 0 || i >= record.items.length) return null;
     const job = this.#playlistItemJob(record, i);
     if (i + 1 < record.items.length) this.#playlistItemJob(record, i + 1);
-    for (let k = 0; k < i; k += 1) {
-      const earlier = record.items[k].jobId;
-      if (earlier && this.#jobs.supersede(earlier, job.id)) {
-        Promise.resolve(this.#sourceOf.get(earlier)?.cancel?.(earlier)).catch(() => {});
-        this.#queued.delete(earlier);
+    // Never more than the playing item and the next: every other item's fetch is given up (ahead or behind).
+    for (let k = 0; k < record.items.length; k += 1) {
+      if (k === i || k === i + 1) continue;
+      const other = record.items[k].jobId;
+      if (other && this.#jobs.supersede(other, job.id)) {
+        Promise.resolve(this.#sourceOf.get(other)?.cancel?.(other)).catch(() => {});
+        this.#queued.delete(other);
       }
     }
     return { jobId: job.id, index: i, count: record.items.length, item: record.items[i] };
+  }
+
+  /** The job an item already has, WITHOUT creating one (the read-only routes use this). */
+  playlistItemJobId(playlistId, index) {
+    const record = this.#playlists.get(playlistId);
+    const item = record?.items?.[Number(index)];
+    return item?.jobId ?? null;
+  }
+
+  /**
+   * An item's still through the image relay (read-only, no job): the playlist's flat read names the thumbnail
+   * and only the relay's own host rules fetch it.
+   */
+  async playlistThumbnail(playlistId, index) {
+    const record = this.#playlists.get(playlistId);
+    const item = record?.items?.[Number(index)];
+    if (!item?.thumbnail || !this.#fetchImage) return null;
+    const key = `${playlistId}:${index}`;
+    const hit = this.#thumbs.get(key);
+    if (hit && this.#clock() - hit.at < (hit.value ? THUMB_TTL_MS : THUMB_NEGATIVE_TTL_MS)) return hit.value;
+    let value = null;
+    try { value = (await this.#fetchImage(item.thumbnail)) || null; } catch { value = null; }
+    this.#thumbs.set(key, { at: this.#clock(), value });
+    while (this.#thumbs.size > 60) this.#thumbs.delete(this.#thumbs.keys().next().value);
+    return value;
   }
 
   /** What a remote or the phone reads of a shared playlist: every item (title, still, length), and which have jobs. */
@@ -239,7 +334,9 @@ export class PlaySharedVideo {
       id: record.id, kind: 'playlist', provider: record.provider, title: record.title, channel: record.channel, thumbnail: record.thumbnail,
       target: record.target, count: record.items.length, total: record.total, capped: record.capped, supersededBy: record.supersededBy,
       items: record.items.map((item, index) => ({
-        index, contentId: `share:${record.id}:${index}`, title: item.title, thumbnail: item.thumbnail, durationSec: item.durationSec,
+        index, contentId: `share:${record.id}:${index}`, title: item.title,
+        // Through the backend's image relay, never the raw ytimg URL (the phone takes only backend-origin art).
+        thumbnail: item.thumbnail ? `/api/v1/share/playlists/${record.id}/items/${index}/thumbnail` : null, durationSec: item.durationSec,
         jobId: item.jobId, state: item.jobId ? (this.#jobs.get(item.jobId)?.state ?? null) : null,
       })),
     };
@@ -332,9 +429,14 @@ export class PlaySharedVideo {
    * site names its own device); without it the load is a share from a phone.
    * @returns {{ kind: 'video', provider: string, jobId: string, target: string }}
    */
-  accept({ url, target, username = null, inputId = null, origin = null }) {
-    const found = this.#recognize(url);
+  accept({ url, target, username = null, inputId = null, origin = null, features = [] }) {
+    let found = this.#recognize(url);
     if (!found) throw new Error('not a video link any source recognises');
+    // A phone build that does not advertise playlist support takes a video in a playlist as the video.
+    if (found.playlistId && target === PHONE_TARGET && !features.includes('playlist')) {
+      if (!found.sourceId) return { kind: 'playlist', provider: found.provider, target, failure: 'playlist-unsupported' };
+      found = { ...found, playlistId: undefined };
+    }
     // A link to a playlist (or a video inside a real one) plays the whole list, from that video on.
     if (found.playlistId && typeof found.source.playlist === 'function') {
       return this.#acceptPlaylist({ url, found, target, username, inputId, origin });
@@ -357,7 +459,7 @@ export class PlaySharedVideo {
     this.#sourceOf.set(job.id, found.source);
     this.#logger.info?.('share.video.accepted', { jobId: job.id, provider: found.provider, sourceId: found.sourceId, target });
     // A playlist item never replaces its own playlist's other item: the playlist as a whole replaces others.
-    if (target !== PHONE_TARGET && !playlist) this.#supersedeOlder(job);
+    if (target !== PHONE_TARGET && !playlist) { this.#supersedeOlder(job); this.#supersedeScreenPlaylists(job); }
     this.#enqueueFetch(job, found.source);
     void this.#describe(job, found.source);
     if (load && target !== PHONE_TARGET) void this.#load(job, found.source);
@@ -408,7 +510,11 @@ export class PlaySharedVideo {
       if (job.username && this.#jobs.liveFor(job.username) >= this.#maxLive) return { ok: false, reason: 'busy' };
       this.#jobs.noteRetry(job.id);
       Promise.resolve(source?.cancel?.(job.id)).catch(() => {});
-      const summary = this.accept({ url: job.sourceUrl, target: next, username: job.username, inputId: job.inputId, origin: job.origin ?? null });
+      // The one video, with a job of its own: a stored link that carried `list=PL…` must not become a playlist here.
+      const again = this.#recognize(job.sourceUrl);
+      const summary = again
+        ? this.#acceptOne({ url: job.sourceUrl, found: { ...again, playlistId: undefined }, target: next, username: job.username, inputId: job.inputId, origin: job.origin ?? null, load: true })
+        : this.accept({ url: job.sourceUrl, target: next, username: job.username, inputId: job.inputId, origin: job.origin ?? null });
       this.#jobs.retriedAs(job.id, summary.jobId);
       this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: summary.jobId, target: next, reused: false });
       return { ok: true, origin, summary: { ...summary, reused: false, previousJobId: job.id } };
@@ -466,7 +572,7 @@ export class PlaySharedVideo {
     });
     if (force) return stop();
     return Promise.resolve(this.#screens.current?.(target)).then((shown) => {
-      if (shown === `share:${jobId}`) return stop();
+      if (shownIsJob(shown, this.#jobs.get(jobId) ?? { id: jobId })) return stop();
       this.#logger.debug?.('share.video.stop-skipped', { jobId, target, showing: shown ? String(shown).slice(0, 60) : null });
       return null;
     }).catch((e) => {
@@ -478,10 +584,19 @@ export class PlaySharedVideo {
    * What a link is, for the share sheet, without starting anything.
    * @returns {Promise<{ kind: 'video', provider: string, title, channel, thumbnail, durationSec }|null>} null when no source takes the link
    */
-  async preview(url) {
+  async preview(url, { features = [] } = {}) {
     const found = this.#recognize(url);
     if (!found) return null;
-    const list = found.playlistId && typeof found.source.playlist === 'function' ? await this.#readPlaylist(found) : null;
+    // A client that does not advertise playlist support is shown what it understands: a bare playlist link is
+    // not a video (it falls to the destinations), a video in a playlist is the video.
+    const playlists = features.includes('playlist');
+    if (found.playlistId && !found.sourceId && !playlists) return null;
+    const wantsList = Boolean(found.playlistId) && typeof found.source.playlist === 'function';
+    // The playlist and the video are two reads: asked together.
+    const [list, p] = await Promise.all([
+      wantsList ? this.#readPlaylist(found) : null,
+      found.sourceId ? this.#safePreview(found.source, found.sourceId) : null,
+    ]);
     // A playlist link on its own, readable: the playlist is what is shared.
     if (found.playlistId && !found.sourceId) {
       if (!list) return { kind: 'playlist', provider: found.provider, title: null, channel: null, thumbnail: null, count: null, failure: 'playlist-unavailable', message: "That playlist isn't available" };
@@ -491,7 +606,6 @@ export class PlaySharedVideo {
         ...(list.count > SHARE_PLAYLIST_MAX_ITEMS ? { note: `Playing the first ${SHARE_PLAYLIST_MAX_ITEMS}` } : {}),
       };
     }
-    const p = await this.#safePreview(found.source, found.sourceId);
     return {
       kind: 'video', provider: found.provider,
       title: p?.title ?? null, channel: p?.channel ?? null,
@@ -499,14 +613,32 @@ export class PlaySharedVideo {
       thumbnail: p?.thumbnail ?? this.#stillOf(found.source, found.sourceId), durationSec: p?.durationSec ?? null,
       // A video inside a real playlist plays the whole list from here (the default); the phone sends the
       // video alone, without `list=`, for "Just this video".
-      ...(found.playlistId && list ? { playlist: { id: found.playlistId, title: list.title, count: list.count, capped: list.count > SHARE_PLAYLIST_MAX_ITEMS } } : {}),
+      ...(playlists && found.playlistId && list ? { playlist: { id: found.playlistId, title: list.title, count: list.count, capped: list.count > SHARE_PLAYLIST_MAX_ITEMS } } : {}),
     };
   }
 
+  /** A playlist read, kept 60 s by list id (the accept right after a preview reuses it) and at most 2 at once. */
   async #readPlaylist(found) {
-    try { return (await found.source.playlist(found.playlistId, { limit: SHARE_PLAYLIST_MAX_ITEMS })) || null; } catch (error) {
+    const key = found.playlistId;
+    const hit = this.#readCache.get(key);
+    if (hit && this.#clock() - hit.at < PLAYLIST_READ_TTL_MS) return hit.value;
+    if (this.#readsRunning >= PLAYLIST_MAX_READS) {
+      this.#logger.warn?.('share.playlist.read-busy', {});
+      return null;
+    }
+    this.#readsRunning += 1;
+    try {
+      const value = (await found.source.playlist(key, { limit: SHARE_PLAYLIST_MAX_ITEMS })) || null;
+      if (value) {
+        this.#readCache.set(key, { at: this.#clock(), value });
+        while (this.#readCache.size > 20) this.#readCache.delete(this.#readCache.keys().next().value);
+      }
+      return value;
+    } catch (error) {
       this.#logger.warn?.('share.playlist.read-failed', { error: String(error.message).slice(0, 80) });
       return null;
+    } finally {
+      this.#readsRunning -= 1;
     }
   }
 
@@ -808,7 +940,7 @@ export class PlaySharedVideo {
         let shown = null;
         try { shown = this.#screens.current?.(job.target) ?? null; } catch { shown = null; }
         if (typeof shown === 'string' && job.target !== PHONE_TARGET) {
-          if (shown === `share:${jobId}`) {
+          if (shownIsJob(shown, job)) {
             if (!job.seenOnScreen) this.#jobs.seenOnScreen(jobId);
           } else if (job.seenOnScreen) {
             stop('moved-on', 'share.video.background-fetch-abandoned');
@@ -894,7 +1026,10 @@ export class PlaySharedVideo {
     if (stage === 'fetch' && target && target !== PHONE_TARGET) {
       this.#schedule(() => this.#stopScreen(job.id, target), this.#failureHoldMs);
     }
-    if (job.username) {
+    const inPlaylist = before.playlist ? this.#playlists.get(before.playlist.id) : null;
+    if (inPlaylist) {
+      this.#notifyPlaylistOnce(inPlaylist, stage === 'screen' ? 'The screen did not start, so the shared playlist was not played.' : 'A video in the shared playlist could not be fetched or streamed.');
+    } else if (job.username) {
       const body = stage === 'screen'
         ? 'The screen did not start, so the shared video was not played.'
         : 'The shared video could not be fetched or streamed, so it was not played.';

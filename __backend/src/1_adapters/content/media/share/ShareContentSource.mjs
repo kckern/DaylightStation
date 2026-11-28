@@ -59,7 +59,7 @@ export class ShareContentSource {
     if (!status || status.supersededBy) return null;
     return status.items.map((item) => new PlayableItem({
       id: item.contentId, source: 'share', title: item.title || providerTitle('youtube'), type: 'video',
-      duration: item.durationSec ?? null, thumbnail: item.thumbnail ?? null, resumable: false,
+      duration: item.durationSec ?? null, thumbnail: item.thumbnail ?? null, resumable: false,   // already the relay path (the handler's status)
       mediaType: 'video', mediaUrl: `${this.#mediaPrefix.replace(/\/jobs$/, '/playlists')}/${status.id}/items/${item.index}/media`,
       metadata: { contentFormat: 'video', format: 'video', ephemeral: true, provider: 'youtube', shareState: 'queued', playlist: { id: status.id, index: item.index, count: status.count, title: status.title } },
     }));

@@ -285,6 +285,7 @@ export function quickInputRoute(endpoint, options = {}) {
     let result;
     try {
       result = await endpoint.submit({ conversationId, username, inputId, body, mimeType, recordedAt,
+        clientFeatures: String(req.get?.('X-Daylight-Share-Features') ?? '').split(',').map((f) => f.trim().toLowerCase()).filter((f) => /^[a-z0-9-]{1,24}$/.test(f)).slice(0, 8),
         ...(wantsFinalReceipt && { wantsFinalReceipt }) });
     } catch {
       log('error', 'failed', input, {

@@ -52,7 +52,7 @@ function rig() {
 describe('a shared playlist through the real queue path', () => {
   it('queue=share:pl-<id> expands to every item (id, title, length, still) without creating a job for any of them', async () => {
     const { handler, fetches, http } = rig();
-    const out = await handler.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'phone', username: 'u' });
+    const out = await handler.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'phone', username: 'u', features: ['playlist'] });
     // 68 in the playlist, 6 in the trimmed fixture: more than the items held, so it is reported as capped
     expect(out).toMatchObject({ kind: 'playlist', count: 6, total: 68, capped: true });
     const before = fetches.length;
@@ -61,13 +61,14 @@ describe('a shared playlist through the real queue path', () => {
     expect(res.body.items.map((i) => i.id)).toEqual([0, 1, 2, 3, 4, 5].map((i) => `share:${out.playlistId}:${i}`));
     expect(res.body.items[0]).toMatchObject({ title: 'Classical Piano - The Essential Masterpieces' });
     expect(res.body.items[0].duration).toBe(7934);
+    expect(res.body.items[0].thumbnail).toBe(`/api/v1/share/playlists/${out.playlistId}/items/0/thumbnail`);   // through the relay, never raw ytimg
     expect(res.body.items[0].mediaUrl).toBe(`/api/v1/share/playlists/${out.playlistId}/items/0/media`);
     expect(fetches.length).toBe(before);    // listing the queue starts no fetch
   });
 
   it('the item the queue reaches (what /play resolves) creates its job and the next one lazily, and gives up the ones passed', async () => {
     const { handler, gateway, fetches, cancelled } = rig();
-    const out = await handler.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'phone' });
+    const out = await handler.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'phone', features: ['playlist'] });
     expect(fetches).toHaveLength(2);        // item 0 and item 1 from the accept
     const id = `share:${out.playlistId}:3`;
     const resolution = gateway.resolve(id);

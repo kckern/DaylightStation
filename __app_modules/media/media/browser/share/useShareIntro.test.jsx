@@ -13,7 +13,7 @@ vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({
 
 class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 0); } get src() { return this._src; } }
 
-const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS } = await import('./useShareIntro.jsx');
+const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS, resetPlaylistJobsForTests } = await import('./useShareIntro.jsx');
 const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
 const { wasSwapped: wasSwappedForTest, shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
@@ -371,5 +371,60 @@ describe('an item of a shared playlist (a job created when the queue reaches it)
   it('an id that is not a share or a playlist item draws nothing', () => {
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'plex:9' } }));
     expect(result.current).toBeNull();
+  });
+});
+
+describe('a playlist item whose job cannot be created', () => {
+  const answerSeq = (...a) => { answers.length = 0; answers.push(...a); };
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetPlaylistJobsForTests(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a 404 (the playlist is gone after a restart) goes to the failed scene and ABANDONS; the rest of that queue abandons at once without asking again', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq({ status: 404, body: { state: 'gone' } });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const first = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+      expect(first.result.current).toMatchObject({ holdRequest: true, abandon: false });
+      await waitFor(() => expect(first.result.current.status).toBe('none'));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(first.result.current.abandon).toBe(true));
+      const asked = daylightApiResponse.mock.calls.length;
+      // the next item of the same queue: no new ask, abandoned straight away
+      const second = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:2' } }));
+      await waitFor(() => expect(second.result.current.abandon).toBe(true), { timeout: 500 });
+      expect(daylightApiResponse.mock.calls.length).toBe(asked);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('any other failure is retried with a backoff, and the item plays when a retry succeeds', async () => {
+    answerSeq({ status: 503, body: {} }, { status: 503, body: {} }, { status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    expect(result.current.holdRequest).toBe(true);
+    await waitFor(() => expect(result.current.status).toBe('ready'), { timeout: 9000 });
+    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+  }, 20000);
+
+  it('a job once resolved is remembered for the page: a remount knows it without a flash of the hold', async () => {
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    const first = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    await waitFor(() => expect(first.result.current.status).toBe('ready'));
+    first.unmount();
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    const again = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    // seeded synchronously: the job id is known on the first render (no "creating the job" gap)
+    expect(again.result.current).not.toBeNull();
+  });
+});
+
+describe('the quickstart swap for a playlist item', () => {
+  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); });
+  it('asks the screen to swap the item by its QUEUE id (share:pl-…:i), which is what the screen shows', async () => {
+    const asked = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked.push([req.jobId, req.contentId]); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 3, paused: false }; });
+    markStreamed('s000000000001');
+    renderHook(() => useShareFileSwap('s000000000001', { quickstart: true, fileReady: true, state: 'streaming' }, { contentId: 'share:pl-0a1b2c3d:1' }));
+    await waitFor(() => expect(asked).toEqual([['s000000000001', 'share:pl-0a1b2c3d:1']]));
   });
 });

@@ -50,7 +50,7 @@ export class ShareRouter {
    * takes the shared text verbatim whatever it is; a screen takes only what a handler casts.
    * @returns {Promise<{ routed: true, summary: object }|{ routed: false, reason: 'not_castable'|'stale'|'unavailable'|'unknown_user' }>}
    */
-  async route({ text, target, username, capturedAt = null, inputId = null, origin = null }) {
+  async route({ text, target, username, capturedAt = null, inputId = null, origin = null, features = [] }) {
     // A screen refuses a share made long ago (it would start as a surprise); a destination takes it at
     // its own age limit, a note having none.
     const isDestination = Boolean(this.#gateway?.has(target));
@@ -77,7 +77,7 @@ export class ShareRouter {
       this.#logger.info?.('share.unrouted', { host });
       return { routed: false, reason: 'not_castable' };
     }
-    const summary = await handler.accept({ url, target, username, inputId, ...(origin ? { origin } : {}) });
+    const summary = await handler.accept({ url, target, username, inputId, features, ...(origin ? { origin } : {}) });
     this.#logger.info?.('share.routed', { kind: handler.kind, target });
     return { routed: true, summary };
   }
@@ -92,11 +92,11 @@ export class ShareRouter {
    * describes it (handler.preview(url)); nothing is fetched or started.
    * @returns {Promise<object|null>} null when no handler takes the URL
    */
-  async preview(url) {
+  async preview(url, { features = [] } = {}) {
     const handler = this.#handlers.find((h) => h.matches(url));
     if (!handler) return null;
     let described = null;
-    try { described = await handler.preview?.(url); } catch (error) {
+    try { described = await handler.preview?.(url, { features }); } catch (error) {
       this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: redactUrls(error.message) });
     }
     return described || { kind: handler.kind };
@@ -136,6 +136,24 @@ export class ShareRouter {
     for (const h of this.#handlers) {
       const r = h.playlistItem?.(playlistId, index);
       if (r) return r;
+    }
+    return null;
+  }
+
+  /** The job an item already has, without creating one (read-only routes). */
+  playlistItemJobId(playlistId, index) {
+    for (const h of this.#handlers) {
+      const id = h.playlistItemJobId?.(playlistId, index);
+      if (id) return id;
+    }
+    return null;
+  }
+
+  /** A playlist item's still through the relay, or null. */
+  async playlistThumbnail(playlistId, index) {
+    for (const h of this.#handlers) {
+      const t = await h.playlistThumbnail?.(playlistId, index);
+      if (t) return t;
     }
     return null;
   }
