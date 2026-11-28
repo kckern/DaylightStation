@@ -156,4 +156,25 @@ describe('PlayedEarlier refresh (review)', () => {
       nowSpy.mockRestore();
     }
   });
+  it('never shows an id as a title: a row titled with its own id reads as its show or a kind, else Untitled (peek UX 2026-11-27)', async () => {
+    const at = new Date(Date.now() - 60_000).toISOString();
+    apiMock.mockImplementation((path, body, method) => {
+      if (method && method !== 'GET') return Promise.resolve({ ok: true });
+      if (path.startsWith('api/v1/media/screens/livingroom-tv/played-earlier')) return Promise.resolve({ deviceId: 'fleet:livingroom-tv', items: [
+        { contentId: 'plex:349220#11', startedAt: at, title: '349220#11', type: null },
+        { contentId: 'plex:6944#21', startedAt: at, title: 'plex:6944#21', type: null, parentTitle: 'Brahms: Symphony No. 4' },
+        { contentId: 'plex:77', startedAt: at, title: null, type: 'episode' },
+        { contentId: 'plex:78', startedAt: at, title: '  ', type: 'track' },
+      ] });
+      if (path === 'api/v1/media/household/favourites') return Promise.resolve({ items: [] });
+      return Promise.reject(new Error(path));
+    });
+    render(<MantineProvider><PlayedEarlier screenId="livingroom-tv" /></MantineProvider>);
+    const name = async (i) => (await screen.findByTestId(`played-earlier-${i}`)).querySelector('.played-earlier-name').textContent;
+    expect(await name(0)).toBe('Untitled');
+    expect(await name(1)).toBe('Brahms: Symphony No. 4');
+    expect(await name(2)).toBe('Untitled episode');
+    expect(await name(3)).toBe('Untitled track');
+    for (const i of [0, 1, 2, 3]) expect(screen.getByTestId(`played-earlier-${i}`)).not.toHaveTextContent(/\d+#\d+/);
+  });
 });

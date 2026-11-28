@@ -177,3 +177,42 @@ it('a row opens its info view; its ⋯ holds Play Now and the edits from the one
   fireEvent.click(screen.getByTestId('queue-jump-q1'));
   expect(jump).toHaveBeenCalledWith('q1');
 });
+
+const mountRemote = (snapshot) => {
+  const controller = { getSnapshot: () => snapshot, subscribe: () => () => {}, queue: {}, config: {} };
+  return render(
+    <MantineProvider>
+      <PeekContext.Provider value={{ getController: () => controller }}>
+        <FleetContext.Provider value={{ store: createFleetStore(), devices: [] }}>
+          <DispatchProvider><QueuePanel target={{ deviceId: 'tv-a' }} /></DispatchProvider>
+        </FleetContext.Provider>
+      </PeekContext.Provider>
+    </MantineProvider>,
+  );
+};
+
+it('a queue of only what plays now lists nothing: no count, no row, no Shuffle/Repeat/Clear; the end choice and history stay (peek UX 2026-11-27)', () => {
+  const only = { queueItemId: 'q1', contentId: 'plex:purgatory', title: 'Purgatory' };
+  mountRemote({ state: 'playing', currentItem: { contentId: 'plex:purgatory', title: 'Purgatory' }, queue: { items: [only], currentIndex: 0 }, config: {} });
+  expect(screen.getByTestId('queue-panel')).toBeInTheDocument();
+  expect(screen.queryByTestId('queue-item-q1')).toBeNull();
+  expect(screen.queryByText('1 item')).toBeNull();
+  expect(screen.queryByTestId('queue-now')).toBeNull();
+  expect(screen.queryByTestId('queue-shuffle')).toBeNull();
+  expect(screen.queryByTestId('queue-clear')).toBeNull();
+  expect(screen.getByTestId('queue-end-choice')).toBeInTheDocument();
+  expect(screen.getByTestId('played-history-owner')).toHaveTextContent('tv-a');
+});
+
+it('a one-item queue that is not playing yet still lists its item', () => {
+  const only = { queueItemId: 'q1', contentId: 'plex:purgatory', title: 'Purgatory' };
+  mountRemote({ state: 'ready', currentItem: null, queue: { items: [only], currentIndex: -1 }, config: {} });
+  expect(screen.getByTestId('queue-item-q1')).toBeInTheDocument();
+});
+
+it('two items list both, the current one reading Now', () => {
+  const items = [{ queueItemId: 'q1', contentId: 'c1', title: 'One' }, { queueItemId: 'q2', contentId: 'c2', title: 'Two' }];
+  mountRemote({ state: 'playing', currentItem: { contentId: 'c1' }, queue: { items, currentIndex: 0 }, config: {} });
+  expect(screen.getByTestId('queue-item-q1')).toHaveTextContent('Now');
+  expect(screen.getByTestId('queue-item-q2')).toBeInTheDocument();
+});
