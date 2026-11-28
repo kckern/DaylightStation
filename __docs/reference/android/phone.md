@@ -573,6 +573,14 @@ queue-add event's `kind` follows the same rule. What it changes:
   media button to `DaylightMediaService` (no receiver was added); tapping the window returns to Now
   playing; closing it (the activity stops while in the window and was never resumed) pauses the
   video.
+- **The error overlay** is fully opaque over the cover and poster (nothing shows through), the
+  picture's surface is hidden while it is up (`VideoErrors.surfaceShows`), and the stage frame is
+  clipped to its rounded corners (it is square over the whole window in fullscreen). The error is
+  said once: with the overlay up the line under the stage is left empty (`VideoErrors.lineBelow`);
+  music keeps that line.
+- **Covers for a video** (`CoverFace`). With no art the stage's placeholder, the queue strip, a queue
+  row's sheet and the mini player show a flat video glyph (`CoverGlyph.Kind.VIDEO`), never the music
+  note; with art, the art. `NowPlayingNote.Entry.video` carries the flag to the mini player.
 - **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
   in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`

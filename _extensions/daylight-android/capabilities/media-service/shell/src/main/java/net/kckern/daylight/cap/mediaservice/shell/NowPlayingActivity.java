@@ -44,6 +44,7 @@ import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import net.kckern.daylight.shellkit.CoverColor;
+import net.kckern.daylight.shellkit.CoverFace;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import net.kckern.daylight.shellkit.NowPlayingNote;
@@ -215,6 +216,8 @@ public class NowPlayingActivity extends Activity {
     private LinearLayout col, topBar;
     private View blackout;
     private ImageButton fullscreenButton;
+    /** The stage's corner radius (px) while it is the portrait cover frame; 0 over the whole window. */
+    private float videoCorner;
     private VideoLayout.Mode layoutMode = VideoLayout.Mode.PORTRAIT_STAGE;
     /** The person asked for fullscreen (the corner button); the window follows when it has turned. */
     private boolean fullscreenFlag;
@@ -918,7 +921,8 @@ public class NowPlayingActivity extends Activity {
         androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
         if (c != null) videoStage.onTick(c.isPlaying(), size.width > 0 && size.height > 0, SystemClock.elapsedRealtime());
         state = videoStage.state();
-        videoSurface.setVisibility(video ? View.VISIBLE : View.GONE);
+        // Gone while the error overlay is up: nothing of the picture shows round the overlay's corners.
+        videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
         artFrame.setRatio(video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
         videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
         videoError.setVisibility(state == VideoStage.State.ERROR ? View.VISIBLE : View.GONE);
@@ -1046,6 +1050,7 @@ public class NowPlayingActivity extends Activity {
         if (!over) main.removeCallbacks(hideOverlay);
         hidePosted = false;
         artFrame.setBackground(null);
+        artFrame.invalidateOutline();
         applyTheme();
         render();
     }
@@ -1814,7 +1819,8 @@ public class NowPlayingActivity extends Activity {
         if (!volumeLine.isEmpty()) line = volumeLine;
         else if (c == null) line = pending != null ? "Connecting…" : connectionLine;
         else if (remote()) line = remoteStatus;
-        else line = c.getPlayerError() != null ? errorLine() : "";
+        // A video's error is said once, on its stage (the overlay); music and the rest keep the line.
+        else line = c.getPlayerError() != null ? VideoErrors.lineBelow(videoStage.state(), errorLine()) : "";
         if (failedStart != null) line = failedStart.failedLine(remote() ? targetName : "");
         statusIsSleep = false;
         if (line.isEmpty() && !remote()) { line = SleepTimer.describeNow(); statusIsSleep = !line.isEmpty(); }
@@ -2196,7 +2202,8 @@ public class NowPlayingActivity extends Activity {
      * and the target's icon when nothing plays.
      */
     private void renderArtwork(Uri uri, boolean hasItem) {
-        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target;
+        boolean video = hasItem && isVideo();
+        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target + "|" + video;
         if (key.equals(shownArtwork)) return;
         shownArtwork = key;
         String url = uri == null ? "" : uri.toString();
@@ -2204,7 +2211,8 @@ public class NowPlayingActivity extends Activity {
         // smaller copy first when that is all there is), and the full size replaces it.
         Bitmap seen = url.isEmpty() ? null : PlaylistArtwork.cachedAny(url, 900);
         if (seen != null) showArtwork(seen);
-        else placeholder(hasItem ? R.drawable.daylight_np_note : targetIcon(target));
+        else placeholder(!hasItem ? targetIcon(target)
+                : CoverFace.forItem(video, false) == CoverFace.Face.VIDEO_GLYPH ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video : R.drawable.daylight_np_note);
         if (uri == null) { setAccent(CoverColor.NONE, null); return; }
         if (seen != null && PlaylistArtwork.cached(url, 900) == seen) return;
         artIo.execute(() -> {
@@ -3160,6 +3168,13 @@ public class NowPlayingActivity extends Activity {
         stageBox = new FrameLayout(this);
         stageBox.setMinimumHeight(dp(96));
         artFrame = new AspectFrame(this);
+        // The frame is clipped to its rounded corners, so the surface behind the cover never shows a square corner.
+        artFrame.setClipToOutline(true);
+        artFrame.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), layoutMode == VideoLayout.Mode.PORTRAIT_STAGE ? videoCorner : 0f);
+            }
+        });
         art = new ImageView(this);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setClipToOutline(true);
@@ -3583,6 +3598,10 @@ public class NowPlayingActivity extends Activity {
         decor.setSystemUiVisibility(flags);
 
         art.setBackground(t.round(t.tile, DaylightTheme.Radius.MEDIUM));
+        // Fully opaque over the cover and the poster (nothing shows through), rounded like them.
+        videoError.setBackground(t.round(0xff000000 | ThemeColors.mix(t.background, 0xff000000, 0.6), DaylightTheme.Radius.MEDIUM));
+        videoCorner = t.radius(DaylightTheme.Radius.MEDIUM);
+        artFrame.invalidateOutline();
         t.style(lyricsBadge, Type.LABEL, 0xffffffff, true);
         lyricsBadge.setBackground(t.pressable(DaylightTheme.round(0xa0000000, dp(18))));
         lyricsBadge.setCompoundDrawableTintList(ColorStateList.valueOf(0xffffffff));

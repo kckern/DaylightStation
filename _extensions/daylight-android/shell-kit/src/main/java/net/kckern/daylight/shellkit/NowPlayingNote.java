@@ -48,6 +48,8 @@ public final class NowPlayingNote {
         public final String mediaId;
         /** The list the item plays from when the player knows it ("plex:50", "c:plex:50"); "" for none. */
         public final String listId;
+        /** The item shows a picture (a video): with no cover, the bar draws a video glyph, never a note. */
+        public final boolean video;
         final long at;
 
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
@@ -72,6 +74,14 @@ public final class NowPlayingNote {
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
                      boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
                      Transport transport, boolean starting, String detail, String mediaId, String listId) {
+            this(target, targetName, title, artist, artworkUrl, playing, canNext, positionMs, durationMs, reportedAt, transport, starting, detail,
+                    mediaId, listId, false);
+        }
+
+        public Entry(String target, String targetName, String title, String artist, String artworkUrl,
+                     boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
+                     Transport transport, boolean starting, String detail, String mediaId, String listId, boolean video) {
+            this.video = video;
             this.mediaId = mediaId == null ? "" : mediaId;
             this.listId = listId == null ? "" : listId;
             this.starting = starting;
