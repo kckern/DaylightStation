@@ -319,3 +319,10 @@ test('durable meal receipt dispositions survive first-time and duplicate HTTP ac
     }
   }
 });
+
+test('a refusal\'s failure word reaches the 422 body', async () => {
+  const { app } = harness({ result: { kind: 'unusable_input', inputId: 'i1', failure: 'not-castable' } });
+  const res = await post(app, 'text');
+  assert.equal(res.status, 422);
+  assert.deepEqual(res.body, { ok: false, error: 'unusable_input', inputId: 'i1', failure: 'not-castable' });
+});

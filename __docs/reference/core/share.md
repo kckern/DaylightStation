@@ -156,6 +156,30 @@ Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 
 **The thumbnail relay.** The `share:` item's `thumbnail` is the backend path `/api/v1/share/jobs/<job>/thumbnail`, because the phone takes only backend-origin art for its lock screen, notification and mini player; the status and `/preview` keep the original URL for the share sheet. The route fetches ONLY the URL the job stored (never one from the client): `https`, a public host on the allow-list (the ytimg hosts, plus the configured Piped host and its subdomains: a thumbnail from any other host is not relayed, and the item then has no art), no redirects, an image content type (when the stored thumbnail's host is not allowed, or its fetch fails, the source's own `https://i.ytimg.com/vi/<id>/hqdefault.jpg` is relayed instead; a Piped proxy thumbnail is stored as that ytimg still to begin with), 2 MB at most (enforced while reading, so a body with no length is cut off at the cap), 3 s. An answer is kept 10 minutes, a failure 60 s, and concurrent requests for one job share one fetch.
 
+## What nothing can cast: share destinations
+
+A link a handler casts (a video) goes to a screen. Everything else (a Plex link, an article, a plain note, any URL or text) is not castable, and a screen refuses it plainly instead of "That isn't a video link":
+
+| Send | Answer |
+|---|---|
+| non-castable text to a SCREEN (`/text`, `/to/<screen>/text`) | `422 { ok: false, error: 'unusable_input', inputId, failure: 'not-castable' }` (kept for a retry of the same input) |
+| any text to a destination (`POST /to/<destination>/text`, default `journal`) | `200 { ok: true, inputId, duplicate, share: { kind: '<destination>', ok: true } }` (the Journalist: `share: { kind: 'journal', ok: true }`) |
+| a destination not set up, or its own daily allowance used | `503 unavailable` (try again later) |
+| `GET /preview?url=<url>` or `?text=<text>` for what nothing casts | `200 { kind: 'text', castable: false, title: null\|string, destination: { id, label }\|null, destinations: [{ id, label }] }`. `destination` is the default (`fallback`); `title` is the destination's own (the Journal has none: `null`). `400 bad url` only when neither a URL nor text is sent |
+| `GET /targets` | gains `destinations: [{ id, label }]` and `fallback` |
+
+The Journalist destination hands the shared text, VERBATIM (a link keeps its tracking parameters: it stays usable), to the Journalist's existing text quick-input intake as the user's own conversation: that intake's ledger, daily allowance and reply. The same share retried is one entry (the input id is prefixed `sh_`). Logged: `share.journal.saved` (`bytes`, `duplicate`), `share.journal.failed` (`reason`); never the text. The share route's own device binding (`quick_input.share`) is what admits the phone; the Journalist's binding is not asked again.
+
+### Adding a share destination
+
+A destination is an `IShareDestination` (`household/share/server/application/ports/IShareDestination.mjs`): `{ id, label, accepts(shared), preview?(shared), deliver(shared, sharer) }` with `shared = { text, url }` and `sharer = { username, inputId, capturedAt }`; `deliver` answers `{ ok: true, ...summary }` or `{ ok: false, reason: 'unavailable' | 'unknown_user' }`. The `ShareGateway` holds them in priority order. To add a Notebook:
+
+1. Write the adapter in the notebook's module (like `journalist/server/application/services/journalShareDestination.mjs`) and export it from its public entry.
+2. Register it in `app.mjs` next to the journal one: `createShare({ ..., destinations: [journalDestination, notebookDestination] })`.
+3. Name it in `share/config.yml`: `destinations: { journal: { label: Journal }, notebook: { label: Notebook } }` and, to make it the default for non-castable content, `fallback: notebook`. Its intake path `POST /to/notebook/text` exists from the config (a restart); a destination named in config with no adapter registered answers `503`.
+
+Casting a video stays the share router's handlers (the first rung); the gateway takes everything they do not.
+
 **Loads for a different title are never merged.** `WakeAndLoadService.execute` folds a repeated tap (same `play`) into the load already running for a screen, but a load for a DIFFERENT title waits for it and then runs its own, and the NEWEST request wins: one that is no longer the latest when its turn comes is skipped (`{ ok: false, superseded: true }`, no load), so A, B, C ends on C without playing B, and A, B, A ends on A (a repeat of the running title folds in only while nothing different is queued behind it). With the old rule a newer share arriving while the screen was still waking was answered with the older share's result, and the screen played the superseded job. The share handler also ignores a load whose job a newer share superseded in the meantime (no stop: the newer share owns the screen).
 
 **Kiosks on an older bundle.** The share origin (`kind: 'share'`) is new to the screen's command validator; a screen that has not reloaded since the deploy rejects it. `WakeAndLoadService` keeps the receiver's real rejection as `steps.load.wsError` (it used to say only `ack-timeout`), and the handler reads that, only when the load as a whole failed (a rejection followed by a URL load that played is a success and is not retried), and only for a job that still owns the screen. It then sends the load once more with a routine origin named for the phone ("<name>'s phone"), which the old bundle understands and shows as a readable note. Reload the kiosks after a deploy that changes the contracts. A share leaves no play-ledger or play-log origin at all (it is ephemeral), so nothing records the share origin beyond the screen's own note.

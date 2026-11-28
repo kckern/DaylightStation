@@ -146,7 +146,7 @@ import { compileUrlRulesLenient } from '#domains/scan/ScanCode.mjs';
 import { emit } from '#apps/scan/ScanDispatcher.mjs';
 import { createGratitudeServices, createGratitudeApiRouter } from "../../__app_modules/personal/gratitude/server/public.mjs";
 import { createEconomyApi } from "../../__app_modules/money/economy/server/composition/economyApi.mjs";
-import { createJournalistApiRouter } from "../../__app_modules/personal/journalist/server/api-runtime.mjs";
+import { createJournalistApiRouter, createJournalShareDestination } from "../../__app_modules/personal/journalist/server/api-runtime.mjs";
 import { createHomebotApiRouter } from "../../__app_modules/household/homebot/server/api-runtime.mjs";
 import { createNutribotApiRouter } from "../../__app_modules/wellness/nutribot/server/composition/nutribotApi.mjs";
 import { createHealthApiRouter, createHealthDashboardApiRouter, createHealthCoachAdminApiRouter } from "../../__app_modules/wellness/health/server/composition/healthApi.mjs";
@@ -2880,7 +2880,12 @@ export async function createApp({ server, logger, configPaths, configExists, ena
         title, body, category: 'household_alert', urgency: 'normal', metadata: { username },
       }),
     });
-    const share = createShare({ configService, householdId, dataService, handlers: [mediaShare.handler], rootLogger });
+    // The Journalist's text intake is built later in boot: read when a share needs it.
+    const journalDestination = createJournalShareDestination({
+      endpoint: () => v1Routers.journalist?.quickInputTextEndpoint ?? null,
+      logger: rootLogger.child({ module: 'share-journal' }),
+    });
+    const share = createShare({ configService, householdId, dataService, handlers: [mediaShare.handler], destinations: [journalDestination], rootLogger });
     v1Routers.share = share.router;
   } catch (err) {
     rootLogger.error('share.wiring-failed', { error: err.message });

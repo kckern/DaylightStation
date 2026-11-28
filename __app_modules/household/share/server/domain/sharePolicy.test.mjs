@@ -3,7 +3,7 @@ import { redactUrls, longTargetIds, TARGET_ID_PHONE_MAX, sharePolicy, sharedUrlI
 
 describe('sharePolicy', () => {
   it('defaults to the living-room TV with no file', () => {
-    expect(sharePolicy(null)).toEqual({ defaultTarget: 'livingroom-tv', targets: [{ id: 'livingroom-tv', label: 'Living room TV' }], phoneTarget: 'phone' });
+    expect(sharePolicy(null)).toEqual({ defaultTarget: 'livingroom-tv', targets: [{ id: 'livingroom-tv', label: 'Living room TV' }], phoneTarget: 'phone', destinations: [{ id: 'journal', label: 'Journal' }], fallback: 'journal' });
   });
   it('reads targets and a default among them', () => {
     const p = sharePolicy({ default_target: 'office-tv', targets: { 'livingroom-tv': { label: 'Living room' }, 'office-tv': {} } });
@@ -31,7 +31,7 @@ describe('sharedUrlIn', () => {
 describe('shareIntakePaths', () => {
   it('lists /text and one path per target', () => {
     expect(shareIntakePaths(sharePolicy({ targets: { a: {}, b: {} } })))
-      .toEqual(['/api/v1/share/text', '/api/v1/share/to/a/text', '/api/v1/share/to/b/text', '/api/v1/share/to/phone/text']);
+      .toEqual(['/api/v1/share/text', '/api/v1/share/to/a/text', '/api/v1/share/to/b/text', '/api/v1/share/to/phone/text', '/api/v1/share/to/journal/text']);
   });
 });
 
@@ -59,5 +59,19 @@ describe('target ids the phone cannot carry', () => {
     const long = 'a'.repeat(27);
     expect(longTargetIds({ targets: { [long]: {}, ok: {}, ['b'.repeat(26)]: {} } })).toEqual([long]);
     expect(longTargetIds(null)).toEqual([]);
+  });
+});
+
+describe('share destinations (non-cast receivers)', () => {
+  it('default to the journal, and a configured fallback must be one of them', () => {
+    expect(sharePolicy(null)).toMatchObject({ destinations: [{ id: 'journal', label: 'Journal' }], fallback: 'journal' });
+    const cfg = { destinations: { journal: { label: 'Diary' }, notebook: {} }, fallback: 'notebook' };
+    expect(sharePolicy(cfg)).toMatchObject({ destinations: [{ id: 'journal', label: 'Diary' }, { id: 'notebook', label: 'notebook' }], fallback: 'notebook' });
+    expect(sharePolicy({ ...cfg, fallback: 'gone' }).fallback).toBe('journal');
+  });
+  it('never takes the id of a screen or of the phone, and each has an intake path', () => {
+    const p = sharePolicy({ targets: { tv: {} }, destinations: { tv: {}, phone: {}, notes: {} } });
+    expect(p.destinations.map((d) => d.id)).toEqual(['notes']);
+    expect(shareIntakePaths(p)).toContain('/api/v1/share/to/notes/text');
   });
 });
