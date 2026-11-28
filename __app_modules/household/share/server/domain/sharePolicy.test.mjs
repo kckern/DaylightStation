@@ -3,7 +3,7 @@ import { sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
 
 describe('sharePolicy', () => {
   it('defaults to the living-room TV with no file', () => {
-    expect(sharePolicy(null)).toEqual({ defaultTarget: 'livingroom-tv', targets: [{ id: 'livingroom-tv', label: 'Living room TV' }] });
+    expect(sharePolicy(null)).toEqual({ defaultTarget: 'livingroom-tv', targets: [{ id: 'livingroom-tv', label: 'Living room TV' }], phoneTarget: 'phone' });
   });
   it('reads targets and a default among them', () => {
     const p = sharePolicy({ default_target: 'office-tv', targets: { 'livingroom-tv': { label: 'Living room' }, 'office-tv': {} } });
@@ -31,6 +31,12 @@ describe('sharedUrlIn', () => {
 describe('shareIntakePaths', () => {
   it('lists /text and one path per target', () => {
     expect(shareIntakePaths(sharePolicy({ targets: { a: {}, b: {} } })))
-      .toEqual(['/api/v1/share/text', '/api/v1/share/to/a/text', '/api/v1/share/to/b/text']);
+      .toEqual(['/api/v1/share/text', '/api/v1/share/to/a/text', '/api/v1/share/to/b/text', '/api/v1/share/to/phone/text']);
+  });
+});
+
+describe('the phone target', () => {
+  it('is never a configured target', () => {
+    expect(sharePolicy({ targets: { phone: {}, tv: {} } }).targets.map((t) => t.id)).toEqual(['tv']);
   });
 });

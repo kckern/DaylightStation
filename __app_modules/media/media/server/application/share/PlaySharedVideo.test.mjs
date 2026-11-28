@@ -234,3 +234,138 @@ describe('PlaySharedVideo', () => {
     });
   });
 });
+
+describe('PlaySharedVideo: phone target, failure codes, retry', () => {
+  it('a phone target wakes no screen; only the fetch runs', async () => {
+    const { useCase, load, source } = build();
+    const out = useCase.accept({ url: 'https://video.example/v/1', target: 'phone', username: 'u' });
+    expect(out.target).toBe('phone');
+    expect(load).not.toHaveBeenCalled();
+    expect(source.fetch).toHaveBeenCalled();
+    await flush();
+    expect(await useCase.status(out.jobId)).toMatchObject({ target: 'phone', stage: 'fetch', failure: null });
+  });
+
+  it('a phone share that cannot be fetched fails without stopping any screen', async () => {
+    const source = fakeSource({ result: { kind: 'failed', error: 'x', reason: 'error' }, stream: null });
+    const { useCase, scheduled, stop } = build({ source });
+    useCase.accept({ url: 'https://video.example/v/1', target: 'phone' });
+    source.release();
+    await flush();
+    expect(scheduled.find((s) => s.ms === 8000)).toBeUndefined();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unavailable', { kind: 'failed', error: 'Private video', reason: 'unavailable' }, 'unavailable', 'fetch'],
+    ['a failed fetch with no stream', { kind: 'failed', error: 'boom', reason: 'error' }, 'fetch-failed', 'fetch'],
+    ['too large', { kind: 'failed', error: 'big', reason: 'too_large' }, 'fetch-failed', 'fetch'],
+  ])('failure code for %s', async (_n, result, code, stage) => {
+    const source = fakeSource({ result, stream: null });
+    const { useCase } = build({ source });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    source.release();
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failure: code, stage, target: 'tv' });
+  });
+
+  it('a fetch that throws is fetch-failed', async () => {
+    const source = fakeSource({ stream: null });
+    source.fetch = vi.fn(async () => { throw new Error('network'); });
+    const { useCase } = build({ source });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ failure: 'fetch-failed', stage: 'fetch' });
+  });
+
+  it('a stalled fetch with no stream is fetch-failed', async () => {
+    const source = fakeSource({ stream: null });
+    const { useCase, scheduled, advance } = build({ source, stallMs: 30_000 });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    advance(31_000);
+    scheduled.find((s) => s.ms === 10_000).fn();
+    expect(await useCase.status(jobId)).toMatchObject({ failure: 'fetch-failed' });
+  });
+
+  it('a screen that will not start is screen-unreachable, stage screen', async () => {
+    const load = vi.fn(async () => ({ ok: false, error: 'TV did not wake' }));
+    const { useCase } = build({ load });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failure: 'screen-unreachable', stage: 'screen', failed: 'TV did not wake' });
+  });
+
+  it('a job in play has no failure, and its stage is play once it can play', async () => {
+    const { useCase, source } = build();
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    source.release();
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'ready', failure: null, stage: 'play', target: 'tv' });
+  });
+
+  it('an adopted job keeps working: no target, nothing failed', async () => {
+    const source = fakeSource({ stored: { provider: 'example', title: 'Kept', duration: 9, media: MEDIA } });
+    const { useCase } = build({ source });
+    expect(await useCase.status('s0000000000aa')).toMatchObject({ state: 'ready', target: null, failure: null, stage: 'play' });
+  });
+
+  describe('retry', () => {
+    it('another target while the fetch runs REUSES the fetch: same job, old screen stopped, new one loaded', async () => {
+      const { useCase, source, load, stop } = build();
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      await flush();
+      const r = await useCase.retry(jobId, { target: 'office' });
+      expect(r).toEqual({ ok: true, summary: { kind: 'video', provider: 'example', jobId, target: 'office', reused: true, previousJobId: jobId } });
+      expect(source.fetch).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledWith('tv');
+      expect(load).toHaveBeenLastCalledWith('office', { play: `share:${jobId}` });
+      expect((await useCase.status(jobId)).target).toBe('office');
+    });
+
+    it('the same target while it downloads does nothing more', async () => {
+      const { useCase, source, load, stop } = build();
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      await flush();
+      await useCase.retry(jobId, {});
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(stop).not.toHaveBeenCalled();
+      expect(source.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('a finished job moved to the phone stops the screen and wakes nothing', async () => {
+      const { useCase, source, load, stop } = build();
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      source.release();
+      await flush();
+      const r = await useCase.retry(jobId, { target: 'phone' });
+      expect(r.summary).toMatchObject({ jobId, target: 'phone', reused: true });
+      expect(stop).toHaveBeenCalledWith('tv');
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed job is superseded by a new job from the stored URL (a new fetch)', async () => {
+      const source = fakeSource({ result: { kind: 'failed', error: 'x', reason: 'unavailable' } });
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1?si=1', target: 'tv', username: 'u' });
+      source.release();
+      await flush();
+      const r = await useCase.retry(jobId, { target: 'office' });
+      expect(r.ok).toBe(true);
+      expect(r.summary).toMatchObject({ target: 'office', reused: false, previousJobId: jobId });
+      expect(r.summary.jobId).not.toBe(jobId);
+      expect(source.fetch).toHaveBeenCalledTimes(2);
+      expect(await useCase.status(r.summary.jobId)).toMatchObject({ target: 'office', state: 'downloading' });
+    });
+
+    it('refuses a job older than 30 minutes, an unknown job, and a job with no target to use', async () => {
+      const { useCase, advance } = build();
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      expect(await useCase.retry('s999999999999', {})).toBeNull();
+      advance(31 * 60_000);
+      expect(await useCase.retry(jobId, {})).toEqual({ ok: false, reason: 'stale' });
+      const adopted = build({ source: fakeSource({ stored: { provider: 'example', media: MEDIA } }) });
+      expect(await adopted.useCase.retry('s0000000000aa', {})).toEqual({ ok: false, reason: 'no_target' });
+    });
+  });
+});

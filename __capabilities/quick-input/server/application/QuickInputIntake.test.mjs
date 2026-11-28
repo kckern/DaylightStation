@@ -234,3 +234,18 @@ test('a durable partial capture resumes at the byte limit and costs one attempt'
   assert.equal(resumed, 1);
   assert.deepEqual(ledger.usage('user_1'), { inputs: 1, bytes: 5, attempts: 2 });
 });
+
+test('an acknowledgement the bot returns is kept, and a duplicate answers with it', async () => {
+  const { intake, calls, store } = build({ outcome: { acknowledgement: { share: { jobId: 's000000000001' } } } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'accepted', inputId: 'i1', share: { jobId: 's000000000001' } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'duplicate', inputId: 'i1', share: { jobId: 's000000000001' } });
+  assert.equal(calls.process.length, 1);
+  assert.deepEqual(store.files.get('user_1').inputs['photo:i1'].acknowledgement, { share: { jobId: 's000000000001' } });
+});
+
+test('a record written before acknowledgements existed answers a duplicate with no extra fields', async () => {
+  const { intake, calls, ledger } = build({ outcome: { acknowledgement: { share: { jobId: 's000000000001' } } } });
+  ledger.mark('user_1', 'photo', 'i1', { saved: true });
+  assert.deepEqual(await intake.execute(input()), { kind: 'duplicate', inputId: 'i1' });
+  assert.equal(calls.process.length, 0);
+});

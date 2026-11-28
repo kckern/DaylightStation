@@ -8,6 +8,7 @@
  *   accept({ url, target, username }) -> summary   (returns at once; work runs on)
  *   status(jobId) -> object|null (or a Promise)     (optional)
  *   media(jobId) -> opaque media resource|null      (optional)
+ *   retry(jobId, { target }) -> { ok, summary }|{ ok: false, reason }|null  (optional)
  *
  * A share made more than `maxAgeMs` ago (the phone's recorded time; a share
  * queued while the phone was offline) is refused: a video that starts on a
@@ -73,6 +74,18 @@ export class ShareRouter {
       this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: error.message });
     }
     return described || { kind: handler.kind };
+  }
+
+  /**
+   * Try a started share again for the same or another target (handler.retry).
+   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: string }|null>} null when no handler knows the job
+   */
+  async retry(jobId, { target = null } = {}) {
+    for (const h of this.#handlers) {
+      const r = await h.retry?.(jobId, { target });
+      if (r) return r;
+    }
+    return null;
   }
 
   async status(jobId) {

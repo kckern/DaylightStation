@@ -121,10 +121,11 @@ devices:
 | Route | What |
 |---|---|
 | `POST /api/v1/share/text` | A share for the default target. The body is the shared text (`text/plain`). It is a [quick-input intake](quick-input.md): same headers, answers, allowance and once-only rule |
-| `POST /api/v1/share/to/<target>/text` | The same, for one configured target |
-| `GET /api/v1/share/targets` | `{ defaultTarget, targets: [{ id, label }] }` |
+| `POST /api/v1/share/to/<target>/text` | The same, for one configured target, or for `phone` (see below) |
+| `GET /api/v1/share/targets` | `{ defaultTarget, targets: [{ id, label }], phone: true }`. `phone: true` says this server takes a share for the phone itself (an older server omits it) |
+| `POST /api/v1/share/jobs/<job>/retry` | Body `{ target? }` (a configured target or `phone`; none means the job's own). Tries a share again, see Retry below |
 | `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }`. Any field the source could not find is `null` (a link a handler takes but cannot describe is still `200`). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
-| `GET /api/v1/share/jobs/<job>` | `{ id, kind, state: downloading \| ready \| streaming \| failed, progress, title, channel, thumbnail, durationSec, failed, provenance: { provider, logo, accent } }`. `404 { state: 'gone' }` for a job nobody holds |
+| `GET /api/v1/share/jobs/<job>` | `{ id, kind, state: downloading \| ready \| streaming \| failed, progress, title, channel, thumbnail, durationSec, failed, failure, target, stage, provenance: { provider, logo, accent } }`. `404 { state: 'gone' }` for a job nobody holds |
 | `GET /api/v1/share/jobs/<job>/media` | The fetched video, with Range. `404` until it is fetched |
 
 **Preview and job metadata.** The source describes a video (`ISharedVideoSource.preview`):
@@ -144,6 +145,28 @@ unauthenticated, like the rest of the share GETs: a job is reachable by its id
 YouTube video's public title. Only the 11-character video id of a recognised link
 is used and kept in logs (`share.preview.*` carry the id or the host, never the
 query string); lookups are cached and de-duplicated per id.
+
+**Status fields for a phone.** `failed` is the text reason (unchanged). `failure` is the machine code, `null` unless the job failed:
+
+| `failure` | When |
+|---|---|
+| `unavailable` | The source says the video is private or removed |
+| `fetch-failed` | No fetcher could get it and there is no stream either (also a stalled fetch, a too-large file, a fetcher that threw) |
+| `screen-unreachable` | The target screen would not wake or start |
+| `stale` | Reserved for a share too old to act on. A stale NEW share is refused at the intake (`422`); a stale RETRY answers `404 { state: 'gone', failure: 'stale' }`. Never in a job's status |
+| `other` | Anything without a code (a failed job always carries one of the above in practice) |
+
+`target` is the screen id or `phone` (`null` for a job adopted after a restart). `stage` is `fetch` while downloading, `play` once ready or streaming, and for a failed job where it failed: `fetch` or `screen` (`play` is not used for failures yet: a screen that fails after taking the video is not reported back). A job adopted after a restart answers `state: ready, target: null, stage: play, failure: null`.
+
+**The `phone` target.** `POST /to/phone/text` (the same intake, once-only rule and allowance) starts the fetch and wakes **no** screen: the phone plays the file (`/jobs/<job>/media`) or the stream itself, and reads the job's status to know when. `phone` is never a configured target (a configured id of that name is ignored). A failed fetch for the phone stops no screen.
+
+**Retry.** `POST /jobs/<job>/retry { target? }`:
+
+- A job still in play (downloading, ready, streaming) is REUSED, never fetched twice: the same job id moves to the new target (the old screen is stopped, the new one told to play it; `phone` wakes nothing; the same target while downloading changes nothing; the same target once ready replays it). Reply `{ kind, provider, jobId, target, reused: true, previousJobId }` with `jobId === previousJobId`.
+- A failed job is superseded by a NEW job fetched from the stored source URL (the old job stays failed; its fetch is cancelled). Reply `{ kind, provider, jobId, target, reused: false, previousJobId }`.
+- `404 { state: 'gone' }` for an unknown job, or a failed one with no stored URL; `404 { state: 'gone', failure: 'stale' }` for a job older than 30 minutes; `400 { error: 'bad job id' }`, `400 { error: 'unknown target' }`, `400 { error: 'target required' }` (an adopted job with no target and none given).
+
+**A duplicate keeps the job.** The `share` summary is stored in the quick-input ledger beside the input (as its acknowledgement), so a phone that retries an input it already sent (the reply was lost) gets `200 { ok, inputId, duplicate: true, share: { kind, provider, jobId, target } }` and can follow the job. A record written before this existed answers a duplicate with no `share`.
 
 A share is accepted with `200 { ok, inputId, duplicate: false, share: { kind, provider, jobId, target } }`.
 A share whose text holds no URL, a URL no handler takes, or a share older than
@@ -195,7 +218,7 @@ only), `share.video.accepted` (`jobId`, `provider`, `sourceId`, `target`),
 `share.fetch.unreachable` (`fetcher`, `reason`), `share.video.progress` (debug,
 every 25%), `share.video.ready`, `share.video.streaming` (`reason`),
 `share.video.previewed` (debug), `share.preview.timeout | failed` (`videoId`), `share.preview.unrouted` (`host`), `share.video.stalled`, `share.video.adopted`, `share.video.screen-loaded`,
-`share.video.failed` (`stage: fetch | screen`), `share.temp.swept`. yt-dlp:
+`share.video.failed` (`stage: fetch | screen`), `share.video.retried` (`jobId`, `newJobId`, `target`, `reused`), `share.temp.swept`. yt-dlp:
 `ytdlp.single.start | done | failed`. Screen: component `share-intro`,
 `share-intro.start | ready | streaming | failed | gone | abandon`; the Player's
 `intro-abandoned`. The fetch service logs JSON lines to its container

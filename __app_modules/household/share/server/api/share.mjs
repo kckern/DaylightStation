@@ -5,6 +5,7 @@
  *   POST /to/:target/text      the same, for one configured target (one route per target)
  *   GET  /targets              { defaultTarget, targets: [{ id, label }] }
  *   GET  /preview?url=         what a URL is (title, channel, thumbnail, length), fetching nothing
+ *   POST /jobs/:id/retry       {target?} try again, for the same or another target (or `phone`)
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
  *   GET  /jobs/:id/media       the fetched video (Range supported); 404 until it is fetched
  *
@@ -33,7 +34,8 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
 
   router.get('/targets', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ defaultTarget: policy.defaultTarget, targets: policy.targets });
+    // `phone: true`: this server takes a share for the phone itself (an older one does not say so).
+    res.json({ defaultTarget: policy.defaultTarget, targets: policy.targets, phone: true });
   });
 
   router.get('/preview', asyncHandler(async (req, res) => {
@@ -66,6 +68,22 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     res.set('Cache-Control', 'no-store');
     if (!status) return res.status(404).json({ state: 'gone' });
     return res.json(status);
+  }));
+
+  router.post('/jobs/:id/retry', express.json({ limit: '2kb' }), asyncHandler(async (req, res) => {
+    const id = jobId(req);
+    if (!id) return res.status(400).json({ error: 'bad job id' });
+    const asked = req.body?.target;
+    if (asked !== undefined && asked !== null && !(typeof asked === 'string'
+      && (asked === policy.phoneTarget || policy.targets.some((t) => t.id === asked)))) {
+      return res.status(400).json({ error: 'unknown target' });
+    }
+    res.set('Cache-Control', 'no-store');
+    const result = await shareRouter.retry(id, { target: asked || null });
+    if (!result || result.reason === 'gone') return res.status(404).json({ state: 'gone' });
+    if (result.reason === 'stale') return res.status(404).json({ state: 'gone', failure: 'stale' });
+    if (!result.ok) return res.status(400).json({ error: 'target required' });
+    return res.json(result.summary);
   }));
 
   router.get('/jobs/:id/media', asyncHandler(async (req, res) => {

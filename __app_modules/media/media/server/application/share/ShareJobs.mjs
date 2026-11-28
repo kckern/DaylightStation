@@ -40,6 +40,7 @@ export class ShareJobs {
       id, provider, sourceId, sourceUrl, target, username,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
+      failure: null, failedStage: null,
       createdAt: now, updatedAt: now,
     };
     this.#jobs.set(id, job);
@@ -109,10 +110,24 @@ export class ShareJobs {
     Object.assign(job, { state: 'streaming', progress: 1, streamContentId, error: reason, updatedAt: this.#clock() });
   }
 
-  fail(id, error) {
+  /**
+   * @param {{ code?: string, stage?: 'fetch'|'screen'|'play' }} [why] - the machine reason and where it failed
+   */
+  fail(id, error, { code = 'other', stage = 'fetch' } = {}) {
     const job = this.#jobs.get(id);
     if (!job || job.state === 'failed') return;
-    Object.assign(job, { state: 'failed', media: null, error: String(error || 'failed').slice(0, 200), updatedAt: this.#clock() });
+    Object.assign(job, {
+      state: 'failed', media: null, error: String(error || 'failed').slice(0, 200),
+      failure: code, failedStage: stage, updatedAt: this.#clock(),
+    });
+  }
+
+  /** The screen (or the phone) the job plays on, changed by a retry that reuses the job. */
+  retarget(id, target) {
+    const job = this.#jobs.get(id);
+    if (!job) return;
+    job.target = target;
+    job.updatedAt = this.#clock();
   }
 
   /** Jobs still downloading, for the no-progress deadline. */

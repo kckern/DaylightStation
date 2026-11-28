@@ -12,16 +12,18 @@
  * Reference: __docs/reference/core/share.md
  */
 export const TARGET_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** The one target that is not a screen: the fetch runs and the phone plays it itself. Never a configured target. */
+export const PHONE_TARGET = 'phone';
 export const SHARE_DEFAULTS = Object.freeze({ defaultTarget: 'livingroom-tv' });
 
-/** @returns {{ defaultTarget: string, targets: Array<{ id: string, label: string }> }} */
+/** @returns {{ defaultTarget: string, targets: Array<{ id: string, label: string }>, phoneTarget: string }} */
 export function sharePolicy(raw) {
   const cfg = raw && typeof raw === 'object' ? raw : {};
   const targets = [];
   const seen = new Set();
   const entries = cfg.targets && typeof cfg.targets === 'object' ? Object.entries(cfg.targets) : [];
   for (const [id, value] of entries) {
-    if (!TARGET_ID.test(id) || seen.has(id)) continue;
+    if (!TARGET_ID.test(id) || id === PHONE_TARGET || seen.has(id)) continue;
     seen.add(id);
     const label = typeof value?.label === 'string' && value.label.trim() ? value.label.trim().slice(0, 40) : id;
     targets.push({ id, label });
@@ -30,7 +32,7 @@ export function sharePolicy(raw) {
     ? cfg.default_target : null;
   if (!targets.length) targets.push({ id: defaultTarget || SHARE_DEFAULTS.defaultTarget, label: 'Living room TV' });
   if (!defaultTarget || !targets.some((t) => t.id === defaultTarget)) defaultTarget = targets[0].id;
-  return { defaultTarget, targets };
+  return { defaultTarget, targets, phoneTarget: PHONE_TARGET };
 }
 
 /**
@@ -46,5 +48,5 @@ export function sharedUrlIn(text) {
 
 /** The intake path of one target: the default target also answers at /text. */
 export function shareIntakePaths(policy, base = '/api/v1/share') {
-  return ['/text', ...policy.targets.map((t) => `/to/${t.id}/text`)].map((p) => `${base}${p}`);
+  return ['/text', ...[...policy.targets.map((t) => t.id), PHONE_TARGET].map((id) => `/to/${id}/text`)].map((p) => `${base}${p}`);
 }

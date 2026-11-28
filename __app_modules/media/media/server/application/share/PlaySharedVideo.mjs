@@ -32,6 +32,12 @@ import { isSharedVideoSource } from './ports/ISharedVideoSource.mjs';
 export const SHARE_FAILURE_HOLD_MS = 8000;
 /** No new bytes for this long and the fetch is given up (the fetchers have their own, shorter, deadlines). */
 export const SHARE_STALL_MS = 150_000;
+/** A job older than this is not retried: the share is too old to be what the person means. */
+export const SHARE_RETRY_MAX_AGE_MS = 30 * 60_000;
+/** The target that is not a screen: nothing is woken, the phone plays the file or stream itself. */
+export const PHONE_TARGET = 'phone'; // the same word as household/share's sharePolicy PHONE_TARGET
+
+const FAILURES = Object.freeze(['unavailable', 'fetch-failed', 'screen-unreachable', 'stale', 'other']);
 
 export class PlaySharedVideo {
   #jobs; #sources; #screens; #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
@@ -73,6 +79,8 @@ export class PlaySharedVideo {
 
   /**
    * Start one share. Returns at once; the fetch and the screen run on.
+   * A target of `phone` wakes no screen: only the fetch runs, and the phone
+   * plays the file or the stream itself.
    * @returns {{ kind: 'video', provider: string, jobId: string, target: string }}
    */
   accept({ url, target, username = null }) {
@@ -83,9 +91,52 @@ export class PlaySharedVideo {
     this.#logger.info?.('share.video.accepted', { jobId: job.id, provider: found.provider, sourceId: found.sourceId, target });
     void this.#fetch(job, found.source);
     void this.#describe(job, found.source);
-    void this.#load(job, found.source);
+    if (target !== PHONE_TARGET) void this.#load(job, found.source);
     this.#watch(job.id);
     return { kind: 'video', provider: found.provider, jobId: job.id, target };
+  }
+
+  /**
+   * Try a share again, for the same or another target.
+   *
+   * A job still in play (downloading, ready or streaming) is REUSED, never
+   * fetched twice: the same job id moves to the new target (the old screen is
+   * stopped, the new one told to play it; `phone` wakes nothing). A failed job
+   * is superseded by a new job from the stored source URL (a fresh fetch).
+   *
+   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target' }|null>}
+   *   null when this handler does not know the job
+   */
+  async retry(jobId, { target = null } = {}) {
+    const job = await this.#job(jobId);
+    if (!job) return null;
+    if (this.#clock() - job.createdAt > SHARE_RETRY_MAX_AGE_MS) return { ok: false, reason: 'stale' };
+    const next = target || job.target || null;
+    if (!next) return { ok: false, reason: 'no_target' };
+    const source = this.#sourceOf.get(job.id);
+
+    if (job.state === 'failed') {
+      if (!job.sourceUrl) return { ok: false, reason: 'gone' };
+      Promise.resolve(source?.cancel?.(job.id)).catch(() => {});
+      const summary = this.accept({ url: job.sourceUrl, target: next, username: job.username });
+      this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: summary.jobId, target: next, reused: false });
+      return { ok: true, summary: { ...summary, reused: false, previousJobId: job.id } };
+    }
+
+    const moved = next !== job.target;
+    this.#jobs.retarget(job.id, next);
+    if (moved && job.target && job.target !== PHONE_TARGET) this.#stopScreen(job.id, job.target);
+    // Same target while the fetch runs: the screen is already waiting on it. A
+    // finished job, or a new target, is told to play it (a replay).
+    if (next !== PHONE_TARGET && (moved || job.state !== 'downloading')) void this.#load(this.#jobs.get(job.id), source);
+    this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: job.id, target: next, reused: true, moved });
+    return { ok: true, summary: { kind: 'video', provider: job.provider, jobId: job.id, target: next, reused: true, previousJobId: job.id } };
+  }
+
+  #stopScreen(jobId, target) {
+    Promise.resolve(this.#screens.stop?.(target)).catch((e) => {
+      this.#logger.warn?.('share.video.stop-failed', { jobId, error: e.message });
+    });
   }
 
   /**
@@ -149,6 +200,9 @@ export class PlaySharedVideo {
       thumbnail: job.thumbnail ?? null,
       durationSec: job.duration ?? null,
       failed: job.state === 'failed' ? job.error : null,
+      failure: job.state === 'failed' ? (FAILURES.includes(job.failure) ? job.failure : 'other') : null,
+      target: job.target ?? null,
+      stage: job.state === 'failed' ? (job.failedStage || 'fetch') : (job.state === 'downloading' ? 'fetch' : 'play'),
       provenance: this.#presentation(job.provider),
     };
   }
@@ -207,7 +261,7 @@ export class PlaySharedVideo {
       this.#logger.warn?.('share.video.streaming', { jobId: job.id, reason, error: String(error).slice(0, 200) });
       return;
     }
-    this.#failed(job, error, 'fetch');
+    this.#failed(job, error, 'fetch', reason === 'unavailable' ? 'unavailable' : 'fetch-failed');
   }
 
   /** The no-progress deadline, checked while the job downloads. */
@@ -232,29 +286,27 @@ export class PlaySharedVideo {
     try {
       const result = await this.#screens.load(job.target, { play: `share:${job.id}` });
       if (result && result.ok === false) {
-        this.#failed(job, result.error || `the screen did not start (${result.failedStep || 'load'})`, 'screen');
+        this.#failed(job, result.error || `the screen did not start (${result.failedStep || 'load'})`, 'screen', 'screen-unreachable');
         Promise.resolve(source?.cancel?.(job.id)).catch(() => {});
         return;
       }
       this.#logger.info?.('share.video.screen-loaded', { jobId: job.id, target: job.target });
     } catch (error) {
-      this.#failed(job, error.message, 'screen');
+      this.#failed(job, error.message, 'screen', 'screen-unreachable');
       Promise.resolve(source?.cancel?.(job.id)).catch(() => {});
     }
   }
 
-  #failed(job, error, stage) {
+  #failed(job, error, stage, code = 'other') {
     const before = this.#jobs.get(job.id);
     if (!before || before.state === 'failed') return;
-    this.#jobs.fail(job.id, error);
+    this.#jobs.fail(job.id, error, { code, stage });
     this.#logger.warn?.('share.video.failed', { jobId: job.id, stage, error: String(error).slice(0, 200) });
     // The scene shows the failure and lets go by itself; stopping the screen is the backstop.
-    if (stage === 'fetch') {
-      this.#schedule(() => {
-        Promise.resolve(this.#screens.stop?.(job.target)).catch((e) => {
-          this.#logger.warn?.('share.video.stop-failed', { jobId: job.id, error: e.message });
-        });
-      }, this.#failureHoldMs);
+    // The target is read from the job, which a retry may have moved; the phone has no screen to stop.
+    const target = before.target;
+    if (stage === 'fetch' && target && target !== PHONE_TARGET) {
+      this.#schedule(() => this.#stopScreen(job.id, target), this.#failureHoldMs);
     }
     if (job.username) {
       const body = stage === 'screen'

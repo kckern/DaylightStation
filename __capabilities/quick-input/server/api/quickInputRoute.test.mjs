@@ -93,6 +93,12 @@ test('what the bot adds to an accepted answer is passed on', async () => {
   assert.deepEqual(res.body, { ok: true, inputId: 'i1', duplicate: false, transcriptionLength: 25 });
 });
 
+test('what a duplicate carries (the stored acknowledgement) is passed on', async () => {
+  const { app } = harness({ result: { kind: 'duplicate', inputId: 'i1', share: { jobId: 's000000000001' } } });
+  const res = await post(app, 'text');
+  assert.deepEqual(res.body, { ok: true, inputId: 'i1', duplicate: true, share: { jobId: 's000000000001' } });
+});
+
 test('a duplicate and a finished retry both answer duplicate true', async () => {
   for (const outcome of ['duplicate', 'resumed']) {
     const { app, seen } = harness({ result: { kind: outcome, inputId: 'i1' } });

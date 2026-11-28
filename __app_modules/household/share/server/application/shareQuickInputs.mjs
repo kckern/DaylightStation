@@ -12,6 +12,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
+import { PHONE_TARGET } from '../domain/sharePolicy.mjs';
 import {
   QuickInputIntake, QuickInputLedger, QuickInputEndpoint, boundUsers,
 } from '../../../../../__capabilities/quick-input/server/public.mjs';
@@ -25,7 +26,9 @@ export function shareTextHandler({ router, target }) {
       const text = input.body.toString('utf8');
       const result = router.route({ text, target, username: input.username, capturedAt: input.capturedAt });
       if (!result.routed) return { nothing: 'unusable_input' };
-      return { state: {}, summary: { share: result.summary } };
+      // An acknowledgement, not only a summary: the ledger keeps it, so a retry of the
+      // same input (a duplicate) answers with the same job and the phone can follow it.
+      return { state: {}, acknowledgement: { share: result.summary } };
     },
   };
 }
@@ -52,6 +55,6 @@ export function createShareQuickInputs({
     resolveConversationId: (username) => username,
     logger,
   });
-  const byTarget = new Map(policy.targets.map((t) => [t.id, endpointFor(t.id)]));
+  const byTarget = new Map([...policy.targets.map((t) => t.id), PHONE_TARGET].map((id) => [id, endpointFor(id)]));
   return { default: byTarget.get(policy.defaultTarget), byTarget };
 }
