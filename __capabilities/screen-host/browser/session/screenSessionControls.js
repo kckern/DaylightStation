@@ -52,11 +52,28 @@ export function isEpisode(item) {
     && Number.isFinite(item.itemIndex);
 }
 
+// Who made a change, in words for the people watching (a TV across the room,
+// a phone's note list). A raw browser id, a made-up "Browser 4778f429" or any
+// hash is never shown: with no real name the note says "another device".
+const UNNAMED_ORIGIN = 'another device';
+const MADE_UP_NAME = /^Browser [0-9a-f]{8}$/i;
+const RAW_ID = /^(browser|ephemeral)[:-]/i;
+const HASH = /^(?=.*[0-9a-f]{8})[0-9a-f-]{12,}$/i;
+const WORDS = { tv: 'TV', pc: 'PC', livingroom: 'Living Room', yellowroom: 'Yellow Room' };
+const isMachineLabel = (text) => MADE_UP_NAME.test(text) || RAW_ID.test(text) || HASH.test(text);
+
 export function originLabel(origin) {
-  if (!origin || typeof origin !== 'object') return 'another device';
-  if (typeof origin.name === 'string' && origin.name.trim()) return origin.name.trim();
-  if (origin.kind === 'device' && typeof origin.id === 'string') return origin.id.replace(/^(browser|fleet):/, '');
-  return 'another device';
+  if (!origin || typeof origin !== 'object') return UNNAMED_ORIGIN;
+  const name = typeof origin.name === 'string' ? origin.name.trim() : '';
+  if (name && !isMachineLabel(name)) return name;
+  if (origin.kind === 'device' && typeof origin.id === 'string' && !isMachineLabel(origin.id)) {
+    const bare = origin.id.replace(/^(fleet|screen):/, '');
+    if (!bare || isMachineLabel(bare)) return UNNAMED_ORIGIN;
+    // A configured device id ("livingroom-tv") reads as its name ("Living Room TV").
+    return bare.split(/[-_]+/).filter(Boolean)
+      .map((w) => WORDS[w.toLowerCase()] ?? (w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+  return UNNAMED_ORIGIN;
 }
 
 const originKey = (origin) => `${origin?.kind ?? 'unknown'}:${origin?.id ?? origin?.name ?? ''}`;

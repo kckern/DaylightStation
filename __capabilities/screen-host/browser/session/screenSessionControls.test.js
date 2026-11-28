@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createScreenSessionControls } from './screenSessionControls.js';
+import { createScreenSessionControls, originLabel } from './screenSessionControls.js';
 import { validateSessionControls } from '@shared-contracts/media/sessionControls.mjs';
 
 const item = (n, extra = {}) => ({ contentId: `plex:${n}`, queueItemId: `q${n}`, title: `Item ${n}`, format: 'video', ...extra });
@@ -328,7 +328,27 @@ describe('screen notes and Put it back (RQ-STEER-21)', () => {
     controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:9' }, origin: routine });
     controls.noteRemoteCommand({ command: 'transport', params: { action: 'stop', intent: 'move' }, origin: { kind: 'device', id: 'fleet:office-tv' } });
     const labels = controls.toPublished().notes.map(n => n.label);
-    expect(labels).toEqual(['Moved by office-tv', 'Replaced by Bedtime']);
+    expect(labels).toEqual(['Moved by Office TV', 'Replaced by Bedtime']);
+  });
+
+  it('never names an origin by a machine id: a browser with no real name is "another device"', () => {
+    const { controls } = setup();
+    const uuid = '4778f429-df3d-4e73-a483-c87db3335d15';
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:9' }, origin: { kind: 'device', id: `browser:${uuid}` } });
+    const [note] = controls.toPublished().notes;
+    expect(note.label).toBe('Replaced by another device');
+    expect(note.label).not.toContain('4778f429');
+  });
+
+  it('originLabel: real names pass, made-up and hash names do not, fleet ids read as names', () => {
+    expect(originLabel({ kind: 'device', id: 'browser:abc', name: "Dad's phone" })).toBe("Dad's phone");
+    expect(originLabel({ kind: 'device', id: 'browser:4778f429-df3d', name: 'Browser 4778f429' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'browser:x', name: '4778f429-df3d-4e73-a483-c87db3335d15' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'ephemeral:abcd1234' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'fleet:livingroom-tv' })).toBe('Living Room TV');
+    expect(originLabel({ kind: 'device', id: 'fleet:4778f429-df3d-4e73' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'office-tv' })).toBe('Office TV');
+    expect(originLabel(null)).toBe('another device');
   });
 
   it('makes no note when nothing was playing', () => {

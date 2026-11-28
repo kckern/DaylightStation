@@ -140,6 +140,18 @@ describe('ScreenSessionControlsHost', () => {
     expect(view.queryByTestId('screen-note-put-back')).toBeNull();
   });
 
+  it('a TV note carries no repeat count and no machine id', () => {
+    const { controls, view } = mount(makeSource(playing));
+    const origin = { kind: 'device', id: 'browser:4778f429-df3d-4e73-a483-c87db3335d15' };
+    act(() => {
+      controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:2' }, origin });
+      controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:3' }, origin });
+    });
+    expect(controls.toPublished().notes[0].count).toBe(2);
+    expect(view.getByTestId('screen-note').textContent).not.toMatch(/×|4778f429/);
+    expect(view.getByTestId('screen-note-label').textContent).toBe('Replaced by another device');
+  });
+
   it('a transport command on the bus interrupts a countdown (B4)', () => {
     const { controls, view } = mount(makeSource(playing));
     const actions = { advance: vi.fn(), stop: vi.fn(), finish: vi.fn(), restartQueue: vi.fn() };
