@@ -472,8 +472,21 @@ staging and placement.
 ## `media-service`
 
 Native audio playback of household media: lock-screen and headset controls, a media
-notification, and browsing from a car. Audio only. A video item is not played
-natively and answers "Could not start playback"; it plays in the web view.
+notification, and browsing from a car. The car and the library browse stay audio only.
+Video is a third kind of item (a film, an episode or a clip) that the payload now
+resolves and the shell queues; it is shown in Now playing once the video stage lands
+(phone video plan, Phase A), and nowhere else yet.
+
+**Video items.** `QueueMapper` accepts `audio`, `video` and `hls_video`; any other
+media type (`dash_video`, a web view) is still not playable. A `Track` carries `video`,
+`format` and `mime`: `hls_video` (Plex's minted stream, no file extension) is given the
+MIME type `application/x-mpegURL`, a progressive `video` none (the player infers it
+from the URL). The shell sets it on the `MediaItem`
+(`media3-exoplayer-hls`) and marks the item with the `video` extra. A container is asked
+for with `profile=audio-only` first, exactly as before; the unfiltered queue is asked
+only when that holds nothing to play (a show's episodes). Kept collections and the
+car's lists never take video items. A car controller that asks to play a video is
+refused (`no_video_in_car`).
 
 ### Who does what
 

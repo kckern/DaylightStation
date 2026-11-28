@@ -790,7 +790,7 @@ public final class MediaServiceCapability implements Capability {
         if (memo != null && memo.cid.equals(cid)) {
             cut = memo.cut; tracks = memo.tracks; title = memo.title; art = memo.art; kind = memo.kind;
         } else {
-            List<Track> all = QueueMapper.fromQueue(api.queue(cid, false), backend, "daylight-" + core.deviceId());
+            List<Track> all = QueueMapper.fromAudioQueue(api.queue(cid, false), backend, "daylight-" + core.deviceId());
             // Home's queue puts a book's heard parts last (its watched/unwatched order, for
             // shows). Kept, a book is in its own order: its first part first, its next part next
             // (a place offline moves on to the part after, never to one home has not heard).
@@ -918,7 +918,7 @@ public final class MediaServiceCapability implements Capability {
         List<java.util.concurrent.Future<List<Track>>> queued = new ArrayList<>();
         for (JSONObject u : units) {
             String uid = u.optString("contentId");
-            queued.add(pool.submit(() -> QueueMapper.fromQueue(api.queue(uid, false), backend, "daylight-" + core.deviceId())));
+            queued.add(pool.submit(() -> QueueMapper.fromAudioQueue(api.queue(uid, false), backend, "daylight-" + core.deviceId())));
         }
         java.util.Set<String> allTracks = new java.util.HashSet<>();
         List<List<Track>> tracksOf = new ArrayList<>();

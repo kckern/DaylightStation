@@ -26,6 +26,8 @@ dependencies {
     // raising compileSdk and the Android Gradle Plugin for every device.
     implementation 'androidx.media3:media3-session:1.1.1'
     implementation 'androidx.media3:media3-exoplayer:1.1.1'
+    // Plex serves video as HLS (a minted .m3u8): the player needs the HLS media source.
+    implementation 'androidx.media3:media3-exoplayer-hls:1.1.1'
     // Real org.json for JVM tests; android.jar ships stubs that return defaults.
     // The subscriber probe (src/probe) uses the legacy browser Android Auto uses (already in the app through media3-session).
     if (project.hasProperty('subscriberProbe')) debugImplementation 'androidx.media:media:1.6.0'

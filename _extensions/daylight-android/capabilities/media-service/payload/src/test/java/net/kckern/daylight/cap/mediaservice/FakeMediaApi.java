@@ -32,6 +32,7 @@ final class FakeMediaApi implements MediaApi {
         return answer("audio list catalog", "audioLists " + source + " " + cursor);
     }
     @Override public JSONObject queue(String contentId) throws Exception { return answer("queue", "queue " + contentId); }
+    @Override public JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception { return answer("queue", "queueUnfiltered " + contentId); }
     @Override public JSONObject play(String contentId, boolean resume) throws Exception {
         return answer("play", "play " + contentId + (resume ? "" : "?resume=false"));
     }

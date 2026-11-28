@@ -92,4 +92,18 @@ public class AnswersTest {
         try { TrackAnswer.parse("{\"ok\":true,\"tracks\":[]}"); fail("an empty queue is not something to play"); }
         catch (BrowseAnswer.Failed expected) { }
     }
+
+    @Test public void aVideoTrackKeepsItsKindAndMimeAndAnAudioTrackHasNone() throws Exception {
+        TrackAnswer a = TrackAnswer.parse("{\"ok\":true,\"tracks\":["
+                + "{\"id\":\"plex:30\",\"url\":\"https://kiosk.example/api/v1/proxy/plex/stream/30\",\"title\":\"A film\",\"video\":true,"
+                + "\"format\":\"hls_video\",\"mime\":\"application/x-mpegURL\"},"
+                + "{\"id\":\"plex:31\",\"url\":\"https://kiosk.example/p/file.mp4\",\"video\":true,\"format\":\"video\"},"
+                + "{\"id\":\"plex:32\",\"url\":\"https://kiosk.example/s/32\"}]}");
+        assertTrue(a.tracks.get(0).video);
+        assertEquals("application/x-mpegURL", a.tracks.get(0).mime);
+        assertTrue(a.tracks.get(1).video);
+        assertNull(a.tracks.get(1).mime);
+        assertFalse(a.tracks.get(2).video);
+        assertNull(a.tracks.get(2).mime);
+    }
 }

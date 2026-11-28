@@ -47,6 +47,10 @@ final class BackendMediaApi implements MediaApi {
         return get("queue", ContentPath.of("queue", contentId) + "?profile=audio-only" + (shuffle ? "&shuffle=true" : ""));
     }
 
+    @Override public JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        return get("queue", ContentPath.of("queue", contentId) + (shuffle ? "?shuffle=true" : ""));
+    }
+
     @Override public JSONObject play(String contentId, boolean resume) throws Exception {
         return get("play", ContentPath.of("play", contentId) + (resume ? "" : "?resume=false"));
     }

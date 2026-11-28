@@ -321,7 +321,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         final SettableFuture<List<MediaItem>> future = SettableFuture.create();
         try {
             io.execute(() -> {
-                try { future.set(NodeItems.tracks(resolve(requested, C.INDEX_UNSET, C.TIME_UNSET).tracks)); }
+                try { future.set(NodeItems.tracks(forController(controller, resolve(requested, C.INDEX_UNSET, C.TIME_UNSET)).tracks)); }
                 catch (Throwable e) { future.setException(failure(e)); abandon(requested); }
             });
         } catch (RuntimeException stopping) {
@@ -357,13 +357,13 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             });
         }
         if (!shuffle && FirstTap.races(ids, queries, startPositionMs)) {
-            race(session, ids.get(0), order != null, requested, future);
+            race(session, ids.get(0), order != null, requested, future, isCar(controller));
             return future;
         }
         try {
             io.execute(() -> {
                 try {
-                    TrackAnswer r = resolve(requested, startIndex, startPositionMs, shuffle);
+                    TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle));
                     long defaultPosition = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
                     long position = r.selectionResolved && startPositionMs >= 0 ? startPositionMs : defaultPosition;
                     // The start item carries the source's name to the queue (QueueTag).
@@ -443,7 +443,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * other tracks are put around it as soon as the list is in.
      */
     private void race(MediaSession session, String leafId, boolean ownOrder, List<MediaItem> requested,
-                      SettableFuture<MediaSession.MediaItemsWithStartPosition> future) {
+                      SettableFuture<MediaSession.MediaItemsWithStartPosition> future, boolean car) {
         final FirstTap tap = new FirstTap();
         final long t0 = android.os.SystemClock.elapsedRealtime();
         final java.util.concurrent.atomic.AtomicReference<TrackAnswer> alone = new java.util.concurrent.atomic.AtomicReference<>();
@@ -451,7 +451,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             io.execute(() -> {
                 TrackAnswer list = null;
                 Throwable why = null;
-                try { list = resolveIds(Collections.singletonList(leafId), C.INDEX_UNSET, false, false); }
+                try { list = forCar(car, resolveIds(Collections.singletonList(leafId), C.INDEX_UNSET, false, false)); }
                 catch (Throwable e) { why = e; }
                 FirstTap.Use use = tap.full(list != null);
                 Log.i(TAG, "first tap: the list in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms -> " + use);
@@ -474,7 +474,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             });
             firstIo.execute(() -> {
                 TrackAnswer one = null;
-                try { one = resolveIds(Collections.singletonList(FirstTap.alone(leafId)), C.INDEX_UNSET, false, false); }
+                try { one = forCar(car, resolveIds(Collections.singletonList(FirstTap.alone(leafId)), C.INDEX_UNSET, false, false)); }
                 catch (Throwable notAlone) { /* the list's answer decides */ }
                 alone.set(one);
                 boolean music = one != null && !one.tracks.isEmpty()
@@ -534,6 +534,23 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * The one exception is a play-from-search (one item, no id, a search query): the
      * payload searches and names the item to play, which is then resolved like any id.
      */
+    private static boolean isCar(MediaSession.ControllerInfo controller) {
+        return controller != null && DrivingRadio.isCar(controller);
+    }
+
+    /** D3: Android Auto does not allow video; a queue with one is refused for a car controller. */
+    private static TrackAnswer forController(MediaSession.ControllerInfo controller, TrackAnswer answer) throws BrowseAnswer.Failed {
+        return forCar(isCar(controller), answer);
+    }
+
+    private static TrackAnswer forCar(boolean car, TrackAnswer answer) throws BrowseAnswer.Failed {
+        if (!CarPolicy.accepts(car, answer.tracks)) {
+            Log.w(TAG, "a car asked for a video: refused");
+            throw new BrowseAnswer.Failed(CarPolicy.REFUSED);
+        }
+        return answer;
+    }
+
     private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs) throws Exception {
         return resolve(requested, startIndex, startPositionMs, false);
     }

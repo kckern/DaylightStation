@@ -61,7 +61,7 @@ final class Resolver {
             offsets[i] = tracks.size();
             MediaId id = ids.get(i);
             if (id.kind == MediaId.Kind.CONTAINER) {
-                JSONObject queue = api.queue(id.contentId, shuffle);
+                JSONObject queue = queueOf(api, id.contentId, shuffle, backend, session);
                 List<Track> whole = QueueMapper.fromQueue(queue, backend, session);
                 if (single && !whole.isEmpty()) {
                     // A book (an ordered work) is answered in its own order with startIndex,
@@ -78,7 +78,7 @@ final class Resolver {
             // A leaf asked for by itself, with a known container: queue the container and
             // start at the leaf, so an album keeps playing.
             if (single && id.parent != null) {
-                JSONObject queue = api.queue(id.parent);
+                JSONObject queue = queueOf(api, id.parent, false, backend, session);
                 List<Track> siblings = QueueMapper.fromQueue(queue, backend, session);
                 int at = -1;
                 for (int sibling = 0; sibling < siblings.size(); sibling++) {
@@ -99,7 +99,7 @@ final class Resolver {
             // the answer is then not the one asked for, and the whole container is queued.
             String answered = QueueMapper.id(play);
             if (!answered.isEmpty() && !answered.equals(id.contentId)) {
-                List<Track> whole = QueueMapper.fromQueue(api.queue(id.contentId, shuffle), backend, session);
+                List<Track> whole = QueueMapper.fromQueue(queueOf(api, id.contentId, shuffle, backend, session), backend, session);
                 if (single && !shuffle) {
                     // The answer is where the container is at (a book's part in progress, at
                     // its place): play starts there, not at the queue's first item.
@@ -125,7 +125,7 @@ final class Resolver {
         if (!single && selectionResolved) {
             startIndex = offsets[requestedIndex];
         }
-        if (tracks.isEmpty()) throw new IllegalArgumentException("nothing here plays as audio");
+        if (tracks.isEmpty()) throw new IllegalArgumentException("nothing here plays");
         if (tracks.size() > MAX_TRACKS) {
             // Keep the item that was asked for inside what is kept.
             int from = Math.min(startIndex, tracks.size() - MAX_TRACKS);
@@ -134,6 +134,28 @@ final class Resolver {
         }
         return new Resolved(tracks, startIndex, startPositionMs,
                 selectionResolved || (explicitPosition && requestedIndex == -1));
+    }
+
+    /**
+     * A container's queue: the audio-only one, as always; the unfiltered one (a show's
+     * episodes) only when the audio-only one holds nothing to play or is not there. Music
+     * and books never take the second call.
+     */
+    private static JSONObject queueOf(MediaApi api, String contentId, boolean shuffle, Backend backend, String session) throws Exception {
+        JSONObject audio;
+        try {
+            audio = api.queue(contentId, shuffle);
+        } catch (MediaApi.Refused notAudio) {
+            if (notAudio.status != 404) throw notAudio;
+            JSONObject any = api.queueUnfiltered(contentId, shuffle);
+            if (QueueMapper.fromQueue(any, backend, session).isEmpty()) throw notAudio;
+            return any;
+        }
+        if (!QueueMapper.fromQueue(audio, backend, session).isEmpty()) return audio;
+        JSONObject any;
+        try { any = api.queueUnfiltered(contentId, shuffle); }
+        catch (MediaApi.Refused noVideoEither) { return audio; }   // the audio answer stands: empty, as before
+        return QueueMapper.fromQueue(any, backend, session).isEmpty() ? audio : any;
     }
 
     private static JSONObject itemOf(JSONObject queue, String contentId) {

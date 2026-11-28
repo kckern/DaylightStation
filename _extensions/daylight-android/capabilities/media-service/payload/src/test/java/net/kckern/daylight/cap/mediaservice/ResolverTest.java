@@ -61,7 +61,7 @@ public class ResolverTest {
     // in progress, at its place. Before 2026-11-26 the backend put that part first.
     private static final String BOOK = "{\"startIndex\":2,\"items\":["
             + "{\"contentId\":\"plex:21\",\"title\":\"One\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/21\",\"duration\":1800,\"resumable\":true,\"resumePosition\":948},"
-            + "{\"contentId\":\"plex:v\",\"title\":\"A video\",\"mediaType\":\"video\",\"mediaUrl\":\"/v\"},"
+            + "{\"contentId\":\"plex:v\",\"title\":\"A video\",\"mediaType\":\"dash_video\",\"mediaUrl\":\"/v\"},"
             + "{\"contentId\":\"plex:22\",\"title\":\"Two\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/22\",\"duration\":1800,\"resumable\":true,\"resumePosition\":600},"
             + "{\"contentId\":\"plex:23\",\"title\":\"Three\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/23\",\"duration\":1800,\"resumable\":true}]}";
 
@@ -141,10 +141,10 @@ public class ResolverTest {
         assertEquals(0, r.startPositionMs);
     }
 
-    @Test public void videoOrAnUnknownIdIsRefusedWithAReason() throws Exception {
+    @Test public void anUnsupportedKindOrAnUnknownIdIsRefusedWithAReason() throws Exception {
         api.responses.put("play plex:20", "{\"id\":\"plex:20\",\"mediaType\":\"dash_video\",\"mediaUrl\":\"/s/20\"}");
         try { resolve("p:plex:20"); fail(); }
-        catch (IllegalArgumentException e) { assertEquals("nothing here plays as audio", e.getMessage()); }
+        catch (IllegalArgumentException e) { assertEquals("nothing here plays", e.getMessage()); }
         for (String bad : new String[] { "x:plex:20", "root", "recent", "catalog", "https://evil.example/a.mp3", null }) {
             try { resolve(bad); fail("accepted " + bad); }
             catch (IllegalArgumentException e) { assertEquals("unknown media id", e.getMessage()); }
@@ -175,5 +175,46 @@ public class ResolverTest {
         assertEquals("the item that was asked for is kept when the queue is cut", "plex:" + (1000 + Resolver.MAX_TRACKS + 10),
                 resolve("p:plex:" + (1000 + Resolver.MAX_TRACKS + 10) + "|plex:77").tracks
                         .get(resolve("p:plex:" + (1000 + Resolver.MAX_TRACKS + 10) + "|plex:77").startIndex).id);
+    }
+
+    private static final String SEASON = "{\"items\":["
+            + "{\"contentId\":\"plex:41\",\"title\":\"E1\",\"mediaType\":\"hls_video\",\"format\":\"hls_video\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/41\",\"duration\":1500,\"resumable\":true},"
+            + "{\"contentId\":\"plex:42\",\"title\":\"E2\",\"mediaType\":\"hls_video\",\"format\":\"hls_video\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/42\",\"duration\":1500,\"resumable\":true}]}";
+
+    @Test public void aMovieIdResolvesThroughPlayAsAVideoTrack() throws Exception {
+        api.responses.put("play plex:50", "{\"id\":\"plex:50\",\"title\":\"A film\",\"mediaType\":\"hls_video\",\"format\":\"hls_video\","
+                + "\"mediaUrl\":\"/api/v1/proxy/plex/stream/50?offset=300\",\"duration\":5400,\"resumable\":true,\"resume_position\":300}");
+        Resolver.Resolved r = resolve("p:plex:50");
+        assertEquals(1, r.tracks.size());
+        assertTrue(r.tracks.get(0).video);
+        assertEquals("the phone seeks itself", 300_000, r.startPositionMs);
+    }
+
+    @Test public void aShowResolvesToItsEpisodesWhenTheAudioOnlyQueueIsEmpty() throws Exception {
+        api.responses.put("queue plex:60", "{\"items\":[]}");
+        api.responses.put("queueUnfiltered plex:60", SEASON);
+        Resolver.Resolved r = resolve("c:plex:60");
+        assertEquals(Arrays.asList("plex:41", "plex:42"), ids(r));
+        assertTrue(r.tracks.get(0).video);
+        assertEquals("the audio-only profile is asked first, as before", Arrays.asList("queue plex:60", "queueUnfiltered plex:60"), api.calls);
+    }
+
+    @Test public void aShowTheBackendRefusesAsAudioIsStillTriedAsVideo() throws Exception {
+        // the audio-only route answers 404 for a container with nothing audible (no response set); the unfiltered one has it
+        api.responses.put("queueUnfiltered plex:61", SEASON);
+        assertEquals(2, resolve("c:plex:61").tracks.size());
+    }
+
+    @Test public void audioIsNeverAskedUnfilteredWhenTheAudioOnlyQueueHasTracks() throws Exception {
+        resolve("c:plex:10");
+        assertEquals(Collections.singletonList("queue plex:10"), api.calls);
+    }
+
+    @Test public void aLongPlayResponseThatIsAContainerIsQueuedAsVideoToo() throws Exception {
+        api.responses.put("play plex:62", "{\"id\":\"plex:41\",\"title\":\"E1\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/41\"}");
+        api.responses.put("queue plex:62", "{\"items\":[]}");
+        api.responses.put("queueUnfiltered plex:62", SEASON);
+        Resolver.Resolved r = resolve("p:plex:62");
+        assertEquals(Arrays.asList("plex:41", "plex:42"), ids(r));
     }
 }

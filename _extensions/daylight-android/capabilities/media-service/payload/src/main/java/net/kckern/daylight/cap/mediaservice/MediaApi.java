@@ -22,6 +22,13 @@ interface MediaApi {
     default JSONObject queue(String contentId, boolean shuffle) throws Exception {
         return queue(contentId);
     }
+    /**
+     * The queue with no profile: video items too (a show's episodes, a mixed folder). Asked only
+     * when the audio-only queue held nothing to play, so music and books resolve exactly as before.
+     */
+    default JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        return queue(contentId, shuffle);
+    }
     JSONObject play(String contentId, boolean resume) throws Exception;
     /** GET /api/v1/content/query/search?text=&take=. text is already cut and cleaned (BrowseTree.searchText). */
     JSONObject search(String text, int take) throws Exception;

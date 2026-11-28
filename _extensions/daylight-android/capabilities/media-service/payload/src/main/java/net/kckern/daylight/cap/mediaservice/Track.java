@@ -3,7 +3,7 @@ package net.kckern.daylight.cap.mediaservice;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** One playable audio item with an absolute stream URL on the backend. */
+/** One playable item (audio or video) with an absolute stream URL on the backend. */
 final class Track {
     final String id;
     final String url;
@@ -20,6 +20,12 @@ final class Track {
      * never crossfades, however short it is. Music is not.
      */
     boolean longForm;
+    /** A film, an episode or a clip: it shows a picture. Never music or spoken. */
+    boolean video;
+    /** The backend's format ("audio", "video", "hls_video"), or "". */
+    String format = "";
+    /** The MIME type the player needs when the URL does not say (HLS), or null. */
+    String mime;
 
     Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
         this(id, url, title, artist, album, artUrl, listId, durationMs, "");
@@ -43,6 +49,19 @@ final class Track {
         return this;
     }
 
+    /** What the backend calls this item's format: "video" (progressive) or "hls_video". */
+    Track video(String format) {
+        this.video = true;
+        this.format = format == null ? "" : format;
+        this.mime = mimeOf(this.format);
+        return this;
+    }
+
+    /** The MIME type to hand the player for a backend format; null lets it infer from the URL. */
+    static String mimeOf(String format) {
+        return "hls_video".equals(format) ? "application/x-mpegURL" : null;
+    }
+
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject().put("id", id).put("url", url).put("title", title).put("durationMs", durationMs);
         if (!artist.isEmpty()) o.put("artist", artist);
@@ -51,6 +70,9 @@ final class Track {
         if (!listId.isEmpty()) o.put("listId", listId);
         if (!fileVersion.isEmpty()) o.put("fileVersion", fileVersion);
         if (longForm) o.put("longForm", true);
+        if (video) o.put("video", true);
+        if (!format.isEmpty()) o.put("format", format);
+        if (mime != null) o.put("mime", mime);
         return o;
     }
 }

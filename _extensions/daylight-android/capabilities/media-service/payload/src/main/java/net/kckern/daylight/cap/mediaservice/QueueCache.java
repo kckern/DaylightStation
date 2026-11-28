@@ -64,6 +64,11 @@ final class QueueCache implements MediaApi {
         return fresh;
     }
 
+    /** Never cached: a video queue is long and keeps a place. */
+    @Override public JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        return home.queueUnfiltered(contentId, shuffle);
+    }
+
     private void refreshLater(String key, String contentId, boolean shuffle, File file) {
         if (!refreshing.add(key)) return;
         try {
