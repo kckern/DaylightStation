@@ -148,6 +148,7 @@ final class ShareSender {
     static Plan plan(Result r, boolean nowPlayingInstalled, String label) {
         switch (r.outcome) {
             case SENT: {
+                if ("journal".equals(r.target)) return new Plan(true, false, true, ShareDecision.savedWords(label), null, null, null);
                 boolean hand = r.jobId != null && nowPlayingInstalled;
                 return new Plan(true, hand, true, hand ? null : "Sent to " + label, null, r.jobId, r.target);
             }

@@ -280,4 +280,26 @@ public class ShareSheetStateTest {
         assertFalse(s.choose("phone"));
         assertFalse(s.destinationsLoaded(list(), "live"));
     }
+
+    @Test public void aNonCastablePreviewRoutesToTheJournalWithNoScreenChosen() {
+        assertEquals(ShareDecision.Route.UNDECIDED, s.route("https://example.com/a"));
+        s.previewRoute(false, "journal", "Journal");
+        s.previewFailed();
+        assertEquals(ShareDecision.Route.JOURNAL, s.route("https://example.com/a"));
+        assertTrue("it can be saved before any screen list arrives", s.canSend());
+        assertEquals("journal", s.journal().id);
+        assertEquals("Journal", s.journalLabel());
+    }
+
+    @Test public void aCastablePreviewKeepsTheScreens() {
+        s.previewRoute(true, null, null);
+        assertEquals(ShareDecision.Route.SCREENS, s.route("https://youtu.be/dQw4w9WgXcQ"));
+        assertFalse("no screen chosen yet", s.canSend());
+    }
+
+    @Test public void aFailedPreviewDecidesFromTheText() {
+        s.previewFailed();
+        assertEquals(ShareDecision.Route.JOURNAL, s.route("remember this"));
+        assertEquals(ShareDecision.Route.SCREENS, s.route("https://youtu.be/dQw4w9WgXcQ"));
+    }
 }

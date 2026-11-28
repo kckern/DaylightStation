@@ -1737,6 +1737,14 @@ One screen, `BrowseActivity` (not exported), in three modes:
   touch exploration is on; a tap toggles it. Double-tap the left or right third steps 10 s with a label, repeated
   double-taps add up (`DoubleTapSeek`); swipe down or Back leaves fullscreen. `FullscreenOrientation`: entering locks
   either landscape for a wide video, a vertical clip stays in portrait. A screen's video (remote) has no fullscreen.
+- **Share to the Journal (`ShareDecision`).** The share sheet decides from the preview's `castable`: a castable video
+  shows the screens; anything else (a Plex link, an article, plain text; preview `kind: text`) shows a text card
+  (the page title, else the first line, a link as its host) and one action, "Save to Journal" (the preview's
+  `destination`, default `journal`), with no screens list. A journal send answers `{kind:'journal', ok:true}` and
+  closes with "Saved to Journal"; failure reads "Couldn't save to Journal . Try again"; a non-castable send to a screen
+  answers 422 `not-castable`. While the preview loads the skeleton stays; a failed preview with no YouTube link offers
+  the Journal too. Direct Share never sends text to a screen on its own: it falls back to the sheet. The hand-off
+  cover for a share is the preview's thumbnail, else the one derived from the shared link.
 - **Evidence before a failure (`Intent`).** A gap is contradicted only by positive evidence: an acknowledged command
   and a report that is real (a position that moved between two reports, or a paused screen on a nonzero place; a state
   word) and differs. A reading of 0 or one that does not advance is an unverified clock, not evidence: after an

@@ -74,6 +74,30 @@ final class ShareSheetState {
         return true;
     }
 
+    private Boolean castable;
+    private String journalId = "journal", journalLabel = "Journal";
+
+    /** What the preview says about where this can go; before it lands (or when it failed) nothing is set. */
+    void previewRoute(boolean castable, String destinationId, String destinationLabel) {
+        if (send != Send.IDLE) return;
+        this.castable = castable;
+        if (!blank(destinationId)) journalId = destinationId.trim();
+        if (!blank(destinationLabel)) journalLabel = destinationLabel.trim();
+    }
+
+    /** Screens, the Journal, or undecided while the preview loads (ShareDecision). */
+    ShareDecision.Route route(String text) {
+        lastRoute = ShareDecision.of(castable, preview == Preview.LOADING, text);
+        return lastRoute;
+    }
+
+    private ShareDecision.Route lastRoute = ShareDecision.Route.UNDECIDED;
+
+    /** Where a non-castable share is saved. */
+    ShareActivity.Target journal() { return new ShareActivity.Target(journalId, journalLabel); }
+
+    String journalLabel() { return journalLabel; }
+
     /** There is no preview (the server has none, or the call failed). */
     boolean previewFailed() {
         if (send != Send.IDLE || preview != Preview.LOADING) return false;
@@ -164,7 +188,9 @@ final class ShareSheetState {
 
     // ── send ──────────────────────────────────────────────────────────────────
 
-    boolean canSend() { return (send == Send.IDLE || send == Send.FAILED) && chosen() != null; }
+    boolean canSend() {
+        return (send == Send.IDLE || send == Send.FAILED) && (lastRoute == ShareDecision.Route.JOURNAL || chosen() != null);
+    }
 
     /** The owner tapped Send. False when there is nothing to send to or one is already out. */
     boolean beginSend() {

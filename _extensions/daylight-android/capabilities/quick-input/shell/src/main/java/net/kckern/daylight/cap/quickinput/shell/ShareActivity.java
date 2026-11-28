@@ -232,6 +232,7 @@ public class ShareActivity extends Activity {
     static String failureWords(String reason) {
         if ("stale".equals(reason)) return "That link is too old to play";
         if ("no_video".equals(reason) || "unusable".equals(reason)) return "That isn’t a video link";
+        if ("not_castable".equals(reason)) return "That can\u2019t be played on a screen";
         if ("needs_connection".equals(reason)) return "This phone needs a connection to play it";
         if ("phone_unsupported".equals(reason)) return "This phone isn’t supported by the server yet";
         return "Couldn’t send that. Try again.";
@@ -354,6 +355,15 @@ public class ShareActivity extends Activity {
         });
     }
 
+    private boolean routed(ShareAnswers.Preview got) {
+        state.previewRoute(got.castable, got.destinationId, got.destinationLabel);
+        if (!got.castable) {
+            state.previewFailed();
+            return true;
+        }
+        return state.previewArrived(got.title, got.channel, got.thumbnail, got.durationSec, got.provider);
+    }
+
     private void loadPreview(String scope) {
         ShareAnswers.Preview p = null;
         try {
@@ -366,7 +376,7 @@ public class ShareActivity extends Activity {
         main.post(() -> {
             if (isFinishing() || isDestroyed()) return;
             boolean changed = got == null ? state.previewFailed()
-                    : state.previewArrived(got.title, got.channel, got.thumbnail, got.durationSec, got.provider);
+                    : routed(got);
             if (changed) render();
         });
     }
@@ -376,6 +386,9 @@ public class ShareActivity extends Activity {
         if (directDone) return;
         String id = getIntent() == null ? null : getIntent().getStringExtra(Intent.EXTRA_SHORTCUT_ID);
         if (id == null) return;
+        // Text no screen can play never goes straight to one: the sheet offers the Journal (or waits for its preview).
+        ShareDecision.Route route = state.route(text);
+        if (route == ShareDecision.Route.JOURNAL || (route == ShareDecision.Route.UNDECIDED && !ShareDecision.youtubeLink(text))) return;
         directDone = true;
         Target target = DirectShare.resolve(id, list);
         // A screen that is gone (or an id that is not ours) is the full sheet, as if it had been opened from the list.
@@ -409,6 +422,28 @@ public class ShareActivity extends Activity {
         if (fatal) {
             layout.addView(spaced(CaptureUi.text(this, status, Type.BODY, t.inkMuted, false), 16));
             addCancel();
+            return;
+        }
+        if (state.route(text) == ShareDecision.Route.JOURNAL) {
+            // Not a video a screen can play: one action, saving it to the Journal; no screens list.
+            String label = state.journalLabel();
+            if (state.send() == ShareSheetState.Send.FAILED) {
+                TextView why = CaptureUi.text(this, ShareDecision.failedWords(label), Type.BODY, t.attention, true);
+                why.setContentDescription(ShareDecision.failedWords(label));
+                layout.addView(spaced(why, 12));
+            }
+            boolean busy = state.send() == ShareSheetState.Send.SENDING;
+            String words = busy ? "Saving\u2026" : ShareDecision.saveWords(label);
+            TextView primary = CaptureUi.primary(this, words);
+            boolean live = !busy && state.canSend();
+            primary.setAlpha(live ? 1f : 0.5f);
+            primary.setEnabled(live);
+            primary.setContentDescription(words);
+            primary.setOnClickListener(v -> send());
+            net.kckern.daylight.shellkit.UiTelemetry.tag(primary, "share.save_journal");
+            layout.addView(spaced(primary, 16));
+            setFinishOnTouchOutside(!busy);
+            if (!busy) addCancel();
             return;
         }
         if (state.destinationsState() == ShareSheetState.Destinations.LOADING) {
@@ -457,16 +492,17 @@ public class ShareActivity extends Activity {
         if (thumbUrl != null && thumbnail != null && thumbUrl.equals(thumbnailFor)) {
             thumb.setImageBitmap(thumbnail);
         }
-        row.addView(thumb, new LinearLayout.LayoutParams(w, h));
+        if (state.route(text) != ShareDecision.Route.JOURNAL) row.addView(thumb, new LinearLayout.LayoutParams(w, h));
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.setPaddingRelative(CaptureUi.dp(this, 14), 0, 0, 0);
+        words.setPaddingRelative(CaptureUi.dp(this, state.route(text) == ShareDecision.Route.JOURNAL ? 0 : 14), 0, 0, 0);
         if (kind == ShareSheetState.Preview.LOADING) {
             words.addView(bar(t, 0, 16));
             words.addView(spaced(bar(t, 0.6f, 12), 8));
             words.setContentDescription("Loading the video’s details");
         } else {
-            String title = state.title() != null ? state.title() : quiet.title;
+            String title = state.route(text) == ShareDecision.Route.JOURNAL ? ShareDecision.cardTitle(state.title(), text)
+                    : state.title() != null ? state.title() : quiet.title;
             TextView name = CaptureUi.text(this, title, Type.BODY, t.ink, true);
             name.setMaxLines(2);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -654,11 +690,13 @@ public class ShareActivity extends Activity {
         final String key = ShareSender.key(owner, text);
         // One send of this share at a time: a second tap, or a recreated sheet, cannot make a second draft.
         if (!ShareSender.begin(key) || !state.beginSend()) return;
-        final Target target = state.chosen();
+        final Target target = state.route(text) == ShareDecision.Route.JOURNAL ? state.journal() : state.chosen();
         final String who = owner;
         // The screen used ranks first from now, and the shortcuts are published again in that order.
-        DirectSharePublisher.used(getApplicationContext(), target.id);
-        DirectSharePublisher.refreshAsync(getApplicationContext());
+        if (state.route(text) != ShareDecision.Route.JOURNAL) {
+            DirectSharePublisher.used(getApplicationContext(), target.id);
+            DirectSharePublisher.refreshAsync(getApplicationContext());
+        }
         final String body = text;
         final ShareAnswers.Preview shown = state.preview() == ShareSheetState.Preview.READY
                 ? new ShareAnswers.Preview(state.title(), state.channel(), state.thumbnail(), state.durationSec(), state.provider()) : null;
@@ -672,7 +710,7 @@ public class ShareActivity extends Activity {
                     (request, waitMs) -> PayloadPort.named(MemoFiles.PORT).call(request, waitMs), who, target.id, target.label, body));
             // The ending does not depend on this sheet: it goes through the application's context.
             new Handler(Looper.getMainLooper()).post(() -> ShareSender.complete(key, result, who, target.id, target.label,
-                    ShareHandoff.installed(app), new Finish(app, shown, target.label)));
+                    ShareHandoff.installed(app), new Finish(app, shown, target.label, body)));
         });
     }
 
@@ -735,15 +773,26 @@ public class ShareActivity extends Activity {
     }
 
     /** What a finished send does outside the sheet: on the application's context, so a closed sheet loses nothing. */
-    private static final class Finish implements ShareSender.Effects {
+    static final class Finish implements ShareSender.Effects {
         private final android.content.Context app;
         private final ShareAnswers.Preview shown;
         private final String label;
 
-        Finish(android.content.Context app, ShareAnswers.Preview shown, String label) {
+        private final String sharedText;
+
+        Finish(android.content.Context app, ShareAnswers.Preview shown, String label) { this(app, shown, label, null); }
+
+        Finish(android.content.Context app, ShareAnswers.Preview shown, String label, String sharedText) {
             this.app = app;
             this.shown = shown;
             this.label = label;
+            this.sharedText = sharedText;
+        }
+
+        /** The cover for the hand-off: the preview's thumbnail, else the one derived from the shared link (YouTube's), else none. */
+        static String cover(ShareAnswers.Preview shown, String sharedText) {
+            if (shown != null && shown.thumbnail != null && !shown.thumbnail.isEmpty()) return shown.thumbnail;
+            return sharedText == null ? null : PreviewFallback.of(sharedText).thumbnail;
         }
 
         @Override public void remember(String owner, String destinationId) {
@@ -760,7 +809,7 @@ public class ShareActivity extends Activity {
 
         @Override public void handoff(String jobId, String target) {
             Intent intent = ShareHandoff.intent(app, jobId, target, shown == null ? null : shown.title,
-                    shown == null ? null : shown.thumbnail, shown == null ? null : handoffChannel(shown.channel, shown.provider), shown == null ? -1 : shown.durationSec);
+                    cover(shown, sharedText), shown == null ? null : handoffChannel(shown.channel, shown.provider), shown == null ? -1 : shown.durationSec);
             boolean opened = false;
             if (intent != null) {
                 try { app.startActivity(intent); opened = true; } catch (RuntimeException noScreen) { opened = false; }

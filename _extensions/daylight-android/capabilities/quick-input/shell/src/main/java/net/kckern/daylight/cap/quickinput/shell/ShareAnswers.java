@@ -16,6 +16,10 @@ final class ShareAnswers {
         final int durationSec;
         /** The backend's provider word ("youtube"); null when it named none. */
         final String provider;
+        /** Whether a screen can play it: false for text (a page, a Plex link, a note); true when the backend did not say otherwise. */
+        boolean castable = true;
+        /** Where a non-castable share can go instead ("journal", "Journal"); null when the backend named none. */
+        String destinationId, destinationLabel;
         Preview(String title, String channel, String thumbnail, int durationSec) { this(title, channel, thumbnail, durationSec, null); }
 
         Preview(String title, String channel, String thumbnail, int durationSec, String provider) {
@@ -34,7 +38,11 @@ final class ShareAnswers {
             if (!reply.optBoolean("ok")) return null;
             JSONObject p = reply.optJSONObject("preview");
             if (p == null) return null;
-            return new Preview(text(p, "title"), text(p, "channel"), text(p, "thumbnail"), p.optInt("durationSec", -1), text(p, "provider"));
+            Preview out = new Preview(text(p, "title"), text(p, "channel"), text(p, "thumbnail"), p.optInt("durationSec", -1), text(p, "provider"));
+            out.castable = p.has("castable") ? p.optBoolean("castable", true) : !"text".equals(p.optString("kind", ""));
+            JSONObject dest = p.optJSONObject("destination");
+            if (dest != null) { out.destinationId = text(dest, "id"); out.destinationLabel = text(dest, "label"); }
+            return out;
         } catch (Exception unreadable) {
             return null;
         }
@@ -73,6 +81,8 @@ final class ShareAnswers {
             String state = reply.optString("state", "");
             boolean ok = reply.optBoolean("ok");
             if (ok && "queued".equals(state)) return queue;
+            if (ok && "journal".equals(reply.optString("kind", ""))) return new Send(Kind.SENT, null, "journal", null);
+            if (!ok && "not-castable".equals(reply.optString("failure", ""))) return new Send(Kind.REFUSED, null, null, "not_castable");
             if (ok && "sent".equals(state)) {
                 JSONObject share = reply.optJSONObject("share");
                 String job = share == null ? null : share.optString("jobId", "");

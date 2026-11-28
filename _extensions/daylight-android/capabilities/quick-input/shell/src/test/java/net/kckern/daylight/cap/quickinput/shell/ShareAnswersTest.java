@@ -74,4 +74,28 @@ public class ShareAnswersTest {
         assertEquals(ShareAnswers.Kind.FAILED, needs.kind);
         assertEquals("needs_connection", needs.reason);
     }
+
+    @Test public void aTextPreviewIsNotCastableAndNamesTheJournal() {
+        ShareAnswers.Preview p = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"kind\":\"text\",\"castable\":false,\"title\":null,"
+                + "\"destination\":{\"id\":\"journal\",\"label\":\"Journal\"}}}");
+        assertNotNull(p);
+        assertFalse(p.castable);
+        assertEquals("journal", p.destinationId);
+        assertEquals("Journal", p.destinationLabel);
+        assertNull(p.title);
+    }
+
+    @Test public void aVideoPreviewIsCastableWhenTheBackendSaysNothingElse() {
+        assertTrue(ShareAnswers.preview("{\"ok\":true,\"preview\":{\"title\":\"A\"}}").castable);
+        assertFalse("kind text alone says it", ShareAnswers.preview("{\"ok\":true,\"preview\":{\"kind\":\"text\"}}").castable);
+    }
+
+    @Test public void aJournalSendAndANotCastableRefusalAreRead() {
+        ShareAnswers.Send saved = ShareAnswers.send("{\"ok\":true,\"kind\":\"journal\"}");
+        assertEquals(ShareAnswers.Kind.SENT, saved.kind);
+        assertEquals("journal", saved.target);
+        ShareAnswers.Send no = ShareAnswers.send("{\"ok\":false,\"failure\":\"not-castable\"}");
+        assertEquals(ShareAnswers.Kind.REFUSED, no.kind);
+        assertEquals("not_castable", no.reason);
+    }
 }
