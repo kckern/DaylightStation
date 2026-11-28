@@ -6,11 +6,14 @@
  *   label                    what the share sheet calls it (config may rename it)
  *   accepts(shared)          -> boolean: can this take what was shared?
  *   preview?(shared)         -> object|null: extra fields for the share sheet (a title)
- *   deliver(shared, sharer)  -> Promise<{ ok: true, ...summary } | { ok: false, reason }>
+ *   deliver(shared, sharer)  -> Promise<{ ok: true, ...summary } | { ok: false, reason, retryAfterSeconds? }>
+ *   allows?(deviceKey, username) -> boolean: the destination's own device binding (narrows the share binding)
+ *   maxAgeMs?                how old a share may be; absent = no limit (only screens refuse a stale share)
  *
  * `shared`  = { text, url|null }       the shared text verbatim, and its first URL
  * `sharer`  = { username, inputId, capturedAt }
- * `reason`  = 'unavailable' (not configured or its allowance is used: try later)
+ * `reason`  = 'unavailable' (not configured: try later)
+ *           | 'daily_limit' (its allowance is used; with `retryAfterSeconds`)
  *           | 'unknown_user'
  *
  * A destination never logs the text.

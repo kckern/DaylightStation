@@ -29,6 +29,7 @@ export function shareTextHandler({ router, target, destinationIds = new Set() })
       const result = await router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId });
       if (!result.routed) {
         // A destination that cannot take it now (not set up, its allowance used) may be tried again.
+        if (result.reason === 'daily_limit') return { dailyLimit: { limit: 'inputs', retryAfterSeconds: result.retryAfterSeconds ?? 3600 } };
         if (result.reason === 'unavailable') return { unavailable: true };
         // Nothing here can cast it: a plain, specific answer an old phone build can show.
         if (result.reason === 'not_castable') return { nothing: 'unusable_input', failure: 'not-castable' };
@@ -58,11 +59,18 @@ export function createShareQuickInputs({
   const ledger = ledgerStore ? new QuickInputLedger({ store: ledgerStore, limits, timezone, clock }) : null;
   const deviceUsers = (deviceKey) => boundUsers(deviceConfig?.(deviceKey), SHARE_BOT, 'text');
   const destinationIds = new Set((policy.destinations ?? []).map((d) => d.id));
+  // A destination's intake keeps its own ledger kind: an input id refused on a screen
+  // (`not-castable`) can still be sent on to the journal, in either order.
+  const kindOf = (target) => (destinationIds.has(target) ? `text-${target}` : 'text');
   const endpointFor = (target) => new QuickInputEndpoint({
     intake: ledger
-      ? new QuickInputIntake({ bot: SHARE_BOT, kind: 'text', ledger, clock, logger, handler: shareTextHandler({ router, target, destinationIds }) })
+      ? new QuickInputIntake({ bot: SHARE_BOT, kind: kindOf(target), ledger, clock, logger, handler: shareTextHandler({ router, target, destinationIds }) })
       : null,
-    deviceUsers,
+    // The share binding admits the phone; a destination may bind devices more narrowly (the Journal
+    // needs the phone bound for the Journalist too), and both must hold.
+    deviceUsers: destinationIds.has(target)
+      ? (deviceKey) => deviceUsers(deviceKey).filter((user) => !router.gateway?.has(target) || router.gateway.allows(target, deviceKey, user) === true)
+      : deviceUsers,
     // A share has no chat to reply in: the user is its own conversation.
     resolveConversationId: (username) => username,
     logger,

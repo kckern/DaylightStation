@@ -4,7 +4,7 @@
  *   POST /text                 a share (the shared text, as a quick input of kind text) for the default target
  *   POST /to/:target/text      the same, for one configured target (one route per target)
  *   GET  /targets              { defaultTarget, targets: [{ id, label }] }
- *   GET  /preview?url=|text=   what a URL is (title, channel, thumbnail, length), fetching nothing; for
+ *   GET  /preview?url=|text=1  what a URL is (title, channel, thumbnail, length), fetching nothing; for
  *                              what nothing can cast: { kind:'text', castable:false, destination, destinations }
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
@@ -47,13 +47,14 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
   router.get('/preview', asyncHandler(async (req, res) => {
     // A repeated parameter is not a URL (an array); `text` is the shared text when it holds no link.
     const raw = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    const sharedText = typeof req.query.text === 'string' ? req.query.text.trim().slice(0, 16384) : '';
+    // `text=1` says "plain text, no link": the text itself never rides in a URL (it would be logged).
+    const plainText = req.query.text === '1';
     let url = null;
     try {
       const parsed = new URL(raw);
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') url = parsed.toString();
     } catch { /* not a URL: maybe plain text below */ }
-    if (!url && !sharedText) return res.status(400).json({ error: 'bad url' });
+    if (!url && !plainText) return res.status(400).json({ error: 'bad url' });
     res.set('Cache-Control', 'no-store');
     const preview = url ? await shareRouter.preview(url) : null;
     if (preview) return res.json(preview);
@@ -62,7 +63,7 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     logger.debug?.('share.preview.not-castable', { host: url ? new URL(url).hostname.slice(0, 100) : null });
     const gateway = shareRouter.gateway;
     if (!gateway) return res.status(404).json({ error: 'no_handler' });
-    return res.json(await gateway.preview({ text: sharedText || url, url }));
+    return res.json(await gateway.preview({ text: url || 'text', url }));
   }));
 
   const jobId = (req) => {

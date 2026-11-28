@@ -16,14 +16,15 @@ import { sharePolicy } from '../domain/sharePolicy.mjs';
 const nullLogger = { debug() {}, info() {}, warn() {}, error() {} };
 
 /** A Journalist-shaped destination whose intake is a fake: it records what it was handed. */
-function journalDestination({ reason = null } = {}) {
+function journalDestination({ reason = null, allows, retryAfterSeconds = 3600 } = {}) {
   const delivered = [];
   return {
     delivered,
     id: 'journal',
     label: 'Journalist',
+    ...(allows ? { allows } : {}),
     accepts: (shared) => shared.text.trim().length > 0,
-    deliver: vi.fn(async (shared, sharer) => { delivered.push({ shared, sharer }); return reason ? { ok: false, reason } : { ok: true }; }),
+    deliver: vi.fn(async (shared, sharer) => { delivered.push({ shared, sharer }); return reason ? { ok: false, reason, ...(reason === 'daily_limit' && { retryAfterSeconds }) } : { ok: true }; }),
   };
 }
 
@@ -291,7 +292,7 @@ describe('share routes', () => {
 
     it.each([
       ['a Plex link', 'Inception on Plex https://l.plex.tv/abc123'],
-      ['an article URL', 'Read this https://example.com/article?utm_source=x&id=7'],
+      ['an article URL', 'Read this https://example.com/article?id=7'],
       ['plain text', 'remember to call the dentist'],
     ])('%s sent to the journal destination is delivered verbatim and answered {kind:journal, ok:true}', async (_n, text) => {
       const journal = journalDestination();
@@ -340,6 +341,57 @@ describe('share routes', () => {
       expect(none.status).toBe(503);
     });
 
+    it('a device bound for shares but not for the Journalist is refused at the journal (403), and still sends to a screen', async () => {
+      const { app } = build({ journal: journalDestination({ allows: () => false }) });
+      const refused = await share(app, '/api/v1/share/to/journal/text', 'a note');
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toBe('device_not_allowed');
+      const bound = build({ journal: journalDestination({ allows: (key, user) => key === 'phone' && user === 'user_1' }) });
+      expect((await share(bound.app, '/api/v1/share/to/journal/text', 'a note')).status).toBe(200);
+    });
+
+    it('a share made long ago still reaches the journal; a screen still refuses it', async () => {
+      const now = Date.now();
+      const journal = journalDestination();
+      const { app } = build({ now, journal });
+      const old = { recordedAt: now - 3 * 3_600_000 };
+      expect((await share(app, '/api/v1/share/to/journal/text', 'an old note', { id: 'in_j', ...old })).status).toBe(200);
+      expect(journal.delivered).toHaveLength(1);
+      expect((await share(app, '/api/v1/share/to/office-tv/text', 'https://video.example/v/1', { id: 'in_s', ...old })).status).toBe(422);
+    });
+
+    it('the same input id refused on a screen can still go to the journal, and the other way round', async () => {
+      const journal = journalDestination();
+      const { app } = build({ journal });
+      const refused = await share(app, '/api/v1/share/to/office-tv/text', 'a note worth keeping', { id: 'same' });
+      expect(refused.body.failure).toBe('not-castable');
+      const kept = await share(app, '/api/v1/share/to/journal/text', 'a note worth keeping', { id: 'same' });
+      expect(kept.status).toBe(200);
+      expect(kept.body.share).toEqual({ kind: 'journal', ok: true });
+      // and a retry of the refusal is still the refusal
+      expect((await share(app, '/api/v1/share/to/office-tv/text', 'a note worth keeping', { id: 'same' })).status).toBe(422);
+
+      const second = build({ journal: journalDestination() });
+      expect((await share(second.app, '/api/v1/share/to/journal/text', 'another note', { id: 'other' })).status).toBe(200);
+      expect((await share(second.app, '/api/v1/share/to/office-tv/text', 'another note', { id: 'other' })).status).toBe(422);
+    });
+
+    it('the Journalist\'s own daily allowance is a 429 with Retry-After', async () => {
+      const { app } = build({ journal: journalDestination({ reason: 'daily_limit', retryAfterSeconds: 4200 }) });
+      const res = await share(app, '/api/v1/share/to/journal/text', 'one note too many');
+      expect(res.status).toBe(429);
+      expect(res.headers['retry-after']).toBe('4200');
+      expect(res.body).toMatchObject({ error: 'daily_limit', limit: 'inputs', retryAfterSeconds: 4200 });
+    });
+
+    it('tracking parameters are shed before delivery, the rest of the link kept', async () => {
+      const journal = journalDestination();
+      const { app } = build({ journal });
+      await share(app, '/api/v1/share/to/journal/text', 'read https://example.com/a?id=7&utm_source=x&fbclid=y now');
+      expect(journal.delivered[0].shared.text).toBe('read https://example.com/a?id=7 now');
+      expect(journal.delivered[0].shared.url).toBe('https://example.com/a?id=7');
+    });
+
     it('lists the destinations and the fallback beside the targets', async () => {
       const { app } = build({ journal: journalDestination() });
       expect((await request(app).get('/api/v1/share/targets')).body).toMatchObject({ destinations: [{ id: 'journal', label: 'Journal' }], fallback: 'journal' });
@@ -352,9 +404,16 @@ describe('share routes', () => {
         const url = await request(app).get('/api/v1/share/preview').query({ url: 'https://l.plex.tv/abc123' });
         expect(url.status).toBe(200);
         expect(url.body).toEqual(shape);
-        const text = await request(app).get('/api/v1/share/preview').query({ text: 'remember the milk' });
+        const text = await request(app).get('/api/v1/share/preview').query({ text: '1' });
         expect(text.status).toBe(200);
         expect(text.body).toEqual(shape);
+      });
+
+      it('plain text previews with text=1 (the text itself never rides in the URL)', async () => {
+        const { app } = build({ journal: journalDestination() });
+        const res = await request(app).get('/api/v1/share/preview').query({ text: '1' });
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ kind: 'text', castable: false, destination: { id: 'journal' } });
       });
 
       it('a castable link still previews as a video, and nothing at all is still a 400', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { redactUrls, longTargetIds, TARGET_ID_PHONE_MAX, sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
+import { stripTrackingParams, redactUrls, longTargetIds, TARGET_ID_PHONE_MAX, sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
 
 describe('sharePolicy', () => {
   it('defaults to the living-room TV with no file', () => {
@@ -73,5 +73,19 @@ describe('share destinations (non-cast receivers)', () => {
     const p = sharePolicy({ targets: { tv: {} }, destinations: { tv: {}, phone: {}, notes: {} } });
     expect(p.destinations.map((d) => d.id)).toEqual(['notes']);
     expect(shareIntakePaths(p)).toContain('/api/v1/share/to/notes/text');
+  });
+});
+
+describe('stripTrackingParams', () => {
+  it('removes utm_*, si, fbclid, gclid and igshid from every link, nothing else', () => {
+    expect(stripTrackingParams('see https://example.com/a?id=7&utm_source=x&utm_medium=y and https://youtu.be/dQw4w9WgXcQ?si=abc&t=42'))
+      .toBe('see https://example.com/a?id=7 and https://youtu.be/dQw4w9WgXcQ?t=42');
+    expect(stripTrackingParams('https://a.example/p?fbclid=1&gclid=2&igshid=3')).toBe('https://a.example/p');
+  });
+  it('leaves text and clean links alone, keeps punctuation after a link, and tolerates non-strings', () => {
+    expect(stripTrackingParams('just a note')).toBe('just a note');
+    expect(stripTrackingParams('https://a.example/p?id=1#frag')).toBe('https://a.example/p?id=1#frag');
+    expect(stripTrackingParams('(https://a.example/p?utm_source=x).')).toBe('(https://a.example/p).');
+    expect(stripTrackingParams(null)).toBe('');
   });
 });

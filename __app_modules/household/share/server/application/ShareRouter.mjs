@@ -20,7 +20,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { sharedUrlIn, redactUrls } from '../domain/sharePolicy.mjs';
+import { sharedUrlIn, redactUrls, stripTrackingParams } from '../domain/sharePolicy.mjs';
 
 /** Shares older than this are refused (the phone queued them while offline). */
 export const SHARE_MAX_AGE_MS = 10 * 60_000;
@@ -49,14 +49,20 @@ export class ShareRouter {
    * @returns {Promise<{ routed: true, summary: object }|{ routed: false, reason: 'not_castable'|'stale'|'unavailable'|'unknown_user' }>}
    */
   async route({ text, target, username, capturedAt = null, inputId = null }) {
-    if (capturedAt instanceof Date && this.#clock() - capturedAt.getTime() > this.#maxAgeMs) {
+    // A screen refuses a share made long ago (it would start as a surprise); a destination takes it at
+    // its own age limit, a note having none.
+    const isDestination = Boolean(this.#gateway?.has(target));
+    const maxAge = isDestination ? this.#gateway.maxAgeMs(target) : this.#maxAgeMs;
+    if (maxAge != null && capturedAt instanceof Date && this.#clock() - capturedAt.getTime() > maxAge) {
       this.#logger.info?.('share.stale', { target, ageS: Math.round((this.#clock() - capturedAt.getTime()) / 1000) });
       return { routed: false, reason: 'stale' };
     }
     const url = sharedUrlIn(text);
-    if (this.#gateway?.has(target)) {
-      const delivered = await this.#gateway.deliver(target, { text, url }, { username, inputId, capturedAt });
-      if (!delivered?.ok) return { routed: false, reason: delivered?.reason ?? 'unavailable' };
+    if (isDestination) {
+      // Tracking parameters are shed on the way in; the rest of a link stays exactly as shared.
+      const clean = stripTrackingParams(text);
+      const delivered = await this.#gateway.deliver(target, { text: clean, url: url ? sharedUrlIn(clean) : null }, { username, inputId, capturedAt });
+      if (!delivered?.ok) return { routed: false, reason: delivered?.reason ?? 'unavailable', ...(delivered?.retryAfterSeconds && { retryAfterSeconds: delivered.retryAfterSeconds }) };
       const { ok, reason, ...rest } = delivered;
       this.#logger.info?.('share.routed', { kind: target, target });
       return { routed: true, summary: { kind: target, ok: true, ...rest } };

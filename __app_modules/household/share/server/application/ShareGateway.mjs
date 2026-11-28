@@ -32,6 +32,23 @@ export class ShareGateway {
   get ids() { return this.#destinations.map((d) => d.id); }
   has(id) { return this.#destinations.some((d) => d.id === id); }
 
+  /**
+   * Whether a device may send to this destination for this user, by the DESTINATION'S own binding
+   * (the share binding admits the phone; the destination may bind devices more narrowly). A
+   * destination that declares no `allows` leaves it to the share binding.
+   */
+  allows(id, deviceKey, username) {
+    const d = this.#destinations.find((x) => x.id === id);
+    if (!d) return false;
+    try { return typeof d.allows === 'function' ? d.allows(deviceKey, username) !== false : true; } catch { return false; }
+  }
+
+  /** How old a share to this destination may be (ms), or null for no limit: a note is as good late as early. */
+  maxAgeMs(id) {
+    const d = this.#destinations.find((x) => x.id === id);
+    return Number.isFinite(d?.maxAgeMs) ? d.maxAgeMs : null;
+  }
+
   /** Destinations that take this content, in priority order, as { id, label }. */
   destinationsFor(shared) {
     return this.#destinations.filter((d) => { try { return d.accepts(shared); } catch { return false; } })

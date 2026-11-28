@@ -89,3 +89,25 @@ export function longTargetIds(raw) {
   const targets = raw && typeof raw === 'object' && raw.targets && typeof raw.targets === 'object' ? Object.keys(raw.targets) : [];
   return targets.filter((id) => id.length > TARGET_ID_PHONE_MAX);
 }
+
+const TRACKING_PARAM = /^(utm_[a-z0-9_]+|si|fbclid|gclid|igshid)$/i;
+
+/**
+ * The shared text with tracking parameters removed from every URL in it (`utm_*`, `si`, `fbclid`,
+ * `gclid`, `igshid`). Nothing else changes: a link keeps every other parameter and stays usable.
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function stripTrackingParams(text) {
+  return String(text ?? '').replace(/https?:\/\/[^\s<>"']+/gi, (found) => {
+    const trailing = /[),.;!?\]]+$/.exec(found)?.[0] ?? '';
+    const raw = trailing ? found.slice(0, -trailing.length) : found;
+    let url;
+    try { url = new URL(raw); } catch { return found; }
+    let changed = false;
+    for (const key of [...url.searchParams.keys()]) {
+      if (TRACKING_PARAM.test(key)) { url.searchParams.delete(key); changed = true; }
+    }
+    return changed ? `${url.toString()}${trailing}` : found;
+  });
+}
