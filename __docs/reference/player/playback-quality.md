@@ -317,9 +317,11 @@ known length (`wholeMediaTimeline`, content-catalog domain): `files:` (and the
 `youtube:` or `stream:` recording, and `share:` (fetched or streamed). A clip
 window over such a file (`segment`) is in the file's own clock and maps
 through those origins. A stream with no known length (live), audio, images and
-embeds describe none. The readalong renderers (`readalong:` video chapters,
-`talk:`) still describe none: their clock comes from the content renderer, not
-VideoPlayer. A resume offset in a stream URL does
+embeds describe none. `readalong:` video chapters and `talk:` videos describe
+it too: each is one file streamed whole with ranges and played from 0 by
+ContentScroller, whose registered element is the Player's clock, so without
+origins their published position froze. Their completion is not
+timeline-gated (ContentScroller advances on `ended`). A resume offset in a stream URL does
 not establish a relative timeline. A verified relative renderer maps its time
 as `nativeSeconds - rendererStartSeconds + contentStartSeconds`; these origins
 belong to its renderer generation.

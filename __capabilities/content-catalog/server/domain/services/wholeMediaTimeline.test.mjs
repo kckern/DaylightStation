@@ -4,6 +4,8 @@ import { FileAdapter } from '../../../../../__backend/src/1_adapters/content/med
 import { ImmichAdapter } from '../../adapters/providers/gallery/immich/ImmichAdapter.mjs';
 import { YouTubeContentSource } from '../../../../../__backend/src/1_adapters/content/media/youtube/YouTubeContentSource.mjs';
 import { FreshVideoAdapter } from '../../../../../__app_modules/media/media/server/adapters/providers/freshvideo/FreshVideoAdapter.mjs';
+import { ReadalongAdapter } from '../../adapters/providers/readalong/ReadalongAdapter.mjs';
+import { LocalContentAdapter } from '../../adapters/providers/local-content/LocalContentAdapter.mjs';
 import { StreamAdapter } from '../../../../playback/server/adapters/stream/StreamAdapter.mjs';
 import { PlayResponseService } from '../../../../playback/server/application/services/PlayResponseService.mjs';
 import {
@@ -99,5 +101,32 @@ describe('whole-file sources describe zero origins (position, stall watch, compl
     const descriptor = StreamAdapter.prototype.describePlayback.call(null, vod);
     expect(readContentPosition(12, playResponse(vod, descriptor).contentTimeline)).toBe(12);
     expect(StreamAdapter.prototype.describePlayback.call(null, { mediaType: 'hls_video', duration: null })).toEqual({});
+  });
+
+  // Readalong video chapters and talks are one file per item, streamed whole
+  // with ranges (/api/v1/stream/readalong/<collection>/<path>/video,
+  // /api/v1/proxy/local-content/stream/talk/<id>) and played from 0 by
+  // ContentScroller, whose registered element is the Player's clock. Their
+  // play response carries the catalog end (mediaType video), so with no
+  // origins the screen published a frozen position. Completion is not gated
+  // by the timeline (ContentScroller advances on `ended`), so only the
+  // published position changes.
+  it('readalong: a video chapter is the whole file; an audio chapter describes none', () => {
+    const chapter = { id: 'readalong:talks/ldsgc202410/smith', mediaType: 'video', duration: 845 };
+    const descriptor = ReadalongAdapter.prototype.describePlayback.call(null, chapter);
+    expect(descriptor).toEqual(ZERO);
+    expect(readContentPosition(120, playResponse(chapter, {}).contentTimeline)).toBeNull();
+    expect(readContentPosition(120, playResponse(chapter, descriptor).contentTimeline)).toBe(120);
+    expect(ReadalongAdapter.prototype.describePlayback.call(null, { mediaType: 'audio', duration: 300 })).toEqual({});
+  });
+
+  it('talk: a conference talk video is the whole file', () => {
+    const talk = { id: 'talk:ldsgc202510/13', mediaType: 'video', duration: 912 };
+    const descriptor = LocalContentAdapter.prototype.describePlayback.call(null, talk);
+    expect(readContentPosition(300, playResponse(talk, descriptor).contentTimeline)).toBe(300);
+    // Hymns, primary songs and poems from the same adapter are audio.
+    expect(LocalContentAdapter.prototype.describePlayback.call(null, { mediaType: 'audio', duration: 180 })).toEqual({});
+    // A talk whose length could not be probed (duration 0) describes none.
+    expect(LocalContentAdapter.prototype.describePlayback.call(null, { mediaType: 'video', duration: 0 })).toEqual({});
   });
 });
