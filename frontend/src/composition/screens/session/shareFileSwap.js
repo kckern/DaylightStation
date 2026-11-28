@@ -7,11 +7,13 @@
  *
  * Reference: __docs/reference/core/share.md (Quickstart)
  */
+import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions.mjs';
+
 const operationId = () => `share-file-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
 
-/** The source the screen's video element has mounted (its `currentSrc`), or null when none is. */
+/** The source the screen's PLAYER mounted (its media element's `currentSrc`), or null when the player has none. Never another video on the page. */
 function mountedMediaSrc() {
-  try { return globalThis.document?.querySelector?.('video')?.currentSrc || null; } catch { return null; }
+  try { return getPlayerSessionRegistry().getCurrent?.()?.player?.getMediaElement?.()?.currentSrc || null; } catch { return null; }
 }
 
 /**

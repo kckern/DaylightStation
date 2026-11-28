@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { swapShareToFile } from './shareFileSwap.js';
+import { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
 
 const ID = 's000000000001';
 const snap = (over = {}) => ({ state: 'playing', position: 1234.5, currentItem: { contentId: `share:${ID}` }, queue: { items: [{ contentId: `share:${ID}` }], currentIndex: 0 }, ...over });
@@ -64,5 +65,35 @@ describe('what the player mounted decides', () => {
       const s = source(snap());
       expect(swapShareToFile({ source: s, jobId: ID, mountedSrc })).toMatchObject({ swapped: true });
     }
+  });
+});
+
+describe('the mounted source is read from the PLAYER, not the first video on the page', () => {
+  const file = `https://x.example/api/v1/share/jobs/${ID}/media`;
+  const register = (el) => getPlayerSessionRegistry().registerPlayerSession({ player: { getMediaElement: () => el } });
+  const page = (...srcs) => srcs.map((currentSrc) => { const v = document.createElement('video'); Object.defineProperty(v, 'currentSrc', { value: currentSrc }); document.body.appendChild(v); return v; });
+  const cleanup = () => { document.body.innerHTML = ''; __resetPlayerSessionRegistryForTests(); };
+
+  it('an unrelated first video does not make a streaming player look like the file', () => {
+    const [ambient, playing] = page(file, 'https://x.example/stream.mp4');   // the FIRST one happens to carry the file url
+    register(playing);
+    const s = source(snap());
+    expect(swapShareToFile({ source: s, jobId: ID })).toMatchObject({ swapped: true });
+    cleanup();
+  });
+
+  it('the player\'s own element carrying the file is already-file, whatever else is on the page', () => {
+    const [ambient, playing] = page('https://x.example/ambient.mp4', file);
+    register(playing);
+    const s = source(snap());
+    expect(swapShareToFile({ source: s, jobId: ID })).toEqual({ swapped: false, retry: false, reason: 'already-file' });
+    cleanup();
+  });
+
+  it('a player with no element is unknown: it proceeds to adopt', () => {
+    page(file);
+    register(null);
+    expect(swapShareToFile({ source: source(snap()), jobId: ID })).toMatchObject({ swapped: true });
+    cleanup();
   });
 });
