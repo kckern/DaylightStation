@@ -54,7 +54,7 @@ beforeAll(async () => {
  css=out.join('\n').replace(/@font-face\s*\{[^}]*\}/g,'');
  const {chromium}=await import('playwright');browser=await chromium.launch();fs.mkdirSync(ARTIFACTS,{recursive:true});
 },180000);
-afterAll(async()=>{await browser?.close();});
+afterAll(async()=>{await browser?.close();},60000); // closing Chromium under parallel journeys outruns the 20 s default
 async function open(viewport={width:1280,height:800}){
  const f=pianoCoachFixture(); f.pieceNotes=[]; const service=new PianoLearnCoachService({...f,skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.exposeFunction('__request',async({url,body,method})=>{
