@@ -38,7 +38,10 @@ export function createJournalShareDestination({ endpoint, label = 'Journal', log
     label,
     // No age limit: a note is as good late as early (only a screen refuses a stale share).
     // The Journalist's own device binding: the share binding alone does not admit a phone to the journal.
-    allows: (deviceKey, username) => Boolean(endpoint?.()?.deviceAllowed?.(`fleet:${deviceKey}`, username)),
+    allows: (deviceKey, username) => {
+      const ep = endpoint?.();
+      return ep ? Boolean(ep.deviceAllowed?.(`fleet:${deviceKey}`, username)) : null;   // null: not built yet (early boot)
+    },
     accepts: (shared) => typeof shared?.text === 'string' && shared.text.trim().length > 0,
 
     async deliver(shared, { username, inputId, capturedAt = null } = {}) {

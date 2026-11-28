@@ -69,7 +69,7 @@ export function createShareQuickInputs({
     // The share binding admits the phone; a destination may bind devices more narrowly (the Journal
     // needs the phone bound for the Journalist too), and both must hold.
     deviceUsers: destinationIds.has(target)
-      ? (deviceKey) => deviceUsers(deviceKey).filter((user) => !router.gateway?.has(target) || router.gateway.allows(target, deviceKey, user) === true)
+      ? (deviceKey) => deviceUsers(deviceKey).filter((user) => !router.gateway?.has(target) || router.gateway.allows(target, deviceKey, user) !== false)
       : deviceUsers,
     // A share has no chat to reply in: the user is its own conversation.
     resolveConversationId: (username) => username,

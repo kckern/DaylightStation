@@ -81,7 +81,8 @@ describe('the Journalist as a share destination', () => {
     expect(d.allows('phone', 'user_1')).toBe(true);
     expect(d.allows('phone', 'other')).toBe(false);
     expect(d.allows('tablet', 'user_1')).toBe(false);
-    expect(createJournalShareDestination({ endpoint: () => null }).allows('phone', 'user_1')).toBe(false);
+    // Not built yet (early boot): not known, so the answer is a retryable 503, not a 403.
+    expect(createJournalShareDestination({ endpoint: () => null }).allows('phone', 'user_1')).toBeNull();
     expect(d.maxAgeMs).toBeUndefined();
   });
 

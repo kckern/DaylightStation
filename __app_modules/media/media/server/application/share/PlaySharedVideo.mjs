@@ -140,7 +140,7 @@ export class PlaySharedVideo {
    * screen's own note and put-back cover what was playing.
    */
   #supersedeOlder(newJob) {
-    for (const older of this.#jobs.downloadingOn(newJob.target)) {
+    for (const older of [...this.#jobs.downloadingOn(newJob.target), ...this.#jobs.backgroundFetchingOn(newJob.target)]) {
       if (older.id === newJob.id) continue;
       if (!this.#jobs.supersede(older.id, newJob.id)) continue;
       this.#queued.delete(older.id);
@@ -292,7 +292,7 @@ export class PlaySharedVideo {
 
     // A stream may be only an embed (a web page): the phone cannot play it, so a job already
     // streaming does not move to the phone unless its stream passes the same check.
-    if (next === PHONE_TARGET && job.state === 'streaming' && job.target !== PHONE_TARGET && !(await this.#playableOnPhone(job.streamContentId))) {
+    if (next === PHONE_TARGET && job.state === 'streaming' && !job.fileReady && job.target !== PHONE_TARGET && !(await this.#playableOnPhone(job.streamContentId))) {
       this.#logger.info?.('share.video.retry-unplayable', { jobId: job.id });
       return { ok: false, reason: 'unplayable' };
     }
@@ -384,6 +384,22 @@ export class PlaySharedVideo {
     this.#jobs.preview(job.id, { ...(p || {}), thumbnail: p?.thumbnail ?? still });
     this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!(p?.thumbnail || still) });
     await this.#maybeQuickstart(job.id, source, p?.durationSec ?? null);
+    // The length may land after the first answer (the source gives the title first): ask again twice.
+    if (!(p?.durationSec > 0)) this.#reaskLength(job.id, source, 1500, 5000);
+  }
+
+  /** Ask the source again after each delay, until the job has a length (or is no longer loading). */
+  #reaskLength(jobId, source, ...delays) {
+    const [delay, ...rest] = delays;
+    if (delay === undefined) return;
+    this.#schedule(async () => {
+      const job = this.#jobs.get(jobId);
+      if (!job || job.state !== 'downloading') return;
+      const p = await this.#safePreview(source, job.sourceId);
+      if (p) this.#jobs.preview(jobId, p);
+      if (p?.durationSec > 0) { await this.#maybeQuickstart(jobId, source, p.durationSec); return; }
+      this.#reaskLength(jobId, source, ...rest);
+    }, delay);
   }
 
   /**
@@ -397,7 +413,9 @@ export class PlaySharedVideo {
     if (!job || job.state !== 'downloading') return;
     const contentId = source?.streamContentId?.(job.sourceId) || null;
     if (!contentId) return;
-    if (job.target === PHONE_TARGET && !(await this.#playableOnPhone(contentId))) return;
+    // The stream must be one a player plays (video / HLS), never an embed page, whatever the target:
+    // the embed stays the failover's last resort (#notFetchable) and nothing more.
+    if (!(await this.#playableOnPhone(contentId))) return;
     if (this.#jobs.get(jobId)?.state !== 'downloading') return;   // it moved while the check ran
     if (!this.#jobs.quickstart(jobId, contentId)) return;
     this.#quickFetching.add(jobId);
@@ -441,6 +459,8 @@ export class PlaySharedVideo {
       supersededBy: job.supersededBy ?? null,
       quickstart: job.quickstart === true,
       fileReady: job.fileReady === true,
+      fileHeight: job.fileHeight ?? null,
+      streamHeight: job.streamHeight ?? null,
       sharedBy: this.#sharerName(job),
       queued: this.#queued.has(job.id),
       stage: job.state === 'failed' ? (job.failedStage || 'fetch') : (job.state === 'downloading' ? 'fetch' : 'play'),
@@ -534,7 +554,7 @@ export class PlaySharedVideo {
       // A quickstart job already plays from the stream: the file is recorded, nothing is interrupted.
       if (now?.state === 'streaming' && now.quickstart) {
         if (result?.kind === 'downloaded') {
-          this.#jobs.fileReady(job.id, { media: result.media, title: result.title, duration: result.duration });
+          this.#jobs.fileReady(job.id, { media: result.media, title: result.title, duration: result.duration, height: result.height });
           this.#logger.info?.('share.video.file-ready', { jobId: job.id, ms: this.#clock() - startedAt });
         } else if (result?.reason !== 'cancelled') {
           this.#logger.warn?.('share.video.background-fetch-failed', { jobId: job.id, reason: result?.reason ?? 'error' });
@@ -628,6 +648,14 @@ export class PlaySharedVideo {
       if (job.state === 'streaming' && job.quickstart && !job.fileReady && this.#fetching.has(jobId)) {
         // The background fetch of a quickstart job: bounded like any other, but a stall only ends the
         // fetch (the stream keeps playing; the file simply never arrives).
+        // The screen has moved on to something else: nobody will use the file.
+        let shown = null;
+        try { shown = this.#screens.current?.(job.target) ?? null; } catch { shown = null; }
+        if (shown && typeof shown === 'string' && shown !== `share:${jobId}` && job.target !== PHONE_TARGET) {
+          this.#logger.info?.('share.video.background-fetch-abandoned', { jobId });
+          Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});
+          return;
+        }
         if (this.#clock() - job.progressAt >= this.#stallMs) {
           this.#logger.warn?.('share.video.background-fetch-stalled', { jobId });
           Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});

@@ -158,17 +158,26 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   /**
    * The best still that exists: maxresdefault (16:9), then sddefault, else what the source gave
    * (oEmbed's is the 4:3 hqdefault). Asked once per id (an hour) and only when a probe is wired.
+   * The probe answers true (exists), false (a definite 404) or null (could not tell: a timeout,
+   * a network error): only definite answers are remembered, so a blip is never cached as "no still".
    */
-  async #bestStill(id, current) {
+  async #bestStill(id, current, signal) {
     if (!this.#probeImage) return current;
     const hit = this.#stills.get(id.value);
     if (hit && hit.until > this.#clock()) return hit.url ?? current;
     let url = null;
+    let definite = true;
     for (const candidate of ytimgStills(id.value).slice(0, 2)) {
-      try { if (await this.#probeImage(candidate)) { url = candidate; break; } } catch { /* try the next */ }
+      if (signal?.aborted) return current;
+      let answer = null;
+      try { answer = await this.#probeImage(candidate, { signal }); } catch { answer = null; }
+      if (answer === true) { url = candidate; break; }
+      if (answer !== false) definite = false;
     }
-    this.#stills.set(id.value, { until: this.#clock() + 60 * 60_000, url });
-    while (this.#stills.size > PREVIEW_CACHE_MAX) this.#stills.delete(this.#stills.keys().next().value);
+    if (url || definite) {
+      this.#stills.set(id.value, { until: this.#clock() + 60 * 60_000, url });
+      while (this.#stills.size > PREVIEW_CACHE_MAX) this.#stills.delete(this.#stills.keys().next().value);
+    }
     return url ?? current;
   }
 
@@ -238,19 +247,32 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   async #ladder(id, ctx) {
     const first = await this.#fromOEmbed(id, ctx);
     if (!first) return this.#fallbackLadder(id, ctx);
-    ctx.partial = first;
+    ctx.partial = first;   // the title is out: from here a slow length or still never holds it back
     const left = this.#budgetMs - (performance.now() - ctx.startedAt);
-    if (left < MIN_FILL_BUDGET_MS || (!this.#piped?.getVideoMeta && !this.#ytdlp?.describe)) return first;
+    const canFill = Boolean(this.#piped?.getVideoMeta || this.#ytdlp?.describe);
+    if (left < MIN_FILL_BUDGET_MS || (!canFill && !this.#probeImage)) return first;
 
-    const fill = this.#fillLength(id, ctx);
+    // The length (Piped / yt-dlp) and the best still (ytimg probes) in parallel, inside the budget.
+    const fill = canFill ? this.#fillLength(id, ctx) : Promise.resolve(null);
+    const still = this.#probeImage ? this.#bestStill(id, first.thumbnail, ctx.signal) : Promise.resolve(first.thumbnail);
+    const settled = { length: undefined, thumbnail: undefined };
+    const track = Promise.all([
+      fill.then((v) => { settled.length = v; }),
+      still.then((v) => { settled.thumbnail = v; }),
+    ]);
     let timer;
-    const grace = new Promise((resolve) => { timer = setTimeout(() => resolve(null), Math.min(this.#fillGraceMs, left)); });
-    const length = await Promise.race([fill, grace]);
+    const grace = new Promise((resolve) => { timer = setTimeout(resolve, Math.min(this.#fillGraceMs, left)); });
+    await Promise.race([track, grace]);
     clearTimeout(timer);
-    if (length) return { ...first, durationSec: length };
-    // Still running: when it lands it upgrades the cached entry (the budget's abort ends a yt-dlp run).
-    fill.then((late) => this.#upgradeLength(ctx.key, first, late)).catch(() => {});
-    return first;
+
+    const result = {
+      ...first,
+      ...(settled.length ? { durationSec: settled.length } : {}),
+      ...(settled.thumbnail ? { thumbnail: settled.thumbnail } : {}),
+    };
+    // Whatever was still running when the answer went out upgrades the cached entry when it lands.
+    track.then(() => this.#upgrade(ctx.key, result, { durationSec: settled.length, thumbnail: settled.thumbnail })).catch(() => {});
+    return result;
   }
 
   async #fromOEmbed(id, ctx) {
@@ -260,7 +282,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     try {
       const got = await this.#oembed.get(id.value, { timeoutMs: Math.min(1500, Math.ceil(left)), signal: ctx.signal });
       if (!got?.title) return null;
-      return { title: clean(got.title), channel: clean(got.author), thumbnail: await this.#bestStill(id, storedThumbnail(got.thumbnail, id.value)), durationSec: null };
+      return { title: clean(got.title), channel: clean(got.author), thumbnail: storedThumbnail(got.thumbnail, id.value), durationSec: null };
     } catch (error) {
       this.#logger.debug?.('share.preview.oembed-failed', { videoId: id.value, error: error.message });
       return null;
@@ -281,11 +303,13 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     return info && info !== BUSY ? seconds(info.duration) : null;
   }
 
-  #upgradeLength(key, first, length) {
-    if (!length) return;
+  /** A length or a still that landed after the answer went out: the cached entry (the one that was returned) gets it. */
+  #upgrade(key, returned, { durationSec, thumbnail }) {
     const entry = this.#previews.get(key);
-    if (entry?.value !== first) return;
-    this.#previews.set(key, { until: this.#clock() + PREVIEW_TTL_MS, value: { ...first, durationSec: length } });
+    if (entry?.value !== returned) return;
+    const next = { ...returned, ...(durationSec ? { durationSec } : {}), ...(thumbnail ? { thumbnail } : {}) };
+    if (next.durationSec === returned.durationSec && next.thumbnail === returned.thumbnail) return;
+    this.#previews.set(key, { until: this.#clock() + (next.durationSec ? PREVIEW_TTL_MS : this.#negativeTtlMs), value: next });
   }
 
   async #fallbackLadder(id, ctx) {
@@ -295,7 +319,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
         if (meta?.title) {
           return {
             title: clean(meta.title), channel: clean(meta.uploader),
-            thumbnail: await this.#bestStill(id, storedThumbnail(meta.thumbnailUrl, id.value)), durationSec: seconds(meta.duration),
+            thumbnail: await this.#bestStill(id, storedThumbnail(meta.thumbnailUrl, id.value), ctx.signal), durationSec: seconds(meta.duration),
           };
         }
       } catch (error) {
@@ -305,7 +329,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     const info = await this.#describeWithYtdlp(id, ctx);
     if (info === BUSY) return BUSY;
     if (info?.title) {
-      return { title: clean(info.title), channel: clean(info.channel), thumbnail: await this.#bestStill(id, storedThumbnail(info.thumbnail, id.value)), durationSec: seconds(info.duration) };
+      return { title: clean(info.title), channel: clean(info.channel), thumbnail: await this.#bestStill(id, storedThumbnail(info.thumbnail, id.value), ctx.signal), durationSec: seconds(info.duration) };
     }
     return null;
   }

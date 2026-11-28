@@ -14,6 +14,7 @@ class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 
 
 const { useShareIntro, shareJobIdOf, SHARE_FAILED_SHOW_MS } = await import('./useShareIntro.jsx');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
+const { shouldSwapToFile, swapToFile } = await import('./shareFileSwap.js');
 const job = (state, progress) => ({ status: 200, body: { id: 's000000000001', state, progress, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
 
 describe('useShareIntro', () => {
@@ -123,4 +124,66 @@ describe('a quickstart share in the intro hook', () => {
     expect(result.current.holdRequest).toBe(false);
     vi.unstubAllGlobals();
   });
+});
+
+describe('swapping a quickstart stream to the file once it is there', () => {
+  const ID = 's000000000001';
+  const player = (over = {}) => ({ getState: () => 'playing', getPosition: () => 1234.5, forceReload: vi.fn(() => ({ ok: true })), ...over });
+  const registryWith = (p, contentId = `share:${ID}`) => ({ getCurrent: () => ({ player: p, item: { contentId } }) });
+  const ready = { quickstart: true, fileReady: true, state: 'streaming' };
+
+  it('the rule: swap only a quickstart job whose file is ready, unless the stream is already as tall as the file', () => {
+    expect(shouldSwapToFile(ready)).toBe(true);
+    expect(shouldSwapToFile({ ...ready, fileReady: false })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, quickstart: false })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 720, fileHeight: 1080 })).toBe(true);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 1080 })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 720 })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, streamHeight: null, fileHeight: 1080 })).toBe(true);
+    expect(shouldSwapToFile(null)).toBe(false);
+  });
+
+  it('reloads the SAME item through the player at the current position, never from 0, when playing', () => {
+    const p = player();
+    expect(swapToFile({ registry: registryWith(p), jobId: ID })).toEqual({ swapped: true });
+    expect(p.forceReload).toHaveBeenCalledWith({ reason: 'share-file-ready', refreshUrl: true, seekToIntentMs: 1234500 });
+  });
+
+  it('a paused player is swapped at once (position kept, stays paused)', () => {
+    const p = player({ getState: () => 'paused' });
+    expect(swapToFile({ registry: registryWith(p), jobId: ID }).swapped).toBe(true);
+    expect(p.forceReload.mock.calls[0][0].seekToIntentMs).toBe(1234500);
+  });
+
+  it('waits while the person is seeking or the player is not on the share yet', () => {
+    const seeking = player({ getState: () => 'seeking' });
+    expect(swapToFile({ registry: registryWith(seeking), jobId: ID })).toEqual({ swapped: false, retry: true });
+    expect(seeking.forceReload).not.toHaveBeenCalled();
+    const loading = player({ getState: () => 'loading' });
+    expect(swapToFile({ registry: registryWith(loading), jobId: ID }).retry).toBe(true);
+    const other = player();
+    expect(swapToFile({ registry: registryWith(other, 'plex:9'), jobId: ID })).toEqual({ swapped: false, retry: false });
+    expect(other.forceReload).not.toHaveBeenCalled();
+    expect(swapToFile({ registry: { getCurrent: () => null }, jobId: ID })).toEqual({ swapped: false, retry: false });
+  });
+
+  it('a position that cannot be read is not a swap to 0: it waits', () => {
+    const p = player({ getPosition: () => NaN });
+    expect(swapToFile({ registry: registryWith(p), jobId: ID })).toEqual({ swapped: false, retry: true });
+    expect(p.forceReload).not.toHaveBeenCalled();
+  });
+});
+
+describe('the intro keeps asking a quickstart job until its file is ready', () => {
+  it('does not stop at streaming for a quickstart job: it polls on (slowly) and stops at fileReady', async () => {
+    answers.length = 0;
+    vi.stubGlobal('Image', FakeImage);
+    const body = (extra) => ({ id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.3, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null }, ...extra });
+    answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, progress: 1 }) });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 6000 });
+    vi.unstubAllGlobals();
+  }, 10000);
 });

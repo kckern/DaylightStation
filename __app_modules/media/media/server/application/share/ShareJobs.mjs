@@ -38,7 +38,7 @@ export class ShareJobs {
     const now = this.#clock();
     const job = {
       id, provider, sourceId, sourceUrl, target, username, inputId,
-      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false,
+      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -118,10 +118,10 @@ export class ShareJobs {
   }
 
   /** The background file is done: recorded, playback is NOT interrupted (the stream keeps playing). */
-  fileReady(id, { media, title = null, duration = null }) {
+  fileReady(id, { media, title = null, duration = null, height = null }) {
     const job = this.#jobs.get(id);
     if (!job || job.state !== 'streaming' || !job.quickstart) return false;
-    Object.assign(job, { fileReady: true, media, progress: 1, title: title ?? job.title, duration: duration ?? job.duration, updatedAt: this.#clock() });
+    Object.assign(job, { fileReady: true, fileHeight: Number.isFinite(height) && height > 0 ? height : null, media, progress: 1, title: title ?? job.title, duration: duration ?? job.duration, updatedAt: this.#clock() });
     return true;
   }
 
@@ -187,10 +187,15 @@ export class ShareJobs {
     return [...this.#jobs.values()].filter((j) => j.target === target && j.state === 'downloading').map((j) => ({ ...j }));
   }
 
+  /** Quickstart jobs on one screen whose file is still coming (their stream is what plays). */
+  backgroundFetchingOn(target) {
+    return [...this.#jobs.values()].filter((j) => j.target === target && j.state === 'streaming' && j.quickstart && !j.fileReady).map((j) => ({ ...j }));
+  }
+
   /** A newer share took this screen: the job ends, naming its successor. */
   supersede(id, byId) {
     const job = this.#jobs.get(id);
-    if (!job || job.state !== 'downloading') return false;
+    if (!job || !(job.state === 'downloading' || (job.state === 'streaming' && job.quickstart && !job.fileReady))) return false;
     Object.assign(job, { state: 'failed', media: null, error: 'superseded', failure: 'superseded', failedStage: 'fetch', supersededBy: byId, updatedAt: this.#clock() });
     return true;
   }

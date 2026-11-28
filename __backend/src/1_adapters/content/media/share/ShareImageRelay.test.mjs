@@ -89,7 +89,21 @@ describe('probeShareImage (does the still exist)', () => {
     expect(f.mock.calls[0][1]).toMatchObject({ method: 'HEAD', redirect: 'error' });
     for (const bad of ['http://i.ytimg.com/a.jpg', 'https://evil.example/a.jpg', 'https://10.0.0.1/a.jpg', 'x', null]) expect(await probeShareImage(bad)).toBe(false);
     expect(f).toHaveBeenCalledTimes(2);
+    // Could not tell is not "does not exist": a blip must never be remembered as a 404.
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+    expect(await probeShareImage('https://i.ytimg.com/vi/x/sddefault.jpg')).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => head(503, 'text/html')));
+    expect(await probeShareImage('https://i.ytimg.com/vi/x/sddefault.jpg')).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => head(410, 'text/html')));
     expect(await probeShareImage('https://i.ytimg.com/vi/x/sddefault.jpg')).toBe(false);
+  });
+
+  it('honours an abort signal from the caller', async () => {
+    const { probeShareImage } = await import('./ShareImageRelay.mjs');
+    vi.stubGlobal('fetch', vi.fn((_u, { signal }) => new Promise((_r, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))));
+    const ctl = new AbortController();
+    const pending = probeShareImage('https://i.ytimg.com/vi/x/sddefault.jpg', { signal: ctl.signal });
+    ctl.abort();
+    expect(await pending).toBeNull();
   });
 });

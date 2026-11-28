@@ -350,6 +350,11 @@ describe('share routes', () => {
       expect((await share(bound.app, '/api/v1/share/to/journal/text', 'a note')).status).toBe(200);
     });
 
+    it('a destination that cannot tell yet (early boot) is a retryable 503, not a 403', async () => {
+      const { app } = build({ journal: journalDestination({ allows: () => null, reason: 'unavailable' }) });
+      expect((await share(app, '/api/v1/share/to/journal/text', 'a note')).status).toBe(503);
+    });
+
     it('a share made long ago still reaches the journal; a screen still refuses it', async () => {
       const now = Date.now();
       const journal = journalDestination();

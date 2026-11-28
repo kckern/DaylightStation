@@ -52,4 +52,13 @@ describe('ShareGateway', () => {
   it('refuses a destination that is not one', () => {
     expect(() => new ShareGateway({ destinations: [{ id: 'x' }] })).toThrow();
   });
+
+  it('a destination\'s own binding: true, false, or unknown (null) when it cannot tell yet', () => {
+    const g = new ShareGateway({ destinations: [dest('a'), { ...dest('b'), allows: () => false }, { ...dest('c'), allows: () => null }, { ...dest('d'), allows: () => true }], logger: quiet });
+    expect(g.allows('a', 'k', 'u')).toBe(true);
+    expect(g.allows('b', 'k', 'u')).toBe(false);
+    expect(g.allows('c', 'k', 'u')).toBeNull();
+    expect(g.allows('d', 'k', 'u')).toBe(true);
+    expect(g.allows('none', 'k', 'u')).toBe(false);
+  });
 });

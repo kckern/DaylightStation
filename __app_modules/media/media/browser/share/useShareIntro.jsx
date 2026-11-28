@@ -18,7 +18,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { daylightApiResponse } from '../../../../../frontend/src/lib/api.mjs';
 import { getChildLogger } from '../../../../../frontend/src/lib/logging/singleton.js';
 import { logoUrlFor } from '../provenance/useProvenance.js';
@@ -26,6 +26,8 @@ import { imageNeedsPlate } from '../provenance/logoContrast.js';
 import { ProvenanceHandoff } from '../provenance/ProvenanceHandoff.jsx';
 import { useSceneTimeline } from '../provenance/useSceneTimeline.js';
 import { ShareAcknowledgement } from './ShareAcknowledgement.jsx';
+import { shouldSwapToFile, swapToFile } from './shareFileSwap.js';
+import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -33,6 +35,8 @@ const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
 const SHARE_ID = /^share:(s[0-9a-f]{12})$/;
 /** How often the job is asked while it is fetching: the lines move with each answer. */
 export const SHARE_POLL_MS = 700;
+/** A quickstart share keeps being asked, slowly, until its file is ready (to swap the stream for it). */
+export const SHARE_QUICKSTART_POLL_MS = 3000;
 /** After the hold lifts, the scene holds the first frame this long before the lines meet. */
 export const SHARE_MIN_HOLD_MS = 900;
 /** A job the server no longer knows (it restarted and nobody holds the video) counts as failed after this long. */
@@ -95,8 +99,14 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
           }).catch(() => logger().warn('share-intro.logo-failed', { jobId, provider: p.provider }));
         }
         setState((s) => ({ ...s, key: jobId, job }));
-        if (job.state === 'ready' || job.state === 'failed' || job.state === 'streaming') {
-          logger().info(`share-intro.${job.state}`, { jobId, provider: p?.provider ?? null });
+        const waitingForFile = job.state === 'streaming' && job.quickstart === true && job.fileReady !== true;
+        if (job.state === 'ready' || job.state === 'failed' || (job.state === 'streaming' && !waitingForFile)) {
+          logger().info(`share-intro.${job.state}`, { jobId, provider: p?.provider ?? null, fileReady: job.fileReady === true });
+          return;
+        }
+        if (waitingForFile) {
+          // The stream plays: the intro is done, only the file is awaited.
+          timer = setTimeout(tick, Math.max(pollMs, SHARE_QUICKSTART_POLL_MS));
           return;
         }
       }
@@ -121,9 +131,39 @@ export function ShareScene({ stage, provenance, progress, failed, jobId = null, 
   );
 }
 
+/**
+ * When a quickstart share's file is ready, swap the stream for it at the current position (once).
+ * Retries briefly while the player is seeking, loading or buffering.
+ */
+export function useShareFileSwap(jobId, job) {
+  const swapped = useRef(null);
+  const fileReady = shouldSwapToFile(job);
+  useEffect(() => {
+    if (!jobId || !fileReady || swapped.current === jobId) return undefined;
+    let cancelled = false;
+    let timer = null;
+    let tries = 0;
+    const attempt = () => {
+      if (cancelled) return;
+      const out = swapToFile({ registry: getPlayerSessionRegistry(), jobId });
+      if (out.swapped) {
+        swapped.current = jobId;
+        logger().info('share-intro.file-swap', { jobId });
+        return;
+      }
+      tries += 1;
+      if (out.retry && tries < 20) timer = setTimeout(attempt, 1000);
+      else logger().info('share-intro.file-swap-skipped', { jobId, retry: out.retry });
+    };
+    attempt();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [jobId, fileReady]);
+}
+
 export function useShareIntro({ media }) {
   const jobId = shareJobIdOf(media?.assetId);
   const { job, logo, gone } = useShareJob(jobId);
+  useShareFileSwap(jobId, job);
   const failed = gone || job?.state === 'failed';
   // A quickstart share plays from the stream at once: its background download is not what the lines follow.
   const progress = job ? (job.quickstart ? 1 : Math.max(0, Math.min(1, Number(job.progress) || 0))) : 0;

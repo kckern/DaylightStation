@@ -35,12 +35,16 @@ export class ShareGateway {
   /**
    * Whether a device may send to this destination for this user, by the DESTINATION'S own binding
    * (the share binding admits the phone; the destination may bind devices more narrowly). A
-   * destination that declares no `allows` leaves it to the share binding.
+   * destination that declares no `allows` leaves it to the share binding. `null` = cannot tell yet.
    */
   allows(id, deviceKey, username) {
     const d = this.#destinations.find((x) => x.id === id);
     if (!d) return false;
-    try { return typeof d.allows === 'function' ? d.allows(deviceKey, username) !== false : true; } catch { return false; }
+    if (typeof d.allows !== 'function') return true;
+    try {
+      const answer = d.allows(deviceKey, username);
+      return answer === null ? null : answer !== false;   // null: it cannot tell yet (not built): the send is retryable, not refused
+    } catch { return false; }
   }
 
   /** How old a share to this destination may be (ms), or null for no limit: a note is as good late as early. */

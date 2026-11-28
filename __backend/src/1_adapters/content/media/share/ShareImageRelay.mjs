@@ -53,17 +53,21 @@ export async function fetchShareImage(url, { allowHosts = [] } = {}) {
 
 /**
  * Whether a ytimg still exists (HEAD, 1 s): `maxresdefault` is not made for every video, and a
- * missing one answers 404. Only ytimg hosts over https; anything else is false.
+ * missing one answers 404. true: it exists; false: a definite 404/410; null: could not tell (a
+ * timeout, a network error, another status). Only ytimg hosts over https; anything else is false.
  * @param {string} url
- * @returns {Promise<boolean>}
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<boolean|null>}
  */
-export async function probeShareImage(url) {
+export async function probeShareImage(url, { signal } = {}) {
   let parsed;
   try { parsed = new URL(String(url ?? '')); } catch { return false; }
   const host = parsed.hostname.toLowerCase();
   if (parsed.protocol !== 'https:' || isPrivateHost(host) || !SHARE_IMAGE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return false;
   try {
-    const res = await fetch(parsed, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(1000) });
-    return Boolean(res?.ok) && /^image\//i.test(String(res.headers.get('content-type') || ''));
-  } catch { return false; }
+    const timeout = AbortSignal.timeout(1000);
+    const res = await fetch(parsed, { method: 'HEAD', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
+    if (res?.ok) return /^image\//i.test(String(res.headers.get('content-type') || ''));
+    return res?.status === 404 || res?.status === 410 ? false : null;
+  } catch { return null; }
 }

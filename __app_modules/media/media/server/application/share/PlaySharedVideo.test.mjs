@@ -1245,3 +1245,130 @@ describe('PlaySharedVideo thumbnails: the stills, 16:9 first', () => {
     expect(fetchImage.mock.calls.map(([u]) => u.split('/').pop())).toEqual(['maxresdefault.jpg', 'sddefault.jpg', 'hqdefault.jpg']);
   });
 });
+
+describe('PlaySharedVideo: quickstart review fixes', () => {
+  const LONG = 'https://video.example/v/long';
+  const LONG2 = 'https://video.example/v/long2';
+  const src = (extra = {}) => gatedSource({ durations: { long: 6980, long2: 5000 }, stream: 'youtube:abc', ...extra });
+
+  it('an embed (not a playable stream) is never a quickstart, on ANY target; the embed stays for the failover only', async () => {
+    const source = src();
+    const streamPlayable = vi.fn(async () => false);
+    const { useCase } = build({ source, streamPlayable });
+    const tv = useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    expect(streamPlayable).toHaveBeenCalledWith('youtube:abc');
+    expect(await useCase.status(tv.jobId)).toMatchObject({ state: 'downloading', quickstart: false });
+    // The failover still streams the embed on a screen when the fetch fails.
+    source.calls[0].done({ kind: 'failed', error: 'x', reason: 'error' });
+    await flush();
+    expect((await useCase.status(tv.jobId)).state).toBe('streaming');
+  });
+
+  describe('a length that arrives late', () => {
+    it('re-asks the source and starts the quickstart when the length lands', async () => {
+      const lengths = [null, null, 6980];
+      const source = src();
+      source.preview = vi.fn(async () => ({ title: 'T', durationSec: lengths.length ? lengths.shift() : 6980 }));
+      const { useCase, scheduled } = build({ source });
+      const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      expect((await useCase.status(jobId)).quickstart).toBe(false);
+      const ran = new Set();
+      for (let round = 0; round < 3; round += 1) {
+        for (const r of scheduled.filter((x) => (x.ms === 1500 || x.ms === 5000) && !ran.has(x))) { ran.add(r); r.fn(); await flush(); }
+      }
+      expect(ran.size).toBeGreaterThan(0);
+      expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming', quickstart: true });
+    });
+
+    it('stops asking once the job is no longer downloading', async () => {
+      const source = src();
+      source.preview = vi.fn(async () => ({ title: 'T', durationSec: null }));
+      const { useCase, scheduled } = build({ source });
+      const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      source.calls[0].done();
+      await flush();
+      const before = source.preview.mock.calls.length;
+      scheduled.filter((x) => x.ms === 1500 || x.ms === 5000).forEach((x) => x.fn());
+      await flush();
+      expect(source.preview.mock.calls.length).toBe(before);
+      expect((await useCase.status(jobId)).state).toBe('ready');
+    });
+  });
+
+  describe('a newer share replaces a quickstart job still fetching', () => {
+    it('the older job (streaming, file not ready) is superseded and its fetch cancelled', async () => {
+      const source = src();
+      const { useCase } = build({ source });
+      const a = useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      expect((await useCase.status(a.jobId)).quickstart).toBe(true);
+      const b = useCase.accept({ url: LONG2, target: 'tv' });
+      expect(source.cancel).toHaveBeenCalledWith(a.jobId);
+      expect(await useCase.status(a.jobId)).toMatchObject({ state: 'failed', failure: 'superseded', supersededBy: b.jobId });
+    });
+
+    it('a quickstart job whose file is ready (or on another screen) is left alone', async () => {
+      const source = src();
+      const { useCase } = build({ source });
+      const a = useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      source.calls[0].done();
+      await flush();
+      useCase.accept({ url: LONG2, target: 'tv' });
+      expect((await useCase.status(a.jobId)).state).toBe('streaming');
+      const other = useCase.accept({ url: 'https://video.example/v/long3', target: 'office' });
+      expect((await useCase.status(other.jobId)).state).not.toBe('failed');
+    });
+
+    it('the background fetch is cancelled when the screen has moved on to something else', async () => {
+      const source = src();
+      const { useCase, scheduled, playing } = build({ source, stallMs: 30_000 });
+      const a = useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      scheduled.filter((x) => x.ms === 10_000).forEach((x) => x.fn());
+      expect(source.cancel).not.toHaveBeenCalled();                    // the screen still shows the share
+      playing.tv = 'plex:something-else';
+      scheduled.filter((x) => x.ms === 10_000).forEach((x) => x.fn());
+      expect(source.cancel).toHaveBeenCalledWith(a.jobId);
+    });
+
+    it('a screen whose session cannot be read yet does not cancel the fetch', async () => {
+      const source = src();
+      const { useCase, scheduled } = build({ source, stallMs: 30_000, current: () => null });
+      useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      scheduled.filter((x) => x.ms === 10_000).forEach((x) => x.fn());
+      expect(source.cancel).not.toHaveBeenCalled();
+    });
+  });
+
+  it('retargeting a quickstart job whose file is ready to the phone skips the stream check', async () => {
+    const source = src();
+    const streamPlayable = vi.fn(async () => true);
+    const { useCase } = build({ source, streamPlayable });
+    const a = useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    source.calls[0].done();
+    await flush();
+    streamPlayable.mockClear();
+    streamPlayable.mockImplementation(async () => false);   // an embed now: would refuse
+    expect((await useCase.retry(a.jobId, { target: 'phone' })).ok).toBe(true);
+    expect(streamPlayable).not.toHaveBeenCalled();
+  });
+});
+
+describe('PlaySharedVideo: the heights the screen compares before swapping to the file', () => {
+  it('the status carries fileHeight (when the fetch says) and streamHeight (null when unknown)', async () => {
+    const source = gatedSource({ durations: { long: 6980 }, stream: 'youtube:abc' });
+    const { useCase } = build({ source });
+    const a = useCase.accept({ url: 'https://video.example/v/long', target: 'tv' });
+    await flush();
+    expect(await useCase.status(a.jobId)).toMatchObject({ fileHeight: null, streamHeight: null });
+    source.calls[0].done({ kind: 'downloaded', title: 'T', duration: 6980, media: MEDIA, height: 1080 });
+    await flush();
+    expect(await useCase.status(a.jobId)).toMatchObject({ fileReady: true, fileHeight: 1080, streamHeight: null });
+  });
+});
