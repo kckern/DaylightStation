@@ -124,7 +124,7 @@ final class AutoKeeper implements Player.Listener {
     }
 
     private boolean eligible(MediaItem item) {
-        return AutoKeepRules.eligible(NodeItems.isVideo(item), NodeItems.listId(item), duration(item));
+        return AutoKeepRules.eligible(item.mediaId, NodeItems.isVideo(item), NodeItems.listId(item), duration(item));
     }
 
     private long duration(MediaItem item) {

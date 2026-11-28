@@ -31,6 +31,11 @@ final class AutoKeepRules {
     @Deprecated
     static boolean eligible(String listId, long durationMs) { return eligible(false, listId, durationMs); }
 
+    /** As below, and a shared video ({@code share:}) is never eligible, however long. */
+    static boolean eligible(String mediaId, boolean video, String listId, long durationMs) {
+        return !Ephemeral.isShare(mediaId) && eligible(video, listId, durationMs);
+    }
+
     /** As above, and a video is never eligible: a film streams from home and is never downloaded, whatever its length or list. */
     static boolean eligible(boolean video, String listId, long durationMs) {
         if (video) return false;

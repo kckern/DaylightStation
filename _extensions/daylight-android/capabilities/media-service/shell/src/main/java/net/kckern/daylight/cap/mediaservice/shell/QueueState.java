@@ -133,6 +133,8 @@ final class QueueState {
         @Override public MediaItem read(JSONObject t) {
             if (t == null) return null;
             String id = t.optString("id"), url = t.optString("url");
+            // A shared video is ephemeral: its job is long gone after a restart.
+            if (Ephemeral.isShare(id)) return null;
             if (id.isEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) return null;
             TrackAnswer.Track track = new TrackAnswer.Track(id, url, t.optString("title"), t.optString("artist"),
                     t.optString("album"), t.optString("art").startsWith("https://") ? t.optString("art") : null,

@@ -24,6 +24,9 @@ final class KeepRules {
     /** Whether an item may be kept at all: never a video. */
     static boolean mayKeep(boolean video) { return !video; }
 
+    /** As above, and a shared video ({@code share:}) is never kept either. */
+    static boolean mayKeep(String mediaId, boolean video) { return !video && !Ephemeral.isShare(mediaId); }
+
     private KeepRules() { }
 
     // ── retry ────────────────────────────────────────────────────────────────

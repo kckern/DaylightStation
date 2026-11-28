@@ -583,6 +583,10 @@ final class KeepStore {
     void keep(String mediaId, Consumer<String> done) {
         event("keep.asked", null);
         checked(mediaId);
+        if (Ephemeral.isShare(mediaId)) {
+            if (done != null) done.accept(KeepRules.VIDEO_NOT_KEPT);
+            return;
+        }
         asks.execute(() -> {
             String line;
             boolean started = false;
@@ -1929,7 +1933,7 @@ final class KeepStore {
 
     /** As above; a video ({@code video}) is never kept, whatever its length or list. */
     void autoKeep(boolean video, String trackId, String listId, long heardMs, String trigger, String title, String art) {
-        if (!KeepRules.mayKeep(video)) {
+        if (!KeepRules.mayKeep(trackId, video)) {
             Log.i(TAG, "keep: a video is not kept automatically");
             return;
         }

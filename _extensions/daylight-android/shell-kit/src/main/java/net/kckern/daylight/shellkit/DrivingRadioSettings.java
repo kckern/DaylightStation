@@ -91,6 +91,8 @@ public final class DrivingRadioSettings {
     /** @param longForm a book or a talk: Now playing's Starting frame is a book's from the first draw */
     public void rememberLast(String id, String title, String subtitle, String art, boolean longForm) {
         if (id == null || id.isEmpty()) return;
+        // A shared video is ephemeral: it is never what "played last" offers to resume.
+        if (id.startsWith("share:") || id.startsWith("p:share:") || id.startsWith("c:share:")) return;
         prefs.edit().putString(LAST_ID, id).putString(LAST_TITLE, title == null ? "" : title)
                 .putString(LAST_SUBTITLE, subtitle == null ? "" : subtitle)
                 .putString(LAST_ART, art == null ? "" : art).putBoolean(LAST_LONG, longForm).apply();

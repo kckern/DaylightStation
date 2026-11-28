@@ -1291,6 +1291,7 @@ public final class MediaServiceCapability implements Capability {
      * null otherwise. A later answer is kept as the phone's place for the next play.
      */
     private Long homePlace(String contentId) {
+        if (Ephemeral.isShare(contentId)) return null;
         java.util.concurrent.CompletableFuture<Long> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
                 JSONObject recent = api.recent(100);
@@ -1607,7 +1608,7 @@ public final class MediaServiceCapability implements Capability {
 
     /** A list started playing: name it (its title and cover from the list route) and remember it, off the play path. */
     private void rememberList(String contentId) {
-        if (!ContentId.valid(contentId)) return;
+        if (!ContentId.valid(contentId) || Ephemeral.isShare(contentId)) return;
         listNamer.execute(() -> {
             try {
                 JSONObject l = api.list(contentId, 1, 0);
@@ -1764,6 +1765,7 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "contentId");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         boolean hidden = request.optBoolean("hidden", true);
+        if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", true));
         if (hidden) hides().hide(id, clock.getAsLong()); else hides().unhide(id, clock.getAsLong());
         boolean sent = flushHides();
         return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", sent));
@@ -1865,6 +1867,7 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "contentId");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         boolean finished = request.optBoolean("finished", true);
+        if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("marked", 0));
         JSONObject info = api.info(id);
         JSONObject meta = info == null ? null : info.optJSONObject("metadata");
         String album = meta == null ? "" : Json.str(meta, "albumId");
@@ -1986,6 +1989,8 @@ public final class MediaServiceCapability implements Capability {
     private Outcome event(JSONObject e) throws Exception {
         String id = Json.str(e, "id");
         if (!ContentId.valid(id)) throw new IllegalArgumentException("event needs 'id'");
+        // A shared video is ephemeral: no report, no place kept, nothing heard (Ephemeral).
+        if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("reports", 0));
         List<ProgressReporter.Report> reports = reporter.onEvent(id, Json.str(e, "title"), Json.str(e, "listId"),
                 e.optLong("positionMs", 0), e.optLong("durationMs", 0), Json.str(e, "state"), clock.getAsLong());
         long heard = clock.getAsLong();

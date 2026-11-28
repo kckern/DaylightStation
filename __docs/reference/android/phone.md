@@ -2834,6 +2834,33 @@ play", and with no retry route Try again says "Can't retry from here".
   state:'failed', reason:'phone_unsupported'}`. `destinationId` must be a share destination
   (`phone`, `share`, `share-<target>`); anything else is `bad_request`.
 
+**Share to this phone** (task C7). When the job reads ready or streaming and the target is this
+phone, Now playing asks the normal start path to play `p:share:<job>` (the Starting frame it
+already shows lands when the player reports that item). The payload resolves it like any leaf
+(`GET /api/v1/play/share/<job>`; it is asked for only once the status says ready or streaming):
+a ready job is the fetched mp4 (`mediaUrl` `/api/v1/share/jobs/<id>/media`, with Range), a
+streaming one is the stream item, with its MIME from the format (`hls_video` is HLS). A
+`mediaUrl` that is an object (a stream proxy's `{url}`, `{src}` or `{href}`) is read too; its
+shape was not seen against a live server. Title, cover and length come from the item. The
+queue is that one video (a video kind: no shuffle, repeat or crossfade); when it ends the
+player stops. A job that turns ready while the person is away plays nothing: the poll stops
+with the activity, and a pending play of a share is dropped when the activity stops.
+
+**`share:` is ephemeral on the phone.** `Ephemeral.isShare` (payload and shell, same rule) keeps
+a shared video out of everything that remembers: no progress report (`event` returns 0
+reports; `ProgressReporter`, `PendingProgress`, `HeardHere` ignore it), no place read from
+home, no recent list (`RecentLists`), no Continue hide or card (`ContinueHides`,
+`OfflineContinue`), no mark-finished call, never kept or auto-kept (`KeepRules.mayKeep`,
+`AutoKeepRules.eligible`, `KeepStore.keep`), not restored with a saved queue (`QueueState`), and
+never offered as "Resume what played last". The server marks the item `ephemeral` too, so the
+household watched list does not take it.
+
+**What the phone needs from the server**: the status route with `channel`, `thumbnail`,
+`failure`, `target` and `stage` (task C1/C2), the retry route (C2) and the `share:` play item
+(C3). Against an older server the phone still works: missing status fields read as absent, a
+failure is "That didn't play", the stage is unknown so a screen is watched for 45 s after ready,
+and Try again says "Can't retry from here".
+
 **Not built (deferred).** **Play next** and **Add to queue** for a shared video: the backend's
 share route plays; queue verbs would need device-session queue operations first.
 

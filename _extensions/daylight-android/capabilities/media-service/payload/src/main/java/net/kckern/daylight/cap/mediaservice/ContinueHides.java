@@ -28,7 +28,7 @@ final class ContinueHides {
 
     /** Hidden on this phone at {@code nowMs}; to be sent. */
     synchronized void hide(String contentId, long nowMs) {
-        if (!ContentId.valid(contentId)) return;
+        if (!ContentId.valid(contentId) || Ephemeral.isShare(contentId)) return;
         JSONObject all = read();
         try {
             all.put(contentId, new JSONObject().put("op", "hide").put("at", nowMs));

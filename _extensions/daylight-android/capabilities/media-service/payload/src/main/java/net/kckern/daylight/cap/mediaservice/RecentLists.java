@@ -21,7 +21,7 @@ final class RecentLists {
 
     /** A list started playing. A newer play of the same list moves it to the top. */
     synchronized void record(String contentId, String title, String art, long now) {
-        if (!ContentId.valid(contentId) || title == null || title.isEmpty()) return;
+        if (!ContentId.valid(contentId) || Ephemeral.isShare(contentId) || title == null || title.isEmpty()) return;
         JSONArray before = read();
         JSONArray after = new JSONArray();
         try {

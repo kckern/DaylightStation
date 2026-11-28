@@ -31,6 +31,7 @@ final class OfflineContinue {
         List<JSONObject> rows = new ArrayList<>();
         List<Long> at = new ArrayList<>();
         for (JSONObject k : kept) {
+            if (Ephemeral.isShare(k.optString("contentId"))) continue;
             if (!"book".equals(k.optString("kind")) || !ready.test(k.optString("contentId"))) continue;
             List<Track> tracks = Offline.tracks(k.optJSONArray("tracks"));
             if (tracks.isEmpty()) continue;
