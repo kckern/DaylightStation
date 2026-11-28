@@ -1684,6 +1684,29 @@ One screen, `BrowseActivity` (not exported), in three modes:
   playable on the phone" is `unplayable`: "That video can't play on this phone", with Play on another
   still offered. The waveform, lyrics and chapters requests are not made at open when the tapped
   item is known to be a video (`starting.video`).
+- **A screen's video on the phone's Now playing.** The remote item reads the snapshot's `format`
+  (`video`, `hls_video`, `dash_video`, or a `share:` id) and is a video: no shuffle, repeat or lyrics,
+  the picture's 16:9 frame with the poster (or the video glyph when it has none; never the music note),
+  a title wrapped to two lines. A share this phone started keeps what it knew of it: its cover (the
+  snapshot's thumbnail route may not serve it) and its by-line "channel · Provider" (`ScreenShareHint`;
+  the sheet's hand-off carries the provider), and a snapshot's own `channel`/`provider` are used when
+  present. A screen that reports `position: 0` while it plays no longer freezes the bar or is read as
+  stalled: it counts on from when playing was first seen (`RemoteProgress`). The backend's "Replaced by
+  Automation" note for a share reads "Shared from this phone" (`ScreenSnapshot.noteWords`).
+- **A share to a screen shows the screen's ceremony.** The share is not landed while the screen shows
+  its own intro: the job must be ready or streaming and the screen's position moving
+  (`ScreenShareLanding`; a screen stuck at 0 hands over 10 s after ready). Until then the Starting
+  frame keeps the title, channel and cover, the live line ("Getting the video · 40%", then "Starting on
+  Office…") and a bar that follows the job's progress. A session's own `share.progress` is not read yet.
+- **A seek on a screen holds.** After a seek the bar and time stay at the target while snapshots still
+  carry the old place (`PendingSeek`): released by a snapshot within 3 s of the target from a screen that
+  is not buffering; after 15 s (a buffering screen waits longer, at most 30 s) the screen's position is
+  shown again with "The screen didn't move to 1:20" for 4 s; a second seek replaces the target. The
+  status line says "Seeking to 1:20…" meanwhile. The local player's seek on an HLS stream was not checked.
+- **The share sheet.** Its Android target is "Play on…" (`share_target_label`), never the app's name.
+  While the preview loads the card is a skeleton; when it fails or times out it shows "YouTube video"
+  (or "Video") with the picture YouTube serves for the id (`https://i.ytimg.com/vi/<id>/hqdefault.jpg`,
+  `PreviewFallback`), never the link; a late preview still fills the card until Send.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

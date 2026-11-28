@@ -14,7 +14,12 @@ final class ShareAnswers {
     static final class Preview {
         final String title, channel, thumbnail;
         final int durationSec;
-        Preview(String title, String channel, String thumbnail, int durationSec) {
+        /** The backend's provider word ("youtube"); null when it named none. */
+        final String provider;
+        Preview(String title, String channel, String thumbnail, int durationSec) { this(title, channel, thumbnail, durationSec, null); }
+
+        Preview(String title, String channel, String thumbnail, int durationSec, String provider) {
+            this.provider = provider;
             this.title = title;
             this.channel = channel;
             this.thumbnail = thumbnail;
@@ -29,7 +34,7 @@ final class ShareAnswers {
             if (!reply.optBoolean("ok")) return null;
             JSONObject p = reply.optJSONObject("preview");
             if (p == null) return null;
-            return new Preview(text(p, "title"), text(p, "channel"), text(p, "thumbnail"), p.optInt("durationSec", -1));
+            return new Preview(text(p, "title"), text(p, "channel"), text(p, "thumbnail"), p.optInt("durationSec", -1), text(p, "provider"));
         } catch (Exception unreadable) {
             return null;
         }

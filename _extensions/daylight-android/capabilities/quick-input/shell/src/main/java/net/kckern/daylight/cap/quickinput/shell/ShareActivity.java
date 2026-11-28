@@ -206,6 +206,14 @@ public class ShareActivity extends Activity {
         return "Play on " + t.label;
     }
 
+    /** What Now playing is handed as the share's by-line: the channel, then the provider ("A Channel · YouTube"). */
+    static String handoffChannel(String channel, String provider) {
+        String c = channel == null ? "" : channel.trim();
+        String p = provider == null ? "" : provider.trim();
+        if (!p.isEmpty()) p = p.equalsIgnoreCase("youtube") ? "YouTube" : p.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + p.substring(1);
+        return c.isEmpty() ? p : p.isEmpty() ? c : c + " \u00b7 " + p;
+    }
+
     /** 754 as "12:34", 3723 as "1:02:03"; "" for no length. */
     static String duration(int sec) {
         if (sec <= 0) return "";
@@ -352,7 +360,7 @@ public class ShareActivity extends Activity {
         main.post(() -> {
             if (isFinishing() || isDestroyed()) return;
             boolean changed = got == null ? state.previewFailed()
-                    : state.previewArrived(got.title, got.channel, got.thumbnail, got.durationSec);
+                    : state.previewArrived(got.title, got.channel, got.thumbnail, got.durationSec, got.provider);
             if (changed) render();
         });
     }
@@ -414,13 +422,9 @@ public class ShareActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         ShareSheetState.Preview kind = state.preview();
-        if (kind == ShareSheetState.Preview.NONE) {
-            TextView line = CaptureUi.text(this, preview(text), Type.BODY, t.ink, true);
-            line.setMaxLines(2);
-            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.addView(line, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            return row;
-        }
+        // No preview (yet, or ever): a quiet name and the picture YouTube serves for its id, never the link text.
+        final PreviewFallback quiet = PreviewFallback.of(text);
+        final String thumbUrl = kind == ShareSheetState.Preview.READY ? state.thumbnail() : kind == ShareSheetState.Preview.NONE ? quiet.thumbnail : null;
         int w = CaptureUi.dp(this, 120), h = CaptureUi.dp(this, 68);
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -429,7 +433,7 @@ public class ShareActivity extends Activity {
         thumb.setClipToOutline(true);
         thumb.setContentDescription("Video thumbnail");
         thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        if (kind == ShareSheetState.Preview.READY && thumbnail != null && state.thumbnail() != null && state.thumbnail().equals(thumbnailFor)) {
+        if (thumbUrl != null && thumbnail != null && thumbUrl.equals(thumbnailFor)) {
             thumb.setImageBitmap(thumbnail);
         }
         row.addView(thumb, new LinearLayout.LayoutParams(w, h));
@@ -441,7 +445,7 @@ public class ShareActivity extends Activity {
             words.addView(spaced(bar(t, 0.6f, 12), 8));
             words.setContentDescription("Loading the video’s details");
         } else {
-            String title = state.title() != null ? state.title() : preview(text);
+            String title = state.title() != null ? state.title() : quiet.title;
             TextView name = CaptureUi.text(this, title, Type.BODY, t.ink, true);
             name.setMaxLines(2);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -455,7 +459,7 @@ public class ShareActivity extends Activity {
             }
         }
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        if (kind == ShareSheetState.Preview.READY && state.thumbnail() != null && !state.thumbnail().equals(thumbnailFor)) loadThumbnail(state.thumbnail());
+        if (thumbUrl != null && !thumbUrl.equals(thumbnailFor)) loadThumbnail(thumbUrl);
         return row;
     }
 
@@ -633,7 +637,7 @@ public class ShareActivity extends Activity {
         final String who = owner;
         final String body = text;
         final ShareAnswers.Preview shown = state.preview() == ShareSheetState.Preview.READY
-                ? new ShareAnswers.Preview(state.title(), state.channel(), state.thumbnail(), state.durationSec()) : null;
+                ? new ShareAnswers.Preview(state.title(), state.channel(), state.thumbnail(), state.durationSec(), state.provider()) : null;
         sendKey = key;
         ShareSender.watch(key, sendWatcher);
         net.kckern.daylight.shellkit.UiTelemetry.event("Share", "share.send", new JSONObject());
@@ -732,7 +736,7 @@ public class ShareActivity extends Activity {
 
         @Override public void handoff(String jobId, String target) {
             Intent intent = ShareHandoff.intent(app, jobId, target, shown == null ? null : shown.title,
-                    shown == null ? null : shown.thumbnail, shown == null ? null : shown.channel, shown == null ? -1 : shown.durationSec);
+                    shown == null ? null : shown.thumbnail, shown == null ? null : handoffChannel(shown.channel, shown.provider), shown == null ? -1 : shown.durationSec);
             boolean opened = false;
             if (intent != null) {
                 try { app.startActivity(intent); opened = true; } catch (RuntimeException noScreen) { opened = false; }

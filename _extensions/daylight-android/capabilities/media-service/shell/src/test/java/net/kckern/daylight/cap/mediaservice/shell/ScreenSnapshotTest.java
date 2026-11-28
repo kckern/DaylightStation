@@ -104,4 +104,55 @@ public class ScreenSnapshotTest {
         assertEquals("Daylight is starting", ScreenSnapshot.unreachable("Daylight is starting").statusLine("Office"));
         assertFalse(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":503}")).failed());
     }
+
+    /** The office screen's session for a share started from the phone (2026-11-28): position 0 while playing, a routine origin. */
+    private static final String SHARE_NOW = "{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\",\"position\":0,"
+            + "\"currentItem\":{\"contentId\":\"share:sd640c2fb5e34\",\"format\":\"video\",\"title\":\"A Song (Official Video) (4K Remaster)\","
+            + "\"thumbnail\":\"https://home.example/api/v1/share/jobs/sd640c2fb5e34/thumbnail\",\"duration\":213,"
+            + "\"contentTimeline\":{\"expectedEndSeconds\":213}},"
+            + "\"queue\":{\"items\":[{\"contentId\":\"share:sd640c2fb5e34\",\"queueItemId\":\"q1\",\"title\":\"Shared video\"}],\"currentIndex\":0},"
+            + "\"meta\":{\"origin\":{\"kind\":\"routine\",\"name\":\"Automation\"}},"
+            + "\"config\":{\"shuffle\":false,\"repeat\":\"off\",\"volume\":40},"
+            + "\"controls\":{\"notes\":[{\"kind\":\"replaced\",\"at\":\"2026-11-28T10:00:00Z\",\"label\":\"Replaced by Automation\"}]}}}";
+
+    @Test public void aRemoteShareIsAVideoWhateverItsFormatCalledItself() throws Exception {
+        ScreenSnapshot.Entry e = ScreenSnapshot.parse(new JSONObject(SHARE_NOW)).currentEntry();
+        assertTrue(e.video);
+        assertEquals("video", e.format);
+        for (String format : new String[] { "hls_video", "dash_video" }) {
+            JSONObject r = new JSONObject(SHARE_NOW);
+            r.getJSONObject("snapshot").getJSONObject("currentItem").put("format", format);
+            assertTrue(format, ScreenSnapshot.parse(r).currentEntry().video);
+        }
+        JSONObject music = new JSONObject(SHARE_NOW);
+        music.getJSONObject("snapshot").getJSONObject("currentItem").put("format", "audio").put("contentId", "plex:5");
+        music.getJSONObject("snapshot").getJSONObject("queue").getJSONArray("items").getJSONObject(0).put("contentId", "plex:5");
+        assertFalse(ScreenSnapshot.parse(music).currentEntry().video);
+    }
+
+    @Test public void aSharedItemIsAVideoEvenWithNoFormat() throws Exception {
+        JSONObject r = new JSONObject(SHARE_NOW);
+        r.getJSONObject("snapshot").getJSONObject("currentItem").remove("format");
+        assertTrue(ScreenSnapshot.parse(r).currentEntry().video);
+    }
+
+    @Test public void aChannelAndProviderThatTheSnapshotCarriesAreRead() throws Exception {
+        JSONObject r = new JSONObject(SHARE_NOW);
+        r.getJSONObject("snapshot").getJSONObject("currentItem").put("channel", "A Channel").put("provider", "youtube");
+        ScreenSnapshot.Entry e = ScreenSnapshot.parse(r).currentEntry();
+        assertEquals("A Channel", e.channel);
+        assertEquals("youtube", e.provider);
+        assertEquals("", ScreenSnapshot.parse(new JSONObject(SHARE_NOW)).currentEntry().channel);
+    }
+
+    @Test public void theReplacedNoteOfAShareReadsAsTheShareNotAnInternalName() throws Exception {
+        ScreenSnapshot s = ScreenSnapshot.parse(new JSONObject(SHARE_NOW));
+        assertEquals("replaced", s.noteKind);
+        assertEquals("routine", s.originKind);
+        assertEquals("Shared from this phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), true));
+        assertEquals("a share from elsewhere", "Shared video", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false));
+        assertEquals("another note is its own label", "Paused by Phone", ScreenSnapshot.noteWords("Paused by Phone", "paused", s.currentEntry(), true));
+        ScreenSnapshot.Entry music = new ScreenSnapshot.Entry("q", "plex:5", "A song", "", 1000);
+        assertEquals("a replaced note on music is left as the backend words it", "Replaced by Automation", ScreenSnapshot.noteWords("Replaced by Automation", "replaced", music, true));
+    }
 }

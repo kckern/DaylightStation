@@ -27,7 +27,8 @@ public class ShareWordsTest {
         assertEquals("Fetching…", ShareWords.line(ShareJobState.start(), true, ""));
         assertEquals("Fetching 40%", ShareWords.line(of("{\"state\":\"downloading\",\"progress\":0.4}"), true, ""));
         assertEquals("Fetching 99%", ShareWords.line(of("{\"state\":\"downloading\",\"progress\":0.999}"), true, ""));
-        assertEquals("Fetching 40%", ShareWords.line(of("{\"state\":\"downloading\",\"progress\":0.4}"), false, "Office"));
+        assertEquals("a screen's share reads as the screen's own ceremony", "Getting the video \u00b7 40%", ShareWords.line(of("{\"state\":\"downloading\",\"progress\":0.4}"), false, "Office"));
+        assertEquals("Getting the video\u2026", ShareWords.line(ShareJobState.start(), false, "Office"));
         assertEquals("Starting…", ShareWords.line(of("{\"state\":\"ready\"}"), true, ""));
         assertEquals("Starting on Office…", ShareWords.line(of("{\"state\":\"ready\"}"), false, "Office"));
         assertEquals("Streaming instead", ShareWords.line(of("{\"state\":\"streaming\"}"), true, ""));

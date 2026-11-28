@@ -133,4 +133,23 @@ public class ShareActivityTest {
         assertEquals(2, ShareActivity.thumbnailSample(960, 540));
         assertEquals("a tall one is sampled down by its height", 4, ShareActivity.thumbnailSample(200, 2000));
     }
+
+    /** What the phone hands the Now playing of a share: the channel, and the provider after it. */
+    @Test public void theHandoffsBylineIsChannelThenProvider() {
+        assertEquals("A Channel \u00b7 YouTube", ShareActivity.handoffChannel("A Channel", "youtube"));
+        assertEquals("YouTube", ShareActivity.handoffChannel("", "youtube"));
+        assertEquals("A Channel", ShareActivity.handoffChannel("A Channel", null));
+        assertEquals("", ShareActivity.handoffChannel(null, null));
+    }
+
+    @Test public void theSharesActivityLabelIsTheQuestionNotTheApp() throws Exception {
+        String manifest = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/main/AndroidManifest.xml")), java.nio.charset.StandardCharsets.UTF_8);
+        int at = manifest.indexOf("shell.ShareActivity\"");
+        String tag = manifest.substring(at, manifest.indexOf(">", at));
+        assertTrue(tag, tag.contains("android:label=\"@string/share_target_label\""));
+        assertFalse(tag.contains("appLabel"));
+        String strings = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/main/res/values/share_strings.xml")), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(strings.contains(">Play on\u2026<"));
+        assertFalse(strings.toLowerCase().contains("daylight"));
+    }
 }

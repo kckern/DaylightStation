@@ -88,6 +88,12 @@ final class ShareRun {
 
     String art() { return !start.art.isEmpty() ? start.art : ShareStart.cover(state.thumbnail); }
 
+    /** The Starting frame's bar: the job's progress (ScreenShareLanding.fraction). */
+    float fraction() { return ScreenShareLanding.fraction(state.kind, state.progress); }
+
+    /** ms the job has read ready at {@code now}, or -1. */
+    long readyFor(long now) { return state.readyAt < 0 ? -1 : Math.max(0, now - state.readyAt); }
+
     String channel() { return !start.channel.isEmpty() ? start.channel : state.channel; }
 
     boolean failed() { return !localFailure.isEmpty() || state.terminal(); }

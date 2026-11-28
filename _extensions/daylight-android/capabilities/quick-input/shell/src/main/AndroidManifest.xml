@@ -73,7 +73,7 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:label="${appLabel}"
+            android:label="@string/share_target_label"
             android:launchMode="standard"
             android:taskAffinity=""
             android:theme="@style/Theme.Daylight.Dialog">

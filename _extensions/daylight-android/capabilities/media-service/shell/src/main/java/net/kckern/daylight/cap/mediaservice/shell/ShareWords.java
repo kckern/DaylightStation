@@ -39,6 +39,8 @@ final class ShareWords {
         switch (s.kind) {
             case FETCHING: {
                 int percent = Math.min(99, Math.round(s.progress * 100));
+                // A screen shows its own fetch (the intro): the phone says the same thing it does.
+                if (!phone) return percent <= 0 ? "Getting the video\u2026" : "Getting the video \u00b7 " + percent + "%";
                 return percent <= 0 ? "Fetching…" : "Fetching " + percent + "%";
             }
             case UNREACHABLE:

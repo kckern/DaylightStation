@@ -33,7 +33,7 @@ final class ShareSheetState {
     private final long previewStartedAt;
 
     private Preview preview = Preview.LOADING;
-    private String title, channel, thumbnail;
+    private String title, channel, thumbnail, provider;
     private int durationSec = -1;
 
     private Destinations destinations = Destinations.LOADING;
@@ -54,6 +54,10 @@ final class ShareSheetState {
 
     /** The preview came. Ignored once Send was tapped, and once a preview was already taken. */
     boolean previewArrived(String title, String channel, String thumbnail, int durationSec) {
+        return previewArrived(title, channel, thumbnail, durationSec, null);
+    }
+
+    boolean previewArrived(String title, String channel, String thumbnail, int durationSec, String provider) {
         if (send != Send.IDLE || preview == Preview.READY) return false;
         boolean any = !blank(title) || !blank(channel) || durationSec > 0;
         if (!any) {
@@ -63,6 +67,7 @@ final class ShareSheetState {
         }
         this.title = blank(title) ? null : title.trim();
         this.channel = blank(channel) ? null : channel.trim();
+        this.provider = blank(provider) ? null : provider.trim();
         this.thumbnail = blank(thumbnail) ? null : thumbnail.trim();
         this.durationSec = durationSec > 0 ? durationSec : -1;
         preview = Preview.READY;
@@ -86,6 +91,7 @@ final class ShareSheetState {
     Preview preview() { return preview; }
     String title() { return title; }
     String channel() { return channel; }
+    String provider() { return provider; }
     String thumbnail() { return thumbnail; }
     int durationSec() { return durationSec; }
 

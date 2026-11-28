@@ -27,13 +27,28 @@ final class ScreenSnapshot {
         final String title;
         final String thumbnail;
         final long durationMs;
+        /** The item's format as the screen says it: video, hls_video, dash_video, audio… or "". */
+        final String format;
+        /** A film, an episode or a shared video: it shows a picture, never music's controls. */
+        final boolean video;
+        /** What the snapshot says about who made it and where it is from; "" when it does not. */
+        final String channel, provider;
 
         Entry(String queueItemId, String contentId, String title, String thumbnail, long durationMs) {
+            this(queueItemId, contentId, title, thumbnail, durationMs, "", "", "");
+        }
+
+        Entry(String queueItemId, String contentId, String title, String thumbnail, long durationMs,
+              String format, String channel, String provider) {
             this.queueItemId = queueItemId;
             this.contentId = contentId;
             this.title = title;
             this.thumbnail = thumbnail;
             this.durationMs = durationMs;
+            this.format = format == null ? "" : format;
+            this.video = isVideoFormat(this.format) || (contentId != null && contentId.startsWith("share:"));
+            this.channel = channel == null ? "" : channel;
+            this.provider = provider == null ? "" : provider;
         }
     }
 
@@ -49,11 +64,20 @@ final class ScreenSnapshot {
     final int volume;
     /** The newest note the screen shows ("Paused by Phone"), or empty. */
     final String note;
+    /** The newest note's kind ("replaced", "paused"…) and the session's origin kind ("routine", "device"…); "" when absent. */
+    final String noteKind, originKind;
     /** When the screen last reported, for an OFF screen; else empty. */
     final String lastSeenAt;
 
     private ScreenSnapshot(Reach reach, String state, List<Entry> entries, int current, long positionMs,
             boolean shuffle, String repeat, int volume, String note, String lastSeenAt) {
+        this(reach, state, entries, current, positionMs, shuffle, repeat, volume, note, "", "", lastSeenAt);
+    }
+
+    private ScreenSnapshot(Reach reach, String state, List<Entry> entries, int current, long positionMs,
+            boolean shuffle, String repeat, int volume, String note, String noteKind, String originKind, String lastSeenAt) {
+        this.noteKind = noteKind;
+        this.originKind = originKind;
         this.reach = reach;
         this.state = state;
         this.entries = Collections.unmodifiableList(entries);
@@ -115,7 +139,8 @@ final class ScreenSnapshot {
             JSONObject best = playing ? currentItem : item;
             entries.add(new Entry(id, item.optString("contentId", best.optString("contentId", "")),
                     title(best, item), best.optString("thumbnail", item.optString("thumbnail", "")),
-                    seconds(best.opt("duration"), seconds(item.opt("duration"), -1))));
+                    seconds(best.opt("duration"), seconds(item.opt("duration"), -1)),
+                    first(best, item, "format"), first(best, item, "channel"), first(best, item, "provider")));
             if (playing) currentIndex = entries.size() - 1;
         }
         if (currentIndex >= entries.size()) currentIndex = -1;
@@ -129,7 +154,8 @@ final class ScreenSnapshot {
             String id = currentItem.optString("queueItemId", "");
             entries.add(0, new Entry(id.isEmpty() ? "current:" + currentItem.optString("contentId", "") : id,
                     currentItem.optString("contentId", ""), title(currentItem, null),
-                    currentItem.optString("thumbnail", ""), seconds(currentItem.opt("duration"), -1)));
+                    currentItem.optString("thumbnail", ""), seconds(currentItem.opt("duration"), -1),
+                    first(currentItem, null, "format"), first(currentItem, null, "channel"), first(currentItem, null, "provider")));
             currentIndex = 0;
         }
 
@@ -140,6 +166,7 @@ final class ScreenSnapshot {
                 config != null && config.optBoolean("shuffle", false),
                 config == null ? "off" : config.optString("repeat", "off"),
                 volume > 100 ? 100 : volume, newestNote(snap.optJSONObject("controls")),
+                newestNoteKind(snap.optJSONObject("controls")), originKind(snap.optJSONObject("meta")),
                 reply.optString("lastSeenAt", ""));
     }
 
@@ -148,7 +175,10 @@ final class ScreenSnapshot {
     Entry currentEntry() { return current >= 0 && current < entries.size() ? entries.get(current) : null; }
 
     /** The line the player shows under the transport when it is not plain playback. */
-    String statusLine(String screenName) {
+    String statusLine(String screenName) { return statusLine(screenName, false); }
+
+    /** {@code startedHere}: this phone started the share on the screen (its note then says so). */
+    String statusLine(String screenName, boolean startedHere) {
         switch (reach) {
             case OFF: return screenName + " is off";
             case NOT_ON: return screenName + " is not on";
@@ -156,8 +186,47 @@ final class ScreenSnapshot {
             case ERROR: return "Home could not answer for " + screenName;
             case IDLE: return "Nothing playing on " + screenName;
             // A note says why playback stopped ("Paused by Phone"); while the screen plays it is history.
-            default: return "playing".equals(state) ? "" : note;
+            default: return "playing".equals(state) ? "" : noteWords(note, noteKind, currentEntry(), startedHere);
         }
+    }
+
+    static boolean isVideoFormat(String format) {
+        return "video".equals(format) || "hls_video".equals(format) || "dash_video".equals(format);
+    }
+
+    private static String first(JSONObject best, JSONObject fallback, String key) {
+        String v = best == null ? "" : best.optString(key, "");
+        if (v.isEmpty() && fallback != null) v = fallback.optString(key, "");
+        return v == null || "null".equals(v) ? "" : v;
+    }
+
+    private static String originKind(JSONObject meta) {
+        JSONObject origin = meta == null ? null : meta.optJSONObject("origin");
+        return origin == null ? "" : origin.optString("kind", "");
+    }
+
+    private static String newestNoteKind(JSONObject controls) {
+        JSONArray notes = controls == null ? null : controls.optJSONArray("notes");
+        String kind = "", at = "";
+        for (int i = 0; notes != null && i < notes.length(); i++) {
+            JSONObject n = notes.optJSONObject(i);
+            if (n == null) continue;
+            String when = n.optString("at", "");
+            if (kind.isEmpty() || when.compareTo(at) > 0) { kind = n.optString("kind", ""); at = when; }
+        }
+        return kind;
+    }
+
+    /**
+     * What a note says on the phone. "Replaced by Automation" names a routine, not a person: for a shared
+     * video it is the share ("Shared from this phone" when this phone started it). Any other note is the
+     * backend's own label.
+     */
+    static String noteWords(String label, String noteKind, Entry current, boolean startedHere) {
+        if ("replaced".equals(noteKind) && current != null && current.contentId.startsWith("share:")) {
+            return startedHere ? "Shared from this phone" : "Shared video";
+        }
+        return label;
     }
 
     private static String title(JSONObject best, JSONObject fallback) {

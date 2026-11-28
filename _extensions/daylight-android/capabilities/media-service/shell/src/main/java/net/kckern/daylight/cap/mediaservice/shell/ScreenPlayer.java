@@ -80,6 +80,19 @@ final class ScreenPlayer extends SimpleBasePlayer {
     private long snapAt;
     /** The screen says it plays but its position has not moved between two answers. */
     private boolean stalled;
+    /** A screen that reports position 0 for what it plays is carried forward, not frozen (RemoteProgress). */
+    private final RemoteProgress progress = new RemoteProgress();
+    /** A seek sent to the screen that it has not finished: the bar stays at the target meanwhile (PendingSeek). */
+    private final PendingSeek pendingSeek = new PendingSeek();
+    /** While a seek is held (and for the timeout line after it) the state and status are re-read every second. */
+    private final Runnable seekTick = new Runnable() {
+        @Override public void run() {
+            invalidateState();
+            publishStatus();
+            long now = SystemClock.elapsedRealtime();
+            if (pendingSeek.held(now) || !pendingSeek.line(now).isEmpty()) main.postDelayed(this, 1000);
+        }
+    };
     private long generation;
     private boolean reading;
     private String commandLine = "";
@@ -198,12 +211,19 @@ final class ScreenPlayer extends SimpleBasePlayer {
             missLine = "";
         }
         ScreenSnapshot.Entry before = snap.currentEntry(), now = answer.currentEntry();
-        stalled = "playing".equals(answer.state) && "playing".equals(snap.state) && before != null && now != null
-                && before.queueItemId.equals(now.queueItemId) && answer.positionMs == snap.positionMs;
         snap = answer;
         snapAt = SystemClock.elapsedRealtime();
+        pendingSeek.onSnapshot(answer.positionMs, answer.state, snapAt);
+        progress.onAnswer(now == null ? "" : now.queueItemId, "playing".equals(answer.state) && answer.online(), answer.positionMs, snapAt);
+        stalled = "playing".equals(answer.state) && !progress.moving();
         invalidateState();
         publishStatus();
+    }
+
+    /** Whether the share on the screen is one this phone started (it has the hand-off's art and by-line). */
+    private boolean startedHere() {
+        ScreenSnapshot.Entry e = snap.currentEntry();
+        return e != null && ScreenShareHint.of(e.contentId) != null;
     }
 
     /** What the screen is doing now (idle, off, …): the player shows a different stage for each. */
@@ -212,8 +232,9 @@ final class ScreenPlayer extends SimpleBasePlayer {
     private void publishStatus() {
         String line = unconfirmed ? "Checking " + name + "…"
                 : misses > 0 && !missLine.isEmpty() ? missLine
+                : !pendingSeek.line(SystemClock.elapsedRealtime()).isEmpty() ? pendingSeek.line(SystemClock.elapsedRealtime())
                 : !commandLine.isEmpty() && SystemClock.elapsedRealtime() - commandLineAt < COMMAND_LINE_MS
-                ? commandLine : snap.statusLine(name);
+                ? commandLine : snap.statusLine(name, startedHere());
         if (line.equals(shownLine)) return;
         shownLine = line;
         status.changed(line);
@@ -247,9 +268,17 @@ final class ScreenPlayer extends SimpleBasePlayer {
     }
 
     private MediaItemData item(ScreenSnapshot.Entry e) {
+        String by = e.video ? ScreenShareHint.byline(e, name) : name;
         MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                .setTitle(e.title).setArtist(name).setDisplayTitle(e.title);
-        if (e.thumbnail.startsWith("https://")) meta.setArtworkUri(Uri.parse(e.thumbnail));
+                .setTitle(e.title).setArtist(by).setDisplayTitle(e.title);
+        // A video says so (Now playing then shows its poster, not music's controls); a share this phone started keeps its own art.
+        if (e.video) {
+            android.os.Bundle extras = new android.os.Bundle();
+            extras.putBoolean(NodeItems.EXTRA_VIDEO, true);
+            meta.setExtras(extras);
+        }
+        String art = ScreenShareHint.art(e);
+        if (art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art));
         MediaItem media = new MediaItem.Builder().setMediaId(e.contentId).setMediaMetadata(meta.build()).build();
         return new MediaItemData.Builder(e.queueItemId)
                 .setMediaItem(media)
@@ -260,13 +289,13 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     /** The screen's position carried forward while it plays; capped at the item's length. */
     private PositionSupplier position() {
-        long at = snap.positionMs;
-        // Carried forward only while the screen's own reports move; a screen stuck at one
-        // position is shown stuck, not ticking up and snapping back at every answer.
+        // Carried forward only while the screen's own reports move (or it says 0 while playing); a screen
+        // stuck at one position is shown stuck, not ticking up and snapping back at every answer.
         boolean moving = "playing".equals(snap.state) && snap.online() && !stalled;
-        if (moving) at += SystemClock.elapsedRealtime() - snapAt;
         ScreenSnapshot.Entry current = snap.currentEntry();
-        if (current != null && current.durationMs > 0) at = Math.min(at, current.durationMs);
+        long nowMs = SystemClock.elapsedRealtime();
+        if (pendingSeek.held(nowMs)) return PositionSupplier.getConstant(pendingSeek.shown(snap.positionMs, nowMs));
+        long at = progress.positionAt(nowMs, snap.positionMs, snapAt, current == null ? 0 : current.durationMs);
         return moving ? PositionSupplier.getExtrapolating(at, 1f) : PositionSupplier.getConstant(at);
     }
 
@@ -313,6 +342,14 @@ final class ScreenPlayer extends SimpleBasePlayer {
     }
 
     @Override protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
+        // A seek within the item: the bar stays at the target until the screen has really moved there.
+        if ((seekCommand == COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM || (seekCommand == COMMAND_SEEK_TO_MEDIA_ITEM && mediaItemIndex == getCurrentMediaItemIndex()))
+                && positionMs >= 0) {
+            pendingSeek.begin(positionMs, SystemClock.elapsedRealtime());
+            main.removeCallbacks(seekTick);
+            main.postDelayed(seekTick, 1000);
+            publishStatus();
+        }
         return send(ScreenCommands.seek(device, shownIds(), getCurrentMediaItemIndex(), mediaItemIndex, positionMs, seekCommand));
     }
 

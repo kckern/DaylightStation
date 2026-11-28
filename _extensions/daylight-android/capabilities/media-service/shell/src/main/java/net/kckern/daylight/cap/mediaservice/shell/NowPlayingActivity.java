@@ -977,7 +977,9 @@ public class NowPlayingActivity extends Activity {
 
     private void renderVideoStage() {
         VideoStage.State state = videoStage.state();
-        boolean video = state != VideoStage.State.HIDDEN;
+        // A screen's video has no surface here: its poster in the picture's 16:9 frame, never music's square cover.
+        boolean remoteVideo = remote() && isVideo();
+        boolean video = state != VideoStage.State.HIDDEN || remoteVideo;
         MediaController c = controller;
         androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
         if (c != null) videoStage.onTick(c.isPlaying(), size.width > 0 && size.height > 0, SystemClock.elapsedRealtime());
@@ -991,7 +993,7 @@ public class NowPlayingActivity extends Activity {
         // While home repairs a refused source the overlay says so, with the time and no Try again (VideoErrorLadder).
         String heal = VideoHeal.notice();
         lastHealNotice = heal;
-        boolean healing = !heal.isEmpty() && video;
+        boolean healing = !heal.isEmpty() && video && !remoteVideo;
         errorWords.setText(healing ? heal : "Couldn\u2019t play this video");
         errorRetry.setVisibility(healing ? View.GONE : View.VISIBLE);
         videoError.setVisibility(state == VideoStage.State.ERROR || healing ? View.VISIBLE : View.GONE);
@@ -1006,7 +1008,7 @@ public class NowPlayingActivity extends Activity {
             art.setAlpha(1f);
         }
         if (!video && controlsDim) setControlsDim(false);
-        artFrame.setContentDescription(video ? "Video. Tap to dim or show the controls"
+        artFrame.setContentDescription(video && !remoteVideo ? "Video. Tap to dim or show the controls"
                 : "Cover. Tap for lyrics; swipe left for next, right for previous");
     }
 
@@ -1560,6 +1562,8 @@ public class NowPlayingActivity extends Activity {
     }
 
     private void beginShare(ShareStart s) {
+        // What this phone knows of its share goes to the screen's own view of it: the cover and "channel · Provider".
+        if (!s.onThisPhone()) ScreenShareHint.put(s.contentId(), s.art, s.channel);
         main.removeCallbacks(sharePoll);
         shareAsked = false;
         // A play of the previous share still waiting for the controller must not start under this one.
@@ -1964,6 +1968,15 @@ public class NowPlayingActivity extends Activity {
         render();
     }
 
+    /**
+     * A share on a screen has not landed while the screen shows its own intro: the job must be ready and the
+     * screen's position moving (ScreenShareLanding). Anything else lands as before.
+     */
+    private boolean screenShareMayLand(MediaController c, long nowMs) {
+        if (starting == null || !starting.isShare() || share == null || share.onThisPhone() || !remote()) return true;
+        return ScreenShareLanding.landed(true, share.state().kind, Math.max(0, c.getCurrentPosition()), share.readyFor(nowMs));
+    }
+
     private void render() {
         MediaController c = controller;
         MediaMetadata meta = c == null ? MediaMetadata.EMPTY : c.getMediaMetadata();
@@ -1971,7 +1984,7 @@ public class NowPlayingActivity extends Activity {
         long nowMs = SystemClock.elapsedRealtime();
         if (starting != null && !starting.target.equals(target)) starting = null;
         notePrevious(c);
-        if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta)) {
+        if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta) && screenShareMayLand(c, nowMs)) {
             note("player.started", "ms", nowMs - starting.askedAt);
             // The shared video has landed: its run is done (no replay on a recreation, no more polling).
             if (starting.isShare() && share != null) { share.onLanded(); main.removeCallbacks(sharePoll); }
@@ -2304,7 +2317,8 @@ public class NowPlayingActivity extends Activity {
         if (starting != null) {
             // Nothing of the old item's time shows under the new title.
             wave.setEnabled(false);
-            wave.setFraction(0f, "");
+            // A share's bar follows the job's fetch (the screen's intro shows the same fraction).
+            wave.setFraction(starting.isShare() && share != null ? share.fraction() : 0f, "");
             elapsed.setText("");
             remaining.setText("");
             main.postDelayed(ticker, 200);

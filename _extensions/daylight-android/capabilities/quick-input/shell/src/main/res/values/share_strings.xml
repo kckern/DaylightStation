@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What the system's share sheet and this sheet's header call the target: the question, never the app's name. -->
+    <string name="share_target_label">Play on…</string>
+</resources>
