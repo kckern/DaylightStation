@@ -84,3 +84,43 @@ describe('PlexProxyAdapter transcode segment refusals', () => {
     expect(a.getErrorReplacement('/library/metadata/1/thumb/2', 404)).toBeNull();
   });
 });
+
+// 2026-11-27: a re-encode delivered at ~0.68x real time and the proxy logged no
+// throughput for it — only direct-play files were metered. Segments now are,
+// per transcode session; the adapter names the session and the segment.
+describe('PlexProxyAdapter.classifyMeteredPath', () => {
+  const a = adapter();
+
+  it('names an HLS .ts segment: session, variant, index, the requested 3 s', () => {
+    expect(a.classifyMeteredPath('/video/:/transcode/universal/session/abc-123/base/00012.ts?X-Plex-Token=t'))
+      .toEqual({
+        kind: 'segment', sessionKey: 'abc-123', track: 'base', index: 12,
+        mediaSeconds: 3, mediaSecondsSource: 'requested',
+      });
+  });
+
+  it('names a DASH .m4s segment (behind the proxy prefix) without claiming a duration', () => {
+    expect(a.classifyMeteredPath('/api/v1/proxy/plex/video/:/transcode/universal/session/abc-123/0/12.m4s'))
+      .toEqual({
+        kind: 'segment', sessionKey: 'abc-123', track: '0', index: 12,
+        mediaSeconds: null, mediaSecondsSource: null,
+      });
+  });
+
+  it('does not count init headers, playlists, decisions or start URLs as segments', () => {
+    for (const path of [
+      '/video/:/transcode/universal/session/abc-123/base/header',
+      '/video/:/transcode/universal/session/abc-123/0/header',
+      '/video/:/transcode/universal/session/abc-123/base/index.m3u8',
+      '/video/:/transcode/universal/start.m3u8?path=x',
+      '/video/:/transcode/universal/start.mpd?path=x',
+      '/video/:/transcode/universal/decision?path=x',
+      '/video/:/transcode/universal/session/abc-123/base/init.m4s',
+    ]) expect(a.classifyMeteredPath(path)).toBeNull();
+  });
+
+  it('classifies a direct-play part as a stream, anything else as nothing', () => {
+    expect(a.classifyMeteredPath('/library/parts/762015/1788293067/file.mp4')).toEqual({ kind: 'stream' });
+    expect(a.classifyMeteredPath('/library/metadata/1')).toBeNull();
+  });
+});

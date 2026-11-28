@@ -57,11 +57,12 @@ import { createWatchCompletionRules } from "#shared/contracts/media/watchComplet
  * @param {import('#system/proxy/ProxyService.mjs').ProxyService} [config.proxyService] - Proxy service for external services
  * @param {import('#apps/content/usecases/ComposePresentationUseCase.mjs').ComposePresentationUseCase} [config.composePresentationUseCase] - Use case for composing presentations
  * @param {Object<string, string>} [config.prefixAliases] - Prefix aliases (e.g., { hymn: 'singalong:hymn' })
+ * @param {Object} [config.playbackRiskMemory] - createPlaybackRiskMemory() result (start rungs + outcomes route)
  * @param {Object} [config.logger] - Logger instance
  * @returns {Object} Router configuration
  */
 export function createApiRouters(config) {
-  const { viewerForRequest, resourceAliases, registry, sequenceStore = null, mediaProgressMemory, progressSyncService, progressSyncSources, menuMemoryRepository, cacheBasePath, dataPath, mediaBasePath, proxyService, retroarchProxy, composePresentationUseCase, configService, prefixAliases = {}, savedQueryService = null, eventBus = null, lessonGoodFaithGateway = null, presenceLadderNotifier = null, economyService = null, reportPlaybackSession = null, playLedger = null, isKnownSpotDevice = null, libbyStreamService = null, libbyCoverService = null, logger = console } = config;
+  const { viewerForRequest, resourceAliases, registry, sequenceStore = null, mediaProgressMemory, progressSyncService, progressSyncSources, menuMemoryRepository, cacheBasePath, dataPath, mediaBasePath, proxyService, retroarchProxy, composePresentationUseCase, configService, prefixAliases = {}, savedQueryService = null, eventBus = null, lessonGoodFaithGateway = null, presenceLadderNotifier = null, economyService = null, reportPlaybackSession = null, playLedger = null, isKnownSpotDevice = null, libbyStreamService = null, libbyCoverService = null, playbackRiskMemory = null, logger = console } = config;
 
   const { contentCatalog, contentIdResolver, aliasResolver, contentQueryService, siblingsService } = createContentQueryContext({ prefixAliases, registry, logger, configService, mediaProgressMemory });
 
@@ -105,7 +106,7 @@ export function createApiRouters(config) {
 
   const { contentDiscovery, listBrowse, itemService } = createContentBrowseOperations({ contentCatalog, logger, contentIdResolver, contentQueryService, menuMemory });
 
-  const { playbackReadService } = createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, configService, logger });
+  const { playbackReadService } = createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, configService, riskMemory: playbackRiskMemory?.riskMemory ?? null, logger });
 
   const { proxyLogger, proxyMediaService, mintPlaybackStream, compositeHeroService, dynamicStreamService, remoteThumbnailService } = createCatalogProxyServices({ logger, mediaBasePath, registry, proxyService, configService, retroarchProxy });
   const passthroughHandlers = createProxyPassthroughHandlers(proxyService);
@@ -127,6 +128,8 @@ export function createApiRouters(config) {
       }),
       localContent: createLocalContentRouter({ localContentService: legacyLocalContentService }),
       play: createPlayRouter({ recordPlaybackProgress, playbackReadService, logger }),
+      // POST /playback/outcomes: what the client quality ladder learned (risk memory).
+      ...(playbackRiskMemory?.outcomesRouter ? { playback: playbackRiskMemory.outcomesRouter } : {}),
       list: createListRouter({ browseCatalog, listBrowse, viewerForRequest, resourceAliases, recordMenuSelection: itemService.recordMenuSelection.bind(itemService), logger }),
       siblings: createSiblingsRouter({ siblingsService, contentIdResolver, logger }),
       queue: createPlaybackQueueRouter({ contentIdResolver, contentCatalog, mediaProgressMemory, surroundStore, surroundEnforceOrder, sequenceStore, dataPath, configService, logger }),

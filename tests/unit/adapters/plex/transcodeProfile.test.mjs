@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { resolveTranscodeCaps, buildClientProfileExtra, canDirectStreamVideo, isHighBitDepthVideo, needsAudioDownmix } from "../../../../__capabilities/content-catalog/server/adapters/providers/plex/transcodeProfile.mjs";
+import { resolveTranscodeCaps, buildClientProfileExtra, canDirectStreamVideo, isHighBitDepthVideo, needsAudioDownmix, expectedConversion } from "../../../../__capabilities/content-catalog/server/adapters/providers/plex/transcodeProfile.mjs";
 
 /**
  * 2026-09-14, plex:697368: AAC-LC 6 channels with `channel_configuration 0` (no
@@ -156,5 +156,39 @@ describe('canDirectStreamVideo bit-depth gate', () => {
   it('still refuses codecs that are never copyable, regardless of depth', () => {
     expect(canDirectStreamVideo({ Media: [media({ videoCodec: 'av1' })] })).toBe(false);
     expect(canDirectStreamVideo({ Media: [media({ videoCodec: 'vp9' })] })).toBe(false);
+  });
+});
+
+/**
+ * What the play response tells the client about delivery, so the automatic
+ * quality ladder (shared/contracts/media/qualityLadder.mjs) runs only where a
+ * lower rung can make the encode cheaper. 2026-11-27, plex:778763: HEVC Main 10
+ * 1080p MKV, re-encoded at ~0.68x real time.
+ */
+describe('expectedConversion', () => {
+  const item = ({ videoCodec, audioCodec = 'aac', container = 'mp4', bitDepth = 8, profile }) => ({
+    Media: [{ videoCodec, audioCodec, container, Part: [{ container, Stream: [{ streamType: 1, codec: videoCodec, bitDepth, profile }, { streamType: 2, codec: audioCodec, channels: 2 }] }] }],
+  });
+  const mainTen = item({ videoCodec: 'hevc', audioCodec: 'eac3', container: 'mkv', bitDepth: 10, profile: 'main 10' });
+
+  it('a 10-bit HEVC source is a video re-encode (the 2026-11-27 film)', () => {
+    expect(expectedConversion(mainTen, { protocol: 'hls' })).toBe('video');
+  });
+  it('an h264/aac mp4 plays the original file', () => {
+    expect(expectedConversion(item({ videoCodec: 'h264' }), { protocol: 'hls' })).toBe('none');
+  });
+  it('an 8-bit HEVC mkv copies its video (remux)', () => {
+    expect(expectedConversion(item({ videoCodec: 'hevc', audioCodec: 'eac3', container: 'mkv' }), { protocol: 'hls' })).toBe('remux');
+  });
+  it('DASH never copies video, so a copyable source is still an encode', () => {
+    expect(expectedConversion(item({ videoCodec: 'hevc', audioCodec: 'eac3', container: 'mkv' }), { protocol: 'dash' })).toBe('video');
+  });
+  it('explicit caps force an encode', () => {
+    expect(expectedConversion(item({ videoCodec: 'h264' }), { protocol: 'hls', quality: { maxResolution: '720' } })).toBe('video');
+    expect(expectedConversion(item({ videoCodec: 'h264' }), { protocol: 'hls', quality: { transcode: 'force' } })).toBe('video');
+  });
+  it('unknown media is reported as unknown, not guessed', () => {
+    expect(expectedConversion(null, { protocol: 'hls' })).toBe(null);
+    expect(expectedConversion({ Media: [] }, { protocol: 'hls' })).toBe(null);
   });
 });

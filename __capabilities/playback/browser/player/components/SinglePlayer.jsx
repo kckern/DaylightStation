@@ -36,6 +36,7 @@ export function SinglePlayer(props = {}) {
     onRegisterResilienceBridge,
     onRequestRecovery,
     onTerminalCandidate,
+    onStallEvidence = null,
     recoveryHeld = false,
     seekToIntentSeconds = null,
     onSeekRequestConsumed,
@@ -504,6 +505,7 @@ export function SinglePlayer(props = {}) {
     onDeliveryObservation,
     onRegisterMediaAccess,
     onTerminalCandidate,
+    onStallEvidence,
     held: recoveryHeld,
     seekToIntentSeconds,
     onSeekRequestConsumed,
@@ -522,7 +524,7 @@ export function SinglePlayer(props = {}) {
     // New: accessors that delegate to registered functions
     getMediaEl: () => mediaAccessorsRef.current.getMediaEl(),
     getContainerEl: () => mediaAccessorsRef.current.getContainerEl()
-  }), [onPlaybackMetrics, onDeliveryObservation, onRegisterMediaAccess, seekToIntentSeconds, onSeekRequestConsumed, remountDiagnostics, onRequestRecovery, onTerminalCandidate, recoveryHeld, resilienceSessionKey, recoveryIdentity]);
+  }), [onPlaybackMetrics, onDeliveryObservation, onRegisterMediaAccess, seekToIntentSeconds, onSeekRequestConsumed, remountDiagnostics, onRequestRecovery, onTerminalCandidate, onStallEvidence, recoveryHeld, resilienceSessionKey, recoveryIdentity]);
 
   // Register the resilienceBridge with the parent Player component
   useEffect(() => {

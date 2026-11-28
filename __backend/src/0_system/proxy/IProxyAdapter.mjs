@@ -92,6 +92,21 @@ export function isProxyAdapter(obj) {
  *   content-length (a rewriter that throws becomes a 502, never the original
  *   bytes). For small text documents only, such as HLS playlists whose URLs
  *   carry the upstream credential. Return null (the default) to stream as-is.
+ *
+ * isMeteredStreamPath(path: string): boolean
+ *   A long media transfer (a direct-play file) that gets `proxy.stream.*`
+ *   delivery telemetry. Default: nothing is metered.
+ *
+ * classifyMeteredPath(path: string):
+ *     { kind: 'stream' }
+ *   | { kind: 'segment', sessionKey, track, index, mediaSeconds, mediaSecondsSource }
+ *   | null
+ *   Supersedes isMeteredStreamPath when defined. 'segment' is one numbered
+ *   media segment of a segmented (HLS/DASH) session: ProxyService aggregates
+ *   them per sessionKey+track into `proxy.transcode.*` rows (see
+ *   segmentDeliveryMeter). `mediaSeconds` is the segment's media length when
+ *   the adapter knows it, else null; `mediaSecondsSource` says how it knows.
+ *   Init headers and playlists are not segments.
  */
 
 export const IProxyAdapter = {

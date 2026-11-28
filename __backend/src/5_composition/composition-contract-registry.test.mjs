@@ -28,6 +28,7 @@ import { runWithRequestContext } from '#system/runtime/requestContext.mjs';
 import { LibbyStreamGateway } from '#adapters/content/media/libby/LibbyStreamGateway.mjs';
 import { WebSocketEventBus } from '#adapters/eventbus/WebSocketEventBus.mjs';
 import { createDeviceStartStatusService, stopDeviceStartStatusService } from './modules/deviceStartStatus.mjs';
+import { createPlaybackRiskMemory, createPlaybackReadOperations } from '../../../__capabilities/playback/server/composition/content-api.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -530,6 +531,41 @@ const contracts = [
         expect(replayed).toMatchObject({ phase: 'failed', lastFailure: { error: 'TV did not turn on' } });
       } finally {
         stopDeviceStartStatusService();
+      }
+    },
+  },
+  {
+    id: 'playback.risk-memory-outcome-reaches-start-rung',
+    async verify() {
+      // A recorded outcome (the POST route's use case) must reach the play
+      // path's start rung through the composed read service: the seam where a
+      // repository could be built but never handed to PlaybackReadService.
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'risk-memory-composition-'));
+      try {
+        const memory = await createPlaybackRiskMemory({
+          filePath: path.join(directory, 'playback', 'risk-memory.yml'),
+          loadPlayerConfig: () => ({ adaptive_quality: { enabled: true, risk_memory: { scope: 'display' } } }),
+          environmentVersion: 'tp-contract',
+          logger: logger(),
+        });
+        expect(memory.outcomesRouter).toEqual(expect.any(Function));
+        await memory.recordPlaybackOutcome.execute({
+          incidentId: 'contract-1', contentId: 'plex:9', display: 'garage', kind: 'floor',
+          rung: { maxResolution: '480', maxVideoBitrate: 2000 },
+        });
+        const describeItem = vi.fn(() => ({ mediaUrl: '/api/v1/proxy/plex/stream/9', mediaType: 'dash_video' }));
+        const { playbackReadService } = createPlaybackReadOperations({
+          contentCatalog: { getItem: async () => ({ id: 'plex:9', title: 'x', mediaType: 'dash_video' }), progressNamespace: async () => 'plex', describeItem },
+          contentIdResolver: { resolve: () => ({ source: 'plex', localId: '9' }) },
+          playResponseService: { getWatchState: async () => null, toPlayResponse: (_item, _ws, { quality }) => ({ ...quality }) },
+          riskMemory: memory.riskMemory,
+          logger: logger(),
+        });
+        const result = await playbackReadService.resolve({ compoundId: 'plex:9', reported: { display: 'garage', client: null } });
+        expect(result.body).toEqual({ maxResolution: '480', maxVideoBitrate: 2000, qualitySource: 'risk-memory' });
+        expect(describeItem).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, { maxResolution: '480', maxVideoBitrate: 2000 });
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
       }
     },
   },
