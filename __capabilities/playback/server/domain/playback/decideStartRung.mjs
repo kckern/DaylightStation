@@ -82,6 +82,13 @@ const expired = (entry, riskMemory, now) => {
   return !Number.isFinite(at) || now - at > riskMemory.expiryDays * DAY_MS;
 };
 
+/**
+ * The rungs a remembered start climbs: resolution rungs only. A `when: link`
+ * rung (same resolution, lower bitrate) is for a slow link mid-play; a
+ * remembered bitrate step keeps its own bitrate through `base` below.
+ */
+const startRungs = (policy) => policy.rungs.filter((r) => r.when !== 'link');
+
 /** Index of the policy rung a rung sits on (rungs run highest first); below the floor reads as the floor. */
 function rungIndex(rungs, rung) {
   const height = Number(rung.maxResolution);
@@ -95,7 +102,7 @@ function rungIndex(rungs, rung) {
  * @returns {{ceiling: object|null, reason: string}}
  */
 function effectiveCeiling(entry, policy, riskMemory) {
-  const rungs = policy.rungs;
+  const rungs = startRungs(policy);
   const recorded = normalizeRung(entry.rung);
   if (!recorded) return { ceiling: null, reason: 'no-entry' };
   const index = rungIndex(rungs, recorded);
@@ -103,7 +110,11 @@ function effectiveCeiling(entry, policy, riskMemory) {
   const base = onRung ? { maxResolution: recorded.maxResolution, maxVideoBitrate: Math.min(recorded.maxVideoBitrate, rungs[index].maxVideoBitrate) } : { ...rungs[index] };
   const raises = Math.floor((Number(entry.healthyCount) || 0) / riskMemory.demoteAfter);
   const target = index - raises;
-  if (target <= 0) return { ceiling: null, reason: raises > 0 ? 'demoted-to-top' : 'top-rung' };
+  if (target <= 0) {
+    // The top resolution at a lower bitrate (a link step) is still a ceiling.
+    if (raises === 0 && base.maxVideoBitrate < rungs[0].maxVideoBitrate) return { ceiling: base, reason: 'risk-memory' };
+    return { ceiling: null, reason: raises > 0 ? 'demoted-to-top' : 'top-rung' };
+  }
   if (raises > 0) return { ceiling: { ...rungs[target] }, reason: 'risk-memory-demoted' };
   return { ceiling: base, reason: 'risk-memory' };
 }
@@ -158,7 +169,8 @@ export function applyPlaybackOutcome(current, outcome, { policy, riskMemory = DE
     if (outcome.kind === 'held') return { entry: current, change: 'none' };
     return { entry: null, change: current ? 'forgotten' : 'none' };
   }
-  const index = rungIndex(policy.rungs, recorded);
-  if (Number(recorded.maxResolution) < Number(policy.rungs[index].maxResolution)) entry.rung = { ...policy.rungs[index] };
+  const rungs = startRungs(policy);
+  const index = rungIndex(rungs, recorded);
+  if (Number(recorded.maxResolution) < Number(rungs[index].maxResolution)) entry.rung = { ...rungs[index] };
   return { entry, change: 'recorded' };
 }

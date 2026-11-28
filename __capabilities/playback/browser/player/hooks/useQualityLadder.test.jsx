@@ -68,6 +68,39 @@ describe('useQualityLadder', () => {
   });
 });
 
+describe('useQualityLadder delivery observations', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const obs = (over = {}) => ({ kind: 'video', outcome: 'complete', firstByteDurationMs: 150, transferDurationMs: 4800,
+    requestDurationMs: 4950, newlyDeliveredMediaSeconds: 3, ...over });
+
+  it('slow-link fragments from the Player turn the step into a bitrate step at 1080p', () => {
+    const { hook, applyStep, feed } = setup();
+    feed(INCIDENT.stalls[0]);
+    feed(INCIDENT.stalls[1]);
+    // Three slow-body fragments inside the window, then the third stall.
+    act(() => { [150, 140, 160].forEach((fb) => hook.result.current.recordDelivery(obs({ firstByteDurationMs: fb }))); });
+    feed(INCIDENT.stalls[2]);
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(applyStep.mock.calls[0][0]).toEqual({ maxResolution: '1080', maxVideoBitrate: 4000 });
+  });
+
+  it('ignores audio, failed, and zero-credit fragments', () => {
+    const { hook, applyStep, feed } = setup();
+    INCIDENT.stalls.slice(0, 3).forEach((s) => {
+      act(() => {
+        hook.result.current.recordDelivery(obs({ kind: 'audio' }));
+        hook.result.current.recordDelivery(obs({ outcome: 'aborted' }));
+        hook.result.current.recordDelivery(obs({ newlyDeliveredMediaSeconds: 0 }));
+      });
+      feed(s);
+    });
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(applyStep.mock.calls[0][0]).toEqual({ maxResolution: '720', maxVideoBitrate: 4000 });
+  });
+});
+
 describe('useQualityLadder outcomes (risk memory)', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });

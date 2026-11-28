@@ -107,6 +107,12 @@ describe('decideStartRung', () => {
       .toBe('demoted-to-top');
   });
 
+  it('a bitrate-only step (link limit) is remembered at its resolution and lower bitrate', () => {
+    const link = { maxResolution: '1080', maxVideoBitrate: 4000 };
+    expect(decide({ entries: [entry({ rung: link })] })).toEqual({ ceiling: link, reason: 'risk-memory' });
+    expect(decide({ entries: [entry({ rung: link, healthyCount: 3 })] })).toEqual({ ceiling: null, reason: 'demoted-to-top' });
+  });
+
   it('a recorded rung below the floor starts at the floor', () => {
     expect(decide({ entries: [entry({ rung: { maxResolution: '360', maxVideoBitrate: 1000 } })] }).ceiling)
       .toEqual({ maxResolution: '480', maxVideoBitrate: 2000 });

@@ -360,6 +360,7 @@ const Player = forwardRef(function Player(props, ref) {
   }, [rawAdvance, beginRecoveryVisit]);
   const { onDeck: onDeckCfg, adaptiveQuality } = usePlayerConfig();
   const ladderSeekRef = useRef(null);
+  const ladderDeliveryRef = useRef(null);
 
   const hasNextQueueItem = useMemo(() => (
     isQueue
@@ -1037,6 +1038,8 @@ const Player = forwardRef(function Player(props, ref) {
     if (!observation || !sameRecoveryTarget(observation.target, recoveryIdentity.getTarget())) return;
     getLogger().sampled('playback.delivery-observation', deliveryObservationSummary(observation),
       { maxPerMinute: 12, aggregate: true });
+    // The quality ladder reads fragment timing to tell encoder from link.
+    ladderDeliveryRef.current?.(observation);
     props.onDeliveryObservation?.(observation);
   }, [recoveryIdentity, props.onDeliveryObservation]);
 
@@ -2643,6 +2646,7 @@ const Player = forwardRef(function Player(props, ref) {
     },
   });
   ladderSeekRef.current = qualityLadder.recordSeek;
+  ladderDeliveryRef.current = qualityLadder.recordDelivery;
 
   // What the held card may offer here (heldRecoveryModel): how this surface is
   // operated, what comes next in this Player's own queue, the playing height.

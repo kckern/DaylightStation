@@ -94,3 +94,41 @@ describe('qualityLadderRunner holds', () => {
     expect(outs[2].action).toBe('none');
   });
 });
+
+describe('qualityLadderRunner: which limit, which rung', () => {
+  it('the incident fragments (6 s first byte) make the step a resolution step, logged as an encoder limit', () => {
+    const { r, log } = runner();
+    r.beginVisit({ atMs: 0 });
+    INCIDENT.deliveries.filter((d) => d.atMs <= INCIDENT.stalls[2].atMs).forEach((d) => r.recordDelivery(d));
+    const outs = INCIDENT.stalls.slice(0, 3).map((s) => r.onStall(s, context()));
+    expect(outs[2]).toMatchObject({ action: 'step', reason: 'lower', limit: 'encoder', to: { maxResolution: '720' } });
+    expect(log).toHaveBeenCalledWith('playback.quality.stepdown', expect.objectContaining({ limit: 'encoder',
+      limitEvidence: expect.objectContaining({ slowFragments: expect.any(Number) }) }), 'warn');
+  });
+
+  it('a slow link (quick first byte, long transfer) keeps 1080p and halves the bitrate', () => {
+    const { r } = runner();
+    r.beginVisit({ atMs: 0 });
+    INCIDENT.stalls.slice(0, 3).forEach((s, i) => {
+      r.recordDelivery({ atMs: s.atMs - 500, firstByteDurationMs: 150, transferDurationMs: 4800, requestDurationMs: 4950, mediaSeconds: 3 });
+      if (i === 0) r.recordDelivery({ atMs: s.atMs - 4000, firstByteDurationMs: 140, transferDurationMs: 4700, requestDurationMs: 4840, mediaSeconds: 3 });
+    });
+    const outs = INCIDENT.stalls.slice(0, 3).map((s) => r.onStall(s, context()));
+    expect(outs[2]).toMatchObject({ action: 'step', reason: 'lower-bitrate', limit: 'link', to: { maxResolution: '1080', maxVideoBitrate: 4000 } });
+  });
+
+  it('no fragment timing (native HLS, original files) is unknown and steps resolution as before', () => {
+    const { r } = runner();
+    r.beginVisit({ atMs: 0 });
+    const outs = INCIDENT.stalls.slice(0, 3).map((s) => r.onStall(s, context()));
+    expect(outs[2]).toMatchObject({ reason: 'lower', limit: 'unknown', to: { maxResolution: '720' } });
+  });
+
+  it('fragments from before a step do not judge the new rendition', () => {
+    const { r } = runner();
+    r.beginVisit({ atMs: 0 });
+    INCIDENT.deliveries.filter((d) => d.atMs <= INCIDENT.stalls[2].atMs).forEach((d) => r.recordDelivery(d));
+    INCIDENT.stalls.slice(0, 3).forEach((s) => { const o = r.onStall(s, context()); if (o.action === 'step') r.stepApplied(o); });
+    expect(r.snapshot().deliveries).toBe(0);
+  });
+});

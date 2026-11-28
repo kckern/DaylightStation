@@ -30,7 +30,7 @@ export function postPlaybackOutcome(outcome) {
  * @param {(quality:object, step:object) => {ok:boolean, code?:string}} p.applyStep  position-keeping replacement
  * @param {(outcome:object) => void} [p.reportOutcome]  risk memory (default: POST outcomes)
  * @param {() => number} [p.now]
- * @returns {{ onStallEvidence: Function, recordSeek: Function, notice: string|null }}
+ * @returns {{ onStallEvidence: Function, recordSeek: Function, recordDelivery: Function, notice: string|null }}
  */
 export function useQualityLadder({ policy, visitKey, mediaKey, readContext, applyStep, reportOutcome = postPlaybackOutcome, now = () => Date.now() }) {
   const runner = useMemo(() => createQualityLadderRunner({
@@ -104,5 +104,20 @@ export function useQualityLadder({ policy, visitKey, mediaKey, readContext, appl
 
   const recordSeek = useCallback((source = 'user') => runner.recordSeek({ atMs: now(), source }), [runner]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { onStallEvidence, recordSeek, notice };
+  // A Player delivery observation (lib/recovery/deliveryObservation.js). Only a
+  // completed video fragment that carried new media says how fast it came.
+  const recordDelivery = useCallback((observation) => {
+    if (!observation || observation.kind !== 'video' || observation.outcome !== 'complete') return;
+    const mediaSeconds = Number(observation.newlyDeliveredMediaSeconds);
+    if (!(mediaSeconds > 0)) return;
+    runner.recordDelivery({
+      atMs: now(),
+      firstByteDurationMs: observation.firstByteDurationMs ?? null,
+      transferDurationMs: observation.transferDurationMs ?? null,
+      requestDurationMs: observation.requestDurationMs ?? null,
+      mediaSeconds,
+    });
+  }, [runner]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return { onStallEvidence, recordSeek, recordDelivery, notice };
 }

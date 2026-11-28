@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_QUALITY_LADDER, normalizeQualityLadder, decideDeliveryDeficit, nextRung, ladderApplies,
+  DEFAULT_QUALITY_LADDER, normalizeQualityLadder, decideDeliveryDeficit, nextRung, ladderApplies, classifyDeliveryLimit,
 } from './qualityLadder.mjs';
 import INCIDENT from '../../../tests/fixtures/adaptive-playback/incident-2026-11-27.mjs';
 
@@ -157,5 +157,75 @@ describe('nextRung', () => {
 
   it('cannot place an unknown picture (no height, no caps) and holds', () => {
     expect(nextRung({ playingHeight: 0, quality: {}, steps: [], now, policy: ON })).toEqual({ action: 'hold', reason: 'unknown-rung' });
+  });
+});
+
+describe('bitrate rungs: same resolution, lower bitrate, for a slow link', () => {
+  const ON2 = normalizeQualityLadder({ enabled: true });
+  it('the default table holds a link-only 1080p/4000 rung between 1080p/8000 and 720p/4000', () => {
+    expect(ON2.rungs).toEqual([
+      { maxResolution: '1080', maxVideoBitrate: 8000 },
+      { maxResolution: '1080', maxVideoBitrate: 4000, when: 'link' },
+      { maxResolution: '720', maxVideoBitrate: 4000 },
+      { maxResolution: '480', maxVideoBitrate: 2000 },
+    ]);
+  });
+
+  it('reads `when: link` rungs from YAML and rejects an exact duplicate', () => {
+    const p = normalizeQualityLadder({ enabled: true, rungs: [
+      { max_resolution: '720', max_video_bitrate: 4000 }, { max_resolution: '720', max_video_bitrate: 2500, when: 'link' },
+      { max_resolution: '480', max_video_bitrate: 2000 }] });
+    expect(p.rungs.map((r) => `${r.maxResolution}/${r.maxVideoBitrate}${r.when ? `/${r.when}` : ''}`)).toEqual(['720/4000', '720/2500/link', '480/2000']);
+    const dup = normalizeQualityLadder({ enabled: true, rungs: [{ max_resolution: '720', max_video_bitrate: 4000 }, { max_resolution: '720', max_video_bitrate: 4000 }] });
+    expect(dup.rungs).toEqual(DEFAULT_QUALITY_LADDER.rungs);
+  });
+
+  it('a link limit lowers bitrate and keeps resolution; then the next lower bitrate', () => {
+    expect(nextRung({ playingHeight: 1080, quality: {}, steps: [], now: 100000, policy: ON2, limit: 'link' }))
+      .toEqual({ action: 'step', reason: 'lower-bitrate', from: { maxResolution: '1080', maxVideoBitrate: 8000 }, to: { maxResolution: '1080', maxVideoBitrate: 4000 } });
+    expect(nextRung({ playingHeight: 1080, quality: { maxResolution: '1080', maxVideoBitrate: 4000 }, steps: [{ atMs: 0 }], now: 100000, policy: ON2, limit: 'link' }).to)
+      .toEqual({ maxResolution: '480', maxVideoBitrate: 2000 });
+  });
+
+  it('an encoder limit (or unknown) lowers resolution and never takes a link-only rung', () => {
+    for (const limit of ['encoder', 'unknown', undefined]) {
+      expect(nextRung({ playingHeight: 1080, quality: {}, steps: [], now: 100000, policy: ON2, limit }))
+        .toMatchObject({ reason: 'lower', to: { maxResolution: '720', maxVideoBitrate: 4000 } });
+    }
+    // After a bitrate step, an encoder limit still drops resolution, keeping the lower bitrate cap.
+    expect(nextRung({ playingHeight: 1080, quality: { maxResolution: '1080', maxVideoBitrate: 4000 }, steps: [{ atMs: 0 }], now: 100000, policy: ON2, limit: 'encoder' }).to)
+      .toEqual({ maxResolution: '720', maxVideoBitrate: 4000 });
+  });
+});
+
+describe('classifyDeliveryLimit', () => {
+  const ON2 = normalizeQualityLadder({ enabled: true });
+  const at = (ms) => INCIDENT.deliveries.filter((d) => d.atMs <= ms);
+  it('reads the 2026-11-27 fragments as an encoder limit (6 s first byte, ms transfer)', () => {
+    const now = INCIDENT.stalls[2].atMs + 60000;
+    const v = classifyDeliveryLimit({ deliveries: at(now), now, policy: ON2 });
+    expect(v.limit).toBe('encoder');
+    expect(v.evidence.slowFragments).toBeGreaterThanOrEqual(3);
+    expect(v.evidence.medianWaitShare).toBeGreaterThan(0.9);
+  });
+
+  it('a quick first byte and a long transfer is a link limit', () => {
+    const deliveries = [0, 4000, 8000, 12000].map((atMs) => ({ atMs, firstByteDurationMs: 120, transferDurationMs: 5200, requestDurationMs: 5320, bytes: 3_000_000, mediaSeconds: 3 }));
+    expect(classifyDeliveryLimit({ deliveries, now: 12000, policy: ON2 })).toMatchObject({ limit: 'link' });
+  });
+
+  it('is unknown with too few slow fragments, a mixed picture, or only fast fragments', () => {
+    const fast = [0, 1000, 2000, 3000].map((atMs) => ({ atMs, firstByteDurationMs: 200, transferDurationMs: 100, requestDurationMs: 300, mediaSeconds: 3 }));
+    expect(classifyDeliveryLimit({ deliveries: fast, now: 3000, policy: ON2 }).limit).toBe('unknown');
+    const mixed = [0, 4000, 8000, 12000].map((atMs) => ({ atMs, firstByteDurationMs: 2500, transferDurationMs: 2500, requestDurationMs: 5000, mediaSeconds: 3 }));
+    expect(classifyDeliveryLimit({ deliveries: mixed, now: 12000, policy: ON2 }).limit).toBe('unknown');
+    expect(classifyDeliveryLimit({ deliveries: [], now: 0, policy: ON2 }).limit).toBe('unknown');
+  });
+
+  it('ignores fragments older than the window and ones with no timing', () => {
+    const old = [0, 4000, 8000].map((atMs) => ({ atMs, firstByteDurationMs: 120, transferDurationMs: 5200, requestDurationMs: 5320, mediaSeconds: 3 }));
+    expect(classifyDeliveryLimit({ deliveries: old, now: 200000, policy: ON2 }).limit).toBe('unknown');
+    const noTiming = [0, 4000, 8000].map((atMs) => ({ atMs, firstByteDurationMs: null, transferDurationMs: null, requestDurationMs: 6000, mediaSeconds: 3 }));
+    expect(classifyDeliveryLimit({ deliveries: noTiming, now: 8000, policy: ON2 }).limit).toBe('unknown');
   });
 });

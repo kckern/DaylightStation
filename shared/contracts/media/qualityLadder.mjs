@@ -18,9 +18,15 @@
  * - `decideDeliveryDeficit` — recurring starvation with the buffer growing
  *   below real time (a slow encoder or link), as opposed to a link that is
  *   dead (growth ~0: the jolt ladder's job) or one that keeps up.
+ * - `classifyDeliveryLimit` — from the Player's fragment timings, is the
+ *   encoder behind (long wait for the first byte) or the link slow (quick first
+ *   byte, long transfer)? 2026-11-27: every 3 s segment waited ~6 s for its
+ *   first byte and transferred in ~50 ms — the encoder.
  * - `nextRung` — the next lower rung in the provider-neutral quality
  *   vocabulary (`maxResolution`, `maxVideoBitrate` kbps), with dwell, floor
- *   and a per-visit step cap so it can never loop.
+ *   and a per-visit step cap so it can never loop. An encoder limit (or an
+ *   unknown one) lowers resolution — encoder work scales with pixels; a link
+ *   limit lowers bitrate first, keeping resolution (`when: link` rungs).
  *
  * Reference: __docs/reference/player/playback-quality.md (Automatic step-down).
  */
@@ -29,6 +35,8 @@ const RESOLUTIONS = ['240', '360', '480', '720', '1080', '1440', '2160'];
 
 const DEFAULT_RUNGS = Object.freeze([
   Object.freeze({ maxResolution: '1080', maxVideoBitrate: 8000 }),
+  // Taken only for a link limit: half the bytes at the same picture size.
+  Object.freeze({ maxResolution: '1080', maxVideoBitrate: 4000, when: 'link' }),
   Object.freeze({ maxResolution: '720', maxVideoBitrate: 4000 }),
   Object.freeze({ maxResolution: '480', maxVideoBitrate: 2000 }),
 ]);
@@ -54,6 +62,15 @@ export const DEFAULT_QUALITY_LADDER = Object.freeze({
     // Stalls this soon after a start or a person's seek are startup, not deficit.
     seekSettleMs: 5_000,
   }),
+  // Which limit a deficit is: fragments slower than real time inside the
+  // window, judged by the median share of each request spent waiting for the
+  // first byte.
+  delivery: Object.freeze({
+    windowMs: 60_000,
+    minSlowFragments: 3,
+    encoderWaitShare: 0.6,
+    linkWaitShare: 0.4,
+  }),
   // Three 3 s segments plus encoder warm-up before judging the new rung.
   dwellMs: 45_000,
   maxSteps: 2,
@@ -75,11 +92,12 @@ function normalizeRungs(raw) {
     const maxResolution = resolutionOf(pick(r, 'maxResolution', 'max_resolution'));
     const maxVideoBitrate = posInt(pick(r, 'maxVideoBitrate', 'max_video_bitrate'));
     if (!maxResolution || !maxVideoBitrate) return null;
-    if (rungs.some((x) => x.maxResolution === maxResolution)) return null;
-    rungs.push(Object.freeze({ maxResolution, maxVideoBitrate }));
+    if (r.when != null && r.when !== 'link') return null;
+    if (rungs.some((x) => x.maxResolution === maxResolution && x.maxVideoBitrate === maxVideoBitrate)) return null;
+    rungs.push(Object.freeze({ maxResolution, maxVideoBitrate, ...(r.when === 'link' ? { when: 'link' } : {}) }));
   }
   if (rungs.length < 2) return null;
-  return Object.freeze(rungs.sort((a, b) => Number(b.maxResolution) - Number(a.maxResolution)));
+  return Object.freeze(rungs.sort((a, b) => (Number(b.maxResolution) - Number(a.maxResolution)) || (b.maxVideoBitrate - a.maxVideoBitrate)));
 }
 
 /**
@@ -108,6 +126,18 @@ export function normalizeQualityLadder(raw) {
     maxGrowthRate: rate('maxGrowthRate', 'max_growth_rate', d.deficit.maxGrowthRate),
     seekSettleMs: secs('seekSettleMs', 'seek_settle_seconds', d.deficit.seekSettleMs),
   });
+  const deliveryRaw = raw.delivery && typeof raw.delivery === 'object' ? raw.delivery : {};
+  const share = (camel, snake, fallback) => {
+    const v = pick(deliveryRaw, camel, snake);
+    return typeof v === 'number' && v >= 0 && v <= 1 ? v : fallback;
+  };
+  const dWindowS = posNum(deliveryRaw.window_seconds);
+  const delivery = Object.freeze({
+    windowMs: posNum(deliveryRaw.windowMs) ?? (dWindowS != null ? dWindowS * 1000 : d.delivery.windowMs),
+    minSlowFragments: posInt(pick(deliveryRaw, 'minSlowFragments', 'min_slow_fragments')) ?? d.delivery.minSlowFragments,
+    encoderWaitShare: share('encoderWaitShare', 'encoder_wait_share', d.delivery.encoderWaitShare),
+    linkWaitShare: share('linkWaitShare', 'link_wait_share', d.delivery.linkWaitShare),
+  });
   const floor = resolutionOf(raw.floor) ?? d.floor;
   const rungs = (normalizeRungs(raw.rungs) ?? d.rungs).filter((r) => Number(r.maxResolution) >= Number(floor));
   const dwellRaw = posNum(raw.dwellMs) ?? (posNum(raw.dwell_seconds) != null ? raw.dwell_seconds * 1000 : null);
@@ -121,6 +151,7 @@ export function normalizeQualityLadder(raw) {
     floor,
     remintFirst: remint === true,
     deficit,
+    delivery,
     dwellMs: dwellRaw ?? d.dwellMs,
     maxSteps: posInt(pick(raw, 'maxSteps', 'max_steps')) ?? d.maxSteps,
   });
@@ -180,6 +211,28 @@ export function decideDeliveryDeficit({ stalls = [], now, sinceMs = -Infinity, s
 }
 
 /**
+ * Which limit is behind a deficit, from the Player's fragment timings
+ * (`playback.delivery-observation`: firstByteDurationMs, requestDurationMs,
+ * mediaSeconds). Only fragments that took longer than the media they carry
+ * count. A request spent mostly waiting for its first byte is a server that
+ * had not produced the segment yet (the encoder); one whose first byte came
+ * quickly but whose body was slow is the link.
+ * @returns {{limit:'encoder'|'link'|'unknown', evidence:{slowFragments:number, medianWaitShare:number|null, windowMs:number}}}
+ */
+export function classifyDeliveryLimit({ deliveries = [], now, policy }) {
+  const d = policy.delivery ?? DEFAULT_QUALITY_LADDER.delivery;
+  const slow = deliveries.filter((f) => f && f.atMs <= now && now - f.atMs <= d.windowMs
+    && Number.isFinite(f.firstByteDurationMs) && Number.isFinite(f.requestDurationMs) && f.requestDurationMs > 0
+    && Number.isFinite(f.mediaSeconds) && f.mediaSeconds > 0 && f.requestDurationMs > f.mediaSeconds * 1000);
+  const medianWaitShare = median(slow.map((f) => Math.min(1, f.firstByteDurationMs / f.requestDurationMs)));
+  const evidence = { slowFragments: slow.length, medianWaitShare, windowMs: d.windowMs };
+  if (slow.length < d.minSlowFragments || medianWaitShare == null) return { limit: 'unknown', evidence };
+  if (medianWaitShare >= d.encoderWaitShare) return { limit: 'encoder', evidence };
+  if (medianWaitShare <= d.linkWaitShare) return { limit: 'link', evidence };
+  return { limit: 'unknown', evidence };
+}
+
+/**
  * The next rung down from what is playing.
  * @param {object} p
  * @param {number|null} p.playingHeight  the picture's videoHeight (0/null unknown)
@@ -187,10 +240,11 @@ export function decideDeliveryDeficit({ stalls = [], now, sinceMs = -Infinity, s
  * @param {{atMs:number, reason?:string}[]} p.steps  steps taken this visit
  * @param {number} p.now
  * @param {object} p.policy
- * @returns {{action:'step', from:object, to:object, reason:'lower'|'remint'}
+ * @param {'encoder'|'link'|'unknown'} [p.limit]  classifyDeliveryLimit(); unknown acts as encoder
+ * @returns {{action:'step', from:object, to:object, reason:'lower'|'lower-bitrate'|'remint'}
  *   | {action:'hold', reason:'step-cap'|'dwell'|'unknown-rung'|'at-floor', retryInMs?:number}}
  */
-export function nextRung({ playingHeight = null, quality = {}, steps = [], now, policy }) {
+export function nextRung({ playingHeight = null, quality = {}, steps = [], now, policy, limit = 'unknown' }) {
   if (steps.length >= policy.maxSteps) return { action: 'hold', reason: 'step-cap' };
   const last = steps[steps.length - 1];
   if (last && now - last.atMs < policy.dwellMs) return { action: 'hold', reason: 'dwell', retryInMs: policy.dwellMs - (now - last.atMs) };
@@ -200,11 +254,19 @@ export function nextRung({ playingHeight = null, quality = {}, steps = [], now, 
   if (current == null) return { action: 'hold', reason: 'unknown-rung' };
   const ceiling = posInt(quality?.maxVideoBitrate);
   const withCeiling = (r) => ({ maxResolution: r.maxResolution, maxVideoBitrate: ceiling ? Math.min(r.maxVideoBitrate, ceiling) : r.maxVideoBitrate });
-  const atOrBelow = policy.rungs.find((r) => Number(r.maxResolution) <= current);
-  const from = atOrBelow && Number(atOrBelow.maxResolution) === current
-    ? withCeiling(atOrBelow) : { maxResolution: resolutionOf(current) ?? String(current), maxVideoBitrate: ceiling ?? null };
+  const atCurrent = policy.rungs.filter((r) => Number(r.maxResolution) === current);
+  const fromRung = atCurrent.find((r) => r.maxVideoBitrate === ceiling) ?? atCurrent.find((r) => r.when !== 'link') ?? atCurrent[0];
+  const from = fromRung ? withCeiling(fromRung) : { maxResolution: resolutionOf(current) ?? String(current), maxVideoBitrate: ceiling ?? null };
   if (policy.remintFirst && !steps.some((s) => s.reason === 'remint')) return { action: 'step', from, to: from, reason: 'remint' };
-  const lower = policy.rungs.find((r) => Number(r.maxResolution) < current && Number(r.maxResolution) >= Number(policy.floor));
+  const aboveFloor = (r) => Number(r.maxResolution) >= Number(policy.floor);
+  if (limit === 'link' && from.maxVideoBitrate != null) {
+    // Fewer bytes first, keeping the picture size where a rung allows it.
+    const lowerBitrate = policy.rungs.find((r) => Number(r.maxResolution) <= current && aboveFloor(r)
+      && r.maxVideoBitrate < from.maxVideoBitrate);
+    if (lowerBitrate) return { action: 'step', from, to: withCeiling(lowerBitrate), reason: 'lower-bitrate' };
+    return { action: 'hold', reason: 'at-floor' };
+  }
+  const lower = policy.rungs.find((r) => r.when !== 'link' && Number(r.maxResolution) < current && aboveFloor(r));
   if (!lower) return { action: 'hold', reason: 'at-floor' };
   return { action: 'step', from, to: withCeiling(lower), reason: 'lower' };
 }

@@ -17,19 +17,30 @@
  * Pure apart from the injected `log(event, data, level)`; time comes from the
  * evidence (`atMs`), so the incident replays deterministically.
  */
-import { decideDeliveryDeficit, ladderApplies, nextRung } from '../../../../../shared/contracts/media/qualityLadder.mjs';
+import { classifyDeliveryLimit, decideDeliveryDeficit, ladderApplies, nextRung } from '../../../../../shared/contracts/media/qualityLadder.mjs';
 
 const MAX_STALLS = 64;
+const MAX_DELIVERIES = 64;
 
 export function createQualityLadderRunner({ policy, log = () => {} }) {
-  let visit = { stalls: [], seeks: [], steps: [], pending: null, held: new Set(), ended: false };
+  let visit = { stalls: [], seeks: [], steps: [], deliveries: [], pending: null, held: new Set(), ended: false };
 
   const res = (q) => (q?.maxResolution != null ? String(q.maxResolution) : null);
 
   return {
     /** A new queue visit (new item): forget everything. */
     beginVisit({ atMs }) {
-      visit = { stalls: [], seeks: [{ atMs, source: 'start' }], steps: [], pending: null, held: new Set(), ended: false };
+      visit = { stalls: [], seeks: [{ atMs, source: 'start' }], steps: [], deliveries: [], pending: null, held: new Set(), ended: false };
+    },
+
+    /**
+     * One completed video fragment's timing (Player delivery observations), so
+     * a deficit can be told apart: encoder behind (long first-byte wait) or a
+     * slow link (quick first byte, slow body). See classifyDeliveryLimit.
+     */
+    recordDelivery({ atMs, firstByteDurationMs, transferDurationMs = null, requestDurationMs, mediaSeconds }) {
+      visit.deliveries.push({ atMs, firstByteDurationMs, transferDurationMs, requestDurationMs, mediaSeconds });
+      if (visit.deliveries.length > MAX_DELIVERIES) visit.deliveries.shift();
     },
 
     /** A seek a person made (not the player's own nudges or recovery seeks). */
@@ -58,7 +69,8 @@ export function createQualityLadderRunner({ policy, log = () => {} }) {
       const verdict = decideDeliveryDeficit({ stalls: visit.stalls, now, sinceMs: lastStep?.atMs ?? -Infinity, seeks: visit.seeks, policy });
       const settling = Boolean(lastStep && now - lastStep.atMs < policy.dwellMs);
       if (!verdict.deficit) return { action: 'none', reason: verdict.reason, suppressNudge: settling, evidence: verdict.evidence };
-      const rung = nextRung({ playingHeight: ctx.playingHeight, quality: ctx.quality, steps: visit.steps, now, policy });
+      const cause = classifyDeliveryLimit({ deliveries: visit.deliveries, now, policy });
+      const rung = nextRung({ playingHeight: ctx.playingHeight, quality: ctx.quality, steps: visit.steps, now, policy, limit: cause.limit });
       if (rung.action === 'hold') {
         if (rung.reason === 'dwell') return { action: 'none', reason: 'dwell', suppressNudge: true, evidence: verdict.evidence };
         if (!visit.ended) {
@@ -69,12 +81,13 @@ export function createQualityLadderRunner({ policy, log = () => {} }) {
         return { action: 'none', reason: rung.reason, suppressNudge: false, evidence: verdict.evidence };
       }
       const out = { action: 'step', reason: rung.reason, from: rung.from, to: rung.to, atMs: now,
-        evidence: verdict.evidence, suppressNudge: true };
+        limit: cause.limit, evidence: verdict.evidence, suppressNudge: true };
       visit.steps.push({ atMs: now, reason: rung.reason, from: rung.from, to: rung.to });
       visit.pending = out;
       log('playback.quality.stepdown', { reason: verdict.reason, step: rung.reason, from: res(rung.from), to: res(rung.to),
         fromBitrate: rung.from.maxVideoBitrate ?? null, toBitrate: rung.to.maxVideoBitrate, attempt: visit.steps.length,
-        currentTime: stall.currentTime ?? null, evidence: verdict.evidence }, 'warn');
+        currentTime: stall.currentTime ?? null, evidence: verdict.evidence,
+        limit: cause.limit, limitEvidence: cause.evidence }, 'warn');
       return out;
     },
 
@@ -82,6 +95,8 @@ export function createQualityLadderRunner({ policy, log = () => {} }) {
     stepApplied(out) {
       if (visit.pending === out) visit.pending = null;
       visit.seeks.push({ atMs: out.atMs, source: 'start' });
+      // The old rendition's fragments say nothing about the new one.
+      visit.deliveries = [];
     },
 
     /** The Player could not adopt it (playback changed, unsupported): not a step. */
@@ -94,7 +109,7 @@ export function createQualityLadderRunner({ policy, log = () => {} }) {
 
     snapshot() {
       const last = visit.steps[visit.steps.length - 1];
-      return { steps: visit.steps.length, rung: last ? res(last.to) : null, ended: visit.ended };
+      return { steps: visit.steps.length, rung: last ? res(last.to) : null, ended: visit.ended, deliveries: visit.deliveries.length };
     },
   };
 }

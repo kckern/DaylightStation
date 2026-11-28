@@ -118,8 +118,14 @@ adaptive_quality:
   remint_first: false     # first step re-mints at the same rung before lowering
   rungs:                  # high to low; maxVideoBitrate in kbps
     - { max_resolution: "1080", max_video_bitrate: 8000 }
+    - { max_resolution: "1080", max_video_bitrate: 4000, when: link }  # slow link only
     - { max_resolution: "720",  max_video_bitrate: 4000 }
     - { max_resolution: "480",  max_video_bitrate: 2000 }
+  delivery:               # which limit a deficit is (fragment timing)
+    window_seconds: 60
+    min_slow_fragments: 3
+    encoder_wait_share: 0.6   # median first-byte share of a slow request at or above: encoder
+    link_wait_share: 0.4      # at or below: link
   deficit:
     window_seconds: 60    # stalls counted inside this window
     min_stalls: 3
@@ -146,8 +152,19 @@ server); the Player's per-visit state is `lib/qualityLadderRunner.js` and
   `expectedConversion` (`none` original file, `remux` video copied, `video`
   re-encoded), predicted from metadata with the same gates the mint uses. A copy
   or original cannot get cheaper by asking. Never with `adaptive=false`.
-- **The step.** The next rung strictly below the playing class, at or above the
-  floor, with its bitrate capped by any explicit bitrate a person set. It is
+- **Which limit.** The Player's fragment timings (`playback.delivery-observation`)
+  say what is short. Among fragments slower than the media they carry, a request
+  spent mostly waiting for its first byte means the encoder had not produced the
+  segment (2026-11-27: ~6 s first byte, ~50 ms transfer per 3 s segment); a quick
+  first byte with a slow body means the link. Too few slow fragments, a mixed
+  picture, or no timing at all (native HLS, original files) is `unknown`.
+- **The step.** For an encoder limit or an unknown one: the next rung strictly
+  below the playing resolution (`when: link` rungs skipped) — encoder work
+  scales with pixels, and a lower bitrate cap barely changes it. For a link
+  limit: the next rung with a lower bitrate at or below the playing resolution,
+  so 1080p/8000 becomes 1080p/4000 before the picture shrinks. Bitrates are
+  capped by any explicit bitrate a person set; a remembered start (risk memory)
+  climbs resolution rungs only, and keeps a remembered bitrate step's bitrate. It is
   applied as a `recovery-quality` adoption (the Quality path), so it keeps the
   queue visit and recovery budget. The loading overlay says "Lowering the picture
   quality to keep the video playing" while the new rendition starts.
@@ -160,7 +177,8 @@ server); the Player's per-visit state is `lib/qualityLadderRunner.js` and
   the visit's three recovery actions.
 
 Log rows (`context.source:frontend`): `playback.quality.stepdown` (from, to,
-bitrates, attempt, evidence), `playback.quality.floor`, `playback.quality.hold`
+bitrates, attempt, evidence, `limit` and `limitEvidence`: slow fragments and their
+median first-byte share), `playback.quality.floor`, `playback.quality.hold`
 (ladder not applicable, once per visit and reason), `playback.quality.step-refused`,
 `playback.nudge-skipped-ladder`. Their fields are under `data.payload.*`.
 

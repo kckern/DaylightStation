@@ -164,7 +164,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.body.adaptive_quality).toMatchObject({ enabled: true, displays: ['office-tv'], floor: '720' });
-    expect(res.body.adaptive_quality.rungs.map((r) => r.maxResolution)).toEqual(['1080', '720']);
+    expect(res.body.adaptive_quality.rungs.map((r) => `${r.maxResolution}/${r.maxVideoBitrate}`)).toEqual(['1080/8000', '1080/4000', '720/4000']);
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 });
