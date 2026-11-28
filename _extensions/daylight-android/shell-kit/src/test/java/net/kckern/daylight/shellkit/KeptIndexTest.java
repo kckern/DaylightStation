@@ -165,4 +165,14 @@ public class KeptIndexTest {
         org.junit.Assert.assertFalse(KeptIndex.changing(KeptIndex.READY));
         org.junit.Assert.assertFalse(KeptIndex.changing(KeptIndex.WAITING_WIFI));
     }
+
+    @Test public void aBookKeptInPartSaysItsRestWaitsForWifi() throws Exception {
+        org.json.JSONObject ready = new org.json.JSONObject().put("state", "ready").put("auto", true).put("bytes", 22_000_000L).put("restWaiting", true);
+        assertEquals("Kept automatically · 22 MB · Rest waiting for Wi-Fi", KeptIndex.describe(ready));
+        org.json.JSONObject downloading = new org.json.JSONObject().put("state", "downloading").put("auto", true).put("done", 1).put("total", 1)
+                .put("bytes", 1_000_000L).put("restWaiting", true);
+        assertTrue(KeptIndex.describe(downloading).endsWith("Kept automatically · Rest waiting for Wi-Fi"));
+        org.json.JSONObject whole = new org.json.JSONObject().put("state", "ready").put("auto", true).put("bytes", 22_000_000L);
+        assertEquals("nothing waiting: the words as before", "Kept automatically · 22 MB", KeptIndex.describe(whole));
+    }
 }

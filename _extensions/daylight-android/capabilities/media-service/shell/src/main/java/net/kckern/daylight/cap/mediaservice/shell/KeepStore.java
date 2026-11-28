@@ -827,13 +827,16 @@ final class KeepStore {
         refreshSoon();
     }
 
-    /** "Use mobile data once": what is waiting now goes on mobile data; the rule is back once it is all ready. */
-    /** From a manual keep's sheet: no item is chosen, so no automatic keep goes on mobile data. */
+    /** From a manual keep's sheet: no item is chosen, so no automatic keep is added (and a row's choice is kept). */
     void useMobileDataOnce() { useMobileDataOnce(""); }
 
+    /**
+     * "Use mobile data once": what is waiting now goes on mobile data; the rule is back once it is
+     * all ready. Chosen on a waiting automatic keep's row, it is that item's automatic keep only.
+     */
     void useMobileDataOnce(String contentId) {
-        // Chosen on a waiting automatic keep's row: that item's keep only; otherwise (a manual keep's sheet) no automatic keep.
-        String forId = contentId != null && prefs.contains("autoPending." + contentId) ? contentId : "";
+        String forId = AutoKeepRules.onceFor(prefs.getString("cellularOnceFor", ""), contentId,
+                contentId != null && prefs.contains("autoPending." + contentId));
         prefs.edit().putBoolean("cellularOnce", true).putLong("cellularOnceAt", android.os.SystemClock.elapsedRealtime())
                 .putString("cellularOnceFor", forId).apply();
         event("keep.mobile_once", null);
@@ -1974,7 +1977,9 @@ final class KeepStore {
         List<String> keptNow = existing == null ? new ArrayList<>() : idsOf(existing.optJSONArray("tracks"));
         if (existing != null && AutoKeepRules.sameParts(keptNow, scope)) {
             autoPlayed(cid);
-            return autoNot(trackId, "already_kept", true);
+            autoNot(trackId, "already_kept", true);
+            // On mobile data the scope is the part playing: the book's rest still waits for Wi-Fi.
+            return AutoKeepRules.keptOutcome(net[1], ids, scope);
         }
         // Room: what this keep adds, within the automatic share, nothing pushed out.
         JSONArray adding = new JSONArray();
@@ -2016,7 +2021,7 @@ final class KeepStore {
         // What the window let go is deleted by the sync (the payload released it).
         syncOnce(false);
         // Part kept on mobile data: the rest still waits for Wi-Fi (its record was just written, and stays).
-        return net[1] && !AutoKeepRules.sameParts(ids, scope) ? AutoKeepRules.KEPT_PART : AutoKeepRules.SETTLED;
+        return AutoKeepRules.keptOutcome(net[1], ids, scope);
     }
 
     /** An automatic keep that did not happen: said in the log with its reason; {@code settled} false keeps it waiting to be tried again. */
@@ -2062,6 +2067,7 @@ final class KeepStore {
                 JSONObject p = new JSONObject(prefs.getString(key, "{}"));
                 if (AutoKeepRules.pendingStale(p.optLong("at", 0), now)) { prefs.edit().remove(key).apply(); continue; }
                 if (!autoKeepOn) continue;
+                if (AutoKeepRules.skipRestOnMetered(link[1], keptHolding(trackId) != null)) continue;
                 boolean once = mobileOnce();
                 if (!AutoKeepRules.tryNow(link[0], link[1], onCellular, once ? prefs.getString("cellularOnceFor", "") : "", trackId)) continue;
                 int outcome = autoKeepNow(trackId, p.optString("listId"), p.optLong("heardMs"), "wifi", p.optString("title", ""), p.optString("art", ""));
@@ -2298,6 +2304,14 @@ final class KeepStore {
                         .put("damaged", f.damaged).put("bytes", bytes).put("expectedBytes", size).put("state", state)
                         .put("finished", prefs.contains("finishedAt." + cid))
                         .put("needBytes", prefs.getLong("needroom." + cid, 0));
+                // A book kept in part on mobile data: its rest waits for Wi-Fi (a record under one of its tracks).
+                for (int j = 0; j < ids.length(); j++) {
+                    String rec = prefs.getString("autoPending." + ids.optString(j), null);
+                    if (rec == null) continue;
+                    long at = 0;
+                    try { at = new JSONObject(rec).optLong("at", 0); } catch (Exception unreadable) { /* a record without a time */ }
+                    if (autoKeepOn && !AutoKeepRules.pendingStale(at, System.currentTimeMillis())) { e.put("restWaiting", true); break; }
+                }
                 if (k.optBoolean("auto")) {
                     e.put("auto", true);
                     if (prefs.getBoolean("autoSeries." + cid, false)) e.put("series", true);

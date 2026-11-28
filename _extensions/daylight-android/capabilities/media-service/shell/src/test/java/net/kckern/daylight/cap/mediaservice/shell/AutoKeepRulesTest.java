@@ -252,4 +252,29 @@ public class AutoKeepRulesTest {
         assertEquals(7L, back.getLong("at"));
         assertFalse(AutoKeepRules.pendingStale(back.getLong("at"), 7L + DAY));
     }
+
+    // ── review of 216: the record for the rest of a book kept in part survives until an unmetered link ──
+
+    @Test public void aKeptInPartBookOnAMeteredLinkIsSkippedSoItsRecordSurvivesTheSecondPass() {
+        // pass 1 (mobile data): kept the part -> KEPT_PART; pass 2 on the same metered link must not "settle" it again
+        assertTrue(AutoKeepRules.skipRestOnMetered(true, true));
+        assertFalse("not yet kept: the first attempt goes", AutoKeepRules.skipRestOnMetered(true, false));
+        assertFalse("on Wi-Fi the rest is fetched", AutoKeepRules.skipRestOnMetered(false, true));
+    }
+
+    @Test public void theOutcomeOfAKeepOnMobileDataIsPartWhenTheScopeIsNotTheWholeBook() {
+        List<String> all = Arrays.asList("a", "b", "c");
+        assertEquals(AutoKeepRules.KEPT_PART, AutoKeepRules.keptOutcome(true, all, Collections.singletonList("b")));
+        assertEquals("on Wi-Fi the scope is the whole book", AutoKeepRules.SETTLED, AutoKeepRules.keptOutcome(false, all, all));
+        assertEquals("a one-part book kept whole on mobile data", AutoKeepRules.SETTLED, AutoKeepRules.keptOutcome(true, Collections.singletonList("a"), Collections.singletonList("a")));
+        assertFalse("after the Wi-Fi attempt that keeps the rest the record is gone", AutoKeepRules.keepsPending(AutoKeepRules.keptOutcome(false, all, all)));
+        assertTrue("the same-metered attempt keeps it", AutoKeepRules.keepsPending(AutoKeepRules.keptOutcome(true, all, Collections.singletonList("b"))));
+    }
+
+    @Test public void aNoArgumentMobileOnceNeverOverwritesTheChosenRow() {
+        assertEquals("plex:5", AutoKeepRules.onceFor("plex:5", "", false));
+        assertEquals("plex:5", AutoKeepRules.onceFor("", "plex:5", true));
+        assertEquals("a chosen id with no waiting record is not recorded", "", AutoKeepRules.onceFor("", "plex:9", false));
+        assertEquals("plex:6", AutoKeepRules.onceFor("plex:5", "plex:6", true));
+    }
 }

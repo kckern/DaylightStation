@@ -1945,7 +1945,16 @@ removed.
     no other (`cellularOnceFor`, `mobileOnceAppliesTo`); a manual keep's "this time" opens no
     automatic keep. A waiting record older than 14 days is dropped, and with automatic keep off no
     waiting row is drawn (no retry is coming). A manual keep clears `autoPendingDeclined` for its
-    tracks, and Remove on a row that a kept item holds removes the kept item for real. Automatic
+    tracks, and Remove on a row that a kept item holds removes the kept item for real.
+    **Shell 217.** The record for the rest of a book kept in part on mobile data now survives until
+    an unmetered link: on a metered link a record whose track a keep already holds is skipped
+    (`skipRestOnMetered`), and finding the part already kept returns "part" again on mobile data
+    (`keptOutcome`), so the re-entrant sync after the keep no longer settles it away. The kept row
+    says "Rest waiting for Wi-Fi" (`restWaiting` in the kept index, `KeptIndex.describe`). A manual
+    keep's "this time" never overwrites the row chosen for mobile data (`onceFor`). The mobile-data
+    window is global for the downloads themselves (the download manager's network requirement, as
+    for a manual keep) and per item for automatic keeps; scoping the requirement to the chosen
+    item's downloads was not done. Automatic
     keeps have no notification of their own; while their bytes move Android still requires
     the downloads notification, which then reads "Keeping <title> for offline".
   - **Shown as.** "Kept automatically" in the item's state everywhere the kept index is

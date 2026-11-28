@@ -138,10 +138,12 @@ public final class KeptIndex {
     public static String describe(JSONObject k) {
         String words = stateWords(k);
         if (!k.optBoolean("auto")) return words;
+        // A book kept in part on mobile data: its rest waits for Wi-Fi, and the row says so.
+        String rest = k.optBoolean("restWaiting") ? " · Rest waiting for Wi-Fi" : "";
         if (READY.equals(k.optString("state", ""))) {
-            return (k.optBoolean("finished") ? "Finished · " : "") + KEPT_AUTOMATICALLY + " · " + size(k.optLong("bytes"));
+            return (k.optBoolean("finished") ? "Finished · " : "") + KEPT_AUTOMATICALLY + " · " + size(k.optLong("bytes")) + rest;
         }
-        return words + " · " + KEPT_AUTOMATICALLY;
+        return words + " · " + KEPT_AUTOMATICALLY + rest;
     }
 
     /**
@@ -153,7 +155,7 @@ public final class KeptIndex {
         // Queued counts: while a stall's remedy has the downloads stopped for a moment the index says Queued, the row keeps its live words.
         if (live == null || !(DOWNLOADING.equals(state) || UPDATING.equals(state) || QUEUED.equals(state))) return describe(k);
         String words = (UPDATING.equals(state) ? "Updating · " : "") + live.words();
-        return k.optBoolean("auto") ? words + " · " + KEPT_AUTOMATICALLY : words;
+        return k.optBoolean("auto") ? words + " · " + KEPT_AUTOMATICALLY + (k.optBoolean("restWaiting") ? " · Rest waiting for Wi-Fi" : "") : words;
     }
 
     /** {@link #describe(JSONObject, LiveDownload)} with whatever {@link LiveDownloads} holds for the item now. */

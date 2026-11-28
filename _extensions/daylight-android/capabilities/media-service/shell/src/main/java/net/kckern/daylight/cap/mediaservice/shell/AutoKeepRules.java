@@ -267,4 +267,21 @@ final class AutoKeepRules {
 
     /** Remove on a row is "stop waiting" only for a waiting record that no kept item holds. */
     static boolean removesWaiting(boolean hasPendingRecord, boolean heldByAKeep) { return hasPendingRecord && !heldByAKeep; }
+
+    /**
+     * On a metered link, a waiting record whose track a keep already holds is the rest of a book
+     * kept in part: it waits for an unmetered link (trying it again here would find the part kept
+     * and settle the record away).
+     */
+    static boolean skipRestOnMetered(boolean metered, boolean heldByAKeep) { return metered && heldByAKeep; }
+
+    /** The outcome of a keep that was made or found made: part when on a metered link the scope is not the whole book. */
+    static int keptOutcome(boolean metered, List<String> all, List<String> scope) {
+        return metered && !sameParts(all, scope) ? KEPT_PART : SETTLED;
+    }
+
+    /** The item "Use mobile data once" is for: the chosen row when it waits, else what was chosen before (a manual keep's no-argument call changes nothing). */
+    static String onceFor(String previous, String chosenId, boolean chosenHasWaitingRecord) {
+        return chosenId != null && !chosenId.isEmpty() && chosenHasWaitingRecord ? chosenId : (previous == null ? "" : previous);
+    }
 }
