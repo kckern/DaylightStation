@@ -16,6 +16,7 @@ import { HttpClient } from '#system/services/HttpClient.mjs';
 import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.mjs';
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
+import { fetchYouTubeOEmbed } from '#adapters/content/media/youtube/YouTubeOEmbed.mjs';
 import { fetchShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
 import { YtDlpFetchServiceAdapter } from '#adapters/video/YtDlpFetchServiceAdapter.mjs';
@@ -92,7 +93,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
 
   const handler = new PlaySharedVideo({
     jobs: new ShareJobs(),
-    sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { piped, ytdlp }, logger })],
+    sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger })],
     screens,
     notify,
     presentation,

@@ -132,7 +132,13 @@ devices:
 | `GET /api/v1/share/jobs/<job>/media` | The fetched video, with Range. `404` until it is fetched |
 
 **Preview and job metadata.** The source describes a video (`ISharedVideoSource.preview`):
-Piped first, then a metadata-only yt-dlp run (`YtDlpAdapter.describe`:
+**YouTube's oEmbed first** (`youtube.com/oembed`, built from the validated video id only,
+https, no redirects, 1.5 s: title, channel, thumbnail, normally well under a second).
+With the title in hand, Piped (then a yt-dlp run) may only add the LENGTH, and only for
+a 0.6 s grace: a slow one never holds the title back (a measured Piped call took 2.6 s),
+and a length that lands after the answer upgrades the cached entry (an entry with no
+length is kept 45 s, one with it 10 minutes). oEmbed answering 401 or 404 (private,
+removed) or being down falls through to the ladder as it was: Piped, then a metadata-only yt-dlp run (`YtDlpAdapter.describe`:
 `--dump-single-json --skip-download --no-check-formats`, the URL after `--`; it needs no
 playable format, so a live, premiere or age-gated video still describes, and it yields
 the channel), within 3 s in all. A failure is `null` and never fails a share.
