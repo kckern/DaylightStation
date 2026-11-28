@@ -59,6 +59,21 @@ public final class KeptIndex {
         } catch (Exception notWritten) { /* shown again at the next change */ }
     }
 
+    /**
+     * The kept item that is {@code id} or holds the track {@code id}. A waiting row (an automatic
+     * keep waiting for Wi-Fi, {@code pendingAuto}) is drawn with the track's own id as its
+     * contentId but holds nothing: it is never a kept item, so it can never hide itself on the next write.
+     */
+    public static JSONObject holding(List<JSONObject> index, String id) {
+        for (JSONObject k : index) {
+            if (k.optBoolean("pendingAuto")) continue;
+            if (id.equals(k.optString("contentId"))) return k;
+            JSONArray ids = k.optJSONArray("trackIds");
+            for (int i = 0; ids != null && i < ids.length(); i++) if (id.equals(ids.optString(i))) return k;
+        }
+        return null;
+    }
+
     /** Whether {@code contentId} is a track of a fully kept collection (plays without a network). */
     public static boolean onPhone(List<JSONObject> index, String contentId) {
         for (JSONObject k : index) {

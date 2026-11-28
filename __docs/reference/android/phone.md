@@ -1954,7 +1954,18 @@ removed.
     keep's "this time" never overwrites the row chosen for mobile data (`onceFor`). The mobile-data
     window is global for the downloads themselves (the download manager's network requirement, as
     for a manual keep) and per item for automatic keeps; scoping the requirement to the chosen
-    item's downloads was not done. Automatic
+    item's downloads was not done.
+    **Shell 218.** Waiting rows used to come and go. The kept index has one writer (`refreshOnce`),
+    but it decided "a kept item holds this track" from the index file written before, and that file
+    held the previous waiting row, whose `contentId` is the track's own id: so every other write
+    found the row "kept" and left it out, and the next wrote it again (a keep job's refresh, then
+    a restart's). Now the rows come only from the `autoPending.*` records and the kept items of the
+    pass being written (`AutoKeepRules.pendingRows`, pure); waiting rows carry `pendingAuto` and
+    `KeptIndex.holding` (used by `keptHolding`) never counts one as a kept item. A write, a keep
+    job's rewrite and a restart give the same rows. A keep removed for any reason (the person's, the
+    stale sweep, a series window) now takes the waiting record for its rest with it
+    (`pendingKeysFor`): nothing is left to complete, so a stale-removed part no longer comes back
+    as a waiting row for the whole book. Automatic
     keeps have no notification of their own; while their bytes move Android still requires
     the downloads notification, which then reads "Keeping <title> for offline".
   - **Shown as.** "Kept automatically" in the item's state everywhere the kept index is

@@ -710,6 +710,7 @@ final class KeepStore {
             boolean stays = reply.optBoolean("stays", false);
             synchronized (downloadsLock) {
             freed = deleteOrphaned(orphaned, reason);
+            dropWaitingFor(orphaned);
             if (stays) prefs.edit().remove("removing." + contentId).remove("unitOrder." + contentId).apply();
             else clearItem(contentId);
             }
@@ -722,6 +723,21 @@ final class KeepStore {
             if (waitingOnly) event("keep.removed", eventOf("reason", reason));
             return waitingOnly ? 0 : -1;
         }
+    }
+
+    /** A removed keep (the person's, the stale sweep's, a series window) takes the waiting record for its rest with it. */
+    private void dropWaitingFor(JSONArray orphaned) {
+        List<String> ids = idsOfStrings(orphaned);
+        if (ids.isEmpty()) return;
+        SharedPreferences.Editor e = prefs.edit();
+        for (String k : AutoKeepRules.pendingKeysFor(ids)) e.remove(k);
+        e.apply();
+    }
+
+    private static List<String> idsOfStrings(JSONArray a) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; a != null && i < a.length(); i++) out.add(a.optString(i));
+        return out;
     }
 
     /** Deletes the audio of tracks the payload says no keep holds any more (every version of each). */
@@ -2187,14 +2203,7 @@ final class KeepStore {
 
     boolean isKept(String contentId) { return keptHolding(contentId) != null; }
 
-    JSONObject keptHolding(String contentId) {
-        for (JSONObject k : KeptIndex.read(app.getFilesDir())) {
-            if (contentId.equals(k.optString("contentId"))) return k;
-            JSONArray ids = k.optJSONArray("trackIds");
-            for (int i = 0; ids != null && i < ids.length(); i++) if (contentId.equals(ids.optString(i))) return k;
-        }
-        return null;
-    }
+    JSONObject keptHolding(String contentId) { return KeptIndex.holding(KeptIndex.read(app.getFilesDir()), contentId); }
 
     /** Whether this track plays from the phone (its file checked whole): Now playing says "Playing from this phone". */
     boolean playsFromPhone(String contentId) {
@@ -2361,20 +2370,24 @@ final class KeepStore {
                 index.put(e);
                 report.put(reportItem(e, free, limit));
             }
-            // An automatic keep waiting for Wi-Fi (mobile data, keeps held to Wi-Fi): a row, never nothing.
+            // An automatic keep waiting for Wi-Fi (mobile data, keeps held to Wi-Fi): a row, never nothing. The
+            // rows come from the waiting records and THIS pass's kept items only (AutoKeepRules.pendingRows):
+            // the index written before is not consulted, so every write gives the same rows.
             boolean[] link = network();
-            for (String key : new ArrayList<>(prefs.getAll().keySet())) {
-                if (!key.startsWith("autoPending.")) continue;
-                String trackId = key.substring("autoPending.".length());
-                JSONObject p;
-                try { p = new JSONObject(prefs.getString(key, "{}")); } catch (Exception unreadable) { continue; }
-                if (!AutoKeepRules.drawsPending(autoKeepOn, p.optLong("at", 0), System.currentTimeMillis(), keptHolding(trackId) != null)) continue;
-                JSONObject e = new JSONObject().put("contentId", trackId)
-                        .put("title", AutoKeepRules.pendingTitle(p.optString("title", ""), null)).put("auto", true)
-                        .put("trackIds", new JSONArray()).put("done", 0).put("total", 0).put("failed", 0).put("bytes", 0)
-                        // Waiting for Wi-Fi while the rule holds it; once the network allows it, what is left is home not answering.
-                        .put("state", AutoKeepRules.waitsForWifi(link[0], link[1], onCellular || AutoKeepRules.mobileOnceAppliesTo(prefs.getString("cellularOnceFor", ""), trackId) && mobileOnce()) ? KeptIndex.WAITING_WIFI : KeptIndex.WAITING_HOME);
-                if (!p.optString("art", "").isEmpty()) e.put("art", p.optString("art"));
+            Set<String> heldNow = new HashSet<>();
+            for (int i = 0; i < index.length(); i++) {
+                JSONObject kept = index.getJSONObject(i);
+                heldNow.add(kept.optString("contentId"));
+                JSONArray held = kept.optJSONArray("trackIds");
+                for (int j = 0; held != null && j < held.length(); j++) heldNow.add(held.optString(j));
+            }
+            Map<String, String> waiting = new HashMap<>();
+            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                if (entry.getKey().startsWith("autoPending.") && entry.getValue() instanceof String) waiting.put(entry.getKey(), (String) entry.getValue());
+            }
+            for (JSONObject e : AutoKeepRules.pendingRows(waiting, heldNow, autoKeepOn, System.currentTimeMillis(),
+                    id -> AutoKeepRules.waitsForWifi(link[0], link[1], onCellular
+                            || AutoKeepRules.mobileOnceAppliesTo(prefs.getString("cellularOnceFor", ""), id) && mobileOnce()))) {
                 index.put(e);
                 report.put(reportItem(e, free, limit));
             }

@@ -1,11 +1,14 @@
 package net.kckern.daylight.cap.mediaservice.shell;
 
+import net.kckern.daylight.shellkit.KeptIndex;
+
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * "Kept automatically while you listen" (ops:docs/superpowers/specs/2026-11-26-phone-downloads-lifecycle.md
@@ -283,5 +286,42 @@ final class AutoKeepRules {
     /** The item "Use mobile data once" is for: the chosen row when it waits, else what was chosen before (a manual keep's no-argument call changes nothing). */
     static String onceFor(String previous, String chosenId, boolean chosenHasWaitingRecord) {
         return chosenId != null && !chosenId.isEmpty() && chosenHasWaitingRecord ? chosenId : (previous == null ? "" : previous);
+    }
+
+    /**
+     * The waiting rows for the index being written: one per fresh {@code autoPending.*} record
+     * whose track no kept item of THIS pass holds, with nothing taken from the previous index (a
+     * row written before is never an input, so it cannot hide itself on the next write). Every
+     * write, from a sync, a keep job or a restart, gives the same rows. Nothing is drawn while
+     * automatic keep is off (no retry is coming). {@code waitsForWifi(id)}: the state is Waiting
+     * for Wi-Fi while the rule holds it, else Waiting for home.
+     */
+    static List<JSONObject> pendingRows(Map<String, String> records, java.util.Set<String> heldIds, boolean autoKeepOn, long now,
+                                        java.util.function.Predicate<String> waitsForWifi) {
+        List<JSONObject> out = new ArrayList<>();
+        if (records == null) return out;
+        for (Map.Entry<String, String> r : records.entrySet()) {
+            if (!r.getKey().startsWith("autoPending.")) continue;
+            String trackId = r.getKey().substring("autoPending.".length());
+            JSONObject p;
+            try { p = new JSONObject(r.getValue()); } catch (Exception unreadable) { continue; }
+            if (!drawsPending(autoKeepOn, p.optLong("at", 0), now, heldIds.contains(trackId))) continue;
+            try {
+                JSONObject e = new JSONObject().put("contentId", trackId).put("pendingAuto", true)
+                        .put("title", pendingTitle(p.optString("title", ""), null)).put("auto", true)
+                        .put("trackIds", new org.json.JSONArray()).put("done", 0).put("total", 0).put("failed", 0).put("bytes", 0)
+                        .put("state", waitsForWifi.test(trackId) ? KeptIndex.WAITING_WIFI : KeptIndex.WAITING_HOME);
+                if (!p.optString("art", "").isEmpty()) e.put("art", p.optString("art"));
+                out.add(e);
+            } catch (org.json.JSONException never) { /* put on a fresh object */ }
+        }
+        return out;
+    }
+
+    /** The waiting-record keys of these tracks: removed with the keep that held them (nothing is left to complete). */
+    static List<String> pendingKeysFor(List<String> trackIds) {
+        List<String> out = new ArrayList<>();
+        if (trackIds != null) for (String id : trackIds) out.add("autoPending." + id);
+        return out;
     }
 }

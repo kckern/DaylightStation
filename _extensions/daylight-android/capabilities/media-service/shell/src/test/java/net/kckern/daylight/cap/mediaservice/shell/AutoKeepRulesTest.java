@@ -277,4 +277,48 @@ public class AutoKeepRulesTest {
         assertEquals("a chosen id with no waiting record is not recorded", "", AutoKeepRules.onceFor("", "plex:9", false));
         assertEquals("plex:6", AutoKeepRules.onceFor("plex:5", "plex:6", true));
     }
+
+    // ── one source of truth for the waiting rows (acceptance 217: rows came and went) ──
+
+    private static Map<String, String> records(String... idAt) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < idAt.length; i += 2) {
+            m.put("autoPending." + idAt[i], AutoKeepRules.pendingJson("", 600_000L, Long.parseLong(idAt[i + 1]), "Book " + idAt[i], ""));
+        }
+        return m;
+    }
+
+    @Test public void theWaitingRowsAreTheSameOnEveryWriteAndAfterARestart() throws Exception {
+        long now = 100 * DAY;
+        Map<String, String> recs = records("plex:1", String.valueOf(now - DAY), "plex:2", String.valueOf(now - 2 * DAY));
+        java.util.Set<String> held = new java.util.HashSet<>();
+        List<JSONObject> first = AutoKeepRules.pendingRows(recs, held, true, now, id -> true);
+        List<JSONObject> jobRewrite = AutoKeepRules.pendingRows(recs, held, true, now, id -> true);
+        List<JSONObject> afterRestart = AutoKeepRules.pendingRows(new java.util.LinkedHashMap<>(recs), new java.util.HashSet<>(), true, now, id -> true);
+        assertEquals(2, first.size());
+        assertEquals(first.toString(), jobRewrite.toString());
+        assertEquals(first.toString(), afterRestart.toString());
+        assertEquals("plex:1", first.get(0).getString("contentId"));
+        assertTrue(first.get(0).getBoolean("pendingAuto"));
+        assertEquals("waiting-wifi", first.get(0).getString("state"));
+        assertEquals("Book plex:1", first.get(0).getString("title"));
+    }
+
+    @Test public void aRowIsLeftOutOnlyForARealKeepStaleRecordOrAutomaticKeepOff() throws Exception {
+        long now = 100 * DAY;
+        Map<String, String> recs = records("plex:1", String.valueOf(now - DAY), "plex:2", String.valueOf(now - 20 * DAY));
+        Map<String, String> fresh = records("plex:1", String.valueOf(now - DAY), "plex:3", String.valueOf(now - DAY));
+        List<JSONObject> notHeld = AutoKeepRules.pendingRows(fresh, new java.util.HashSet<>(Arrays.asList("plex:1")), true, now, id -> true);
+        assertEquals("held by a kept item this pass: its own row shows", 1, notHeld.size());
+        assertEquals("plex:3", notHeld.get(0).getString("contentId"));
+        List<JSONObject> rows = AutoKeepRules.pendingRows(recs, new java.util.HashSet<>(), true, now, id -> true);
+        assertEquals("the stale one is not drawn", 1, rows.size());
+        assertEquals(0, AutoKeepRules.pendingRows(recs, new java.util.HashSet<>(), false, now, id -> true).size());
+        assertEquals("waiting-home", AutoKeepRules.pendingRows(recs, new java.util.HashSet<>(), true, now, id -> false).get(0).getString("state"));
+    }
+
+    @Test public void aRemovedKeepTakesItsWaitingRecordsWithIt() {
+        assertEquals(Arrays.asList("autoPending.plex:1", "autoPending.plex:2"), AutoKeepRules.pendingKeysFor(Arrays.asList("plex:1", "plex:2")));
+        assertTrue(AutoKeepRules.pendingKeysFor(null).isEmpty());
+    }
 }
