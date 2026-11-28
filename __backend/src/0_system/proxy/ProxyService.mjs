@@ -18,6 +18,18 @@ import https from 'https';
 import { URL } from 'url';
 import { sendPlaceholderSvg } from './placeholders.mjs';
 import { createStreamTransferMeter } from './streamTransferMeter.mjs';
+import { createSegmentDeliveryMeter } from './segmentDeliveryMeter.mjs';
+
+const SEGMENT_SWEEP_EVERY_MS = 15_000;
+
+/** Who asked: the client address behind NPM and its user agent. */
+function clientOf(req) {
+  const xff = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  return {
+    client: req.headers?.['x-real-ip'] || xff || req.socket?.remoteAddress || null,
+    userAgent: String(req.headers?.['user-agent'] || '').slice(0, 160) || null,
+  };
+}
 
 /**
  * ProxyService class
@@ -27,14 +39,19 @@ export class ProxyService {
   #logger;
   #request;
   #errorReplacedListeners = [];
+  #segmentMeterOptions;
+  #segmentMeter = null;
+  #segmentSweepTimer = null;
 
   /**
    * @param {Object} [options]
    * @param {Object} [options.logger] - Logger instance
    * @param {Function} [options.request] - Optional upstream request port; defaults to the native protocol property call
+   * @param {Object} [options.segmentMeterOptions] - Overrides for the transcode segment meter (tests)
    */
   constructor(options = {}) {
     this.#logger = options.logger || console;
+    this.#segmentMeterOptions = options.segmentMeterOptions || {};
     this.#request = options.request ?? ((protocol, requestOptions, onResponse) => protocol.request(requestOptions, onResponse));
   }
 
@@ -128,17 +145,22 @@ export class ProxyService {
    * Never throws into the pipe.
    * @private
    */
-  #meterStream(adapter, req, proxyRes, res, path, serviceName) {
+  #meterStream(adapter, req, proxyRes, res, path, serviceName, requestStartedAtMs) {
     try {
-      if (typeof adapter.isMeteredStreamPath !== 'function' || !adapter.isMeteredStreamPath(path)) return;
+      const kind = typeof adapter.classifyMeteredPath === 'function'
+        ? adapter.classifyMeteredPath(path)
+        : (typeof adapter.isMeteredStreamPath === 'function' && adapter.isMeteredStreamPath(path) ? { kind: 'stream' } : null);
+      if (kind?.kind === 'segment') {
+        this.#meterSegment(kind, req, proxyRes, res, serviceName, requestStartedAtMs);
+        return;
+      }
+      if (kind?.kind !== 'stream') return;
       const meter = createStreamTransferMeter();
-      const xff = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
       const base = {
         service: serviceName,
         part: String(path).split('?')[0].replace(/^.*\/library\/parts\//, ''),
         range: req.headers?.range || null,
-        client: req.headers?.['x-real-ip'] || xff || req.socket?.remoteAddress || null,
-        userAgent: String(req.headers?.['user-agent'] || '').slice(0, 160) || null,
+        ...clientOf(req),
       };
       proxyRes.on('data', (chunk) => {
         meter.data(chunk.length);
@@ -159,6 +181,46 @@ export class ProxyService {
     } catch (error) {
       this.#logger.warn?.('proxy.stream.meter-failed', { error: error?.message });
     }
+  }
+
+  /**
+   * Per-session delivery telemetry for transcode media segments (see
+   * segmentDeliveryMeter): `proxy.transcode.progress` at most every 30 s and
+   * `proxy.transcode.transfer` once the session goes idle. The adapter names
+   * the segment (`classifyMeteredPath`); only 2xx responses count. Never
+   * throws into the pipe.
+   * @private
+   */
+  #meterSegment(seg, req, proxyRes, res, serviceName, requestStartedAtMs) {
+    const status = proxyRes.statusCode;
+    if (!(status >= 200 && status < 300)) return;
+    const handle = this.#getSegmentMeter().start({
+      key: `${serviceName}:${seg.sessionKey}:${seg.track ?? ''}`,
+      index: seg.index,
+      mediaSeconds: seg.mediaSeconds ?? null,
+      mediaSecondsSource: seg.mediaSecondsSource ?? null,
+      requestStartedAtMs,
+      base: { service: serviceName, sessionKey: seg.sessionKey, track: seg.track ?? null, ...clientOf(req) },
+    });
+    proxyRes.on('data', (chunk) => handle.data(chunk.length));
+    proxyRes.on('end', () => handle.end({ completed: true }));
+    res.on('close', () => handle.end({ completed: res.writableFinished }));
+  }
+
+  /** @private */
+  #getSegmentMeter() {
+    if (this.#segmentMeter) return this.#segmentMeter;
+    this.#segmentMeter = createSegmentDeliveryMeter({
+      ...this.#segmentMeterOptions,
+      onRow: (event, row) => this.#logger.info?.(event, row),
+    });
+    this.#segmentSweepTimer = setInterval(() => {
+      try { this.#segmentMeter.sweep(); } catch (error) {
+        this.#logger.warn?.('proxy.transcode.meter-failed', { error: error?.message });
+      }
+    }, SEGMENT_SWEEP_EVERY_MS);
+    this.#segmentSweepTimer.unref?.();
+    return this.#segmentMeter;
   }
 
   /**
@@ -232,6 +294,7 @@ export class ProxyService {
       };
       res.once('close', onClientClose);
 
+      const requestStartedAtMs = Date.now();
       const proxyReq = this.#request(protocol, options, (proxyRes) => {
         const statusCode = proxyRes.statusCode;
         // Stop watching the client once the upstream body is fully delivered.
@@ -363,7 +426,7 @@ export class ProxyService {
 
           res.writeHead(statusCode, responseHeaders);
         }
-        this.#meterStream(adapter, req, proxyRes, res, path, serviceName);
+        this.#meterStream(adapter, req, proxyRes, res, path, serviceName, requestStartedAtMs);
         proxyRes.pipe(res);
         proxyRes.on('end', resolve);
       });
@@ -483,6 +546,7 @@ export class ProxyService {
     };
 
     return new Promise((resolve) => {
+      const requestStartedAtMs = Date.now();
       const proxyReq = this.#request(protocol, {
         hostname: targetUrl.hostname,
         port: targetUrl.port || (targetUrl.protocol === 'https:' ? 443 : 80),
@@ -514,7 +578,8 @@ export class ProxyService {
           if (cacheHeaders) Object.assign(responseHeaders, cacheHeaders);
           res.writeHead(statusCode, responseHeaders);
         }
-        this.#meterStream(adapter, req, proxyRes, res, targetUrl.pathname, serviceName);
+        // No `req` here: the meter only reads headers, which are the client's own.
+        this.#meterStream(adapter, { headers: reqHeaders }, proxyRes, res, targetUrl.pathname, serviceName, requestStartedAtMs);
         proxyRes.pipe(res);
         proxyRes.on('end', resolve);
       });
