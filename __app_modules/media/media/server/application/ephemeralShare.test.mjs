@@ -16,6 +16,7 @@ import { addFavourite } from '../domain/householdMediaList.mjs';
 import { RecordPlaybackProgress } from '../../../../../__capabilities/playback/server/application/usecases/RecordPlaybackProgress.mjs';
 import { MarkContentWatched } from '../../../../../__capabilities/playback/server/application/usecases/MarkContentWatched.mjs';
 import { MediaProgress } from '../../../../../__capabilities/content-catalog/server/domain/entities/MediaProgress.mjs';
+import { RecordPlaybackOutcome } from '../../../../../__capabilities/playback/server/application/usecases/RecordPlaybackOutcome.mjs';
 import { isEphemeralContentId } from '../../../../../__capabilities/playback/server/ephemeral-content.mjs';
 
 const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
@@ -191,6 +192,16 @@ describe('a share: id records nothing', () => {
     expect(nowPlaying()).toEqual([]);
     expect(rows.map((r) => r.contentId)).toEqual(['plex:x']);   // the share wrote no row
     expect(memory.saveProgress).toHaveBeenCalledTimes(1);       // only X
+  });
+
+  it('the durable playback risk memory records nothing for a share', async () => {
+    const riskRepository = { applyOutcome: vi.fn(async () => ({ duplicate: false, change: 'stepped', entry: {} })) };
+    const useCase = new RecordPlaybackOutcome({ riskRepository, environmentVersion: 'v1', policy: { enabled: true }, logger: quiet() });
+    const body = { incidentId: 'i1', kind: 'stepped', rung: { maxResolution: 720, maxVideoBitrate: 2000 }, display: 'tv', client: 'c' };
+    expect(await useCase.execute({ ...body, contentId: SHARE })).toMatchObject({ change: 'ephemeral', entry: null });
+    expect(riskRepository.applyOutcome).not.toHaveBeenCalled();
+    await useCase.execute({ ...body, contentId: 'plex:film' });
+    expect(riskRepository.applyOutcome).toHaveBeenCalledTimes(1);
   });
 
   it('a watched mark is refused', async () => {

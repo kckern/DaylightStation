@@ -20,6 +20,7 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     matches: (url) => url.startsWith('https://video.example/'),
     accept: vi.fn(({ target }) => ({ kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
+    thumbnail: vi.fn(async (id) => (id === 's000000000001' ? { contentType: 'image/jpeg', body: Buffer.from('jpegbytes') } : (id === 's0000000000bb' ? { contentType: 'text/html', body: Buffer.from('<x>') } : null))),
     retry: vi.fn(async (id, { target }) => {
       if (id === 's0000000000ff') return { ok: false, reason: 'stale' };
       if (id === 's0000000000ee') return { ok: false, reason: 'too_many' };
@@ -226,6 +227,33 @@ describe('share routes', () => {
       await share(app, '/api/v1/share/text', 'https://video.example/v/1', { recordedAt: now - 60_000 });
       const stale = await share(app, '/api/v1/share/text', 'https://video.example/v/1', { id: 'in_new', recordedAt: now - 11 * 60_000 });
       expect(stale.status).toBe(422);
+    });
+  });
+
+  describe('GET /jobs/:id/thumbnail', () => {
+    it('serves the job\'s own thumbnail, cached briefly, as an image', async () => {
+      const { app, handler } = build();
+      const res = await request(app).get('/api/v1/share/jobs/s000000000001/thumbnail');
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/image\/jpeg/);
+      expect(res.headers['cache-control']).toMatch(/max-age=\d+/);
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.body.toString()).toBe('jpegbytes');
+      expect(handler.thumbnail).toHaveBeenCalledWith('s000000000001');
+    });
+
+    it('404 for an unknown job, 400 for a bad id, and never takes a URL from the client', async () => {
+      const { app, handler } = build();
+      expect((await request(app).get('/api/v1/share/jobs/s999999999999/thumbnail')).status).toBe(404);
+      expect((await request(app).get('/api/v1/share/jobs/bad/thumbnail')).status).toBe(400);
+      const res = await request(app).get('/api/v1/share/jobs/s999999999999/thumbnail').query({ url: 'https://evil.example/x.jpg' });
+      expect(res.status).toBe(404);
+      expect(handler.thumbnail.mock.calls.every(([id, ...rest]) => rest.length === 0 && /^s/.test(id))).toBe(true);
+    });
+
+    it('refuses to relay anything that is not an image type', async () => {
+      const { app } = build();
+      expect((await request(app).get('/api/v1/share/jobs/s0000000000bb/thumbnail')).status).toBe(404);
     });
   });
 

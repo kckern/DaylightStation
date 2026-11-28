@@ -1,3 +1,4 @@
+import { isEphemeralContentId } from '../../ephemeral-content.mjs';
 import { ValidationError } from '#domains/core/errors/index.mjs';
 import {
   applyPlaybackOutcome,
@@ -82,6 +83,11 @@ export class RecordPlaybackOutcome {
 
   async execute(input) {
     const outcome = this.validate(input);
+    // A shared video is played once and kept nowhere, the durable risk memory included.
+    if (isEphemeralContentId(outcome.contentId)) {
+      this.#logger?.debug?.('playback.outcome.ignored', { incidentId: outcome.incidentId, reason: 'ephemeral' });
+      return { duplicate: false, change: 'ephemeral', entry: null };
+    }
     const key = { contentId: outcome.contentId, scopeKey: outcome.scopeKey, environmentVersion: this.#environmentVersion };
     if (!this.#policy?.enabled) {
       this.#logger?.debug?.('playback.outcome.ignored', { incidentId: outcome.incidentId, contentId: outcome.contentId, reason: 'disabled' });

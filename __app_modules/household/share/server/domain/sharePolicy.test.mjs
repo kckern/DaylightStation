@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { redactUrls, sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
+import { redactUrls, longTargetIds, TARGET_ID_PHONE_MAX, sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
 
 describe('sharePolicy', () => {
   it('defaults to the living-room TV with no file', () => {
@@ -50,5 +50,14 @@ describe('redactUrls', () => {
   it('leaves text with no URL alone, and tolerates non-strings', () => {
     expect(redactUrls('plain message')).toBe('plain message');
     expect(redactUrls(undefined)).toBe('');
+  });
+});
+
+describe('target ids the phone cannot carry', () => {
+  it('names configured ids longer than the phone limit (26), and none otherwise', () => {
+    expect(TARGET_ID_PHONE_MAX).toBe(26);
+    const long = 'a'.repeat(27);
+    expect(longTargetIds({ targets: { [long]: {}, ok: {}, ['b'.repeat(26)]: {} } })).toEqual([long]);
+    expect(longTargetIds(null)).toEqual([]);
   });
 });

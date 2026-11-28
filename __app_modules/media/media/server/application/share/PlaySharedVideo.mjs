@@ -24,6 +24,8 @@
  *   notify(username, { title, body }) -> Promise
  *   presentation(provider) -> { provider, logo, accent } for the scene, or null
  *   schedule(fn, ms) -> run fn once after ms (the composition's timer)
+ *   streamPlayable(contentId) -> Promise<boolean>   (optional) can the PHONE play this stream? an embed cannot
+ *   fetchImage(url) -> Promise<{ contentType, body }|null>   (optional) relay of a job's own thumbnail
  *
  * Reference: __docs/reference/core/share.md
  */
@@ -53,13 +55,15 @@ const FAILURE_TEXT = Object.freeze({
 const FAILURES = Object.freeze(['unavailable', 'fetch-failed', 'screen-unreachable', 'stale', 'other']);
 
 export class PlaySharedVideo {
-  #jobs; #sources; #screens; #maxRetries; #maxLive; #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
+  #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
+  #thumbs = new Map(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
 
   constructor({
     jobs, sources = [], screens, notify = async () => {}, presentation = () => null,
     logger = console, maxHeight = 1080, failureHoldMs = SHARE_FAILURE_HOLD_MS, stallMs = SHARE_STALL_MS,
     schedule, clock = Date.now, maxRetries = SHARE_MAX_RETRIES, maxLivePerUser = SHARE_MAX_LIVE_PER_USER,
+    streamPlayable = null, fetchImage = null,
   }) {
     if (!jobs || !screens?.load || typeof schedule !== 'function') {
       throw new Error('PlaySharedVideo requires jobs, screens and schedule');
@@ -78,6 +82,8 @@ export class PlaySharedVideo {
     this.#clock = clock;
     this.#maxRetries = maxRetries;
     this.#maxLive = maxLivePerUser;
+    this.#streamPlayable = streamPlayable;
+    this.#fetchImage = fetchImage;
   }
 
   get kind() { return 'video'; }
@@ -92,6 +98,13 @@ export class PlaySharedVideo {
 
   matches(url) { return this.#recognize(url) !== null; }
 
+  /** `#sourceOf` follows the jobs: an entry whose job was evicted goes too. */
+  #pruneSources() {
+    for (const id of this.#sourceOf.keys()) {
+      if (!this.#jobs.get(id)) { this.#sourceOf.delete(id); this.#thumbs.delete(id); }
+    }
+  }
+
   /**
    * Start one share. Returns at once; the fetch and the screen run on.
    * A target of `phone` wakes no screen: only the fetch runs, and the phone
@@ -102,6 +115,7 @@ export class PlaySharedVideo {
     const found = this.#recognize(url);
     if (!found) throw new Error('not a video link any source recognises');
     const job = this.#jobs.create({ provider: found.provider, sourceId: found.sourceId, target, username, sourceUrl: url, inputId });
+    this.#pruneSources();
     this.#sourceOf.set(job.id, found.source);
     this.#logger.info?.('share.video.accepted', { jobId: job.id, provider: found.provider, sourceId: found.sourceId, target });
     void this.#fetch(job, found.source);
@@ -267,6 +281,27 @@ export class PlaySharedVideo {
     };
   }
 
+  /**
+   * The job's own thumbnail, fetched server-side (https, public host, size cap: the
+   * relay's rules) and kept briefly. Only the URL the job stored is ever fetched.
+   * @returns {Promise<{ contentType: string, body: Buffer }|null>}
+   */
+  async thumbnail(jobId) {
+    const job = await this.#job(jobId);
+    if (!job?.thumbnail || !this.#fetchImage) return null;
+    const hit = this.#thumbs.get(job.id);
+    if (hit && this.#clock() - hit.at < 10 * 60_000) return hit.value;
+    let value = null;
+    try { value = (await this.#fetchImage(job.thumbnail)) || null; } catch (error) {
+      this.#logger.warn?.('share.video.thumbnail-failed', { jobId: job.id, error: String(error.message).slice(0, 100) });
+    }
+    if (value) {
+      this.#thumbs.set(job.id, { at: this.#clock(), value });
+      while (this.#thumbs.size > 30) this.#thumbs.delete(this.#thumbs.keys().next().value);
+    }
+    return value;
+  }
+
   /** The fetched video's opaque media resource, or null. */
   async media(jobId) {
     const job = await this.#job(jobId);
@@ -296,16 +331,28 @@ export class PlaySharedVideo {
         return;
       }
       if (result?.reason === 'cancelled') return;
-      this.#notFetchable(job, source, result?.error || 'fetch failed', result?.reason || 'error');
+      void this.#notFetchable(job, source, result?.error || 'fetch failed', result?.reason || 'error');
     } catch (error) {
-      if (this.#jobs.get(job.id)?.state === 'downloading') this.#notFetchable(job, source, error.message, 'error');
+      if (this.#jobs.get(job.id)?.state === 'downloading') void this.#notFetchable(job, source, error.message, 'error');
     }
   }
 
-  /** The last fallback: play the source's stream of the same video, else fail. */
-  #notFetchable(job, source, error, reason) {
+  /**
+   * The last fallback: play the source's stream of the same video, else fail. The
+   * phone cannot play every stream (an embed is a web page), so for it the stream
+   * must pass `streamPlayable`; a screen takes whatever the source streams.
+   */
+  async #notFetchable(job, source, error, reason) {
     // A video the service itself refuses (private, removed) would only stream to its error page.
-    const contentId = reason === 'unavailable' ? null : (source.streamContentId?.(job.sourceId) || null);
+    let contentId = reason === 'unavailable' ? null : (source?.streamContentId?.(job.sourceId) || null);
+    if (contentId && this.#jobs.get(job.id)?.target === PHONE_TARGET && this.#streamPlayable) {
+      let playable = false;
+      try { playable = await this.#streamPlayable(contentId); } catch { playable = false; }
+      if (!playable) {
+        this.#logger.info?.('share.video.stream-unplayable-on-phone', { jobId: job.id });
+        contentId = null;
+      }
+    }
     if (contentId) {
       this.#jobs.stream(job.id, contentId, `${reason}: ${String(error).slice(0, 160)}`);
       this.#logger.warn?.('share.video.streaming', { jobId: job.id, reason, error: String(error).slice(0, 200) });
@@ -324,7 +371,7 @@ export class PlaySharedVideo {
         const source = this.#sourceOf.get(jobId);
         this.#logger.warn?.('share.video.stalled', { jobId, progress: job.progress, stallMs: this.#stallMs });
         Promise.resolve(source?.cancel?.(jobId)).catch(() => {});
-        this.#notFetchable(job, source, `no progress for ${Math.round(this.#stallMs / 1000)}s`, 'stalled');
+        void this.#notFetchable(job, source, `no progress for ${Math.round(this.#stallMs / 1000)}s`, 'stalled');
         return;
       }
       this.#schedule(check, every);

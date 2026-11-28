@@ -14,6 +14,8 @@
 export const TARGET_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** The one target that is not a screen: the fetch runs and the phone plays it itself. Never a configured target. */
 export const PHONE_TARGET = 'phone';
+/** The phone carries a target id inside `share-<id>` and allows 26 characters of it. */
+export const TARGET_ID_PHONE_MAX = 26;
 export const SHARE_DEFAULTS = Object.freeze({ defaultTarget: 'livingroom-tv' });
 
 /** @returns {{ defaultTarget: string, targets: Array<{ id: string, label: string }>, phoneTarget: string }} */
@@ -59,4 +61,10 @@ export function shareIntakePaths(policy, base = '/api/v1/share') {
  */
 export function redactUrls(text) {
   return String(text ?? '').replace(/\b(https?):\/\/([^\s/?#<>"'),;]+)[^\s<>"']*/gi, (_m, scheme, host) => `${scheme.toLowerCase()}://${host}/<redacted>`);
+}
+
+/** Configured target ids the phone cannot carry (longer than 26 characters): the server still takes them. */
+export function longTargetIds(raw) {
+  const targets = raw && typeof raw === 'object' && raw.targets && typeof raw.targets === 'object' ? Object.keys(raw.targets) : [];
+  return targets.filter((id) => id.length > TARGET_ID_PHONE_MAX);
 }

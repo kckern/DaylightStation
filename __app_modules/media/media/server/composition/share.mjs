@@ -16,6 +16,7 @@ import { HttpClient } from '#system/services/HttpClient.mjs';
 import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.mjs';
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
+import { fetchShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
 import { YtDlpFetchServiceAdapter } from '#adapters/video/YtDlpFetchServiceAdapter.mjs';
 import { LocalVideoFetcher } from '#adapters/video/LocalVideoFetcher.mjs';
@@ -73,6 +74,18 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     : null;
   const ytdlp = new YtDlpAdapter({ logger });
 
+  // The streaming fallback plays the catalog's own item for the stream content id.
+  const resolveItem = async (contentId) => {
+    const found = contentRegistry.resolve?.(contentId);
+    return found?.adapter?.getItem ? found.adapter.getItem(contentId) : null;
+  };
+  // The phone plays a video or an HLS stream; an embed (a web page) it cannot.
+  const streamPlayable = async (contentId) => {
+    const item = await resolveItem(contentId);
+    const format = item?.metadata?.contentFormat || item?.mediaType;
+    return Boolean(item?.mediaUrl) && item.mediaType !== 'webview' && ['video', 'hls_video'].includes(format);
+  };
+
   const handler = new PlaySharedVideo({
     jobs: new ShareJobs(),
     sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { piped, ytdlp }, logger })],
@@ -81,13 +94,10 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     presentation,
     logger,
     schedule: (fn, ms) => setTimeout(fn, ms).unref?.(),
+    streamPlayable,
+    fetchImage: fetchShareImage,
   });
 
-  // The streaming fallback plays the catalog's own item for the stream content id.
-  const resolveItem = async (contentId) => {
-    const found = contentRegistry.resolve?.(contentId);
-    return found?.adapter?.getItem ? found.adapter.getItem(contentId) : null;
-  };
   contentRegistry.register(
     new ShareContentSource({ jobs: handler, resolveItem, logger }),
     { category: 'media', provider: 'share' },

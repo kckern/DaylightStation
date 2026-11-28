@@ -33,7 +33,8 @@ describe('ShareContentSource', () => {
     const j = job('downloading', { title: 'Early title', thumbnail: 'https://img.example/t.jpg', duration: 212, channel: 'A channel' });
     const item = await source(j).getItem('share:s000000000001');
     expect(item.title).toBe('Early title');
-    expect(item.thumbnail).toBe('https://img.example/t.jpg');
+    // The backend's own path: the phone only takes backend-origin art for the lock screen and mini player.
+    expect(item.thumbnail).toBe('/api/v1/share/jobs/s000000000001/thumbnail');
     expect(item.duration).toBe(212);
     const bare = await source(job('downloading', { title: null, duration: null })).getItem('share:s000000000001');
     expect(bare.title).toBe('Shared video');
@@ -42,7 +43,7 @@ describe('ShareContentSource', () => {
   it('a streaming share keeps the job\'s thumbnail over the stream\'s', async () => {
     const stream = { title: 'S', mediaType: 'video', mediaUrl: 'u', thumbnail: 'https://img.example/s.jpg', metadata: {} };
     const a = await source(job('streaming', { streamContentId: 'stream:abc', thumbnail: 'https://img.example/t.jpg' }), async () => stream).getItem('share:s000000000001');
-    expect(a.thumbnail).toBe('https://img.example/t.jpg');
+    expect(a.thumbnail).toBe('/api/v1/share/jobs/s000000000001/thumbnail');
     const b = await source(job('streaming', { streamContentId: 'stream:abc', thumbnail: null }), async () => stream).getItem('share:s000000000001');
     expect(b.thumbnail).toBe('https://img.example/s.jpg');
   });

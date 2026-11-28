@@ -52,7 +52,9 @@ export class ShareContentSource {
       title: job.title || 'Shared video',
       type: 'video',
       duration: job.duration ?? null,
-      thumbnail: job.thumbnail ?? null,
+      // The backend's own path (relayed from the job's thumbnail): the phone takes only
+      // backend-origin art for its lock screen and mini player. The status keeps the original URL.
+      thumbnail: job.thumbnail ? `${this.#mediaPrefix}/${job.id}/thumbnail` : null,
       resumable: false,
     };
     // `format` is what the phone sets the player up with; `mimeType` only for the fetched file
@@ -73,7 +75,7 @@ export class ShareContentSource {
         ...base,
         title: job.title || stream.title || base.title,
         duration: base.duration ?? stream.duration ?? null,
-        thumbnail: job.thumbnail || stream.thumbnail || null,
+        thumbnail: base.thumbnail || stream.thumbnail || null,
         mediaType: stream.mediaType || 'video',
         mediaUrl: stream.mediaUrl,
         metadata: { ...metadata, contentFormat: format, format, streamedFrom: job.streamContentId },

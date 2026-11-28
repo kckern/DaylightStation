@@ -7,6 +7,7 @@
  *   GET  /preview?url=         what a URL is (title, channel, thumbnail, length), fetching nothing
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
+ *   GET  /jobs/:id/thumbnail   the job's own thumbnail, relayed (image only; no URL from the client)
  *   GET  /jobs/:id/media       the fetched video (Range supported); 404 until it is fetched
  *
  * The POST routes are the shared quick-input route: they guard themselves
@@ -92,6 +93,19 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     // The input this share came from now answers a duplicate with the job it follows.
     if (result.origin) endpoints.remember?.(result.origin.username, result.origin.inputId, result.summary);
     return res.json(result.summary);
+  }));
+
+  // The job's OWN stored thumbnail, relayed: the phone takes only backend-origin art for the
+  // lock screen and mini player. No URL ever comes from the client.
+  const IMAGE_TYPES = /^image\/(jpeg|png|webp|gif)$/;
+  router.get('/jobs/:id/thumbnail', asyncHandler(async (req, res) => {
+    const id = jobId(req);
+    if (!id) return res.status(400).json({ error: 'bad job id' });
+    const image = await shareRouter.thumbnail(id);
+    const type = String(image?.contentType || '').split(';')[0].trim().toLowerCase();
+    if (!image?.body || !IMAGE_TYPES.test(type)) return res.status(404).json({ error: 'no thumbnail' });
+    res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+    return res.send(image.body);
   }));
 
   router.get('/jobs/:id/media', asyncHandler(async (req, res) => {

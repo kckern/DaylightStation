@@ -9,7 +9,7 @@ import { quickInputLimits } from '../../../../../__capabilities/quick-input/serv
 import { ShareRouter } from '../application/ShareRouter.mjs';
 import { createShareQuickInputs, SHARE_BOT } from '../application/shareQuickInputs.mjs';
 import { createShareRouter } from '../api/share.mjs';
-import { sharePolicy, shareIntakePaths } from '../domain/sharePolicy.mjs';
+import { sharePolicy, shareIntakePaths, longTargetIds, TARGET_ID_PHONE_MAX } from '../domain/sharePolicy.mjs';
 
 /** The exact intake paths app.mjs keeps its CORS and body parsers off. */
 export function shareSelfGuardedPaths(configService, householdId = null) {
@@ -20,6 +20,8 @@ export function createShare({ configService, householdId = null, dataService, ha
   const logger = rootLogger.child({ module: 'share' });
   const raw = configService.getHouseholdAppConfig(householdId, 'share') || {};
   const policy = sharePolicy(raw);
+  const tooLong = longTargetIds(raw);
+  if (tooLong.length) logger.warn('share.targets.too-long-for-phone', { ids: tooLong, max: TARGET_ID_PHONE_MAX });
   const router = new ShareRouter({ handlers, logger });
   const endpoints = createShareQuickInputs({
     router,

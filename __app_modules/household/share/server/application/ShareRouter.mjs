@@ -8,6 +8,7 @@
  *   accept({ url, target, username, inputId }) -> summary   (returns at once; work runs on)
  *   status(jobId) -> object|null (or a Promise)     (optional)
  *   media(jobId) -> opaque media resource|null      (optional)
+ *   thumbnail(jobId) -> { contentType, body }|null  (optional)
  *   retry(jobId, { target }) -> { ok, summary }|{ ok: false, reason }|null  (optional)
  *
  * A share made more than `maxAgeMs` ago (the phone's recorded time; a share
@@ -92,6 +93,15 @@ export class ShareRouter {
     for (const h of this.#handlers) {
       const s = await h.status?.(jobId);
       if (s) return s;
+    }
+    return null;
+  }
+
+  /** The job's own thumbnail as { contentType, body }, or null. */
+  async thumbnail(jobId) {
+    for (const h of this.#handlers) {
+      const t = await h.thumbnail?.(jobId);
+      if (t) return t;
     }
     return null;
   }

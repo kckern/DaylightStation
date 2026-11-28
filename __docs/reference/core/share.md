@@ -107,6 +107,8 @@ destination line on the phone. A target must be a screen that loads the Media
 app's intro (the screen framework does). Elsewhere nothing would hold the play
 request.
 
+A target id is lower case letters, digits and `-`, up to 40 characters on the server, but the **phone carries it inside `share-<id>` and allows 26**: keep ids to 26 characters. A longer id still works for the server; boot logs `share.targets.too-long-for-phone`. `phone` is reserved (never a configured target).
+
 The device that sends must be bound for shares in `hardware/devices.yml`:
 
 ```yaml
@@ -126,6 +128,7 @@ devices:
 | `POST /api/v1/share/jobs/<job>/retry` | Body `{ target? }` (a configured target or `phone`; none means the job's own). Tries a share again, see Retry below |
 | `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }`. Any field the source could not find is `null`, except `thumbnail`, which for a YouTube link is always set (see below). A link a handler takes but cannot describe is still `200`; a `200` with `title`, `channel` and `durationSec` all `null` means "no preview" for the client (show the first line of the shared text instead). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
 | `GET /api/v1/share/jobs/<job>` | `{ id, kind, state: downloading \| ready \| streaming \| failed, progress, title, channel, thumbnail, durationSec, failed, failure, target, stage, provenance: { provider, logo, accent } }`. `404 { state: 'gone' }` for a job nobody holds |
+| `GET /api/v1/share/jobs/<job>/thumbnail` | The job's own thumbnail, relayed (`image/jpeg|png|webp|gif`, `Cache-Control: private, max-age=300`). `404` when the job has none or the fetch failed; `400` for a bad id. See below |
 | `GET /api/v1/share/jobs/<job>/media` | The fetched video, with Range. `404` until it is fetched |
 
 **Preview and job metadata.** The source describes a video (`ISharedVideoSource.preview`):
@@ -144,6 +147,10 @@ for a retry; no route returns it.
 
 Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 `durationSec`, the `share:` item says `duration` (seconds in all three).
+
+**The thumbnail relay.** The `share:` item's `thumbnail` is the backend path `/api/v1/share/jobs/<job>/thumbnail`, because the phone takes only backend-origin art for its lock screen, notification and mini player; the status and `/preview` keep the original URL for the share sheet. The route fetches ONLY the URL the job stored (never one from the client): `https`, a public host (the rule below), no redirects, an image content type, 2 MB at most, 3 s; the answer is kept 10 minutes per job.
+
+**An embed cannot stream to the phone.** When the fetch fails, a screen still falls back to the source's stream (for YouTube, possibly an embed page). For target `phone` the stream must be a `video` or `hls_video` item (`streamPlayable`); an embed makes the job `failed` with `failure: fetch-failed`, so the phone offers Play on another instead of an item it cannot play.
 
 **Thumbnails.** A thumbnail from a source is kept only when it is `https` and not on an
 internal host (loopback, private ranges, `.local`/`.lan`/`.internal`, a bare name, an IPv6
@@ -185,7 +192,6 @@ one exists.
 - A job still in play (downloading, ready, streaming) is REUSED, never fetched twice: the same job id moves to the new target (the old screen is stopped, the new one told to play it; `phone` wakes nothing; the same target while downloading changes nothing; the same target once ready replays it). Reply `{ kind, provider, jobId, target, reused: true, previousJobId }` with `jobId === previousJobId`.
 - A failed job is superseded by a NEW job fetched from the stored source URL (the old job stays failed; its fetch is cancelled). Reply `{ kind, provider, jobId, target, reused: false, previousJobId }`.
 - Retrying a failed job a SECOND time answers the same new job (`retriedAs`): one failed job makes one new job however often it is retried. A job takes at most 5 retries, and a person with 5 jobs still downloading cannot start another by retry: both answer `429 { error }`. The body must be `Content-Type: application/json` (`415` otherwise: a cross-site form post is refused). The input the job came from is rewritten in the ledger with the new summary, so a duplicate send of that input follows the retry.
-- Retrying a failed job a SECOND time answers the same new job (`retriedAs`): one failed job makes one new job however often it is retried. A job takes at most 5 retries, and a person with 5 jobs still downloading cannot start another by retry: both answer `429 { error }`. The body must be `Content-Type: application/json` (`415` otherwise: a cross-site form post is refused). The input the job came from is rewritten in the ledger with the new summary, so a duplicate send of that input follows the retry.
 - `404 { state: 'gone' }` for an unknown job, or a failed one with no stored URL; `404 { state: 'gone', failure: 'stale' }` for a job older than 30 minutes; `400 { error: 'bad job id' }`, `400 { error: 'unknown target' }`, `400 { error: 'target required' }` (an adopted job with no target and none given).
 
 **Stopping a screen.** A stop reaches a screen only while its session reports this share (`share:<job>`); a screen that has moved on is left alone (`share.video.stop-skipped`). This covers the old screen on a retarget and the 8 s failure backstop. A load still in flight for an earlier target when the job moves on (A to B to C) is ignored if it fails, and its screen is stopped if it succeeded. Jobs over the 30-job cap are evicted failed first, then finished, then downloading.
@@ -197,15 +203,16 @@ one exists.
 **A duplicate keeps the job.** The `share` summary is stored in the quick-input ledger beside the input (as its acknowledgement), so a phone that retries an input it already sent (the reply was lost) gets `200 { ok, inputId, duplicate: true, share: { kind, provider, jobId, target } }` and can follow the job. A record written before this existed answers a duplicate with no `share`.
 
 **A shared item is ephemeral everywhere.** `share:<job>` is played once and kept
-nowhere. The rule is `isEphemeralContentId` / `isEphemeralItem`
-(`__capabilities/playback/server/ephemeral-content.mjs`: the `share` source prefix, or
-`metadata.ephemeral`; the prefix covers a job that failed or was lost and resolves to
+nowhere. The rule is `isEphemeralContentId`
+(`__capabilities/playback/server/ephemeral-content.mjs`: the `share` source prefix; callers
+that hold the item also read its `metadata.ephemeral`; the prefix covers a job that failed or was lost and resolves to
 no item). It holds on both sides:
 
 | Path | What it does for a `share:` id |
 |---|---|
 | `RecordPlaybackProgress` (play/log) | No playhead, no media-server session, no progress sync, no play-ledger row (start or end), no `progressRecorded` publication, no per-user video progress |
 | `PlayLedgerRecorder` | `observe` writes no row; `plays` drops any row an older build wrote |
+| `RecordPlaybackOutcome` (durable playback risk memory) | Nothing recorded (`change: 'ephemeral'`) |
 | `MarkContentWatched` | Refused (`ValidationError` code `EPHEMERAL`) |
 | Household recent, carry on (`nowOn` too), continue, next-episode candidates | Left out (`latestPerContent`, `continueCandidates`) |
 | Favourites | Cannot be added (`EPHEMERAL`); one found stored is not suggested |
@@ -215,8 +222,8 @@ Consequence: a share playing on a screen is not in the play-ledger "now playing"
 view; the screen's own device state is what shows it. Tested as one table in
 `__app_modules/media/media/server/application/ephemeralShare.test.mjs`.
 
-**What the phone reads, and when.** The phone polls `GET /jobs/<job>` itself (about every
-3 s) and asks for the `share:<job>` item only once `state` is `ready` or `streaming`;
+**What the phone reads, and when.** The phone polls `GET /jobs/<job>` itself (every 2 s while the
+fetch runs on the phone's Now playing; the screen watch uses 3 s) and asks for the `share:<job>` item only once `state` is `ready` or `streaming`;
 `downloading` has no playable thing yet. The item (`ShareContentSource`):
 
 | Job | Item |

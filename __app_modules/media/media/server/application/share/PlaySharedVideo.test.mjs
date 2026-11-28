@@ -24,7 +24,7 @@ function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration:
   };
 }
 
-function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser } = {}) {
+function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser, streamPlayable, fetchImage } = {}) {
   // The fake session: what each screen was last told to play, unless a test says otherwise.
   const playing = {};
   const loadAndNote = async (device, query) => { const r = await load(device, query); if (r?.ok !== false) playing[device] = query.play; return r; };
@@ -34,7 +34,7 @@ function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true }))
   const jobs = new ShareJobs({ clock, newId: () => `s${String(++n).padStart(12, '0')}` });
   const scheduled = [];
   const useCase = new PlaySharedVideo({
-    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}),
+    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}), ...(streamPlayable ? { streamPlayable } : {}), ...(fetchImage ? { fetchImage } : {}),
     presentation: (provider) => ({ provider, logo: `/logo/${provider}`, accent: null }),
     logger: quiet(), clock, stallMs,
     schedule: (fn, ms) => scheduled.push({ fn, ms }),
@@ -554,5 +554,80 @@ describe('ShareJobs eviction', () => {
     expect(jobs.get(live.id)).not.toBeNull();
     expect(jobs.get(done.id)).not.toBeNull();
     expect(jobs.get(bad.id)).toBeNull();
+  });
+});
+
+describe('PlaySharedVideo: a stream only an embed can give', () => {
+  const failFetch = () => fakeSource({ result: { kind: 'failed', error: 'x', reason: 'error' } });
+
+  it('the phone cannot play an embed: the job fails fetch-failed instead of streaming', async () => {
+    const source = failFetch();
+    const streamPlayable = vi.fn(async () => false);
+    const { useCase } = build({ source, streamPlayable });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'phone' });
+    source.release();
+    await flush();
+    expect(streamPlayable).toHaveBeenCalledWith('stream:abc');
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failure: 'fetch-failed', target: 'phone' });
+    expect(await useCase.item(jobId)).toBeNull();
+  });
+
+  it('a screen keeps the embed: it streams as before', async () => {
+    const source = failFetch();
+    const streamPlayable = vi.fn(async () => false);
+    const { useCase } = build({ source, streamPlayable });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    source.release();
+    await flush();
+    expect(streamPlayable).not.toHaveBeenCalled();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming' });
+  });
+
+  it('the phone streams a stream it can play', async () => {
+    const source = failFetch();
+    const { useCase } = build({ source, streamPlayable: async () => true });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'phone' });
+    source.release();
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming' });
+  });
+
+  it('a check that throws counts as not playable', async () => {
+    const source = failFetch();
+    const { useCase } = build({ source, streamPlayable: async () => { throw new Error('catalog down'); } });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'phone' });
+    source.release();
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failure: 'fetch-failed' });
+  });
+});
+
+describe('PlaySharedVideo.thumbnail', () => {
+  const PREVIEW = { title: 'T', channel: 'C', thumbnail: 'https://i.ytimg.com/vi/abc/hqdefault.jpg', durationSec: 5 };
+
+  it('fetches the job\'s own thumbnail URL and nothing else, and caches it', async () => {
+    const fetchImage = vi.fn(async () => ({ contentType: 'image/jpeg', body: Buffer.from('jpg') }));
+    const { useCase } = build({ source: fakeSource({ preview: PREVIEW }), fetchImage });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await useCase.thumbnail(jobId)).toEqual({ contentType: 'image/jpeg', body: Buffer.from('jpg') });
+    await useCase.thumbnail(jobId);
+    expect(fetchImage).toHaveBeenCalledTimes(1);
+    expect(fetchImage).toHaveBeenCalledWith(PREVIEW.thumbnail);
+  });
+
+  it('is null for an unknown job, a job with no thumbnail, and a failed fetch', async () => {
+    const fetchImage = vi.fn(async () => null);
+    const { useCase } = build({ source: fakeSource({ preview: PREVIEW }), fetchImage });
+    expect(await useCase.thumbnail('s999999999999')).toBeNull();
+    expect(await build({ fetchImage }).useCase.thumbnail('s000000000001')).toBeNull();
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await useCase.thumbnail(jobId)).toBeNull();
+    // No fetcher wired: nothing is served.
+    const bare = build({ source: fakeSource({ preview: PREVIEW }) });
+    const j = bare.useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await bare.useCase.thumbnail(j.jobId)).toBeNull();
   });
 });
