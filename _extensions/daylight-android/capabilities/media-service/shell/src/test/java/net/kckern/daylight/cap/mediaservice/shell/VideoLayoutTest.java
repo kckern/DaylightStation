@@ -135,4 +135,18 @@ public class VideoLayoutTest {
         assertEquals("not laid out yet: 0 means the weighted share stays", 0, VideoLayout.overlaidPlayerHeight(0, 0, 0));
         assertEquals(0, VideoLayout.overlaidPlayerHeight(5, 10, 10));
     }
+
+    @Test public void overTheFullscreenPictureTheInkIsLightWhateverTheTheme() {
+        assertEquals(0xffffffff, VideoLayout.overlayInk(LANDSCAPE_FULL, 0xff123456));
+        assertEquals(0xffffffff, VideoLayout.overlayInk(PIP, 0xff123456));
+        assertEquals("the theme's own in the portrait stage", 0xff123456, VideoLayout.overlayInk(PORTRAIT_STAGE, 0xff123456));
+        assertEquals(0xccffffff, VideoLayout.overlayMuted(LANDSCAPE_FULL, 0xff123456));
+        assertEquals(0xff654321, VideoLayout.overlayMuted(PORTRAIT_STAGE, 0xff654321));
+    }
+
+    @Test public void theErrorOverlaysContentStaysAboveTheDeck() {
+        assertEquals(300, VideoLayout.errorBottomInset(LANDSCAPE_FULL, 300));
+        assertEquals(0, VideoLayout.errorBottomInset(PORTRAIT_STAGE, 300));
+        assertEquals(0, VideoLayout.errorBottomInset(LANDSCAPE_FULL, -5));
+    }
 }

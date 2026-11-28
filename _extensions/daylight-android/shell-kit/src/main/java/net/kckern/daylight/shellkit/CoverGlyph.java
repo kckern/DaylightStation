@@ -20,6 +20,7 @@ public final class CoverGlyph {
     /** The kind for home's words ("book", "author", "album", "playlist"…); album when unknown. */
     public static Kind of(String kind) {
         if (kind == null) return Kind.ALBUM;
+        if (CoverFace.isVideo(false, kind)) return Kind.VIDEO;
         switch (kind) {
             case "book": case "books": case "part": case "series": case "lecture": case "talks": case "library-books": case "library-talks":
                 return Kind.BOOK;

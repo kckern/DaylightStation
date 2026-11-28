@@ -173,4 +173,29 @@ public class VideoStageTest {
         assertEquals(9f / 16f, VideoStage.frameRatio(640, 360, 1f), 0.001f);
         assertEquals(1f, VideoStage.frameRatio(100, 100, 1f), 0.001f);
     }
+
+    @Test public void anErrorClearsWhenTheSameIdPlaysAgain() {
+        for (int how = 0; how < 3; how++) {
+            VideoStage s = new VideoStage();
+            s.setItem(true, false, "plex:1");
+            s.onFirstFrame();
+            s.onError();
+            assertEquals(VideoStage.State.ERROR, s.state());
+            s.setItem(true, false, "plex:1");
+            assertEquals("the same id on a render does not clear it", VideoStage.State.ERROR, s.state());
+            if (how == 0) s.onPlaying();
+            else if (how == 1) s.onReady();
+            else s.onFirstFrame();
+            assertNotEquals("how " + how, VideoStage.State.ERROR, s.state());
+        }
+    }
+
+    @Test public void aNewTransitionWithTheSameIdStartsFromThePoster() {
+        VideoStage s = new VideoStage();
+        s.setItem(true, false, "plex:1");
+        s.onFirstFrame();
+        s.onError();
+        s.onTransition();
+        assertEquals(VideoStage.State.POSTER, s.state());
+    }
 }

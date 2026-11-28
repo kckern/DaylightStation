@@ -246,7 +246,7 @@ public final class MiniPlayer {
         final NowPlayingNote.Transport transport = e.transport;
         final String target = e.target, targetName = e.targetName;
         ItemSheet sheet = ItemSheet.of(activity, screen)
-                .item(e.artworkUrl, CoverGlyph.Kind.ALBUM, e.title, MiniPlayerState.line(e),
+                .item(e.artworkUrl, CoverFace.glyphKind(e.video, CoverGlyph.Kind.ALBUM), e.title, MiniPlayerState.line(e),
                         e.starting ? "Starting…" : playing ? "Playing" : "Paused");
         for (String row : MiniPlayerMenu.rows(!e.starting && transport != null, target)) {
             String label = MiniPlayerMenu.label(row, targetName);

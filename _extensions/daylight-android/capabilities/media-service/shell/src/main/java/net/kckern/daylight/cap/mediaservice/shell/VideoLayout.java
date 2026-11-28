@@ -100,6 +100,15 @@ final class VideoLayout {
         return columnHeight <= 0 ? 0 : Math.max(0, columnHeight - paddingTop - paddingBottom);
     }
 
+    /** The ink over the picture (fullscreen, the small window) is white whatever the theme: the deck sits on a dark scrim over video. */
+    static int overlayInk(Mode mode, int themeInk) { return mode.overlaysControls() || mode == Mode.PIP ? 0xffffffff : themeInk; }
+
+    /** The muted ink over the picture. */
+    static int overlayMuted(Mode mode, int themeMuted) { return mode.overlaysControls() || mode == Mode.PIP ? 0xccffffff : themeMuted; }
+
+    /** The error overlay's content stays above the deck that overlays the bottom of the stage. */
+    static int errorBottomInset(Mode mode, int deckHeight) { return mode.overlaysControls() ? Math.max(0, deckHeight) : 0; }
+
     /** Back leaves fullscreen before it closes the player. */
     static boolean backExitsFullscreen(Mode mode) { return mode == Mode.LANDSCAPE_FULL; }
 

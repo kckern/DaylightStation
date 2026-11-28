@@ -1163,7 +1163,9 @@ public class PhoneHomeActivity extends Activity {
         String state = ContinueRow.progress(item);
         if (kept != null) state = net.kckern.daylight.shellkit.KeptIndex.describe(kept) + " · " + state;
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Home")
-                .item(item.optString("art"), net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK, title, item.optString("subtitle"), state)
+                .item(item.optString("art"), net.kckern.daylight.shellkit.CoverFace.glyphKind(
+                        net.kckern.daylight.shellkit.CoverFace.isVideo(item.optBoolean("video"), item.optString("kind")),
+                        net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK), title, item.optString("subtitle"), state)
                 .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_open, "Open", () -> {
                     if (ContinueRow.grouped(item)) openPage(cid, "book", title, item.optString("art"));
                     else openBookOf(cid, title, item.optString("art"));

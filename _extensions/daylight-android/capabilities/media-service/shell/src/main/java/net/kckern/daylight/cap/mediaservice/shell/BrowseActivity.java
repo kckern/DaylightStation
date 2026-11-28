@@ -1930,7 +1930,9 @@ public final class BrowseActivity extends Activity {
         // artist, a part's place (RowLine.sheetLine).
         String said = "level".equals(mode) ? RowLine.sheetLine(kind, n, pageArtist(), partPlaces == null ? null : partPlaces.optJSONObject(contentIdOf(id))) : sub;
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Browse")
-                .item(cover.isEmpty() ? art : cover, MediaKind.spoken(kind) ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK,
+                .item(cover.isEmpty() ? art : cover, net.kckern.daylight.shellkit.CoverFace.glyphKind(
+                        net.kckern.daylight.shellkit.CoverFace.isVideo(n.optBoolean("video"), n.optString("kind")),
+                        MediaKind.spoken(kind) ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
                         name, said, "");
         for (MediaKind.RowAction a : actions) {
             switch (a) {

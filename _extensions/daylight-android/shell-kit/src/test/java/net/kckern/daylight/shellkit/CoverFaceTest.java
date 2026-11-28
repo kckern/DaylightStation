@@ -23,4 +23,17 @@ public class CoverFaceTest {
         assertEquals(CoverGlyph.Kind.TRACK, CoverFace.glyphKind(false, CoverGlyph.Kind.TRACK));
         assertEquals(CoverGlyph.Kind.BOOK, CoverFace.glyphKind(false, CoverGlyph.Kind.BOOK));
     }
+
+    @Test public void everySheetHeaderUsesOneRuleForAVideo() {
+        assertTrue(CoverFace.isVideo(true, ""));
+        assertTrue(CoverFace.isVideo(false, "movie"));
+        assertTrue(CoverFace.isVideo(false, "episode"));
+        assertTrue(CoverFace.isVideo(false, "Video"));
+        assertTrue(CoverFace.isVideo(false, "clip"));
+        assertFalse(CoverFace.isVideo(false, "album"));
+        assertFalse(CoverFace.isVideo(false, null));
+        assertEquals(CoverGlyph.Kind.VIDEO, CoverFace.glyphKind(CoverFace.isVideo(false, "movie"), CoverGlyph.Kind.TRACK));
+        assertEquals("a browse page of a video kind has the video glyph too", CoverGlyph.Kind.VIDEO, CoverGlyph.of("movie"));
+        assertEquals(CoverGlyph.Kind.ALBUM, CoverGlyph.of("album"));
+    }
 }

@@ -851,7 +851,13 @@ public class NowPlayingActivity extends Activity {
                             render();
                         }
                         @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); render(); }
-                        @Override public void onPlaybackStateChanged(int state) { videoStage.onBuffering(state == Player.STATE_BUFFERING); render(); }
+                        @Override public void onPlaybackStateChanged(int state) {
+                            videoStage.onBuffering(state == Player.STATE_BUFFERING);
+                            if (state == Player.STATE_READY) videoStage.onReady();
+                            render();
+                        }
+                        @Override public void onIsPlayingChanged(boolean isPlaying) { if (isPlaying) videoStage.onPlaying(); render(); }
+                        @Override public void onMediaItemTransition(MediaItem item, int reason) { videoStage.onTransition(); render(); }
                         @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); render(); }
                         @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) { render(); }
                     });
@@ -1087,10 +1093,57 @@ public class NowPlayingActivity extends Activity {
         render();
     }
 
+    /**
+     * Over the picture (fullscreen) the deck and the top bar sit on a dark scrim: their ink is
+     * white with a soft shadow whatever the theme (VideoLayout.overlayInk), and the lone icons
+     * (close, the fullscreen button) get a soft dark glow behind them so no frame hides them.
+     * Outside it the theme's colors stand (applyTheme and render set them).
+     */
+    private void applyOverlayInk() {
+        if (deck == null) return;
+        boolean over = layoutMode.overlaysControls();
+        int ink = VideoLayout.overlayInk(layoutMode, theme.ink), muted = VideoLayout.overlayMuted(layoutMode, theme.inkMuted);
+        TextView[] texts = { elapsed, remaining, title, artistLine, albumLine, chapterLine, qualityLine, status, speedButton, targetLabel };
+        for (TextView t : texts) {
+            if (t == null) continue;
+            if (over) {
+                t.setTextColor(t == title || t == speedButton ? ink : muted);
+                t.setShadowLayer(dp(3), 0, dp(1), 0xcc000000);
+            } else t.setShadowLayer(0, 0, 0, 0);
+        }
+        ImageButton[] icons = { prev, next, leftEdge, rightEdge, queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, close, padToggle };
+        if (over) for (ImageButton b : icons) if (b != null) b.setImageTintList(ColorStateList.valueOf(ink));
+        if (over && targetIcon != null) { targetIcon.setImageTintList(ColorStateList.valueOf(muted)); targetCaret.setImageTintList(ColorStateList.valueOf(muted)); }
+        if (over && leftEdgeNumber != null) { leftEdgeNumber.setTextColor(ink); rightEdgeNumber.setTextColor(ink); }
+        // A soft dark glow (no pill) behind the lone icons, so they read over any frame.
+        android.graphics.drawable.Drawable glow = over ? glow() : null;
+        close.setBackground(glow);
+        if (fullscreenButton != null) fullscreenButton.setBackground(glow());
+        syncErrorInset();
+    }
+
+    private final View.OnLayoutChangeListener errInset = (v, l, t, r, b, ol, ot, or, ob) -> syncErrorInset();
+
+    private android.graphics.drawable.Drawable glow() {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        g.setGradientRadius(dp(30));
+        g.setColors(new int[] { 0x80000000, 0x40000000, 0x00000000 });
+        return g;
+    }
+
+    /** The error overlay's message and Try again stay clear of the deck laid over the bottom of the stage. */
+    private void syncErrorInset() {
+        int inset = VideoLayout.errorBottomInset(layoutMode, deck.getHeight());
+        if (videoError.getPaddingBottom() != inset) videoError.setPadding(0, 0, 0, inset);
+    }
+
     /** The fade behind the overlaid deck and top bar, in the page's colors (again on a theme or uiMode change). */
     private void restyleOverlay() {
         boolean over = layoutMode.overlaysControls();
-        int fade = DaylightTheme.withAlpha(theme.background, 0xe0);
+        // A dark scrim over the picture whatever the theme: the ink over it is light (applyOverlayInk).
+        int fade = 0xd8000000;
         deck.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, fade, fade }) : null);
         deck.setPadding(0, over ? dp(24) : 0, 0, 0);
         topBar.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { fade, 0x00000000 }) : null);
@@ -1103,6 +1156,8 @@ public class NowPlayingActivity extends Activity {
         for (TextView v : new TextView[] { artistLine, albumLine, chapterLine, qualityLine, status }) v.setVisibility(View.GONE);
         // The deck's own height is what it pulls back out of the stage: keep it exact after any change.
         deck.removeOnLayoutChangeListener(deckFit);
+        deck.removeOnLayoutChangeListener(errInset);
+        deck.addOnLayoutChangeListener(errInset);
         deck.addOnLayoutChangeListener(deckFit);
         LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deck.getLayoutParams();
         if (deck.getHeight() > 0 && dlp.topMargin != -deck.getHeight()) deckFit.onLayoutChange(deck, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -2034,6 +2089,7 @@ public class NowPlayingActivity extends Activity {
         renderTargets();
         if (stage == Stage.QUEUE) fillQueue();
         tickPosition();
+        applyOverlayInk();
     }
 
     /**
@@ -2839,7 +2895,7 @@ public class NowPlayingActivity extends Activity {
         String cover = md != null && md.artworkUri != null ? md.artworkUri.toString() : "";
         org.json.JSONObject kept = !remote() && current != null && !current.mediaId.isEmpty() ? KeepStore.get(this).keptHolding(current.mediaId) : null;
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "NowPlaying")
-                .item(cover, longForm() ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK,
+                .item(cover, CoverFace.glyphKind(isVideo(), longForm() ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
                         name, remote() ? "On " + targetName : by, kept == null ? "" : net.kckern.daylight.shellkit.KeptIndex.describeNow(kept));
         if (!remote() && (any || SleepTimer.isSet())) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_timer, "Sleep timer", SleepTimer.isSet() ? SleepTimer.describeNow() : "", this::chooseSleep);
         if (!remote() && !chapters.isEmpty()) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_progress_bar, "Progress bar",

@@ -65,6 +65,14 @@ final class VideoStage {
 
     void onBuffering(boolean on) { buffering = on; }
 
+    /** The player is really playing, or ready, again: an error shown earlier is over (the same id may be a fresh try or other content). */
+    void onPlaying() { if (wantsSurface()) error = false; }
+
+    void onReady() { if (wantsSurface()) error = false; }
+
+    /** The player moved to a media item (a new request even with the same id): the poster until it draws. */
+    void onTransition() { if (wantsSurface()) tryAgain(); }
+
     void onError() { if (wantsSurface()) error = true; }
 
     /** Try again was tapped: the poster until a frame arrives. */

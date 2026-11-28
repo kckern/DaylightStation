@@ -593,6 +593,15 @@ queue-add event's `kind` follows the same rule. What it changes:
   share, which left a 48 dp strip under the picture), and the corner button's alpha is reset with the
   deck's when the layout changes. The idle Now playing "Resume <title>" tile of a video with no cover
   shows the video glyph (`CoverFace`).
+- **Over the picture** the deck and top bar sit on a dark scrim in any theme, and their ink is white
+  with a soft shadow (`VideoLayout.overlayInk`, `overlayMuted`; the theme's colors come back outside
+  fullscreen). The close and fullscreen icons get a soft dark glow (no pill) so no frame hides
+  them. In fullscreen the error overlay's content is lifted by the deck's height
+  (`errorBottomInset`) so Try again is never on the seek bar. An error clears when the player
+  plays or is ready again, and a media-item transition starts from the poster, even with the same
+  id (`VideoStage.onPlaying`, `onReady`, `onTransition`). Every sheet header built from an item (the
+  more sheet, queue row, mini player, browse row, Continue row) takes its glyph from `CoverFace`
+  (`isVideo(flag, kind)`), as does `CoverGlyph.of` for a video kind.
 - **Testing without touching the household (debug builds only).** An emulator reaches the real
   backend, and playback progress posts `/api/v1/play/log` for any id after 10 s. In a debuggable
   build only, `ProgressGuard` makes the phone post none: set `noProgress` true in the
