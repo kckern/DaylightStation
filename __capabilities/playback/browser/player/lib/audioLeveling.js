@@ -52,6 +52,8 @@ export const GAIN_FALL_DB_PER_S = 6;
 export const METER_GATE_LUFS = -50;
 /** How often the meter reads, and how long a window it reads. */
 export const METER_INTERVAL_MS = 500;
+/** How long attach waits on resume(): on a screen with no gesture it may never settle. */
+export const RESUME_WAIT_MS = 300;
 
 const COMPRESSOR = Object.freeze({ threshold: -24, ratio: 3, knee: 12, attack: 0.01, release: 0.25 });
 const LIMITER = Object.freeze({ threshold: -1, ratio: 20, knee: 0, attack: 0.003, release: 0.1 });
@@ -143,6 +145,21 @@ export function createAudioLeveler({
   let sources = new WeakMap();       // element -> its one MediaElementAudioSourceNode (in ctx)
   const chains = new Map();          // element -> chain
   const pendingPlay = new WeakMap();
+  // Bumped by release(el): an attach that waited on the context sees its element let go.
+  const generations = new WeakMap();
+  const generationOf = (el) => generations.get(el) ?? 0;
+
+  // resume() may stay pending forever without a gesture (the spec neither resolves nor
+  // rejects it): wait briefly, and let the deferral (route on the next play) take over.
+  const resumeBriefly = async () => {
+    let timer = null;
+    try {
+      await Promise.race([
+        Promise.resolve(ctx?.resume?.()).catch(() => {}),
+        new Promise((resolve) => { timer = setTimeout(resolve, RESUME_WAIT_MS); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  };
 
   const log = (level, event, data) => {
     try {
@@ -184,6 +201,15 @@ export function createAudioLeveler({
     created.onstatechange = () => {
       if (created !== ctx) return;
       log('info', 'audio-leveling.context-state', { state: created.state });
+      if (created.state !== 'running' && created.state !== 'closed') {
+        // Stopped mid-playback (an output device change, an interruption): no new
+        // `play` comes, so a playing routed element would stay silent. Resume now.
+        const playing = [...chains.values()].find((c) => c.el && !c.el.paused);
+        if (playing) {
+          log('warn', 'audio-leveling.context-not-running', { state: created.state, contentId: playing.item?.contentId ?? null });
+          try { Promise.resolve(created.resume?.()).catch(() => {}); } catch { /* retried on the next play */ }
+        }
+      }
       if (created.state === 'closed') {
         const lost = dropContext();
         log('error', 'audio-leveling.context-closed', { routed: lost.length });
@@ -282,9 +308,10 @@ export function createAudioLeveler({
       return usable;
     }
     if (!ensureContext()) return { ok: false, reason: 'no-web-audio' };
-    if (ctx.state !== 'running') {
-      try { await ctx.resume?.(); } catch { /* resumed on a later play */ }
-    }
+    const generation = generationOf(el);
+    if (ctx.state !== 'running') await resumeBriefly();
+    // Its Player went (or the element left the page) while the context was asked to run.
+    if (generationOf(el) !== generation || el.isConnected === false) return { ok: false, reason: 'released' };
     if (!ctx) return { ok: false, reason: 'context-closed' };
     if (ctx.state !== 'running' && !sources.has(el)) {
       // Routing into a suspended graph would silence the element: play it directly for now.
@@ -320,6 +347,7 @@ export function createAudioLeveler({
   }
 
   function release(el) {
+    generations.set(el, generationOf(el) + 1);
     const pending = pendingPlay.get(el);
     if (pending) { el.removeEventListener?.('play', pending); pendingPlay.delete(el); }
     const chain = chains.get(el);

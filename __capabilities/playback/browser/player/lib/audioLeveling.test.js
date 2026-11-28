@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   LEVELING_TARGET_LUFS, MAX_MAKEUP_DB,
   makeupGainDb, lufsFromMeanSquare, stepGainDb, knownLoudnessLufs, canLevelElement,
-  createLoudnessMeter, createAudioLeveler,
+  createLoudnessMeter, createAudioLeveler, RESUME_WAIT_MS,
 } from './audioLeveling.js';
 
 describe('the makeup gain rule', () => {
@@ -227,8 +227,7 @@ describe('the leveling graph', () => {
     expect(a.made.some((n) => n.kind === 'source')).toBe(false);
     allow = true;
     el.fire('play');
-    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-    expect(sourceOf(a.made, el)).toBeTruthy();
+    await vi.waitFor(() => expect(sourceOf(a.made, el)).toBeTruthy());
   });
 
   it('logs the context it runs on: sample rate and latencies', async () => {
@@ -291,8 +290,10 @@ describe('a context that stops running', () => {
     const el = media();
     await l.attach(el, { contentId: 'plex:1' });
     const ctx = a.Ctx.instances[0];
+    el.paused = true;                  // stopped while paused: nothing to resume for yet
     ctx.setState('suspended');
     ctx.resume.mockClear();
+    el.paused = false;
     el.fire('playing');
     expect(ctx.resume).toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith('audio-leveling.context-not-running', expect.objectContaining({ state: 'suspended', contentId: 'plex:1' }));
@@ -324,5 +325,82 @@ describe('appliedLevelingGain (for a content-filter bleep over a lifted film)', 
     for (let i = 0; i < 40; i += 1) advance(500);
     expect(l.appliedGain(el)).toBeCloseTo(10 ** (8 / 20), 3);
     expect(l.appliedGain(media())).toBe(1);
+  });
+});
+
+// A gesture-less screen: resume() may never settle (the spec has it neither
+// resolve nor reject). The wait is bounded, and an element released (or gone)
+// while it waited never gets a chain.
+describe('a resume that never settles', () => {
+  const never = (a) => { class Stuck extends a.Ctx { resume = vi.fn(() => new Promise(() => {})); } Stuck.instances = a.Ctx.instances; return Stuck; };
+
+  it('is waited on briefly, then the element is deferred to its next play (not hung)', async () => {
+    vi.useFakeTimers();
+    try {
+      const a = fakeAudio({ state: 'suspended' });
+      const { l } = leveler({ ...a, Ctx: never(a) });
+      const el = media();
+      el.isConnected = true;
+      const pending = l.attach(el, { contentId: 'plex:1' });
+      await vi.advanceTimersByTimeAsync(RESUME_WAIT_MS + 10);
+      await expect(pending).resolves.toEqual({ ok: false, reason: 'context-suspended' });
+      expect(a.made.some((n) => n.kind === 'source')).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('an element released (or taken out of the page) during the wait gets no chain', async () => {
+    vi.useFakeTimers();
+    try {
+      const a = fakeAudio({ state: 'suspended' });
+      let resolveResume;
+      class Late extends a.Ctx { resume = vi.fn(() => new Promise((r) => { resolveResume = () => { this.state = 'running'; r(); }; })); }
+      Late.instances = a.Ctx.instances;
+      const { l, timers } = leveler({ ...a, Ctx: Late });
+      const el = media();
+      el.isConnected = true;
+      const pending = l.attach(el, { contentId: 'plex:1' });
+      l.release(el);                       // its Player went while the context waited
+      resolveResume();
+      await expect(pending).resolves.toEqual({ ok: false, reason: 'released' });
+      expect(a.made.some((n) => n.kind === 'source')).toBe(false);
+      expect(timers.filter(Boolean)).toHaveLength(0);
+
+      const gone = media();
+      gone.isConnected = true;
+      a.Ctx.instances[0].state = 'suspended';
+      const p2 = l.attach(gone, { contentId: 'plex:2' });
+      gone.isConnected = false;            // removed from the page
+      resolveResume();
+      await expect(p2).resolves.toEqual({ ok: false, reason: 'released' });
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+// The output device changed mid-film: the context suspends or is interrupted
+// while an element plays, and no new `play` event comes.
+describe('a context that stops during playback', () => {
+  it('resumes at once when a routed element is playing', async () => {
+    const a = fakeAudio();
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() };
+    const { l } = leveler(a, { logger });
+    const el = media();
+    await l.attach(el, { contentId: 'plex:1' });
+    const ctx = a.Ctx.instances[0];
+    ctx.resume.mockClear();
+    ctx.setState('interrupted');
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('audio-leveling.context-not-running', expect.objectContaining({ state: 'interrupted', contentId: 'plex:1' }));
+  });
+
+  it('leaves a context alone when nothing routed is playing', async () => {
+    const a = fakeAudio();
+    const { l } = leveler(a);
+    const el = media();
+    el.paused = true;
+    await l.attach(el, { contentId: 'plex:1' });
+    const ctx = a.Ctx.instances[0];
+    ctx.resume.mockClear();
+    ctx.setState('suspended');
+    expect(ctx.resume).not.toHaveBeenCalled();
   });
 });

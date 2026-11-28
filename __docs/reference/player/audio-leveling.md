@@ -86,10 +86,15 @@ target at most 1 dB/s up and 6 dB/s down (`stepGainDb`): a quiet film reaches
 - **Autoplay**: routing into a suspended AudioContext would silence the
   element, so an element is routed only once the context runs. Until then it
   plays directly (`audio-leveling.deferred`) and routing is retried on its next
-  `play`.
-- **A context that stops**: every state change is logged. A routed element
-  that fires `play` or `playing` while the context is not running resumes it
-  (`audio-leveling.context-not-running`, warn). A **closed** context drops the
+  `play`. `resume()` may never settle on a screen with no gesture, so attach
+  waits on it at most `RESUME_WAIT_MS` (300 ms) before deferring; an element
+  released, or taken out of the page, while it waited gets no chain
+  (`{ok: false, reason: 'released'}`).
+- **A context that stops**: every state change is logged. A context that
+  suspends or is interrupted while a routed element is playing (an output
+  device change) is resumed at once; a routed element that fires `play` or
+  `playing` while the context is not running resumes it too (both
+  `audio-leveling.context-not-running`, warn). A **closed** context drops the
   whole graph (`audio-leveling.context-closed`, error): each routed element's
   Player reloads the same item at its position (`audio-leveling.reload`, a
   same-item remount, a new element), and the next element gets a fresh
