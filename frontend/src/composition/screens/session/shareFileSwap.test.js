@@ -27,6 +27,12 @@ describe('swapShareToFile', () => {
       expect(swapShareToFile({ source: s, jobId: ID })).toMatchObject({ swapped: false, retry: true });
       expect(s.adopt).not.toHaveBeenCalled();
     }
+    // Every layer turns an unknown position into 0, so 0 is "unknown" too: never a swap to the start.
+    for (const position of [0, NaN, undefined, -1]) {
+      const unknown = source(snap({ position }));
+      expect(swapShareToFile({ source: unknown, jobId: ID })).toMatchObject({ swapped: false, retry: true, reason: 'position-unknown' });
+      expect(unknown.adopt).not.toHaveBeenCalled();
+    }
     const noPos = source(snap({ position: NaN }));
     expect(swapShareToFile({ source: noPos, jobId: ID })).toMatchObject({ swapped: false, retry: true, reason: 'position-unknown' });
     expect(noPos.adopt).not.toHaveBeenCalled();

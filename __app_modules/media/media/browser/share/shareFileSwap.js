@@ -13,11 +13,15 @@ const streamed = new Set();
 /** Jobs already swapped: a module-level set, because the swap remounts the Player and the intro with it. */
 const swapped = new Set();
 
+/** Jobs whose swap ran out of tries and was re-armed (once per job). */
+const rearmed = new Set();
+export const markRearmed = (jobId) => { if (jobId) rearmed.add(jobId); };
+export const wasRearmed = (jobId) => rearmed.has(jobId);
 export const markStreamed = (jobId) => { if (jobId) streamed.add(jobId); };
 export const markSwapped = (jobId) => { if (jobId) swapped.add(jobId); };
 export const wasSwapped = (jobId) => swapped.has(jobId);
 export const wasStreamed = (jobId) => streamed.has(jobId);
-export function resetFileSwapsForTests() { streamed.clear(); swapped.clear(); }
+export function resetFileSwapsForTests() { streamed.clear(); swapped.clear(); rearmed.clear(); }
 
 /** A quickstart job whose file is ready, unless the stream already plays as tall as the file. */
 export function shouldSwapToFile(job) {

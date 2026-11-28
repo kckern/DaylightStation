@@ -12,9 +12,10 @@ vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({
 
 class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 0); } get src() { return this._src; } }
 
-const { useShareIntro, shareJobIdOf, SHARE_FAILED_SHOW_MS } = await import('./useShareIntro.jsx');
+const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS } = await import('./useShareIntro.jsx');
+const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
-const { shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
+const { wasSwapped: wasSwappedForTest, shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
 const { getActionBus, resetActionBus } = await import('../../../../../__capabilities/screen-host/browser/input.mjs');
 const job = (state, progress) => ({ status: 200, body: { id: 's000000000001', state, progress, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
 
@@ -213,4 +214,50 @@ describe('the intro and the swap, end to end in the hook', () => {
     await waitFor(() => expect(result.current.status).toBe('ready'));
     await waitFor(() => expect(asked).toBe(2), { timeout: 8000 });
   }, 12000);
+});
+
+describe('a swap that ran out of tries is re-armed once, at the next play', () => {
+  const ID = 's000000000001';
+  const job = { quickstart: true, fileReady: true, state: 'streaming' };
+  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); __resetPlayerSessionRegistryForTests(); markStreamed(ID); });
+
+  function fakePlayer() {
+    const subs = new Set();
+    let state = 'seeking';
+    return {
+      getState: () => state, getPosition: () => 10,
+      subscribe: (cb) => { subs.add(cb); return () => subs.delete(cb); },
+      setState: (next) => { state = next; [...subs].forEach((cb) => cb()); },
+      get subscribers() { return subs.size; },
+    };
+  }
+
+  it('gives up after its tries, then asks again the next time the player plays, and no more than once per job', async () => {
+    let asked = 0;
+    let accept = false;
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked += 1; req.result = accept ? { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 10, paused: false } : { swapped: false, retry: true, reason: 'seeking' }; });
+    const player = fakePlayer();
+    getPlayerSessionRegistry().registerPlayerSession({ player });
+    renderHook(() => useShareFileSwap(ID, job, { retryMs: 5, maxTries: 3 }));
+    await waitFor(() => expect(asked).toBe(3), { timeout: 2000 });
+    await waitFor(() => expect(player.subscribers).toBe(1));
+    expect(wasSwappedForTest(ID)).toBe(false);
+    accept = true;
+    player.setState('buffering');                       // not playing yet: still waiting
+    expect(asked).toBe(3);
+    player.setState('playing');
+    await waitFor(() => expect(asked).toBe(4));
+    expect(wasSwappedForTest(ID)).toBe(true);
+  });
+
+  it('one re-arm per job: a second exhaustion does not subscribe again', async () => {
+    getActionBus().subscribe('media:share-file-ready', (req) => { req.result = { swapped: false, retry: true, reason: 'seeking' }; });
+    const player = fakePlayer();
+    getPlayerSessionRegistry().registerPlayerSession({ player });
+    renderHook(() => useShareFileSwap(ID, job, { retryMs: 2, maxTries: 2 }));
+    await waitFor(() => expect(player.subscribers).toBe(1), { timeout: 2000 });
+    player.setState('playing');                         // re-armed: tries again, fails again
+    await new Promise((r) => setTimeout(r, 100));
+    expect(player.subscribers).toBe(0);                 // and does not subscribe a second time
+  });
 });

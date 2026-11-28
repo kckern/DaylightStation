@@ -27,7 +27,8 @@ import { ProvenanceHandoff } from '../provenance/ProvenanceHandoff.jsx';
 import { useSceneTimeline } from '../provenance/useSceneTimeline.js';
 import { ShareAcknowledgement } from './ShareAcknowledgement.jsx';
 import { getActionBus } from '../../../../../__capabilities/screen-host/browser/input.mjs';
-import { dueForSwap, markStreamed, markSwapped, wasSwapped, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
+import { dueForSwap, markStreamed, markSwapped, wasSwapped, wasRearmed, markRearmed, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
+import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -143,12 +144,13 @@ export function ShareScene({ stage, provenance, progress, failed, jobId = null, 
  * for the whole page: the swap remounts the Player). Retries briefly while the player is seeking,
  * loading or buffering; any answer but success is tried again, bounded.
  */
-export function useShareFileSwap(jobId, job) {
+export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20 } = {}) {
   const due = Boolean(jobId) && dueForSwap(jobId, job);
   useEffect(() => {
     if (!due) return undefined;
     let cancelled = false;
     let timer = null;
+    let unsubscribe = null;
     let tries = 0;
     const attempt = () => {
       if (cancelled || wasSwapped(jobId)) return;
@@ -161,12 +163,25 @@ export function useShareFileSwap(jobId, job) {
         return;
       }
       tries += 1;
-      if (out.retry && tries < 20) timer = setTimeout(attempt, 1000);
-      else logger().info('share-intro.file-swap-skipped', { jobId, reason: out.reason, retry: out.retry, tries });
+      if (out.retry && tries < maxTries) { timer = setTimeout(attempt, retryMs); return; }
+      logger().info('share-intro.file-swap-skipped', { jobId, reason: out.reason, retry: out.retry, tries });
+      // Out of tries (a long seek, a stuck buffer): once per job, try again the next time the player plays.
+      if (out.retry && !wasRearmed(jobId)) {
+        markRearmed(jobId);
+        const player = getPlayerSessionRegistry().getCurrent?.()?.player;
+        unsubscribe = player?.subscribe?.(() => {
+          if (cancelled || player.getState?.() !== 'playing') return;
+          unsubscribe?.();
+          unsubscribe = null;
+          tries = 0;
+          logger().info('share-intro.file-swap-rearmed', { jobId });
+          attempt();
+        }) ?? null;
+      }
     };
     attempt();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [jobId, due]);
+    return () => { cancelled = true; clearTimeout(timer); unsubscribe?.(); };
+  }, [jobId, due, retryMs, maxTries]);
 }
 
 export function useShareIntro({ media }) {
