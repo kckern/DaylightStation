@@ -822,8 +822,18 @@ public class NowPlayingActivity extends Activity {
         if (c == null || c.getMediaItemCount() == 0) return false;
         long d = c.getDuration();
         if (remote() && d == C.TIME_UNSET) return true;
-        return CarControls.longForm(NodeItems.listId(c.getCurrentMediaItem()), d);
+        // A video is never long-form audio: it is the third kind (see kind()).
+        return CarControls.longForm(isVideo(), NodeItems.listId(c.getCurrentMediaItem()), d);
     }
+
+    /** Whether the item playing is a video (the payload's flag, never its length). */
+    private boolean isVideo() {
+        MediaController c = controller;
+        return c != null && c.getMediaItemCount() > 0 && NodeItems.isVideo(c.getCurrentMediaItem());
+    }
+
+    /** "video", "spoken" or "music": what the controls and the keep row follow. */
+    private String kind() { return MediaKind.kindOf(isVideo(), longForm()); }
 
     /**
      * Next for a long item on this phone: the session withholds track skips there (a car's
@@ -1138,7 +1148,9 @@ public class NowPlayingActivity extends Activity {
         boolean chapterNext = !chapters.isEmpty() && !remote() && cc != null && chapters.nextStart(cc.getCurrentPosition()) >= 0;
         enable(next, canSkipNext() || chapterNext);
 
-        boolean jumps = longForm();
+        // Spoken word and video seek (±30 s, speed); music shuffles. The kind decides, not the length.
+        MediaKind.Controls set = MediaKind.controls(kind());
+        boolean jumps = set.jumps;
         leftEdgeBox.setVisibility(jumps ? View.VISIBLE : View.INVISIBLE);
         rightEdgeBox.setVisibility(jumps ? View.VISIBLE : View.INVISIBLE);
         enable(leftEdgeBox, jumps && can(Player.COMMAND_SEEK_BACK));
@@ -1167,8 +1179,7 @@ public class NowPlayingActivity extends Activity {
         if (stage != Stage.LYRICS && !lyrics.isEmpty()) lyricsButton.setImageTintList(ColorStateList.valueOf(theme.ink));
         lyricsBadge.setText(lyrics.synced ? "Lyrics" : "Lyrics (text)");
         lyricsBadge.setVisibility(hasItem && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
-        // A book, a talk or a course (MediaKind.SPOKEN): no repeat and no lyrics; speed, chapters, ±30 s and sleep stay.
-        MediaKind.Controls set = MediaKind.controls(jumps);
+        // A book, a talk, a course or a video: no repeat and no lyrics; speed, ±30 s and sleep stay.
         repeatButton.setVisibility(set.repeat ? View.VISIBLE : View.GONE);
         lyricsButton.setVisibility(set.lyrics ? View.VISIBLE : View.GONE);
         toggle(outputButton, remote(), true, "Play on: " + targetName);
@@ -1983,7 +1994,8 @@ public class NowPlayingActivity extends Activity {
         if (!remote() && !chapters.isEmpty()) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_progress_bar, "Progress bar",
                 barMode() == BarScope.Mode.BOOK ? "Whole book" : "Chapter", this::chooseBarMode);
         // Keep on this phone: the collection now playing (its list, or the track's album).
-        if (!remote() && current != null && !current.mediaId.isEmpty()) {
+        // A video is never kept (it streams from home): no Keep row, and nothing that says why.
+        if (!remote() && current != null && !current.mediaId.isEmpty() && MediaKind.keepable(kind())) {
             if (kept == null) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_download, "Keep on this phone", () -> keepHere(current));
             else {
                 if (net.kckern.daylight.shellkit.KeptIndex.retryable(kept)) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Retry", () -> {
@@ -1994,7 +2006,7 @@ public class NowPlayingActivity extends Activity {
             }
         }
         // Crossfade between songs: this phone's player only (a screen decides its own).
-        if (!remote() && MediaKind.controls(longForm()).crossfade)
+        if (!remote() && MediaKind.controls(kind()).crossfade)
             sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_tune, "Crossfade", crossfadeLabel(crossfadeSeconds()), this::chooseCrossfade);
         if (can(Player.COMMAND_STOP) && any) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_stop, remote() ? "Stop on " + targetName : "Stop", this::stop);
         if (can(Player.COMMAND_CHANGE_MEDIA_ITEMS) && any) sheet.destructive(net.kckern.daylight.shellkit.R.drawable.daylight_ic_clear_all, "Clear queue", this::confirmClear);
@@ -2007,7 +2019,7 @@ public class NowPlayingActivity extends Activity {
 
     /** Keeps the collection {@code item} belongs to: its household list when it came from one, its album otherwise. */
     private void keepHere(MediaItem item) {
-        if (item == null) return;
+        if (item == null || !KeepRules.mayKeep(NodeItems.isVideo(item))) return;
         String list = NodeItems.listId(item);
         String id = list.contains(":") ? "c:" + list : "p:" + item.mediaId;
         note("download.keep.tap", "fromList", !list.isEmpty());
@@ -2033,7 +2045,7 @@ public class NowPlayingActivity extends Activity {
      */
     private void chooseSpeed() {
         if (controller == null) return;
-        SpeedSheet.show(this, speedButton, controller.getPlaybackParameters().speed, longForm(), s -> {
+        SpeedSheet.show(this, speedButton, controller.getPlaybackParameters().speed, longForm() || isVideo(), s -> {
             if (controller == null) return;
             controller.setPlaybackSpeed(s);
             note("player.speed", "speed", s);

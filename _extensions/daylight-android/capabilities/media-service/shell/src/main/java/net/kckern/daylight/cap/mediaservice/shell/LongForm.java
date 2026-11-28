@@ -85,6 +85,19 @@ final class LongForm {
         return clampSpeed(key.isEmpty() ? fallback : memory.get("speed:" + key, fallback));
     }
 
+    /**
+     * A video's speed: remembered per collection (its show or film), else 1x. It never takes
+     * the audiobook default (a person who listens to books at 1.5x does not watch films at it).
+     */
+    static float speedForVideo(String key, SpeedMemory memory) {
+        return key.isEmpty() ? 1f : clampSpeed(memory.get("speed:" + key, 1f));
+    }
+
+    /** A speed chosen for a video: kept for its collection only, never as the default for audio. */
+    static void rememberVideo(String key, float speed, SpeedMemory memory) {
+        if (!key.isEmpty()) memory.put("speed:" + key, clampSpeed(speed));
+    }
+
     /** A speed chosen for a long item: kept for its collection and as the new default. */
     static void remember(String key, float speed, SpeedMemory memory) {
         float s = clampSpeed(speed);

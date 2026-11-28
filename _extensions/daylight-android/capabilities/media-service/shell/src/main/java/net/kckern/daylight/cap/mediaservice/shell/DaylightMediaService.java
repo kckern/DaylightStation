@@ -312,7 +312,7 @@ public class DaylightMediaService extends MediaLibraryService {
         });
 
         // Long items: the listener's speed (music stays 1x) and a short step back on resume.
-        longFormPolicy = new LongFormPolicy(player, this::longForm, () -> {
+        longFormPolicy = new LongFormPolicy(player, this::longForm, () -> NodeItems.isVideo(player.getCurrentMediaItem()), () -> {
                     MediaItem item = player.getCurrentMediaItem();
                     if (item == null) return "";
                     CharSequence album = item.mediaMetadata.albumTitle;
@@ -326,6 +326,7 @@ public class DaylightMediaService extends MediaLibraryService {
         // sleep timer's fade; the two meet here so neither undoes the other.
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                audioKind(item);
                 level(item);
                 loadChapters(item);
                 recovery.moved();
@@ -440,10 +441,10 @@ public class DaylightMediaService extends MediaLibraryService {
             }
 
             // A music skip is a cut with a 150 ms fade-out (never a crossfade); see CrossfadeEngine.cut.
-            @Override public void seekToNext() { if (!skip("next", true)) crossfade.cut(() -> super.seekToNext(), false); }
-            @Override public void seekToNextMediaItem() { if (!skip("next-item", true)) crossfade.cut(() -> super.seekToNextMediaItem(), false); }
-            @Override public void seekToPrevious() { if (!skip("previous", false)) crossfade.cut(() -> super.seekToPrevious(), false); }
-            @Override public void seekToPreviousMediaItem() { if (!skip("previous-item", false)) crossfade.cut(() -> super.seekToPreviousMediaItem(), false); }
+            @Override public void seekToNext() { if (!skip("next", true)) crossfade.cut(() -> super.seekToNext(), videoNow()); }
+            @Override public void seekToNextMediaItem() { if (!skip("next-item", true)) crossfade.cut(() -> super.seekToNextMediaItem(), videoNow()); }
+            @Override public void seekToPrevious() { if (!skip("previous", false)) crossfade.cut(() -> super.seekToPrevious(), videoNow()); }
+            @Override public void seekToPreviousMediaItem() { if (!skip("previous-item", false)) crossfade.cut(() -> super.seekToPreviousMediaItem(), videoNow()); }
             @Override public void seekBack() { Log.i(TAG, "transport back-10"); super.seekBack(); }
             @Override public void seekForward() { Log.i(TAG, "transport forward-10"); super.seekForward(); }
 
@@ -552,7 +553,22 @@ public class DaylightMediaService extends MediaLibraryService {
     /** Whether what is playing is long-form audio (talks, scripture, courses). See CarControls. */
     private boolean longForm() {
         MediaItem item = player.getCurrentMediaItem();
-        return item != null && CarControls.longForm(NodeItems.listId(item), NodeItems.durationMs(item, player.getDuration()));
+        return item != null && CarControls.longForm(NodeItems.isVideo(item), NodeItems.listId(item), NodeItems.durationMs(item, player.getDuration()));
+    }
+
+    /** Whether the item playing shows a picture: no fade on a skip, and a skip is a real next item. */
+    private boolean videoNow() { return NodeItems.isVideo(player.getCurrentMediaItem()); }
+
+    /** The content type the player's audio attributes carry now (focus handling stays on). */
+    private int audioContentType = C.AUDIO_CONTENT_TYPE_MUSIC;
+
+    /** A film is a movie to the audio system, everything else music; set only when it changes. */
+    private void audioKind(MediaItem item) {
+        boolean video = NodeItems.isVideo(item);
+        if (!AudioKind.changes(audioContentType, video)) return;
+        audioContentType = AudioKind.contentTypeFor(video);
+        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(audioContentType).build(), true);
+        Log.i(TAG, "audio content type " + (video ? "movie" : "music"));
     }
 
     /**

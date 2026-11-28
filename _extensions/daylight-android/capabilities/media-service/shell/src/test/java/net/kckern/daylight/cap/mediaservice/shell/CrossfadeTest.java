@@ -114,4 +114,12 @@ public class CrossfadeTest {
         assertEquals(0, Crossfade.nextLead(20, -100));    // ahead: never below 0
         assertEquals(Crossfade.MAX_LEAD_MS, Crossfade.nextLead(400, 2000));
     }
+
+    @Test public void aVideoOnEitherSideNeverFades() {
+        Crossfade.Side clip = new Crossfade.Side(false, 200_000, "Show", "", true);
+        assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, clip, B1, false, false, false, 0).skip);
+        assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, A1, clip, false, false, false, 0).skip);
+        assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, clip, clip, false, false, false, 0).skip);
+        assertFalse(song(200_000, "Blue", "Joni Mitchell").video);
+    }
 }

@@ -15,6 +15,12 @@ import java.util.Locale;
  * whether a byte may be fetched on the network the phone is on.
  */
 final class KeepRules {
+    /** What a person is told when a video is asked to be kept (the row is not offered; this is for a path that reaches the store anyway). */
+    static final String VIDEO_NOT_KEPT = "Video plays from home and is not kept on this phone";
+
+    /** Whether an item may be kept at all: never a video. */
+    static boolean mayKeep(boolean video) { return !video; }
+
     private KeepRules() { }
 
     // ── retry ────────────────────────────────────────────────────────────────

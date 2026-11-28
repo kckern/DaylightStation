@@ -148,20 +148,40 @@ final class MediaKind {
                 : Collections.emptyList();
     }
 
-    /** Now playing's controls: music has shuffle, repeat, lyrics and crossfade; spoken word has speed, chapters and ±30 s instead. */
+    /** The three kinds of what is playing: the video flag decides the third, never a length. */
+    static final String MUSIC = "music", SPOKEN = "spoken", VIDEO = "video";
+
+    /** What is playing: a video (by the payload's flag, whatever its length or resumability), else spoken word, else music. */
+    static String kindOf(boolean video, boolean longForm) {
+        return video ? VIDEO : longForm ? SPOKEN : MUSIC;
+    }
+
+    /** Kinds held in their own order (no shuffle, no repeat-all, no radio): spoken word and video. */
+    static boolean keepsOrder(String kind) { return SPOKEN.equals(kind) || VIDEO.equals(kind); }
+
+    /** Whether an item of this kind may be kept on the phone: a video is never kept (it streams from home). */
+    static boolean keepable(String kind) { return !VIDEO.equals(kind); }
+
+    /**
+     * Now playing's controls: music has shuffle, repeat, lyrics and crossfade; spoken word and
+     * video have speed and jumps instead (a video has no chapters or lyrics, and a film is not
+     * shuffled, repeated or crossfaded).
+     */
     static final class Controls {
         final boolean shuffle, repeat, lyrics, crossfade, speed, jumps;
-        Controls(boolean spoken) {
-            shuffle = !spoken;
-            repeat = !spoken;
-            lyrics = !spoken;
-            crossfade = !spoken;
-            speed = spoken;
-            jumps = spoken;
+        Controls(boolean seeks) {
+            shuffle = !seeks;
+            repeat = !seeks;
+            lyrics = !seeks;
+            crossfade = !seeks;
+            speed = seeks;
+            jumps = seeks;
         }
     }
 
     static Controls controls(boolean spoken) { return new Controls(spoken); }
+
+    static Controls controls(String kind) { return new Controls(!MUSIC.equals(kind)); }
 
     /** What a row opened from a level is: a library's authors or artists, their books or albums, a list source's playlists. */
     static String childKind(String parentKind, String id) {

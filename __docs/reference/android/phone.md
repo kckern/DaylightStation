@@ -493,6 +493,40 @@ item's `vd` and `mime`, so a restored HLS item still plays and is still known to
 Kept collections and the car's lists never take video items. A car controller that asks to play a video is
 refused (`no_video_in_car`). A video already in the phone's own queue is not removed when a car connects.
 
+**Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
+kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or
+from `resumable`: a 40-second clip and a 3-hour film are both video, and a resumable film is
+not "spoken". `QueueModel.kind()` answers `video` while a video is the item playing (in a
+mixed queue the playing item decides), else `spoken` for a long source, else `music`; the
+queue-add event's `kind` follows the same rule. What it changes:
+
+- **Controls** (`MediaKind.controls(kind)`): a video has speed and the jumps (back and
+  forward) and no shuffle, repeat, lyrics or crossfade. Its speed is remembered per
+  collection under a `video:` key and starts at 1x; it never takes the audiobook default
+  (`LongForm.speedForVideo`). A resume after a pause steps back as for long audio.
+- **The queue**: a video source keeps its order like a book (no shuffle, no Repeat All, no
+  radio; a saved Repeat All does not survive a video), yet its rows are plain rows, never a
+  "book" row, and its end card defaults to Stop. A video queue (a season) advances in order.
+  A queue saved before the kind existed that holds a film is restored as video.
+- **Never crossfaded** (`Crossfade.Skip.VIDEO`, on either side of a transition), and a
+  manual skip does not fade the audio out.
+- **Never long-form audio**: `CarControls.longForm(video, ...)` is false for a video, so the
+  session keeps real next and previous (a film from a household list or of 20 minutes does not
+  become a 10-second-jump transport). `Crossfade.longForm`, `LongForm` and the sleep timer
+  are otherwise unchanged; the sleep timer's last-minute fade lowers the sound only.
+- **Never kept**: `AutoKeepRules.eligible(video, ...)` is false for a video (a 2-hour film
+  or a 30-second clip), `KeepStore.autoKeep(video, ...)` returns without asking home, and
+  Now playing's item sheet has no Keep row for a video (`MediaKind.keepable`,
+  `KeepRules.mayKeep`; the words `KeepRules.VIDEO_NOT_KEPT` are for a path that reaches the
+  store anyway). Browse rows take no keep until the library shows video (Phase B).
+- **Audio attributes** (`AudioKind`): the player's content type is `MOVIE` while a video is
+  current and `MUSIC` otherwise, set on each item transition only when it changes; usage
+  stays `MEDIA` and focus handling stays on. (A spike found playback is the same with
+  `MUSIC`; this is for the system's sake.)
+- **The mini player and the notification** carry a video's title and cover like any item;
+  `NowPlayingNote.Entry` has no lyrics or waveform fields, so there is nothing music-only to
+  claim.
+
 ### Who does what
 
 | Piece | Installed (shell half) | Payload | With no payload loaded |

@@ -95,6 +95,33 @@ public class MediaKindTest {
         assertTrue(music.shuffle && music.repeat && music.lyrics && music.crossfade);
     }
 
+    /** A video is a third kind: no shuffle, repeat, lyrics or crossfade; speed and jumps stay. Never music, never "spoken". */
+    @Test public void aVideoIsAThirdKind() {
+        MediaKind.Controls video = MediaKind.controls(MediaKind.VIDEO);
+        assertFalse(video.shuffle);
+        assertFalse(video.repeat);
+        assertFalse(video.lyrics);
+        assertFalse(video.crossfade);
+        assertTrue(video.speed);
+        assertTrue(video.jumps);
+        assertTrue(MediaKind.controls(MediaKind.SPOKEN).speed);
+        assertTrue(MediaKind.controls(MediaKind.MUSIC).shuffle);
+        assertFalse(MediaKind.spoken("video"));
+    }
+
+    @Test public void theKindComesFromTheVideoFlagNeverFromLength() {
+        assertEquals("video", MediaKind.kindOf(true, false));
+        assertEquals("video", MediaKind.kindOf(true, true));   // a resumable film is not "spoken"
+        assertEquals("spoken", MediaKind.kindOf(false, true));
+        assertEquals("music", MediaKind.kindOf(false, false));
+    }
+
+    @Test public void aVideoOffersNoKeep() {
+        assertFalse(MediaKind.keepable(MediaKind.VIDEO));
+        assertTrue(MediaKind.keepable(MediaKind.MUSIC));
+        assertTrue(MediaKind.keepable(MediaKind.SPOKEN));
+    }
+
     @Test public void childrenAndEdges() {
         assertEquals("speaker", MediaKind.childKind("library-talks", "c:plex:1"));
         assertEquals("series", MediaKind.childKind("speaker", "c:plex:2"));

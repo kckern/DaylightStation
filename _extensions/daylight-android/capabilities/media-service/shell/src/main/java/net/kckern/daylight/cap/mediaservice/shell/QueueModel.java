@@ -80,6 +80,7 @@ final class QueueModel<T> {
 
     private final Function<T, String> idOf;
     private final Predicate<T> longOf;
+    private final Predicate<T> videoOf;
     private final Random random;
     private Sink<T> sink = new NoSink<>();
 
@@ -103,7 +104,17 @@ final class QueueModel<T> {
     private boolean radioBlocked;
 
     QueueModel(Function<T, String> idOf, Predicate<T> longOf, Random random) {
+        this(idOf, longOf, item -> false, random);
+    }
+
+    /**
+     * {@code videoOf}: an item that shows a picture (the third kind). A video source keeps its
+     * order like a book (no shuffle, repeat or radio), yet is never a book row; the kind is the
+     * flag's, never the length's.
+     */
+    QueueModel(Function<T, String> idOf, Predicate<T> longOf, Predicate<T> videoOf, Random random) {
         this.idOf = idOf;
+        this.videoOf = videoOf;
         this.longOf = longOf;
         this.random = random;
     }
@@ -125,7 +136,14 @@ final class QueueModel<T> {
     Repeat repeat() { return repeat; }
     boolean radioBlocked() { return radioBlocked; }
     List<T> sourceAll() { return Collections.unmodifiableList(sourceAll); }
-    String kind() { return sourceLong ? "spoken" : "music"; }
+    /** "video" while a video is the item playing, else "spoken" for a long source, else "music". */
+    String kind() { return MediaKind.kindOf(videoNow(), sourceLong); }
+
+    /** Whether the item playing is a video (in a queue of mixed kinds, the playing item decides). */
+    boolean videoNow() { return now >= 0 && now < list.size() && videoOf.test(list.get(now).item); }
+
+    /** A source held in its own order: no shuffle, no repeat, no radio (a book, a talk, a video). */
+    private boolean ordered() { return sourceLong || videoNow(); }
 
     int historyCount() { return Math.max(0, now); }
 
@@ -426,7 +444,7 @@ final class QueueModel<T> {
         generation++;
         sourceAll.clear();
         sourceAll.addAll(items);
-        sourceLong = longOf.test(items.get(start));
+        sourceLong = longOf.test(items.get(start)) || videoOf.test(items.get(start));
         shuffled = shuffledByHome && !sourceLong;
         label = newLabel == null ? "" : newLabel;
         sourceId = newSourceId == null ? "" : newSourceId;
@@ -479,7 +497,7 @@ final class QueueModel<T> {
 
     /** Shuffle only Next from &lt;source&gt; (§5). Off restores the source's order from the item now playing. */
     boolean setShuffle(boolean on) {
-        if (sourceLong || on == shuffled) return false;
+        if (ordered() || on == shuffled) return false;
         shuffled = on;
         int s = start(Region.SOURCE), e = end(Region.SOURCE);
         List<Entry<T>> src = new ArrayList<>(list.subList(s, e));
@@ -517,7 +535,7 @@ final class QueueModel<T> {
     /** Off → All (the source repeats; your queued play once) → One. Not for a book. */
     boolean setRepeat(Repeat mode) {
         if (mode == null || mode == repeat) return false;
-        if (sourceLong && mode != Repeat.OFF) return false;
+        if (ordered() && mode != Repeat.OFF) return false;
         setRepeatQuiet(mode);
         changed();
         return true;
@@ -540,7 +558,7 @@ final class QueueModel<T> {
 
     /** Whether the source should be queued again now: Repeat All (or the end card's Repeat) and none of it is left. */
     boolean wantsAnotherPass(End end) {
-        if (sourceLong || sourceAll.isEmpty() || now < 0) return false;
+        if (ordered() || sourceAll.isEmpty() || now < 0) return false;
         boolean repeating = repeat == Repeat.ALL || (end == End.REPEAT && atLast());
         return repeating && sourceDone() && count(Region.RADIO) == 0;
     }
@@ -563,7 +581,7 @@ final class QueueModel<T> {
 
     /** Whether Keep playing should fetch radio now: the last item is playing, music, and no Clear stopped it. */
     boolean wantsRadio(End end) {
-        return end == End.KEEP_PLAYING && !sourceLong && !radioBlocked && atLast() && repeat == Repeat.OFF;
+        return end == End.KEEP_PLAYING && !ordered() && !radioBlocked && atLast() && repeat == Repeat.OFF;
     }
 
     /** Keep playing's items: marked Radio, always at the very end (never in front of your picks). */
@@ -597,10 +615,10 @@ final class QueueModel<T> {
         if (remembered != null) {
             try {
                 End e = End.valueOf(remembered);
-                if (!"spoken".equals(kind) || e != End.REPEAT) return e;
+                if (!MediaKind.keepsOrder(kind) || e != End.REPEAT) return e;
             } catch (IllegalArgumentException unknown) { /* the default */ }
         }
-        if ("spoken".equals(kind)) return End.STOP;
+        if (MediaKind.keepsOrder(kind)) return End.STOP;
         return car ? End.KEEP_PLAYING : End.STOP;
     }
 
@@ -617,7 +635,7 @@ final class QueueModel<T> {
         now = items.isEmpty() ? -1 : Math.max(0, Math.min(current, items.size() - 1));
         sourceAll.clear();
         sourceAll.addAll(items);
-        sourceLong = now >= 0 && longOf.test(items.get(now));
+        sourceLong = now >= 0 && (longOf.test(items.get(now)) || videoOf.test(items.get(now)));
         shuffled = false;
         changed();
     }
@@ -723,6 +741,8 @@ final class QueueModel<T> {
         for (Entry<T> e : entries) e.generation = generation;
         label = savedLabel == null ? "" : savedLabel;
         sourceId = savedSourceId == null ? "" : savedSourceId;
+        // A queue saved before the video kind existed holds a film as music: the item playing says.
+        savedLong = savedLong || (now >= 0 && videoOf.test(entries.get(now).item));
         sourceLong = savedLong;
         shuffled = savedShuffled && !savedLong;
         sourceAll.clear();
@@ -735,7 +755,7 @@ final class QueueModel<T> {
 
     /** A saved entry (persistence); uids stay unique after a restore. */
     Entry<T> savedEntry(long uid, T item, Region region, Region was, boolean next, int order, long group, String groupLabel) {
-        Entry<T> e = new Entry<>(uid, item, idOf.apply(item), longOf.test(item), region);
+        Entry<T> e = new Entry<>(uid, item, idOf.apply(item), longOf.test(item) && !videoOf.test(item), region);
         e.was = was;
         e.next = next;
         e.order = order;
@@ -800,7 +820,7 @@ final class QueueModel<T> {
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private Entry<T> entry(T item, Region region) {
-        Entry<T> e = new Entry<>(++uids, item, idOf.apply(item), longOf.test(item), region);
+        Entry<T> e = new Entry<>(++uids, item, idOf.apply(item), longOf.test(item) && !videoOf.test(item), region);
         e.generation = generation;
         return e;
     }

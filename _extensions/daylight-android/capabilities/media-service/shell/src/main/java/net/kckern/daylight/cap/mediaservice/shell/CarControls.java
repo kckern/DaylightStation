@@ -49,6 +49,11 @@ final class CarControls {
 
     private CarControls() { }
 
+    /** A video is never long-form audio (a car is not given one, and a film must not take a book's transport). */
+    static boolean longForm(boolean video, String listId, long durationMs) {
+        return !video && longForm(listId, durationMs);
+    }
+
     static boolean longForm(String listId, long durationMs) {
         return (listId != null && !listId.isEmpty()) || durationMs >= LONG_FORM_MS;
     }

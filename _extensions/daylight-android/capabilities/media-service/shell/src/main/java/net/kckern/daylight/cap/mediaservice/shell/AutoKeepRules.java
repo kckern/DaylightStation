@@ -27,7 +27,11 @@ final class AutoKeepRules {
      * music: a list item must also be talk-length, and an item not from a list must be a
      * book's length. A duration not known yet (0) does not count.
      */
-    static boolean eligible(String listId, long durationMs) {
+    static boolean eligible(String listId, long durationMs) { return eligible(false, listId, durationMs); }
+
+    /** As above, and a video is never eligible: a film streams from home and is never downloaded, whatever its length or list. */
+    static boolean eligible(boolean video, String listId, long durationMs) {
+        if (video) return false;
         boolean fromList = listId != null && !listId.isEmpty();
         if (!CarControls.longForm(listId, durationMs)) return false;
         return fromList ? durationMs >= MIN_LIST_ITEM_MS : durationMs >= CarControls.LONG_FORM_MS;

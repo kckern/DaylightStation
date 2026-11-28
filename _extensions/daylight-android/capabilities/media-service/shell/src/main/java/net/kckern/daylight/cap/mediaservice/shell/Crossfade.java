@@ -24,7 +24,7 @@ final class Crossfade {
     static final int STEPS_PER_SEC = 25;
 
     /** Why a transition does not fade. */
-    enum Skip { OFF, LONG_FORM, NO_NEXT, REPEAT_ONE, IN_ORDER_ALBUM, SHORT_TRACK, SLEEP_TIMER, TOO_LATE, UNKNOWN_LENGTH }
+    enum Skip { OFF, LONG_FORM, NO_NEXT, REPEAT_ONE, IN_ORDER_ALBUM, SHORT_TRACK, SLEEP_TIMER, TOO_LATE, UNKNOWN_LENGTH, VIDEO }
 
     /** One side of a transition, as the queue describes it. */
     static final class Side {
@@ -32,8 +32,15 @@ final class Crossfade {
         final long durationMs;
         final String album;
         final String artist;
+        /** A film, an episode or a clip: never faded into or out of. */
+        final boolean video;
 
         Side(boolean longForm, long durationMs, String album, String artist) {
+            this(longForm, durationMs, album, artist, false);
+        }
+
+        Side(boolean longForm, long durationMs, String album, String artist, boolean video) {
+            this.video = video;
             this.longForm = longForm;
             this.durationMs = durationMs;
             this.album = album == null ? "" : album.trim();
@@ -90,6 +97,7 @@ final class Crossfade {
         if (seconds <= 0) return Plan.no(Skip.OFF);
         if (repeatOne) return Plan.no(Skip.REPEAT_ONE);
         if (next == null) return Plan.no(Skip.NO_NEXT);
+        if (current.video || next.video) return Plan.no(Skip.VIDEO);
         if (current.longForm || next.longForm) return Plan.no(Skip.LONG_FORM);
         if (sleepTimer) return Plan.no(Skip.SLEEP_TIMER);
         if (!shuffle && sameRecord(current, next)) return Plan.no(Skip.IN_ORDER_ALBUM);

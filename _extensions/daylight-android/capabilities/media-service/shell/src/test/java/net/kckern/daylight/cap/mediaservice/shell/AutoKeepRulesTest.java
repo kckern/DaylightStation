@@ -17,6 +17,13 @@ public class AutoKeepRulesTest {
 
     // ── which items ──────────────────────────────────────────────────────────
 
+    @Test public void aVideoIsNeverEligibleWhateverItsLengthOrList() {
+        assertFalse("a 2-hour film", AutoKeepRules.eligible(true, "", 120 * MIN));
+        assertFalse("a 30-second clip", AutoKeepRules.eligible(true, "", 30_000));
+        assertFalse("a 40-minute episode from a list", AutoKeepRules.eligible(true, "shows", 40 * MIN));
+        assertTrue("audio unchanged", AutoKeepRules.eligible(false, "", 40 * MIN));
+    }
+
     @Test public void aBookOrATalkCountsAndMusicNever() {
         assertTrue("a book part of 40 min", AutoKeepRules.eligible("", 40 * MIN));
         assertTrue("a talk from a list, 15 min", AutoKeepRules.eligible("talks", 15 * MIN));

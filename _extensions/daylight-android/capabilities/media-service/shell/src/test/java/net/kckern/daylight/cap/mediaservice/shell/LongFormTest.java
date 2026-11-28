@@ -89,4 +89,14 @@ public class LongFormTest {
         float[] end = FineScrub.window(book, 0.999f);
         assertEquals(1f, end[1], 1e-6);
     }
+
+    @Test public void aVideoKeepsItsOwnSpeedAndNeverTakesTheAudiobookDefault() {
+        Memory mem = new Memory();
+        LongForm.remember("list:talks", 1.5f, mem);
+        assertEquals("not the audiobook default", 1f, LongForm.speedForVideo("video:show", mem), 0);
+        LongForm.rememberVideo("video:show", 1.25f, mem);
+        assertEquals(1.25f, LongForm.speedForVideo("video:show", mem), 0);
+        assertEquals("another show", 1f, LongForm.speedForVideo("video:other", mem), 0);
+        assertEquals("the audiobook default is untouched", 1.5f, LongForm.speedFor(true, "list:new", mem), 0);
+    }
 }

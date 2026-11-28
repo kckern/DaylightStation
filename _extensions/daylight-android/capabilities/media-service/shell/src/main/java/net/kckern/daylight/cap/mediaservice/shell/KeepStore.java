@@ -1913,6 +1913,15 @@ final class KeepStore {
      * changes nothing. Never touches a manual keep. No notification of its own.
      */
     void autoKeep(String trackId, String listId, long heardMs, String trigger, String title, String art) {
+        autoKeep(false, trackId, listId, heardMs, trigger, title, art);
+    }
+
+    /** As above; a video ({@code video}) is never kept, whatever its length or list. */
+    void autoKeep(boolean video, String trackId, String listId, long heardMs, String trigger, String title, String art) {
+        if (!KeepRules.mayKeep(video)) {
+            Log.i(TAG, "keep: a video is not kept automatically");
+            return;
+        }
         io.execute(() -> {
             try {
                 // Not settled (no network, home did not answer): kept waiting, shown, and tried again by the sync and the Wi-Fi job.
