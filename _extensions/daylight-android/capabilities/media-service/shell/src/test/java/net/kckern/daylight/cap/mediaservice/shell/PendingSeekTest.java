@@ -61,7 +61,7 @@ public class PendingSeekTest {
         s.onSnapshot(10_000, "playing", 17_000);
         assertFalse("after 15 s the screen's own position is shown again", s.held(17_000));
         assertEquals(10_000, s.shown(10_000, 17_000));
-        assertEquals("The screen didn’t move to 1:20", s.line(17_000));
+        assertEquals("never acknowledged", "The screen didn\u2019t answer", s.line(17_000));
         assertEquals("", s.line(17_000 + PendingSeek.LINE_MS + 1));
     }
 
@@ -88,5 +88,28 @@ public class PendingSeekTest {
         assertEquals("1:20", PendingSeek.clock(80_000));
         assertEquals("1:02:03", PendingSeek.clock(3_723_000));
         assertEquals("0:00", PendingSeek.clock(-5));
+    }
+
+    @Test public void anAckedSeekWithPositionsStuckAtZeroHoldsTheTargetAndAdvancesFromIt() {
+        PendingSeek s = new PendingSeek();
+        s.begin(T, 1_000);
+        s.intent(1_000).acknowledged();
+        s.onSnapshot(0, "playing", 2_000);
+        s.onSnapshot(0, "playing", 6_000);
+        assertFalse("no cue, no failure line", s.open(6_000));
+        assertTrue(s.unconfirmed(6_000));
+        assertEquals("", s.line(6_000));
+        long at6 = s.shown(0, 6_000), at9 = s.shown(0, 9_000);
+        assertEquals(3_000, at9 - at6);
+        assertTrue("from the target", at6 >= T);
+    }
+
+    @Test public void anAckedSeekWithAnAdvancingReportElsewhereIsContradicted() {
+        PendingSeek s = new PendingSeek();
+        s.begin(T, 1_000);
+        s.intent(1_000).acknowledged();
+        s.onSnapshot(10_000, "playing", 3_000);
+        s.onSnapshot(14_000, "playing", 8_000);
+        assertEquals("The screen didn\u2019t move to 1:20", s.line(8_000));
     }
 }

@@ -18,12 +18,20 @@ import java.util.function.LongSupplier;
  *   CONTRADICTED  timeout (15 s, 30 s buffering) or an ack'd, settled report that differs:
  *            the actual + plain words, for LINE_MS
  *   OVERRIDDEN    someone else changed it: the actual + who, for LINE_MS
+ *   NO_ANSWER     timed out and the command was never acknowledged: "X didn't answer", for LINE_MS
+ * </pre>
+ * Contradicted needs positive evidence: an acknowledged command whose report is evidence (a real,
+ * advancing reading; a state word) and differs. A report that is no evidence (a position stuck at 0: an
+ * unverified clock) proves nothing: after an acknowledgement it ends the gap as arrived-unconfirmed
+ * ({@link #unconfirmed()}): no cue and no failure line, the intent still shown (and extrapolated by the
+ * caller) until a report with evidence replaces it; a timeout after an acknowledgement ends the same way.
+ * <pre>
  * </pre>
  * One open intent per control: the newest wins and the old gap is dropped silently. A report stamped
  * before the intent can neither close nor contradict it. Pure and clock-injected; one per control.
  */
 final class Intent<T> {
-    enum Phase { SETTLED, SENT, PENDING, CATCHING_UP, LOST, CONTRADICTED, OVERRIDDEN }
+    enum Phase { SETTLED, SENT, PENDING, CATCHING_UP, LOST, CONTRADICTED, OVERRIDDEN, NO_ANSWER }
 
     static final long SENT_MS = 300, TIMEOUT_MS = 15_000, BUFFERING_MS = 30_000, LINE_MS = 4_000, GRACE_AFTER_ACK_MS = 4_000;
 
@@ -47,7 +55,8 @@ final class Intent<T> {
     private final Words<T> words;
     private final long timeoutMs;
 
-    private boolean open, lost, buffering;
+    private boolean open, lost, buffering, unconfirmed, sawEvidence;
+    private long unconfirmedAt = -1;
     private T intent, lastActual;
     private long askedAt, deadline, ackedAt = -1;
     /** The closed-by-failure state shown for LINE_MS: CONTRADICTED or OVERRIDDEN, with when and its words' inputs. */
@@ -77,6 +86,8 @@ final class Intent<T> {
         askedAt = now;
         deadline = now + timeoutMs;
         ackedAt = -1;
+        unconfirmed = false;
+        sawEvidence = false;
         closed = Phase.SETTLED;
         closedAt = -1;
         lastAnnounced = "";
@@ -95,8 +106,21 @@ final class Intent<T> {
      * @param overriddenBy who changed it when the screen says so ("the TV remote"), else ""
      */
     void report(T actual, long reportedAt, boolean bufferingNow, boolean lostNow, String overriddenBy) {
-        if (!open) return;
+        report(actual, reportedAt, bufferingNow, lostNow, overriddenBy, true);
+    }
+
+    /** As above; {@code evidence} false when the reading cannot be trusted (a position of 0 or one that does not advance). */
+    void report(T actual, long reportedAt, boolean bufferingNow, boolean lostNow, String overriddenBy, boolean evidence) {
         long now = clock.getAsLong();
+        if (!open && unconfirmed) {
+            // Arrived without confirmation: the first report with evidence says what is true.
+            if (!lostNow && !bufferingNow && evidence && reportedAt >= unconfirmedAt) {
+                unconfirmed = false;
+                if (!matches.test(intent, actual)) close(Phase.CONTRADICTED, now, actual, "");
+            }
+            return;
+        }
+        if (!open) return;
         if (reportedAt < askedAt) return;
         if (lostNow) {
             lost = true;
@@ -113,11 +137,36 @@ final class Intent<T> {
             return;
         }
         if (matches.test(intent, actual)) { open = false; return; }
+        if (!evidence) {
+            // Acknowledged, and the screen's reading proves nothing: arrived, unconfirmed (no cue, no failure).
+            if (ackedAt >= 0 && reportedAt > ackedAt) arriveUnconfirmed(now);
+            else if (now >= deadline) expire(now);
+            return;
+        }
+        sawEvidence = true;
         if (overriddenBy != null && !overriddenBy.isEmpty()) { close(Phase.OVERRIDDEN, now, actual, overriddenBy); return; }
         if (now >= deadline || (ackedAt >= 0 && reportedAt > ackedAt + GRACE_AFTER_ACK_MS)) close(Phase.CONTRADICTED, now, actual, "");
     }
 
-    private void expire(long now) { close(Phase.CONTRADICTED, now, lastActual, ""); }
+    private void expire(long now) {
+        if (ackedAt < 0) { close(Phase.NO_ANSWER, now, lastActual, ""); return; }
+        if (sawEvidence) { close(Phase.CONTRADICTED, now, lastActual, ""); return; }
+        arriveUnconfirmed(now);
+    }
+
+    private void arriveUnconfirmed(long now) {
+        open = false;
+        unconfirmed = true;
+        unconfirmedAt = now;
+        closed = Phase.SETTLED;
+        closedAt = -1;
+    }
+
+    /** The command was taken, nothing proved the outcome: the intent is shown on from when it ended. */
+    boolean unconfirmed() { refresh(); return unconfirmed; }
+
+    /** When the gap ended unconfirmed (the clock's time), else -1. */
+    long unconfirmedAt() { return unconfirmed ? unconfirmedAt : -1; }
 
     private void close(Phase how, long now, T actual, String by) {
         open = false;
@@ -147,7 +196,7 @@ final class Intent<T> {
     }
 
     /** What to draw: the intent while a gap is open, the actual otherwise. */
-    T shown(T actual) { return isOpen() ? intent : actual; }
+    T shown(T actual) { return isOpen() || unconfirmed ? intent : actual; }
 
     T intent() { return intent; }
 
@@ -165,6 +214,7 @@ final class Intent<T> {
             case PENDING: case CATCHING_UP: return words.pending(intent);
             case LOST: return "Can’t reach " + screen + " · trying";
             case CONTRADICTED: return words.contradicted(screen, closedIntent, closedActual);
+            case NO_ANSWER: return screen + " didn\u2019t answer";
             case OVERRIDDEN: return "Changed by " + closedBy;
             default: return "";
         }

@@ -224,6 +224,8 @@ public class NowPlayingActivity extends Activity {
     private ImageButton fullscreenButton;
     /** The stage's corner radius (px) while it is the portrait cover frame; 0 over the whole window. */
     private float videoCorner;
+    private FullscreenLayer fsLayer;
+    private boolean fsActive;
     private VideoLayout.Mode layoutMode = VideoLayout.Mode.PORTRAIT_STAGE;
     /** The person asked for fullscreen (the corner button); the window follows when it has turned. */
     private boolean fullscreenFlag;
@@ -976,6 +978,25 @@ public class NowPlayingActivity extends Activity {
         finish();
     }
 
+    /** A screen's video poster frame once its bitmap is measured (height over width); 0 until then (ArtFrame). */
+    private float remoteArtRatio;
+    private boolean remoteArtBackdrop;
+
+    /** The item's art: a video's landscape backdrop when it has one (ArtFrame.pick), else its cover. */
+    private Uri pickArt(androidx.media3.common.MediaMetadata meta) {
+        String backdrop = meta.extras == null ? "" : meta.extras.getString(NodeItems.EXTRA_BACKDROP, "");
+        remoteArtBackdrop = backdrop != null && backdrop.startsWith("https://");
+        String url = ArtFrame.pick(isVideo(), backdrop, meta.artworkUri == null ? "" : meta.artworkUri.toString());
+        return url == null || url.isEmpty() ? null : Uri.parse(url);
+    }
+
+    private float remoteArtPlaceholder() {
+        MediaController c = controller;
+        MediaItem item = c == null ? null : c.getCurrentMediaItem();
+        boolean film = item != null && item.mediaId != null && !item.mediaId.startsWith("share:");
+        return ArtFrame.placeholder(true, remoteArtBackdrop, film);
+    }
+
     private void renderVideoStage() {
         VideoStage.State state = videoStage.state();
         // A screen's video has no surface here: its poster in the picture's 16:9 frame, never music's square cover.
@@ -987,7 +1008,8 @@ public class NowPlayingActivity extends Activity {
         state = videoStage.state();
         // Gone while the error overlay is up: nothing of the picture shows round the overlay's corners.
         videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
-        artFrame.setRatio(video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
+        artFrame.setRatio(remoteVideo ? (remoteArtRatio > 0 ? remoteArtRatio : remoteArtPlaceholder())
+                : video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
         FrameLayout.LayoutParams frameLp = (FrameLayout.LayoutParams) artFrame.getLayoutParams();
         if (frameLp.gravity != VideoLayout.frameGravity(video)) { frameLp.gravity = VideoLayout.frameGravity(video); artFrame.setLayoutParams(frameLp); }
         videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
@@ -1079,9 +1101,52 @@ public class NowPlayingActivity extends Activity {
         }
         if (layoutMode == VideoLayout.Mode.LANDSCAPE_FULL) compactDeck();
         syncFullscreenButton(vs);
+        syncFullscreenLayer();
         syncOverlay();
         updateKeepScreenOn();
         updatePipParams();
+    }
+
+    /**
+     * True fullscreen: the picture's surface moves into the edge-to-edge layer (FullscreenLayer), the portrait
+     * column steps aside, and the window may extend under a cutout (Fill) while Fit keeps clear of it.
+     */
+    private void setFullscreenLayer(boolean on) {
+        if (on == fsActive) return;
+        fsActive = on;
+        detachVideoSurface(surfaceOn);
+        if (on) {
+            artFrame.removeView(videoSurface);
+            artFrame.removeView(videoSpinner);
+            fsLayer.adopt(videoSurface, videoSpinner);
+        } else {
+            ((ViewGroup) videoSurface.getParent()).removeView(videoSurface);
+            ((ViewGroup) videoSpinner.getParent()).removeView(videoSpinner);
+            artFrame.addView(videoSurface, 0, new FrameLayout.LayoutParams(-1, -1));
+            artFrame.addView(videoSpinner, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        }
+        col.setVisibility(on ? View.GONE : View.VISIBLE);
+        fsLayer.setActive(on);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowManager.LayoutParams wl = getWindow().getAttributes();
+            wl.layoutInDisplayCutoutMode = on ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            getWindow().setAttributes(wl);
+        }
+        syncVideoSurface();
+    }
+
+    /** Each render while fullscreen: the item's words, the decoded size and the status pill. */
+    private void syncFullscreenLayer() {
+        if (!fsActive || controller == null) return;
+        MediaController c = controller;
+        MediaItem item = c.getCurrentMediaItem();
+        if (item != null) {
+            CharSequence t = item.mediaMetadata.title, sub = item.mediaMetadata.artist;
+            fsLayer.setItem(item.mediaId == null ? "" : item.mediaId, t == null ? "" : t.toString(), sub == null ? "" : sub.toString());
+        }
+        fsLayer.setVideoSize(c.getVideoSize());
+        fsLayer.setStatus(status == null ? "" : status.getText());
     }
 
     private void applyMode() {
@@ -1090,6 +1155,7 @@ public class NowPlayingActivity extends Activity {
         boolean full = m != VideoLayout.Mode.PORTRAIT_STAGE;
         hideSystemBars(m.immersive());
         blackout.setVisibility(full ? View.VISIBLE : View.GONE);
+        setFullscreenLayer(m == VideoLayout.Mode.LANDSCAPE_FULL && !remote());
         topBar.setVisibility(m.hidesAllChrome() ? View.GONE : View.VISIBLE);
         if (m.hidesAllChrome()) { deck.setVisibility(View.GONE); strip.setVisibility(View.GONE); }
         else {
@@ -1256,7 +1322,8 @@ public class NowPlayingActivity extends Activity {
             case ENTER_LANDSCAPE:
                 fullscreenFlag = true;
                 orientationAsked = VideoLayout.Request.LANDSCAPE;
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                setRequestedOrientation(FullscreenOrientation.onEnter(size[0], size[1]) == FullscreenOrientation.Lock.SENSOR_LANDSCAPE
+                        ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 break;
             case EXIT_LANDSCAPE:
                 fullscreenFlag = false;
@@ -2144,8 +2211,9 @@ public class NowPlayingActivity extends Activity {
         speedButton.setVisibility(jumps ? View.VISIBLE : View.GONE);
         speedButton.setText(LongForm.speedLabel(speed));
         speedButton.setTextColor(Math.abs(speed - 1f) > 0.001f ? theme.primary : theme.ink);
-        speedButton.setContentDescription("Speed " + LongForm.speedLabel(speed));
-        enable(speedButton, jumps && can(Player.COMMAND_SET_SPEED_AND_PITCH));
+        boolean speedOk = jumps && can(Player.COMMAND_SET_SPEED_AND_PITCH);
+        speedButton.setContentDescription(speedOk || !remote() ? "Speed " + LongForm.speedLabel(speed) : "Speed, not available on this screen");
+        enable(speedButton, speedOk);
         repeatButton.setImageResource(mode == Player.REPEAT_MODE_ONE ? R.drawable.daylight_np_repeat_one : R.drawable.daylight_np_repeat);
         toggle(repeatButton, mode != Player.REPEAT_MODE_OFF, hasItem && can(Player.COMMAND_SET_REPEAT_MODE),
                 mode == Player.REPEAT_MODE_ONE ? "Repeat one" : mode == Player.REPEAT_MODE_ALL ? "Repeat all" : "Repeat, off");
@@ -2177,7 +2245,7 @@ public class NowPlayingActivity extends Activity {
 
         loadDetail(hasItem ? c.getCurrentMediaItem() : null);
         if (!posterGone) art.setAlpha(1f);
-        renderArtwork(hasItem ? meta.artworkUri : null, hasItem);
+        renderArtwork(hasItem ? pickArt(meta) : null, hasItem);
         syncVideoSurface();
         renderVideoStage();
         closePipWhenNothingToShow();
@@ -2503,6 +2571,7 @@ public class NowPlayingActivity extends Activity {
         if (key.equals(shownArtwork)) return;
         shownArtwork = key;
         String url = uri == null ? "" : uri.toString();
+        remoteArtRatio = 0f;
         // A cover a list or the Play tab just showed is in memory: it draws in this frame (a
         // smaller copy first when that is all there is), and the full size replaces it.
         Bitmap seen = url.isEmpty() ? null : PlaylistArtwork.cachedAny(url, 900);
@@ -2533,7 +2602,13 @@ public class NowPlayingActivity extends Activity {
         // The box is square from the first draw and stays so (no jump when a picture
         // arrives): a square cover fills it; a video's wide still sits letterboxed in it.
         boolean wide = bitmap.getWidth() > bitmap.getHeight() * 1.2f;
-        art.setScaleType(wide ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+        boolean pictureArt = isVideo();
+        // A video's art is measured, then shown whole in a frame of its own shape (ArtFrame): never cropped.
+        art.setScaleType(pictureArt || wide ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+        if (pictureArt && remote()) {
+            remoteArtRatio = ArtFrame.ratio(true, bitmap.getWidth(), bitmap.getHeight());
+            artFrame.setRatio(remoteArtRatio);
+        }
         art.setImageBitmap(bitmap);
         setAccent(accent, soft);
     }
@@ -3420,6 +3495,16 @@ public class NowPlayingActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(20), dp(4), dp(20), dp(12));
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        fsLayer = new FullscreenLayer(this, new FullscreenLayer.Host() {
+            @Override public MediaController controller() { return controller; }
+            @Override public void exit() { if (layoutMode == VideoLayout.Mode.LANDSCAPE_FULL) toggleFullscreen(); }
+            @Override public void openSettings() { openMore(); }
+            @Override public void openTargets() { NowPlayingActivity.this.openTargets(); }
+            @Override public boolean touchExploration() { return touchExploring(); }
+            @Override public boolean sheetOpen() { return net.kckern.daylight.shellkit.BottomSheet.anyOpen(NowPlayingActivity.this); }
+            @Override public void note(String event, String key, Object value) { NowPlayingActivity.this.note(event, key, value); }
+        });
+        root.addView(fsLayer, new FrameLayout.LayoutParams(-1, -1));
 
         // Top: close, where it plays, and the D-pad for a screen.
         LinearLayout top = new LinearLayout(this);

@@ -81,6 +81,13 @@ public class ScreenSnapshotTest {
         assertEquals("Paused by Phone", s.statusLine("Office"));
     }
 
+    @Test public void aPauseFromThisPhoneReadsFromThisPhoneAndAnyOtherOnTheScreen() {
+        assertEquals("Paused from this phone", ScreenSnapshot.pausedWords("Paused by Phone", "paused", "Office Screen"));
+        assertEquals("Paused on Office Screen", ScreenSnapshot.pausedWords("Paused by the TV remote", "paused", "Office Screen"));
+        assertEquals("Shared from this phone", ScreenSnapshot.pausedWords("Shared from this phone", "replaced", "Office Screen"));
+        assertEquals("", ScreenSnapshot.pausedWords("", "paused", "Office Screen"));
+    }
+
     /** The player's playlist refuses a repeated id; the parser never hands it one. */
     @Test public void aRepeatedQueueItemIdIsOneEntry() throws Exception {
         ScreenSnapshot s = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
@@ -166,5 +173,14 @@ public class ScreenSnapshotTest {
         assertEquals("Sam", s.originName);
         assertEquals("Shared from Sam\u2019s phone", s.noteLine(false));
         assertEquals("Shared from this phone", s.noteLine(true));
+    }
+
+    @Test public void theScreensPlaybackRateIsReadWhenItCarriesOne() throws Exception {
+        ScreenSnapshot with = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1,\"playbackRate\":1.25}}"));
+        assertEquals(1.25f, with.rate, 0.001f);
+        ScreenSnapshot without = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1}}"));
+        assertTrue("no rate: speed is not offered", without.rate < 0);
     }
 }

@@ -1722,6 +1722,37 @@ One screen, `BrowseActivity` (not exported), in three modes:
   to Now playing); an id that is not ours or a screen that is gone shows the full sheet. A screen that is
   off is published too (a share wakes it), after the ones that are on when use is equal; only a target
   the backend does not list for sharing is left out.
+- **Video fullscreen (landscape; spec ops:docs/superpowers/specs/2026-11-28-phone-video-fullscreen-redesign.md).**
+  Fullscreen is a real edge-to-edge layer (`FullscreenLayer`), not the portrait column stretched: the player's
+  `SurfaceView` moves into it while it lasts and the column steps aside. The picture's box comes from `VideoFit.place`
+  from the decoded `VideoSize` (pixel aspect ratio and unapplied rotation included; 16:9 when unknown) and is recomputed
+  on every size, rotation, fold and PiP-exit change. **Fit** (default) keeps the whole frame centred and out of the
+  display cutout (`layoutInDisplayCutoutMode` short edges while fullscreen, safe insets from the window); pinch out is
+  **Fill** (crop, centred, may go under the cutout), pinch in is Fit; a 1 s chip says "Zoomed to fill" / "Original"; the
+  choice is remembered per kind (`VideoFit.prefKey`: library films and shows, or shared clips), not per video. The
+  overlay is light: a top scrim (20%) and a bottom scrim (25%) only; back, title and subtitle, Play on and settings
+  (`⋮`, the existing sheet) on top; back 10, play/pause, forward 10 in the middle; the seek bar with buffered range, a
+  scrub time bubble, elapsed and remaining, and the exit icon at the bottom; the status line is a small pill at the top
+  centre. `OverlayTimer` hides it 3 s after the last touch, never while paused, scrubbing, a sheet is open, or TalkBack
+  touch exploration is on; a tap toggles it. Double-tap the left or right third steps 10 s with a label, repeated
+  double-taps add up (`DoubleTapSeek`); swipe down or Back leaves fullscreen. `FullscreenOrientation`: entering locks
+  either landscape for a wide video, a vertical clip stays in portrait. A screen's video (remote) has no fullscreen.
+- **Evidence before a failure (`Intent`).** A gap is contradicted only by positive evidence: an acknowledged command
+  and a report that is real (a position that moved between two reports, or a paused screen on a nonzero place; a state
+  word) and differs. A reading of 0 or one that does not advance is an unverified clock, not evidence: after an
+  acknowledgement it ends the gap as arrived-unconfirmed (no cue, no failure line; the target stays shown and runs on
+  from there while the screen plays, `PendingSeek.shown`) until a report with evidence replaces it. A timeout with an
+  acknowledgement and no evidence ends the same way; a timeout with no acknowledgement reads "<screen> didn't answer".
+- **Speed on a screen.** `ScreenCommands.rate` sends `transport` action `rate` (0.5 to 2.0); the snapshot's
+  `playbackRate` is the screen's real rate. The speed control is offered only when the snapshot carries it
+  (`COMMAND_SET_SPEED_AND_PITCH`), runs through the speed intent ("Changing speed…", "<screen> didn't change speed"),
+  and is otherwise greyed with TalkBack "Speed, not available on this screen".
+- **Art frame (`ArtFrame`).** A video's art is never cropped: a landscape `backdrop` (the snapshot's optional
+  `backdrop` field, carried as the item extra `backdrop`) is preferred for the 16:9 frame; otherwise the art is
+  shown whole in a frame of its own measured shape, limited to 16:9 and 2:3, with the blurred page behind. Before the
+  bitmap is measured the frame is a placeholder of the expected shape (portrait for a film without a backdrop, 16:9 for
+  an episode or a share), so nothing jumps. Square art stays square. The screen note for a pause reads "Paused from
+  this phone" when this phone paused it and "Paused on <screen>" otherwise.
 - **A video's transport row** (local and on a screen, `TransportRow`): Previous (the item again, or
   the previous item within its first 3 s when there is one), back 10 s, Play/Pause, forward 10 s, Next.
   Next is greyed, not clickable and read "Next, unavailable" when nothing follows the current item (a

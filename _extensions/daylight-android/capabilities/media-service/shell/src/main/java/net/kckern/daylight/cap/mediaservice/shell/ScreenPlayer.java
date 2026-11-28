@@ -86,6 +86,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
     private final PendingSeek pendingSeek = new PendingSeek();
     /** The other controls' intents against what the screen reports (Intent; the UI shows the intent, the screen owns the outcome). */
     private final Intent<Boolean> playIntent = PlayerIntents.playPause(SystemClock::elapsedRealtime);
+    private final Intent<Float> speedIntent = PlayerIntents.speed(SystemClock::elapsedRealtime);
     private final Intent<Integer> volumeIntent = PlayerIntents.volume(SystemClock::elapsedRealtime);
     private final Intent<String> itemIntent = PlayerIntents.item(SystemClock::elapsedRealtime);
     private final Intent<String> queueIntent = PlayerIntents.queueEdit(SystemClock::elapsedRealtime);
@@ -100,7 +101,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     private boolean anyGap() {
         long now = SystemClock.elapsedRealtime();
-        return pendingSeek.held(now) || !intentLine().isEmpty() || playIntent.isOpen() || volumeIntent.isOpen() || itemIntent.isOpen() || queueIntent.isOpen();
+        return pendingSeek.open(now) || !intentLine().isEmpty() || playIntent.isOpen() || volumeIntent.isOpen() || speedIntent.isOpen() || itemIntent.isOpen() || queueIntent.isOpen();
     }
 
     /** A control was used: re-read the state and status now and every half second while a gap is open (the cue appears after 300 ms). */
@@ -256,6 +257,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         String by = overriddenBy(answer);
         ScreenSnapshot.Entry e = answer.currentEntry();
         playIntent.report(ScreenCommands.playWhenReady(answer), at, buffering, lost, by);
+        if (answer.rate > 0) speedIntent.report(answer.rate, at, false, lost, by);
         if (answer.volume >= 0) volumeIntent.report(answer.volume, at, false, lost, by);
         itemIntent.report(e == null ? "" : PlayerIntents.pack(e.queueItemId, e.title), at, buffering, lost, by);
         queueIntent.report(queueOrder(answer), at, false, lost, by);
@@ -295,6 +297,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         String line = pendingSeek.line(now);
         if (line.isEmpty()) line = playIntent.line(name);
         if (line.isEmpty()) line = volumeIntent.line(name);
+        if (line.isEmpty()) line = speedIntent.line(name);
         if (line.isEmpty()) line = itemIntent.line(name);
         if (line.isEmpty()) line = queueIntent.line(name);
         return line;
@@ -321,6 +324,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
                 .setAvailableCommands(commands())
                 .setDeviceInfo(new DeviceInfo(DeviceInfo.PLAYBACK_TYPE_REMOTE, 0, 100))
                 .setDeviceVolume(volumeIntent.shown(Math.max(0, snap.volume)))
+                .setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speedIntent.shown(snap.rate > 0 ? snap.rate : 1f)))
                 .setShuffleModeEnabled(snap.shuffle)
                 .setRepeatMode(ScreenCommands.repeatMode(snap.repeat))
                 .setSeekBackIncrementMs(CarControls.SEEK_STEP_MS)
@@ -361,6 +365,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         if (e.video) {
             android.os.Bundle extras = new android.os.Bundle();
             extras.putBoolean(NodeItems.EXTRA_VIDEO, true);
+            if (!e.backdrop.isEmpty()) extras.putString(NodeItems.EXTRA_BACKDROP, e.backdrop);
             meta.setExtras(extras);
         }
         String art = ScreenShareHint.art(e);
@@ -380,7 +385,12 @@ final class ScreenPlayer extends SimpleBasePlayer {
         boolean moving = "playing".equals(snap.state) && snap.online() && !stalled;
         ScreenSnapshot.Entry current = snap.currentEntry();
         long nowMs = SystemClock.elapsedRealtime();
-        if (pendingSeek.held(nowMs)) return PositionSupplier.getConstant(pendingSeek.shown(snap.positionMs, nowMs));
+        if (pendingSeek.held(nowMs)) {
+            long at = pendingSeek.shown(snap.positionMs, nowMs);
+            // Arrived without proof (the screen's clock is not trusted): the target, then on from it while it plays.
+            return pendingSeek.unconfirmed(nowMs) && "playing".equals(snap.state)
+                    ? PositionSupplier.getExtrapolating(at, 1f) : PositionSupplier.getConstant(at);
+        }
         long at = progress.positionAt(nowMs, snap.positionMs, snapAt, current == null ? 0 : current.durationMs);
         return moving ? PositionSupplier.getExtrapolating(at, 1f) : PositionSupplier.getConstant(at);
     }
@@ -397,6 +407,8 @@ final class ScreenPlayer extends SimpleBasePlayer {
                     COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS);
         }
         if (snap.entries.isEmpty()) return c.build();
+        // Speed only when the screen reports its rate: a control that cannot show the real value is not offered.
+        if (snap.rate > 0) c.addAll(COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM);
         c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
                 COMMAND_SEEK_FORWARD, COMMAND_SEEK_TO_MEDIA_ITEM, COMMAND_SEEK_TO_DEFAULT_POSITION,
                 COMMAND_CHANGE_MEDIA_ITEMS, COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE);
@@ -464,6 +476,12 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     @Override protected ListenableFuture<?> handleSetRepeatMode(int repeatMode) {
         return send(ScreenCommands.repeat(device, repeatMode));
+    }
+
+    @Override protected ListenableFuture<?> handleSetPlaybackParameters(androidx.media3.common.PlaybackParameters parameters) {
+        speedIntent.ask(parameters.speed);
+        tickIntents();
+        return send(ScreenCommands.rate(device, parameters.speed), "speed");
     }
 
     @Override protected ListenableFuture<?> handleSetDeviceVolume(int deviceVolume, int flags) {
@@ -583,6 +601,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         switch (ScreenCommands.controlOf(request)) {
             case "play": playIntent.acknowledged(); break;
             case "volume": volumeIntent.acknowledged(); break;
+            case "speed": speedIntent.acknowledged(); break;
             case "item": itemIntent.acknowledged(); break;
             case "seek": pendingSeek.intent(SystemClock.elapsedRealtime()).acknowledged(); break;
             case "queue": queueIntent.acknowledged(); break;

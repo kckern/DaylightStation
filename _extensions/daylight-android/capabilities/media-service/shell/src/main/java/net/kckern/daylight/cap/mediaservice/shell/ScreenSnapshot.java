@@ -33,6 +33,8 @@ final class ScreenSnapshot {
         final boolean video;
         /** What the snapshot says about who made it and where it is from; "" when it does not. */
         final String channel, provider;
+        /** The item's landscape art when the snapshot carries it ("backdrop"); "" when it does not. */
+        String backdrop = "";
 
         Entry(String queueItemId, String contentId, String title, String thumbnail, long durationMs) {
             this(queueItemId, contentId, title, thumbnail, durationMs, "", "", "");
@@ -62,6 +64,8 @@ final class ScreenSnapshot {
     final boolean shuffle;
     final String repeat;
     final int volume;
+    /** The screen's playback rate (1.0 normal) when its snapshot carries one; -1 when it does not (speed is not offered then). */
+    float rate = -1f;
     /** The newest note the screen shows ("Paused by Phone"), or empty. */
     final String note;
     /** The newest note's kind ("replaced", "paused"…) and the session's origin kind ("routine", "device"…); "" when absent. */
@@ -138,10 +142,12 @@ final class ScreenSnapshot {
             // The current item's own fields are the screen's best word on it (its title comes
             // from the play route); a queue entry may still carry a placeholder title.
             JSONObject best = playing ? currentItem : item;
-            entries.add(new Entry(id, item.optString("contentId", best.optString("contentId", "")),
+            Entry made = new Entry(id, item.optString("contentId", best.optString("contentId", "")),
                     title(best, item), best.optString("thumbnail", item.optString("thumbnail", "")),
                     seconds(best.opt("duration"), seconds(item.opt("duration"), -1)),
-                    first(best, item, "format"), first(best, item, "channel"), first(best, item, "provider")));
+                    first(best, item, "format"), first(best, item, "channel"), first(best, item, "provider"));
+            made.backdrop = first(best, item, "backdrop");
+            entries.add(made);
             if (playing) currentIndex = entries.size() - 1;
         }
         if (currentIndex >= entries.size()) currentIndex = -1;
@@ -162,13 +168,16 @@ final class ScreenSnapshot {
 
         JSONObject config = snap.optJSONObject("config");
         int volume = config == null ? -1 : config.optInt("volume", -1);
-        return new ScreenSnapshot(reach, snap.optString("state", "idle"), entries, currentIndex,
+        ScreenSnapshot parsed = new ScreenSnapshot(reach, snap.optString("state", "idle"), entries, currentIndex,
                 Math.max(0, Math.round(snap.optDouble("position", 0) * 1000)),
                 config != null && config.optBoolean("shuffle", false),
                 config == null ? "off" : config.optString("repeat", "off"),
                 volume > 100 ? 100 : volume, newestNote(snap.optJSONObject("controls")),
                 newestNoteKind(snap.optJSONObject("controls")), originKind(snap.optJSONObject("meta")), originName(snap.optJSONObject("meta")),
                 reply.optString("lastSeenAt", ""));
+        double rate = snap.optDouble("playbackRate", -1);
+        parsed.rate = rate > 0 && !Double.isNaN(rate) && !Double.isInfinite(rate) ? (float) rate : -1f;
+        return parsed;
     }
 
     boolean online() { return reach == Reach.PLAYING_OR_PAUSED || reach == Reach.IDLE; }
@@ -187,8 +196,17 @@ final class ScreenSnapshot {
             case ERROR: return "Home could not answer for " + screenName;
             case IDLE: return "Nothing playing on " + screenName;
             // A note says why playback stopped ("Paused by Phone"); while the screen plays it is history.
-            default: return "playing".equals(state) ? "" : noteLine(startedHere);
+            default: return "playing".equals(state) ? "" : pausedWords(noteLine(startedHere), noteKind, screenName);
         }
+    }
+
+    /**
+     * "Paused by Phone" is the backend's label for who paused it; on the phone it reads as a place:
+     * "Paused from this phone" when this phone did it, "Paused on Office Screen" when anyone else did.
+     */
+    static String pausedWords(String line, String noteKind, String screenName) {
+        if (!"paused".equals(noteKind) || line == null || line.isEmpty()) return line;
+        return line.toLowerCase(java.util.Locale.ROOT).contains("phone") ? "Paused from this phone" : "Paused on " + screenName;
     }
 
     static boolean isVideoFormat(String format) {

@@ -76,6 +76,17 @@ public final class BottomSheet {
 
     private static final java.util.List<java.lang.ref.WeakReference<BottomSheet>> OPEN = new java.util.ArrayList<>();
 
+    /** Whether a sheet of this screen is up (the fullscreen controls stay while one is). */
+    public static boolean anyOpen(Activity a) {
+        synchronized (OPEN) {
+            for (java.lang.ref.WeakReference<BottomSheet> r : OPEN) {
+                BottomSheet b = r.get();
+                if (b != null && b.activity == a && b.dialog.isShowing()) return true;
+            }
+        }
+        return false;
+    }
+
     /** Closes every sheet of this screen that is up (the screen went into a small window: nothing is left over it). */
     public static void dismissAll(Activity a) {
         java.util.List<BottomSheet> shown = new java.util.ArrayList<>();

@@ -106,6 +106,11 @@ final class ScreenCommands {
         return with(base(device, "repeat"), "mode", word);
     }
 
+    /** Playback speed on the screen: {@code transport} action {@code rate}, a value from 0.5 to 2.0. */
+    static JSONObject rate(String device, float value) {
+        return transport(device, "rate", Math.max(0.5, Math.min(2.0, Math.round(value * 100) / 100.0)));
+    }
+
     static JSONObject volume(String device, int level) {
         return with(base(device, "volume"), "level", Math.max(0, Math.min(100, level)));
     }
@@ -149,6 +154,7 @@ final class ScreenCommands {
                 if ("play".equals(action) || "pause".equals(action)) return "play";
                 if ("seekAbs".equals(action) || "seekRel".equals(action)) return "seek";
                 if ("skipNext".equals(action) || "skipPrev".equals(action)) return "item";
+                if ("rate".equals(action)) return "speed";
                 return "";
             }
             default: return "";

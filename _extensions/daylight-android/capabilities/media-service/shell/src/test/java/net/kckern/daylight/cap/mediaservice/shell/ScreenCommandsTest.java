@@ -135,4 +135,14 @@ public class ScreenCommandsTest {
         assertEquals(R.drawable.daylight_np_speaker, NowPlayingActivity.iconFor("speaker", "10-SYNC Speaker"));
         assertEquals(R.drawable.daylight_np_tv, NowPlayingActivity.iconFor("", null));
     }
+
+    @Test public void aRateIsATransportActionClampedToTheScreensRange() {
+        org.json.JSONObject r = ScreenCommands.rate("d", 1.5f);
+        assertEquals("transport", r.optString("command"));
+        assertEquals("rate", r.optString("action"));
+        assertEquals(1.5, r.optDouble("value"), 0.001);
+        assertEquals(2.0, ScreenCommands.rate("d", 3f).optDouble("value"), 0.001);
+        assertEquals(0.5, ScreenCommands.rate("d", 0.1f).optDouble("value"), 0.001);
+        assertEquals("speed", ScreenCommands.controlOf(r));
+    }
 }

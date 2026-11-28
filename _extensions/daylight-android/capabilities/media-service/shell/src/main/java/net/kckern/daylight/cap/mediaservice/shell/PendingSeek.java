@@ -11,21 +11,44 @@ final class PendingSeek {
     static final long LINE_MS = Intent.LINE_MS;
 
     private long now;
+    private long lastPosition = -1;
+    private String lastState = "";
     private final Intent<Long> intent = PlayerIntents.seek(() -> now);
 
     /** A seek to {@code targetMs} was sent at {@code at}. */
-    void begin(long targetMs, long at) { now = at; intent.ask(Math.max(0, targetMs)); }
+    void begin(long targetMs, long at) { now = at; lastPosition = -1; intent.ask(Math.max(0, targetMs)); }
 
     /** The screen's answer: its position and state word. */
     void onSnapshot(long positionMs, String state, long at) {
         now = at;
         boolean buffering = "buffering".equals(state) || "loading".equals(state) || "stalled".equals(state);
-        intent.report(positionMs, at, buffering, false, "");
+        // A reading is evidence only when it is real: it moved since the last one, or the screen is paused on a place.
+        boolean moved = lastPosition >= 0 && positionMs != lastPosition;
+        boolean pausedHere = "paused".equals(state) && positionMs > 0;
+        boolean evidence = positionMs > 0 && (moved || pausedHere);
+        lastPosition = positionMs;
+        lastState = state;
+        intent.report(positionMs, at, buffering, false, "", evidence);
     }
 
-    boolean held(long at) { now = at; return intent.isOpen(); }
+    /** Held at the target after an unconfirmed arrival: the target plus the time since, while it plays. */
+    boolean unconfirmed(long at) { now = at; return intent.unconfirmed(); }
 
-    long shown(long reportedMs, long at) { now = at; return intent.shown(reportedMs); }
+    long extrapolated(long at, boolean playing) {
+        now = at;
+        long t0 = intent.unconfirmedAt();
+        return intent.intent() + (playing && t0 >= 0 ? Math.max(0, at - t0) : 0);
+    }
+
+    /** A gap is open now (not merely held at the target after an unconfirmed arrival). */
+    boolean open(long at) { now = at; return intent.isOpen(); }
+
+    boolean held(long at) { now = at; return intent.isOpen() || intent.unconfirmed(); }
+
+    long shown(long reportedMs, long at) {
+        now = at;
+        return intent.unconfirmed() ? extrapolated(at, !"paused".equals(lastState)) : intent.shown(reportedMs);
+    }
 
     /** "Seeking to 1:20…" while held (after a moment), a plain note after a timeout, else "". */
     String line(long at) { now = at; return intent.line("The screen"); }

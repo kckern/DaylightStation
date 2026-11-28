@@ -18,6 +18,8 @@ final class NodeItems {
     static final String EXTRA_LONG_FORM = "longForm";
     /** Set on a film, an episode or a clip (TrackAnswer.Track.video): the third kind, never music or spoken. */
     static final String EXTRA_VIDEO = "video";
+    /** A video's landscape art (a backdrop, an episode's still), when the source has one. */
+    static final String EXTRA_BACKDROP = "backdrop";
 
     private NodeItems() { }
 

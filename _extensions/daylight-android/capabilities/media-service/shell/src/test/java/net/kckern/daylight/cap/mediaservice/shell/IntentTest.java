@@ -89,7 +89,8 @@ public class IntentTest {
         v.report(55, now, true, false, "");
         now += 7_000;   // 31 s
         assertFalse("never past 30 s", v.isOpen());
-        assertEquals(Intent.Phase.CONTRADICTED, v.phase());
+        assertEquals("never acknowledged: it did not answer", Intent.Phase.NO_ANSWER, v.phase());
+        assertEquals("Office didn\u2019t answer", v.line("Office"));
     }
 
     @Test public void aTimeoutShowsTheActualWithPlainWordsForAFewSeconds() {
@@ -170,5 +171,51 @@ public class IntentTest {
         v.report(5, now, false, false, "");
         assertEquals("Office’s volume didn’t change", v.announcement("Office"));
         assertNull(v.announcement("Office"));
+    }
+
+    @Test public void anAckedCommandWithReportsOfNoEvidenceArrivesUnconfirmedWithNoFailure() {
+        Intent<Integer> v = volume();
+        v.ask(40);
+        v.acknowledged();
+        now += 1_000;
+        v.report(0, now, false, false, "", false);
+        assertFalse("the cue is dropped", v.isOpen());
+        assertTrue(v.unconfirmed());
+        assertEquals(Intent.Phase.SETTLED, v.phase());
+        assertEquals("", v.line("Office"));
+        assertEquals("the target stays shown, no snap back", Integer.valueOf(40), v.shown(0));
+    }
+
+    @Test public void aTimeoutAfterAnAckWithoutEvidenceIsUnconfirmedNotContradicted() {
+        Intent<Integer> v = volume();
+        v.ask(40);
+        v.acknowledged();
+        now += 20_000;
+        assertFalse(v.isOpen());
+        assertTrue(v.unconfirmed());
+        assertEquals("", v.line("Office"));
+    }
+
+    @Test public void anAckedCommandContradictedByEvidenceElsewhereIsContradicted() {
+        Intent<Integer> v = volume();
+        v.ask(40);
+        v.acknowledged();
+        now += 5_000;
+        v.report(70, now, false, false, "", true);
+        assertEquals(Intent.Phase.CONTRADICTED, v.phase());
+        assertEquals(Integer.valueOf(70), v.shown(70));
+    }
+
+    @Test public void anUnconfirmedArrivalIsReplacedByTheFirstReportWithEvidence() {
+        Intent<Integer> v = volume();
+        v.ask(40);
+        v.acknowledged();
+        now += 1_000;
+        v.report(0, now, false, false, "", false);
+        now += 1_000;
+        v.report(41, now, false, false, "", true);
+        assertFalse(v.unconfirmed());
+        assertEquals(Integer.valueOf(41), v.shown(41));
+        assertEquals(Intent.Phase.SETTLED, v.phase());
     }
 }
