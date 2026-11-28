@@ -76,7 +76,15 @@ export function createItemActionOwner({ targetId, capture, revision, apply, getP
       // tap-time playback snapshot, because a post-Clear owner capture has
       // no queue identity and can legitimately report idle/zero.
       const restorePlaybackSnapshot = playbackChanged || (kind === 'clear' && currentQueueItemId != null);
-      if (playbackChanged) next.position = 0;
+      // A replaced visit starts at its item's chosen `seconds` (the Media
+      // app's "start here", sent with resume:false), otherwise at the
+      // beginning. This position becomes the Player's renderer-operation
+      // target, which alone owns the start seek; zeroing it here lost a
+      // movie's place on the office screen (2026-11-28, 668s -> 0).
+      if (playbackChanged) {
+        const chosen = Number(next.queue.items[next.queue.currentIndex]?.seconds);
+        next.position = Number.isFinite(chosen) && chosen > 0 ? chosen : 0;
+      }
       const complete = (applied) => {
         if (applied?.ok === false) return applied;
         const added = next.queue.items.filter(x => !before.queue.items.some(old => old.queueItemId === x.queueItemId));

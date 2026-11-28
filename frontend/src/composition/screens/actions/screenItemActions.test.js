@@ -37,6 +37,37 @@ describe('screen item actions', () => {
     expect(result).toMatchObject({ ok: true });
     expect(c.getSnapshot().queue.items.map(x => x.contentId)).toEqual(['new', 'tail']);
   });
+  it('starts a playNow at the item\'s chosen seconds when resume:false replaces a playing item (2026-11-28 office-tv)', async () => {
+    // The Media app sends { seconds, resume:false } = "start here, not at the
+    // server's resume". The adopted snapshot's position becomes the Player's
+    // renderer-operation targetSeconds, which alone owns the start seek.
+    const c = createLocalSessionController({ clientId: 'screen' });
+    c.queue.playNow({ contentId: 'plex:673813', format: 'video' });
+    const adopted = [];
+    const actions = createScreenItemActions({ source: {
+      capture: c.portability.capture,
+      applyQueue: queue => { c.store.replace({ ...c.getSnapshot(), queue }); return { ok: true }; },
+      adopt: (snapshot, options) => { adopted.push(structuredClone(snapshot)); return c.portability.adopt(snapshot, options); },
+    }, targetId: 'screen' });
+    const result = await actions.execute({ kind: 'playNow', clearRest: false, operationId: 'resume-at-668', tappedAt: Date.now(),
+      item: { contentId: 'plex:778763', type: 'movie', duration: 10473, seconds: 668, resume: false } });
+    expect(result).toMatchObject({ ok: true });
+    expect(adopted).toHaveLength(1);
+    expect(adopted[0].currentItem).toMatchObject({ contentId: 'plex:778763', seconds: 668, resume: false });
+    expect(adopted[0].position).toBe(668);
+  });
+  it('starts a playNow without chosen seconds at the beginning', async () => {
+    const c = createLocalSessionController({ clientId: 'screen' });
+    c.queue.playNow({ contentId: 'old', format: 'video' });
+    const adopted = [];
+    const actions = createScreenItemActions({ source: {
+      capture: c.portability.capture,
+      applyQueue: queue => { c.store.replace({ ...c.getSnapshot(), queue }); return { ok: true }; },
+      adopt: (snapshot, options) => { adopted.push(structuredClone(snapshot)); return c.portability.adopt(snapshot, options); },
+    }, targetId: 'screen' });
+    await actions.execute({ kind: 'playNow', item: { contentId: 'new', format: 'video' }, operationId: 'from-zero', tappedAt: Date.now() });
+    expect(adopted[0].position).toBe(0);
+  });
   it('executes FIFO next and undo against the actual source without replacing current playback', async () => {
     const c = createLocalSessionController({ clientId: 'screen' });
     c.queue.playNow({ contentId: 'old', format: 'video' });
