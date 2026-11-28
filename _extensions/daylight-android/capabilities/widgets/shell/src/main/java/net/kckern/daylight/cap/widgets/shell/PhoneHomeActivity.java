@@ -1376,7 +1376,7 @@ public class PhoneHomeActivity extends Activity {
         net.kckern.daylight.shellkit.UiTelemetry.tag(card, "play.watching");
         card.setOnClickListener(v -> {
             if (!online()) { toast("Needs a connection: video is not kept on the phone"); return; }
-            playVideoHere(item, -1);
+            playVideoHere(item, WatchingRows.resumeAtMs(item));
         });
         // Press and hold, and TalkBack's "More options": Play from the start · Play on… · Mark watched · Remove from list.
         card.setOnLongClickListener(v -> watchingMenu(item));

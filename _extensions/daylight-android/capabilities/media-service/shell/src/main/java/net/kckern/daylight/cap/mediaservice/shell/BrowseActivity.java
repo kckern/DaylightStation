@@ -792,7 +792,7 @@ public final class BrowseActivity extends Activity {
             JSONObject answer;
             String reason = "";
             try {
-                answer = new JSONObject(MODE_LIBRARY.equals(mode) ? media.library(WAIT_MS) : media.browse(browseId(kind, asked), page, 50, WAIT_MS, videoLevelKind()));
+                answer = new JSONObject(MODE_LIBRARY.equals(mode) ? media.library(WAIT_MS) : media.browse(browseId(kind, asked), page, 50, videoLevelKind() == null ? WAIT_MS : VideoPage.waitMs(online(), WAIT_MS), videoLevelKind()));
             } catch (Exception failed) {
                 answer = null;
                 reason = reasonOf(failed);
@@ -802,6 +802,18 @@ public final class BrowseActivity extends Activity {
             String why = reason;
             main.post(() -> { if (mine == generation && !isFinishing() && same(asked, parent)) answered(a, why); });
         });
+    }
+
+    /** Whether this phone has a network that reaches the internet now (true when it cannot tell). */
+    @android.annotation.SuppressLint("MissingPermission")
+    private boolean online() {
+        try {
+            android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+            android.net.NetworkCapabilities c = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return c != null && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (RuntimeException unknown) {
+            return true;
+        }
     }
 
     private static boolean same(String a, String b) { return a == null ? b == null : a.equals(b); }
@@ -1527,7 +1539,7 @@ public final class BrowseActivity extends Activity {
 
     /** The primary's fill: the cover's colour, dark and quiet, with a glyph that reads on it. */
     private void tintPrimary(ImageButton b) {
-        int fill = DetailLook.playFill(t.background, coverAccent, t.dark);
+        int fill = video() ? DetailLook.videoPlayFill(t.primary, t.background) : DetailLook.playFill(t.background, coverAccent, t.dark);
         b.setImageTintList(ColorStateList.valueOf(DetailLook.playGlyph(fill)));
         b.setBackground(t.pressable(DaylightTheme.round(fill, dp(28))));
     }
@@ -2282,6 +2294,7 @@ public final class BrowseActivity extends Activity {
         Intent now = Starting.put(new Intent(this, NowPlayingActivity.class)
                 .putExtra(NowPlayingActivity.EXTRA_TARGET, NowPlayingActivity.LOCAL)
                 .putExtra(Starting.EXTRA_LONG, longItem)
+                .putExtra(Starting.EXTRA_VIDEO, video)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP), mediaId, name, by, cover);
         if (stage != null) now.putExtra(NowPlayingActivity.EXTRA_STAGE, stage);
         // What plays now, said at the tap: the player may hold the tapped item before Now playing connects (Starting).

@@ -21,6 +21,7 @@ final class VideoHeader {
      */
     static String byLine(String kind, String rowWords, JSONObject about, int loadedSeasons) {
         String fallback = withoutWatched(rowWords == null ? "" : rowWords);
+        if ("season".equals(MediaKind.normal(kind))) return "";
         if (about == null) return fallback;
         StringBuilder out = new StringBuilder();
         String k = MediaKind.normal(kind);
@@ -34,7 +35,8 @@ final class VideoHeader {
             int n = about.optInt("seasons", loadedSeasons);
             if (n > 0) join(out, n + (n == 1 ? " season" : " seasons"));
         } else if ("season".equals(k)) {
-            return fallback.isEmpty() ? episodes(about.optInt("children", 0)) : fallback;
+            // The count line under the header says "12 episodes · 5 h": not said twice.
+            return "";
         } else {
             join(out, about.optString("runtime", ""));
         }

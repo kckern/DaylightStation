@@ -85,6 +85,17 @@ final class WatchingRows {
         return !row.optBoolean("upNext", false) && fill(row) > 0f;
     }
 
+    /**
+     * Where a tap starts, in ms: the place carry-on holds ({@code playhead}, seconds) for a row begun,
+     * so the place never depends on the queue item carrying one; -1 (where home says) for an "Up next"
+     * offer or a row with none.
+     */
+    static long resumeAtMs(JSONObject row) {
+        if (row.optBoolean("upNext", false)) return -1;
+        long seconds = row.optLong("playhead", 0);
+        return seconds > 0 ? seconds * 1000 : -1;
+    }
+
     /** An episode shows its 16:9 still; a film its poster. */
     static boolean still(JSONObject row) {
         return "episode".equals(row.optString("kind"));

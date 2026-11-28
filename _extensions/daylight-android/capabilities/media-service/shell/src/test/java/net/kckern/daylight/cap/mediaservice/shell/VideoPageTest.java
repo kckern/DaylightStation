@@ -36,4 +36,10 @@ public class VideoPageTest {
     @Test public void homeStartingIsLoadingNotAFailure() {
         assertEquals(VideoPage.State.LOADING, VideoPage.state(true, false, 0, Cause.STARTING));
     }
+
+    /** The network state is known: with none, a video level does not wait out the long read before saying it needs a connection. */
+    @Test public void aVideoLevelDoesNotWaitLongWhenTheNetworkIsDown() {
+        assertTrue(VideoPage.waitMs(false, 12_000) <= 3_000);
+        assertEquals(12_000, VideoPage.waitMs(true, 12_000));
+    }
 }

@@ -66,6 +66,8 @@ final class Starting {
     long giveUpMs = GIVE_UP_MS;
     /** The tapped item is long: the chapter line keeps its place from the first frame. */
     boolean longForm;
+    /** The tapped item is a video: a retry asks for it as one (the audio-only profile would give an mp3 copy of it). */
+    boolean video;
     private boolean failed;
 
     Starting(String target, String mediaId, String title, String subtitle, String art, long askedAt) {

@@ -1753,6 +1753,7 @@ public class NowPlayingActivity extends Activity {
         NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
         boolean play = intent.getBooleanExtra(Starting.EXTRA_PLAY, false);
         boolean shuffle = intent.getBooleanExtra(Starting.EXTRA_SHUFFLE, false);
+        s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
         frame = null;
         if (play && remote()) {
             // Play on a screen: the load is sent from here, and this screen shows it starting there.
@@ -1914,7 +1915,8 @@ public class NowPlayingActivity extends Activity {
         starting = new Starting(s.target, s.mediaId, s.title, s.subtitle, s.art, SystemClock.elapsedRealtime());
         starting.giveUpMs = PlayBudget.giveUpMs(PayloadReady.now(PayloadMedia.PORT).ready());
         starting.longForm = s.longForm;
-        controller.setMediaItem(new MediaItem.Builder().setMediaId(s.mediaId).build());
+        starting.video = s.video;
+        controller.setMediaItem(playRequest(s.mediaId, false, s.video));
         controller.prepare();
         controller.play();
         main.postDelayed(this::render, Starting.SLOW_MS + 50);
@@ -2186,6 +2188,12 @@ public class NowPlayingActivity extends Activity {
 
     /** The title, set only when it changed (a reset restarts the marquee). */
     private void setNameLine(CharSequence text) {
+        int lines = TitleLines.titleMaxLines(isVideo());
+        if (title.getMaxLines() != lines) {
+            title.setSingleLine(lines == 1);
+            if (lines > 1) { title.setMaxLines(lines); title.setEllipsize(TextUtils.TruncateAt.END); }
+            else { title.setEllipsize(TextUtils.TruncateAt.MARQUEE); title.setSelected(true); }
+        }
         if (!TextUtils.equals(title.getText(), text)) title.setText(text);
     }
 

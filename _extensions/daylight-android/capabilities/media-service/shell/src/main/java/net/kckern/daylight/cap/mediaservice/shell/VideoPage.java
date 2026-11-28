@@ -20,6 +20,11 @@ final class VideoPage {
         return cause == Cause.OFFLINE || cause == Cause.HOME_SLOW ? State.NEEDS_CONNECTION : State.FAILED;
     }
 
+    /** How long a video level waits for home: a few seconds when the phone knows it has no network (the skeleton is not shown for 12 s before "Needs a connection"). */
+    static long waitMs(boolean networkUp, long normalMs) {
+        return networkUp ? normalMs : Math.min(normalMs, 2_500);
+    }
+
     static String words(Cause cause) {
         switch (cause) {
             case OFFLINE: return "Needs a connection";

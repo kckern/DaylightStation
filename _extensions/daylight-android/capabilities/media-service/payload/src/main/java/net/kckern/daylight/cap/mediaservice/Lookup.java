@@ -79,6 +79,7 @@ final class Lookup {
      */
     static JSONArray videoLibraries(JSONObject libraries, String surface) throws JSONException {
         JSONArray out = new JSONArray();
+        java.util.List<JSONObject> found = new java.util.ArrayList<>();
         JSONArray libs = libraries == null ? null : libraries.optJSONArray("items");
         for (int i = 0; libs != null && i < libs.length(); i++) {
             JSONObject l = libs.optJSONObject(i);
@@ -87,9 +88,20 @@ final class Lookup {
             String kind = LibraryKinds.ofSectionType(Json.first(meta == null ? "" : Json.str(meta, "type"), Json.str(l, "type")));
             String id = Json.str(l, "id"), title = Json.str(l, "title");
             if (kind == null || !LibraryKinds.visibleIn(surface, kind) || !ContentId.valid(id) || title.isEmpty()) continue;
-            out.put(new JSONObject().put("id", MediaId.container(id)).put("title", title).put("kind", LibraryKinds.libraryTag(kind)));
+            found.add(new JSONObject().put("id", MediaId.container(id)).put("title", title).put("kind", LibraryKinds.libraryTag(kind)));
         }
+        // One run: Movies and TV Shows first (Plex lists every movie library before any show one, so TV Shows sat mid-list), the rest A to Z.
+        found.sort((a, b) -> {
+            int ra = rank(a.optString("title")), rb = rank(b.optString("title"));
+            return ra != rb ? Integer.compare(ra, rb) : a.optString("title").compareToIgnoreCase(b.optString("title"));
+        });
+        for (JSONObject f : found) out.put(f);
         return out;
+    }
+
+    private static int rank(String title) {
+        String t = title.trim().toLowerCase(Locale.ROOT);
+        return t.equals("movies") ? 0 : t.equals("tv shows") ? 1 : 2;
     }
 
     /** {@code root} with {@code video} put in before the first list source (audio libraries, video libraries, lists). */

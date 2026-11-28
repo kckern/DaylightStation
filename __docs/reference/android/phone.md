@@ -1610,6 +1610,24 @@ One screen, `BrowseActivity` (not exported), in three modes:
   tab was drawn. Offline the section is not drawn at all (a video is not kept on the phone), and a
   home older than the route draws none: never an empty heading and never an error line on
   the Play tab.
+- **A video is never resolved through the audio-only profile.** Home's audio-only queue
+  (`?profile=audio-only`) answers a video season or film as **mp3 renditions** of its episodes
+  (`mediaType: audio`, `format: mp3`, `/proxy/audio/plex/<id>?stream=audio`, `resumable: false`, no
+  place). A request that did not say "video" (Play next, a Starting retry, a first tap) took that
+  answer: the episode played as music at the audiobook speed (23 minutes counts as long-form), Next
+  became a 10 s jump (`CarControls.longForm`), and its place was lost. Now the payload remembers every
+  id it listed as video (a Movies or Shows level, Continue watching rows and their seasons, search
+  results; `VideoIds`) and a request for one is video whatever it says; a Starting retry and the Browse
+  Play hand-off carry the flag as well. A video queue has real Next and Previous (a long video is not
+  long-form audio).
+- **Now playing is one instance** (`launchMode="singleTask"`): a film in the picture-in-picture
+  window lives in a task of its own, and under `singleTop` a launch from the app's task made a
+  second Now playing beside it (its old window stayed over later pages). The surface is detached
+  on every stop. A Continue watching tap starts at the place carry-on holds (`playhead`), not at
+  what the queue item happens to carry.
+- A direct HEVC stream with no transcode fallback is a device test item (an HEVC 1920x826 20 Mbps
+  film failed on an emulator's decoder with `MediaCodecVideoRenderer error, format_supported=YES`);
+  not a phone bug.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the
@@ -1630,7 +1648,11 @@ One screen, `BrowseActivity` (not exported), in three modes:
   percent; 90 and up is watched, the backend's own line), `watchSeconds` and `watchedDate`
   (a hint only when there is no percent: a part-watched item has one too); `isWatched`,
   `watched` and `playCount` above zero count when a source sets them (a Plex item has none).
-  The place is `watchSeconds`, else `watchProgress` of the duration. The level is long: a
+  The place is `watchSeconds`, else `watchProgress` of the duration. The Library lists the video
+  libraries in one run: Movies and TV Shows first, then the rest A to Z. A season's count is on
+  the count line only ("13 episodes · 5 h"), not repeated in the header. A video level waits at
+  most a few seconds for home when the phone knows it has no network, then says Needs a connection.
+  The Play disc on a film's or episode's page is the app's accent, lifted until it stands 3:1 off the page. The level is long: a
   2,800-title library pages 50 at a time, and the A–Z strip works over the rows loaded so far. A season is asked with the
   `expand` modifier (`GET /api/v1/list/plex/<season>/expand?take=&skip=`, as the media web
   app does): without it the list route wraps a season as one show item

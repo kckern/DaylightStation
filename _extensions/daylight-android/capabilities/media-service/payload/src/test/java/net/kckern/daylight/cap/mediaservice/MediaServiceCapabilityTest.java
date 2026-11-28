@@ -1247,4 +1247,61 @@ public class MediaServiceCapabilityTest {
         assertTrue(r.toString().contains("Sample Film"));
         assertFalse(r.toString().contains("Sample Concert"));
     }
+
+    private static String realEpisode(int id, int n) {
+        return "{\"id\":\"plex:" + id + "\",\"contentId\":\"plex:" + id + "\",\"title\":\"Episode " + n + "\",\"source\":\"plex\","
+                + "\"mediaUrl\":\"/api/v1/proxy/plex/library/parts/" + id + "/1587336605/file.mp4\",\"mediaType\":\"video\",\"format\":\"video\","
+                + "\"duration\":1404,\"resumable\":true,\"resumePosition\":null,\"parentId\":\"700\",\"parentIndex\":2,\"itemIndex\":" + n + ",\"listId\":null}";
+    }
+
+    private static String realAudioOnly(int id, int n) {
+        return "{\"id\":\"plex:" + id + "\",\"contentId\":\"plex:" + id + "\",\"title\":\"Episode " + n + "\",\"source\":\"plex\","
+                + "\"mediaUrl\":\"/api/v1/proxy/audio/plex/" + id + "?stream=audio\",\"mediaType\":\"audio\",\"format\":\"mp3\","
+                + "\"duration\":1404,\"resumable\":false,\"parentId\":\"700\",\"parentIndex\":2,\"itemIndex\":" + n + ",\"listId\":null}";
+    }
+
+    private void realSeason() {
+        api.responses.put("queueUnfiltered plex:700", "{\"items\":[" + realEpisode(701, 1) + "," + realEpisode(702, 2) + "," + realEpisode(703, 3) + "]}");
+        api.responses.put("queue plex:700", "{\"items\":[" + realAudioOnly(701, 1) + "," + realAudioOnly(702, 2) + "," + realAudioOnly(703, 3) + "]}");
+        api.responses.put("list plex:library/sections/4/all 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:200\",\"title\":\"Sample Show\",\"itemType\":\"container\",\"type\":\"show\"}]}");
+        api.responses.put("list plex:200 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:700\",\"title\":\"Season 2\",\"itemType\":\"container\",\"type\":\"season\",\"itemIndex\":2,\"childCount\":3}]}");
+        api.responses.put("listExpanded plex:700 50 0", "{\"total\":3,\"items\":["
+                + "{\"id\":\"plex:701\",\"title\":\"Episode 1\",\"itemType\":\"leaf\",\"type\":\"episode\",\"parentIndex\":2,\"itemIndex\":1},"
+                + "{\"id\":\"plex:702\",\"title\":\"Episode 2\",\"itemType\":\"leaf\",\"type\":\"episode\",\"parentIndex\":2,\"itemIndex\":2}]}");
+    }
+
+    private org.json.JSONArray tracksOf(JSONObject request) throws Exception {
+        return cap.call(request).body.getJSONArray("tracks");
+    }
+
+    @Test public void anEpisodeWithTheVideoFlagResolvesAsVideoThroughTheCapability() throws Exception {
+        realSeason();
+        org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("video", true).put("ids", new org.json.JSONArray().put("p:plex:702|plex:700")));
+        assertEquals(3, t.length());
+        for (int i = 0; i < t.length(); i++) assertTrue(t.getJSONObject(i).getBoolean("video"));
+    }
+
+    /**
+     * The backend's audio-only profile answers a video season as mp3 renditions of its episodes. A
+     * request for a video the phone already listed must never take that answer, whichever path asked
+     * (Play next, a retry, a first tap): the payload knows the ids it listed as video.
+     */
+    @Test public void aVideoTheLevelsListedIsNeverResolvedAsAnAudioRendition() throws Exception {
+        realSeason();
+        cap.call(new JSONObject().put("op", "browse").put("parent", "c:plex:700").put("kind", "season"));
+        org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("p:plex:702|plex:700")));
+        for (int i = 0; i < t.length(); i++) {
+            assertTrue(t.getJSONObject(i).getString("id") + " is video", t.getJSONObject(i).getBoolean("video"));
+            assertFalse(t.getJSONObject(i).getString("url").contains("/proxy/audio/"));
+        }
+        assertFalse("the audio-only profile was not asked", api.calls.contains("queue plex:700"));
+        org.json.JSONArray whole = tracksOf(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("c:plex:700")));
+        assertTrue(whole.getJSONObject(0).getBoolean("video"));
+    }
+
+    @Test public void anIdNeverListedAsVideoStillTakesTheAudioProfile() throws Exception {
+        realSeason();
+        org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("c:plex:700")));
+        assertFalse(t.getJSONObject(0).optBoolean("video"));
+    }
 }

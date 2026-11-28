@@ -332,4 +332,24 @@ public class ResolverTest {
         assertEquals("plex:46", r.tracks.get(r.startIndex).id);
         assertEquals(5, r.tracks.size());
     }
+
+    /** A season queue as the backend really answers it: mediaType and format "video", a plain mp4 part, resumable, bare parentId. */
+    private static String realEp(int id, int n) {
+        return "{\"id\":\"plex:" + id + "\",\"contentId\":\"plex:" + id + "\",\"title\":\"Episode " + n + "\",\"source\":\"plex\","
+                + "\"mediaUrl\":\"/api/v1/proxy/plex/library/parts/" + id + "/1587336605/file.mp4\",\"mediaType\":\"video\",\"format\":\"video\","
+                + "\"duration\":1404,\"thumbnail\":\"/api/v1/proxy/plex/library/metadata/" + id + "/thumb/1\",\"resumable\":true,\"resumePosition\":null,"
+                + "\"watchProgress\":null,\"parentTitle\":\"Season 2\",\"grandparentTitle\":\"Sample Show\",\"parentId\":\"700\",\"parentIndex\":2,\"itemIndex\":" + n + ","
+                + "\"artist\":\"Sample Show\",\"album\":\"Season 2\",\"listId\":null,\"metadata\":{\"parentTitle\":\"Season 2\"}}";
+    }
+
+    private static final String REAL_SEASON = "{\"source\":\"plex\",\"id\":\"plex:700\",\"count\":3,\"items\":[" + realEp(701, 1) + "," + realEp(702, 2) + "," + realEp(703, 3) + "]}";
+
+    @Test public void everyEpisodeOfARealSeasonQueueIsVideoAndPlaysFromTheTappedOne() throws Exception {
+        api.responses.put("queueUnfiltered plex:700", REAL_SEASON);
+        Resolver.Resolved r = Resolver.resolve(Arrays.asList("p:plex:702|plex:700"), -1, false, api, backend, "s", false, true);
+        assertEquals(3, r.tracks.size());
+        for (Track t : r.tracks) assertTrue(t.id + " is video", t.video);
+        assertEquals("plex:702", r.tracks.get(r.startIndex).id);
+        assertFalse("the audio-only profile is never asked for a video tap", api.calls.contains("queue plex:700"));
+    }
 }

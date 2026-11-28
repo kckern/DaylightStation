@@ -683,11 +683,18 @@ public final class MediaServiceCapability implements Capability {
     }
 
     /** A video level from home: a library's movies or shows, a show's seasons, a season's episodes (with expand). */
+    /** What the phone has listed as video, so a request for it that forgot to say so is still video (VideoIds). */
+    private final VideoIds videoIds = new VideoIds();
+
     private List<MediaNode> loadVideo(MediaId id, String levelKind, int pageSize) throws Exception {
         try {
             JSONObject answer = "season".equals(levelKind) ? api.listExpanded(id.contentId, pageSize, id.skip) : api.list(id.contentId, pageSize, id.skip);
             List<MediaNode> nodes = BrowseTree.paged(BrowseTree.fromVideoList(answer, id.contentId, levelKind, backend), id.contentId, id.skip, pageSize);
             health.answered();
+            videoIds.note(id.contentId);
+            for (MediaNode n : nodes) {
+                try { videoIds.note(MediaId.parse(n.id).contentId); } catch (IllegalArgumentException notAnId) { /* a More row */ }
+            }
             return nodes;
         } catch (Exception unreachable) {
             if (unreachable instanceof IllegalArgumentException) throw unreachable;
@@ -1426,6 +1433,8 @@ public final class MediaServiceCapability implements Capability {
             mediaIds.add(id instanceof String ? (String) id : null);
         }
         long began = android.os.SystemClock.elapsedRealtime();
+        // Asked as video, or an id this phone listed as video (the audio-only profile would give mp3 renditions of it).
+        final boolean asVideo = request.optBoolean("video") || videoIds.any(mediaIds);
         Resolver.Resolved r = null;
         Resolver.Resolved offline = mediaIds.size() == 1 ? Offline.resolve(mediaIds.get(0), kept(), positions()) : null;
         // A kept item plays from the phone first, always: home is asked only for its place
@@ -1435,7 +1444,7 @@ public final class MediaServiceCapability implements Capability {
             try {
                 r = Resolver.resolve(mediaIds, request.optInt("startIndex", -1), request.optBoolean("explicitPosition"),
                         queueCache(), backend, "daylight-" + core.deviceId(), request.optBoolean("shuffle"),
-                        request.optBoolean("video"));
+                        asVideo);
                 health.answered();
                 r = newerUnsent(r, request.optBoolean("explicitPosition"));
                 flushSoon();
@@ -1718,6 +1727,13 @@ public final class MediaServiceCapability implements Capability {
                 } catch (Exception oneAuthor) { /* the author row still leads to them */ }
             }
             lookups.put(surface + "|" + text, body, clock.getAsLong());
+            JSONArray listed = body.optJSONArray("groups");
+            for (int g = 0; listed != null && g < listed.length(); g++) {
+                JSONArray its = listed.getJSONObject(g).optJSONArray("items");
+                for (int i = 0; its != null && i < its.length(); i++) {
+                    if (its.getJSONObject(i).optBoolean("video")) videoIds.note(its.getJSONObject(i).optString("contentId"));
+                }
+            }
         } catch (IllegalArgumentException bad) {
             throw bad;
         } catch (Exception unreachable) {
@@ -1873,6 +1889,12 @@ public final class MediaServiceCapability implements Capability {
                 health.answered();
                 // A hide or mark that happened while this was on its way is not in it yet: not remembered.
                 if (generation == watchingGen.get()) watching.put(rows, clock.getAsLong());
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row == null) continue;
+                    videoIds.note(row.optString("contentId"));
+                    try { videoIds.note(MediaId.parse(row.optString("id")).parent); } catch (IllegalArgumentException notAnId) { /* none */ }
+                }
             } catch (MediaApi.Refused refused) {
                 if (refused.status == 404) rows = new JSONArray();
                 else if (refused.status >= 500) { health.failed(clock.getAsLong()); rows = new JSONArray(); offline = true; }

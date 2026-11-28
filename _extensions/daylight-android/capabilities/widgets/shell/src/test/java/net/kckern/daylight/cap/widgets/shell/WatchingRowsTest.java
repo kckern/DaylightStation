@@ -82,4 +82,11 @@ public class WatchingRowsTest {
         held.release("plex:2");
         assertEquals(2, held.filter(rows("plex:1", "plex:2"), 1_500).length());
     }
+
+    /** Carry-on's real row: playhead 463 of 857 seconds. A tap starts there, whatever the queue item carries. */
+    @Test public void aTapStartsWhereCarryOnSaysItWasLeft() throws Exception {
+        assertEquals(463_000, WatchingRows.resumeAtMs(new JSONObject().put("playhead", 463).put("duration", 857)));
+        assertEquals("an offer starts where home says", -1, WatchingRows.resumeAtMs(new JSONObject().put("upNext", true).put("playhead", 0)));
+        assertEquals("no place, no explicit start", -1, WatchingRows.resumeAtMs(new JSONObject()));
+    }
 }

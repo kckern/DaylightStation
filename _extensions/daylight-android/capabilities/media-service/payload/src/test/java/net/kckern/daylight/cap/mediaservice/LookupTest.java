@@ -301,4 +301,18 @@ public class LookupTest {
         JSONObject r = searchWith(item("plex:102", "leaf", "movie", "Music", "A concert"));
         assertEquals(1, Lookup.groups(r, null, 5, KINDS, "phone", null).getJSONArray("groups").length());
     }
+
+    /** Movies and TV Shows lead, whatever Plex's section order or type; the rest follow alphabetically. */
+    @Test public void videoLibrariesAreOneSensibleRun() throws Exception {
+        JSONObject libs = new JSONObject("{\"items\":["
+                + "{\"id\":\"plex:library/sections/9/all\",\"title\":\"Zebra Films\",\"type\":\"movie\"},"
+                + "{\"id\":\"plex:library/sections/3/all\",\"title\":\"Movies\",\"type\":\"movie\"},"
+                + "{\"id\":\"plex:library/sections/4/all\",\"title\":\"Lectures\",\"type\":\"show\"},"
+                + "{\"id\":\"plex:library/sections/5/all\",\"title\":\"TV Shows\",\"type\":\"show\"},"
+                + "{\"id\":\"plex:library/sections/6/all\",\"title\":\"Fitness\",\"type\":\"show\"}]}");
+        JSONArray video = Lookup.videoLibraries(libs, "phone");
+        java.util.List<String> titles = new java.util.ArrayList<>();
+        for (int i = 0; i < video.length(); i++) titles.add(video.getJSONObject(i).getString("title"));
+        assertEquals(Arrays.asList("Movies", "TV Shows", "Fitness", "Lectures", "Zebra Films"), titles);
+    }
 }

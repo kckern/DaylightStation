@@ -43,9 +43,10 @@ public class VideoHeaderTest {
         assertFalse(VideoHeader.started(null, false, 0));
     }
 
-    @Test public void aSeasonsByLineIsItsRowWords() throws Exception {
-        assertEquals("12 episodes", VideoHeader.byLine("season", "12 episodes", new JSONObject().put("children", 12)));
-        assertEquals("12 episodes", VideoHeader.byLine("season", "", new JSONObject().put("children", 12)));
+    /** The count line under the header already says "12 episodes · 5 h": the by-line must not say it again. */
+    @Test public void aSeasonsByLineDoesNotRepeatTheCountLine() throws Exception {
+        assertEquals("", VideoHeader.byLine("season", "12 episodes", new JSONObject().put("children", 12)));
+        assertEquals("", VideoHeader.byLine("season", "", new JSONObject().put("children", 12)));
     }
 
     @Test public void beforeHomeAnswersTheRowsWordsStandIn() {
