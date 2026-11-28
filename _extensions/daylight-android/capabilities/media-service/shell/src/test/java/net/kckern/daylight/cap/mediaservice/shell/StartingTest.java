@@ -244,4 +244,15 @@ public class StartingTest {
         assertEquals("absent means where home says", -1, Starting.playAt(false, 0));
         assertEquals(-1, Starting.playAt(true, -5));
     }
+
+    /** Two requests for one start: a failure of the earlier one must not show once the later one was answered. */
+    @Test public void aRefusalStandsOnlyWhenNothingAnsweredTheSameStartSince() {
+        assertTrue("nothing answered: it stands", Starting.refusalStands("c:plex:1", 1_000, false));
+        Starting.answered("p:plex:7|plex:3", 2_000);
+        assertFalse("the same start was answered after this request began", Starting.refusalStands("p:plex:7|plex:3", 1_000, false));
+        assertFalse("also by its bare content id", Starting.refusalStands("p:plex:7", 1_000, false));
+        assertTrue("another start's answer says nothing", Starting.refusalStands("c:plex:9", 1_000, false));
+        assertTrue("an answer from before this request began does not hide its failure", Starting.refusalStands("p:plex:7|plex:3", 3_000, false));
+        assertFalse("the player already holds that item", Starting.refusalStands("c:plex:9", 1_000, true));
+    }
 }

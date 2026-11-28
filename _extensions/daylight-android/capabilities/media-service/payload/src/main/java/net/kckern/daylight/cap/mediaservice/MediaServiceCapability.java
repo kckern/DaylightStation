@@ -398,6 +398,8 @@ public final class MediaServiceCapability implements Capability {
             } else out.put("result", "unsupported");
         } else if (r.status == 400) {
             out.put("result", "refused").put("error", body == null ? "" : Json.str(body, "error"));
+        } else if (r.status == 409 && body != null && "not playable on the phone".equals(Json.str(body, "error"))) {
+            out.put("result", "unplayable");
         } else if (r.status == 429) {
             out.put("result", "busy").put("error", body == null ? "" : Json.str(body, "error"));
         } else {

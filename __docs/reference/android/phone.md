@@ -1669,6 +1669,21 @@ One screen, `BrowseActivity` (not exported), in three modes:
   play (`QualityParams`, from `KeepStore`'s metered signal, sent as `metered` on `resolve`). Audio is
   never capped. Resume and progress for video are as built (a 5 s step back; the progress reporter's
   debug guard).
+- **The picture-in-picture window never outlives its video.** Reopening the app while the window
+  floats (the launcher or an in-app intent reaches Now playing, which is `singleTask`) replaces the
+  window with the full screen and keeps the video playing (`VideoLifecycle.reopenLeavesPip`; the stop
+  that follows is not "the window was closed"). When playback stops (a `MEDIA_STOP` leaves the queue
+  idle), ends, or the item is no longer a video, the window is closed (`keepsPip`); a video being
+  repaired or showing its error keeps it.
+- **First answer wins for a start.** Two requests for one start can be in flight (a track alone and
+  its list, a tap and a retry); a failure of one is not said ("Couldn't start … · tap to try again")
+  when the same start was answered since it began, or the player already holds the item
+  (`Starting.refusalStands`).
+- A video's picture sits against the deck in a taller stage (`VideoLayout.frameGravity`), so the gap
+  is above the picture, not between it and the seek bar. A share retry the server answers 409 "not
+  playable on the phone" is `unplayable`: "That video can't play on this phone", with Play on another
+  still offered. The waveform, lyrics and chapters requests are not made at open when the tapped
+  item is known to be a video (`starting.video`).
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

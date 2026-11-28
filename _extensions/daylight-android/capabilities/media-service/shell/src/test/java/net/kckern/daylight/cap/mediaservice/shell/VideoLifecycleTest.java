@@ -70,4 +70,24 @@ public class VideoLifecycleTest {
         assertFalse("audio: the sound goes on", VideoLifecycle.pausesOnStop("audio", true, true, false));
         assertFalse("an unset setting is pip", VideoLifecycle.pausesOnStop("", true, true, false));
     }
+
+    /** The window stays only for a video that is playing, paused, buffering or being repaired. */
+    @Test public void thePipWindowGoesWhenPlaybackStopsEndsOrIsNoLongerAVideo() {
+        int idle = androidx.media3.common.Player.STATE_IDLE, ready = androidx.media3.common.Player.STATE_READY,
+                buffering = androidx.media3.common.Player.STATE_BUFFERING, ended = androidx.media3.common.Player.STATE_ENDED;
+        assertTrue(VideoLifecycle.keepsPip(true, ready, false, false));
+        assertTrue("paused is still a window", VideoLifecycle.keepsPip(true, ready, false, false));
+        assertTrue(VideoLifecycle.keepsPip(true, buffering, false, false));
+        assertFalse("stopped (MEDIA_STOP leaves the queue idle)", VideoLifecycle.keepsPip(true, idle, false, false));
+        assertFalse("ended", VideoLifecycle.keepsPip(true, ended, false, false));
+        assertFalse("the item is not a video any more", VideoLifecycle.keepsPip(false, ready, false, false));
+        assertTrue("an error being repaired keeps its window", VideoLifecycle.keepsPip(true, idle, true, true));
+        assertTrue("an error shown with Try again too", VideoLifecycle.keepsPip(true, idle, true, false));
+    }
+
+    /** Reopening the app while the window floats expands it (the window is replaced by the full screen), never leaves it over the pages. */
+    @Test public void aReopenWhileInTheWindowLeavesTheWindowAndKeepsThePlayback() {
+        assertTrue(VideoLifecycle.reopenLeavesPip(true));
+        assertFalse(VideoLifecycle.reopenLeavesPip(false));
+    }
 }

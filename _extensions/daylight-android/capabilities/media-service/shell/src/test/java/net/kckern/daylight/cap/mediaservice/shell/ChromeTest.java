@@ -33,4 +33,13 @@ public class ChromeTest {
         assertFalse(Chrome.asksChapters(MediaKind.VIDEO));
         assertTrue(Chrome.asksChapters(MediaKind.SPOKEN));
     }
+
+    /** The detail requests (waveform, lyrics, chapters) are not made at open when the tapped item is known to be a video. */
+    @Test public void aKnownVideoStartAsksForNoDetail() {
+        assertFalse(Chrome.asksDetail(MediaKind.MUSIC, true));
+        assertFalse(Chrome.asksChapters(MediaKind.MUSIC, true));
+        assertTrue(Chrome.asksDetail(MediaKind.MUSIC, false));
+        assertFalse(Chrome.asksDetail(MediaKind.VIDEO, false));
+        assertTrue(Chrome.asksChapters(MediaKind.SPOKEN, false));
+    }
 }

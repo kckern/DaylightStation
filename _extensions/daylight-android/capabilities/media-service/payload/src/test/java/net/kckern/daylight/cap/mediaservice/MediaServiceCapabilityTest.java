@@ -1353,4 +1353,15 @@ public class MediaServiceCapabilityTest {
         org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("metered", true).put("ids", new org.json.JSONArray().put("c:plex:10")));
         assertFalse(t.getJSONObject(0).getString("url").contains("maxResolution"));
     }
+
+    /** A retry to This phone the server cannot play there: 409 {"error":"not playable on the phone"}. */
+    @Test public void aRetryTheServerSaysIsNotPlayableOnThePhoneIsUnplayable() throws Exception {
+        api.shareRetryCode = 409;
+        api.shareRetryBody = "{\"error\":\"not playable on the phone\"}";
+        JSONObject r = cap.call(new JSONObject().put("op", "share-retry").put("jobId", "s0123456789ab").put("target", "phone")).body;
+        assertEquals("unplayable", r.getString("result"));
+        api.shareRetryCode = 409;
+        api.shareRetryBody = "{\"error\":\"something else\"}";
+        assertEquals("another 409 is a plain error", "error", cap.call(new JSONObject().put("op", "share-retry").put("jobId", "s0123456789ab")).body.getString("result"));
+    }
 }

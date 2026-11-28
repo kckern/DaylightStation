@@ -55,4 +55,18 @@ final class VideoLifecycle {
     static boolean pausesOnPipClosed(boolean inPip, boolean video, boolean resumed) {
         return inPip && video && !resumed;
     }
+
+    /**
+     * Whether the picture-in-picture window still has something to show: a video that plays, is
+     * paused or buffers, or is being repaired or shows its error. A stopped or ended player, or an item
+     * that is no longer a video, leaves a stale frame floating, so the window is closed.
+     */
+    static boolean keepsPip(boolean video, int playbackState, boolean error, boolean healing) {
+        if (!video) return false;
+        if (error || healing) return true;
+        return playbackState == androidx.media3.common.Player.STATE_READY || playbackState == androidx.media3.common.Player.STATE_BUFFERING;
+    }
+
+    /** The app was opened again (a launcher or in-app intent reached Now playing) while it floats: leave the window. */
+    static boolean reopenLeavesPip(boolean inPip) { return inPip; }
 }

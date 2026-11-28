@@ -367,8 +367,21 @@ public class NowPlayingActivity extends Activity {
         });
     }
 
+    /** Set while the window is being replaced by the full screen: the stop that follows is not "the window was closed". */
+    private boolean leavingPip;
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // The app was opened again while this floats in the picture-in-picture window: the window goes and the
+        // full screen takes its place (a new instance on the same intent), the video playing on.
+        if (intent != null && VideoLifecycle.reopenLeavesPip(inPip || isInPictureInPictureModeSafe())) {
+            note("player.pip-left", "why", "reopened");
+            leavingPip = true;
+            Intent again = new Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            finish();
+            try { startActivity(again); } catch (RuntimeException refused) { Log.w(TAG, "now playing: reopen failed: " + refused.getClass().getSimpleName()); }
+            return;
+        }
         setIntent(intent);
         String asked = intent == null ? "" : intent.getStringExtra(EXTRA_TARGET);
         if (asked != null && !asked.isEmpty() && !asked.equals(target)) switchTo(asked, namedIn(intent, asked), intent.getStringExtra(RemoteControlService.EXTRA_SNAPSHOT));
@@ -449,7 +462,7 @@ public class NowPlayingActivity extends Activity {
 
     @Override protected void onStop() {
         // Stopped while in the picture-in-picture window and never resumed: the window was closed.
-        if (VideoLifecycle.pausesOnPipClosed(inPip || isInPictureInPictureModeSafe(), isVideo(), resumedNow) && can(Player.COMMAND_PLAY_PAUSE)) {
+        if (!leavingPip && VideoLifecycle.pausesOnPipClosed(inPip || isInPictureInPictureModeSafe(), isVideo(), resumedNow) && can(Player.COMMAND_PLAY_PAUSE)) {
             controller.pause();
             note("player.pip-closed");
         }
@@ -953,6 +966,15 @@ public class NowPlayingActivity extends Activity {
     }
 
     /** The stage's view for the state: the picture's shape, the poster, the wait and the error. Main thread. */
+    /** The small window must not keep a stale frame once playback stopped or ended or the item is not a video. */
+    private void closePipWhenNothingToShow() {
+        MediaController c = controller;
+        if (!(inPip || isInPictureInPictureModeSafe()) || c == null || !c.isConnected() || leavingPip) return;
+        if (VideoLifecycle.keepsPip(isVideo(), c.getPlaybackState(), c.getPlayerError() != null, !VideoHeal.notice().isEmpty())) return;
+        note("player.pip-left", "why", "nothing-to-show");
+        finish();
+    }
+
     private void renderVideoStage() {
         VideoStage.State state = videoStage.state();
         boolean video = state != VideoStage.State.HIDDEN;
@@ -963,6 +985,8 @@ public class NowPlayingActivity extends Activity {
         // Gone while the error overlay is up: nothing of the picture shows round the overlay's corners.
         videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
         artFrame.setRatio(video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
+        FrameLayout.LayoutParams frameLp = (FrameLayout.LayoutParams) artFrame.getLayoutParams();
+        if (frameLp.gravity != VideoLayout.frameGravity(video)) { frameLp.gravity = VideoLayout.frameGravity(video); artFrame.setLayoutParams(frameLp); }
         videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
         // While home repairs a refused source the overlay says so, with the time and no Try again (VideoErrorLadder).
         String heal = VideoHeal.notice();
@@ -1714,7 +1738,7 @@ public class NowPlayingActivity extends Activity {
         if ("unsupported".equals(result)) ShareWords.noteRetryUnsupported();
         // No retry route (this server): just the frame and where to go from here; never actions that answer "Can't retry from here".
         String words = "unsupported".equals(result) ? ShareWords.SHARE_AGAIN : ShareWords.retryProblem(result);
-        showShareFailure(words, stale || !ShareWords.retrySupported() ? ShareWords.Actions.NONE : ShareWords.Actions.RETRY_OR_MOVE);
+        showShareFailure(words, stale || !ShareWords.retryKeepsMove(result) ? ShareWords.Actions.NONE : ShareWords.Actions.RETRY_OR_MOVE);
         render();
         if (ShareWords.retryOpensPicker(result)) openTargets();
     }
@@ -2124,6 +2148,7 @@ public class NowPlayingActivity extends Activity {
         renderArtwork(hasItem ? meta.artworkUri : null, hasItem);
         syncVideoSurface();
         renderVideoStage();
+        closePipWhenNothingToShow();
         applyLayout();
         renderTargets();
         if (stage == Stage.QUEUE) fillQueue();
@@ -2349,8 +2374,9 @@ public class NowPlayingActivity extends Activity {
         showQuality();
         lyrics = TrackDetail.Lyrics.NONE;
         // A video has no waveform, quality line, lyrics or (yet) chapters: none of them is asked for.
-        final boolean asksDetail = Chrome.asksDetail(kind());
-        final boolean asksChapters = Chrome.asksChapters(kind());
+        final boolean startingVideo = starting != null && starting.video;
+        final boolean asksDetail = Chrome.asksDetail(kind(), startingVideo);
+        final boolean asksChapters = Chrome.asksChapters(kind(), startingVideo);
         lyricsLoading = !id.isEmpty() && asksDetail;
         if (lyricsLoading && stage == Stage.LYRICS) lyricsView.setLoading("Loading lyrics…");
         else lyricsView.setLyrics(lyrics);

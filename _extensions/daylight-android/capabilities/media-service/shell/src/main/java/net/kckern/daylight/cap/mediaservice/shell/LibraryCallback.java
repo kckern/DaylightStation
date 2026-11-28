@@ -351,6 +351,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         final Boolean order = orderAsked(requested);
         final boolean shuffle = Boolean.TRUE.equals(order);
         final boolean video = videoAsked(requested);
+        final long began = android.os.SystemClock.elapsedRealtime();
         List<String> ids = new ArrayList<>(), queries = new ArrayList<>();
         for (MediaItem item : requested) {
             ids.add(item.mediaId);
@@ -383,7 +384,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                             QueueTag.tag(NodeItems.tracks(r.tracks), r.startIndex, requested, shuffle), r.startIndex, position),
                             order != null);
                 } catch (Throwable e) {
-                    refused(session, future, e, requested);
+                    refused(session, future, e, requested, began);
                 }
             });
         } catch (RuntimeException stopping) {
@@ -441,6 +442,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     }
 
     private void refused(MediaSession session, SettableFuture<?> future, Throwable e, List<MediaItem> requested) {
+        refused(session, future, e, requested, 0);
+    }
+
+    /** {@code beganAt}: when this request began (0 = unknown: the failure is then always said, as before). */
+    private void refused(MediaSession session, SettableFuture<?> future, Throwable e, List<MediaItem> requested, long beganAt) {
         future.setException(failure(e));
         main.post(() -> {
             androidx.media3.common.Player p = session.getPlayer();
@@ -453,8 +459,17 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         // With the payload's code (unreachable, backend_refused, not_found...), so the line says why.
         String code = e instanceof BrowseAnswer.Failed && e.getMessage() != null ? e.getMessage().trim()
                 : e instanceof net.kckern.daylight.api.PayloadPort.NotReadyException ? "starting" : "";
-        SessionExtras.putLongAndString(session, Starting.EXTRA_REFUSED_AT, android.os.SystemClock.elapsedRealtime(),
-                Starting.EXTRA_REFUSED_WHY, code);
+        final String asked = requested == null || requested.isEmpty() ? "" : requested.get(0).mediaId;
+        final String why = code;
+        main.post(() -> {
+            // First answer wins: not said when the same start was answered since, or the player already holds it.
+            MediaItem held;
+            try { held = session.getPlayer().getCurrentMediaItem(); } catch (RuntimeException released) { return; }
+            boolean holds = held != null && !asked.isEmpty() && held.mediaId.equals(asked) && session.getPlayer().getPlaybackState() != androidx.media3.common.Player.STATE_IDLE;
+            if (beganAt > 0 && !Starting.refusalStands(asked, beganAt, holds)) { Log.i(TAG, "a refused request was superseded: not said"); return; }
+            SessionExtras.putLongAndString(session, Starting.EXTRA_REFUSED_AT, android.os.SystemClock.elapsedRealtime(),
+                    Starting.EXTRA_REFUSED_WHY, why);
+        });
     }
 
     /**
@@ -487,7 +502,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                         answer(session, future, items(alone.get(), requested), ownOrder);
                         break;
                     case FAIL:
-                        refused(session, future, why == null ? new IllegalStateException("nothing to play") : why, requested);
+                        refused(session, future, why == null ? new IllegalStateException("nothing to play") : why, requested, t0);
                         break;
                     default: break;
                 }
@@ -503,7 +518,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 Log.i(TAG, "first tap: the track alone in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
                         + (music ? "" : " (long or with a place: waits for the list)") + " -> " + use);
                 if (use == FirstTap.Use.SINGLE) answer(session, future, items(one, requested), ownOrder);
-                else if (use == FirstTap.Use.FAIL) refused(session, future, new IllegalStateException("nothing to play"), requested);
+                else if (use == FirstTap.Use.FAIL) refused(session, future, new IllegalStateException("nothing to play"), requested, t0);
             });
         } catch (RuntimeException stopping) {
             future.setException(stopping);

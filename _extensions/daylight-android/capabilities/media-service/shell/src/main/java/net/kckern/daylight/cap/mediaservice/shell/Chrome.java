@@ -24,6 +24,11 @@ final class Chrome {
     /** The track's levels and lyrics are asked of home (a video has neither). */
     static boolean asksDetail(String kind) { return !MediaKind.VIDEO.equals(kind); }
 
+    /** As above, and not for a start known to be a video before the item has landed (Starting.video). */
+    static boolean asksDetail(String kind, boolean startingVideo) { return !startingVideo && asksDetail(kind); }
+
+    static boolean asksChapters(String kind, boolean startingVideo) { return !startingVideo && asksChapters(kind); }
+
     /** Chapters are asked of home (a video's are a later task). */
     static boolean asksChapters(String kind) { return !MediaKind.VIDEO.equals(kind); }
 }

@@ -149,4 +149,10 @@ public class VideoLayoutTest {
         assertEquals(0, VideoLayout.errorBottomInset(PORTRAIT_STAGE, 300));
         assertEquals(0, VideoLayout.errorBottomInset(LANDSCAPE_FULL, -5));
     }
+
+    /** A 16:9 picture in a tall stage sits against the deck, so the gap is above it and not between it and the seek bar. */
+    @Test public void aVideoFrameSitsOnTheDeckAndMusicStaysCentred() {
+        assertEquals(android.view.Gravity.CENTER_HORIZONTAL | android.view.Gravity.BOTTOM, VideoLayout.frameGravity(true));
+        assertEquals(android.view.Gravity.CENTER, VideoLayout.frameGravity(false));
+    }
 }

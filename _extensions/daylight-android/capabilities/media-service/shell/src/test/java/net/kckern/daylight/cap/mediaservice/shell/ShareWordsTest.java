@@ -63,6 +63,7 @@ public class ShareWordsTest {
         assertEquals("Too many tries, wait a minute", ShareWords.retryProblem("busy"));
         assertEquals("a retry with no screen asks for one", "Pick a screen to play it on", ShareWords.retryProblem("refused"));
         assertEquals("Couldn't try again", ShareWords.retryProblem("error"));
+        assertEquals("That video can't play on this phone", ShareWords.retryProblem("unplayable"));
         assertEquals("Can't reach home", ShareWords.retryProblem("unreachable"));
     }
 
@@ -84,5 +85,14 @@ public class ShareWordsTest {
         assertTrue(ShareWords.retryOpensPicker("refused"));
         assertFalse(ShareWords.retryOpensPicker("busy"));
         assertFalse(ShareWords.retryOpensPicker("unsupported"));
+    }
+
+    /** An unplayable-on-phone video still offers Play on another (a screen can play it); gone and unsupported do not. */
+    @Test public void anUnplayableRetryStillOffersAScreen() {
+        ShareWords.resetRetryForTests();
+        assertTrue(ShareWords.retryKeepsMove("unplayable"));
+        assertFalse(ShareWords.retryKeepsMove("gone"));
+        assertFalse(ShareWords.retryKeepsMove("unsupported"));
+        assertTrue(ShareWords.retryKeepsMove("busy"));
     }
 }

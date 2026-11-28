@@ -142,6 +142,18 @@ final class Starting {
     static void clearForTests() { last = null; }
 
     /**
+     * Whether a refused play request is still to be said ("Couldn't start … · tap to try again"). Two
+     * requests for one start can be in flight (a track alone and its list, a tap and a retry): the
+     * first answer wins, so a failure is not said when the same start was answered since this request
+     * began, or when the player already holds the item. {@code beganAtMs}: elapsedRealtime when it began.
+     */
+    static boolean refusalStands(String requestedId, long beganAtMs, boolean playerHoldsIt) {
+        if (playerHoldsIt) return false;
+        Answer a = last;
+        return a == null || !a.id.equals(bareId(cut(requestedId))) || a.at < beganAtMs;
+    }
+
+    /**
      * Whether the service answered this tap and the player's state was seen at or after that
      * ({@code seenAt}: the controller's last item change or its connection). Then what the
      * player holds is the answer, even the item that played before the tap: a re-tapped

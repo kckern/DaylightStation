@@ -76,6 +76,9 @@ final class ShareWords {
 
     static void resetRetryForTests() { retryUnsupported = false; }
 
+    /** Whether the frame after this retry result still offers Try again and Play on another (a gone or unsupported one does not). */
+    static boolean retryKeepsMove(String result) { return !"gone".equals(result) && !"unsupported".equals(result) && retrySupported(); }
+
     /** A retry the server refused for want of a screen: the picker opens so one can be chosen. */
     static boolean retryOpensPicker(String result) { return "refused".equals(result); }
 
@@ -84,6 +87,7 @@ final class ShareWords {
         switch (result == null ? "" : result) {
             case "unsupported": return "Can't retry from here";
             case "gone": return "That share is no longer there";
+            case "unplayable": return "That video can't play on this phone";
             case "busy": return "Too many tries, wait a minute";
             case "refused": return "Pick a screen to play it on";
             case UNREACHABLE: return "Can't reach home";

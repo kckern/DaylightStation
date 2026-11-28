@@ -113,4 +113,9 @@ final class VideoLayout {
     static boolean backExitsFullscreen(Mode mode) { return mode == Mode.LANDSCAPE_FULL; }
 
     private static boolean tall(int width, int height) { return width > 0 && height > 0 && width < height; }
+
+    /** Where the stage's frame sits in a stage taller than it: a video's against the deck below it, a cover's in the middle. */
+    static int frameGravity(boolean video) {
+        return video ? android.view.Gravity.CENTER_HORIZONTAL | android.view.Gravity.BOTTOM : android.view.Gravity.CENTER;
+    }
 }
