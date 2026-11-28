@@ -50,3 +50,13 @@ export function sharedUrlIn(text) {
 export function shareIntakePaths(policy, base = '/api/v1/share') {
   return ['/text', ...[...policy.targets.map((t) => t.id), PHONE_TARGET].map((id) => `/to/${id}/text`)].map((p) => `${base}${p}`);
 }
+
+/**
+ * A message with every URL cut to its scheme and host: a link a person shared can
+ * carry tracking parameters or a private playlist token, and no log line may keep them.
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function redactUrls(text) {
+  return String(text ?? '').replace(/\b(https?):\/\/([^\s/?#<>"'),;]+)[^\s<>"']*/gi, (_m, scheme, host) => `${scheme.toLowerCase()}://${host}/<redacted>`);
+}

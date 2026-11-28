@@ -27,6 +27,8 @@ function harness(options = {}) {
   });
   app.get('/boom', (req, res) => res.status(500).json({ error: 'nope' }));
   app.get('/missing', (req, res) => res.status(404).end());
+  app.get('/api/v1/share/preview', (req, res) => res.json({ ok: true }));
+  app.get('/api/v1/share/preview-fail', (req, res) => res.status(404).json({}));
 
   return { app, logger };
 }
@@ -193,5 +195,16 @@ describe('global mount', () => {
       .filter((f) => f.endsWith('.mjs'))
       .filter((f) => /router\.use\(\s*requestLoggerMiddleware\(/.test(fs.readFileSync(routers + f, 'utf8')));
     expect(offenders).toEqual([]);
+  });
+
+  // The phone sends the whole shared link (tracking parameters, perhaps a private
+  // playlist token) in the query of the preview request: no line may carry it.
+  test('never records the query string of a share preview request', async () => {
+    const h = harness();
+    await request(h.app).get('/api/v1/share/preview').query({ url: 'https://youtu.be/dQw4w9WgXcQ?si=trackingsecret&list=PLprivatetokensecret' });
+    await request(h.app).get('/api/v1/share/preview-fail').query({ url: 'https://example.com/?token=querysecret' });
+    const serialized = JSON.stringify([...responses(h.logger), ...h.logger.info.mock.calls, ...h.logger.debug.mock.calls]);
+    for (const secret of ['trackingsecret', 'privatetokensecret', 'querysecret', 'youtu.be', 'si=']) expect(serialized).not.toContain(secret);
+    expect(responses(h.logger).map((r) => r.path)).toEqual(expect.arrayContaining(['/api/v1/share/preview']));
   });
 });

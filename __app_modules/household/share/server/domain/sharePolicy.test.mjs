@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
+import { redactUrls, sharePolicy, sharedUrlIn, shareIntakePaths } from './sharePolicy.mjs';
 
 describe('sharePolicy', () => {
   it('defaults to the living-room TV with no file', () => {
@@ -38,5 +38,17 @@ describe('shareIntakePaths', () => {
 describe('the phone target', () => {
   it('is never a configured target', () => {
     expect(sharePolicy({ targets: { phone: {}, tv: {} } }).targets.map((t) => t.id)).toEqual(['tv']);
+  });
+});
+
+describe('redactUrls', () => {
+  it('keeps the scheme and host of a URL in a message and drops the rest', () => {
+    expect(redactUrls('failed https://youtu.be/dQw4w9WgXcQ?si=abc&list=PLtoken for x'))
+      .toBe('failed https://youtu.be/<redacted> for x');
+    expect(redactUrls('a http://h.example/p?q=1 b https://g.example')).toBe('a http://h.example/<redacted> b https://g.example/<redacted>');
+  });
+  it('leaves text with no URL alone, and tolerates non-strings', () => {
+    expect(redactUrls('plain message')).toBe('plain message');
+    expect(redactUrls(undefined)).toBe('');
   });
 });

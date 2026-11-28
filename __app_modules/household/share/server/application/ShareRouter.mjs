@@ -19,7 +19,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { sharedUrlIn } from '../domain/sharePolicy.mjs';
+import { sharedUrlIn, redactUrls } from '../domain/sharePolicy.mjs';
 
 /** Shares older than this are refused (the phone queued them while offline). */
 export const SHARE_MAX_AGE_MS = 10 * 60_000;
@@ -71,7 +71,7 @@ export class ShareRouter {
     if (!handler) return null;
     let described = null;
     try { described = await handler.preview?.(url); } catch (error) {
-      this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: error.message });
+      this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: redactUrls(error.message) });
     }
     return described || { kind: handler.kind };
   }

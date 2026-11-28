@@ -14,7 +14,7 @@ import { sharePolicy } from '../domain/sharePolicy.mjs';
 
 const nullLogger = { debug() {}, info() {}, warn() {}, error() {} };
 
-function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, now = Date.now() } = {}) {
+function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, now = Date.now(), logger = nullLogger } = {}) {
   const handler = {
     kind: 'video',
     matches: (url) => url.startsWith('https://video.example/'),
@@ -34,7 +34,7 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     } : null),
   };
   const policy = sharePolicy({ default_target: 'livingroom-tv', targets: { 'livingroom-tv': { label: 'Living room TV' }, 'office-tv': { label: 'Office' } } });
-  const router = new ShareRouter({ handlers: [handler], logger: nullLogger, clock: () => now });
+  const router = new ShareRouter({ handlers: [handler], logger, clock: () => now });
   const ledgerFiles = new Map();
   const endpoints = createShareQuickInputs({
     router,
@@ -48,7 +48,7 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     logger: nullLogger,
   });
   const app = express();
-  app.use('/api/v1/share', createShareRouter({ endpoints, policy, router, logger: nullLogger }));
+  app.use('/api/v1/share', createShareRouter({ endpoints, policy, router, logger }));
   return { app, handler };
 }
 
@@ -205,6 +205,45 @@ describe('share routes', () => {
     expect(part.status).toBe(206);
     expect(part.headers['content-range']).toBe('bytes 2-4/10');
     expect((await request(app).get('/api/v1/share/jobs/s999999999999/media')).status).toBe(404);
+  });
+
+  describe('an input the server already knows is answered before the stale check', () => {
+    it('a duplicate older than 10 minutes answers 200 duplicate with the stored share', async () => {
+      const now = Date.now();
+      const { app, handler } = build({ now });
+      const first = await share(app, '/api/v1/share/text', 'https://video.example/v/1', { recordedAt: now - 60_000 });
+      expect(first.status).toBe(200);
+      // The phone queued it when the answer timed out, and sends it again much later.
+      const late = await share(app, '/api/v1/share/text', 'https://video.example/v/1', { recordedAt: now - 11 * 60_000 });
+      expect(late.status).toBe(200);
+      expect(late.body).toMatchObject({ ok: true, duplicate: true, share: first.body.share });
+      expect(handler.accept).toHaveBeenCalledTimes(1);
+    });
+
+    it('a NEW input that old is still refused 422', async () => {
+      const now = Date.now();
+      const { app } = build({ now });
+      await share(app, '/api/v1/share/text', 'https://video.example/v/1', { recordedAt: now - 60_000 });
+      const stale = await share(app, '/api/v1/share/text', 'https://video.example/v/1', { id: 'in_new', recordedAt: now - 11 * 60_000 });
+      expect(stale.status).toBe(422);
+    });
+  });
+
+  describe('GET /preview log hygiene', () => {
+    const spy = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    const everything = (l) => JSON.stringify([l.debug.mock.calls, l.info.mock.calls, l.warn.mock.calls, l.error.mock.calls]);
+
+    it('logs no query string whether the URL is routed, unrouted or the handler throws', async () => {
+      const logger = spy();
+      const { app, handler } = build({ logger });
+      handler.preview.mockRejectedValueOnce(new Error('lookup failed for https://video.example/v/1?si=trackingsecret&list=PLtokensecret'));
+      await request(app).get('/api/v1/share/preview').query({ url: 'https://video.example/v/1?si=trackingsecret&list=PLtokensecret' });
+      await request(app).get('/api/v1/share/preview').query({ url: 'https://video.example/v/1?si=trackingsecret' });
+      await request(app).get('/api/v1/share/preview').query({ url: 'https://other.example/p?token=querysecret' });
+      const logged = everything(logger);
+      for (const secret of ['trackingsecret', 'tokensecret', 'querysecret', 'si=', 'token=']) expect(logged).not.toContain(secret);
+      expect(logged).toContain('other.example');
+    });
   });
 
   describe('GET /preview', () => {

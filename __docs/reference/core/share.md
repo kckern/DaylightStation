@@ -190,6 +190,10 @@ one exists.
 
 **Stopping a screen.** A stop reaches a screen only while its session reports this share (`share:<job>`); a screen that has moved on is left alone (`share.video.stop-skipped`). This covers the old screen on a retarget and the 8 s failure backstop. A load still in flight for an earlier target when the job moves on (A to B to C) is ignored if it fails, and its screen is stopped if it succeeded. Jobs over the 30-job cap are evicted failed first, then finished, then downloading.
 
+**Logs never carry the shared link.** The phone sends the whole link (tracking parameters, perhaps a private playlist token) in the query of `/preview`. The request logger records the path without its query; `share.preview.*` events carry the video id or the host only; an error message from a handler goes through `redactUrls` (scheme and host kept, the rest dropped) before it is logged.
+
+**A known input is answered before the stale check.** The ledger's duplicate lookup runs before the handler (and so before the 10-minute age rule): a phone retrying an input that already played, hours later, gets `200 duplicate: true` with the stored `share`; only a NEW input older than the limit is refused `422`.
+
 **A duplicate keeps the job.** The `share` summary is stored in the quick-input ledger beside the input (as its acknowledgement), so a phone that retries an input it already sent (the reply was lost) gets `200 { ok, inputId, duplicate: true, share: { kind, provider, jobId, target } }` and can follow the job. A record written before this existed answers a duplicate with no `share`.
 
 **A shared item is ephemeral everywhere.** `share:<job>` is played once and kept
