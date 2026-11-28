@@ -2600,6 +2600,8 @@
   &__heading strong { min-width: 0; overflow: hidden; font-size: 1.45rem; font-weight: 800; text-overflow: ellipsis; }
   &__heading span { flex: 0 0 auto; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
   &__heading span::before { content: '·'; margin-right: 0.6rem; }
+  // The piece's title gives way first: it shrinks to an ellipsis, the step and bars never do.
+  &__heading span.piano-learn-lab__piece { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   // THE PROMPT SLOT: one width in every state. Ready: how to start. Counting: the count. During a take:
   // nothing (the tablet's Pause). After a take: the way on.
   &__prompt { flex: 0 0 var(--learn-prompt-w); box-sizing: border-box; height: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; min-width: 0; overflow: hidden; }

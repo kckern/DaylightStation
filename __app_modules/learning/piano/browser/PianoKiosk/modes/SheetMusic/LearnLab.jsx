@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { titleFromScoreId } from './scoreTitle.js';
 import ExerciseRun from '../Exercises/ExerciseRun.jsx';
 import RepInterstitial from '../Games/RepInterstitial.jsx';
 import { SHEET_MUSIC_DEFAULTS } from './sheetMusicConfig.js';
@@ -53,6 +54,8 @@ export function learnPracticeRequirement(rung, tempoPercent = rung.tempoPercent,
   const policy = {
     ...((rung.effectiveParts?.length ?? 0) > 1 ? { requireConcurrentOnset: true } : {}),
     ...(learningTempoTake(rung, tempoPercent, rhythm) ? { placementFullCreditShare: LEARNING_PLACEMENT_SHARE } : {}),
+    // Green means pass on every step but Mastery (Gold keeps the placement bar): assessmentAttempt.js.
+    ...(rung.mode === 'cued' && !rung.mastery ? { inWindowPasses: true } : {}),
   };
   return {
     mode: rung.mode,
@@ -313,6 +316,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   useLearnDrillFullscreen(!coachingTask && !keyOnly);
   const phaseShown = listening ? 'listening' : runPhase;
   const bars = coachingTask ? passageName : segment.barLabel;
+  const pieceTitle = score?.title ? String(score.title) : (score?.id ? titleFromScoreId(score.id) : null);
 
   return <section className={`piano-learn-lab${coachingTask ? ' piano-learn-lab--coach' : ''}`} role="dialog" aria-modal="true" aria-label={`${passageName} · ${rung.label}`}
     data-input={keyOnly ? 'keyboard-only' : undefined}>
@@ -324,6 +328,8 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       <div className="piano-learn-lab__heading">
         <strong>{rung.label}</strong>
         {bars && <span>{bars}</span>}
+        {/* Which piece: the status line said only the step and the bars (owner, 2026-11-28: "what is this piece?"). */}
+        {pieceTitle && <span className="piano-learn-lab__piece">{pieceTitle}</span>}
       </div>
       <div className="piano-learn-lab__prompt" data-phase={phaseShown}>
         {/* A save problem is said here, in the slot's own room, never by squeezing the heading. */}

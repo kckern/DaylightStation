@@ -394,7 +394,12 @@ had been off without a learner entry since 2026-11-24): dark while the take goes
 the wrong key shows red and the owed key(s) pulse** (`PianoKeyboard` `pulseTarget`, an opacity pulse;
 `ExerciseRun` sets it under the default `after-wrong` policy while the miss stands). Only
 `keyboardHints: never` removes the row; the pitch-free rhythm step draws none (the office always draws it).
-The score's share is about 72% on the tablet. The score's share there is about 70% of the 1280×720 canvas.
+The score's share is about 72% on the tablet. **Green means pass** (owner, 2026-11-28): on every timed step but
+Mastery, a take whose every note was hit inside its window, none off-beat and no wrong key, passes its
+timing even under the 0.8 placement bar (`policy.inWindowPasses`, set by `learnPracticeRequirement`;
+decided in `assessmentAttempt.js`). The placement score is still recorded. Mastery (Gold) keeps the bar.
+The status line also names the piece after the step and bars (`piano-learn-lab__piece`, the first part to
+shrink to an ellipsis). The score's share there is about 70% of the 1280×720 canvas.
 
 - **Steps per lap.** The progress row shows only the steps of the lap the step
   being played belongs to: on the Bronze/Silver lap the hands, together and the

@@ -162,6 +162,21 @@ describe('judgeTimedOnset (fraction policy)', () => {
     for (const bad of [0, 1, -0.2, 'wide', null]) expect(at(140, bad)).toBeCloseTo(0.5);
   });
 
+  it('passes a take whose every note is green (in its window, none off-beat) when the policy says green passes', () => {
+    // 150 ms steady lag: every note inside its 200 ms window, placement 0.25 (< 0.8).
+    const strict = finalizeAssessmentAttempt(play(start(), run(150)).attempt).result;
+    expect(strict.criteria.placement).toBeLessThan(0.8);
+    expect(strict.verdict.passed).toBe(false);
+    const green = finalizeAssessmentAttempt(play(start({ ...FRACTION_POLICY, inWindowPasses: true }), run(150)).attempt).result;
+    expect(green.criteria.placement).toBe(strict.criteria.placement); // the score still says how close
+    expect(green.verdict.passed).toBe(true);
+    expect(green.verdict.failed_criteria).toEqual([]);
+    // A note outside its window (off-beat) still fails it.
+    const late = run(150); late[2] = { ...late[2], time: late[2].time + 300 };
+    const offbeat = finalizeAssessmentAttempt(play(start({ ...FRACTION_POLICY, inWindowPasses: true }), late).attempt).result;
+    expect(offbeat.verdict.passed).toBe(false);
+  });
+
   it('charges one wrong pitch to its own beat without shifting later notes', () => {
     const onsets = run(0);
     onsets[3] = { midi: 73, time: 1500 };
