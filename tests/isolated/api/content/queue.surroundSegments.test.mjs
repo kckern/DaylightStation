@@ -106,7 +106,8 @@ describe('queueing a surround-segments query', () => {
       expect(item.mediaUrl).toBe(`/api/v1/proxy/plex/stream/${recording.slice(5)}`);
       expect(item.subtitle).toMatch(/Concert \(\d{4}\)$/);
     }
-    expect(surroundStore.lookup).toHaveBeenCalledWith('plex:1001', expect.anything());
+    // lookup(recordingId, title, item): the item lets the store check the maker (7bf0788b27).
+    expect(surroundStore.lookup).toHaveBeenCalledWith('plex:1001', expect.any(String), expect.objectContaining({ title: expect.any(String) }));
   });
 
   it('points the rail at the recording, not at the clip id', async () => {
