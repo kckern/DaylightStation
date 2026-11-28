@@ -28,6 +28,10 @@ export const SLOW_LINK_RECHECK_MS = 2000;
 // Media seconds that must play after a hold before the session's slow-link
 // budget is refilled.
 export const SLOW_LINK_BUDGET_CREDIT_SEC = 30;
+// After the ladder's last rung, how long a remount that has loaded nothing
+// (readyState 0) is waited for before the film is declared exhausted. Plex
+// took 13.9 s to decide a re-encode on 2026-11-28.
+export const REMOUNT_LOAD_GRACE_MS = 30_000;
 
 export { DEFAULT_MEDIA_RESILIENCE_CONFIG, MediaResilienceConfigContext, mergeMediaResilienceConfig } from './useResilienceConfig.js';
 export { RESILIENCE_STATUS } from './useResilienceState.js';
@@ -289,6 +293,8 @@ export function useMediaResilience({
   // the ladder survives re-renders and the driving effect can depend only on the
   // boolean `isStuck`. joltLatestRef snapshots the callbacks/values each render.
   const joltStepRef = useRef(0);
+  // When the last jolt rung fired: its remount gets REMOUNT_LOAD_GRACE_MS to load.
+  const lastRungAtRef = useRef(null);
   const joltIntentRef = useRef(null);
   const joltTimerRef = useRef(null);
   const joltLatestRef = useRef(null);
@@ -1166,7 +1172,20 @@ export function useMediaResilience({
 
       const plan = stallJoltPlan(joltStepRef.current);
       if (!plan) {
-        // Ladder ran out of rungs.
+        // Ladder ran out of rungs. A remount that has not loaded anything yet
+        // is still starting, not failed: 2026-11-28 09:51 the last rung's
+        // stream waited 13.9 s on Plex's decision and the film was declared
+        // exhausted 6 ms before it arrived, then played behind the held card.
+        const lastRungAtMs = lastRungAtRef.current;
+        const sinceRungMs = lastRungAtMs == null ? null : Date.now() - lastRungAtMs;
+        const loaded = readBufferWindow(L.getMediaEl?.()).readyState;
+        if (loaded === 0 && sinceRungMs != null && sinceRungMs < REMOUNT_LOAD_GRACE_MS) {
+          playbackLog('resilience-remount-still-loading', {
+            ...L.waitKeyFields, rung: joltStepRef.current, sinceRungMs,
+          }, { level: 'info' });
+          joltTimerRef.current = setTimeout(fireRung, Math.min(STALL_JOLT_STEP_MS, REMOUNT_LOAD_GRACE_MS - sinceRungMs + 50));
+          return;
+        }
         exhaustUnlessRefused(ledger.snapshot(L.playbackSessionKey)?.count ?? joltStepRef.current);
         return;
       }
@@ -1205,6 +1224,7 @@ export function useMediaResilience({
       }
       const attempt = gate.attempt;
       joltStepRef.current += 1;
+      lastRungAtRef.current = Date.now();
       const intentSeconds = joltIntentRef.current;
       const seekToIntentMs = Number.isFinite(intentSeconds) ? Math.max(0, intentSeconds * 1000) : undefined;
       L.actions?.setStatus(STATUS.recovering);
