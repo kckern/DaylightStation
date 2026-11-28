@@ -221,6 +221,37 @@ describe('PlexClient', () => {
       expect(results.results).toHaveLength(0);
     });
 
+    it('returns the Collections hub Directory tags as collectionTags', async () => {
+      const { PlexClient } = await import("../../../../../../__capabilities/content-catalog/server/adapters/providers/plex/PlexClient.mjs");
+
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({
+          MediaContainer: {
+            Hub: [
+              {
+                type: 'collection', hubIdentifier: 'collection',
+                Directory: [{
+                  librarySectionID: 6, librarySectionTitle: 'Movies', type: 'tag',
+                  id: 63191, tag: 'Monsterverse', tagType: 2, count: 47,
+                }],
+              },
+              // A genre tag in another hub is not a collection.
+              { type: 'genre', Directory: [{ librarySectionID: 6, type: 'tag', id: 9, tag: 'Monster', tagType: 1 }] },
+            ]
+          }
+        })
+      });
+
+      const client = new PlexClient({ host: 'http://localhost:32400', token: 'test-token' }, { httpClient });
+      const results = await client.hubSearch('monsterverse');
+
+      expect(results.results).toHaveLength(0);
+      expect(results.collectionTags).toEqual([{
+        id: '63191', tag: 'Monsterverse', count: 47, librarySectionID: 6, librarySectionTitle: 'Movies',
+      }]);
+    });
+
     it('should encode query parameter', async () => {
       const { PlexClient } = await import("../../../../../../__capabilities/content-catalog/server/adapters/providers/plex/PlexClient.mjs");
 
