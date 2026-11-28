@@ -64,5 +64,9 @@ final class ShareDecision {
 
     static String savedWords(String label) { return "Saved to " + label; }
 
+    static String failedWords(String label, String reason) {
+        return "unavailable".equals(reason) ? "Couldn\u2019t save to " + label + " \u00b7 Try again later" : failedWords(label);
+    }
+
     static String failedWords(String label) { return "Couldn’t save to " + label + " · Try again"; }
 }

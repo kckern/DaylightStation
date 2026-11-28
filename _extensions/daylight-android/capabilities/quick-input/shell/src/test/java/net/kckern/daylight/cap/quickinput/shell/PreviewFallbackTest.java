@@ -6,7 +6,7 @@ import org.junit.Test;
 
 public class PreviewFallbackTest {
     private static final String ID = "dQw4w9WgXcQ";
-    private static final String THUMB = "https://i.ytimg.com/vi/" + ID + "/hqdefault.jpg";
+    private static final String THUMB = "https://i.ytimg.com/vi/" + ID + "/maxresdefault.jpg";
 
     @Test public void aShortLinkIsAYouTubeVideoWithItsOwnThumbnail() {
         PreviewFallback f = PreviewFallback.of("https://youtu.be/" + ID + "?si=abc");

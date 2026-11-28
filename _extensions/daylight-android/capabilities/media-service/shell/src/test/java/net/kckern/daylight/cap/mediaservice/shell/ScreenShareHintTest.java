@@ -42,4 +42,38 @@ public class ScreenShareHintTest {
         assertEquals("", ScreenShareHint.providerName(""));
         assertEquals("", ScreenShareHint.providerName(null));
     }
+
+    @Test public void theHintIsKeyedByTheSharesContentIdAndSurvivesARestart() throws Exception {
+        java.io.File f = java.io.File.createTempFile("hints", ".json");
+        f.deleteOnExit();
+        ScreenShareHint.clearForTests();
+        ScreenShareHint.persistTo(f);
+        ShareStart s = ShareStart.of("s0123456789ab", "office", "T", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", "C", 10);
+        ScreenShareHint.put(s.contentId(), s.art, s.channel);
+        assertEquals("share:s0123456789ab", s.contentId());
+        // The screen's queue entry names the same id: the hint is found by it, never by another job's.
+        ScreenSnapshot.Entry mine = new ScreenSnapshot.Entry("q1", "share:s0123456789ab", "T", "", -1);
+        ScreenSnapshot.Entry other = new ScreenSnapshot.Entry("q2", "share:s999999999999", "T", "", -1);
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", ScreenShareHint.art(mine));
+        assertEquals("", ScreenShareHint.art(other));
+        // A new process: memory empty, the file read back.
+        ScreenShareHint.clearForTests();
+        ScreenShareHint.persistTo(f);
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", ScreenShareHint.art(mine));
+        assertEquals("C", ScreenShareHint.byline(mine, "Office"));
+        ScreenShareHint.clearForTests();
+    }
+
+    @Test public void thePersistedHintsAreCappedAtTwenty() throws Exception {
+        java.io.File f = java.io.File.createTempFile("hints", ".json");
+        f.deleteOnExit();
+        ScreenShareHint.clearForTests();
+        ScreenShareHint.persistTo(f);
+        for (int i = 0; i < 25; i++) ScreenShareHint.put("share:s" + String.format("%012x", i), "https://h/" + i, "c");
+        ScreenShareHint.clearForTests();
+        ScreenShareHint.persistTo(f);
+        assertNull(ScreenShareHint.of("share:s" + String.format("%012x", 0)));
+        assertNotNull(ScreenShareHint.of("share:s" + String.format("%012x", 24)));
+        ScreenShareHint.clearForTests();
+    }
 }

@@ -21,13 +21,59 @@ final class ScreenShareHint {
         @Override protected boolean removeEldestEntry(Map.Entry<String, ScreenShareHint> eldest) { return size() > 20; }
     };
 
-    static synchronized void put(String contentId, String art, String byline) {
-        if (contentId != null && contentId.startsWith("share:")) HINTS.put(contentId, new ScreenShareHint(art, byline));
+    private static java.io.File store;
+    private static boolean loaded;
+
+    /** Keeps the hints in this file (cap 20, newest last) so they outlive the process: a share's cover and by-line last as long as its job. */
+    static synchronized void persistTo(java.io.File file) {
+        store = file;
+        loaded = false;
     }
 
-    static synchronized ScreenShareHint of(String contentId) { return contentId == null ? null : HINTS.get(contentId); }
+    static synchronized void put(String contentId, String art, String byline) {
+        if (contentId == null || !contentId.startsWith("share:")) return;
+        load();
+        HINTS.remove(contentId);
+        HINTS.put(contentId, new ScreenShareHint(art, byline));
+        save();
+    }
 
-    static synchronized void clearForTests() { HINTS.clear(); }
+    static synchronized ScreenShareHint of(String contentId) {
+        if (contentId == null) return null;
+        load();
+        return HINTS.get(contentId);
+    }
+
+    static synchronized void clearForTests() { HINTS.clear(); store = null; loaded = false; }
+
+    private static void load() {
+        if (loaded || store == null) return;
+        loaded = true;
+        try {
+            if (!store.isFile()) return;
+            org.json.JSONArray rows = new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(store.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            for (int i = 0; i < rows.length(); i++) {
+                org.json.JSONObject r = rows.optJSONObject(i);
+                String id = r == null ? "" : r.optString("id", "");
+                if (id.startsWith("share:") && !HINTS.containsKey(id)) HINTS.put(id, new ScreenShareHint(r.optString("art", ""), r.optString("by", "")));
+            }
+        } catch (Exception unreadable) {
+            // A hint is a convenience: an unreadable file is an empty one.
+        }
+    }
+
+    private static void save() {
+        if (store == null) return;
+        try {
+            org.json.JSONArray rows = new org.json.JSONArray();
+            for (Map.Entry<String, ScreenShareHint> e : HINTS.entrySet()) {
+                rows.put(new org.json.JSONObject().put("id", e.getKey()).put("art", e.getValue().art).put("by", e.getValue().byline));
+            }
+            java.nio.file.Files.write(store.toPath(), rows.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception cannotWrite) {
+            // Kept in memory still.
+        }
+    }
 
     /** The by-line of a remote item: what the snapshot says ("channel · Provider"), else the hand-off's, else the screen's name. */
     static String byline(ScreenSnapshot.Entry e, String screenName) {

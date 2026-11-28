@@ -42,4 +42,9 @@ public class ShareDecisionTest {
         assertEquals("Saved to Journal", ShareDecision.savedWords("Journal"));
         assertEquals("Couldn’t save to Journal · Try again", ShareDecision.failedWords("Journal"));
     }
+
+    @Test public void anUnavailableJournalSaysTryAgainLater() {
+        assertEquals("Couldn\u2019t save to Journal \u00b7 Try again later", ShareDecision.failedWords("Journal", "unavailable"));
+        assertEquals("Couldn\u2019t save to Journal \u00b7 Try again", ShareDecision.failedWords("Journal", "other"));
+    }
 }

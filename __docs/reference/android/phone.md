@@ -1745,6 +1745,17 @@ One screen, `BrowseActivity` (not exported), in three modes:
   answers 422 `not-castable`. While the preview loads the skeleton stays; a failed preview with no YouTube link offers
   the Journal too. Direct Share never sends text to a screen on its own: it falls back to the sheet. The hand-off
   cover for a share is the preview's thumbnail, else the one derived from the shared link.
+- **Share failover wiring and thumbnails (shell 254).** The payload asks the backend's `GET /api/v1/share/preview` with
+  `?url=` for a link and `?text=` for plain text; a `castable:false` answer is passed on with its `destination`
+  (none named: the sheet says "Can't play this on a screen" and offers no Save). A journal send goes to
+  `POST /api/v1/share/to/journal/text` (`Destinations.journal()`, the id `journal`); a 200 whose `share.kind` is
+  `journal` is "Saved to Journal", a 503 reads "Couldn't save to Journal . Try again later" and is not queued, and a 422
+  `failure:'not-castable'` reads "That can't be played on a screen". A share's hand-off hints (cover and by-line, keyed
+  `share:<job>`) are kept in `files/share-hints.json` (cap 20), so they outlive the process. `YoutubeThumb` prefers
+  `maxresdefault.jpg` (16:9), falls back to `sddefault.jpg` then `hqdefault.jpg`, and crops a 4:3 ytimg picture to its
+  centre 16:9 (the sheet and `PlaylistArtwork`). `TimeScale.restLabels` gives a bar with no chapters up to five small
+  dim time labels under it at round times (30 s up to 2 min, 2 min to 10, 5 min to 30, 10 min to an hour, 30 min to 3
+  h, then hours), clear of the elapsed and remaining labels; chapter marks replace them.
 - **Evidence before a failure (`Intent`).** A gap is contradicted only by positive evidence: an acknowledged command
   and a report that is real (a position that moved between two reports, or a paused screen on a nonzero place; a state
   word) and differs. A reading of 0 or one that does not advance is an unverified clock, not evidence: after an

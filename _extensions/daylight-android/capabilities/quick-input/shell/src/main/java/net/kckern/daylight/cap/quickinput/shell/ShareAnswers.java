@@ -85,6 +85,7 @@ final class ShareAnswers {
             if (!ok && "not-castable".equals(reply.optString("failure", ""))) return new Send(Kind.REFUSED, null, null, "not_castable");
             if (ok && "sent".equals(state)) {
                 JSONObject share = reply.optJSONObject("share");
+                if (share != null && "journal".equals(share.optString("kind", ""))) return new Send(Kind.SENT, null, "journal", null);
                 String job = share == null ? null : share.optString("jobId", "");
                 String target = share == null ? null : share.optString("target", "");
                 boolean ours = job != null && job.matches("s[0-9a-f]{12}") && target != null && target.matches("[a-z0-9][a-z0-9-]{0,31}");

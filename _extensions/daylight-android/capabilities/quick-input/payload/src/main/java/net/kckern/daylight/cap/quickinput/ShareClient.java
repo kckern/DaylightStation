@@ -95,8 +95,12 @@ final class ShareClient {
         try {
             none.put("preview", JSONObject.NULL);
             String link = firstUrl(text);
-            if (link == null) return none;
-            final String url = backend.url("/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
+            String plain = text == null ? "" : text.trim();
+            if (link == null && plain.isEmpty()) return none;
+            // Text with no link is asked of the server too (?text=): it answers kind text, castable false.
+            final String url = backend.url(link == null
+                    ? "/api/v1/share/preview?text=" + URLEncoder.encode(plain.length() > 500 ? plain.substring(0, 500) : plain, "UTF-8")
+                    : "/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
             Http.Reply reply;
             try { reply = within(previewMs, () -> http.get(url)); }
             catch (java.util.concurrent.TimeoutException slow) { return none; }
@@ -107,6 +111,17 @@ final class ShareClient {
             copyString(body, out, "title", 300);
             copyString(body, out, "channel", 200);
             copyString(body, out, "thumbnail", 600);
+            // Where it can go: castable false (a page, a Plex link, a note) names the Journal (destination null: nowhere to save).
+            if (body.opt("castable") instanceof Boolean && !body.getBoolean("castable")) {
+                out.put("kind", "text").put("castable", false);
+                JSONObject dest = body.optJSONObject("destination");
+                String id = dest == null ? "" : dest.optString("id", ""), label = dest == null ? "" : dest.optString("label", "");
+                if (WORD.matcher(id).matches()) {
+                    out.put("destination", new JSONObject().put("id", id).put("label", label.isEmpty() ? id : (label.length() > 40 ? label.substring(0, 40) : label)));
+                }
+                return Replies.ok().put("preview", out);
+            }
+            if (link == null) return none;
             Object d = body.opt("durationSec");
             if (d instanceof Number && ((Number) d).doubleValue() > 0) out.put("durationSec", ((Number) d).intValue());
             if (out.length() == 0) return none;
@@ -186,7 +201,8 @@ final class ShareClient {
                 JSONObject receipt = IntakeJson.parse(reply.body);
                 if (Boolean.TRUE.equals(receipt.opt("ok")) && receipt.opt("duplicate") instanceof Boolean && inputId.equals(receipt.opt("inputId"))) {
                     JSONObject out = Replies.ok().put("state", "sent").put("duplicate", receipt.getBoolean("duplicate"));
-                    out.put("share", shareOf(receipt.optJSONObject("share")));
+                    JSONObject sh = receipt.optJSONObject("share");
+                    out.put("share", sh != null && "journal".equals(sh.optString("kind", "")) ? new JSONObject().put("kind", "journal") : shareOf(sh));
                     return out;
                 }
             } catch (JSONException notAReceipt) {
@@ -195,6 +211,13 @@ final class ShareClient {
             return queued();
         }
         String code = errorOf(reply.body);
+        // The journal is down or its allowance is used: said at once, not queued.
+        if (reply.status == 503 && dest.route.endsWith("/to/journal/text")) {
+            return new JSONObject().put("ok", false).put("state", "failed").put("reason", "unavailable");
+        }
+        if (reply.status == 422 && "not-castable".equals(failureOf(reply.body))) {
+            return new JSONObject().put("ok", false).put("state", "refused").put("reason", "not_castable");
+        }
         if (reply.status == 422 && ("unusable_input".equals(code) || "empty_transcription".equals(code))) {
             return refused(reply.body, text, inputId);
         }
@@ -224,6 +247,15 @@ final class ShareClient {
         return new JSONObject().put("kind", WORD.matcher(kind).matches() ? kind : "video")
                 .put("provider", WORD.matcher(provider).matches() ? provider : "")
                 .put("jobId", job).put("target", target);
+    }
+
+    private static String failureOf(String body) {
+        try {
+            Object e = IntakeJson.parse(body).opt("failure");
+            return e instanceof String ? (String) e : null;
+        } catch (JSONException notJson) {
+            return null;
+        }
     }
 
     private static String errorOf(String body) {

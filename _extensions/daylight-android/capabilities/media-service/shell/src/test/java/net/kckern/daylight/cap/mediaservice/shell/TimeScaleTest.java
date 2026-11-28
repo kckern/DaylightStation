@@ -115,4 +115,42 @@ public class TimeScaleTest {
         List<TimeScale.Mark> shown = TimeScale.drawable(s.labels, px, 1f, W, 0, 0, null);
         assertTrue(shown.size() >= s.labels.size() - 1);
     }
+
+    @Test public void restIntervalsAreRoundAndGrowWithTheLength() {
+        assertEquals(30 * TimeScale.S, TimeScale.restInterval(90 * TimeScale.S));
+        assertEquals(2 * TimeScale.M, TimeScale.restInterval(8 * TimeScale.M));
+        assertEquals(5 * TimeScale.M, TimeScale.restInterval(25 * TimeScale.M));
+        assertEquals(10 * TimeScale.M, TimeScale.restInterval(50 * TimeScale.M));
+        assertEquals(30 * TimeScale.M, TimeScale.restInterval(116 * TimeScale.M));
+        assertEquals(TimeScale.H, TimeScale.restInterval(5 * TimeScale.H));
+    }
+
+    @Test public void aTwoHourFilmIsLabelledEveryHalfHourNotAtTheEnds() {
+        java.util.List<TimeScale.Mark> m = TimeScale.restLabels(116 * TimeScale.M + 20 * TimeScale.S, 900, 60, 90);
+        assertEquals(3, m.size());
+        assertEquals("0:30", m.get(0).label);
+        assertEquals("1:00", m.get(1).label);
+        assertEquals("1:30", m.get(2).label);
+    }
+
+    @Test public void atMostFiveLabelsAndNoneOverlapTheEndLabels() {
+        java.util.List<TimeScale.Mark> m = TimeScale.restLabels(10 * TimeScale.H, 900, 60, 90);
+        assertTrue(m.size() <= TimeScale.MAX_REST_LABELS);
+        for (TimeScale.Mark k : m) {
+            assertTrue(k.x * 900 >= 90);
+            assertTrue((1 - k.x) * 900 >= 90);
+        }
+    }
+
+    @Test public void aNarrowBarDoublesTheIntervalRatherThanOverlap() {
+        java.util.List<TimeScale.Mark> wide = TimeScale.restLabels(116 * TimeScale.M, 900, 60, 90);
+        java.util.List<TimeScale.Mark> narrow = TimeScale.restLabels(116 * TimeScale.M, 300, 60, 90);
+        assertTrue(narrow.size() < wide.size() || narrow.isEmpty());
+    }
+
+    @Test public void anUnderHourItemUsesMinuteLabelsAndAShortClipHasNone() {
+        java.util.List<TimeScale.Mark> m = TimeScale.restLabels(25 * TimeScale.M, 900, 60, 90);
+        assertEquals("5:00", m.get(0).label);
+        assertTrue(TimeScale.restLabels(30 * TimeScale.S, 900, 60, 90).isEmpty());
+    }
 }

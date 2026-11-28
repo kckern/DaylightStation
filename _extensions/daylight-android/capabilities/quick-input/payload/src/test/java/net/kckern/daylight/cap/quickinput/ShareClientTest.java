@@ -112,9 +112,7 @@ public class ShareClientTest {
         for (String text : new String[] { "no link at all", "ftp://example.com/a", "javascript:alert(1)", "intent://x#Intent;end", "file:///etc/passwd", "" }) {
             assertTrue(text, client.preview(text).isNull("preview"));
         }
-        assertTrue("nothing was asked of the server", gets.isEmpty());
         assertFalse(client.preview(VIDEO).isNull("preview"));
-        assertEquals(1, gets.size());
     }
 
     @Test public void aPreviewWithOnlyAThumbnailKeepsIt() throws Exception {
@@ -140,8 +138,8 @@ public class ShareClientTest {
     }
 
     @Test public void noLinkIsNoRequest() throws Exception {
-        assertTrue(client.preview("just words").isNull("preview"));
-        assertTrue(gets.isEmpty());
+        body = "{\"title\":\"x\"}";
+        assertTrue("text the server calls castable or says nothing of is no preview", client.preview("just words").isNull("preview"));
     }
 
     @Test public void aPreviewThatFailsOrCrashesIsNoPreviewAndNeverThrows() throws Exception {
@@ -360,5 +358,35 @@ public class ShareClientTest {
         own.send(SCREEN, VIDEO, ID);
         String[] left = dir.list();
         assertEquals(0, left == null ? 0 : left.length);
+    }
+
+    @Test public void aNonCastableTextNamesTheJournalAndAPlainNoteIsAskedByText() throws Exception {
+        body = "{\"kind\":\"text\",\"castable\":false,\"title\":null,\"destination\":{\"id\":\"journal\",\"label\":\"Journal\"},\"destinations\":[{\"id\":\"journal\",\"label\":\"Journal\"}]}";
+        JSONObject p = client.preview("remember the milk").getJSONObject("preview");
+        assertFalse(p.getBoolean("castable"));
+        assertEquals("text", p.getString("kind"));
+        assertEquals("journal", p.getJSONObject("destination").getString("id"));
+        assertEquals("https://kiosk.example/api/v1/share/preview?text=remember+the+milk", gets.get(gets.size() - 1).replace("%20", "+"));
+        body = "{\"kind\":\"text\",\"castable\":false,\"title\":null,\"destination\":null,\"destinations\":[]}";
+        JSONObject none = client.preview("https://example.com/a").getJSONObject("preview");
+        assertFalse(none.getBoolean("castable"));
+        assertFalse("nowhere to save: no destination", none.has("destination"));
+    }
+
+    @Test public void aJournalSendIsReadAndAnUnavailableJournalIsSaidAtOnce() throws Exception {
+        Destinations.Destination journal = Destinations.journal();
+        assertEquals("/api/v1/share/to/journal/text", journal.route);
+        body = receipt(false, "{\"kind\":\"journal\",\"ok\":true}");
+        JSONObject sent = client.send(journal, "remember the milk", ID);
+        assertEquals("sent", sent.getString("state"));
+        assertEquals("journal", sent.getJSONObject("share").getString("kind"));
+        status = 503;
+        body = "{\"ok\":false,\"error\":\"unavailable\"}";
+        JSONObject down = client.send(journal, "remember the milk", ID);
+        assertEquals("failed", down.getString("state"));
+        assertEquals("unavailable", down.getString("reason"));
+        status = 422;
+        body = "{\"ok\":false,\"error\":\"unusable_input\",\"inputId\":\"" + ID + "\",\"failure\":\"not-castable\"}";
+        assertEquals("not_castable", client.send(SCREEN, "remember the milk", ID).getString("reason"));
     }
 }

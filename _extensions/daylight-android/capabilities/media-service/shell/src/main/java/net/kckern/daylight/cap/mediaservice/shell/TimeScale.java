@@ -186,6 +186,51 @@ final class TimeScale {
         return out;
     }
 
+    /** The labelled marks of a bar at rest (no chapters): a round interval chosen from the length. */
+    static long restInterval(long durationMs) {
+        if (durationMs <= 2 * M) return 30 * S;
+        if (durationMs <= 10 * M) return 2 * M;
+        if (durationMs <= 30 * M) return 5 * M;
+        if (durationMs <= H) return 10 * M;
+        if (durationMs <= 3 * H) return 30 * M;
+        return H;
+    }
+
+    static final int MAX_REST_LABELS = 5;
+
+    /**
+     * At most {@link #MAX_REST_LABELS} labelled marks at round times (no mark at 0 or the end), each at least
+     * {@code minGapPx} from its neighbours and {@code endReservePx} from the bar's two ends (where the elapsed
+     * and remaining times sit); when too many would not fit, the interval doubles. Labels are clock time,
+     * "0:30" and "1:30" on an hour or more, "5:00" under: the same form as the elapsed and remaining labels.
+     */
+    static List<Mark> restLabels(long durationMs, float widthPx, float minGapPx, float endReservePx) {
+        List<Mark> out = new ArrayList<>();
+        if (durationMs < 60 * S || widthPx <= 0) return out;
+        long step = restInterval(durationMs);
+        for (int tries = 0; tries < 6; tries++, step *= 2) {
+            out.clear();
+            for (long t = step; t < durationMs; t += step) {
+                float x = t / (float) durationMs;
+                float px = x * widthPx;
+                if (px < endReservePx || widthPx - px < endReservePx) continue;
+                if (!out.isEmpty() && px - out.get(out.size() - 1).x * widthPx < minGapPx) { out.clear(); out.add(null); break; }
+                out.add(new Mark(t, x, restLabel(t, durationMs)));
+            }
+            if (!out.isEmpty() && out.get(0) == null) continue;
+            if (out.size() <= MAX_REST_LABELS) return out;
+        }
+        out.clear();
+        return out;
+    }
+
+    /** "1:30" on an hour or more, "5:00" or "0:30" under. */
+    static String restLabel(long ms, long durationMs) {
+        long s = Math.max(0, ms / 1000);
+        if (durationMs >= H) return String.format(java.util.Locale.ROOT, "%d:%02d", s / 3600, (s % 3600) / 60);
+        return String.format(java.util.Locale.ROOT, "%d:%02d", s / 60, s % 60);
+    }
+
     /** A label: words on the whole bar ("45 m", "2 h", "2 h 30"), clock time in the zoom ("1:42"; "42:30" under an hour). */
     static String label(long ms, long durationMs, Style style) {
         long s = Math.max(0, ms / 1000);

@@ -302,4 +302,11 @@ public class ShareSheetStateTest {
         assertEquals(ShareDecision.Route.JOURNAL, s.route("remember this"));
         assertEquals(ShareDecision.Route.SCREENS, s.route("https://youtu.be/dQw4w9WgXcQ"));
     }
+
+    @Test public void aNonCastableShareWithNoDestinationHasNowhereToBeSaved() {
+        s.previewRoute(false, null, null);
+        s.previewFailed();
+        assertFalse(s.journalConfigured());
+        assertFalse(s.canSend());
+    }
 }

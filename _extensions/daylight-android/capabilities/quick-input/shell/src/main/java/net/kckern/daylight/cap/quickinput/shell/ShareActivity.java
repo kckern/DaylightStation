@@ -428,9 +428,14 @@ public class ShareActivity extends Activity {
             // Not a video a screen can play: one action, saving it to the Journal; no screens list.
             String label = state.journalLabel();
             if (state.send() == ShareSheetState.Send.FAILED) {
-                TextView why = CaptureUi.text(this, ShareDecision.failedWords(label), Type.BODY, t.attention, true);
-                why.setContentDescription(ShareDecision.failedWords(label));
+                TextView why = CaptureUi.text(this, ShareDecision.failedWords(label, state.failure()), Type.BODY, t.attention, true);
+                why.setContentDescription(ShareDecision.failedWords(label, state.failure()));
                 layout.addView(spaced(why, 12));
+            }
+            if (!state.journalConfigured()) {
+                layout.addView(spaced(CaptureUi.text(this, "Can\u2019t play this on a screen", Type.BODY, t.inkMuted, false), 16));
+                addCancel();
+                return;
             }
             boolean busy = state.send() == ShareSheetState.Send.SENDING;
             String words = busy ? "Saving\u2026" : ShareDecision.saveWords(label);
@@ -651,6 +656,22 @@ public class ShareActivity extends Activity {
 
     /** A small picture from an https address, or null. Never more than 2 MB, and never an address that is not https. */
     static Bitmap fetchThumbnail(String address) {
+        if (net.kckern.daylight.shellkit.YoutubeThumb.isYtimg(address)) {
+            for (String candidate : net.kckern.daylight.shellkit.YoutubeThumb.candidates(address)) {
+                Bitmap b = fetchOne(candidate);
+                if (b == null) continue;
+                if (net.kckern.daylight.shellkit.YoutubeThumb.letterboxed(candidate, b.getWidth(), b.getHeight())) {
+                    int[] box = net.kckern.daylight.shellkit.YoutubeThumb.centreSixteenByNine(b.getWidth(), b.getHeight());
+                    b = Bitmap.createBitmap(b, box[0], box[1], box[2], box[3]);
+                }
+                return b;
+            }
+            return null;
+        }
+        return fetchOne(address);
+    }
+
+    private static Bitmap fetchOne(String address) {
         if (address == null || !address.regionMatches(true, 0, "https://", 0, 8)) return null;
         java.net.HttpURLConnection c = null;
         try {

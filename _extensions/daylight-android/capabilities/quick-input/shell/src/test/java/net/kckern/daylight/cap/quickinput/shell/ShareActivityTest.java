@@ -157,8 +157,8 @@ public class ShareActivityTest {
     @Test public void theHandoffCoverIsThePreviewsThenTheLinksOwnThenNone() {
         ShareAnswers.Preview p = new ShareAnswers.Preview("T", "C", "https://h/p.jpg", 10);
         assertEquals("https://h/p.jpg", ShareActivity.Finish.cover(p, "https://youtu.be/dQw4w9WgXcQ"));
-        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", ShareActivity.Finish.cover(null, "https://youtu.be/dQw4w9WgXcQ"));
-        assertEquals("a preview with no picture falls to the link", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", ShareActivity.Finish.cover(null, "https://youtu.be/dQw4w9WgXcQ"));
+        assertEquals("a preview with no picture falls to the link", "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
                 ShareActivity.Finish.cover(new ShareAnswers.Preview("T", null, null, -1), "https://youtu.be/dQw4w9WgXcQ"));
         assertNull(ShareActivity.Finish.cover(null, "https://example.com/x"));
     }

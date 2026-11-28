@@ -110,8 +110,14 @@ final class Destinations {
     }
 
     /** Whether a destination id is one the share sheet sends to: This phone, "share" or "share-<target>". */
+    /** Where text no screen can play is saved (the share sheet's failover): the journal's own share route. */
+    static final String JOURNAL_ID = "journal";
+
+    /** The journal's share route (the failover for text no screen can play); never a configured destination. */
+    static Destination journal() { return new Destination(JOURNAL_ID, "Journal", Kind.TEXT, "/api/v1/share/to/journal/text"); }
+
     static boolean isShare(String id) {
-        return id != null && (ShareDestinations.PHONE_ID.equals(id) || id.equals(SHARE_PREFIX) || id.startsWith(SHARE_PREFIX + "-"));
+        return id != null && (JOURNAL_ID.equals(id) || ShareDestinations.PHONE_ID.equals(id) || id.equals(SHARE_PREFIX) || id.startsWith(SHARE_PREFIX + "-"));
     }
 
     /** The prefix of a destination that takes shares from other apps (the share sheet). */

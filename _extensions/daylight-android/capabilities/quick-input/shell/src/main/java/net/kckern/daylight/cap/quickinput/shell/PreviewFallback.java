@@ -57,6 +57,6 @@ final class PreviewFallback {
                 if (id == null && pair.startsWith("v=") && ID.matcher(pair.substring(2)).matches()) id = pair.substring(2);
             }
         }
-        return new PreviewFallback("YouTube video", id == null ? null : "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg");
+        return new PreviewFallback("YouTube video", id == null ? null : net.kckern.daylight.shellkit.YoutubeThumb.best(id));
     }
 }

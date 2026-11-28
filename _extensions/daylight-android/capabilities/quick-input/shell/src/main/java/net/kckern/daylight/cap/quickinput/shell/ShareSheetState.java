@@ -81,6 +81,8 @@ final class ShareSheetState {
     void previewRoute(boolean castable, String destinationId, String destinationLabel) {
         if (send != Send.IDLE) return;
         this.castable = castable;
+        // A non-castable share with no destination named has nowhere to be saved.
+        journalConfigured = castable || !blank(destinationId);
         if (!blank(destinationId)) journalId = destinationId.trim();
         if (!blank(destinationLabel)) journalLabel = destinationLabel.trim();
     }
@@ -90,6 +92,11 @@ final class ShareSheetState {
         lastRoute = ShareDecision.of(castable, preview == Preview.LOADING, text);
         return lastRoute;
     }
+
+    private boolean journalConfigured = true;
+
+    /** False when the backend named no destination for a non-castable share: say so, offer no Save. */
+    boolean journalConfigured() { return journalConfigured; }
 
     private ShareDecision.Route lastRoute = ShareDecision.Route.UNDECIDED;
 
@@ -189,7 +196,7 @@ final class ShareSheetState {
     // ── send ──────────────────────────────────────────────────────────────────
 
     boolean canSend() {
-        return (send == Send.IDLE || send == Send.FAILED) && (lastRoute == ShareDecision.Route.JOURNAL || chosen() != null);
+        return (send == Send.IDLE || send == Send.FAILED) && ((lastRoute == ShareDecision.Route.JOURNAL && journalConfigured) || chosen() != null);
     }
 
     /** The owner tapped Send. False when there is nothing to send to or one is already out. */

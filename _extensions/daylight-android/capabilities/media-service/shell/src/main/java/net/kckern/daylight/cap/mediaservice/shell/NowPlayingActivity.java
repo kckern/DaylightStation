@@ -304,6 +304,7 @@ public class NowPlayingActivity extends Activity {
         base = DaylightTheme.of(this);
         theme = base;
         timeDisplay = TrackDetail.TimeDisplay.of(prefs().getString("time", ""));
+        ScreenShareHint.persistTo(new java.io.File(getFilesDir(), "share-hints.json"));
         buildViews();
         chooseInitialTarget(getIntent(), saved);
         // A start this screen was opened for runs once: not again on a rotation, a recreation
