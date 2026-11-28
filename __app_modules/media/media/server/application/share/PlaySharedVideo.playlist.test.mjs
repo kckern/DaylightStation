@@ -34,13 +34,13 @@ function source({ count = 5, list = true, titles = null } = {}) {
   };
 }
 
-function build({ src = source(), load = vi.fn(async () => ({ ok: true })), maxConcurrentFetches = 2, notify = vi.fn(async () => {}), current = () => null } = {}) {
+function build({ src = source(), stop = vi.fn(async () => {}), schedule = () => {}, load = vi.fn(async () => ({ ok: true })), maxConcurrentFetches = 2, notify = vi.fn(async () => {}), current = () => null } = {}) {
   let n = 0;
   let now = 1_000_000;
   const jobs = new ShareJobs({ clock: () => now, newId: () => `s${String(++n).padStart(12, '0')}` });
   const useCase = new PlaySharedVideo({
-    jobs, sources: [src], screens: { load, stop: vi.fn(async () => {}), current }, notify, logger: quiet(), clock: () => now,
-    schedule: () => {}, maxConcurrentFetches, quickstartMinSec: 10_000_000,
+    jobs, sources: [src], screens: { load, stop, current }, notify, logger: quiet(), clock: () => now,
+    schedule, maxConcurrentFetches, quickstartMinSec: 10_000_000,
   });
   return { useCase, src, load, jobs, notify, advance: (ms) => { now += ms; } };
 }
@@ -379,5 +379,29 @@ describe('the preview for a client that does not advertise playlists', () => {
     const video = await useCase.preview(`https://www.youtube.com/watch?v=${ids(5)[1]}&list=${PL}`);
     expect(video.kind).toBe('video');
     expect(video.playlist).toBeUndefined();
+  });
+});
+
+describe('a prefetched item that fails does not stop the whole queue', () => {
+  it('the 8 s failure backstop is skipped for a playlist job (the queue\'s own abandon handles it), kept for a single share', async () => {
+    const scheduled = [];
+    const stop = vi.fn(async () => {});
+    const src = source({ count: 4 });
+    const { useCase } = build({ src, stop, schedule: (fn, ms) => scheduled.push({ fn, ms }), current: () => 'share:pl-x:0' });
+    const out = await useCase.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'tv' });
+    await flush();
+    src.calls[1].fail();                       // the prefetched NEXT item is private
+    await flush();
+    scheduled.filter((x) => x.ms === 8000).forEach((x) => x.fn());
+    await flush();
+    expect(stop).not.toHaveBeenCalled();
+    expect(out.kind).toBe('playlist');
+    // a single share still gets it
+    const single = useCase.accept({ url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz', target: 'office' });
+    await flush();
+    src.calls.at(-1).fail();
+    await flush();
+    expect(scheduled.some((x) => x.ms === 8000 && x !== undefined)).toBe(true);
+    expect(single.kind).toBe('video');
   });
 });

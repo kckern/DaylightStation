@@ -241,19 +241,34 @@ export function usePlaylistItemJob(contentId) {
     let cancelled = false;
     let timer = null;
     const startedAt = Date.now();
+    // A 429 waits as the server says and does not spend the give-up time.
+    let waited429 = 0;
     let attempt = 0;
     const give = (why) => {
       logger().warn('share-intro.playlist-item-gone', { playlistId: item.playlistId, index: item.index, why });
       if (why === 'not-found') goneQueues.add(item.playlistId);
-      if (!cancelled) setResolved({ key, jobId: null, gone: true });
+      if (!cancelled) setResolved({ key, jobId: null, gone: true, queueGone: why === 'not-found' });
     };
     const ask = async () => {
       if (cancelled) return;
       try {
         const r = await daylightApiResponse(`/api/v1/share/playlists/${item.playlistId}/items/${item.index}/job`, { method: 'POST' });
         if (r.status === 404) return give('not-found');
+        if (r.status === 429) {
+          const secs = Number(r.headers?.get?.('Retry-After'));
+          const ms = Math.min(120_000, Math.max(1000, (Number.isFinite(secs) ? secs : 5) * 1000));
+          waited429 += ms;
+          timer = setTimeout(ask, ms);
+          return;
+        }
         if (r.ok) {
           const body = await r.json();
+          // Only {i, i+1} of this playlist stay remembered: skipping back asks again rather than flashing a superseded job.
+          for (const k of [...playlistJobs.keys()]) {
+            if (!k.startsWith(`${item.playlistId}:`)) continue;
+            const n = Number(k.slice(item.playlistId.length + 1));
+            if (n !== item.index && n !== item.index + 1) playlistJobs.delete(k);
+          }
           playlistJobs.set(key, body.jobId);
           if (!cancelled) setResolved({ key, jobId: body.jobId, gone: false });
           return;
@@ -262,7 +277,7 @@ export function usePlaylistItemJob(contentId) {
       } catch (error) {
         logger().warn('share-intro.playlist-item-failed', { playlistId: item.playlistId, index: item.index, error: error?.message });
       }
-      if (Date.now() - startedAt >= SHARE_FAILING_GIVE_UP_MS) return give('gave-up');
+      if (Date.now() - startedAt - waited429 >= SHARE_FAILING_GIVE_UP_MS) return give('gave-up');
       timer = setTimeout(ask, backoffMs(attempt++));
     };
     ask();
@@ -291,14 +306,14 @@ export function useShareIntro({ media }) {
   useEffect(() => {
     setAbandon(false);
     if ((!jobId && !itemGone) || !failed) return undefined;
-    // The rest of a queue whose playlist is gone does not each wait out the failed scene.
-    const wait = itemGone && playlistItem.queueGone ? 0 : SHARE_FAILED_SHOW_MS;
+    // A queue whose playlist is gone is cleared once (after this one failed scene), not advanced item by item.
+    const queue = itemGone && playlistItem.queueGone;
     const t = setTimeout(() => {
-      logger().warn('share-intro.abandon', { jobId, gone: gone || itemGone });
-      setAbandon(true);
-    }, wait);
+      logger().warn('share-intro.abandon', { jobId, gone: gone || itemGone, queue });
+      setAbandon(queue ? 'queue' : true);
+    }, SHARE_FAILED_SHOW_MS);
     return () => clearTimeout(t);
-  }, [jobId, failed, gone, itemGone]);
+  }, [jobId, failed, gone, itemGone, playlistItem.queueGone]);
 
   // A lost job still shows the failed scene: with no logo from the server, none is drawn.
   const render = useCallback(

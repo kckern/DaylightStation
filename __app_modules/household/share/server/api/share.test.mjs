@@ -471,10 +471,11 @@ describe('share routes', () => {
       expect(handler.playlistItem).not.toHaveBeenCalled();
     });
 
-    it('a stuck client cannot churn jobs: more than 60 asks a minute for one playlist is a 429', async () => {
+    it('a stuck client cannot churn jobs: more than 60 DIFFERENT-item asks a minute is a 429; repeating one item is idempotent and free', async () => {
       const { app } = build();
+      for (let i = 0; i < 100; i += 1) expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/0/job')).status).toBe(200);
       let last;
-      for (let i = 0; i < 62; i += 1) last = await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/0/job');
+      for (let i = 0; i < 70; i += 1) last = await request(app).post(`/api/v1/share/playlists/pl-0a1b2c3d/items/${i % 2}/job`);
       expect(last.status).toBe(429);
       expect(last.headers['retry-after']).toBe('60');
     });

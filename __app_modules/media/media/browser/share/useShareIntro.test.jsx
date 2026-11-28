@@ -7,7 +7,7 @@ vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({
   daylightApiResponse: vi.fn(async () => {
     const next = answers.length > 1 ? answers.shift() : answers[0];
     if (next.throws) throw new Error('network down');
-    return { ok: next.status === 200, status: next.status, json: async () => next.body };
+    return { ok: next.status === 200, status: next.status, headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? (next.retryAfter ?? null) : null) }, json: async () => next.body };
   }),
 }));
 
@@ -379,7 +379,7 @@ describe('a playlist item whose job cannot be created', () => {
   beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetPlaylistJobsForTests(); vi.stubGlobal('Image', FakeImage); });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('a 404 (the playlist is gone after a restart) goes to the failed scene and ABANDONS; the rest of that queue abandons at once without asking again', async () => {
+  it('a 404 (the playlist is gone after a restart) shows ONE failed scene, then abandons the QUEUE (not item by item); later items do not ask again', async () => {
     const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
     daylightApiResponse.mockClear();
     answerSeq({ status: 404, body: { state: 'gone' } });
@@ -388,16 +388,61 @@ describe('a playlist item whose job cannot be created', () => {
       const first = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
       expect(first.result.current).toMatchObject({ holdRequest: true, abandon: false });
       await waitFor(() => expect(first.result.current.status).toBe('none'));
+      expect(first.result.current.abandon).toBe(false);                     // the scene is shown first
       await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
-      await waitFor(() => expect(first.result.current.abandon).toBe(true));
+      await waitFor(() => expect(first.result.current.abandon).toBe('queue'));
       const asked = daylightApiResponse.mock.calls.length;
-      // the next item of the same queue: no new ask, abandoned straight away
+      // an item of the same queue that still mounts: no new ask, and it too says "the queue", after the scene, never at once
       const second = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:2' } }));
-      await waitFor(() => expect(second.result.current.abandon).toBe(true), { timeout: 500 });
+      await waitFor(() => expect(second.result.current.status).toBe('none'));
+      expect(second.result.current.abandon).toBe(false);
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(second.result.current.abandon).toBe('queue'));
       expect(daylightApiResponse.mock.calls.length).toBe(asked);
     } finally { vi.useRealTimers(); }
   });
 
+  it('giving up on ONE item (the job route keeps failing) advances past it, not the whole queue', async () => {
+    answerSeq({ status: 503, body: {} });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:4' } }));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILING_GIVE_UP_MS + 10_000);
+      await waitFor(() => expect(result.current.status).toBe('none'));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(result.current.abandon).toBe(true));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a 429 waits as long as Retry-After says WITHOUT spending the give-up time', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq({ status: 429, body: {}, retryAfter: '30' }, { status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILING_GIVE_UP_MS - 5_000);   // more than one 429 wait inside the give-up window
+      expect(result.current.status).not.toBe('none');                        // not given up
+      await vi.advanceTimersByTimeAsync(40_000);
+      await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a successful ask forgets remembered jobs outside {i, i+1} of that playlist (skipping back never flashes a superseded job)', async () => {
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 1, count: 9 } }, job('ready', 1),
+      { status: 200, body: { jobId: 's000000000005', index: 5, count: 9 } }, job('ready', 1),
+      { status: 200, body: { jobId: 's000000000001', index: 1, count: 9 } }, job('ready', 1));
+    const one = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    await waitFor(() => expect(one.result.current.status).toBe('ready'));
+    one.unmount();
+    const five = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:5' } }));
+    await waitFor(() => expect(five.result.current.status).toBe('ready'));
+    five.unmount();
+    // back to item 1: its remembered job was dropped when item 5 resolved, so the hook asks again and holds
+    const back = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    expect(back.result.current.holdRequest).toBe(true);
+  });
   it('any other failure is retried with a backoff, and the item plays when a retry succeeds', async () => {
     answerSeq({ status: 503, body: {} }, { status: 503, body: {} }, { status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));

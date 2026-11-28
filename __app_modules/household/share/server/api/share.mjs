@@ -25,7 +25,7 @@
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
 import { streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
-import { quickInputRoute, quickInputPreflight } from '../../../../../__capabilities/quick-input/server/api.mjs';
+import { quickInputRoute, quickInputPreflight, parseClientFeatures } from '../../../../../__capabilities/quick-input/server/api.mjs';
 
 /** A device id the site's own requests carry (`X-Daylight-Device`), as the screen's note may name it. */
 const ORIGIN_DEVICE_ID = /^(fleet|browser|ephemeral):[A-Za-z0-9._-]{1,96}$/;
@@ -110,7 +110,7 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     } catch { /* not a URL: maybe plain text below */ }
     if (!url && !plainText) return res.status(400).json({ error: 'bad url' });
     res.set('Cache-Control', 'no-store');
-    const features = String(req.get('X-Daylight-Share-Features') ?? '').split(',').map((f) => f.trim().toLowerCase()).filter(Boolean);
+    const features = parseClientFeatures(req.get('X-Daylight-Share-Features'));
     const preview = url ? await shareRouter.preview(url, { features }) : null;
     if (preview) return res.json(preview);
     // Nothing casts it: what the share sheet offers instead (the default destination), never a refusal.
@@ -191,19 +191,21 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
   // The queue reached an item: its job is created now (idempotent), and the next item's. The screen's intro asks this.
   // Bounded per playlist (a stuck client must not churn jobs): 60 asks a minute.
   const asks = new Map();
-  const tooMany = (pl) => {
+  // Only asks that CHANGE the item count: the same item again is idempotent and free.
+  const tooMany = (pl, index) => {
     const now = Date.now();
-    const recent = (asks.get(pl) ?? []).filter((t) => now - t < 60_000);
-    recent.push(now);
-    asks.set(pl, recent);
+    const state = asks.get(pl) ?? { last: null, times: [] };
+    state.times = state.times.filter((t) => now - t < 60_000);
+    if (index !== state.last) { state.times.push(now); state.last = index; }
+    asks.set(pl, state);
     if (asks.size > 100) asks.delete(asks.keys().next().value);
-    return recent.length > 60;
+    return state.times.length > 60;
   };
   router.post('/playlists/:pl/items/:i/job', (req, res) => {
     const p = playlistParams(req);
     if (!p) return res.status(400).json({ error: 'bad playlist item' });
     res.set('Cache-Control', 'no-store');
-    if (tooMany(p.pl)) return res.status(429).set('Retry-After', '60').json({ error: 'too many asks' });
+    if (tooMany(p.pl, p.index)) return res.status(429).set('Retry-After', '60').json({ error: 'too many asks' });
     const r = shareRouter.playlistItem(p.pl, p.index);
     return r ? res.json({ jobId: r.jobId, index: r.index, count: r.count }) : res.status(404).json({ state: 'gone' });
   });

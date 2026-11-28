@@ -1023,7 +1023,8 @@ export class PlaySharedVideo {
     // The scene shows the failure and lets go by itself; stopping the screen is the backstop.
     // The target is read from the job, which a retry may have moved; the phone has no screen to stop.
     const target = before.target;
-    if (stage === 'fetch' && target && target !== PHONE_TARGET) {
+    // A playlist job is excluded: the guarded stop would end the WHOLE queue for one prefetched item.
+    if (stage === 'fetch' && target && target !== PHONE_TARGET && !before.playlist) {
       this.#schedule(() => this.#stopScreen(job.id, target), this.#failureHoldMs);
     }
     const inPlaylist = before.playlist ? this.#playlists.get(before.playlist.id) : null;

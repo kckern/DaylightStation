@@ -332,3 +332,11 @@ test('the features a client advertises reach the bot, lower-cased and bounded; j
   await request(app).post('/in').query({ user: 'user_1' }).set('Content-Type', TYPE.text).set('X-Daylight-Device', 'fleet:phone').set('X-Daylight-Input-Id', 'i7').set('X-Daylight-Share-Features', 'Playlist, ,bad feature!, ok-1').send('hello');
   assert.deepEqual(seen.commands.at(-1).clientFeatures, ['playlist', 'ok-1']);
 });
+
+test('one parser for the advertised features, used by every route that reads them', async () => {
+  const { parseClientFeatures } = await import('./clientFeatures.mjs');
+  assert.deepEqual(parseClientFeatures('Playlist, ,bad feature!, ok-1'), ['playlist', 'ok-1']);
+  assert.deepEqual(parseClientFeatures(undefined), []);
+  assert.deepEqual(parseClientFeatures('a,b,c,d,e,f,g,h,i,j'), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+  assert.deepEqual(parseClientFeatures('x'.repeat(40)), []);
+});
