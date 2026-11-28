@@ -2915,6 +2915,7 @@ const Player = forwardRef(function Player(props, ref) {
       }
       else if (setting === 'repeat') { setRepeatMode(value); setIsContinuous(value === 'all'); }
       else if (setting === 'volume') setOwnerVolume(Math.max(0, Math.min(1, Number(value) / 100)));
+      else if (setting === 'playbackRate') setOwnerPlaybackRate(Number(value));
       playbackLog('remote-config-applied', { setting, value });
       return;
     }
@@ -3077,7 +3078,7 @@ const Player = forwardRef(function Player(props, ref) {
     }
 
     pushOnDeck(item, { displaceToQueue: !!onDeckCfg?.displace_to_queue });
-  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
+  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, setOwnerPlaybackRate, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
 
   // Register once in mount order while the ref supplies the latest stateful
   // callback. Re-registering on every queue change would let a background

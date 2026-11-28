@@ -39,7 +39,7 @@ describe('session control enums', () => {
   });
   it('adds the session command kind and the three session settings additively', () => {
     expect(COMMAND_KINDS).toContain('session');
-    expect(CONFIG_SETTINGS).toEqual(['shuffle', 'repeat', 'shader', 'volume', 'addOnly', 'endOfQueue', 'stopAfterCurrent']);
+    expect(CONFIG_SETTINGS).toEqual(['shuffle', 'repeat', 'shader', 'volume', 'playbackRate', 'addOnly', 'endOfQueue', 'stopAfterCurrent']);
   });
 });
 

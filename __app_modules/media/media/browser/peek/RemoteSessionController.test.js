@@ -616,6 +616,18 @@ describe('RemoteSessionController', () => {
     await p;
   });
 
+  it('setPlaybackRate PUTs the rate to the screen', async () => {
+    const { ackRouter, http, ctl } = setup();
+    const p = ctl.config.setPlaybackRate(1.5);
+    expect(http).toHaveBeenCalledWith(
+      'api/v1/device/tv/session/rate',
+      expect.objectContaining({ rate: 1.5, commandId: 'cmd-1' }),
+      'PUT'
+    );
+    ackRouter.resolve({ commandId: 'cmd-1', ok: true });
+    await p;
+  });
+
   it('position tier seeds from broadcasts and extrapolates while playing', () => {
     vi.useFakeTimers();
     try {
@@ -639,7 +651,7 @@ describe('RemoteSessionController', () => {
 
   it('capabilities distinguish on-demand, live, and unavailable seeking with a reason', () => {
     const { fleetStore, ctl } = setup();
-    const speed = { available: false, reason: 'Playback speed is not supported by tv' };
+    const speed = { available: true, reason: null };
     expect(ctl.capabilities).toEqual({
       seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed,
     });

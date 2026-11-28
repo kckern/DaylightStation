@@ -365,6 +365,8 @@ describe('ScreenActionHandler', () => {
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'shuffle', value: true }));
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'repeat', value: 'all' }));
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'volume', value: 40 }));
+      act(() => getActionBus().emit('media:config-set', { setting: 'playbackRate', value: 1.5, commandId: 'c4' }));
+      expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'playbackRate', value: 1.5 }));
       unmount();
     });
 

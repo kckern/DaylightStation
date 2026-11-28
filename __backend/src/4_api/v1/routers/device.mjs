@@ -615,6 +615,17 @@ export function createDeviceRouter({ fleetService, presenceService, sessionServi
     return mapCommand(await sessionService.config(req.params.deviceId, { setting: 'volume', value: level, commandId }), res);
   }));
 
+  // Playback speed on a screen (the peek / remote speed control).
+  router.put('/:deviceId/session/rate', asyncHandler(async (req, res) => {
+    if (!requireSessions(sessionService, res)) return;
+    const { rate, commandId } = req.body || {};
+    if (!nonEmpty(commandId)) return res.status(400).json(buildErrorBody({ error: 'commandId required (non-empty string)' }));
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0.25 || rate > 4) {
+      return res.status(400).json(buildErrorBody({ error: 'rate must be a number between 0.25 and 4' }));
+    }
+    return mapCommand(await sessionService.config(req.params.deviceId, { setting: 'playbackRate', value: rate, commandId }), res);
+  }));
+
   router.get('/:deviceId/on', asyncHandler(async (req, res) => {
     const result = await fleetService.powerOn(req.params.deviceId, req.query.display);
     return result.kind === 'not_found' ? notFound(res) : res.json(result.result);

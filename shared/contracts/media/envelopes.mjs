@@ -4,6 +4,8 @@ import {
   isKeepMusicParam,
   isQueueOp,
   isConfigSetting,
+  PLAYBACK_RATE_MIN,
+  PLAYBACK_RATE_MAX,
   isSystemAction,
   isInputAction,
   isInputDirection,
@@ -185,6 +187,12 @@ function validateCommandParams(command, params, errors) {
       case 'volume':
         if (!isIntInRange(p.value, 0, 100)) {
           errors.push('params.value: volume requires integer 0..100');
+        }
+        break;
+      case 'playbackRate':
+        if (typeof p.value !== 'number' || !Number.isFinite(p.value)
+          || p.value < PLAYBACK_RATE_MIN || p.value > PLAYBACK_RATE_MAX) {
+          errors.push(`params.value: playbackRate requires a number ${PLAYBACK_RATE_MIN}..${PLAYBACK_RATE_MAX}`);
         }
         break;
       case 'addOnly':

@@ -174,6 +174,19 @@ describe('validateCommandEnvelope — happy paths', () => {
     expect(validateCommandEnvelope(env).valid).toBe(true);
   });
 
+  it('accepts a config playbackRate envelope and rejects one out of range', () => {
+    const ok = buildCommandEnvelope({
+      targetDevice: 'tv-1', command: 'config', params: { setting: 'playbackRate', value: 1.5 }, commandId: 'c9r',
+    });
+    expect(validateCommandEnvelope(ok).valid).toBe(true);
+    for (const value of [0, 5, '2', null]) {
+      const bad = buildCommandEnvelope({
+        targetDevice: 'tv-1', command: 'config', params: { setting: 'playbackRate', value }, commandId: 'c9s',
+      });
+      expect(validateCommandEnvelope(bad).valid).toBe(false);
+    }
+  });
+
   it('accepts an adopt-snapshot envelope', () => {
     const env = buildCommandEnvelope({
       targetDevice: 'tv-1',

@@ -26,7 +26,7 @@ describe('command enums', () => {
     );
   });
   it('lists every config setting', () => {
-    expect(CONFIG_SETTINGS).toEqual(['shuffle', 'repeat', 'shader', 'volume', 'addOnly', 'endOfQueue', 'stopAfterCurrent']);
+    expect(CONFIG_SETTINGS).toEqual(['shuffle', 'repeat', 'shader', 'volume', 'playbackRate', 'addOnly', 'endOfQueue', 'stopAfterCurrent']);
   });
   it('lists every system action', () => {
     expect(SYSTEM_ACTIONS).toEqual(['reset', 'reload', 'sleep', 'wake']);

@@ -31,8 +31,12 @@ export const QUEUE_OPS = Object.freeze([
 // addOnly / endOfQueue / stopAfterCurrent are screen session flags
 // (RQ-PLAY-10, RQ-STEER-19, RQ-STEER-20); see sessionControls.mjs.
 export const CONFIG_SETTINGS = Object.freeze([
-  'shuffle', 'repeat', 'shader', 'volume', 'addOnly', 'endOfQueue', 'stopAfterCurrent',
+  'shuffle', 'repeat', 'shader', 'volume', 'playbackRate', 'addOnly', 'endOfQueue', 'stopAfterCurrent',
 ]);
+
+// Playback speed a remote may set on a screen (the Player's own range).
+export const PLAYBACK_RATE_MIN = 0.25;
+export const PLAYBACK_RATE_MAX = 4;
 
 // Optional `params.intent` on a transport command. `move` marks the stop that
 // takes playback away to another screen (claim / Move here), so the screen

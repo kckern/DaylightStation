@@ -30,7 +30,7 @@ function logger() {
  *   leave a screen note, and every playback command stamps its origin.
  */
 const SESSION_SETTINGS = new Set(['addOnly', 'endOfQueue', 'stopAfterCurrent']);
-const ORIGINLESS_SETTINGS = new Set(['volume', 'shader']);
+const ORIGINLESS_SETTINGS = new Set(['volume', 'shader', 'playbackRate']);
 
 export function useScreenCommands(wsConfig, actionBus, screenId, controls = null) {
   const controlsRef = useRef(controls);

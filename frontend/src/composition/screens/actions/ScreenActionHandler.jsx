@@ -404,16 +404,17 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
     logger().debug('media.queue-op.unhandled', { op, contentId: payload?.contentId });
   }, [showOverlay, dismissOverlay, isMediaDuplicate, itemActions, sessionSource, ensurePlaybackOwner]);
 
-  // --- Remote shuffle / repeat / volume (`config` command -> media:config-set) ---
+  // --- Remote shuffle / repeat / volume / playback speed (`config` command -> media:config-set) ---
   // Only the playback-config settings are handled here; shader and the session-control settings
   // (addOnly, endOfQueue, stopAfterCurrent) have their own paths and are ignored.
   const handleMediaConfigSet = useCallback((payload = {}) => {
     const { setting, value, commandId } = payload;
-    if (!['shuffle', 'repeat', 'volume'].includes(setting)) return;
+    if (!['shuffle', 'repeat', 'volume', 'playbackRate'].includes(setting)) return;
     const fail = (code, error) => getActionBus().emit('command-handler-error', { commandId, code, error });
     if (setting === 'shuffle' && typeof value !== 'boolean') return fail('INVALID_VALUE', 'shuffle requires a boolean');
     if (setting === 'repeat' && !['off', 'one', 'all'].includes(value)) return fail('INVALID_VALUE', 'repeat requires off|one|all');
     if (setting === 'volume' && !Number.isFinite(Number(value))) return fail('INVALID_VALUE', 'volume requires a number');
+    if (setting === 'playbackRate' && !(Number.isFinite(value) && value > 0)) return fail('INVALID_VALUE', 'playbackRate requires a positive number');
     const dispatched = getPlayerQueueOpRegistry().dispatch({ op: 'set-config', setting, value, commandId });
     logger().info('media.config-set.dispatched', { setting, value, dispatched });
     if (!dispatched) fail('QUEUE_OWNER_UNAVAILABLE', 'No player is available to apply this setting');

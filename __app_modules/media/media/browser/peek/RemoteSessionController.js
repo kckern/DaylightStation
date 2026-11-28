@@ -387,6 +387,11 @@ export function createRemoteSessionController({
         logCommand('setVolume', clamped);
         return send('PUT', `${base}/volume`, { level: clamped }, 'setVolume');
       },
+      setPlaybackRate: (rate) => {
+        const value = Math.max(0.25, Math.min(4, Number(rate) || 1));
+        logCommand('setPlaybackRate', value);
+        return send('PUT', `${base}/rate`, { rate: value }, 'setPlaybackRate');
+      },
     },
 
     // Screen session controls (P1, tech doc §4.9). Additive: published state
@@ -429,7 +434,7 @@ export function createRemoteSessionController({
 
     get capabilities() {
       const item = snapshot()?.currentItem;
-      const speed = { available: false, reason: `Playback speed is not supported by ${deviceId}` };
+      const speed = { available: true, reason: null };
       if (!item) return { seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed };
       if (item.isLive === true) {
         return {

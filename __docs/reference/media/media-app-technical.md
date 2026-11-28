@@ -1375,6 +1375,7 @@ on a menu is worse than none).
 | `PUT /api/v1/device/:id/session/repeat` | `{ mode: "off" \| "one" \| "all", commandId }` |
 | `PUT /api/v1/device/:id/session/shader` | `{ shader: string \| null, commandId }` |
 | `PUT /api/v1/device/:id/session/volume` | `{ level: int 0-10002, commandId }` |
+| `PUT /api/v1/device/:id/session/rate` | `{ rate: number 0.25-4, commandId }` — playback speed; the screen's Player applies it as the session rate (config setting `playbackRate`) |
 
 **Verified by:**
 - `__backend/tests/unit/suite/4_api/v1/routers/device.session-config.test.mjs` — all four PUTs: validation + config envelope shape
