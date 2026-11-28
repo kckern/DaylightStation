@@ -50,3 +50,19 @@ describe('swapShareToFile', () => {
     expect(swapShareToFile({ source: null, jobId: ID }).swapped).toBe(false);
   });
 });
+
+describe('what the player mounted decides', () => {
+  const file = `https://x.example/api/v1/share/jobs/${ID}/media`;
+  const stream = 'https://x.example/api/v1/share/jobs/' + ID + '/stream';
+  it('a file already mounted is not swapped, and not retried', () => {
+    const s = source(snap());
+    expect(swapShareToFile({ source: s, jobId: ID, mountedSrc: file })).toEqual({ swapped: false, retry: false, reason: 'already-file' });
+    expect(s.adopt).not.toHaveBeenCalled();
+  });
+  it('a stream (or an unknown mount) is swapped', () => {
+    for (const mountedSrc of [stream, null, undefined, '']) {
+      const s = source(snap());
+      expect(swapShareToFile({ source: s, jobId: ID, mountedSrc })).toMatchObject({ swapped: true });
+    }
+  });
+});

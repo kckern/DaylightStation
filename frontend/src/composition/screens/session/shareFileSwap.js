@@ -9,15 +9,22 @@
  */
 const operationId = () => `share-file-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
 
+/** The source the screen's video element has mounted (its `currentSrc`), or null when none is. */
+function mountedMediaSrc() {
+  try { return globalThis.document?.querySelector?.('video')?.currentSrc || null; } catch { return null; }
+}
+
 /**
  * @param {{ source: object, jobId: string }} args
  * @returns {{ swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: number, paused: boolean }
  *   | { swapped: false, retry: boolean, reason: string }}
  */
-export function swapShareToFile({ source, jobId }) {
+export function swapShareToFile({ source, jobId, mountedSrc = mountedMediaSrc() }) {
   const current = source?.capture?.()?.snapshot ?? source?.getSnapshot?.() ?? null;
   if (!current?.currentItem || current.currentItem.contentId !== `share:${jobId}`) return { swapped: false, retry: false, reason: 'not-on-share' };
   if (typeof source?.adopt !== 'function') return { swapped: false, retry: false, reason: 'unsupported' };
+  // The player's own mount is the truth (not the job states the intro happened to observe): a file already playing has nothing to swap.
+  if (String(mountedSrc ?? '').includes(`/share/jobs/${jobId}/media`)) return { swapped: false, retry: false, reason: 'already-file' };
   const paused = current.state === 'paused';
   // Seeking, loading, buffering, ended: after it settles. Every layer reports an unknown position as 0,
   // so a position of 0 is "unknown": never a swap to the start.
