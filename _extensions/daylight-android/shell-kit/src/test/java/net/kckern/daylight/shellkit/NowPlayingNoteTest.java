@@ -2,6 +2,7 @@ package net.kckern.daylight.shellkit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -180,5 +181,25 @@ public class NowPlayingNoteTest {
         assertEquals("Y's report is still held", "Morning", NowPlayingNote.forTarget("local").title);
         NowPlayingNote.report(track("Track 1", "plex:61", "plex:60", 2_300));
         assertEquals("Track 1", NowPlayingNote.forTarget("local").title);
+    }
+
+    @Test public void aStartingEntryCanCarryTheShareLine() {
+        NowPlayingNote.starting("local", "This phone", "A clip", "A channel", "", 1_000, "p:share:s0123456789ab", "Fetching 40%");
+        NowPlayingNote.Entry e = NowPlayingNote.forTarget("local");
+        assertTrue(e.starting);
+        assertEquals("Fetching 40%", e.detail);
+        assertEquals("A clip", e.title);
+        NowPlayingNote.starting("local", "This phone", "A clip", "A channel", "", 3_000, "p:share:s0123456789ab", "Fetching 60%");
+        assertEquals("Fetching 60%", NowPlayingNote.forTarget("local").detail);
+        assertTrue(NowPlayingNote.forTarget("local").starting);
+    }
+
+    @Test public void aShareThatNeverLandsGivesTheMiniPlayerBackItsOldItem() {
+        NowPlayingNote.update("local", "This phone", "Y", true, 1_000);
+        NowPlayingNote.report(new NowPlayingNote.Entry("local", "This phone", "Y", "", "", true, false, 0, -1, 1_000, null, false, "", "plex:9"));
+        NowPlayingNote.starting("local", "This phone", "A clip", "", "", 2_000, "p:share:s0123456789ab", "Fetching…");
+        assertEquals("A clip", NowPlayingNote.forTarget("local").title);
+        NowPlayingNote.abandonStart("local", "p:share:s0123456789ab");
+        assertEquals("Y", NowPlayingNote.forTarget("local").title);
     }
 }

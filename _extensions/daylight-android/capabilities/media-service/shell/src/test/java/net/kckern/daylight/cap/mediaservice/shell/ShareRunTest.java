@@ -1,0 +1,145 @@
+package net.kckern.daylight.cap.mediaservice.shell;
+
+import static org.junit.Assert.*;
+
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class ShareRunTest {
+    private static ShareStart phone() { return ShareStart.of("s0123456789ab", "phone", "A clip", "", "Chan", 95); }
+    private static ShareStart screen() { return ShareStart.of("s0123456789ab", "screen-a", "A clip", "", "Chan", 95); }
+
+    private static JSONObject ok(String job) throws Exception {
+        return new JSONObject().put("ok", true).put("result", "ok").put("job", new JSONObject(job));
+    }
+
+    @Test public void aFetchOnThisPhoneShowsProgressThenPlaysHere() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"downloading\",\"progress\":0.4}"), 2_000);
+        assertEquals(ShareRun.Act.NONE, s.act);
+        assertEquals(2_000, s.delayMs);
+        assertEquals("Fetching 40%", run.line("This phone"));
+        s = run.onReply(ok("{\"state\":\"ready\",\"progress\":1}"), 6_000);
+        assertEquals(ShareRun.Act.PLAY_HERE, s.act);
+        assertEquals(SharePoll.STOP, s.delayMs);
+        assertEquals("Starting…", run.line("This phone"));
+    }
+
+    @Test public void playingIsAskedForOnce() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        assertEquals(ShareRun.Act.PLAY_HERE, run.onReply(ok("{\"state\":\"streaming\"}"), 1_000).act);
+        assertEquals(ShareRun.Act.NONE, run.onReply(ok("{\"state\":\"streaming\"}"), 2_000).act);
+        assertEquals("Streaming instead", run.line("This phone"));
+    }
+
+    @Test public void aScreenIsWatchedUntilItPlaysThenTheStartingFrameCanGo() throws Exception {
+        ShareRun run = new ShareRun(screen(), 0);
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"ready\",\"stage\":\"screen\"}"), 5_000);
+        assertEquals(ShareRun.Act.NONE, s.act);
+        assertEquals(3_000, s.delayMs);
+        assertEquals("Starting on Office…", run.line("Office"));
+        s = run.onReply(ok("{\"state\":\"ready\",\"stage\":\"play\"}"), 9_000);
+        assertEquals(ShareRun.Act.SCREEN_PLAYING, s.act);
+        assertEquals(SharePoll.STOP, s.delayMs);
+    }
+
+    @Test public void aScreenWatchThatRunsOutHandsOverToTheRemote() throws Exception {
+        ShareRun run = new ShareRun(screen(), 0);
+        run.onReply(ok("{\"state\":\"ready\"}"), 5_000);
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"ready\"}"), 50_000);
+        assertEquals(ShareRun.Act.SCREEN_PLAYING, s.act);
+        assertEquals(SharePoll.STOP, s.delayMs);
+    }
+
+    @Test public void aFailureOnAScreenIsShownWithItsWords() throws Exception {
+        ShareRun run = new ShareRun(screen(), 0);
+        run.onReply(ok("{\"state\":\"ready\"}"), 5_000);
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"failed\",\"failure\":\"screen-unreachable\"}"), 8_000);
+        assertEquals(ShareRun.Act.FAILED, s.act);
+        assertEquals("Office didn't start", run.failureWords("Office"));
+        assertEquals(ShareWords.Actions.RETRY_OR_MOVE, run.actions());
+        assertTrue(run.failed());
+    }
+
+    @Test public void aGoneJobFailsAsTooOldWithNoActions() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        ShareRun.Step s = run.onReply(new JSONObject().put("ok", true).put("result", "gone"), 1_000);
+        assertEquals(ShareRun.Act.FAILED, s.act);
+        assertEquals("That share was too old", run.failureWords(""));
+        assertEquals(ShareWords.Actions.NONE, run.actions());
+    }
+
+    @Test public void homeGoneForAMinuteFailsPlainlyWithACheckAgain() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        ShareRun.Step s = run.onReply(null, 10_000);
+        assertEquals(ShareRun.Act.NONE, s.act);
+        assertEquals(2_000, s.delayMs);
+        assertEquals("Can't reach home · trying again", run.line(""));
+        s = run.onReply(null, 71_000);
+        assertEquals(ShareRun.Act.FAILED, s.act);
+        assertEquals("Can't reach home", run.failureWords(""));
+        assertEquals(ShareWords.Actions.CHECK_AGAIN, run.actions());
+    }
+
+    @Test public void aFetchThatNeverEndsFailsAsSlow() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        assertEquals(ShareRun.Act.NONE, run.onReply(ok("{\"state\":\"downloading\",\"progress\":0.2}"), 599_000).act);
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"downloading\",\"progress\":0.2}"), 601_000);
+        assertEquals(ShareRun.Act.FAILED, s.act);
+        assertEquals("That's taking too long", run.failureWords(""));
+        assertEquals(ShareWords.Actions.CHECK_AGAIN, run.actions());
+    }
+
+    @Test public void checkingAgainPollsAgainWithoutARetryCall() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        run.onReply(null, 10_000);
+        run.onReply(null, 71_000);
+        assertTrue(run.failed());
+        run.checkAgain(80_000);
+        assertFalse(run.failed());
+        assertEquals("Fetching…", run.line(""));
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"downloading\",\"progress\":0.5}"), 82_000);
+        assertEquals(2_000, s.delayMs);
+    }
+
+    @Test public void aRetryMovesToTheNewJobAndTargetAndStartsFresh() throws Exception {
+        ShareRun run = new ShareRun(screen(), 0);
+        run.onReply(ok("{\"state\":\"failed\",\"failure\":\"fetch-failed\"}"), 1_000);
+        run.retried("s111111111111", "phone", 5_000);
+        assertEquals("s111111111111", run.jobId());
+        assertTrue(run.onThisPhone());
+        assertFalse(run.failed());
+        assertEquals("A clip", run.title());
+        assertEquals("a new job starts from nothing", "Fetching…", run.line(""));
+        assertEquals(ShareRun.Act.PLAY_HERE, run.onReply(ok("{\"state\":\"ready\"}"), 8_000).act);
+    }
+
+    @Test public void theVideosWordsFromTheStatusFillWhatTheHandOffLacked() throws Exception {
+        ShareRun run = new ShareRun(ShareStart.of("s0123456789ab", "phone", null, null, null, 0), 0);
+        run.onReply(ok("{\"state\":\"downloading\",\"title\":\"Real title\",\"channel\":\"Chan\",\"thumbnail\":\"https://x.example/t.jpg\"}"), 1_000);
+        assertEquals("Real title", run.title());
+        assertEquals("https://x.example/t.jpg", run.art());
+        assertEquals("Chan", run.channel());
+    }
+
+    @Test public void theHandOffsOwnWordsWinOverALaterStatus() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        run.onReply(ok("{\"state\":\"downloading\",\"title\":\"Another\"}"), 1_000);
+        assertEquals("A clip", run.title());
+    }
+
+    @Test public void comingBackResumesWithAFreshErrorStreak() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        run.onReply(null, 10_000);
+        run.returned();
+        assertEquals("Fetching…", run.line(""));
+    }
+
+    @Test public void aFinishedRunDoesNotPoll() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        run.onReply(ok("{\"state\":\"ready\"}"), 1_000);
+        assertFalse("handed to playback", run.polling());
+        ShareRun other = new ShareRun(phone(), 0);
+        assertTrue(other.polling());
+    }
+}

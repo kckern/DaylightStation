@@ -189,4 +189,42 @@ public class StartingTest {
         Starting later = new Starting("local", "c:plex:50", "The Album", "", "", 1_300);
         assertFalse("an answer to an earlier tap", later.reloadedSinceAnswer(1_400));
     }
+
+    // ── a share's start ──────────────────────────────────────────────────────────
+
+    @Test public void aShareStartCarriesTheVideoAndItsLiveLine() {
+        Starting s = Starting.share("local", 5_000, "p:share:s0123456789ab", "A clip", "A channel", "https://x.example/t.jpg");
+        assertTrue(s.isShare());
+        assertEquals("A clip", s.title);
+        assertEquals("the channel is the by-line", "A channel", s.subtitle);
+        assertEquals("share:s0123456789ab", s.tappedId());
+        assertEquals("Starting…", s.line(5_000, ""));
+        s.live("Fetching 40%");
+        assertEquals("Fetching 40%", s.line(5_000, ""));
+        assertEquals("Fetching 40%", s.line(5_000, "Office"));
+    }
+
+    @Test public void aShareStartIsNeverGivenUpOnByTheClock() {
+        Starting s = Starting.share("local", 0, "p:share:s0123456789ab", "A clip", "", "");
+        assertEquals("a long fetch is not a slow start", Starting.Phase.STARTING, s.phase(30 * 60_000L));
+        s.fail();
+        assertEquals(Starting.Phase.FAILED, s.phase(1));
+    }
+
+    @Test public void aShareStartLandsWhenThePlayerHoldsThatShare() {
+        Starting s = Starting.share("local", 0, "p:share:s0123456789ab", "A clip", "", "");
+        s.previousAtTap("plex:5");
+        assertFalse("the previous item is not it", s.landed("plex:5", "", false, false, false, true));
+        assertTrue(s.landed("share:s0123456789ab", "", false, false, false, false));
+    }
+
+    @Test public void aFailedShareStartKeepsTheWordsAndNeverRetriesAsAPlayRequest() {
+        Starting s = Starting.share("local", 0, "p:share:s0123456789ab", "A clip", "", "");
+        s.shareFailed("That didn't play", ShareWords.Actions.RETRY_OR_MOVE);
+        assertTrue(s.shareFailed());
+        assertEquals("That didn't play", s.shareWords());
+        assertEquals(ShareWords.Actions.RETRY_OR_MOVE, s.shareActions());
+        assertEquals("A clip", s.title);
+        assertNotEquals("a share failure is not the player's failed phase", Starting.Phase.FAILED, s.phase(1));
+    }
 }

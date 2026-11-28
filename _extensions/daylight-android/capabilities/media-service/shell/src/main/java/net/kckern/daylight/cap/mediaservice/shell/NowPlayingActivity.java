@@ -45,6 +45,7 @@ import net.kckern.daylight.shellkit.CoverColor;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import net.kckern.daylight.shellkit.NowPlayingNote;
+import net.kckern.daylight.shellkit.ShareHandoff;
 import net.kckern.daylight.shellkit.PayloadReady;
 import net.kckern.daylight.shellkit.PlaylistArtwork;
 import net.kckern.daylight.shellkit.ThemeColors;
@@ -278,8 +279,9 @@ public class NowPlayingActivity extends Activity {
         // after the process was stopped, or a reopen from Recents.
         boolean fromHistory = getIntent() != null
                 && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (saved == null && !fromHistory) takeStarting(getIntent());
-        else if (saved != null) starting = Starting.restore(saved);
+        if (saved == null && !fromHistory) { if (!takeShare(getIntent())) takeStarting(getIntent()); }
+        else if (saved != null) { starting = Starting.restore(saved); restoreShare(saved); }
+        else stripShare(getIntent());
         // The first frame: what the mini player (or a screen's last answer) already showed.
         if (saved == null && remote() && getIntent() != null && target.equals(getIntent().getStringExtra(EXTRA_TARGET))) {
             pickedSnapshot = getIntent().getStringExtra(RemoteControlService.EXTRA_SNAPSHOT);
@@ -342,7 +344,7 @@ public class NowPlayingActivity extends Activity {
         String asked = intent == null ? "" : intent.getStringExtra(EXTRA_TARGET);
         if (asked != null && !asked.isEmpty() && !asked.equals(target)) switchTo(asked, namedIn(intent, asked), intent.getStringExtra(RemoteControlService.EXTRA_SNAPSHOT));
         else if (controller == null && pending == null && started) connect();
-        takeStarting(intent);
+        if (!takeShare(intent)) takeStarting(intent);
         if (intent != null && intent.getBooleanExtra(EXTRA_PAD, false) && remote()) showPad(true);
         openStageAsked(intent);
         openPickerAsked(intent);
@@ -372,6 +374,7 @@ public class NowPlayingActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putString(EXTRA_TARGET, target);
         if (starting != null) starting.save(out);
+        saveShare(out);
         out.putString("stage", stage.name());
     }
 
@@ -393,12 +396,16 @@ public class NowPlayingActivity extends Activity {
         main.post(ticker);
         if (screens.isEmpty() || !screensProblem.isEmpty()) loadScreens();
         if (queueStage != null) queueStage.onResume();
+        resumeShare();
     }
 
     @Override protected void onStop() {
         started = false;
         startShown = false;
+        pauseShare();
         // Left before the controller connected (Back at once after a tap): the start still goes out.
+        // A shared video that turned ready as the person left is not played behind their back.
+        if (playId != null && ShareRun.isShareRequest(playId)) playId = null;
         if (playId != null && !remote()) handOff(playId, playShuffle);
         playId = null;
         main.removeCallbacks(ticker);
@@ -409,7 +416,7 @@ public class NowPlayingActivity extends Activity {
 
     @Override public void finish() {
         // Closed while the tapped item still starts: the mini player below shows it, "Starting…".
-        if (starting != null) {
+        if (starting != null && !starting.isShare()) {
             NowPlayingNote.starting(starting.target, targetName, starting.title, starting.subtitle, starting.art, SystemClock.elapsedRealtime(),
                     starting.mediaId);
         }
@@ -418,6 +425,7 @@ public class NowPlayingActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        main.removeCallbacks(sharePoll);
         if (guardOff != null) { guardOff.run(); guardOff = null; }
         for (ExecutorService e : new ExecutorService[] { io, artIo, padIo, detailIo, startIo }) if (e != null) e.shutdownNow();
         super.onDestroy();
@@ -963,6 +971,238 @@ public class NowPlayingActivity extends Activity {
         else controller.seekToNext();
     }
 
+    // ── a shared video (the share sheet's hand-off) ──────────────────────────────
+
+    /** The run of the share this screen was opened for; null when none. */
+    private ShareRun share;
+    private final Runnable sharePoll = this::pollShare;
+    private boolean shareAsked;
+    private String shareMoveName = "";
+
+    private static final String SAVED_SHARE = "share.";
+
+    private static void stripShare(Intent intent) {
+        if (intent == null) return;
+        for (String name : new String[] { ShareHandoff.EXTRA_SHARE_JOB, ShareHandoff.EXTRA_SHARE_TARGET, ShareHandoff.EXTRA_SHARE_TITLE,
+                ShareHandoff.EXTRA_SHARE_ART, ShareHandoff.EXTRA_SHARE_CHANNEL, ShareHandoff.EXTRA_SHARE_DURATION_SEC }) intent.removeExtra(name);
+    }
+
+    /**
+     * The share sheet's hand-off, once: the extras are checked (ShareStart), removed so a
+     * reopen does not redo it, and the Starting frame, with the video's own title and cover,
+     * is up at once. False when the intent carries no share (or a forged one).
+     */
+    private boolean takeShare(Intent intent) {
+        if (intent == null || !intent.hasExtra(ShareHandoff.EXTRA_SHARE_JOB)) return false;
+        ShareStart s = ShareStart.of(intent.getStringExtra(ShareHandoff.EXTRA_SHARE_JOB), intent.getStringExtra(ShareHandoff.EXTRA_SHARE_TARGET),
+                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_TITLE), intent.getStringExtra(ShareHandoff.EXTRA_SHARE_ART),
+                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_CHANNEL), intent.getIntExtra(ShareHandoff.EXTRA_SHARE_DURATION_SEC, 0));
+        stripShare(intent);
+        if (s == null) {
+            note("share.refused");
+            return false;
+        }
+        note("share.taken", "to", s.onThisPhone() ? "phone" : "screen");
+        beginShare(s);
+        return true;
+    }
+
+    private void beginShare(ShareStart s) {
+        main.removeCallbacks(sharePoll);
+        shareAsked = false;
+        long now = SystemClock.elapsedRealtime();
+        share = new ShareRun(s, now);
+        if (!s.target.equals(target)) switchTo(s.target, nameOf(s.target), null);
+        showShareStart(now);
+        pollShare();
+    }
+
+    /** The Starting frame for the share as it stands: the video's face, the live line, never the previous item. */
+    private void showShareStart(long now) {
+        ShareRun run = share;
+        if (run == null) return;
+        Starting s = Starting.share(target, now, run.mediaId(), run.title(), run.channel(), run.art());
+        s.previousFromNote(NowPlayingNote.forTarget(target));
+        s.live(run.line(targetName));
+        failedStart = null;
+        starting = s;
+        frame = null;
+        NowPlayingNote.starting(target, targetName, s.title, s.subtitle, s.art, now, run.mediaId(), s.line(now, ""));
+        render();
+    }
+
+    private void pollShare() {
+        final ShareRun run = share;
+        if (run == null || !run.polling() || !started || shareAsked || io == null) return;
+        final String job = run.jobId();
+        shareAsked = true;
+        io.execute(() -> {
+            JSONObject reply = null;
+            try { reply = new JSONObject(media.shareStatus(job, 6000)); } catch (Exception unreachable) { /* the run counts it */ }
+            final JSONObject answer = reply;
+            main.post(() -> onShareReply(run, job, answer));
+        });
+    }
+
+    private void onShareReply(ShareRun run, String job, JSONObject reply) {
+        shareAsked = false;
+        if (share != run || !run.jobId().equals(job) || !started) return;
+        ShareRun.Step step = run.onReply(reply, SystemClock.elapsedRealtime());
+        // What the status knew of the video (a title, a cover) fills a frame that lacked it.
+        Starting s = starting;
+        if (s != null && s.isShare() && !s.shareFailed()) {
+            if (!run.title().equals(s.title) || (s.art.isEmpty() && !run.art().isEmpty())) showShareStart(s.askedAt);
+            s = starting;
+            if (s != null) s.live(run.line(targetName));
+        }
+        switch (step.act) {
+            case PLAY_HERE:
+                note("share.play-here", "state", run.state().kind.name());
+                refreshShareNote();
+                playId = run.mediaId();
+                playShuffle = false;
+                playPending();
+                break;
+            case SCREEN_PLAYING:
+                note("share.screen-handed");
+                if (starting != null && starting.isShare()) starting = null;
+                NowPlayingNote.abandonStart(target, run.mediaId());
+                break;
+            case FAILED:
+                note("share.failed", "code", run.failureCode());
+                showShareFailure(run.failureWords(targetName), run.actions());
+                break;
+            default:
+                refreshShareNote();
+        }
+        render();
+        if (step.delayMs >= 0) main.postDelayed(sharePoll, step.delayMs);
+    }
+
+    private void refreshShareNote() {
+        Starting s = starting;
+        if (share == null || s == null || !s.isShare() || s.shareFailed()) return;
+        NowPlayingNote.starting(target, targetName, s.title, s.subtitle, s.art, SystemClock.elapsedRealtime(), share.mediaId(), s.line(0, ""));
+    }
+
+    /** The share cannot go on: the frame keeps the video and says why, with the ways on; the bar is not left "Starting…". */
+    private void showShareFailure(String words, ShareWords.Actions actions) {
+        ShareRun run = share;
+        if (run == null) return;
+        if (starting == null || !starting.isShare()) {
+            Starting s = Starting.share(target, SystemClock.elapsedRealtime(), run.mediaId(), run.title(), run.channel(), run.art());
+            starting = s;
+            frame = null;
+        }
+        starting.shareFailed(words, actions);
+        startShownFor = "";
+        NowPlayingNote.abandonStart(target, run.mediaId());
+    }
+
+    private void showShareFailureRows(Starting s) {
+        startList.addView(startHeading(s.shareWords()));
+        ShareWords.Actions actions = s.shareActions();
+        if (actions == ShareWords.Actions.RETRY_OR_MOVE) {
+            startList.addView(startRow(0, "Try again", s.title, "share.retry", () -> retryShare(null), s.art));
+            startList.addView(startRow(R.drawable.daylight_np_cast, "Play on another", "Pick this phone or a screen", "share.move", this::openTargets, null));
+        } else if (actions == ShareWords.Actions.CHECK_AGAIN) {
+            startList.addView(startRow(0, "Check again", s.title, "share.check", this::checkShareAgain, s.art));
+        } else {
+            startList.addView(startHeading("Share it again from the other app"));
+        }
+    }
+
+    /** Home was silent or the fetch slow: ask again, with fresh budgets (no retry call). */
+    private void checkShareAgain() {
+        if (share == null) return;
+        share.checkAgain(SystemClock.elapsedRealtime());
+        note("share.check-again");
+        startShownFor = "";
+        showShareStart(SystemClock.elapsedRealtime());
+        pollShare();
+    }
+
+    /**
+     * Try the share again: on its own target ({@code to} null) or another ("phone" or a screen).
+     * A failed job answers a new job (poll that one); a live job is reused. Words for every refusal.
+     */
+    private void retryShare(String to) {
+        final ShareRun run = share;
+        if (run == null || io == null) return;
+        final String job = run.jobId();
+        note("share.retry", "move", to != null);
+        if (starting != null && starting.isShare()) {
+            starting.shareRetrying();
+            starting.live("Trying again…");
+            startShownFor = "";
+        }
+        render();
+        io.execute(() -> {
+            JSONObject reply;
+            try { reply = new JSONObject(media.shareRetry(job, to, 8000)); }
+            catch (Exception unreachable) { reply = null; }
+            final JSONObject answer = reply;
+            main.post(() -> onRetryReply(run, answer));
+        });
+    }
+
+    private void onRetryReply(ShareRun run, JSONObject reply) {
+        if (share != run) return;
+        String result = reply == null || !reply.optBoolean("ok", false) ? ShareWords.UNREACHABLE : reply.optString("result", "error");
+        String newTarget = reply == null ? null : ShareStart.targetOf(reply.optString("target", ""));
+        String newJob = reply == null ? "" : reply.optString("jobId", "");
+        if ("ok".equals(result) && newJob.matches("s[0-9a-f]{12}") && newTarget != null) {
+            long now = SystemClock.elapsedRealtime();
+            String was = target;
+            run.retried(newJob, newTarget, now);
+            if (!newTarget.equals(was)) {
+                String name = !shareMoveName.isEmpty() ? shareMoveName : nameOf(newTarget);
+                switchTo(newTarget, name, null);
+            }
+            shareMoveName = "";
+            showShareStart(now);
+            if (started) pollShare();
+            return;
+        }
+        shareMoveName = "";
+        boolean stale = "gone".equals(result) || "unsupported".equals(result);
+        showShareFailure(ShareWords.retryProblem(result), stale ? ShareWords.Actions.NONE : ShareWords.Actions.RETRY_OR_MOVE);
+        render();
+    }
+
+    /** Leaving: stop asking and take the bar's "Starting…" away. The share goes on where it is, and is not cancelled. */
+    private void pauseShare() {
+        main.removeCallbacks(sharePoll);
+        shareAsked = false;
+        if (share != null && share.polling()) NowPlayingNote.abandonStart(target, share.mediaId());
+    }
+
+    /** Back: ask again at once, with a fresh error streak, and put the bar's line back. */
+    private void resumeShare() {
+        if (share == null || !share.polling()) return;
+        share.returned();
+        if (starting != null && starting.isShare() && !starting.shareFailed()) refreshShareNote();
+        pollShare();
+    }
+
+    private void saveShare(Bundle out) {
+        if (share == null) return;
+        out.putString(SAVED_SHARE + "job", share.jobId());
+        out.putString(SAVED_SHARE + "target", share.onThisPhone() ? "phone" : share.target());
+        out.putString(SAVED_SHARE + "title", share.title());
+        out.putString(SAVED_SHARE + "art", share.art());
+        out.putString(SAVED_SHARE + "channel", share.channel());
+    }
+
+    private void restoreShare(Bundle saved) {
+        ShareStart s = ShareStart.of(saved.getString(SAVED_SHARE + "job"), saved.getString(SAVED_SHARE + "target"),
+                saved.getString(SAVED_SHARE + "title"), saved.getString(SAVED_SHARE + "art"), saved.getString(SAVED_SHARE + "channel"), 0);
+        if (s == null || !s.target.equals(target)) return;
+        share = new ShareRun(s, SystemClock.elapsedRealtime());
+        if (starting == null || !starting.isShare()) showShareStart(SystemClock.elapsedRealtime());
+        else starting.live(share.line(targetName));
+    }
+
     /** Shows what an opening intent says was just tapped, from the first frame (see Starting). */
     private void takeStarting(Intent intent) {
         Starting s = Starting.from(intent, target, SystemClock.elapsedRealtime());
@@ -1134,11 +1374,11 @@ public class NowPlayingActivity extends Activity {
         long nowMs = SystemClock.elapsedRealtime();
         if (starting != null && !starting.target.equals(target)) starting = null;
         notePrevious(c);
-        if (starting != null && hasItem && startedNow(c, meta)) {
+        if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta)) {
             note("player.started", "ms", nowMs - starting.askedAt);
             starting = null;
         }
-        if (starting != null && c != null && c.getPlayerError() != null) starting.fail();
+        if (starting != null && !starting.isShare() && c != null && c.getPlayerError() != null) starting.fail();
         if (starting != null && starting.phase(nowMs) == Starting.Phase.FAILED) {
             // Back to what is really there (the old item, a screen's start panel), with the failure said under it.
             note("player.start-failed", "ms", nowMs - starting.askedAt);
@@ -1162,10 +1402,11 @@ public class NowPlayingActivity extends Activity {
             title.setTextColor(begun.title.isEmpty() ? theme.inkMuted : theme.ink);
             show(artistLine, sf.by);
             show(albumLine, null);
-            showStart("");
+            showStart(begun.shareFailed() ? "share-failed" : "");
             statusIsSleep = false;
-            String line = begun.title.isEmpty() && begun.phase(nowMs) == Starting.Phase.STARTING ? ""
+            String line = begun.shareFailed() ? begun.shareWords() : begun.title.isEmpty() && begun.phase(nowMs) == Starting.Phase.STARTING ? ""
                     : begun.line(nowMs, remote() ? targetName : "");
+            status.setTextColor(begun.shareFailed() ? theme.attention : theme.inkMuted);
             status.setText(line);
             status.setVisibility(line.isEmpty() ? View.INVISIBLE : View.VISIBLE);
             status.setContentDescription(line);
@@ -1886,6 +2127,10 @@ public class NowPlayingActivity extends Activity {
         if (!on) return;
         startList.removeAllViews();
         note("player.start-panel", "mode", mode);
+        if (mode.equals("share-failed") && starting != null) {
+            showShareFailureRows(starting);
+            return;
+        }
         if (mode.equals("off")) {
             startList.addView(startRow(R.drawable.daylight_np_cast, "Play on this phone instead",
                     "Pick another player, or turn " + targetName + " on", "start.local", () -> switchTo(LOCAL, "This phone", null), null));
@@ -2069,6 +2314,12 @@ public class NowPlayingActivity extends Activity {
         if (screens.isEmpty()) targets.addAll(cachedScreens(getSharedPreferences("daylight.home", MODE_PRIVATE).getString("screens", "")));
         TargetPicker.show(this, base, targets, target, screens.isEmpty() ? "" : screensProblem, media, main,
                 (id, label, snapshot) -> {
+                    // After a failed share the pick is where to try it again, not a switch of this screen.
+                    if (starting != null && starting.shareFailed() && share != null) {
+                        shareMoveName = label;
+                        retryShare(LOCAL.equals(id) ? "phone" : id);
+                        return;
+                    }
                     if (id.equals(target)) return;
                     // This phone to a screen while it plays: the screen gets the source; this queue stays, paused.
                     if (!remote() && !LOCAL.equals(id)) QueueVerbs.handOff(this, id, media);

@@ -150,6 +150,18 @@ final class BackendMediaApi implements MediaApi {
         try { return new JSONObject(r.body); } catch (Exception notJson) { return new JSONObject(); }
     }
 
+    @Override public ShareReply shareStatus(String jobId) throws Exception {
+        Http.Reply r = http.get(backend.url("/api/v1/share/jobs/" + ContentPath.encode(jobId)));
+        return new ShareReply(r.status, r.body);
+    }
+
+    @Override public ShareReply shareRetry(String jobId, String target) throws Exception {
+        JSONObject body = new JSONObject();
+        if (target != null && !target.isEmpty()) body.put("target", target);
+        Http.Reply r = http.postJson(backend.url("/api/v1/share/jobs/" + ContentPath.encode(jobId) + "/retry"), body.toString());
+        return new ShareReply(r.status, r.body);
+    }
+
     private JSONObject get(String route, String path) throws Exception {
         Http.Reply r = http.get(backend.url(path));
         if (!r.ok()) throw new Refused(route, r.status);

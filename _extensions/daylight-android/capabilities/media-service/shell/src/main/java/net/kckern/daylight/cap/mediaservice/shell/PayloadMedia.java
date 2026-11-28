@@ -142,6 +142,21 @@ final class PayloadMedia {
         return port.call(new JSONObject().put("op", "screens").toString(), waitMs);
     }
 
+    /** A shared video's job: {ok, result:"ok", job} | {ok, result:"gone"} | {ok, result:"error"}; a 502 when home is not reached. */
+    String shareStatus(String jobId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "share-status").put("jobId", jobId).toString(), waitMs);
+    }
+
+    /**
+     * Try a share again (target "phone" or a screen's id; null keeps the job's own):
+     * {ok, result:"ok", jobId, target, reused, previousJobId} or {ok, result:"gone"|"unsupported"|"refused"|"busy"|"error"}.
+     */
+    String shareRetry(String jobId, String target, long waitMs) throws Exception {
+        JSONObject r = new JSONObject().put("op", "share-retry").put("jobId", jobId);
+        if (target != null && !target.isEmpty()) r.put("target", target);
+        return port.call(r.toString(), waitMs);
+    }
+
     /** What one screen is doing now: {ok, status, snapshot?, lastSeenAt?}. */
     String screenSession(String device, long waitMs) throws Exception {
         return port.call(new JSONObject().put("op", "screen-session").put("device", device).toString(), waitMs);

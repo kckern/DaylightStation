@@ -108,4 +108,21 @@ class FakeMediaApi implements MediaApi {
         logged.add(body);
         return logAnswer;
     }
+
+    /** What the share status and retry routes answer: a status code and a body (text, so a non-JSON page can be tried). */
+    volatile int shareStatusCode = 200;
+    volatile String shareStatusBody = "{}";
+    volatile int shareRetryCode = 200;
+    volatile String shareRetryBody = "{}";
+    final List<String> shareRetries = Collections.synchronizedList(new ArrayList<String>());
+    @Override public ShareReply shareStatus(String jobId) throws Exception {
+        calls.add("shareStatus " + jobId);
+        if (down) throw new IOException("no route to host");
+        return new ShareReply(shareStatusCode, shareStatusBody);
+    }
+    @Override public ShareReply shareRetry(String jobId, String target) throws Exception {
+        shareRetries.add(jobId + " " + target);
+        if (down) throw new IOException("no route to host");
+        return new ShareReply(shareRetryCode, shareRetryBody);
+    }
 }

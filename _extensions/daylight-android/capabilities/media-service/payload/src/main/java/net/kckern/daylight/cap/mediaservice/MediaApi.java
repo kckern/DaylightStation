@@ -84,4 +84,13 @@ interface MediaApi {
     default JSONObject decideContinueReview(String contentId, boolean all, String decision) throws Exception {
         throw new Refused("continue review", 404);
     }
+
+    /**
+     * GET /api/v1/share/jobs/<id>: a shared video's job, whatever the status (a 404 says
+     * {state:"gone"}). Not thrown on a non-2xx; only a transport failure throws.
+     */
+    default ShareReply shareStatus(String jobId) throws Exception { throw new Refused("share", 404); }
+
+    /** POST /api/v1/share/jobs/<id>/retry {target?}: the new (or same) job, or why not. Same contract as {@link #shareStatus}. */
+    default ShareReply shareRetry(String jobId, String target) throws Exception { throw new Refused("share retry", 404); }
 }

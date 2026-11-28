@@ -344,6 +344,68 @@ public final class MediaServiceCapability implements Capability {
      * {ok, none:true}. Home first; without home, the chapters kept with the track on this phone,
      * then the ones seen this session; never an error (spec: no chapters is just no chapter UI).
      */
+    private static final java.util.regex.Pattern SHARE_JOB = java.util.regex.Pattern.compile("s[0-9a-f]{12}");
+    private static final java.util.regex.Pattern SHARE_TARGET = java.util.regex.Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
+
+    /**
+     * A shared video's job, for Now playing's poll: {ok, result:"ok", job:{the status}},
+     * {ok, result:"gone"} (an unknown or expired job, or a refused id), or {ok, result:"error",
+     * http} (the server answered, but not with a job). Home being unreachable is the ordinary
+     * 502 unreachable.
+     */
+    private Outcome shareStatus(JSONObject request) throws Exception {
+        String job = Json.str(request, "jobId");
+        if (!SHARE_JOB.matcher(job).matches()) return failure(400, "bad_request");
+        ShareReply r = api.shareStatus(job);
+        health.answered();
+        if (r.status == 404 || r.status == 400) return new Outcome(200, Replies.ok().put("result", "gone"));
+        JSONObject body = r.status >= 200 && r.status < 300 ? parseObject(r.body) : null;
+        if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", r.status));
+        return new Outcome(200, Replies.ok().put("result", "ok").put("job", body));
+    }
+
+    /**
+     * Try a share again, on its own target or another ({target}: a configured id or "phone").
+     * {ok, result:"ok", jobId, target, reused, previousJobId} | "gone" (+failure) | "unsupported"
+     * (a home with no retry route) | "refused" (+error: unknown target, bad job id, target
+     * required) | "busy" (+error: too many retries, too many shares running) | "error".
+     */
+    private Outcome shareRetry(JSONObject request) throws Exception {
+        String job = Json.str(request, "jobId");
+        String target = Json.str(request, "target");
+        if (!SHARE_JOB.matcher(job).matches() || (!target.isEmpty() && !SHARE_TARGET.matcher(target).matches())) return failure(400, "bad_request");
+        ShareReply r = api.shareRetry(job, target);
+        health.answered();
+        JSONObject body = parseObject(r.body);
+        JSONObject out = Replies.ok();
+        if (r.status >= 200 && r.status < 300) {
+            String next = body == null ? "" : Json.str(body, "jobId");
+            if (!SHARE_JOB.matcher(next).matches()) return new Outcome(200, out.put("result", "error").put("http", r.status));
+            out.put("result", "ok").put("jobId", next).put("target", body.has("target") ? Json.str(body, "target") : target)
+                    .put("reused", body.optBoolean("reused")).put("previousJobId", Json.str(body, "previousJobId"));
+            return new Outcome(200, out);
+        }
+        if (r.status == 404) {
+            if (body != null && "gone".equals(Json.str(body, "state"))) {
+                out.put("result", "gone");
+                String failure = Json.str(body, "failure");
+                if (!failure.isEmpty()) out.put("failure", failure);
+            } else out.put("result", "unsupported");
+        } else if (r.status == 400) {
+            out.put("result", "refused").put("error", body == null ? "" : Json.str(body, "error"));
+        } else if (r.status == 429) {
+            out.put("result", "busy").put("error", body == null ? "" : Json.str(body, "error"));
+        } else {
+            out.put("result", "error").put("http", r.status);
+        }
+        return new Outcome(200, out);
+    }
+
+    private static JSONObject parseObject(String text) {
+        try { return text == null || text.trim().isEmpty() ? null : new JSONObject(text); }
+        catch (org.json.JSONException notJson) { return null; }
+    }
+
     private Outcome trackChapters(JSONObject request) throws Exception {
         String id = Json.str(request, "id");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
@@ -526,6 +588,8 @@ public final class MediaServiceCapability implements Capability {
             if ("track-levels".equals(op)) return trackDetail(request, true);
             if ("track-lyrics".equals(op)) return trackDetail(request, false);
             if ("track-chapters".equals(op)) return trackChapters(request);
+            if ("share-status".equals(op)) return shareStatus(request);
+            if ("share-retry".equals(op)) return shareRetry(request);
             if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), runningOnEmulator())));
             if ("screen-session".equals(op)) return new Outcome(200, screens.session(Json.str(request, "device")));
             if ("screen-command".equals(op)) return new Outcome(200, screens.command(request));

@@ -2747,8 +2747,8 @@ Capture status like any capture. The backend's [share router](../core/share.md) 
 to do with it. A video link plays on that screen, which shows the provider's scene following
 the real fetch.
 
-**The Now playing hand-off** (contract, `ShareHandoff` in shell-kit; Now playing reads it in
-task C6). After an online send that returned a job, the sheet starts the not-exported
+**The Now playing hand-off** (contract, `ShareHandoff` in shell-kit; Now playing reads it, see
+"A shared video in Now playing" below). After an online send that returned a job, the sheet starts the not-exported
 `NowPlayingActivity` by class name with `FLAG_ACTIVITY_NEW_TASK` and these extras (all strings
 except the duration):
 
@@ -2764,6 +2764,63 @@ except the duration):
 With neither a job (an older ledger record answers without `share`) nor Now playing in the
 build, the sheet toasts "Sent to <label>" instead. An activity that does not know the extras
 opens as it always does.
+
+**A shared video in Now playing** (task C6). `NowPlayingActivity` reads the hand-off in `onCreate`
+(only when it was not restored) and `onNewIntent`, checks it (`ShareStart`: a job id is `s` and
+twelve hex digits, a target is a short lowercase id or `phone`, a cover must be a web address;
+anything else is no hand-off and the screen opens as always), removes the extras so a reopen
+does not redo it, and shows a Starting frame at once with the video's own title, the channel as
+the by-line and its cover; never the item that was playing (the R1 rules: `Starting.share`,
+`NowPlayingNote.starting`). The target is the hand-off's: `phone` is this phone, anything else
+is a screen, and Now playing switches to it as the Play on… picker does. The pure pieces are
+`ShareJobState` (one status answer folded in), `SharePoll` (the poll policy, clock passed in),
+`ShareWords` (every word) and `ShareRun` (the run: what to do on each answer).
+
+The payload has two ops so the shell never speaks HTTP:
+
+- `share-status {jobId}` -> `{ok:true, result:"ok", job:{the status route's body}}`,
+  `{ok:true, result:"gone"}` (404 or 400: an unknown or expired job), `{ok:true, result:"error",
+  http}` (any other answer, or one that is not a job), or `{ok:false, error:"unreachable"}`
+  (a 502) when home was not reached.
+- `share-retry {jobId, target?}` -> `{ok:true, result:"ok", jobId, target, reused, previousJobId}`
+  (a failed job answers a NEW id: poll that one; a live job keeps its id) or `result` one of
+  `gone` (+ `failure`), `unsupported` (an older server with no retry route), `refused` (+ `error`:
+  unknown target, bad job id, target required), `busy` (+ `error`, 429) or `error` (+ `http`).
+  Both refuse a job id that is not `s` and twelve hex digits, and a forged target, with a 400.
+
+What the person sees (the live line is the status line under the title; the bar shows the same
+words beside the title):
+
+| State | Words | Shown |
+|---|---|---|
+| Fetching, no progress yet | "Fetching…" | status line, bar |
+| Fetching | "Fetching 40%" (never above 99 until ready; progress only moves forward) | same |
+| Ready, this phone | "Starting…", then the video plays in the stage | same |
+| Ready, a screen | "Starting on <screen>…" until the screen reports the item, the job says it is playing, or 45 s | same |
+| Streaming (the fetch fell back) | "Streaming instead" | same |
+| Home not answering | "Can't reach home · trying again" | same |
+| Failed `unavailable` | "This video isn't available" | frame keeps title and cover; Try again, Play on another |
+| Failed `fetch-failed` | "Couldn't get that video" | same |
+| Failed `screen-unreachable` | "<screen> didn't start" | same |
+| Failed `other`, or no code (an older server) | "That didn't play" | same |
+| Failed `stale`, or the job is gone | "That share was too old" | no actions: "Share it again from the other app" |
+| Home silent for 60 s | "Can't reach home" | Check again (polls again; no retry call) |
+| Fetching for 10 min | "That's taking too long" | Check again |
+| Retry in flight | "Trying again…" | status line |
+| Retry refused | "Can't retry from here" (no route), "That share was too old", "Too many tries, wait a minute", "That screen isn't set up for sharing", "Couldn't try again", "Can't reach home" | the same frame, actions kept except for the first two |
+
+The server's own failure text is never shown: the words come from the `failure` code. Try
+again posts `share-retry` for the job's own target; Play on another opens the target picker and
+posts it for the pick (the activity switches to the pick only when the retry is accepted; a
+reply naming a new job is polled in place of the old one). The poll is every 2 s while fetching,
+2 then 4 then 8 s (no slower) while home is not answering, every 3 s on a screen after it is
+ready (to catch a wake that fails); it stops when the video is handed to playback, on a failure
+or a gone job, and when the activity stops (Back or Home: the bar's line is taken away, the
+backend job is not cancelled and nothing plays behind the person's back). It starts again, with
+a fresh error streak, when the activity is back. A frame is never drawn empty while waiting:
+the video's face and a live line are always up. An older server (no `channel`, `thumbnail`,
+`failure`, `target`, `stage`) works: the missing fields read as absent, a failure is "That didn't
+play", and with no retry route Try again says "Can't retry from here".
 
 **Payload ops** (all owner-checked like `share-destinations`; never throw to the shell):
 

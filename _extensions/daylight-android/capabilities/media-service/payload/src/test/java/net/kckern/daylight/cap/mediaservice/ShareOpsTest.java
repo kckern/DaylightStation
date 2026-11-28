@@ -1,0 +1,136 @@
+package net.kckern.daylight.cap.mediaservice;
+
+import static org.junit.Assert.*;
+
+import net.kckern.daylight.core.CoreRuntime;
+import net.kckern.daylight.core.backend.Backend;
+import net.kckern.daylight.core.testing.TestCore;
+
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.util.Arrays;
+
+/** The share ops (status, retry), the ephemeral rule, and how a share item resolves. */
+public class ShareOpsTest {
+    private static final String JOB = "s0123456789ab";
+    @Rule public TemporaryFolder tmp = new TemporaryFolder();
+    private CoreRuntime core;
+    private MediaServiceCapability cap;
+    private final FakeMediaApi api = new FakeMediaApi();
+
+    @Before public void setUp() throws Exception {
+        core = TestCore.create(tmp.newFolder());
+        cap = new MediaServiceCapability(api, () -> 1_000_000L, x -> { });
+        core.add(cap);
+        core.prepare(new JSONObject());
+        core.settings().set(Backend.BASE_URL, "https://kiosk.example");
+    }
+
+    @After public void tearDown() { cap.stop(); TestCore.releaseMainThread(); }
+
+    private JSONObject status(String job) throws Exception {
+        return cap.call(new JSONObject().put("op", "share-status").put("jobId", job)).body;
+    }
+
+    private JSONObject retry(String job, String target) throws Exception {
+        JSONObject r = new JSONObject().put("op", "share-retry").put("jobId", job);
+        if (target != null) r.put("target", target);
+        return cap.call(r).body;
+    }
+
+    @Test public void aStatusIsPassedOnAsOk() throws Exception {
+        api.shareStatusBody = "{\"id\":\"" + JOB + "\",\"state\":\"downloading\",\"progress\":0.4,\"title\":\"A clip\"}";
+        JSONObject r = status(JOB);
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("ok", r.getString("result"));
+        assertEquals(0.4, r.getJSONObject("job").getDouble("progress"), 0.0001);
+        assertEquals(Arrays.asList("shareStatus " + JOB), api.calls);
+    }
+
+    @Test public void aGoneJobAnswers404OrABadId() throws Exception {
+        api.shareStatusCode = 404;
+        api.shareStatusBody = "{\"state\":\"gone\"}";
+        assertEquals("gone", status(JOB).getString("result"));
+        api.shareStatusCode = 400;
+        api.shareStatusBody = "{\"error\":\"bad job id\"}";
+        assertEquals("gone", status(JOB).getString("result"));
+    }
+
+    @Test public void aServerErrorOrAnUnreadableBodyIsAnError() throws Exception {
+        api.shareStatusCode = 503;
+        api.shareStatusBody = "oops";
+        JSONObject r = status(JOB);
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("error", r.getString("result"));
+        assertEquals(503, r.getInt("http"));
+        api.shareStatusCode = 200;
+        api.shareStatusBody = "<html>proxy page</html>";
+        assertEquals("error", status(JOB).getString("result"));
+    }
+
+    @Test public void homeBeingUnreachableIsNotAnOkAnswer() throws Exception {
+        api.down = true;
+        assertFalse(status(JOB).getBoolean("ok"));
+    }
+
+    @Test public void aForgedJobIdIsRefusedWithoutACall() throws Exception {
+        for (String bad : new String[] { "../x", "S0123456789ab", "s0123456789a", "s0123456789abc", "", "plex:1" }) {
+            assertFalse(bad, status(bad).getBoolean("ok"));
+            assertFalse(bad, retry(bad, null).getBoolean("ok"));
+        }
+        assertTrue(api.calls.isEmpty());
+        assertTrue(api.shareRetries.isEmpty());
+        assertFalse("a forged target", retry(JOB, "a/b").getBoolean("ok"));
+        assertTrue(api.shareRetries.isEmpty());
+    }
+
+    @Test public void aRetryAnswersTheNewJob() throws Exception {
+        api.shareRetryBody = "{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s111111111111\",\"target\":\"screen-a\","
+                + "\"reused\":false,\"previousJobId\":\"" + JOB + "\"}";
+        JSONObject r = retry(JOB, "screen-a");
+        assertEquals("ok", r.getString("result"));
+        assertEquals("s111111111111", r.getString("jobId"));
+        assertEquals("screen-a", r.getString("target"));
+        assertFalse(r.getBoolean("reused"));
+        assertEquals(Arrays.asList(JOB + " screen-a"), api.shareRetries);
+    }
+
+    @Test public void aRetryWithNoTargetKeepsTheJobsOwn() throws Exception {
+        api.shareRetryBody = "{\"jobId\":\"" + JOB + "\",\"target\":\"phone\",\"reused\":true}";
+        JSONObject r = retry(JOB, null);
+        assertTrue(r.getBoolean("reused"));
+        assertEquals(Arrays.asList(JOB + " "), api.shareRetries);
+    }
+
+    @Test public void retryErrorsAreMappedToWhatTheShellCanUse() throws Exception {
+        api.shareRetryCode = 404;
+        api.shareRetryBody = "{\"state\":\"gone\",\"failure\":\"stale\"}";
+        JSONObject gone = retry(JOB, null);
+        assertEquals("gone", gone.getString("result"));
+        assertEquals("stale", gone.getString("failure"));
+
+        api.shareRetryBody = "<html>Cannot POST</html>";
+        assertEquals("an older server has no retry route", "unsupported", retry(JOB, null).getString("result"));
+
+        api.shareRetryCode = 400;
+        api.shareRetryBody = "{\"error\":\"unknown target\"}";
+        JSONObject refused = retry(JOB, "screen-a");
+        assertEquals("refused", refused.getString("result"));
+        assertEquals("unknown target", refused.getString("error"));
+
+        api.shareRetryCode = 429;
+        api.shareRetryBody = "{\"error\":\"too many retries\"}";
+        assertEquals("busy", retry(JOB, null).getString("result"));
+
+        api.shareRetryCode = 415;
+        api.shareRetryBody = "";
+        assertEquals("error", retry(JOB, null).getString("result"));
+        api.shareRetryCode = 500;
+        assertEquals("error", retry(JOB, null).getString("result"));
+    }
+}

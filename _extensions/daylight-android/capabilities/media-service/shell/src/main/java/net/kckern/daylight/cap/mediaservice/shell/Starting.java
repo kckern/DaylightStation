@@ -186,6 +186,8 @@ final class Starting {
     boolean landed(String currentId, String listId, boolean request, boolean changedSinceTap,
                    boolean nameMatches, boolean playingAWhile, boolean reloaded) {
         if (request) return false;
+        // A shared video lands only as that very item (never "something is playing").
+        if (isShare()) return currentId != null && !currentId.isEmpty() && !suppresses(currentId);
         if (reloaded && currentId != null && !currentId.isEmpty()) return true;
         if (currentId != null && !currentId.isEmpty() && !suppresses(currentId)) return true;
         if (listId != null && !listId.isEmpty() && mediaId.startsWith("c:") && !suppresses(listId)) return true;
@@ -281,6 +283,45 @@ final class Starting {
     /** The player reported an error, or refused the request, before it had the item. */
     void fail() { failed = true; }
 
+    // ── a shared video's start ───────────────────────────────────────────────
+
+    /** A share is never given up on by the clock: its own run says when it failed (ShareRun). */
+    static final long SHARE_NO_BUDGET_MS = Long.MAX_VALUE / 4;
+
+    private String live = "";
+    private String shareWords = "";
+    private ShareWords.Actions shareActions = ShareWords.Actions.NONE;
+    private boolean shareFailed;
+
+    /** A shared video's start: its title, the channel as the by-line, its cover, a live line instead of "Starting…". */
+    static Starting share(String target, long now, String mediaId, String title, String channel, String art) {
+        Starting s = new Starting(target, mediaId, title, channel, art, now);
+        s.giveUpMs = SHARE_NO_BUDGET_MS;
+        return s;
+    }
+
+    boolean isShare() { return tappedId().startsWith("share:"); }
+
+    /** What a share is doing now ("Fetching 40%"), shown in place of the generic line. */
+    void live(String line) { live = line == null ? "" : line; }
+
+    /** The share failed: the frame keeps the video and says these words, with these ways on. */
+    void shareFailed(String words, ShareWords.Actions actions) {
+        shareFailed = true;
+        shareWords = words == null ? "" : words;
+        shareActions = actions == null ? ShareWords.Actions.NONE : actions;
+    }
+
+    /** The share is being tried again: the failure goes, the frame is the start frame again. */
+    void shareRetrying() {
+        shareFailed = false;
+        shareWords = "";
+    }
+
+    boolean shareFailed() { return shareFailed; }
+    String shareWords() { return shareWords; }
+    ShareWords.Actions shareActions() { return shareActions; }
+
     /** Why it was refused, as the line says it ("" when not known). */
     private String why = "";
 
@@ -300,12 +341,14 @@ final class Starting {
     }
 
     Phase phase(long now) {
+        if (isShare()) return failed ? Phase.FAILED : Phase.STARTING;
         if (failed || now - askedAt >= giveUpMs) return Phase.FAILED;
         return now - askedAt >= SLOW_MS ? Phase.SLOW : Phase.STARTING;
     }
 
     /** The status line while starting; {@code where} is "" on this phone, or a screen's name. */
     String line(long now, String where) {
+        if (!live.isEmpty()) return live;
         if (phase(now) == Phase.SLOW) return where.isEmpty() ? "Still starting… home is slow" : "Still starting on " + where + "…";
         return where.isEmpty() ? "Starting…" : "Starting on " + where + "…";
     }

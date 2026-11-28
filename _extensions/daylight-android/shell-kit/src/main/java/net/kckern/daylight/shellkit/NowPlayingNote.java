@@ -172,6 +172,15 @@ public final class NowPlayingNote {
      */
     public static void starting(String target, String targetName, String title, String artist, String artworkUrl, long now,
                                 String mediaId) {
+        starting(target, targetName, title, artist, artworkUrl, now, mediaId, "");
+    }
+
+    /**
+     * As above, with a line to show beside the title while it starts ("Fetching 40%" for a
+     * shared video). A new line for the same start is an update, not a new start.
+     */
+    public static void starting(String target, String targetName, String title, String artist, String artworkUrl, long now,
+                                String mediaId, String line) {
         boolean changed;
         synchronized (NowPlayingNote.class) {
             Entry before = "local".equals(target) ? local : remote;
@@ -184,7 +193,7 @@ public final class NowPlayingNote {
             if (before != null && !before.starting) startedOver.put(target, new Over(before, id));
             else if (before == null) startedOver.put(target, new Over(NOTHING, id));
             else if (over != null) startedOver.put(target, new Over(over.held, id));
-            changed = apply(new Entry(target, targetName, t, artist, artworkUrl, false, false, 0, -1, now, null, true, ""));
+            changed = apply(new Entry(target, targetName, t, artist, artworkUrl, false, false, 0, -1, now, null, true, line == null ? "" : line));
         }
         if (changed) tell();
     }
