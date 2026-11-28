@@ -35,6 +35,14 @@ final class VideoLifecycle {
         }
     }
 
+    /**
+     * With {@code pause}, the screen going away without a small window (a lock, an incoming call)
+     * pauses a playing video too, as leaving does. {@code pip} and {@code audio} let the sound go on.
+     */
+    static boolean pausesOnStop(String setting, boolean playing, boolean hasVideo, boolean inPip) {
+        return PAUSE.equals(setting(setting)) && playing && hasVideo && !inPip;
+    }
+
     /** The screen stays on for a playing video while its picture is in view (in front, or in the PiP window). */
     static boolean keepsScreenOn(boolean playing, boolean video, boolean pictureInView) {
         return playing && video && pictureInView;

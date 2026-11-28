@@ -24,6 +24,17 @@ final class PipParams {
     /** Android 12's auto-enter (home or a swipe up goes to PiP with no call) while a video plays. */
     static boolean autoEnter(int sdk, boolean videoPlaying) { return sdk >= 31 && videoPlaying; }
 
+    /**
+     * Whether Android 12's auto-enter (home enters the window with no call from here) should be
+     * armed: only for the picture, and only when the window would show it (the cover stage, no
+     * D-pad). Re-sent whenever this changes, so a stopped video never leaves it armed.
+     */
+    static boolean autoEnterArmed(String setting, boolean playing, boolean hasVideo, boolean stageIsArt, boolean padShown,
+                                  boolean allowed, int sdk) {
+        return autoEnter(sdk, VideoLifecycle.onLeave(setting, playing, hasVideo, allowed) == VideoLifecycle.Leave.PIP)
+                && allowed && stageIsArt && !padShown;
+    }
+
     /** Picture-in-picture needs Android 8 and the system feature. */
     static boolean allowed(int sdk, boolean hasFeature) { return sdk >= 26 && hasFeature; }
 

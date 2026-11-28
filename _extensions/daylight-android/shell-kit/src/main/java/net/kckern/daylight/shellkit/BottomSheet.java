@@ -74,7 +74,23 @@ public final class BottomSheet {
         panel.setBackground(bg);
     }
 
+    private static final java.util.List<java.lang.ref.WeakReference<BottomSheet>> OPEN = new java.util.ArrayList<>();
+
+    /** Closes every sheet of this screen that is up (the screen went into a small window: nothing is left over it). */
+    public static void dismissAll(Activity a) {
+        java.util.List<BottomSheet> shown = new java.util.ArrayList<>();
+        synchronized (OPEN) {
+            for (java.util.Iterator<java.lang.ref.WeakReference<BottomSheet>> i = OPEN.iterator(); i.hasNext(); ) {
+                BottomSheet b = i.next().get();
+                if (b == null || !b.dialog.isShowing()) { i.remove(); continue; }
+                if (b.activity == a) shown.add(b);
+            }
+        }
+        for (BottomSheet b : shown) b.dismiss();
+    }
+
     public void show() {
+        synchronized (OPEN) { OPEN.add(new java.lang.ref.WeakReference<>(this)); }
         Window w = dialog.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

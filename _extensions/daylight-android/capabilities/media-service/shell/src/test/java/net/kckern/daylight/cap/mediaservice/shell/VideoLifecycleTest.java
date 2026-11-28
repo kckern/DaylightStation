@@ -59,4 +59,15 @@ public class VideoLifecycleTest {
         assertFalse("not in pip", VideoLifecycle.pausesOnPipClosed(false, true, false));
         assertFalse("not a video", VideoLifecycle.pausesOnPipClosed(true, false, false));
     }
+
+    @Test public void pauseAlsoPausesWhenTheScreenGoesAwayWithoutPip() {
+        // screen lock, an incoming call: the activity stops, not in the small window
+        assertTrue(VideoLifecycle.pausesOnStop("pause", true, true, false));
+        assertFalse(VideoLifecycle.pausesOnStop("pause", true, true, true));
+        assertFalse(VideoLifecycle.pausesOnStop("pause", false, true, false));
+        assertFalse(VideoLifecycle.pausesOnStop("pause", true, false, false));
+        assertFalse("pip: the sound goes on", VideoLifecycle.pausesOnStop("pip", true, true, false));
+        assertFalse("audio: the sound goes on", VideoLifecycle.pausesOnStop("audio", true, true, false));
+        assertFalse("an unset setting is pip", VideoLifecycle.pausesOnStop("", true, true, false));
+    }
 }

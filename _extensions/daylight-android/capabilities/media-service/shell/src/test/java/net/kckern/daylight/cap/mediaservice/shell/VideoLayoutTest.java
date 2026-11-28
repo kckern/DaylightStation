@@ -93,4 +93,37 @@ public class VideoLayoutTest {
         assertFalse(VideoLayout.autoHides(PORTRAIT_STAGE, true));
         assertEquals(3000L, VideoLayout.AUTO_HIDE_MS);
     }
+
+    @Test public void thePictureIsTheWindowOnlyWhenItIsWhatTheStageShows() {
+        assertTrue(VideoLayout.pictureShown(true, VideoStage.State.HIDDEN, false, true));
+        assertTrue(VideoLayout.pictureShown(false, VideoStage.State.PLAYING, true, false));
+        assertTrue(VideoLayout.pictureShown(false, VideoStage.State.POSTER, true, false));
+        assertFalse(VideoLayout.pictureShown(false, VideoStage.State.HIDDEN, true, false));
+        assertFalse("the queue stage", VideoLayout.pictureShown(false, VideoStage.State.PLAYING, false, false));
+        assertFalse("the D-pad", VideoLayout.pictureShown(false, VideoStage.State.PLAYING, true, true));
+    }
+
+    @Test public void theExitButtonStaysWhenFullscreenIsOnEvenInAnError() {
+        assertTrue(VideoLayout.showsFullscreenButton(LANDSCAPE_FULL, false, VideoStage.State.ERROR, true));
+        assertTrue(VideoLayout.showsFullscreenButton(PORTRAIT_STAGE, true, VideoStage.State.ERROR, true));
+        assertTrue("fullscreen asked, queue stage open", VideoLayout.showsFullscreenButton(PORTRAIT_STAGE, true, VideoStage.State.PLAYING, false));
+        assertFalse("portrait error: nothing to enlarge", VideoLayout.showsFullscreenButton(PORTRAIT_STAGE, false, VideoStage.State.ERROR, true));
+        assertFalse(VideoLayout.showsFullscreenButton(PORTRAIT_STAGE, false, VideoStage.State.HIDDEN, true));
+        assertFalse(VideoLayout.showsFullscreenButton(PORTRAIT_STAGE, false, VideoStage.State.PLAYING, false));
+        assertTrue(VideoLayout.showsFullscreenButton(PORTRAIT_STAGE, false, VideoStage.State.PLAYING, true));
+        assertFalse("the small window", VideoLayout.showsFullscreenButton(PIP, true, VideoStage.State.PLAYING, true));
+    }
+
+    @Test public void theControlsNeverHideUnderAFingerOrForTalkBack() {
+        assertTrue(VideoLayout.autoHides(LANDSCAPE_FULL, true, false, false));
+        assertFalse("a drag is on", VideoLayout.autoHides(LANDSCAPE_FULL, true, false, true));
+        assertFalse("touch exploration is on", VideoLayout.autoHides(LANDSCAPE_FULL, true, true, false));
+        assertFalse(VideoLayout.autoHides(LANDSCAPE_FULL, false, false, false));
+    }
+
+    @Test public void backLeavesFullscreenBeforeItClosesThePlayer() {
+        assertTrue(VideoLayout.backExitsFullscreen(LANDSCAPE_FULL));
+        assertFalse(VideoLayout.backExitsFullscreen(PORTRAIT_STAGE));
+        assertFalse(VideoLayout.backExitsFullscreen(PIP));
+    }
 }

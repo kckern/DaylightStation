@@ -222,4 +222,8 @@ public class ShareSenderTest {
         ShareSender.Result sent = new ShareSender.Result(ShareSender.Outcome.SENT, "s0123456789ab", "phone", null);
         assertSame(sent, ShareSender.guarded(() -> sent));
     }
+
+    @Test(expected = OutOfMemoryError.class) public void anOutOfMemoryErrorIsNotSwallowed() {
+        ShareSender.guarded(() -> { throw new OutOfMemoryError(); });
+    }
 }

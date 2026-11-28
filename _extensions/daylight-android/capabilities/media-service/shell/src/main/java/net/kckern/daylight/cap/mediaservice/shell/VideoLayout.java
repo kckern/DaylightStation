@@ -71,5 +71,28 @@ final class VideoLayout {
     /** The overlaid controls fade out on their own only while the picture plays. */
     static boolean autoHides(Mode mode, boolean playing) { return mode.overlaysControls() && playing; }
 
+    /** As above, never while a finger is dragging on them (a seek) or when TalkBack's touch exploration is on. */
+    static boolean autoHides(Mode mode, boolean playing, boolean touchExploration, boolean dragging) {
+        return autoHides(mode, playing) && !touchExploration && !dragging;
+    }
+
+    /** The window shows the picture: in the small window always, else when the cover stage is up with a video and no D-pad. */
+    static boolean pictureShown(boolean inPip, VideoStage.State state, boolean stageIsArt, boolean padShown) {
+        return inPip || (state != VideoStage.State.HIDDEN && stageIsArt && !padShown);
+    }
+
+    /**
+     * The corner button: shown while fullscreen is on (to leave it, even over an error), else
+     * over a picture that is there (not in error) on the cover stage; never in the small window.
+     */
+    static boolean showsFullscreenButton(Mode mode, boolean fullscreenFlag, VideoStage.State state, boolean stageIsArt) {
+        if (mode == Mode.PIP) return false;
+        if (mode == Mode.LANDSCAPE_FULL || fullscreenFlag) return true;
+        return state != VideoStage.State.HIDDEN && state != VideoStage.State.ERROR && stageIsArt;
+    }
+
+    /** Back leaves fullscreen before it closes the player. */
+    static boolean backExitsFullscreen(Mode mode) { return mode == Mode.LANDSCAPE_FULL; }
+
     private static boolean tall(int width, int height) { return width > 0 && height > 0 && width < height; }
 }

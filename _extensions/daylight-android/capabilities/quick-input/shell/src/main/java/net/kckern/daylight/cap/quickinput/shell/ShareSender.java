@@ -107,7 +107,10 @@ final class ShareSender {
         try {
             Result r = send.call();
             return r != null ? r : new Result(Outcome.FAILED, null, null, "other");
+        } catch (OutOfMemoryError outOfMemory) {
+            throw outOfMemory;
         } catch (Throwable failed) {
+            try { android.util.Log.w("ShareSender", "send failed: " + failed.getClass().getSimpleName()); } catch (RuntimeException noLog) { /* plain JVM */ }
             return new Result(Outcome.FAILED, null, null, "other");
         }
     }

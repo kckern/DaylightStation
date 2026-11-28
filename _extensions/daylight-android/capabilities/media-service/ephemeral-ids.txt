@@ -8,3 +8,8 @@ false p:plex:1
 false c:plex:50
 false xshare:s0123456789ab
 false
+false share
+false p:share
+false c:plex:share:1
+false x:share:1
+false p:p:share:s0123456789ab

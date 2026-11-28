@@ -167,9 +167,46 @@ public class ShareRunTest {
         assertEquals("a settled run is never re-armed", ShareRun.Act.NONE, run.onReply(ok("{\"state\":\"ready\"}"), 2_000).act);
     }
 
-    @Test public void aRestoredRunThatWasSettledStartsNothing() {
-        assertNull(ShareRun.restore(phone(), true, 0));
-        assertNotNull(ShareRun.restore(phone(), false, 0));
+    @Test public void aRestoredRunStartsFreshAndPolling() {
+        ShareRun run = ShareRun.restore(phone(), 0);
+        assertTrue(run.polling());
+        assertFalse(run.settled());
+        assertTrue("only an unsettled run is ever saved, so a restored one is never settled", run.savable());
+    }
+
+    @Test public void leavingTakesTheBarsLineAwayUntilTheShareHasLanded() throws Exception {
+        ShareRun run = new ShareRun(phone(), 0);
+        assertTrue(run.onStop());
+        run.onLanded();
+        assertTrue(run.settled());
+        assertFalse("landed: nothing to abandon, nothing to replay", run.onStop());
+    }
+
+    @Test public void handingThePlayToTheControllerSettlesTheRun() {
+        ShareRun run = new ShareRun(phone(), 0);
+        assertFalse("some other request", run.onPlayIssued("p:plex:1"));
+        assertFalse(run.settled());
+        assertTrue(run.onPlayIssued("p:share:s0123456789ab"));
+        assertTrue(run.settled());
+        assertFalse(run.savable());
+    }
+
+    @Test public void aScreenHandOverSettlesTheRun() throws Exception {
+        ShareRun run = new ShareRun(screen(), 0);
+        run.onReply(ok("{\"state\":\"ready\"}"), 5_000);
+        ShareRun.Step s = run.onReply(ok("{\"state\":\"ready\"}"), 50_000);
+        assertEquals(ShareRun.Act.SCREEN_PLAYING, s.act);
+        run.onScreenHandOver();
+        assertTrue(run.settled());
+    }
+
+    @Test public void aScreenIsToldWhereItStarts() throws Exception {
+        ShareRun run = new ShareRun(screen(), 0);
+        run.onReply(ok("{\"state\":\"ready\"}"), 3_000);
+        assertEquals("Ready. Starting on Office.", run.takeAnnouncement("Office"));
+        ShareRun nameless = new ShareRun(screen(), 0);
+        nameless.onReply(ok("{\"state\":\"ready\"}"), 3_000);
+        assertEquals("Ready. Starting on the screen.", nameless.takeAnnouncement(""));
     }
 
     @Test public void aRunIsOnlySavedWhileItIsStillGoing() throws Exception {

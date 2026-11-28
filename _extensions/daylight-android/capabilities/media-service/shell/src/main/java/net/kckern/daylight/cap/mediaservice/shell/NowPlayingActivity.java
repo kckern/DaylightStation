@@ -222,9 +222,15 @@ public class NowPlayingActivity extends Activity {
     /** The person asked for fullscreen (the corner button); the window follows when it has turned. */
     private boolean fullscreenFlag;
     private VideoLayout.Request orientationAsked = VideoLayout.Request.NONE;
+    private boolean touching;
     private boolean inPip, resumedNow, overlayShown = true, hidePosted;
     private String pipKey = "";
-    private final Runnable hideOverlay = () -> { hidePosted = false; if (layoutMode.overlaysControls()) setOverlayShown(false); };
+    private final Runnable hideOverlay = () -> {
+        hidePosted = false;
+        if (!layoutMode.overlaysControls()) return;
+        if (touching) { armAutoHide(false); return; }
+        setOverlayShown(false);
+    };
     /** The poster has faded away because the first frame came. */
     private boolean posterGone;
     /** The controls are dimmed so the picture has the page (a tap on the picture toggles it). */
@@ -405,6 +411,12 @@ public class NowPlayingActivity extends Activity {
         if (want != Stage.ART) setStage(want);
     }
 
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // The bars come back after a dialog or a swipe: out again while the picture has the window.
+        if (hasFocus && layoutMode.immersive()) hideSystemBars(true);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumedNow = true;
@@ -420,6 +432,7 @@ public class NowPlayingActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        registerPipReceiver();
         reconnectMs = 1000;
         connect();
         main.post(ticker);
@@ -434,6 +447,12 @@ public class NowPlayingActivity extends Activity {
             controller.pause();
             note("player.pip-closed");
         }
+        // `pause`: a screen lock or a call stops a playing video here too (not when it is in the small window).
+        if (VideoLifecycle.pausesOnStop(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN, inPip || isInPictureInPictureModeSafe())
+                && can(Player.COMMAND_PLAY_PAUSE)) {
+            controller.pause();
+            note("player.stop-paused");
+        }
         started = false;
         startShown = false;
         pauseShare();
@@ -446,6 +465,7 @@ public class NowPlayingActivity extends Activity {
         main.removeCallbacks(reconnect);
         disconnect();
         updateKeepScreenOn();
+        unregisterPipReceiver();
         super.onStop();
     }
 
@@ -469,6 +489,7 @@ public class NowPlayingActivity extends Activity {
 
     /** Back leaves the lyrics or the queue for the cover before it leaves the screen. */
     @Override public void onBackPressed() {
+        if (VideoLayout.backExitsFullscreen(layoutMode)) { toggleFullscreen(); return; }
         if (padShown) { showPad(false); return; }
         if (stage != Stage.ART) { setStage(Stage.ART); return; }
         note("player.dismiss", "how", "back");
@@ -498,7 +519,11 @@ public class NowPlayingActivity extends Activity {
      */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         // Any touch while the controls are over the picture keeps them up a little longer.
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && layoutMode.overlaysControls() && overlayShown) armAutoHide(true);
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) touching = true;
+        else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) touching = false;
+        // Every touch event keeps the controls up (a seek drag over 3 s must not hide them under the finger).
+        if (layoutMode.overlaysControls() && overlayShown) armAutoHide(true);
         boolean mine = false;
         try { mine = dismissTouch(e); } catch (RuntimeException never) { /* the gesture never breaks the screen */ }
         return mine || super.dispatchTouchEvent(e);
@@ -991,9 +1016,10 @@ public class NowPlayingActivity extends Activity {
     private void applyLayout() {
         if (root == null) return;
         VideoStage.State vs = videoStage.state();
-        boolean picture = inPip || (vs != VideoStage.State.HIDDEN && stage == Stage.ART && !padShown);
-        // The fullscreen request ends with the video (or with a screen taking over).
-        if (fullscreenFlag && vs == VideoStage.State.HIDDEN && !inPip) endFullscreenRequest();
+        boolean picture = VideoLayout.pictureShown(inPip, vs, stage == Stage.ART, padShown);
+        // The fullscreen request ends with the video (or with a screen taking over), judged only from a live controller:
+        // between connections the stage reads HIDDEN for a moment and that must not drop the request.
+        if (fullscreenFlag && vs == VideoStage.State.HIDDEN && !inPip && controller != null && controller.isConnected()) endFullscreenRequest();
         if (orientationAsked != VideoLayout.Request.NONE && VideoLayout.releaseRequest(orientationAsked, isLandscape())) {
             orientationAsked = VideoLayout.Request.NONE;
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
@@ -1040,12 +1066,11 @@ public class NowPlayingActivity extends Activity {
         ((LinearLayout.LayoutParams) seekRow.getLayoutParams()).topMargin = over ? dp(4) : dp(16);
         ((LinearLayout.LayoutParams) transport.getLayoutParams()).topMargin = over ? dp(2) : dp(16);
         ((LinearLayout.LayoutParams) bottom.getLayoutParams()).topMargin = over ? 0 : dp(12);
-        int fade = DaylightTheme.withAlpha(theme.background, 0xe0);
-        deck.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, fade, fade }) : null);
-        deck.setPadding(0, over ? dp(24) : 0, 0, 0);
-        topBar.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { fade, 0x00000000 }) : null);
+        restyleOverlay();
         overlayShown = true;
         for (View v : new View[] { deck, topBar }) { v.animate().cancel(); v.setAlpha(1f); }
+        // The deck's own height is not known in the new window until it has been laid out once (deckFit): no flash before.
+        if (over) { deckFitted = false; deck.setAlpha(0f); }
         if (!m.hidesAllChrome() && !(stage == Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
         if (!over) main.removeCallbacks(hideOverlay);
         hidePosted = false;
@@ -1054,6 +1079,17 @@ public class NowPlayingActivity extends Activity {
         applyTheme();
         render();
     }
+
+    /** The fade behind the overlaid deck and top bar, in the page's colors (again on a theme or uiMode change). */
+    private void restyleOverlay() {
+        boolean over = layoutMode.overlaysControls();
+        int fade = DaylightTheme.withAlpha(theme.background, 0xe0);
+        deck.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, fade, fade }) : null);
+        deck.setPadding(0, over ? dp(24) : 0, 0, 0);
+        topBar.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { fade, 0x00000000 }) : null);
+    }
+
+    private boolean deckFitted = true;
 
     /** Fullscreen: the lines under the title and the status give way; the seek bar, title, transport and icons stay. */
     private void compactDeck() {
@@ -1068,15 +1104,21 @@ public class NowPlayingActivity extends Activity {
     private final View.OnLayoutChangeListener deckFit = (v, l, t, r, b, ol, ot, or, ob) -> {
         if (!layoutMode.overlaysControls() || deck.getHeight() <= 0) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) deck.getLayoutParams();
-        if (lp.topMargin == -deck.getHeight()) return;
+        if (lp.topMargin == -deck.getHeight()) { revealDeck(); return; }
         lp.topMargin = -deck.getHeight();
-        main.post(() -> deck.setLayoutParams(lp));
+        main.post(() -> { deck.setLayoutParams(lp); revealDeck(); });
     };
+
+    /** The deck is where it belongs: show it (it was held at alpha 0 until its first fit). */
+    private void revealDeck() {
+        if (deckFitted) return;
+        deckFitted = true;
+        if (overlayShown) deck.setAlpha(1f);
+    }
 
     /** The corner button: only over a picture that is (or is about to be) there, in the window it is useful in. */
     private void syncFullscreenButton(VideoStage.State vs) {
-        boolean show = layoutMode != VideoLayout.Mode.PIP && vs != VideoStage.State.HIDDEN && vs != VideoStage.State.ERROR
-                && stage == Stage.ART;
+        boolean show = VideoLayout.showsFullscreenButton(layoutMode, fullscreenFlag, vs, stage == Stage.ART);
         fullscreenButton.setVisibility(show ? View.VISIBLE : View.GONE);
         boolean out = layoutMode == VideoLayout.Mode.LANDSCAPE_FULL;
         fullscreenButton.setImageResource(out ? R.drawable.daylight_np_fullscreen_exit : R.drawable.daylight_np_fullscreen);
@@ -1125,12 +1167,8 @@ public class NowPlayingActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void hideSystemBars(boolean on) {
         Window w = getWindow();
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            android.view.WindowManager.LayoutParams lp = w.getAttributes();
-            lp.layoutInDisplayCutoutMode = on ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-            w.setAttributes(lp);
-        }
+        // The cutout mode stays DEFAULT: in landscape the system letterboxes the notch or camera hole, so the
+        // overlaid controls and the seek bar never sit under it (no cutout insets are read).
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             android.view.WindowInsetsController ic = w.getInsetsController();
             if (ic == null) return;
@@ -1166,9 +1204,14 @@ public class NowPlayingActivity extends Activity {
         note("player.video-controls", "shown", on);
     }
 
+    private boolean touchExploring() {
+        android.view.accessibility.AccessibilityManager am = (android.view.accessibility.AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
+        return am != null && am.isTouchExplorationEnabled();
+    }
+
     private void armAutoHide(boolean reset) {
         if (reset) { main.removeCallbacks(hideOverlay); hidePosted = false; }
-        if (hidePosted || !overlayShown || !VideoLayout.autoHides(layoutMode, active(controller))) return;
+        if (hidePosted || !overlayShown || !VideoLayout.autoHides(layoutMode, active(controller), touchExploring(), touching)) return;
         hidePosted = true;
         main.postDelayed(hideOverlay, VideoLayout.AUTO_HIDE_MS);
     }
@@ -1225,8 +1268,50 @@ public class NowPlayingActivity extends Activity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPip = isInPictureInPictureMode;
         note("player.pip", "in", inPip);
+        if (inPip) {
+            // Android 12's auto-enter does not pass through enterPip(): whichever way it was entered, the window shows the picture.
+            net.kckern.daylight.shellkit.BottomSheet.dismissAll(this);
+            if (padShown) showPad(false);
+            if (stage != Stage.ART) setStage(Stage.ART);
+        }
         applyLayout();
         render();
+    }
+
+    /** What the PiP window's play/pause sends: handled by the receiver registered while this screen is started (not exported). */
+    private static final String ACTION_PIP = "net.kckern.daylight.cap.mediaservice.shell.PIP_PLAY_PAUSE";
+
+    private final android.content.BroadcastReceiver pipReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null || !ACTION_PIP.equals(intent.getAction())) return;
+            MediaController c = controller;
+            if (c == null || !c.isConnected()) return;
+            try {
+                if (active(c)) c.pause();
+                else { if (c.getPlaybackState() == Player.STATE_IDLE) c.prepare(); c.play(); }
+                note("player.pip-action");
+            } catch (RuntimeException ignored) { /* the window's button does nothing this time */ }
+        }
+    };
+    private boolean pipReceiverOn;
+
+    private void registerPipReceiver() {
+        if (pipReceiverOn || android.os.Build.VERSION.SDK_INT < 26) return;
+        android.content.IntentFilter f = new android.content.IntentFilter(ACTION_PIP);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pipReceiver, f);
+        pipReceiverOn = true;
+    }
+
+    private void unregisterPipReceiver() {
+        if (!pipReceiverOn) return;
+        pipReceiverOn = false;
+        try { unregisterReceiver(pipReceiver); } catch (RuntimeException gone) { /* already */ }
+    }
+
+    private boolean pipArmedNow() {
+        return PipParams.autoEnterArmed(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN,
+                stage == Stage.ART, padShown, pipAllowed(), android.os.Build.VERSION.SDK_INT);
     }
 
     private android.app.PictureInPictureParams pipParams() {
@@ -1239,34 +1324,35 @@ public class NowPlayingActivity extends Activity {
                 .setAspectRatio(new android.util.Rational(r[0], r[1]));
         List<android.app.RemoteAction> actions = new ArrayList<>();
         try {
-            // The window's play/pause is the media session's own media button: no new receiver.
-            Intent press = new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, DaylightMediaService.class)
-                    .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-            android.app.PendingIntent pi = android.app.PendingIntent.getForegroundService(this, 41, press,
-                    android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            // A broadcast to this screen's own receiver (alive while it is in the window): no service to start in time.
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 41,
+                    new Intent(ACTION_PIP).setPackage(getPackageName()), android.app.PendingIntent.FLAG_IMMUTABLE);
             String label = PipParams.actionLabel(playing);
             actions.add(new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,
                     playing ? R.drawable.daylight_np_pause : R.drawable.daylight_np_play), label, label, pi));
         } catch (RuntimeException none) { /* the window still shows the picture */ }
         b.setActions(actions);
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            boolean auto = PipParams.autoEnter(android.os.Build.VERSION.SDK_INT,
-                    VideoLifecycle.onLeave(videoBackground(), playing, videoStage.state() != VideoStage.State.HIDDEN, pipAllowed())
-                            == VideoLifecycle.Leave.PIP);
-            b.setAutoEnterEnabled(auto);
-        }
+        if (android.os.Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipArmedNow());
         return b.build();
     }
 
-    /** Keeps the window's shape, its play/pause and Android 12's auto-enter in step with the player. */
+    private boolean pipArmed;
+
+    /**
+     * Keeps the window's shape, its play/pause and Android 12's auto-enter in step with the player.
+     * Fresh params go out whenever the arming changes, so a video that stopped (or a stage or D-pad
+     * that would be the window) never leaves auto-enter armed.
+     */
     private void updatePipParams() {
         if (android.os.Build.VERSION.SDK_INT < 26 || !pipAllowed()) return;
         boolean video = videoStage.state() != VideoStage.State.HIDDEN;
-        if (!video && !inPip) return;
+        boolean armed = pipArmedNow();
+        if (!video && !inPip && !armed && !pipArmed) return;
         int[] size = videoSize();
-        String key = size[0] + "x" + size[1] + "|" + active(controller) + "|" + videoBackground() + "|" + video;
+        String key = size[0] + "x" + size[1] + "|" + active(controller) + "|" + armed + "|" + video;
         if (key.equals(pipKey)) return;
         pipKey = key;
+        pipArmed = armed;
         try { setPictureInPictureParams(pipParams()); } catch (RuntimeException ignored) { /* the next render tries again */ }
     }
 
@@ -1418,7 +1504,7 @@ public class NowPlayingActivity extends Activity {
                 break;
             case SCREEN_PLAYING:
                 note("share.screen-handed");
-                run.settle();
+                run.onScreenHandOver();
                 if (starting != null && starting.isShare()) starting = null;
                 NowPlayingNote.abandonStart(target, run.mediaId());
                 break;
@@ -1541,7 +1627,7 @@ public class NowPlayingActivity extends Activity {
         shareAsked = false;
         // The bar's "Starting…" goes whenever the share has not landed (also a play asked for but never made).
         Starting s = starting;
-        if (share != null && s != null && s.isShare() && !s.shareFailed() && !share.settled()) NowPlayingNote.abandonStart(target, share.mediaId());
+        if (share != null && s != null && s.isShare() && !s.shareFailed() && share.onStop()) NowPlayingNote.abandonStart(target, share.mediaId());
     }
 
     /** Back: ask again at once, with a fresh error streak, and put the bar's line back. */
@@ -1570,7 +1656,7 @@ public class NowPlayingActivity extends Activity {
         ShareStart s = ShareStart.of(saved.getString(SAVED_SHARE + "job"), saved.getString(SAVED_SHARE + "target"),
                 saved.getString(SAVED_SHARE + "title"), saved.getString(SAVED_SHARE + "art"), saved.getString(SAVED_SHARE + "channel"), 0);
         if (s == null || !s.target.equals(target)) return;
-        share = ShareRun.restore(s, false, SystemClock.elapsedRealtime());
+        share = ShareRun.restore(s, SystemClock.elapsedRealtime());
         if (starting == null || !starting.isShare()) showShareStart(SystemClock.elapsedRealtime());
         else starting.live(share.line(targetName));
     }
@@ -1625,7 +1711,7 @@ public class NowPlayingActivity extends Activity {
             starting.notePrevious(held == null || isRequest(held.mediaId) ? "" : held.mediaId, starting.askedAt);
         }
         // The shared video goes to the player now: its run is done (a recreation does not replay it).
-        if (ShareRun.isShareRequest(id) && share != null && ("p:" + share.contentId()).equals(id)) share.settle();
+        if (share != null) share.onPlayIssued(id);
         Log.i(TAG, "now playing: starting the tapped item here" + (shuffle ? ", shuffled" : ""));
         note("player.play-here", "shuffle", shuffle);
         c.setMediaItem(playRequest(id, shuffle));
@@ -1751,7 +1837,7 @@ public class NowPlayingActivity extends Activity {
         if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta)) {
             note("player.started", "ms", nowMs - starting.askedAt);
             // The shared video has landed: its run is done (no replay on a recreation, no more polling).
-            if (starting.isShare() && share != null) { share.settle(); main.removeCallbacks(sharePoll); }
+            if (starting.isShare() && share != null) { share.onLanded(); main.removeCallbacks(sharePoll); }
             starting = null;
         }
         if (starting != null && !starting.isShare() && c != null && c.getPlayerError() != null) starting.fail();
@@ -3622,6 +3708,7 @@ public class NowPlayingActivity extends Activity {
         flags = t.dark ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         decor.setSystemUiVisibility(flags);
 
+        restyleOverlay();
         art.setBackground(t.round(t.tile, DaylightTheme.Radius.MEDIUM));
         // Fully opaque over the cover and the poster (nothing shows through), rounded like them.
         videoError.setBackground(t.round(0xff000000 | ThemeColors.mix(t.background, 0xff000000, 0.6), DaylightTheme.Radius.MEDIUM));

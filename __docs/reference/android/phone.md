@@ -569,18 +569,25 @@ queue-add event's `kind` follows the same rule. What it changes:
   later auto-enter is on while a video plays under this setting), `pause` pauses it, `audio` lets the
   sound go on and the picture detaches as before. Where the phone will not float it (before
   Android 8, the feature off) `pip` pauses. A paused video, music and spoken word are left alone.
-  The window shows only the picture, with a Play/Pause action that sends the media session's own
-  media button to `DaylightMediaService` (no receiver was added); tapping the window returns to Now
-  playing; closing it (the activity stops while in the window and was never resumed) pauses the
-  video.
-- **The error overlay** is fully opaque over the cover and poster (nothing shows through), the
-  picture's surface is hidden while it is up (`VideoErrors.surfaceShows`), and the stage frame is
-  clipped to its rounded corners (it is square over the whole window in fullscreen). The error is
-  said once: with the overlay up the line under the stage is left empty (`VideoErrors.lineBelow`);
-  music keeps that line.
-- **Covers for a video** (`CoverFace`). With no art the stage's placeholder, the queue strip, a queue
-  row's sheet and the mini player show a flat video glyph (`CoverGlyph.Kind.VIDEO`), never the music
-  note; with art, the art. `NowPlayingNote.Entry.video` carries the flag to the mini player.
+  The window shows only the picture, with a Play/Pause action (its label and icon follow the
+  state) that broadcasts to a non-exported runtime receiver this screen registers in `onStart` and
+  drops in `onStop` (so no service has to start in time, and two quick presses never reach Media3's
+  double-tap skip; before Android 13 a runtime receiver cannot be marked not exported, the action
+  only pauses or plays); tapping the window returns to Now playing; closing it (the activity stops
+  while in the window and was never resumed) pauses the video. Android 12's auto-enter is armed
+  only while `PipParams.autoEnterArmed` holds (setting `pip`, a video playing, the cover stage up,
+  no D-pad) and fresh params are sent whenever that changes, so a stopped video, music or a screen
+  target never leaves it armed. However the window is entered, it switches the stage to the cover,
+  hides the D-pad and closes any open sheet; an alert dialog is not closed.
+- **Fullscreen details.** Back leaves fullscreen first. The exit button stays while fullscreen is
+  on, also over an error (so a failed video never locks the phone in landscape); the request ends
+  when the video is gone from a live controller (not between connections). The controls do not
+  hide while a finger is down on them, nor while TalkBack's touch exploration is on. The cutout
+  mode stays `DEFAULT` (the system letterboxes a landscape notch; no cutout insets are read). The
+  bars come back out when the window regains focus. With `media.videoBackground: pause` a screen
+  lock or call (the activity stops outside the window) also pauses a playing video; `pip` and `audio`
+  let the sound go on. The setting is read from the payload when the media service starts: a changed
+  `media.videoBackground` needs the service restarted, and an empty stored value means `pip`.
 - **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
   in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
@@ -2856,7 +2863,7 @@ reply naming a new job is polled in place of the old one). The poll is every 2 s
 ready (to catch a wake that fails); it stops when the video is handed to playback, on a failure
 or a gone job, when the share has landed (or been handed to the player, or a screen has it: the run is then settled and is not saved, so a recreation of Now playing (process death, a font or locale change; a rotation does not recreate it) never replays the video from 0), and when the activity stops (Back or Home: the bar's line is taken away, the
 backend job is not cancelled and nothing plays behind the person's back). It starts again, with
-a fresh error streak, when the activity is back; a play that was asked for but never made (the controller was not connected when the person left) is asked for again then (`ShareRun.replayHere`), and the bar's "Starting…" is taken away whenever the share has not landed. A second share drops a play of the first that was still waiting. A failed share's frame is not restored by a recreation (the share's bar entry is already gone; the person shares again). A "Try again" that the backend answers with the same live job keeps its progress. The ready moment and a failure are announced once to a screen reader, never the progress. A frame is never drawn empty while waiting:
+a fresh error streak, when the activity is back; a play that was asked for but never made (the controller was not connected when the person left) is asked for again then (`ShareRun.replayHere`), and the bar's "Starting…" is taken away whenever the share has not landed. A second share drops a play of the first that was still waiting. A failed share's frame is not restored by a recreation (the share's bar entry is already gone; the person shares again). A "Try again" that the backend answers with the same live job keeps its progress. The ready moment ("Ready. Starting on <screen>." for a screen) and a failure are announced once to a screen reader, never the progress. A frame is never drawn empty while waiting:
 the video's face and a live line are always up. An older server (no `channel`, `thumbnail`,
 `failure`, `target`, `stage`) works: the missing fields read as absent, a failure is "That didn't
 play", and with no retry route Try again says "Can't retry from here".

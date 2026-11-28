@@ -50,10 +50,24 @@ final class ShareRun {
         this.poll.begin(now);
     }
 
-    /** The run restored from a saved state; null when that run was already settled (nothing to start). */
-    static ShareRun restore(ShareStart start, boolean wasSettled, long now) {
-        return wasSettled ? null : new ShareRun(start, now);
+    /** The run restored from a saved state. Only an unsettled run is ever saved, so this one starts fresh. */
+    static ShareRun restore(ShareStart start, long now) { return new ShareRun(start, now); }
+
+    /** The activity is stopping: true when the bar's "Starting…" for this share is to be taken away (it has not landed). */
+    boolean onStop() { return !settled; }
+
+    /** The video is in the player (the Starting frame went): done. */
+    void onLanded() { settled = true; }
+
+    /** A play request goes to the controller: when it is this share's, the run is done. */
+    boolean onPlayIssued(String requestId) {
+        if (!mediaId().equals(requestId)) return false;
+        settled = true;
+        return true;
     }
+
+    /** A screen has the video, or the watch ran out: done. */
+    void onScreenHandOver() { settled = true; }
 
     /** A play request still waiting for a controller when a new share begins is the old share's: dropped. Else as given. */
     static String supersede(String pendingPlayId) { return isShareRequest(pendingPlayId) ? null : pendingPlayId; }
@@ -110,7 +124,8 @@ final class ShareRun {
         }
         if (state.handOff() && !announcedReady) {
             announcedReady = true;
-            return "Ready. Starting the video.";
+            return onThisPhone() ? "Ready. Starting the video."
+                    : "Ready. Starting on " + (screenName == null || screenName.isEmpty() ? "the screen" : screenName) + ".";
         }
         return "";
     }
