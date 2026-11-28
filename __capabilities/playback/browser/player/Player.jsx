@@ -570,7 +570,22 @@ const Player = forwardRef(function Player(props, ref) {
     ? String(singlePlayerProps.contentId)
     : resolveContentId(singlePlayerProps);
 
-  const [resolvedMeta, setResolvedMeta] = useState(null);
+  // The renderer's resolved meta (the /play answer) belongs to ONE item. It is
+  // held with the item it was resolved for and read only while that item is
+  // current: the reset effect below clears it after commit, but the first render
+  // of a new item runs before that, and anything it seeds from the meta then is
+  // the outgoing item's. On 2026-11-28 that seeded the new item's seek intent
+  // with the previous film's resume (257 s), so a film starting from the top
+  // was taken for a resume and its intro (the provenance scene) never showed.
+  const resolvedMetaOwner = `${currentMediaGuid ?? ''}|${requestedRendererContentId ?? ''}`;
+  const [resolvedMetaState, setResolvedMetaState] = useState(null);
+  const resolvedMeta = resolvedMetaState && resolvedMetaState.owner === resolvedMetaOwner
+    ? resolvedMetaState.meta : null;
+  const resolvedMetaOwnerRef = useRef(resolvedMetaOwner);
+  resolvedMetaOwnerRef.current = resolvedMetaOwner;
+  const setResolvedMeta = useCallback((meta) => {
+    setResolvedMetaState(meta ? { owner: resolvedMetaOwnerRef.current, meta } : null);
+  }, []);
   const [mediaAccess, setMediaAccess] = useState(() => createDefaultMediaAccess());
   const [playbackMetrics, setPlaybackMetrics] = useState(() => createDefaultPlaybackMetrics());
   const [remountState, setRemountState] = useState(() => ({
@@ -946,7 +961,7 @@ const Player = forwardRef(function Player(props, ref) {
     }
     setResolvedMeta(singlePlayerProps?.qualityOverrides
       ? withPlaybackQuality(meta, singlePlayerProps.qualityOverrides) : meta);
-  }, [singlePlayerProps?.qualityOverrides]);
+  }, [singlePlayerProps?.qualityOverrides, setResolvedMeta]);
 
   // --- Subtitles and audio language (RQ-STEER-14) ---------------------------
   // Opt-in: everything below is inert unless an owner claims this Player
