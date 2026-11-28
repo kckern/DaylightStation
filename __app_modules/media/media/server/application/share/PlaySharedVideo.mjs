@@ -579,9 +579,17 @@ export class PlaySharedVideo {
       let result = await this.#screens.load(target, play, { origin: this.#originOf(job) });
       // A screen still on an older bundle rejects `origin.kind: share`: once more with a
       // routine origin, which it understands and which still reads as a name.
-      if (result && result.ok === false && /origin\.kind/.test(JSON.stringify(result))) {
+      // Only when the load as a whole failed (a WebSocket rejection followed by a URL load
+      // that played is a success), and only for a job that still owns this screen.
+      if (result && result.ok === false && /origin\.kind/.test(String(result.steps?.load?.wsError ?? ''))) {
+        if (superseded() || stale()) return;
         this.#logger.warn?.('share.video.origin-fallback', { jobId: job.id, target });
         result = await this.#screens.load(target, play, { origin: this.#routineOriginOf(job) });
+        if (superseded()) return;   // the newer share's own load owns the screen: no stop
+        if (stale()) {
+          if (!(result && result.ok === false)) this.#stopScreen(job.id, target, { force: true });
+          return;
+        }
       }
       if (superseded()) {
         this.#logger.debug?.('share.video.load-superseded', { jobId: job.id, target, by: 'newer-share' });

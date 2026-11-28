@@ -73,3 +73,76 @@ describe('WakeAndLoadService in-flight loads', () => {
     expect(rb.dispatchId).toBe('d-b');
   });
 });
+
+describe('WakeAndLoadService keeps the receiver\'s real rejection', () => {
+  const rejection = vi.fn().mockResolvedValue({ ok: false, error: 'receiver rejected command: origin.kind: must be device|routine' });
+
+  it('a WebSocket rejection is recorded as steps.load.wsError even when the URL fallback then plays', async () => {
+    const { svc } = setup({ subscribers: 1, waitForMessage: rejection, loadResult: { ok: true } });
+    const result = await svc.execute('tv', { play: 'share:s000000000001' }, { dispatchId: 'd-ws', origin: { kind: 'share', device: 'phone' } });
+    expect(result.ok).toBe(true);
+    expect(result.steps.load.wsError).toMatch(/origin\.kind/);
+  });
+
+  it('a timeout keeps its own message', async () => {
+    const { svc } = setup({ subscribers: 1, waitForMessage: vi.fn().mockRejectedValue(new Error('timed out')), loadResult: { ok: true } });
+    const result = await svc.execute('tv', { play: 'share:s000000000001' }, { dispatchId: 'd-ws2' });
+    expect(result.steps.load.wsError).toBe('timed out');
+  });
+});
+
+describe('WakeAndLoadService: the newest request wins', () => {
+  const play = (n) => ({ play: `share:s00000000000${n}` });
+  const playedIds = (loads) => loads.mock.calls.map((c) => JSON.stringify(c).match(/s00000000000\d/)?.[0]);
+
+  function rig() {
+    const gates = [];
+    const loads = vi.fn(() => { const d = deferred(); gates.push(d); return d.promise; });
+    const { svc } = setup({ subscribers: 1, loads });
+    const settle = async (i) => { gates[i].resolve({ ok: true }); await new Promise((r) => setTimeout(r, 30)); };
+    return { svc, loads, gates, settle };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+
+  it('a burst A, B, C ends on C: B is skipped without a load', async () => {
+    const { svc, loads, settle } = rig();
+    const a = svc.execute('tv', play(1), { dispatchId: 'a' });
+    const b = svc.execute('tv', play(2), { dispatchId: 'b' });
+    const c = svc.execute('tv', play(3), { dispatchId: 'c' });
+    await tick();
+    await settle(0);
+    const rb = await b;
+    expect(rb).toMatchObject({ ok: false, superseded: true });
+    await tick();
+    await settle(1);
+    expect((await c).ok).toBe(true);
+    await a;
+    expect(playedIds(loads)).toEqual(['s000000000001', 's000000000003']);
+  });
+
+  it('A, B, A ends on A (the middle one is skipped, the last one loads)', async () => {
+    const { svc, loads, settle } = rig();
+    const a = svc.execute('tv', play(1), { dispatchId: 'a' });
+    const b = svc.execute('tv', play(2), { dispatchId: 'b' });
+    const a2 = svc.execute('tv', play(1), { dispatchId: 'a2' });
+    await tick();
+    await settle(0);
+    expect(await b).toMatchObject({ superseded: true });
+    await tick();
+    await settle(1);
+    expect((await a2).ok).toBe(true);
+    await a;
+    expect(playedIds(loads)).toEqual(['s000000000001', 's000000000001']);
+  });
+
+  it('a repeat of the running title with nothing different behind it still folds in', async () => {
+    const { svc, loads, settle } = rig();
+    const a = svc.execute('tv', play(1), { dispatchId: 'a' });
+    const a2 = svc.execute('tv', play(1), { dispatchId: 'a2' });
+    await tick();
+    await settle(0);
+    const [ra, ra2] = await Promise.all([a, a2]);
+    expect(ra2).toBe(ra);
+    expect(loads).toHaveBeenCalledTimes(1);
+  });
+});

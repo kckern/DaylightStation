@@ -1043,7 +1043,7 @@ describe('PlaySharedVideo: pre-deploy review', () => {
   describe('a screen on an older bundle that rejects origin kind share', () => {
     it('is retried once with a routine origin carrying a readable name, and plays', async () => {
       const load = vi.fn()
-        .mockResolvedValueOnce({ ok: false, error: 'receiver rejected command: origin.kind: must be device|routine' })
+        .mockResolvedValueOnce({ ok: false, error: 'TV did not start', steps: { load: { ok: false, method: 'websocket', wsError: 'receiver rejected command: origin.kind: must be device|routine' } } })
         .mockResolvedValueOnce({ ok: true });
       const { useCase } = build({ load, displayName: () => 'Sam' });
       const { jobId } = useCase.accept({ url: V1, target: 'tv', username: 'u' });
@@ -1059,7 +1059,7 @@ describe('PlaySharedVideo: pre-deploy review', () => {
       a.useCase.accept({ url: V1, target: 'tv' });
       await flush();
       expect(a.load).toHaveBeenCalledTimes(1);
-      const b = build({ load: vi.fn(async () => ({ ok: false, error: 'origin.kind: must be device|routine' })) });
+      const b = build({ load: vi.fn(async () => ({ ok: false, error: 'TV did not start', steps: { load: { ok: false, method: 'websocket', wsError: 'receiver rejected command: origin.kind: must be device|routine' } } })) });
       const { jobId } = b.useCase.accept({ url: V1, target: 'tv' });
       await flush();
       expect(b.load).toHaveBeenCalledTimes(2);
@@ -1067,11 +1067,50 @@ describe('PlaySharedVideo: pre-deploy review', () => {
     });
 
     it('with no name known the label is still readable', async () => {
-      const load = vi.fn().mockResolvedValueOnce({ ok: false, error: 'origin.kind' }).mockResolvedValueOnce({ ok: true });
+      const load = vi.fn().mockResolvedValueOnce({ ok: false, error: 'TV did not start', steps: { load: { ok: false, method: 'websocket', wsError: 'receiver rejected command: origin.kind: must be device|routine' } } }).mockResolvedValueOnce({ ok: true });
       const { useCase } = build({ load });
       useCase.accept({ url: V1, target: 'tv' });
       await flush();
       expect(load.mock.calls[1][2]).toEqual({ origin: { kind: 'routine', name: 'A phone' } });
+    });
+  });
+
+  describe('the origin retry only when it can matter', () => {
+    const real = { ok: false, error: 'TV did not start', steps: { load: { ok: false, method: 'websocket', wsError: 'origin.kind: must be device|routine' } } };
+
+    it('a load that played through the URL fallback (rejection recorded, ok true) is not retried', async () => {
+      const load = vi.fn(async () => ({ ok: true, steps: { load: { ok: true, method: 'fkb-fallback', wsError: 'origin.kind: must be device|routine' } } }));
+      const { useCase } = build({ load });
+      const { jobId } = useCase.accept({ url: V1, target: 'tv' });
+      await flush();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect((await useCase.status(jobId)).state).toBe('downloading');
+    });
+
+    it('a job a newer share already superseded does not retry its load', async () => {
+      const source = gatedSource();
+      const gates = [];
+      const load = vi.fn(() => { const d = deferred(); gates.push(d); return d.promise; });
+      const { useCase } = build({ source, load });
+      useCase.accept({ url: V1, target: 'tv' });
+      useCase.accept({ url: V2, target: 'tv' });
+      gates[0].resolve(real);
+      await flush();
+      expect(load).toHaveBeenCalledTimes(2);   // A once, B once: A's origin retry never ran
+    });
+
+    it('a job superseded DURING the retry load is not stopped (the newer share owns the screen)', async () => {
+      const source = gatedSource();
+      const gates = [];
+      const load = vi.fn(() => { const d = deferred(); gates.push(d); return d.promise; });
+      const { useCase, stop } = build({ source, load });
+      useCase.accept({ url: V1, target: 'tv' });
+      gates[0].resolve(real);                         // A's first load is rejected: the retry starts
+      await flush();
+      useCase.accept({ url: V2, target: 'tv' });      // a newer share arrives while A's retry load is in flight
+      gates[1].resolve({ ok: true });
+      await flush();
+      expect(stop).not.toHaveBeenCalled();
     });
   });
 });

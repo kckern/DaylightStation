@@ -81,7 +81,10 @@ export class WakeAndLoadService {
    */
   /** @type {Map<string, Promise<Object>>} In-flight wake-and-load per device */
   #inflight = new Map();
-  #inflightPlay = new Map();  #dispatchCorrelation = new Map();
+  #inflightPlay = new Map();
+  /** deviceId -> the ticket of the newest load requested for it (newest wins) */
+  #latestRequest = new Map();
+  #dispatchCorrelation = new Map();
   #contentRequiresCamera;
 
   constructor(deps) {
@@ -131,16 +134,34 @@ export class WakeAndLoadService {
    * @returns {Promise<Object>} - Result with per-step outcomes + dispatchId
    */
   async execute(deviceId, query = {}, options = {}) {
+    // Newest wins per screen: every caller with a title registers as the latest request.
+    const ticket = query.play != null ? { play: String(query.play) } : null;
+    const previous = this.#latestRequest.get(deviceId) ?? null;
+    if (ticket) this.#latestRequest.set(deviceId, ticket);
+    try {
+      return await this.#admit(deviceId, query, options, ticket, previous);
+    } finally {
+      if (ticket && this.#latestRequest.get(deviceId) === ticket) this.#latestRequest.delete(deviceId);
+    }
+  }
+
+  async #admit(deviceId, query, options, ticket, previous) {
     if (this.#inflight.has(deviceId)) {
       // Distinct queue intents must not be mistaken for a repeated wake tap.
       // Serialize operation envelopes through the existing per-screen wake.
       // A load for a DIFFERENT title is a new intent too (a newer share to the same screen):
-      // folding it into the earlier one would play the old title and never the new.
+      // folding it into the earlier one would play the old title and never the new. A repeat
+      // of the running title folds in only while nothing different is queued behind it.
       const inflightPlay = this.#inflightPlay.get(deviceId) ?? null;
-      const differentTitle = query.play != null && String(query.play) !== String(inflightPlay ?? '');
-      if (query.itemAction || differentTitle) {
+      const folds = ticket && ticket.play === String(inflightPlay ?? '') && (!previous || previous.play === ticket.play);
+      if (query.itemAction || (ticket && !folds)) {
         await this.#inflight.get(deviceId).catch(() => {});
-        return this.execute(deviceId, query, options);
+        if (ticket && this.#latestRequest.get(deviceId) !== ticket) {
+          // A newer request arrived while this waited: it is the one that plays.
+          this.#logger.info?.('wake-and-load.superseded', { deviceId, play: ticket.play });
+          return { ok: false, superseded: true, error: 'superseded by a newer load', deviceId, dispatchId: options.dispatchId ?? null };
+        }
+        return this.#admit(deviceId, query, options, ticket, ticket);
       }
       this.#logger.info?.('wake-and-load.deduplicated', { deviceId });
       return this.#inflight.get(deviceId);
@@ -642,6 +663,7 @@ export class WakeAndLoadService {
     const handlerFresh = liveness ? liveness.isFresh(deviceId) : false;
     let wsDelivered = false;
     let wsSkipReason = null;
+    let wsErrorMessage = null;
     let outcomeCommandAcknowledged = false;
     // Set when the receiver applied the command differently than asked —
     // Add only turns a play-now into an add (RQ-PLAY-10).
@@ -713,6 +735,9 @@ export class WakeAndLoadService {
         } catch (err) {
           this.#logger.warn?.('wake-and-load.load.ws-failed', { deviceId, dispatchId, error: err.message });
           wsSkipReason = 'ws-error';
+          // What the receiver (or the wait) said, kept: a caller can tell a rejected command from a timeout.
+          wsErrorMessage = String(err.message || 'ack-timeout').slice(0, 200);
+          result.steps.load = { ok: false, method: 'websocket', wsError: wsErrorMessage };
         }
       } else {
         this.#logger.info?.('wake-and-load.load.ws-skipped', {
@@ -785,7 +810,7 @@ export class WakeAndLoadService {
         result.steps.load = {
           ...loadResult,
           ...(isFkbFallback ? { method: 'fkb-fallback', wsSkipped: wsSkipReason } : {}),
-          ...(wsSkipReason === 'ws-error' ? { wsError: 'ack-timeout' } : {}),
+          ...(wsSkipReason === 'ws-error' ? { wsError: wsErrorMessage ?? 'ack-timeout' } : {}),
         };
         this.#emitProgress(topic, dispatchId, 'load', 'done');
       } else if (loadResult.final === true) {
