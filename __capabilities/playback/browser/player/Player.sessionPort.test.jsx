@@ -387,6 +387,31 @@ describe('Player session port', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  // A live channel moved here (or restored after a reload / power cut) has no
+  // position to carry: it mounts at its live edge. Since live items reach the
+  // browser as isLive, the boundary refused them (LIVE_EDGE_UNSUPPORTED).
+  it.each([
+    ['a move', { operationId: 'move-live-1', autoplay: true }],
+    ['a restore', { operationId: 'restore-live-1', autoplay: false }],
+  ])('adopts a live current item on %s, at its live edge', async (_name, options) => {
+    const ref = createRef();
+    render(<Player ref={ref} play={[]} />);
+    await waitFor(() => expect(ref.current).toBeTruthy());
+    const adopted = {
+      ...adoptionSnapshot({
+        items: [{ queueItemId: 'live-a', contentId: 'plex-live:news', title: 'News', format: 'hls_video', isLive: true, priority: 'queue' }],
+        executionOrder: ['live-a'],
+      }),
+      position: 85,
+    };
+    adopted.currentItem = { ...adopted.currentItem, isLive: true };
+    expect(ref.current.adoptSessionSnapshot(adopted, options)).toEqual({ ok: true });
+    await waitFor(() => expect(ref.current.getQueueSnapshot().items[0]?.contentId).toBe('plex-live:news'));
+    await waitFor(() => expect(latestSinglePlayerProps?.contentId).toBe('plex-live:news'));
+    // No seek into the live window: the stream starts at its edge.
+    expect(latestSinglePlayerProps.seekToIntentSeconds ?? 0).not.toBe(85);
+  });
+
   it('preserves explicit execution order when a later visit retains upNext priority', async () => {
     const ref = createRef();
     render(<Player ref={ref} play={[]} />);

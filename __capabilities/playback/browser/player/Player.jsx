@@ -2564,7 +2564,11 @@ const Player = forwardRef(function Player(props, ref) {
     if (!prepared.valid) return { ok: false, code: 'INVALID_SNAPSHOT', errors: prepared.errors };
     const adopted = prepared.snapshot;
     const adoptedCurrent = adopted.queue.items[adopted.queue.currentIndex] ?? null;
-    const boundaryRequest = adoptedCurrent?.contentId == null ? null : {
+    // A live item has no position to carry (a move, a restore): it mounts at
+    // its live edge, with no renderer boundary or start seek, as a local
+    // adoption does (PlayerBridge). The boundary refuses live by design.
+    const adoptsLive = adoptedCurrent?.isLive === true || adopted.currentItem?.isLive === true;
+    const boundaryRequest = adoptedCurrent?.contentId == null || adoptsLive ? null : {
       operationId: options.operationId ?? options.transferId,
       expectedContentId: adoptedCurrent.contentId,
       targetSeconds: adopted.position,
@@ -2589,7 +2593,8 @@ const Player = forwardRef(function Player(props, ref) {
     else ownerStoppedRef.current = false;
     adoptQueueSnapshot(adopted);
     setQueueHasAdvanced(true);
-    setTargetTimeSeconds(adopted.position);
+    setTargetTimeSeconds(adoptsLive ? null : adopted.position);
+    if (adoptsLive) playbackLog('adopt-live-edge', { contentId: adoptedCurrent?.contentId ?? null }, { level: 'info' });
     pendingAdoptedConfigRef.current = {
       config: adopted.config,
       queueItemId: adopted.queue.executionOrder[0] ?? null,
