@@ -188,7 +188,7 @@ export function ScreenPlayerFeaturesHost({ features, source }) {
       bus.subscribe('media:share-file-ready', (request) => { if (request && typeof request === 'object') request.result = swapShareToFile({ source, jobId: request.jobId }); }),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [features]);
+  }, [features, source]);
 
   useEffect(() => {
     if (!music) return undefined;
