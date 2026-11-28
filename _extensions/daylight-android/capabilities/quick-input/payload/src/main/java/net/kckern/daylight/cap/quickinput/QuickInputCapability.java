@@ -809,10 +809,12 @@ public final class QuickInputCapability implements Capability {
 
     private ShareClient shareClient;
 
+    /** The share client, or null when there is nowhere to keep its scratch files (never the process's working directory). */
     private synchronized ShareClient shareClient() {
         if (shareClient == null) {
             queueOrNull(); // resolves the state directory
-            shareClient = new ShareClient(backend, http, clock, new File(stateDir == null ? new File(".") : stateDir, "share-tmp"));
+            if (stateDir == null) return null;
+            shareClient = new ShareClient(backend, http, clock, new File(stateDir, "share-tmp"));
         }
         return shareClient;
     }
@@ -824,8 +826,9 @@ public final class QuickInputCapability implements Capability {
      */
     JSONObject sharePreview(String text) {
         try {
-            return shareClient().preview(text);
-        } catch (RuntimeException impossible) {
+            ShareClient client = shareClient();
+            return client == null ? Replies.ok().put("preview", JSONObject.NULL) : client.preview(text);
+        } catch (RuntimeException | org.json.JSONException impossible) {
             return Replies.err("bad_request");
         }
     }
@@ -844,8 +847,10 @@ public final class QuickInputCapability implements Capability {
             }
             Destinations.Destination dest = destinations(null).find(destinationId);
             if (dest == null || dest.kind != Destinations.Kind.TEXT) return Replies.err("bad_request");
-            return shareClient().send(dest, text, inputId);
-        } catch (RuntimeException impossible) {
+            ShareClient client = shareClient();
+            // With nowhere to keep anything the share is not sent from here: the shell queues its draft.
+            return client == null ? Replies.ok().put("state", "queued") : client.send(dest, text, inputId);
+        } catch (RuntimeException | org.json.JSONException impossible) {
             return Replies.err("bad_request");
         }
     }

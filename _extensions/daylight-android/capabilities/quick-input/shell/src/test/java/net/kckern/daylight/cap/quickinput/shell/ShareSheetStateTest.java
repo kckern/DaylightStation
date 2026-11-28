@@ -92,10 +92,10 @@ public class ShareSheetStateTest {
         assertEquals(ShareSheetState.Destinations.OFFLINE_CACHE, s.destinationsState());
     }
 
-    @Test public void anEmptyListIsNotSendable() {
+    @Test public void anEmptyListIsTheFallbackSoTheSheetIsNeverADeadEnd() {
         s.destinationsLoaded(new ArrayList<>(), "live");
-        assertNull(s.chosen());
-        assertFalse(s.canSend());
+        assertEquals("share", s.chosen().id);
+        assertTrue(s.canSend());
     }
 
     @Test public void theOwnersChoiceCanBeAnyIncludingOffAndThePhone() {
@@ -220,5 +220,64 @@ public class ShareSheetStateTest {
         s.queuedOffline();
         assertFalse(s.beginSend());
         assertFalse(s.choose("phone"));
+    }
+
+    // ── review fixes ─────────────────────────────────────────────────────────────
+
+    @Test public void aFailedSendThenAListWithoutTheChosenTargetChoosesAgain() {
+        s.destinationsLoaded(list(), "live");
+        assertTrue(s.choose("share-screen-b"));
+        assertTrue(s.beginSend());
+        assertTrue(s.failed("other"));
+        List<ShareActivity.Target> fewer = new ArrayList<>();
+        fewer.add(t("phone", "This phone", ShareActivity.Group.PHONE, false));
+        fewer.add(t("share-screen-a", "Screen A", ShareActivity.Group.AVAILABLE, true));
+        assertTrue(s.destinationsLoaded(fewer, "live"));
+        assertEquals("the preselected one, not a ghost", "share-screen-a", s.chosen().id);
+        assertTrue(s.canSend());
+    }
+
+    @Test public void aSheetAsksForOnePreviewOnly() {
+        assertTrue(s.previewAsk());
+        assertFalse(s.previewAsk());
+        assertFalse(s.previewAsk());
+    }
+
+    @Test public void aDestinationsTimeoutIsTheFallbackListNotAnError() {
+        assertTrue(s.destinationsTimedOut());
+        assertEquals(ShareSheetState.Destinations.OFFLINE_CACHE, s.destinationsState());
+        assertEquals("phone", s.targets().get(0).id);
+        assertEquals("share", s.chosen().id);
+        assertTrue(s.canSend());
+        assertFalse("only while still loading", s.destinationsTimedOut());
+    }
+
+    @Test public void aTimeoutAfterTheListArrivedChangesNothing() {
+        s.destinationsLoaded(list(), "live");
+        assertFalse(s.destinationsTimedOut());
+        assertEquals(ShareSheetState.Destinations.READY, s.destinationsState());
+        assertEquals("share-screen-a", s.chosen().id);
+    }
+
+    @Test public void anEmptyListIsTheSameAsATimeout() {
+        assertTrue(s.destinationsLoaded(new ArrayList<ShareActivity.Target>(), "live"));
+        assertEquals("share", s.chosen().id);
+        assertEquals(ShareSheetState.Destinations.OFFLINE_CACHE, s.destinationsState());
+        assertTrue(ShareActivity.fallbackList().size() >= 2);
+    }
+
+    @Test public void aSheetRecreatedDuringASendShowsSendingAndTakesNoSecondTap() {
+        assertTrue(s.resumeSending());
+        assertEquals(ShareSheetState.Send.SENDING, s.send());
+        assertFalse(s.canSend());
+        assertFalse(s.beginSend());
+        assertFalse("not twice", s.resumeSending());
+    }
+
+    @Test public void aSendInFlightIgnoresAChoiceAndAList() {
+        s.destinationsLoaded(list(), "live");
+        s.beginSend();
+        assertFalse(s.choose("phone"));
+        assertFalse(s.destinationsLoaded(list(), "live"));
     }
 }

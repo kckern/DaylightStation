@@ -53,11 +53,11 @@ public class ShareAnswersTest {
         assertEquals("phone_unsupported", failed.reason);
     }
 
-    @Test public void anythingElseMeansQueueIt() {
+    @Test public void anythingElseIsUnknownBecauseTheRequestMayHaveGone() {
         for (String junk : new String[] { null, "", "nope", "{\"ok\":false,\"error\":\"account_unavailable\"}", "{\"ok\":true}",
                 "{\"ok\":true,\"state\":\"surprise\"}", "{\"ok\":false,\"state\":\"refused\"}" }) {
             ShareAnswers.Send a = ShareAnswers.send(junk);
-            assertEquals(junk, ShareAnswers.Kind.QUEUED, a.kind);
+            assertEquals(junk, ShareAnswers.Kind.UNKNOWN, a.kind);
         }
     }
 

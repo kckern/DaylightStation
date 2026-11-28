@@ -70,6 +70,7 @@
              typed note. Not over the lock screen. See ShareActivity. -->
         <activity
             android:name="net.kckern.daylight.cap.quickinput.shell.ShareActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
             android:excludeFromRecents="true"
             android:label="${appLabel}"

@@ -804,6 +804,21 @@ public class QuickInputCapabilityTest {
         assertEquals("A talk", a.getJSONObject("preview").getString("title"));
     }
 
+    @Test public void withNowhereToKeepAnythingAShareIsQueuedNotSentFromTheWorkingDirectory() throws Exception {
+        answer = "{\"ok\":true,\"inputId\":\"" + SHARE_ID + "\",\"duplicate\":false}";
+        CoreRuntime bare = TestCore.create(tmp.newFolder());
+        QuickInputCapability plain = new QuickInputCapability(http, null, null, () -> 1_700_000_100_000L, () -> true, NO_SCREENS);
+        bare.add(plain);
+        bare.prepare(new JSONObject());
+        bare.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        bare.settings().set(Backend.USER, "example-user");
+        JSONObject sent = plain.shareSend("phone", SHARED, SHARE_ID);
+        assertEquals("queued", sent.getString("state"));
+        assertTrue("nothing went to the server", uploads.isEmpty());
+        assertTrue(plain.sharePreview(SHARED).isNull("preview"));
+        assertFalse("no scratch folder in the process's working directory", new File("share-tmp").exists());
+    }
+
     @Test public void anOlderServerHasNoPreviewRoute() throws Exception {
         previewStatus = 404;
         previewBody = "<html>Cannot GET</html>";

@@ -110,4 +110,19 @@ public class ShareActivityTest {
         assertTrue(ShareActivity.destinations("nope").isEmpty());
         assertTrue(ShareActivity.destinations("{\"ok\":true,\"destinations\":[{\"id\":\"BAD ID\",\"label\":\"x\",\"group\":\"available\"}]}").isEmpty());
     }
+
+    @Test public void aPictureOfTwelveMillionPixelsOrMoreIsRefused() {
+        assertFalse(ShareActivity.thumbnailTooBig(1280, 720));
+        assertFalse(ShareActivity.thumbnailTooBig(3000, 4000));
+        assertTrue("a thin tall one is as big as a wide one", ShareActivity.thumbnailTooBig(480, 40_000));
+        assertTrue(ShareActivity.thumbnailTooBig(4000, 3001));
+        assertTrue("a picture that did not decode has no size", ShareActivity.thumbnailTooBig(0, 0));
+        assertTrue(ShareActivity.thumbnailTooBig(-1, 100));
+    }
+
+    @Test public void aTallPictureIsSampledByItsHeightToo() {
+        assertEquals(1, ShareActivity.thumbnailSample(480, 270));
+        assertEquals(2, ShareActivity.thumbnailSample(960, 540));
+        assertEquals("a tall one is sampled down by its height", 4, ShareActivity.thumbnailSample(200, 2000));
+    }
 }

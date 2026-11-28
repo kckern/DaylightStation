@@ -59,8 +59,21 @@ public class ShareActivity extends Activity {
 
     /** How long the preview may take before the sheet settles on the text's first line. */
     static final long PREVIEW_WAIT_MS = 3500;
-    /** The payload's own budget for a send, plus the call's overhead. */
-    static final long SEND_WAIT_MS = 20_000;
+    /**
+     * How long the destinations call may take: the payload's worst case (its targets request
+     * 3 s, then its live-screen check 3 s) and a margin. A slower answer is the fallback list.
+     */
+    static final long DESTINATIONS_WAIT_MS = 12_000;
+
+    /** Sends run here, never interrupted: a sheet closing or recreated does not stop one that is out. */
+    private static final ExecutorService SENDS = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "Daylight-share-send");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private final java.util.function.Consumer<ShareSender.Plan> sendWatcher = this::sendEnded;
+    private String sendKey;
 
     private final ExecutorService worker = Executors.newFixedThreadPool(3, task -> {
         Thread thread = new Thread(task, "Daylight-share");
@@ -161,6 +174,28 @@ public class ShareActivity extends Activity {
         int n = 0;
         for (Target t : list) if (t.group == Group.OFF) n++;
         return n;
+    }
+
+    /**
+     * What stands in when the destinations did not come: This phone, and the device file's "share"
+     * line (which queues the share to send when online), the second one chosen.
+     */
+    static List<Target> fallbackList() {
+        List<Target> out = new ArrayList<>();
+        out.add(new Target("phone", "This phone", Group.PHONE, "", false));
+        out.add(new Target("share", "Share", Group.AVAILABLE, "", true));
+        return out;
+    }
+
+    /** A decoded picture this big is refused (about 12 million pixels, however it is shaped), and one with no size. */
+    static boolean thumbnailTooBig(int width, int height) {
+        if (width <= 0 || height <= 0) return true;
+        return (long) width * height > 12_000_000L;
+    }
+
+    /** The sample size that brings the picture to about 480 on its larger side. */
+    static int thumbnailSample(int width, int height) {
+        return Math.max(1, Math.max(width, height) / 480);
     }
 
     /** The primary action's words: where it plays. */
@@ -270,27 +305,33 @@ public class ShareActivity extends Activity {
             return;
         }
         final String scope = who;
-        main.post(() -> owner = scope);
-        try {
-            worker.execute(() -> loadPreview(scope));
-        } catch (RuntimeException closed) {
-            return;
-        }
+        main.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            owner = scope;
+            // One preview per sheet, and a send already out for this share (a recreated sheet) is shown as sending.
+            if (state.previewAsk()) {
+                try { worker.execute(() -> loadPreview(scope)); } catch (RuntimeException closed) { /* closing */ }
+            }
+            resumeIfSending();
+        });
         List<Target> found = new ArrayList<>();
         String source = "live";
-        try {
-            String request = new JSONObject().put("op", "share-destinations").put("owner", scope).toString();
-            String answer = PayloadPort.named(MemoFiles.PORT).call(request, Math.max(1000, until - System.currentTimeMillis()));
-            found = destinations(answer);
-            source = sourceOf(answer);
-        } catch (Exception unavailable) {
-            found = new ArrayList<>();
+        // A slow or failed answer is asked for once more, then the fallback stands in: never a dead end.
+        for (int attempt = 0; attempt < 2 && found.isEmpty(); attempt++) {
+            try {
+                String request = new JSONObject().put("op", "share-destinations").put("owner", scope).toString();
+                String answer = PayloadPort.named(MemoFiles.PORT).call(request, attempt == 0 ? DESTINATIONS_WAIT_MS : 4000);
+                found = destinations(answer);
+                source = sourceOf(answer);
+            } catch (Exception unavailable) {
+                found = new ArrayList<>();
+            }
         }
         final List<Target> list = found;
         final String how = source;
         main.post(() -> {
             if (isFinishing() || isDestroyed()) return;
-            if (list.isEmpty()) { stop("Sharing has no destination on this phone."); return; }
+            if (list.isEmpty()) { if (state.destinationsTimedOut()) render(); return; }
             if (state.destinationsLoaded(list, how)) render();
         });
     }
@@ -351,7 +392,10 @@ public class ShareActivity extends Activity {
             layout.addView(spaced(why, 12));
         }
         addPrimary(t);
-        addCancel();
+        // Nothing to cancel once the send is out: it goes on whatever the sheet does.
+        boolean sending = state.send() == ShareSheetState.Send.SENDING;
+        setFinishOnTouchOutside(!sending);
+        if (!sending) addCancel();
     }
 
     private View spaced(View v, int topDp) {
@@ -564,7 +608,8 @@ public class ShareActivity extends Activity {
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
             BitmapFactory.Options decode = new BitmapFactory.Options();
-            decode.inSampleSize = Math.max(1, bounds.outWidth / 480);
+            if (thumbnailTooBig(bounds.outWidth, bounds.outHeight)) return null;
+            decode.inSampleSize = thumbnailSample(bounds.outWidth, bounds.outHeight);
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decode);
         } catch (Exception | OutOfMemoryError unavailable) {
             return null;
@@ -576,99 +621,128 @@ public class ShareActivity extends Activity {
     // ── sending ───────────────────────────────────────────────────────────────
 
     private void send() {
-        if (owner == null || !CaptureScope.currentIs(owner) || !state.beginSend()) return;
+        if (owner == null || !CaptureScope.currentIs(owner) || !state.canSend()) return;
+        final String key = ShareSender.key(owner, text);
+        // One send of this share at a time: a second tap, or a recreated sheet, cannot make a second draft.
+        if (!ShareSender.begin(key) || !state.beginSend()) return;
         final Target target = state.chosen();
         final String who = owner;
         final String body = text;
         final ShareAnswers.Preview shown = state.preview() == ShareSheetState.Preview.READY
                 ? new ShareAnswers.Preview(state.title(), state.channel(), state.thumbnail(), state.durationSec()) : null;
+        sendKey = key;
+        ShareSender.watch(key, sendWatcher);
         net.kckern.daylight.shellkit.UiTelemetry.event("Share", "share.send", new JSONObject());
         render();
-        worker.execute(() -> {
-            ShareAnswers.Send result;
-            CaptureDraftStore store = new CaptureDraftStore(getFilesDir(), who);
-            CaptureDraftStore.Draft draft;
-            try {
-                draft = store.create(target.id, target.label, CaptureDraftStore.Kind.TEXT);
-                store.writeText(draft.id, new String(TextDraft.body(body), StandardCharsets.UTF_8));
-            } catch (IOException | RuntimeException failed) {
-                main.post(() -> sendEnded(target, null, null, false, "other"));
-                return;
-            }
-            try {
-                String request = new JSONObject().put("op", "share-send").put("owner", who).put("destinationId", target.id)
-                        .put("text", body).put("inputId", draft.id).toString();
-                result = ShareAnswers.send(PayloadPort.named(MemoFiles.PORT).call(request, SEND_WAIT_MS));
-            } catch (Exception unavailable) {
-                result = new ShareAnswers.Send(ShareAnswers.Kind.QUEUED, null, null, null);
-            }
-            if (result.kind == ShareAnswers.Kind.QUEUED) {
-                boolean queued;
-                try {
-                    queued = store.sendForCurrentOwner(draft.id);
-                    if (queued) CaptureFiles.tellPayload(this);
-                } catch (IOException | RuntimeException failed) {
-                    queued = false;
-                }
-                final boolean ok = queued;
-                main.post(() -> sendEnded(target, null, shown, ok, ok ? null : "other"));
-                return;
-            }
-            // Sent, or refused for good: the draft has done its job.
-            try { store.discard(draft.id, true); } catch (IOException | RuntimeException keep) { /* the capture list shows it */ }
-            final ShareAnswers.Send r = result;
-            main.post(() -> sendEnded(target, r, shown, r.kind == ShareAnswers.Kind.SENT, r.reason));
+        final android.content.Context app = getApplicationContext();
+        SENDS.execute(() -> {
+            ShareSender.Result result = ShareSender.run(new DraftStore(app, who),
+                    (request, waitMs) -> PayloadPort.named(MemoFiles.PORT).call(request, waitMs), who, target.id, target.label, body);
+            // The ending does not depend on this sheet: it goes through the application's context.
+            new Handler(Looper.getMainLooper()).post(() -> ShareSender.complete(key, result, who, target.id, target.label,
+                    ShareHandoff.installed(app), new Finish(app, shown, target.label)));
         });
     }
 
-    /**
-     * The send came back. {@code answer} is null when the share was queued (or could not be).
-     * Sent: remember the destination, open Now playing on the job, close. Queued: the same, with
-     * a toast. Refused or failed: the reason, and the sheet stays.
-     */
-    private void sendEnded(Target target, ShareAnswers.Send answer, ShareAnswers.Preview shown, boolean ok, String reason) {
+    /** A recreated sheet finding this share's send already out shows it as sending and waits for it. */
+    private void resumeIfSending() {
+        if (owner == null) return;
+        String key = ShareSender.key(owner, text);
+        if (!ShareSender.inFlight(key)) return;
+        sendKey = key;
+        ShareSender.watch(key, sendWatcher);
+        if (state.resumeSending()) render();
+    }
+
+    /** The send ended while this sheet is up (the effects, Now playing and the toast, were done already). */
+    private void sendEnded(ShareSender.Plan plan) {
         if (isFinishing() || isDestroyed()) return;
-        if (answer == null && ok) {
-            state.queuedOffline();
-            rememberLater(owner, target);
-            say("Saved · sending when online");
+        if (plan.close) {
+            if (plan.jobId != null) state.sent(plan.jobId, plan.target); else state.queuedOffline();
             finish();
             return;
         }
-        if (answer != null && answer.kind == ShareAnswers.Kind.SENT) {
-            state.sent(answer.jobId, answer.target);
-            rememberLater(owner, target);
-            Intent handoff = answer.jobId == null || !ShareHandoff.installed(this) ? null
-                    : ShareHandoff.intent(this, answer.jobId, answer.target, shown == null ? null : shown.title,
-                            shown == null ? null : shown.thumbnail, shown == null ? null : shown.channel,
-                            shown == null ? -1 : shown.durationSec);
-            boolean opened = false;
-            if (handoff != null) {
-                try { startActivity(handoff); opened = true; } catch (RuntimeException noScreen) { opened = false; }
-            }
-            if (!opened) say("Sent to " + target.label);
-            finish();
-            return;
-        }
-        state.failed(reason == null ? "other" : reason);
+        state.failed(plan.failure == null ? "other" : plan.failure);
         render();
     }
 
-    /** Tells the payload where this went, so the next sheet starts there. Best effort: it never blocks the sheet. */
-    private void rememberLater(String who, Target target) {
-        if (who == null) return;
-        Thread t = new Thread(() -> {
+    @Override public void onBackPressed() {
+        if (state != null && state.send() == ShareSheetState.Send.SENDING) return;
+        super.onBackPressed();
+    }
+
+    /** The quick-input queue's drafts, for the sender. */
+    private static final class DraftStore implements ShareSender.Drafts {
+        private final android.content.Context app;
+        private final CaptureDraftStore store;
+
+        DraftStore(android.content.Context app, String owner) {
+            this.app = app;
+            this.store = new CaptureDraftStore(app.getFilesDir(), owner);
+        }
+
+        @Override public String create(String destinationId, String label, String text) throws IOException {
+            CaptureDraftStore.Draft draft = store.create(destinationId, label, CaptureDraftStore.Kind.TEXT);
+            store.writeText(draft.id, new String(TextDraft.body(text), StandardCharsets.UTF_8));
+            return draft.id;
+        }
+
+        @Override public boolean queue(String draftId) {
             try {
-                PayloadPort.named(MemoFiles.PORT).call(new JSONObject().put("op", "share-remember").put("owner", who)
-                        .put("id", target.id).toString(), 3000);
-            } catch (Exception ignored) { /* the sheet still starts on the default */ }
-        }, "Daylight-share-remember");
-        t.setDaemon(true);
-        t.start();
+                boolean queued = store.sendForCurrentOwner(draftId);
+                if (queued) CaptureFiles.tellPayload(app);
+                return queued;
+            } catch (IOException | RuntimeException failed) {
+                return false;
+            }
+        }
+
+        @Override public void discard(String draftId) {
+            try { store.discard(draftId, true); } catch (IOException | RuntimeException keep) { /* the capture list shows it */ }
+        }
+    }
+
+    /** What a finished send does outside the sheet: on the application's context, so a closed sheet loses nothing. */
+    private static final class Finish implements ShareSender.Effects {
+        private final android.content.Context app;
+        private final ShareAnswers.Preview shown;
+        private final String label;
+
+        Finish(android.content.Context app, ShareAnswers.Preview shown, String label) {
+            this.app = app;
+            this.shown = shown;
+            this.label = label;
+        }
+
+        @Override public void remember(String owner, String destinationId) {
+            if (owner == null) return;
+            Thread t = new Thread(() -> {
+                try {
+                    PayloadPort.named(MemoFiles.PORT).call(new JSONObject().put("op", "share-remember").put("owner", owner)
+                            .put("id", destinationId).toString(), 3000);
+                } catch (Exception ignored) { /* the sheet still starts on the default */ }
+            }, "Daylight-share-remember");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        @Override public void handoff(String jobId, String target) {
+            Intent intent = ShareHandoff.intent(app, jobId, target, shown == null ? null : shown.title,
+                    shown == null ? null : shown.thumbnail, shown == null ? null : shown.channel, shown == null ? -1 : shown.durationSec);
+            boolean opened = false;
+            if (intent != null) {
+                try { app.startActivity(intent); opened = true; } catch (RuntimeException noScreen) { opened = false; }
+            }
+            if (!opened) toast("Sent to " + label);
+        }
+
+        @Override public void toast(String words) { Toast.makeText(app, words, Toast.LENGTH_SHORT).show(); }
     }
 
     @Override protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        if (sendKey != null) ShareSender.unwatch(sendKey, sendWatcher);
+        // Not the send: it runs on its own executor and finishes without this sheet.
         worker.shutdownNow();
         super.onDestroy();
     }

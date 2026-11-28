@@ -107,6 +107,16 @@ public class ShareClientTest {
         assertEquals("https://kiosk.example/api/v1/share/preview?url=https%3A%2F%2Fyoutu.be%2Fabc123", gets.get(0));
     }
 
+    @Test public void aPreviewIsOnlyAskedForAnHttpLink() throws Exception {
+        body = "{\"title\":\"A talk\"}";
+        for (String text : new String[] { "no link at all", "ftp://example.com/a", "javascript:alert(1)", "intent://x#Intent;end", "file:///etc/passwd", "" }) {
+            assertTrue(text, client.preview(text).isNull("preview"));
+        }
+        assertTrue("nothing was asked of the server", gets.isEmpty());
+        assertFalse(client.preview(VIDEO).isNull("preview"));
+        assertEquals(1, gets.size());
+    }
+
     @Test public void aPreviewWithOnlyAThumbnailKeepsIt() throws Exception {
         body = "{\"kind\":\"video\",\"provider\":\"youtube\",\"title\":null,\"channel\":null,\"thumbnail\":\"https://img.example/t.jpg\",\"durationSec\":null}";
         JSONObject p = client.preview(VIDEO).getJSONObject("preview");

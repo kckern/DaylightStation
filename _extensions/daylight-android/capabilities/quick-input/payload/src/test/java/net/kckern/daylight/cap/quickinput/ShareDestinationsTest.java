@@ -161,8 +161,42 @@ public class ShareDestinationsTest {
         assertEquals(Arrays.asList("phone", "share"), ids(r));
     }
 
-    @Test public void aCacheSavedInTheFutureIsNotTrusted() {
-        assertEquals("fallback", merge(null, null, null, cached(NOW + 60_000), null).source);
+    @Test public void aCacheSavedInTheNearFutureIsTrustedForAClockSetBack() {
+        assertEquals("cache", merge(null, null, null, cached(NOW + 60_000), null).source);
+        assertEquals("cache", merge(null, null, null, cached(NOW + ShareDestinations.CLOCK_SKEW_MS), null).source);
+    }
+
+    @Test public void aCacheSavedFarInTheFutureIsNotTrusted() {
+        assertEquals("fallback", merge(null, null, null, cached(NOW + ShareDestinations.CLOCK_SKEW_MS + 1), null).source);
+    }
+
+    @Test public void theBackendsDefaultIsKeptWithTheCacheSoOfflinePreselectStillPrefersIt() throws Exception {
+        Result live = merge(targets("screen-a", "A", "screen-b", "B"), "screen-b",
+                Arrays.asList(on("screen-a", "A"), on("screen-b", "B")), null, null);
+        assertEquals("share-screen-b", live.preselected().id);
+        Cache c = Cache.fromJson(live.toCache(NOW).toJson().toString());
+        Result offline = ShareDestinations.merge(null, null, null, c, null, NOW + 1000, FALLBACK);
+        assertEquals("cache", offline.source);
+        assertEquals("share-screen-b", offline.preselected().id);
+        assertEquals("the remembered one still wins", "share-screen-a",
+                ShareDestinations.merge(null, null, null, c, "share-screen-a", NOW + 1000, FALLBACK).preselected().id);
+    }
+
+    @Test public void twoTargetsWithTheSameLabelAreToldApart() {
+        Result r = merge(targets("screen-a", "Living room", "screen-b", "Living room", "screen-c", "Office"), "screen-a",
+                Arrays.asList(new Screen("screen-a", "A", "shield-tv", false), new Screen("screen-b", "B", "tablet", false),
+                        new Screen("screen-c", "C", "shield-tv", false)), null, null);
+        assertEquals("This phone", r.items.get(0).label);
+        assertEquals("Living room (shield-tv)", r.items.get(1).label);
+        assertEquals("Living room (tablet)", r.items.get(2).label);
+        assertEquals("a unique label is left alone", "Office", r.items.get(3).label);
+    }
+
+    @Test public void twoSameLabelsOfTheSameTypeUseTheTargetId() {
+        Result r = merge(targets("screen-a", "Living room", "screen-b", "living room"), null,
+                Arrays.asList(on("screen-a", "A"), on("screen-b", "B")), null, null);
+        assertEquals("Living room (screen-a)", r.items.get(1).label);
+        assertEquals("living room (screen-b)", r.items.get(2).label);
     }
 
     @Test public void aCacheOnTheLastDayIsStillUsed() {

@@ -40,6 +40,8 @@ final class ShareDestinations {
     static final String PHONE_LABEL = "This phone";
     /** A cached list older than this is not trusted: screens come and go. */
     static final long CACHE_MAX_MS = 7L * 24 * 60 * 60 * 1000;
+    /** A cache stamped this far ahead of the clock is still trusted: the clock was set back, the list is not made up. */
+    static final long CLOCK_SKEW_MS = 24L * 60 * 60 * 1000;
     /** A queue destination id for a share target: "share-" and the target's id, within Destinations.ID. */
     static final String ID_PREFIX = Destinations.SHARE_PREFIX + "-";
     private static final Pattern TARGET = Pattern.compile("[a-z0-9][a-z0-9-]{0," + (32 - ID_PREFIX.length() - 1) + "}");
@@ -110,16 +112,23 @@ final class ShareDestinations {
     static final class Cache {
         final long savedAtMs;
         final List<Dest> items;
+        /** The destination id the backend named as its default when this was saved; "" when it named none. */
+        final String defaultId;
 
-        Cache(long savedAtMs, List<Dest> items) {
+        Cache(long savedAtMs, List<Dest> items) { this(savedAtMs, items, ""); }
+
+        Cache(long savedAtMs, List<Dest> items, String defaultId) {
             this.savedAtMs = savedAtMs;
             this.items = Collections.unmodifiableList(new ArrayList<>(items));
+            this.defaultId = defaultId == null ? "" : defaultId;
         }
 
         JSONObject toJson() throws JSONException {
             JSONArray rows = new JSONArray();
             for (Dest d : items) rows.put(d.toJson());
-            return new JSONObject().put("savedAt", savedAtMs).put("items", rows);
+            JSONObject o = new JSONObject().put("savedAt", savedAtMs).put("items", rows);
+            if (!defaultId.isEmpty()) o.put("default", defaultId);
+            return o;
         }
 
         /** Null for anything that is not a cache; a malformed row is skipped, never trusted. */
@@ -140,7 +149,8 @@ final class ShareDestinations {
                     String label = r.optString("label", "").trim();
                     out.add(new Dest(id, target, label.isEmpty() ? id : label, r.optString("type"), g, false));
                 }
-                return new Cache(o.optLong("savedAt"), out);
+                String def = o.optString("default", "");
+                return new Cache(o.optLong("savedAt"), out, Destinations.ID.matcher(def).matches() ? def : "");
             } catch (JSONException notACache) {
                 return null;
             }
@@ -151,10 +161,15 @@ final class ShareDestinations {
     static final class Result {
         final List<Dest> items;
         final String source;
+        /** The backend's default destination id (kept with the cache); "" when there is none. */
+        final String defaultId;
 
-        Result(List<Dest> items, String source) {
+        Result(List<Dest> items, String source) { this(items, source, ""); }
+
+        Result(List<Dest> items, String source, String defaultId) {
             this.items = Collections.unmodifiableList(items);
             this.source = source;
+            this.defaultId = defaultId == null ? "" : defaultId;
         }
 
         Dest preselected() {
@@ -169,7 +184,7 @@ final class ShareDestinations {
         }
 
         /** What is worth keeping for offline: the groups as they are now. */
-        Cache toCache(long nowMs) { return new Cache(nowMs, items); }
+        Cache toCache(long nowMs) { return new Cache(nowMs, items, defaultId); }
 
         /** The payload's answer to the share sheet (op share-destinations). */
         JSONObject toAnswer() throws JSONException {
@@ -234,9 +249,9 @@ final class ShareDestinations {
                 Dest d = new Dest(id, t.id, label, screen == null ? "" : screen.type, isOff ? Group.OFF : Group.AVAILABLE, false);
                 (isOff ? off : available).add(d);
             }
-            items.addAll(available);
-            items.addAll(off);
-        } else if (cache != null && cache.savedAtMs <= nowMs && nowMs - cache.savedAtMs <= CACHE_MAX_MS) {
+            List<Dest> named = disambiguate(concat(available, off));
+            items.addAll(named);
+        } else if (cache != null && cache.savedAtMs - nowMs <= CLOCK_SKEW_MS && nowMs - cache.savedAtMs <= CACHE_MAX_MS) {
             source = "cache";
             List<Dest> available = new ArrayList<>(), off = new ArrayList<>();
             for (Dest d : cache.items) {
@@ -245,11 +260,49 @@ final class ShareDestinations {
             }
             items.addAll(available);
             items.addAll(off);
+            if (defaultTarget == null && !cache.defaultId.isEmpty()) defaultTarget = cache.defaultId.startsWith(ID_PREFIX)
+                    ? cache.defaultId.substring(ID_PREFIX.length()) : null;
         } else {
             source = "fallback";
             if (fallback != null) items.add(fallback);
         }
-        return new Result(preselect(items, defaultTarget == null ? null : destinationId(defaultTarget), last), source);
+        String defaultId = defaultTarget == null ? null : destinationId(defaultTarget);
+        return new Result(preselect(items, defaultId, last), source, "live".equals(source) && defaultId != null ? defaultId
+                : "cache".equals(source) && defaultId != null ? defaultId : "");
+    }
+
+    private static List<Dest> concat(List<Dest> a, List<Dest> b) {
+        List<Dest> out = new ArrayList<>(a);
+        out.addAll(b);
+        return out;
+    }
+
+    /**
+     * Two targets with the same label (ignoring case) are told apart: the device type when each
+     * has a different one, else the target's id, in brackets after the label. A unique label is
+     * left as it is.
+     */
+    static List<Dest> disambiguate(List<Dest> items) {
+        java.util.Map<String, List<Integer>> byLabel = new java.util.HashMap<>();
+        for (int i = 0; i < items.size(); i++) {
+            byLabel.computeIfAbsent(items.get(i).label.toLowerCase(java.util.Locale.ROOT), k -> new ArrayList<>()).add(i);
+        }
+        List<Dest> out = new ArrayList<>(items);
+        for (List<Integer> same : byLabel.values()) {
+            if (same.size() < 2) continue;
+            Set<String> types = new HashSet<>();
+            boolean distinct = true;
+            for (int i : same) {
+                String type = items.get(i).type;
+                if (type.isEmpty() || !types.add(type)) distinct = false;
+            }
+            for (int i : same) {
+                Dest d = items.get(i);
+                String more = distinct ? d.type : d.target;
+                out.set(i, new Dest(d.id, d.target, d.label + " (" + more + ")", d.type, d.group, d.preselected));
+            }
+        }
+        return out;
     }
 
     /** The remembered one if it can be used, else the default target, else the first available, else This phone. */

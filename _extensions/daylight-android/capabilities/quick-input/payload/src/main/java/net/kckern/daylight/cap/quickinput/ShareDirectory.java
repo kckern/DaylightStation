@@ -42,6 +42,10 @@ final class ShareDirectory {
     private static final String SCREENS = "screens", SESSION = "screen-session";
     /** The whole live check; a screen that has not answered by then is taken as available. */
     static final long CHECK_MS = 3000;
+    /** The targets request's budget: past it the cache (or the fallback) is used, never a stop. */
+    static final long TARGETS_MS = 3000;
+    /** The longest load() can take (the targets, then the live check), for the shell's wait to be set above. */
+    static final long WORST_CASE_MS = TARGETS_MS + CHECK_MS + 2500;
 
     /** One call to the media service's port: a request JSON in, an answer JSON out. */
     interface Media { String call(String request) throws Exception; }
@@ -53,8 +57,15 @@ final class ShareDirectory {
     private final LongSupplier clock;
     private final Supplier<Dest> fallback;
     private final Object lock = new Object();
+    private final long targetsMs;
 
     ShareDirectory(Http http, Function<String, String> url, Media media, File stateFile, LongSupplier clock, Supplier<Dest> fallback) {
+        this(http, url, media, stateFile, clock, fallback, TARGETS_MS);
+    }
+
+    ShareDirectory(Http http, Function<String, String> url, Media media, File stateFile, LongSupplier clock, Supplier<Dest> fallback,
+                   long targetsMs) {
+        this.targetsMs = targetsMs;
         this.http = http;
         this.url = url;
         this.media = media;
@@ -72,8 +83,9 @@ final class ShareDirectory {
         List<Target> targets = null;
         String defaultTarget = null;
         try {
-            Http.Reply r = http.get(url.apply("/api/v1/share/targets"));
-            if (r.ok()) {
+            final String targetsUrl = url.apply("/api/v1/share/targets");
+            Http.Reply r = within(targetsMs, () -> http.get(targetsUrl));
+            if (r != null && r.ok()) {
                 JSONObject body = new JSONObject(r.body);
                 JSONArray list = body.getJSONArray("targets");
                 targets = new ArrayList<>();
@@ -90,6 +102,26 @@ final class ShareDirectory {
         Result result = ShareDestinations.merge(targets, defaultTarget, live, cache, last, now, fallback.get());
         if (targets != null) saveCache(result.toCache(now));
         return result;
+    }
+
+    private static final ExecutorService ASKS = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "Daylight-share-targets");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** The call's answer, or null when it has not come in {@code ms} (the call is let go, never waited for). */
+    private static Http.Reply within(long ms, Callable<Http.Reply> call) throws Exception {
+        Future<Http.Reply> f = ASKS.submit(call);
+        try {
+            return f.get(Math.max(1, ms), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException slow) {
+            f.cancel(true);
+            return null;
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof Exception) throw (Exception) failed.getCause();
+            throw failed;
+        }
     }
 
     /** Keeps the destination a share was last sent to (This phone or a "share-…" id). */

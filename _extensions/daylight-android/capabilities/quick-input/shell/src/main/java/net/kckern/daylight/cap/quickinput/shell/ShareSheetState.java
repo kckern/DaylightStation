@@ -99,6 +99,8 @@ final class ShareSheetState {
      */
     boolean destinationsLoaded(List<ShareActivity.Target> list, String source) {
         if (send == Send.SENDING || send == Send.SENT || send == Send.QUEUED_OFFLINE) return false;
+        // An empty list is no list: the fallback stands in, never a dead end.
+        if (list == null || list.isEmpty()) return destinationsTimedOut();
         targets = new ArrayList<>(list == null ? new ArrayList<ShareActivity.Target>() : list);
         destinations = "live".equals(source) ? Destinations.READY : Destinations.OFFLINE_CACHE;
         String keep = chosenByOwner && find(chosenId) != null ? chosenId : null;
@@ -108,6 +110,30 @@ final class ShareSheetState {
             if (keep == null && !targets.isEmpty()) keep = targets.get(0).id;
         }
         chosenId = keep;
+        return true;
+    }
+
+    /**
+     * The list did not come in time (or came empty): This phone and the device file's "share"
+     * line stand in, as a cache would, and the sheet is usable. Only while it is still loading.
+     */
+    boolean destinationsTimedOut() {
+        if (destinations != Destinations.LOADING) return false;
+        targets = new ArrayList<>(ShareActivity.fallbackList());
+        destinations = Destinations.OFFLINE_CACHE;
+        chosenByOwner = false;
+        chosenId = null;
+        for (ShareActivity.Target t : targets) if (t.preselected) { chosenId = t.id; break; }
+        if (chosenId == null && !targets.isEmpty()) chosenId = targets.get(0).id;
+        return true;
+    }
+
+    private boolean previewAsked;
+
+    /** The sheet asks for its preview once, however often it loads; true the first time. */
+    boolean previewAsk() {
+        if (previewAsked) return false;
+        previewAsked = true;
         return true;
     }
 
@@ -137,6 +163,14 @@ final class ShareSheetState {
     /** The owner tapped Send. False when there is nothing to send to or one is already out. */
     boolean beginSend() {
         if (!canSend()) return false;
+        send = Send.SENDING;
+        failure = null;
+        return true;
+    }
+
+    /** A recreated sheet finds this share's send already out: it shows Sending and takes no second tap. */
+    boolean resumeSending() {
+        if (send == Send.SENDING) return false;
         send = Send.SENDING;
         failure = null;
         return true;

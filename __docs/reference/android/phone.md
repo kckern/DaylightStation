@@ -2861,6 +2861,26 @@ household watched list does not take it.
 failure is "That didn't play", the stage is unknown so a screen is watched for 45 s after ready,
 and Try again says "Can't retry from here".
 
+**The send does not depend on the sheet** (review of C4/C5). `ShareActivity` has `configChanges`
+like its siblings, so a rotation does not recreate it. The send itself is `ShareSender` (pure:
+draft, the payload's `share-send`, settle the draft) run on a send-only executor that is never
+interrupted, and its ending (remember the destination, open Now playing, or a toast) runs on the
+application's context, exactly once (`ShareSender.complete`), whether or not the sheet is still
+there; a sheet that is there is told by a watcher and closes. One send of one share at a time
+(`ShareSender.begin`, keyed by account and text): a second tap, or a sheet recreated while the
+first send is out, shows "Sending…" and makes no second draft. While sending, Cancel and Back do
+nothing and the sheet does not close on an outside tap. When the call does not come back (the
+request may have reached the server) the same draft is queued under the same input id so the
+server's ledger de-dupes it, and the toast says "Saved · checking it went through"; the
+household being unreachable says "Saved · sending when online". The destinations list can never
+be a dead end: the payload bounds its targets request to 3 s (then the cache, then the device
+file's `share` line); the sheet waits up to 12 s, asks once more on a failure, and on a timeout
+or an empty list shows This phone and the `share` line (the sheet says the list is from last
+time). The cache keeps the backend's default target, trusts a stamp up to a day ahead of the
+clock, and two targets with the same label are told apart by device type or id. A sheet asks
+for one preview, only for a text whose first link is http(s). A thumbnail over about 12 million
+pixels (any shape) is refused.
+
 **Not built (deferred).** **Play next** and **Add to queue** for a shared video: the backend's
 share route plays; queue verbs would need device-session queue operations first.
 

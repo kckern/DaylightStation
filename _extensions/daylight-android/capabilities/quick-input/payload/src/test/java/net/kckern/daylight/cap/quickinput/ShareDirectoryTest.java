@@ -207,6 +207,48 @@ public class ShareDirectoryTest {
         assertEquals(Group.AVAILABLE, r.items.get(1).group);
     }
 
+    private ShareDirectory withTargetsBudget(Http h, long ms) {
+        return new ShareDirectory(h, p -> "https://home.example" + p, media, state, () -> now,
+                () -> new Dest("share", "share", "Share", "", Group.AVAILABLE, false), ms);
+    }
+
+    /** A targets route that never answers (a captive network, a dead tunnel). */
+    private Http hung(final java.util.concurrent.CountDownLatch release) {
+        return new Http() {
+            @Override public Reply get(String url) throws IOException {
+                try { release.await(30, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException e) { throw new IOException("interrupted"); }
+                throw new IOException("never answered");
+            }
+            @Override public Reply postJson(String url, String json) { throw new AssertionError(); }
+            @Override public Reply postFile(String url, String contentType, File file, Map<String, String> headers) { throw new AssertionError(); }
+        };
+    }
+
+    @Test public void aTargetsRouteThatNeverAnswersFallsThroughToTheCache() {
+        directory().load();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        long began = System.currentTimeMillis();
+        Result r = withTargetsBudget(hung(release), 300).load();
+        release.countDown();
+        assertTrue("bounded by the targets budget", System.currentTimeMillis() - began < 3000);
+        assertEquals("cache", r.source);
+        assertEquals(Arrays.asList("phone", "share-screen-a", "share-screen-b"), ids(r));
+    }
+
+    @Test public void aTargetsRouteThatNeverAnswersWithNoCacheIsTheFallbackNotAnError() {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Result r = withTargetsBudget(hung(release), 300).load();
+        release.countDown();
+        assertEquals("fallback", r.source);
+        assertEquals(Arrays.asList("phone", "share"), ids(r));
+    }
+
+    @Test public void theTargetsBudgetIsShorterThanTheShellsWaitAndTheWholeFitsIn() {
+        assertTrue(ShareDirectory.TARGETS_MS <= 3000);
+        assertTrue("the shell waits for the worst case plus a margin",
+                ShareDirectory.TARGETS_MS + ShareDirectory.CHECK_MS + 2000 <= ShareDirectory.WORST_CASE_MS);
+    }
+
     private byte[] read() {
         try { return java.nio.file.Files.readAllBytes(state.toPath()); } catch (IOException e) { return new byte[0]; }
     }

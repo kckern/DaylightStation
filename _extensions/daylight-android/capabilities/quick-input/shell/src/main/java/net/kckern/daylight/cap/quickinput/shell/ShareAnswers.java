@@ -42,7 +42,11 @@ final class ShareAnswers {
         return s.isEmpty() ? null : s;
     }
 
-    enum Kind { SENT, QUEUED, REFUSED, FAILED }
+    /**
+     * SENT, QUEUED (the payload said the household is not reachable: queue it), REFUSED, FAILED,
+     * or UNKNOWN (the answer was missing or unreadable: the request may have gone).
+     */
+    enum Kind { SENT, QUEUED, REFUSED, FAILED, UNKNOWN }
 
     /** What share-send did. A refused or failed answer carries its reason; a sent one its job when the server named it. */
     static final class Send {
@@ -58,6 +62,7 @@ final class ShareAnswers {
 
     static Send send(String answer) {
         Send queue = new Send(Kind.QUEUED, null, null, null);
+        Send unknown = new Send(Kind.UNKNOWN, null, null, null);
         try {
             JSONObject reply = new JSONObject(answer);
             String state = reply.optString("state", "");
@@ -73,9 +78,9 @@ final class ShareAnswers {
             String reason = reply.optString("reason", "");
             if (!ok && "refused".equals(state) && !reason.isEmpty()) return new Send(Kind.REFUSED, null, null, reason);
             if (!ok && "failed".equals(state) && !reason.isEmpty()) return new Send(Kind.FAILED, null, null, reason);
-            return queue;
+            return unknown;
         } catch (Exception unreadable) {
-            return queue;
+            return unknown;
         }
     }
 }
