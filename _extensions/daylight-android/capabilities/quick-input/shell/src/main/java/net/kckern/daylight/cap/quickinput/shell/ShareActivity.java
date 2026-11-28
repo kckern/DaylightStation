@@ -418,6 +418,8 @@ public class ShareActivity extends Activity {
         if (layout == null || isFinishing() || isDestroyed()) return;
         DaylightTheme t = DaylightTheme.of(this);
         layout.removeAllViews();
+        // The sheet's question follows where the share can go: "Play on…" for a video, "Save to Journal" for text.
+        setTitle(state.route(text) == ShareDecision.Route.JOURNAL ? ShareDecision.saveWords(state.journalLabel()) : getString(R.string.share_header));
         layout.addView(previewBlock(t));
         if (fatal) {
             layout.addView(spaced(CaptureUi.text(this, status, Type.BODY, t.inkMuted, false), 16));

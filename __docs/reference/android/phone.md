@@ -1767,6 +1767,8 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Share sheet title follows the route (shell 257).** The sheet's question reads "Play on…" for a video and "Save to
+  Journal" for text no screen can play (`ShareDecision.saveWords`); a link shows as its host.
 - **Heal words, quickstart, plain-text preview (shell 256).** The heal ladder counts a decoder swap and a network
   retry as working (`VideoErrorLadder.notice()` reads "Fixing this video… · m:ss"), and the fullscreen pill
   (`FullscreenPill`) shows that notice; "Couldn't play this video" only once the ladder has given up. A quickstart
