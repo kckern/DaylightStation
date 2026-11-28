@@ -1332,7 +1332,8 @@ public final class MediaServiceCapability implements Capability {
         if (r == null) {
             try {
                 r = Resolver.resolve(mediaIds, request.optInt("startIndex", -1), request.optBoolean("explicitPosition"),
-                        queueCache(), backend, "daylight-" + core.deviceId(), request.optBoolean("shuffle"));
+                        queueCache(), backend, "daylight-" + core.deviceId(), request.optBoolean("shuffle"),
+                        request.optBoolean("video"));
                 health.answered();
                 r = newerUnsent(r, request.optBoolean("explicitPosition"));
                 flushSoon();

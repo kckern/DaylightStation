@@ -137,7 +137,8 @@ final class NodeItems {
             MediaItem.Builder item = new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(KeepStore.playKey(t.id))
                     .setMediaMetadata(meta.build());
             // Plex HLS has no extension on its URL: the player needs to be told.
-            if (t.mime != null) item.setMimeType(t.mime);
+            String mime = VideoFields.mimeFor(t);
+            if (mime != null) item.setMimeType(mime);
             out.add(item.build());
         }
         return out;

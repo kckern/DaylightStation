@@ -9,7 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-final class FakeMediaApi implements MediaApi {
+class FakeMediaApi implements MediaApi {
     final Map<String, String> responses = new HashMap<>();
     final List<String> calls = Collections.synchronizedList(new ArrayList<String>());
     final List<JSONObject> logged = Collections.synchronizedList(new ArrayList<JSONObject>());

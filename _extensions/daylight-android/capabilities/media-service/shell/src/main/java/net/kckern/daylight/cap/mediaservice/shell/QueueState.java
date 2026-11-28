@@ -125,6 +125,8 @@ final class QueueState {
             long d = x == null ? 0 : x.getLong("durationMs", 0);
             if (d > 0) t.put("dur", d);
             if (NodeItems.longFormKind(m)) t.put("lf", true);
+            // A restored HLS item needs its kind and MIME type (its URL has no extension).
+            VideoFields.write(t, NodeItems.isVideo(m), m.localConfiguration == null ? null : m.localConfiguration.mimeType);
             return t;
         }
 
@@ -136,6 +138,7 @@ final class QueueState {
                     t.optString("album"), t.optString("art").startsWith("https://") ? t.optString("art") : null,
                     t.optString("listId"), t.optLong("dur", 0));
             track.longForm = t.optBoolean("lf");
+            VideoFields.read(t, track);
             List<TrackAnswer.Track> one = new ArrayList<>();
             one.add(track);
             return NodeItems.tracks(one).get(0);

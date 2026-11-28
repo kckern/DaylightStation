@@ -43,6 +43,17 @@ final class Resolver {
 
     static Resolved resolve(List<String> mediaIds, int requestedIndex, boolean explicitPosition,
                             MediaApi api, Backend backend, String session, boolean shuffle) throws Exception {
+        return resolve(mediaIds, requestedIndex, explicitPosition, api, backend, session, shuffle, false);
+    }
+
+    /**
+     * {@code video} is the caller saying "play this as video" (a library kind, Phase B): the
+     * unfiltered queue is asked directly and video items are kept. Otherwise the audio-only queue
+     * is asked, only its audio is mapped, and the unfiltered one is a narrow fallback
+     * (nothing audible, or not found).
+     */
+    static Resolved resolve(List<String> mediaIds, int requestedIndex, boolean explicitPosition,
+                            MediaApi api, Backend backend, String session, boolean shuffle, boolean video) throws Exception {
         if (mediaIds == null || mediaIds.isEmpty()) throw new IllegalArgumentException("unknown media id");
         if (mediaIds.size() > MAX_IDS) throw new IllegalArgumentException("too many media ids");
         List<MediaId> ids = new ArrayList<>();
@@ -61,8 +72,9 @@ final class Resolver {
             offsets[i] = tracks.size();
             MediaId id = ids.get(i);
             if (id.kind == MediaId.Kind.CONTAINER) {
-                JSONObject queue = queueOf(api, id.contentId, shuffle, backend, session);
-                List<Track> whole = QueueMapper.fromQueue(queue, backend, session);
+                Queue q = queueOf(api, id.contentId, shuffle, video, backend, session);
+                JSONObject queue = q.json;
+                List<Track> whole = q.tracks(backend, session);
                 if (single && !whole.isEmpty()) {
                     // A book (an ordered work) is answered in its own order with startIndex,
                     // the part to start at, at its place. An older backend named no start and
@@ -78,8 +90,9 @@ final class Resolver {
             // A leaf asked for by itself, with a known container: queue the container and
             // start at the leaf, so an album keeps playing.
             if (single && id.parent != null) {
-                JSONObject queue = queueOf(api, id.parent, false, backend, session);
-                List<Track> siblings = QueueMapper.fromQueue(queue, backend, session);
+                Queue q = queueOf(api, id.parent, false, video, backend, session);
+                JSONObject queue = q.json;
+                List<Track> siblings = q.tracks(backend, session);
                 int at = -1;
                 for (int sibling = 0; sibling < siblings.size(); sibling++) {
                     if (siblings.get(sibling).id.equals(id.contentId)) at = sibling;
@@ -99,7 +112,7 @@ final class Resolver {
             // the answer is then not the one asked for, and the whole container is queued.
             String answered = QueueMapper.id(play);
             if (!answered.isEmpty() && !answered.equals(id.contentId)) {
-                List<Track> whole = QueueMapper.fromQueue(queueOf(api, id.contentId, shuffle, backend, session), backend, session);
+                List<Track> whole = queueOf(api, id.contentId, shuffle, video, backend, session).tracks(backend, session);
                 if (single && !shuffle) {
                     // The answer is where the container is at (a book's part in progress, at
                     // its place): play starts there, not at the queue's first item.
@@ -136,26 +149,48 @@ final class Resolver {
                 selectionResolved || (explicitPosition && requestedIndex == -1));
     }
 
+    /** A container's queue answer and whether it may carry video (the unfiltered one). */
+    private static final class Queue {
+        final JSONObject json;
+        final boolean video;
+        Queue(JSONObject json, boolean video) { this.json = json; this.video = video; }
+        List<Track> tracks(Backend backend, String session) {
+            return video ? QueueMapper.fromQueue(json, backend, session) : QueueMapper.fromAudioQueue(json, backend, session);
+        }
+    }
+
     /**
-     * A container's queue: the audio-only one, as always; the unfiltered one (a show's
-     * episodes) only when the audio-only one holds nothing to play or is not there. Music
-     * and books never take the second call.
+     * A container's queue. Asked as video: the unfiltered queue, video kept. Otherwise the
+     * audio-only queue as always, mapped as audio (a clip among songs is left out); the
+     * unfiltered one only when that holds nothing audible or is not found, and then the
+     * original answer stands unless the unfiltered one really has something. Music and books
+     * never take the second call.
      */
-    private static JSONObject queueOf(MediaApi api, String contentId, boolean shuffle, Backend backend, String session) throws Exception {
+    private static Queue queueOf(MediaApi api, String contentId, boolean shuffle, boolean video, Backend backend, String session) throws Exception {
+        if (video) return new Queue(api.queueUnfiltered(contentId, shuffle), true);
         JSONObject audio;
         try {
             audio = api.queue(contentId, shuffle);
         } catch (MediaApi.Refused notAudio) {
             if (notAudio.status != 404) throw notAudio;
-            JSONObject any = api.queueUnfiltered(contentId, shuffle);
-            if (QueueMapper.fromQueue(any, backend, session).isEmpty()) throw notAudio;
+            Queue any = unfiltered(api, contentId, shuffle, backend, session);
+            if (any == null) throw notAudio;
             return any;
         }
-        if (!QueueMapper.fromQueue(audio, backend, session).isEmpty()) return audio;
-        JSONObject any;
-        try { any = api.queueUnfiltered(contentId, shuffle); }
-        catch (MediaApi.Refused noVideoEither) { return audio; }   // the audio answer stands: empty, as before
-        return QueueMapper.fromQueue(any, backend, session).isEmpty() ? audio : any;
+        Queue asked = new Queue(audio, false);
+        if (!asked.tracks(backend, session).isEmpty()) return asked;
+        Queue any = unfiltered(api, contentId, shuffle, backend, session);
+        return any == null ? asked : any;
+    }
+
+    /** The unfiltered queue when it can be had and holds something to play; null otherwise (any failure). */
+    private static Queue unfiltered(MediaApi api, String contentId, boolean shuffle, Backend backend, String session) {
+        try {
+            Queue any = new Queue(api.queueUnfiltered(contentId, shuffle), true);
+            return any.tracks(backend, session).isEmpty() ? null : any;
+        } catch (Exception notThere) {
+            return null;
+        }
     }
 
     private static JSONObject itemOf(JSONObject queue, String contentId) {

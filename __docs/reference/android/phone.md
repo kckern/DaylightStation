@@ -483,10 +483,15 @@ media type (`dash_video`, a web view) is still not playable. A `Track` carries `
 MIME type `application/x-mpegURL`, a progressive `video` none (the player infers it
 from the URL). The shell sets it on the `MediaItem`
 (`media3-exoplayer-hls`) and marks the item with the `video` extra. A container is asked
-for with `profile=audio-only` first, exactly as before; the unfiltered queue is asked
-only when that holds nothing to play (a show's episodes). Kept collections and the
-car's lists never take video items. A car controller that asks to play a video is
-refused (`no_video_in_car`).
+for with `profile=audio-only` first, exactly as before, and only its audio is mapped (a clip
+among songs is left out); the unfiltered queue is asked only when that holds nothing audible
+or is not found (a show's episodes), and when it cannot be had the original answer stands.
+A resolve request with `video: true` asks the unfiltered queue directly and keeps video
+(Phase B passes it from the library kind). Known gap until then: a show whose audio-only
+answer has extras but not the episodes plays only the extras. The saved queue keeps each
+item's `vd` and `mime`, so a restored HLS item still plays and is still known to be video.
+Kept collections and the car's lists never take video items. A car controller that asks to play a video is
+refused (`no_video_in_car`). A video already in the phone's own queue is not removed when a car connects.
 
 ### Who does what
 

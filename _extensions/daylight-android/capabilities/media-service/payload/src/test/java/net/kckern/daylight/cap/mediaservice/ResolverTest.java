@@ -217,4 +217,65 @@ public class ResolverTest {
         Resolver.Resolved r = resolve("p:plex:62");
         assertEquals(Arrays.asList("plex:41", "plex:42"), ids(r));
     }
+
+    private static final String MIXED = "{\"items\":["
+            + "{\"contentId\":\"plex:71\",\"title\":\"Song\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/71\",\"duration\":100},"
+            + "{\"contentId\":\"plex:72\",\"title\":\"Clip\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/72\",\"duration\":60}]}";
+
+    @Test public void anAudioOnlyAnswerThatCarriesAVideoDoesNotQueueIt() throws Exception {
+        api.responses.put("queue plex:70", MIXED);
+        Resolver.Resolved r = resolve("c:plex:70");
+        assertEquals(Arrays.asList("plex:71"), ids(r));
+        assertFalse(r.tracks.get(0).video);
+        assertEquals(Collections.singletonList("queue plex:70"), api.calls);
+    }
+
+    @Test public void anAudioOnlyAnswerOfOnlyVideoFallsThroughToTheUnfilteredQueue() throws Exception {
+        api.responses.put("queue plex:73", "{\"items\":[{\"contentId\":\"plex:72\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/72\"}]}");
+        api.responses.put("queueUnfiltered plex:73", SEASON);
+        Resolver.Resolved r = resolve("c:plex:73");
+        assertEquals(Arrays.asList("plex:41", "plex:42"), ids(r));
+        assertEquals(Arrays.asList("queue plex:73", "queueUnfiltered plex:73"), api.calls);
+    }
+
+    private Resolver.Resolved resolveVideo(String... ids) throws Exception {
+        return Resolver.resolve(Arrays.asList(ids), -1, false, api, backend, "s", false, true);
+    }
+
+    @Test public void theExplicitVideoModeAsksTheUnfilteredQueueDirectlyAndKeepsBoth() throws Exception {
+        api.responses.put("queueUnfiltered plex:70", MIXED);
+        api.responses.put("queue plex:70", ALBUM);
+        Resolver.Resolved r = resolveVideo("c:plex:70");
+        assertEquals(Arrays.asList("plex:71", "plex:72"), ids(r));
+        assertTrue(r.tracks.get(1).video);
+        assertEquals(Collections.singletonList("queueUnfiltered plex:70"), api.calls);
+    }
+
+    @Test public void theExplicitVideoModeStillResolvesAShuffledShowThroughTheUnfilteredQueue() throws Exception {
+        api.responses.put("queueUnfiltered plex:60", SEASON);
+        Resolver.Resolved r = Resolver.resolve(Collections.singletonList("c:plex:60"), -1, false, api, backend, "s", true, true);
+        assertEquals(2, r.tracks.size());
+        assertEquals(Collections.singletonList("queueUnfiltered plex:60"), api.calls);
+        api.calls.clear();
+        api.responses.put("queueUnfiltered plex:74", SEASON);
+        assertEquals(2, Resolver.resolve(Collections.singletonList("c:plex:74"), -1, false, api, backend, "s", true).tracks.size());
+    }
+
+    @Test public void aTimeoutOnTheUnfilteredFallbackKeepsTheOriginalNotFound() throws Exception {
+        MediaApi flaky = new FakeMediaApi() {
+            @Override public org.json.JSONObject queue(String id, boolean shuffle) throws Exception { throw new Refused("queue", 404); }
+            @Override public org.json.JSONObject queueUnfiltered(String id, boolean shuffle) throws Exception { throw new java.io.IOException("timeout"); }
+        };
+        try { Resolver.resolve(Collections.singletonList("c:plex:75"), -1, false, flaky, backend, "s"); fail(); }
+        catch (MediaApi.Refused e) { assertEquals(404, e.status); }
+    }
+
+    @Test public void anEmptyAudioAnswerStaysEmptyWhenTheUnfilteredQueueCannotBeReached() throws Exception {
+        MediaApi offline = new FakeMediaApi() {
+            @Override public org.json.JSONObject queue(String id, boolean shuffle) throws Exception { return new org.json.JSONObject("{\"items\":[]}"); }
+            @Override public org.json.JSONObject queueUnfiltered(String id, boolean shuffle) throws Exception { throw new java.io.IOException("offline"); }
+        };
+        try { Resolver.resolve(Collections.singletonList("c:plex:76"), -1, false, offline, backend, "s"); fail(); }
+        catch (IllegalArgumentException e) { assertEquals("nothing here plays", e.getMessage()); }
+    }
 }
