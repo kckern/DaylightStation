@@ -105,7 +105,11 @@ export function useCommonMediaController({
   // through resilienceBridge.remountDiagnostics). null on a normal, non-remount
   // load. Used to decide whether the rebuilt element should arm autoplay — see
   // shouldArmAutoplay.
-  remountDiagnostics = null
+  remountDiagnostics = null,
+  // Player's automatic quality ladder (qualityLadderRunner, threaded through
+  // resilienceBridge.onStallEvidence). Called with every declared stall's
+  // evidence; returns { suppressNudge } while the ladder owns the stall.
+  onStallEvidence = null
 }) {
   // Screen-framework effective master (post-ceiling, post-curve). When this hook
   // is rendered outside a ScreenVolumeProvider (e.g., Fitness, Feed, or any
@@ -120,6 +124,8 @@ export function useCommonMediaController({
   // The dedicated volume effect below re-applies it on change.
   const masterVolumeRef = useRef(masterVolume);
   masterVolumeRef.current = masterVolume;
+  const onStallEvidenceRef = useRef(onStallEvidence);
+  onStallEvidenceRef.current = onStallEvidence;
 
   // Global guards persisted across remounts (per assetId)
   if (!useCommonMediaController.__appliedStartByKey) useCommonMediaController.__appliedStartByKey = Object.create(null);
@@ -901,6 +907,22 @@ export function useCommonMediaController({
             mcLog().warn('playback.stalled.link', { ...stallAt, link });
           });
         }
+        // The quality ladder judges recurring starvation across stalls; while
+        // it owns the stall (a step taken or settling) the nudge is skipped.
+        s.ladderAck = null;
+        if (typeof onStallEvidenceRef.current === 'function') {
+          try {
+            s.ladderAck = onStallEvidenceRef.current({
+              atMs: Date.now(),
+              bufferAheadSec: bufferReading.bufferAheadSec,
+              growthRate: growth.ratePerSec,
+              stallDurationMs: verdict.stallDurationMs,
+              currentTime: mediaEl.currentTime,
+            }) || null;
+          } catch (error) {
+            mcLog().warn('playback.quality.evidence-failed', { mediaKey: assetId, error: error?.message });
+          }
+        }
         s.isStalled = true;
         if (!s.sinceTs) s.sinceTs = Date.now();
         s.status = 'stalled';
@@ -1017,6 +1039,20 @@ export function useCommonMediaController({
               });
               return;
             }
+          }
+
+          // Delivery is below real time and the quality ladder is acting on it
+          // (a lower rung requested or settling). A 1 ms nudge adds no
+          // throughput and would spend a recovery action (2026-11-27: three
+          // nudges spent the cap, then the film was held as exhausted).
+          if (s.ladderAck?.suppressNudge) {
+            mcLog().info('playback.nudge-skipped-ladder', {
+              mediaKey: assetId,
+              currentTime: mediaEl.currentTime,
+              ladder: s.ladderAck.action ?? null,
+              reason: s.ladderAck.reason ?? null,
+            });
+            return;
           }
 
           // One ledger-gated nudge per stall episode — and nothing else. The

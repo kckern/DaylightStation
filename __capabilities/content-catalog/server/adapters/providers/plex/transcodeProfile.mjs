@@ -174,3 +174,26 @@ export function canDirectStreamVideo(metadata) {
   // so the caps must stay on.
   return !isHighBitDepthVideo(media);
 }
+
+/**
+ * What delivery a video play will cost, predicted from metadata with the same
+ * gates `PlexAdapter.loadMediaUrl` applies at mint: 'none' (the original
+ * file), 'remux' (video copied, container/audio converted), 'video' (the
+ * picture is re-encoded), or null when the media is unknown. Carried on the
+ * play response as `expectedConversion` so the client's automatic quality
+ * ladder runs only where a lower rung makes the encode cheaper (a copy or the
+ * original cannot get cheaper by asking). A subtitle burn chosen at mint can
+ * still turn 'none'/'remux' into an encode; the ladder then simply stays off.
+ * @param {object|null} metadata  Plex item metadata (Media[0])
+ * @param {{protocol?: string, quality?: object}} [opts]
+ */
+export function expectedConversion(metadata, { protocol = 'hls', quality = {} } = {}) {
+  const media = metadata?.Media?.[0];
+  if (!media || !media.videoCodec) return null;
+  const forced = quality?.transcode === 'force' || quality?.maxResolution != null
+    || quality?.maxVideoResolution != null || quality?.maxVideoBitrate != null;
+  if (forced) return 'video';
+  if (canDirectPlayH264(metadata)) return 'none';
+  if (protocol !== 'dash' && canDirectStreamVideo(metadata)) return 'remux';
+  return 'video';
+}

@@ -185,7 +185,8 @@ export function VideoPlayer({
     // resilienceBridge (SinglePlayer.jsx) — not previously forwarded into this
     // call, so a resilience remount always armed autoplay regardless of pause
     // intent. See shouldArmAutoplay.
-    remountDiagnostics: resilienceBridge?.remountDiagnostics ?? null
+    remountDiagnostics: resilienceBridge?.remountDiagnostics ?? null,
+    onStallEvidence: resilienceBridge?.onStallEvidence ?? null
   });
 
   // Fallback queue-advance when HTML5 `ended` never fires. Plex transcode tails

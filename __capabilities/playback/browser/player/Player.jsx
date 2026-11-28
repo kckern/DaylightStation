@@ -44,6 +44,7 @@ import { getTrackOwner, hasTrackOwners, subscribeTrackOwners } from './lib/track
 import { trackEngineFor } from './lib/engineTracks.js';
 import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection } from './lib/playerTracks.js';
 import { usePlayerConfig } from './hooks/usePlayerConfig.js';
+import { useQualityLadder } from './hooks/useQualityLadder.js';
 import { REVIEW_ACTIVE } from "../player-support/reviewParams.js";
 import { DaylightAPI } from '../../../../frontend/src/lib/api.mjs';
 import { seekToLiveEdge } from "../media/liveEdge.js";
@@ -355,7 +356,8 @@ const Player = forwardRef(function Player(props, ref) {
     if (typeof gate === 'function') { gate(run); return undefined; }
     return run();
   }, [rawAdvance, beginRecoveryVisit]);
-  const { onDeck: onDeckCfg } = usePlayerConfig();
+  const { onDeck: onDeckCfg, adaptiveQuality } = usePlayerConfig();
+  const ladderSeekRef = useRef(null);
 
   const hasNextQueueItem = useMemo(() => (
     isQueue
@@ -2455,6 +2457,8 @@ const Player = forwardRef(function Player(props, ref) {
   }, [issueOwnerRevision, withTransport, acceptRecoveryIntent]);
 
   const seekOwner = useCallback((seconds) => {
+    // A person's seek: its first stalls are startup, not a delivery deficit.
+    ladderSeekRef.current?.('user');
     if (!Number.isFinite(seconds)) return false;
     acceptRecoveryIntent('seek');
     // Seeking away from a completed end makes the next end a new completion.
@@ -2540,7 +2544,7 @@ const Player = forwardRef(function Player(props, ref) {
   const openHeldQuality = useCallback(() => {
     if (typeof props.onOpenPlaybackQuality === 'function') props.onOpenPlaybackQuality();
   }, [props.onOpenPlaybackQuality]);
-  const applyQualityToCurrent = useCallback((quality) => {
+  const applyQualityToCurrent = useCallback((quality, { reason = 'manual-quality', target } = {}) => {
     const item = { ...effectiveMeta, contentId: effectiveMeta.contentId ?? effectiveMeta.assetId,
       format: effectiveMeta.format ?? 'video' };
     const ownedQueue = queueSnapshot.items.length ? queueSnapshot : {
@@ -2559,7 +2563,7 @@ const Player = forwardRef(function Player(props, ref) {
       meta: { ownerId: playerInstanceId, updatedAt: new Date().toISOString() } };
     const result = playbackQualityChange(snapshot, { contentId: item.contentId, quality });
     if (!result.ok) return result;
-    const adopted = adoptSessionSnapshot(result.snapshot, { reason: 'manual-quality', autoplay: !paused });
+    const adopted = adoptSessionSnapshot(result.snapshot, { reason, target, autoplay: !paused });
     if (adopted.ok) { setHeldFailure(null); lastProblemRef.current = null; }
     return adopted;
   }, [effectiveMeta, queueSnapshot, currentMediaGuid, playbackMetrics,
@@ -2570,6 +2574,36 @@ const Player = forwardRef(function Player(props, ref) {
     // force (a launch bitrate cap, a forced transcode) and lower only the height.
     return applyQualityToCurrent({ ...normalizePlaybackQuality(effectiveMeta), maxResolution: resolution });
   }, [applyQualityToCurrent, effectiveMeta]);
+
+  // Automatic quality step-down (shared/contracts/media/qualityLadder.mjs):
+  // recurring stalls with the buffer growing below real time on a video
+  // re-encode replace the stream at a lower rung, keeping position, pause and
+  // tracks (the same adoption as Quality, as a recovery action). Off unless
+  // player config `adaptive_quality.enabled`. 2026-11-27: a film starved for
+  // 8 minutes at 0.68x real time and nothing reacted.
+  const qualityLadder = useQualityLadder({
+    policy: adaptiveQuality,
+    visitKey: currentMediaGuid,
+    mediaKey: effectiveMeta?.contentId ?? effectiveMeta?.assetId ?? null,
+    readContext: () => {
+      let quality = {};
+      try { quality = normalizePlaybackQuality(effectiveMeta || {}); } catch { quality = {}; }
+      return {
+        expectedConversion: effectiveMeta?.expectedConversion ?? null,
+        quality,
+        playingHeight: Number(_getMediaElFallback()?.videoHeight) || null,
+      };
+    },
+    // A step replaces every override, so it carries the ones in force
+    // (a person's bitrate cap, adaptive) and lowers resolution and bitrate.
+    applyStep: (rung) => {
+      let inForce = {};
+      try { inForce = normalizePlaybackQuality(effectiveMeta || {}); } catch { inForce = {}; }
+      return applyQualityToCurrent({ ...inForce, ...rung },
+        { reason: 'recovery-quality', target: recoveryIdentity.getTarget() });
+    },
+  });
+  ladderSeekRef.current = qualityLadder.recordSeek;
 
   // What the held card may offer here (heldRecoveryModel): how this surface is
   // operated, what comes next in this Player's own queue, the playing height.
@@ -2974,6 +3008,8 @@ const Player = forwardRef(function Player(props, ref) {
       <PlayerOverlayLoading
         {...overlayProps}
         held={heldForCurrentVisit}
+        // The quality ladder's step says why the picture is reloading.
+        linkNotice={qualityLadder.notice ?? overlayProps.linkNotice}
         isExhausted={heldForCurrentVisit || overlayProps.isExhausted}
         shouldRender={heldForCurrentVisit || overlayProps.shouldRender}
         isVisible={heldForCurrentVisit || overlayProps.isVisible}
@@ -3040,6 +3076,7 @@ const Player = forwardRef(function Player(props, ref) {
     onRegisterResilienceBridge: handleRegisterResilienceBridge,
     onRequestRecovery: handleRequestRecovery,
     onTerminalCandidate,
+    onStallEvidence: qualityLadder.onStallEvidence,
     recoveryHeld: heldForCurrentVisit,
     seekToIntentSeconds: targetTimeSeconds,
     onSeekRequestConsumed: handleSeekRequestConsumed,

@@ -11,7 +11,7 @@ resolution or guarantee smooth playback.
 | `maxResolution` | `240`, `360`, `480`, `720`, `1080`, `1440`, `2160` (optional `p` suffix) | Maximum video resolution class. Plex currently clamps to its 1080p server ceiling. |
 | `maxVideoBitrate` | Positive integer, in **kbps** | Maximum video bitrate. Plex clamps to its 8000 kbps server ceiling. `4000` means 4 Mbps. |
 | `transcode` | `auto`, `force` | `force` disables video direct play and stream copy. `auto` uses the normal policy, subject to explicit caps. |
-| `adaptive` | `true`, `false` | Controls Plex's `autoAdjustQuality` request. `false` sends `0`. This does not enable an application resolution fallback ladder. |
+| `adaptive` | `true`, `false` | Controls Plex's `autoAdjustQuality` request. `false` sends `0`, and also opts the visit out of the automatic step-down below. |
 
 `maxVideoResolution` is an input alias for `maxResolution`. Conflicting aliases,
 invalid classes, partial numbers, and invalid booleans return HTTP 400 before a
@@ -95,14 +95,74 @@ Use a ladder that preserves the movie and its timeline:
 4. Verify advancing native time, buffer recovery and delivered dimensions. A
    successful manifest request or command acknowledgement proves neither.
 
-Steps 3–4 currently require an explicit control action. A future automatic app
-ladder still needs evidence classification and guarded quality execution. Shared
+Step 3 can run automatically (see **Automatic step-down**); step 4 is still a
+person's check. Shared
 accounting now retains an owner/visit budget across short progress and quality
 adoption: three incident actions, six per rolling ten minutes, four-second
 minimum spacing, one action in flight, and a sixty-second continuous healthy
 reset that preserves rolling history. Explicit Retry also preserves that history.
-The future automatic ladder must respect explicit quality ceilings and `adaptive=false`. Parameter propagation
-and Plex adjustment alone do not implement that app policy.
+The automatic ladder respects explicit quality ceilings and `adaptive=false`.
+
+## Automatic step-down
+
+When a re-encoded video cannot be delivered at real time, the Player lowers the
+quality itself, keeping position, pause intent and tracks. It is **off unless the
+household enables it** in the player config (`data/household/player/config.yml`,
+served by `GET /api/v1/config/player` as `adaptive_quality`):
+
+```yaml
+adaptive_quality:
+  enabled: true
+  displays: []            # display ids (?device=) or screen names (/screen/<name>); empty = every display
+  floor: "480"            # never step below this class
+  remint_first: false     # first step re-mints at the same rung before lowering
+  rungs:                  # high to low; maxVideoBitrate in kbps
+    - { max_resolution: "1080", max_video_bitrate: 8000 }
+    - { max_resolution: "720",  max_video_bitrate: 4000 }
+    - { max_resolution: "480",  max_video_bitrate: 2000 }
+  deficit:
+    window_seconds: 60    # stalls counted inside this window
+    min_stalls: 3
+    max_buffer_ahead_seconds: 1
+    min_growth_rate: 0.1  # median below this = nothing arrives (the jolt ladder's case)
+    max_growth_rate: 0.95 # median at or above this = keeping up
+    seek_settle_seconds: 5
+  dwell_seconds: 45       # time a new rung gets before it is judged
+  max_steps: 2            # per visit
+```
+
+Malformed fields keep their defaults; a bad value never switches the ladder on.
+The decision is `shared/contracts/media/qualityLadder.mjs` (pure, shared with the
+server); the Player's per-visit state is `lib/qualityLadderRunner.js` and
+`hooks/useQualityLadder.js`.
+
+- **Evidence.** Every declared stall (`playback.stalled`) reports buffer ahead and
+  buffer growth rate (media seconds per wall second). A *delivery deficit* is at
+  least `min_stalls` starved stalls inside the window whose median growth lies
+  between `min_growth_rate` and `max_growth_rate`. Stalls within the settle time
+  of the start or a person's seek do not count; the Player's own recovery seeks
+  do. A link delivering nothing is not a deficit (the jolt ladder owns it).
+- **Where it runs.** Only on a video re-encode: the play response carries
+  `expectedConversion` (`none` original file, `remux` video copied, `video`
+  re-encoded), predicted from metadata with the same gates the mint uses. A copy
+  or original cannot get cheaper by asking. Never with `adaptive=false`.
+- **The step.** The next rung strictly below the playing class, at or above the
+  floor, with its bitrate capped by any explicit bitrate a person set. It is
+  applied as a `recovery-quality` adoption (the Quality path), so it keeps the
+  queue visit and recovery budget. The loading overlay says "Lowering the picture
+  quality to keep the video playing" while the new rendition starts.
+- **Bounds.** Stalls before the last step do not count; the next step waits
+  `dwell_seconds`; at most `max_steps` per visit; at the floor or the cap the
+  ladder stops and ordinary recovery takes the stalls again. A new visit starts
+  fresh. Quality never steps back up within a visit.
+- **Budget.** While the ladder owns a stall (a step taken or settling) the media
+  controller skips its 1 ms nudge, which adds no throughput and would spend one of
+  the visit's three recovery actions.
+
+Log rows (`context.source:frontend`): `playback.quality.stepdown` (from, to,
+bitrates, attempt, evidence), `playback.quality.floor`, `playback.quality.hold`
+(ladder not applicable, once per visit and reason), `playback.quality.step-refused`,
+`playback.nudge-skipped-ladder`. Their fields are under `data.payload.*`.
 
 ## Quality while a movie is held
 

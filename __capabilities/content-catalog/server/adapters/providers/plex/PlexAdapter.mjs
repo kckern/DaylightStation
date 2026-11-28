@@ -5,7 +5,7 @@ import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { ContentCategory } from "../../../domain/value-objects/ContentCategory.mjs";
 import { PlexClient } from "./PlexClient.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
-import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix } from "./transcodeProfile.mjs";
+import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix, expectedConversion } from "./transcodeProfile.mjs";
 
 /**
  * Characters that may appear unescaped in a Plex session identifier.
@@ -2596,11 +2596,15 @@ export class PlexAdapter {
     // the full content timeline. Resume seeks do not move either origin.
     const contentTimeline = ['video', 'hls_video', 'dash_video'].includes(item.mediaType)
       ? { rendererStartSeconds: 0, contentStartSeconds: 0 } : undefined;
+    // What the mint will cost (the client's quality ladder only runs on a
+    // video re-encode). Same gates as loadMediaUrl, from metadata alone.
+    const conversion = contentTimeline
+      ? { expectedConversion: expectedConversion(item.metadata, { protocol: this.protocol, quality }) } : {};
     if (item.mediaType === 'audio' || !(quality.transcode === 'force'
-      || quality.maxResolution != null || quality.maxVideoBitrate != null)) return contentTimeline ? { contentTimeline } : {};
+      || quality.maxResolution != null || quality.maxVideoBitrate != null)) return contentTimeline ? { contentTimeline, ...conversion } : {};
     const mediaType = this._determineMediaType(item.metadata?.type ?? item.type);
     if (!['video', 'hls_video', 'dash_video'].includes(mediaType)) return {};
-    return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline };
+    return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline, ...conversion };
   }
 
   async getMediaUrl(id, opts = {}) {
