@@ -207,6 +207,8 @@ final class InputUploader implements UploadPump.Sender {
         if (file.length() > memo.kind.maxBytes) return new Result(Outcome.REJECTED, "too large to send");
         Map<String, String> headers = new HashMap<>();
         headers.put("X-Daylight-Input-Id", memo.id);
+        // A queued share goes out with the same features a live one does (a playlist link must not degrade to its one video).
+        if (Destinations.isShare(memo.dest)) ShareClient.withFeatures(headers);
         if (InputQueue.owner(memo) != null) headers.put("X-Daylight-Capture-Receipt", "1");
         // When the recording started, as kept in the queue entry: the backend files the
         // journal entry under it, however much later the upload is.

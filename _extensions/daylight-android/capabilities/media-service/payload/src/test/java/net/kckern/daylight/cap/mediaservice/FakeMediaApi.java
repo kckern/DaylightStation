@@ -140,17 +140,18 @@ class FakeMediaApi implements MediaApi {
     volatile int shareRetryCode = 200;
     volatile String shareRetryBody = "{}";
     final List<String> shareRetries = Collections.synchronizedList(new ArrayList<String>());
+    volatile long shareRetryAfterMs;
     volatile int sharePlaylistCode = 200;
     volatile String sharePlaylistBody = "{}";
     @Override public ShareReply sharePlaylist(String playlistId) throws Exception {
         calls.add("sharePlaylist " + playlistId);
         if (down) throw new IOException("no route to host");
-        return new ShareReply(sharePlaylistCode, sharePlaylistBody);
+        return new ShareReply(sharePlaylistCode, sharePlaylistBody, shareRetryAfterMs);
     }
     @Override public ShareReply shareStatus(String jobId) throws Exception {
         calls.add("shareStatus " + jobId);
         if (down) throw new IOException("no route to host");
-        return new ShareReply(shareStatusCode, shareStatusBody);
+        return new ShareReply(shareStatusCode, shareStatusBody, shareRetryAfterMs);
     }
     @Override public ShareReply shareRetry(String jobId, String target) throws Exception {
         shareRetries.add(jobId + " " + target);

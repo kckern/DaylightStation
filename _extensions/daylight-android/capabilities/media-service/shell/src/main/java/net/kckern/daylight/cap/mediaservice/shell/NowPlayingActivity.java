@@ -2429,7 +2429,7 @@ public class NowPlayingActivity extends Activity {
         if (!active) { itemAsked = false; return; }
         long now = SystemClock.elapsedRealtime();
         // Ask for the item's job about once a second, one question at a time; nothing is sent to the player or the screen.
-        if (!itemAsked && io != null && now - itemAskedAt >= 1000) {
+        if (!itemAsked && io != null && now - itemAskedAt >= 1000 && itemFrame.mayAsk(now)) {
             itemAsked = true;
             itemAskedAt = now;
             final String playlist = itemFrame.pollPlaylist(), held = itemFrame.heldContentId();

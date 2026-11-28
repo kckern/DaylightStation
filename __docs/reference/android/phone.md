@@ -1767,6 +1767,16 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Later playlist items on this phone, rate limits, queued shares (shell 266).** The player's data source is wrapped in a
+  `ResolvingDataSource` scoped to playlist item media addresses (`PlaylistItemGate`): a request for
+  `/api/v1/share/playlists/<pl>/items/<i>/media` is held while the gate asks home to play the item (`share-item-play`: it
+  creates the item's job and the next one's) and polls the job through `share-status`; it opens the address only when the job
+  is `ready`, or the stream address `/play` answered when it is `streaming` (a quickstart); a failed or gone job, or more than
+  three minutes, throws so the player's error ladder takes over; a ready item is not asked again for ten minutes. While it
+  waits the player is loading, so the item frame shows. Every other address passes through untouched. A 429 on a job or
+  playlist ask is `result: "limited"` with `retryAfterMs` (Retry-After, a minute when absent): not an error answer; the
+  share poll and the item frame pause for it. The share request headers come from one builder
+  (`ShareClient.withFeatures`), used by the preview, the send and the queued send.
 - **Playlist backend contract (shell 265).** The share preview and the share send carry
   `X-Daylight-Share-Features: playlist` (without it the backend reads a playlist link as the single video for the phone, or
   refuses a bare playlist link for it: the sheet says "This playlist can't be played here" or the backend's words). A

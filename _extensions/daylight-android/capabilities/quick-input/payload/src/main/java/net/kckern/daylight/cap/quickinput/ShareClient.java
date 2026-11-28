@@ -49,6 +49,12 @@ final class ShareClient {
     static final String FEATURES_HEADER = "X-Daylight-Share-Features";
     static final String FEATURES = "playlist";
 
+    /** The one place the share request headers come from: every share request (preview, send, a queued send) carries the features. */
+    static java.util.Map<String, String> withFeatures(java.util.Map<String, String> headers) {
+        headers.put(FEATURES_HEADER, FEATURES);
+        return headers;
+    }
+
     private static final Pattern URL = Pattern.compile("https?://[^\\s<>\"'()\\[\\]{}]+", Pattern.CASE_INSENSITIVE);
     private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}");
     private static final Pattern WORD = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
@@ -106,7 +112,7 @@ final class ShareClient {
             final String url = backend.url(plainText ? "/api/v1/share/preview?text=1"
                     : "/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
             Http.Reply reply;
-            try { reply = within(previewMs, () -> http.get(url, java.util.Collections.singletonMap(FEATURES_HEADER, FEATURES))); }
+            try { reply = within(previewMs, () -> http.get(url, withFeatures(new HashMap<>()))); }
             catch (java.util.concurrent.TimeoutException slow) { return none; }
             if (reply == null || reply.status != 200) return none;
             JSONObject body = IntakeJson.parse(reply.body);
@@ -209,7 +215,7 @@ final class ShareClient {
             Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
             Map<String, String> headers = new HashMap<>();
             headers.put("X-Daylight-Input-Id", inputId);
-            headers.put(FEATURES_HEADER, FEATURES);
+            withFeatures(headers);
             headers.put("X-Daylight-Recorded-At", String.valueOf(clock.getAsLong()));
             return http.postFile(url, Destinations.Kind.TEXT.contentType(null), file, headers);
         } finally {

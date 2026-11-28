@@ -84,6 +84,8 @@ final class ShareJobState {
         if (terminal()) return this;
         if (reply == null || !reply.optBoolean("ok", false)) return failedToAsk(now);
         String result = reply.optString("result", "");
+        // Rate limited (the backend bounds the asks): nothing was learnt, and it is no failure to ask: the state stays as it was.
+        if ("limited".equals(result)) return this;
         if ("gone".equals(result)) return with(Kind.GONE, progress, "", false, 0, -1, readyAt);
         JSONObject job = "ok".equals(result) ? reply.optJSONObject("job") : null;
         if (job == null) return failedToAsk(now);

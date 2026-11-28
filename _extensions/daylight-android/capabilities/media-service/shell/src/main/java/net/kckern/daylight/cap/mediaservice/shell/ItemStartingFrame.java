@@ -30,6 +30,10 @@ final class ItemStartingFrame {
     private String landedItem = "";
     private boolean active;
     private ShareJobState job = ShareJobState.start();
+    private long nextAskAt;
+
+    /** Whether a question about the job may go now (not inside a Retry-After pause). */
+    boolean mayAsk(long now) { return active && now >= nextAskAt; }
 
     /**
      * What the player reports now. {@code playing}: it is playing; {@code loading}: it is loading or buffering;
@@ -69,6 +73,11 @@ final class ItemStartingFrame {
     /** One answer of the playlist status op (the current item's job with its playlist place). */
     void onReply(JSONObject reply, long now) {
         if (!active) return;
+        // Rate limited: no asks until Retry-After has passed; the words stay.
+        if (reply != null && "limited".equals(reply.optString("result", ""))) {
+            nextAskAt = now + Math.max(1000, reply.optLong("retryAfterMs", 60_000));
+            return;
+        }
         job = job.next(reply, now);
     }
 

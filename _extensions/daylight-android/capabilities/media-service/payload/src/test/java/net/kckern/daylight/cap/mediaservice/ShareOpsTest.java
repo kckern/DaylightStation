@@ -60,7 +60,7 @@ public class ShareOpsTest {
 
     @Test public void aRefusedRequestIsAnErrorNotAGoneJob() throws Exception {
         // Only a 404 means the job is gone; a 400 (the server did not understand us) must not read as "too old".
-        for (int code : new int[] { 400, 429, 500, 502, 503 }) {
+        for (int code : new int[] { 400, 500, 502, 503 }) {
             api.shareStatusCode = code;
             api.shareStatusBody = "{\"error\":\"x\"}";
             JSONObject r = status(JOB);
@@ -189,5 +189,26 @@ public class ShareOpsTest {
         assertEquals("https://kiosk.example/api/v1/share/playlists/pl-1a2b3c4d/items/1/thumbnail", items.getJSONObject(0).getString("thumbnail"));
         assertEquals("https://i.ytimg.com/a.jpg", items.getJSONObject(1).getString("thumbnail"));
         assertEquals("/other/x.jpg", items.getJSONObject(2).getString("thumbnail"));
+    }
+
+    @Test public void aRateLimitedAskPausesThePollAndIsNotAnError() throws Exception {
+        api.shareStatusCode = 429;
+        api.shareRetryAfterMs = 60_000;
+        api.shareStatusBody = "{\"error\":\"rate_limited\"}";
+        JSONObject r = status(JOB);
+        assertEquals("limited", r.getString("result"));
+        assertEquals(60_000, r.getLong("retryAfterMs"));
+        api.sharePlaylistCode = 429;
+        api.shareRetryAfterMs = 0;
+        JSONObject pl = status("pl-1a2b3c4d");
+        assertEquals("limited", pl.getString("result"));
+        assertEquals("a minute when the server named none", 60_000, pl.getLong("retryAfterMs"));
+    }
+
+    @Test public void aRetryAfterHeaderIsSecondsInMsAndCapped() {
+        assertEquals(60_000, ShareReply.retryAfterMs("60"));
+        assertEquals(120_000, ShareReply.retryAfterMs("9999"));
+        assertEquals(0, ShareReply.retryAfterMs("Wed, 21 Oct 2026 07:28:00 GMT"));
+        assertEquals(0, ShareReply.retryAfterMs(null));
     }
 }

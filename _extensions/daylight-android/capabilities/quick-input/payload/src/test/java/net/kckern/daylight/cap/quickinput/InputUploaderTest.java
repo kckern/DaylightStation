@@ -379,7 +379,7 @@ public class InputUploaderTest {
             assertEquals(row[4], seenType);
             assertEquals("1700000000000-ab12cd34", seenHeaders.get("X-Daylight-Input-Id"));
             assertEquals("1700000000000", seenHeaders.get("X-Daylight-Recorded-At"));
-            assertEquals(2, seenHeaders.size());
+            assertEquals("a share also carries the features header", ((String) row[0]).startsWith("share-") ? 3 : 2, seenHeaders.size());
         }
     }
 
@@ -528,5 +528,13 @@ public class InputUploaderTest {
         Files.write(f.toPath(), "https://youtu.be/abc123".getBytes("UTF-8"));
         new InputUploader(backend, http).upload(new InputQueue.Entry(CAPTURE_ID, f.getPath(), 1700000000000L, "phone", Destinations.Kind.TEXT));
         assertTrue(seenUrl, seenUrl.contains("/api/v1/share/to/phone/text?user="));
+    }
+
+    @Test public void aQueuedShareCarriesTheFeaturesHeaderAndAMemoDoesNot() throws Exception {
+        body = receipt("inputId", true);
+        new InputUploader(backend, http).upload(shareEntry(1700000000000L));
+        assertEquals("playlist", seenHeaders.get("X-Daylight-Share-Features"));
+        new InputUploader(backend, http).upload(memo());
+        assertNull(seenHeaders.get("X-Daylight-Share-Features"));
     }
 }

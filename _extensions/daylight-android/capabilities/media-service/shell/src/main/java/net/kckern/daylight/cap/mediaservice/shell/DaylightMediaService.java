@@ -364,7 +364,18 @@ public class DaylightMediaService extends MediaLibraryService {
         // Audio focus and "headphones unplugged" are the player's: it pauses for a call,
         // ducks for a prompt and stops when the output goes away. The wake mode holds the
         // CPU and the network while playing with the screen off.
-        androidx.media3.datasource.DataSource.Factory source = playbackSource();
+        // A playlist item's media request is held until its job is ready (PlaylistItemGate): only those addresses pass through it.
+        final PlaylistItemGate playlistGate = new PlaylistItemGate(new PlaylistItemGate.Ops() {
+            @Override public String play(String contentId) throws Exception { return media.shareItemPlay(contentId, 8000); }
+            @Override public String status(String playlistId, String held) throws Exception { return media.shareStatus(playlistId, held, 6000); }
+        }, android.os.SystemClock::elapsedRealtime, Thread::sleep);
+        androidx.media3.datasource.DataSource.Factory source = new androidx.media3.datasource.ResolvingDataSource.Factory(playbackSource(), spec -> {
+            java.net.URI uri;
+            try { uri = java.net.URI.create(spec.uri.toString()); } catch (IllegalArgumentException odd) { return spec; }
+            if (!PlaylistItemGate.isItemMedia(uri)) return spec;
+            java.net.URI open = playlistGate.resolve(uri);
+            return open.equals(uri) ? spec : spec.withUri(android.net.Uri.parse(open.toString()));
+        });
         // Software decoders first for the one retry a decoder error gets (VideoErrorLadder), else the platform's order.
         androidx.media3.exoplayer.DefaultRenderersFactory renderers = new androidx.media3.exoplayer.DefaultRenderersFactory(this)
                 .setEnableDecoderFallback(true)

@@ -162,6 +162,10 @@ final class ShareRun {
     /** As above; {@code heldId} is the content id the target's player holds now ("" for none or unknown). */
     Step onReply(JSONObject reply, long now, String heldId) {
         if (settled || failed()) return new Step(Act.NONE, SharePoll.STOP);
+        // Rate limited: pause the poll for Retry-After; not an error answer, and the slow-fetch budget does not count the pause.
+        if (reply != null && "limited".equals(reply.optString("result", ""))) {
+            return new Step(Act.NONE, Math.max(1000, reply.optLong("retryAfterMs", 60_000)));
+        }
         state = state.next(reply, now);
         if (state.terminal()) return new Step(Act.FAILED, SharePoll.STOP);
         if (poll.unreachableTooLong(state, now)) { localFailure = ShareWords.UNREACHABLE; return new Step(Act.FAILED, SharePoll.STOP); }

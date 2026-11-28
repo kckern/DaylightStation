@@ -172,12 +172,12 @@ final class BackendMediaApi implements MediaApi {
 
     @Override public ShareReply shareStatus(String jobId) throws Exception {
         Http.Reply r = http.get(backend.url("/api/v1/share/jobs/" + ContentPath.encode(jobId)));
-        return new ShareReply(r.status, r.body);
+        return new ShareReply(r.status, r.body, ShareReply.retryAfterMs(r.header("Retry-After")));
     }
 
     @Override public ShareReply sharePlaylist(String playlistId) throws Exception {
         Http.Reply r = http.get(backend.url("/api/v1/share/playlists/" + ContentPath.encode(playlistId)));
-        return new ShareReply(r.status, r.body);
+        return new ShareReply(r.status, r.body, ShareReply.retryAfterMs(r.header("Retry-After")));
     }
 
     @Override public ShareReply shareRetry(String jobId, String target) throws Exception {

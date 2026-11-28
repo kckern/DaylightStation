@@ -366,12 +366,20 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "contentId");
         if (!SharePlaylistFollow.isItem(id)) return failure(400, "bad_request");
         try {
-            api.play(id, true);
+            JSONObject played = api.play(id, true);
             health.answered();
-            return new Outcome(200, Replies.ok().put("result", "ok"));
+            // The play answer's own media address (a quickstart's stream); absolute, or "" when there is none.
+            String url = "";
+            try { url = BrowseTree.art(backend, played == null ? "" : played.optString("mediaUrl", "")); } catch (RuntimeException none) { url = null; }
+            return new Outcome(200, Replies.ok().put("result", "ok").put("url", url == null ? "" : url));
         } catch (MediaApi.Refused refused) {
             return new Outcome(200, Replies.ok().put("result", "refused").put("http", refused.status));
         }
+    }
+
+    /** The backend's per-playlist ask bound (60 a minute): not an error, the poll pauses for Retry-After (a minute when it named none). */
+    private Outcome limited(ShareReply r) throws Exception {
+        return new Outcome(200, Replies.ok().put("result", "limited").put("retryAfterMs", r.retryAfterMs > 0 ? r.retryAfterMs : 60_000));
     }
 
     private Outcome shareStatus(JSONObject request) throws Exception {
@@ -381,6 +389,7 @@ public final class MediaServiceCapability implements Capability {
         if (!SHARE_JOB.matcher(job).matches()) return failure(400, "bad_request");
         ShareReply r = api.shareStatus(job);
         health.answered();
+        if (r.status == 429) return limited(r);
         // Only a 404 is a job that is gone; a 400 (or 429, 5xx) is the server not taking the question: an error, so the poll goes on.
         if (r.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
         JSONObject body = r.status >= 200 && r.status < 300 ? parseObject(r.body) : null;
@@ -396,6 +405,7 @@ public final class MediaServiceCapability implements Capability {
     private Outcome playlistStatus(String playlist, String held) throws Exception {
         ShareReply pr = api.sharePlaylist(playlist);
         health.answered();
+        if (pr.status == 429) return limited(pr);
         if (pr.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
         JSONObject body = pr.status >= 200 && pr.status < 300 ? parseObject(pr.body) : null;
         if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", pr.status));
@@ -406,6 +416,7 @@ public final class MediaServiceCapability implements Capability {
         JSONObject job = null;
         if (SHARE_JOB.matcher(itemJob).matches()) {
             ShareReply jr = api.shareStatus(itemJob);
+            if (jr.status == 429) return limited(jr);
             JSONObject jb = jr.status >= 200 && jr.status < 300 ? parseObject(jr.body) : null;
             if (jb != null) job = jb;
         }
