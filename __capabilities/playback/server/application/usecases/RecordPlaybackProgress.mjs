@@ -334,10 +334,9 @@ export class RecordPlaybackProgress {
     }
 
     const terminal = naturalEnd === true || TERMINAL_STATUSES.has(status);
-    // An ephemeral item leaves no ledger row either: the ledger is what recent and suggestions read.
-    if (ephemeral) {
-      // nothing is kept
-    } else if (this.playLedger && spotDevice && terminal) {
+    // An ephemeral item leaves no ledger row (the ledger is what recent and suggestions
+    // read), but it still closes the screen's earlier session, so "now playing" is not stale.
+    if (this.playLedger && spotDevice && terminal) {
       // A stop/finish report ends the screen's session; it is never a start.
       try {
         await this.playLedger.end?.({ deviceId: spotDevice, at: atEpoch });

@@ -22,8 +22,10 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
     retry: vi.fn(async (id, { target }) => {
       if (id === 's0000000000ff') return { ok: false, reason: 'stale' };
+      if (id === 's0000000000ee') return { ok: false, reason: 'too_many' };
+      if (id === 's0000000000dd') return { ok: false, reason: 'busy' };
       if (id !== 's000000000001') return null;
-      return { ok: true, summary: { kind: 'video', provider: 'example', jobId: 's000000000002', target: target || 'livingroom-tv', reused: false, previousJobId: id } };
+      return { ok: true, summary: { kind: 'video', provider: 'example', jobId: 's000000000002', target: target || 'livingroom-tv', reused: false, previousJobId: id }, origin: { username: 'user_1', inputId: 'in_1' } };
     }),
     preview: vi.fn(async () => ({ kind: 'video', provider: 'example', title: 'T', channel: 'C', thumbnail: 'https://img.example/t.jpg', durationSec: 5 })),
     media: async (id) => (id === 's000000000001' ? {
@@ -66,7 +68,7 @@ describe('share routes', () => {
     const res = await share(app, '/api/v1/share/text', 'Watch this https://video.example/v/1 !');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, inputId: 'in_1', duplicate: false, share: { jobId: 's000000000001', target: 'livingroom-tv' } });
-    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'livingroom-tv', username: 'user_1' });
+    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'livingroom-tv', username: 'user_1', inputId: 'in_1' });
   });
 
   it('a duplicate answers with the same share summary, so a retrying phone can follow the job', async () => {
@@ -83,14 +85,40 @@ describe('share routes', () => {
     const { app, handler } = build();
     const res = await share(app, '/api/v1/share/to/phone/text', 'https://video.example/v/1');
     expect(res.status).toBe(200);
-    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'phone', username: 'user_1' });
+    expect(handler.accept).toHaveBeenCalledWith({ url: 'https://video.example/v/1', target: 'phone', username: 'user_1', inputId: 'in_1' });
     expect((await request(app).get('/api/v1/share/targets')).body).toMatchObject({ phone: true });
   });
 
   describe('POST /jobs/:id/retry', () => {
+    const retry = (app, id, body = {}) => request(app).post(`/api/v1/share/jobs/${id}/retry`).set('Content-Type', 'application/json').send(JSON.stringify(body));
+
+    it('requires application/json: a cross-site text/plain form post is refused', async () => {
+      const { app, handler } = build();
+      const res = await request(app).post('/api/v1/share/jobs/s000000000001/retry').set('Content-Type', 'text/plain').send('target=office-tv');
+      expect(res.status).toBe(415);
+      expect((await request(app).post('/api/v1/share/jobs/s000000000001/retry').send()).status).toBe(415);
+      expect(handler.retry).not.toHaveBeenCalled();
+    });
+
+    it('answers 429 when a job has been retried too often or its person has too many live jobs', async () => {
+      const { app } = build();
+      expect((await retry(app, 's0000000000ee')).status).toBe(429);
+      expect((await retry(app, 's0000000000dd')).status).toBe(429);
+    });
+
+    it('writes a new job back to the ledger, so a duplicate send follows the retry', async () => {
+      const { app } = build();
+      const first = await share(app, '/api/v1/share/text', 'https://video.example/v/1');
+      expect(first.body.share.jobId).toBe('s000000000001');
+      expect((await retry(app, 's000000000001', { target: 'office-tv' })).status).toBe(200);
+      const again = await share(app, '/api/v1/share/text', 'https://video.example/v/1');
+      expect(again.body.duplicate).toBe(true);
+      expect(again.body.share).toMatchObject({ jobId: 's000000000002', target: 'office-tv' });
+    });
+
     it('retries for the same target when none is named', async () => {
       const { app, handler } = build();
-      const res = await request(app).post('/api/v1/share/jobs/s000000000001/retry').send({});
+      const res = await retry(app, 's000000000001');
       expect(res.status).toBe(200);
       expect(handler.retry).toHaveBeenCalledWith('s000000000001', { target: null });
       expect(res.body).toMatchObject({ jobId: 's000000000002', previousJobId: 's000000000001' });
@@ -98,26 +126,26 @@ describe('share routes', () => {
 
     it('re-targets to another configured target, and to the phone', async () => {
       const { app, handler } = build();
-      expect((await request(app).post('/api/v1/share/jobs/s000000000001/retry').send({ target: 'office-tv' })).body.target).toBe('office-tv');
-      expect((await request(app).post('/api/v1/share/jobs/s000000000001/retry').send({ target: 'phone' })).body.target).toBe('phone');
+      expect((await retry(app, 's000000000001', { target: 'office-tv' })).body.target).toBe('office-tv');
+      expect((await retry(app, 's000000000001', { target: 'phone' })).body.target).toBe('phone');
       expect(handler.retry).toHaveBeenLastCalledWith('s000000000001', { target: 'phone' });
     });
 
     it('404 gone for a job nobody holds, and for one too old', async () => {
       const { app } = build();
-      const gone = await request(app).post('/api/v1/share/jobs/s999999999999/retry').send({});
+      const gone = await retry(app, 's999999999999', {});
       expect(gone.status).toBe(404);
       expect(gone.body).toEqual({ state: 'gone' });
-      const old = await request(app).post('/api/v1/share/jobs/s0000000000ff/retry').send({});
+      const old = await retry(app, 's0000000000ff', {});
       expect(old.status).toBe(404);
       expect(old.body).toEqual({ state: 'gone', failure: 'stale' });
     });
 
     it('400 for a bad id and for a target that is not configured', async () => {
       const { app, handler } = build();
-      expect((await request(app).post('/api/v1/share/jobs/bad/retry').send({})).status).toBe(400);
-      expect((await request(app).post('/api/v1/share/jobs/s000000000001/retry').send({ target: 'nowhere' })).status).toBe(400);
-      expect((await request(app).post('/api/v1/share/jobs/s000000000001/retry').send({ target: 5 })).status).toBe(400);
+      expect((await retry(app, 'bad', {})).status).toBe(400);
+      expect((await retry(app, 's000000000001', { target: 'nowhere' })).status).toBe(400);
+      expect((await retry(app, 's000000000001', { target: 5 })).status).toBe(400);
       expect(handler.retry).not.toHaveBeenCalled();
     });
   });

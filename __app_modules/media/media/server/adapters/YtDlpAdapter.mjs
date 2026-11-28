@@ -507,6 +507,9 @@ export class YtDlpAdapter extends IVideoSourceGateway {
     const { stdout } = await execFileAsync('yt-dlp', buildDescribeArgs(url), {
       timeout: timeoutMs,
       maxBuffer: 1024 * 1024 * 32,
+      // SIGKILL, not the default SIGTERM: yt-dlp may be waiting on its node runtime, and a
+      // TERM it handles would leave that child running past the budget.
+      killSignal: 'SIGKILL',
       ...(signal ? { signal } : {}),
     });
     const info = JSON.parse(stdout.trim());

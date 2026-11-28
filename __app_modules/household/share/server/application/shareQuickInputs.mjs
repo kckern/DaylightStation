@@ -24,7 +24,7 @@ export function shareTextHandler({ router, target }) {
   return {
     process: async (input) => {
       const text = input.body.toString('utf8');
-      const result = router.route({ text, target, username: input.username, capturedAt: input.capturedAt });
+      const result = router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId });
       if (!result.routed) return { nothing: 'unusable_input' };
       // An acknowledgement, not only a summary: the ledger keeps it, so a retry of the
       // same input (a duplicate) answers with the same job and the phone can follow it.
@@ -39,7 +39,10 @@ export function shareTextHandler({ router, target }) {
  * @param {{ defaultTarget: string, targets: Array<{ id: string }> }} deps.policy
  * @param {Object|null} deps.ledgerStore
  * @param {(deviceKey: string) => Object|null|undefined} deps.deviceConfig
- * @returns {{ default: QuickInputEndpoint, byTarget: Map<string, QuickInputEndpoint> }}
+ * @returns {{ default: QuickInputEndpoint, byTarget: Map<string, QuickInputEndpoint>,
+ *   remember: (username: string, inputId: string, share: object) => void }}
+ *   `remember` writes a retry's new summary back to the input's ledger record, so a
+ *   duplicate send of the same input answers with the job it follows now
  */
 export function createShareQuickInputs({
   router, policy, ledgerStore, limits = {}, timezone, deviceConfig, clock = Date.now, logger = {},
@@ -56,5 +59,9 @@ export function createShareQuickInputs({
     logger,
   });
   const byTarget = new Map([...policy.targets.map((t) => t.id), PHONE_TARGET].map((id) => [id, endpointFor(id)]));
-  return { default: byTarget.get(policy.defaultTarget), byTarget };
+  const remember = (username, inputId, share) => {
+    if (!ledger || !username || !inputId || !ledger.record(username, 'text', inputId)) return;
+    ledger.mark(username, 'text', inputId, { acknowledgement: { share } });
+  };
+  return { default: byTarget.get(policy.defaultTarget), byTarget, remember };
 }

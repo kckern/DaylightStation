@@ -46,6 +46,8 @@ export const PREVIEW_BUDGET_MS = 3000;
 /** A found preview is reused this long. */
 export const PREVIEW_TTL_MS = 10 * 60_000;
 const PREVIEW_CACHE_MAX = 200;
+/** A lookup that was skipped (the probe cap was full): nothing was learned, so nothing is cached. */
+const BUSY = Symbol('busy');
 
 /** A lookup that found nothing (or ran out of budget) is not repeated for this long. */
 export const PREVIEW_NEGATIVE_TTL_MS = 45_000;
@@ -145,6 +147,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     if (hit) this.#previews.delete(key);
 
     const promise = this.#lookup(id).then((value) => {
+      if (value === BUSY) { this.#previews.delete(key); return null; }
       this.#previews.set(key, { until: this.#clock() + (value ? PREVIEW_TTL_MS : this.#negativeTtlMs), value });
       while (this.#previews.size > PREVIEW_CACHE_MAX) this.#previews.delete(this.#previews.keys().next().value);
       return value;
@@ -166,7 +169,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
         this.#logger.warn?.('share.preview.timeout', { videoId: id.value, budgetMs: this.#budgetMs });
         return null;
       }
-      this.#logger.debug?.('share.preview.done', { videoId: id.value, found: !!found, ms: Math.round(performance.now() - startedAt) });
+      this.#logger.debug?.('share.preview.done', { videoId: id.value, found: !!found && found !== BUSY, ms: Math.round(performance.now() - startedAt) });
       return found;
     } catch (error) {
       this.#logger.warn?.('share.preview.failed', { videoId: id.value, error: error.message });
@@ -195,7 +198,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
       if (left <= 0 || signal.aborted) return null;
       if (this.#probing >= this.#maxProbes) {
         this.#logger.debug?.('share.preview.ytdlp-busy', { videoId: id.value, probing: this.#probing });
-        return null;
+        return BUSY;
       }
       this.#probing += 1;
       try {

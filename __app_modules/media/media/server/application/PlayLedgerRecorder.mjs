@@ -54,8 +54,13 @@ export class PlayLedgerRecorder {
    */
   async observe({ deviceId, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null }) {
     if (!deviceId || !contentId) return { opened: false, written: false };
-    // A shared video is played once and kept nowhere: never a start in the ledger.
-    if (isEphemeralContentId(contentId) || metadata?.ephemeral === true) return { opened: false, written: false };
+    // A shared video is played once and kept nowhere: never a start in the ledger. But
+    // the screen IS now playing it, not what it played before, so that earlier
+    // session closes (no row is written; "now playing" must not keep reporting X).
+    if (isEphemeralContentId(contentId) || metadata?.ephemeral === true) {
+      this.#registry.close({ surfaceId: deviceId, at: atEpoch });
+      return { opened: false, written: false };
+    }
     // Keep the registry bounded: sessions quiet past the resume gap are gone
     // (and the next report for them is a new start anyway).
     this.#registry.reapStale({ now: atEpoch, ttlMs: this.#resumeGapMs });

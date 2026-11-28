@@ -32,12 +32,13 @@ export class ShareJobs {
   }
 
   /** @returns {object} the new job (a copy) */
-  create({ provider, sourceId, target, username = null, sourceUrl = null }) {
+  create({ provider, sourceId, target, username = null, sourceUrl = null, inputId = null }) {
     const id = this.#newId();
     if (!SHARE_JOB_ID.test(id)) throw new Error('bad share job id');
     const now = this.#clock();
     const job = {
-      id, provider, sourceId, sourceUrl, target, username,
+      id, provider, sourceId, sourceUrl, target, username, inputId,
+      retries: 0, retriedAs: null, generation: 0,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -53,7 +54,8 @@ export class ShareJobs {
     if (!SHARE_JOB_ID.test(String(id)) || this.#jobs.has(id)) return this.get(id);
     const now = this.#clock();
     this.#jobs.set(id, {
-      id, provider, sourceId: null, sourceUrl: null, target: null, username: null,
+      id, provider, sourceId: null, sourceUrl: null, target: null, username: null, inputId: null,
+      retries: 0, retriedAs: null, generation: 0,
       state: 'ready', progress: 1, progressAt: now, title, duration, thumbnail: null, channel: null, media, streamContentId: null, error: null,
       createdAt: now, updatedAt: now, adopted: true,
     });
@@ -122,12 +124,35 @@ export class ShareJobs {
     });
   }
 
-  /** The screen (or the phone) the job plays on, changed by a retry that reuses the job. */
+  /**
+   * The screen (or the phone) the job plays on, changed by a retry that reuses the job.
+   * `generation` counts real moves, so a load still in flight for an earlier target
+   * can tell it is no longer the job's.
+   */
   retarget(id, target) {
     const job = this.#jobs.get(id);
     if (!job) return;
+    if (job.target !== target) job.generation += 1;
     job.target = target;
     job.updatedAt = this.#clock();
+  }
+
+  /** A retry was made of this job (counts toward its cap). */
+  noteRetry(id) {
+    const job = this.#jobs.get(id);
+    if (job) job.retries += 1;
+  }
+
+  /** A failed job's retry became this new job: a second retry answers the same one. */
+  retriedAs(id, newId) {
+    const job = this.#jobs.get(id);
+    if (job) job.retriedAs = newId;
+  }
+
+  /** Jobs of one person still downloading. */
+  liveFor(username) {
+    if (!username) return 0;
+    return [...this.#jobs.values()].filter((j) => j.username === username && j.state === 'downloading').length;
   }
 
   /** Jobs still downloading, for the no-progress deadline. */
@@ -135,8 +160,19 @@ export class ShareJobs {
     return [...this.#jobs.values()].filter((j) => j.state === 'downloading').map((j) => ({ ...j }));
   }
 
+  /**
+   * Over the cap, the oldest failed job goes first, then the oldest finished one, and a
+   * downloading job only when nothing else is left: a flood of new jobs never
+   * evicts somebody's live share while dead ones are kept.
+   */
   #trim() {
-    while (this.#jobs.size > KEEP) this.#jobs.delete(this.#jobs.keys().next().value);
+    while (this.#jobs.size > KEEP) {
+      const entries = [...this.#jobs.values()];
+      const victim = entries.find((j) => j.state === 'failed')
+        || entries.find((j) => j.state === 'ready' || j.state === 'streaming')
+        || entries[0];
+      this.#jobs.delete(victim.id);
+    }
   }
 }
 

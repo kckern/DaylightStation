@@ -16,7 +16,7 @@ import { addFavourite } from '../domain/householdMediaList.mjs';
 import { RecordPlaybackProgress } from '../../../../../__capabilities/playback/server/application/usecases/RecordPlaybackProgress.mjs';
 import { MarkContentWatched } from '../../../../../__capabilities/playback/server/application/usecases/MarkContentWatched.mjs';
 import { MediaProgress } from '../../../../../__capabilities/content-catalog/server/domain/entities/MediaProgress.mjs';
-import { isEphemeralContentId, isEphemeralItem } from '../../../../../__capabilities/playback/server/ephemeral-content.mjs';
+import { isEphemeralContentId } from '../../../../../__capabilities/playback/server/ephemeral-content.mjs';
 
 const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
 const SHARE = 'share:s0123456789ab';
@@ -57,12 +57,6 @@ describe('the ephemeral predicate', () => {
     [SHARE, true], ['share:x', true], ['SHARE:x', true], [' share:s1 ', true],
     ['plex:1', false], ['sharepoint:1', false], ['share', false], ['', false], [null, false], [undefined, false], [5, false],
   ])('%j -> %s', (id, expected) => expect(isEphemeralContentId(id)).toBe(expected));
-
-  it('an item is ephemeral by its metadata or its id', () => {
-    expect(isEphemeralItem({ id: 'plex:1', metadata: { ephemeral: true } })).toBe(true);
-    expect(isEphemeralItem({ id: SHARE })).toBe(true);
-    expect(isEphemeralItem({ id: 'plex:1', metadata: {} })).toBe(false);
-  });
 });
 
 describe('a share: id is in no household list', () => {
@@ -147,7 +141,7 @@ describe('a share: id records nothing', () => {
     it.each([
       ['an item that says so', async () => ({ title: 'Clip', type: 'video', metadata: { ephemeral: true } })],
       ['an id that resolves to no item', async () => null],
-    ])('writes no playhead, ledger row, session report, publication or user progress for %s', async (_n, getItem) => {
+    ])('writes no playhead, session report, publication or user progress for %s', async (_n, getItem) => {
       const memory = { findProgress: vi.fn(async () => null), saveProgress: vi.fn(async () => {}) };
       const ledger = { observe: vi.fn(async () => {}), end: vi.fn(async () => {}) };
       const report = { execute: vi.fn(async () => {}) };
@@ -165,12 +159,38 @@ describe('a share: id records nothing', () => {
         await useCase.execute({ type: 'share', assetId: SHARE, seconds: 85, percent: 95, spotDeviceId: 'fleet:office-tv', deviceId: 'office-tv', userId: 'u', ...extra });
       }
       expect(memory.saveProgress).not.toHaveBeenCalled();
-      expect(ledger.observe).not.toHaveBeenCalled();
-      expect(ledger.end).not.toHaveBeenCalled();
       expect(report.execute).not.toHaveBeenCalled();
       expect(publications.progressRecorded).not.toHaveBeenCalled();
       expect(userStore.record).not.toHaveBeenCalled();
     });
+  });
+
+  it('a screen that played X then a share is not "playing X" any more, and the share leaves no row', async () => {
+    const rows = [];
+    const recorder = new PlayLedgerRecorder({
+      store: { append: vi.fn(async (r) => { rows.push(r); }), list: vi.fn(async () => rows) }, logger: quiet(),
+    });
+    const memory = { findProgress: vi.fn(async () => null), saveProgress: vi.fn(async () => {}) };
+    let now = 1_000_000;
+    const useCase = new RecordPlaybackProgress({
+      contentCatalog: { resolveSource: () => ({ source: 'x' }), progressNamespace: async () => 'x', getItem: async () => null },
+      mediaProgressMemory: memory, playLedger: recorder,
+      createMediaProgress: (p) => new MediaProgress(p),
+      nowTimestamp: () => '2026-10-02 23:00:00', nowEpoch: () => now, nowIso: () => '2026-10-02T23:00:00.000Z', logger: quiet(),
+    });
+    const beat = (assetId, extra = {}) => useCase.execute({ type: assetId.split(':')[0], assetId, seconds: 30, percent: 5, spotDeviceId: 'fleet:tv', deviceId: 'tv', ...extra });
+    const nowPlaying = () => recorder.nowPlaying({ nowEpoch: now }).map((s) => s.contentId);
+
+    await beat('plex:x');
+    expect(nowPlaying()).toEqual(['plex:x']);
+    now += 5_000;
+    await beat(SHARE);
+    expect(nowPlaying()).toEqual([]);          // not still "playing X" while the share plays
+    now += 5_000;
+    await beat(SHARE, { naturalEnd: true, status: 'completed' });
+    expect(nowPlaying()).toEqual([]);
+    expect(rows.map((r) => r.contentId)).toEqual(['plex:x']);   // the share wrote no row
+    expect(memory.saveProgress).toHaveBeenCalledTimes(1);       // only X
   });
 
   it('a watched mark is refused', async () => {

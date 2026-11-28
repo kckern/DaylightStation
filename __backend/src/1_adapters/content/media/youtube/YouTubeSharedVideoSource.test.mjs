@@ -191,6 +191,20 @@ describe('YouTubeSharedVideoSource.preview', () => {
     expect((await next)?.title).toBe('T');
   });
 
+  it('a lookup skipped because the probe cap is full is not cached as a failure', async () => {
+    const release = [];
+    const ytdlp = { describe: vi.fn(() => new Promise((resolve) => { release.push(() => resolve({ title: 'T', channel: 'C' })); })) };
+    const source = make({ ytdlp, now: () => 1_000 });
+    const held = ['aaaaaaaaaaa', 'bbbbbbbbbbb'].map((i) => source.preview(i));
+    expect(await source.preview('ccccccccccc')).toBeNull();
+    release.forEach((r) => r());
+    await Promise.all(held);
+    // The slot is free: the same id is looked up now, not answered null from a cache.
+    const next = source.preview('ccccccccccc');
+    release.at(-1)();
+    expect((await next)?.title).toBe('T');
+  });
+
   it('a yt-dlp rung that yields a channel survives a video with no playable format', async () => {
     // describe() needs no playable format: it answers for a live or age-gated video
     const ytdlp = { describe: vi.fn(async () => ({ title: 'Live now', channel: 'A channel', thumbnail: null, duration: null })) };

@@ -166,7 +166,7 @@ outlives the lookup. There is no per-IP rate limit: the repo has no shared HTTP
 rate-limit helper to reuse, so a limit belongs at the perimeter (the edge proxy) until
 one exists.
 
-**Status fields for a phone.** `failed` is the text reason (unchanged). `failure` is the machine code, `null` unless the job failed:
+**Status fields for a phone.** `failed` is a fixed sentence per failure code (the raw error stays in the logs: the route is unauthenticated and an error can name hosts): `unavailable` "This video isn't available.", `fetch-failed` "The video could not be fetched.", `screen-unreachable` "The screen did not start.", `stale` "That share was too old.", `other` "The share did not play." The phone words things from `failure`. `failure` is the machine code, `null` unless the job failed:
 
 | `failure` | When |
 |---|---|
@@ -184,7 +184,10 @@ one exists.
 
 - A job still in play (downloading, ready, streaming) is REUSED, never fetched twice: the same job id moves to the new target (the old screen is stopped, the new one told to play it; `phone` wakes nothing; the same target while downloading changes nothing; the same target once ready replays it). Reply `{ kind, provider, jobId, target, reused: true, previousJobId }` with `jobId === previousJobId`.
 - A failed job is superseded by a NEW job fetched from the stored source URL (the old job stays failed; its fetch is cancelled). Reply `{ kind, provider, jobId, target, reused: false, previousJobId }`.
+- Retrying a failed job a SECOND time answers the same new job (`retriedAs`): one failed job makes one new job however often it is retried. A job takes at most 5 retries, and a person with 5 jobs still downloading cannot start another by retry: both answer `429 { error }`. The body must be `Content-Type: application/json` (`415` otherwise: a cross-site form post is refused). The input the job came from is rewritten in the ledger with the new summary, so a duplicate send of that input follows the retry.
 - `404 { state: 'gone' }` for an unknown job, or a failed one with no stored URL; `404 { state: 'gone', failure: 'stale' }` for a job older than 30 minutes; `400 { error: 'bad job id' }`, `400 { error: 'unknown target' }`, `400 { error: 'target required' }` (an adopted job with no target and none given).
+
+**Stopping a screen.** A stop reaches a screen only while its session reports this share (`share:<job>`); a screen that has moved on is left alone (`share.video.stop-skipped`). This covers the old screen on a retarget and the 8 s failure backstop. A load still in flight for an earlier target when the job moves on (A to B to C) is ignored if it fails, and its screen is stopped if it succeeded. Jobs over the 30-job cap are evicted failed first, then finished, then downloading.
 
 **A duplicate keeps the job.** The `share` summary is stored in the quick-input ledger beside the input (as its acknowledgement), so a phone that retries an input it already sent (the reply was lost) gets `200 { ok, inputId, duplicate: true, share: { kind, provider, jobId, target } }` and can follow the job. A record written before this existed answers a duplicate with no `share`.
 

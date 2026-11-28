@@ -2865,6 +2865,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       screens: {
         load: (deviceId, query) => wakeAndLoadService.execute(deviceId, query),
         stop: (deviceId) => sessionControlService.transport(deviceId, { action: 'stop', commandId: `share-stop-${Date.now()}` }),
+        // What the screen's session says it is playing, so a stop reaches only a screen still on the share.
+        current: (deviceId) => sessionControlService.getSnapshot(deviceId)?.snapshot?.currentItem?.contentId ?? null,
       },
       notify: (username, { title, body }) => notificationStack.notificationService.send({
         title, body, category: 'household_alert', urgency: 'normal', metadata: { username },

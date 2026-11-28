@@ -24,19 +24,22 @@ function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration:
   };
 }
 
-function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000 } = {}) {
+function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser } = {}) {
+  // The fake session: what each screen was last told to play, unless a test says otherwise.
+  const playing = {};
+  const loadAndNote = async (device, query) => { const r = await load(device, query); if (r?.ok !== false) playing[device] = query.play; return r; };
   let n = 0;
   let now = 1_000_000;
   const clock = () => now;
   const jobs = new ShareJobs({ clock, newId: () => `s${String(++n).padStart(12, '0')}` });
   const scheduled = [];
   const useCase = new PlaySharedVideo({
-    jobs, sources: [source], screens: { load, stop }, notify,
+    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}),
     presentation: (provider) => ({ provider, logo: `/logo/${provider}`, accent: null }),
     logger: quiet(), clock, stallMs,
     schedule: (fn, ms) => scheduled.push({ fn, ms }),
   });
-  return { useCase, jobs, source, load, stop, notify, scheduled, advance: (ms) => { now += ms; } };
+  return { useCase, jobs, source, load, stop, notify, scheduled, playing, advance: (ms) => { now += ms; } };
 }
 
 describe('ShareJobs', () => {
@@ -106,10 +109,11 @@ describe('PlaySharedVideo', () => {
     const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'u' });
     source.release();
     await flush();
-    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failed: 'ERROR: unavailable' });
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failed: 'The video could not be fetched.' });
     expect(await useCase.item(jobId)).toBeNull();
     const stopper = scheduled.find((s) => s.ms === 8000);
     stopper.fn();
+    await flush();
     expect(stop).toHaveBeenCalledWith('tv');
     expect(notify).toHaveBeenCalledWith('u', expect.objectContaining({ title: 'Share did not play' }));
   });
@@ -133,7 +137,7 @@ describe('PlaySharedVideo', () => {
     const { useCase, source, stop, notify } = build({ load });
     const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'u' });
     await flush();
-    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failed: 'TV did not wake' });
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failed: 'The screen did not start.' });
     expect(source.cancel).toHaveBeenCalledWith(jobId);
     expect(stop).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledTimes(1);
@@ -293,7 +297,7 @@ describe('PlaySharedVideo: phone target, failure codes, retry', () => {
     const { useCase } = build({ load });
     const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
     await flush();
-    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failure: 'screen-unreachable', stage: 'screen', failed: 'TV did not wake' });
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failure: 'screen-unreachable', stage: 'screen', failed: 'The screen did not start.' });
   });
 
   it('a job in play has no failure, and its stage is play once it can play', async () => {
@@ -316,8 +320,9 @@ describe('PlaySharedVideo: phone target, failure codes, retry', () => {
       const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
       await flush();
       const r = await useCase.retry(jobId, { target: 'office' });
-      expect(r).toEqual({ ok: true, summary: { kind: 'video', provider: 'example', jobId, target: 'office', reused: true, previousJobId: jobId } });
+      expect(r).toMatchObject({ ok: true, summary: { kind: 'video', provider: 'example', jobId, target: 'office', reused: true, previousJobId: jobId } });
       expect(source.fetch).toHaveBeenCalledTimes(1);
+      await flush();
       expect(stop).toHaveBeenCalledWith('tv');
       expect(load).toHaveBeenLastCalledWith('office', { play: `share:${jobId}` });
       expect((await useCase.status(jobId)).target).toBe('office');
@@ -390,5 +395,164 @@ describe('PlaySharedVideo: a slow or failed preview never holds a share', () => 
     await flush();
     expect(await useCase.status(jobId)).toMatchObject({ thumbnail: 'https://img.example/abc.jpg', title: null });
     expect(await useCase.preview('https://video.example/v/1')).toEqual({ kind: 'video', provider: 'example', title: null, channel: null, thumbnail: 'https://img.example/abc.jpg', durationSec: null });
+  });
+});
+
+describe('PlaySharedVideo: review fixes', () => {
+  const URL1 = 'https://video.example/v/1';
+
+  it('the status text is a fixed string per failure code, never the raw error', async () => {
+    const cases = [
+      [{ kind: 'failed', error: 'ERROR: host.internal 403', reason: 'unavailable' }, 'unavailable', "This video isn't available."],
+      [{ kind: 'failed', error: 'ERROR: host.internal 403', reason: 'error' }, 'fetch-failed', 'The video could not be fetched.'],
+    ];
+    for (const [result, code, text] of cases) {
+      const source = fakeSource({ result, stream: null });
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: URL1, target: 'tv' });
+      source.release();
+      await flush();
+      const st = await useCase.status(jobId);
+      expect(st).toMatchObject({ failure: code, failed: text });
+      expect(JSON.stringify(st)).not.toContain('host.internal');
+    }
+  });
+
+  describe('stopping a screen', () => {
+    it('only when its session reports this share; never what it is showing instead', async () => {
+      const current = vi.fn(async () => 'plex:something-else');
+      const { useCase, stop } = build({ current });
+      const { jobId } = useCase.accept({ url: URL1, target: 'tv' });
+      await flush();
+      await useCase.retry(jobId, { target: 'office' });
+      await flush();
+      expect(stop).not.toHaveBeenCalled();
+    });
+
+    it('the failure backstop stops a screen on the share, and leaves one on something else', async () => {
+      for (const [shows, expected] of [['share:s000000000001', 1], ['plex:other', 0]]) {
+        const source = fakeSource({ result: { kind: 'failed', error: 'x', reason: 'error' }, stream: null });
+        const { useCase, stop, scheduled } = build({ source, current: async () => shows });
+        useCase.accept({ url: URL1, target: 'tv' });
+        source.release();
+        await flush();
+        scheduled.find((x) => x.ms === 8000).fn();
+        await flush();
+        expect(stop).toHaveBeenCalledTimes(expected);
+      }
+    });
+  });
+
+  describe('retarget races', () => {
+    const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+    it('A to B to C with the first load failing late: the job and its fetch survive', async () => {
+      const gates = [];
+      const load = vi.fn(() => { const d = deferred(); gates.push(d); return d.promise; });
+      const { useCase, source } = build({ load });
+      const { jobId } = useCase.accept({ url: URL1, target: 'a' });   // load(a) in flight
+      await useCase.retry(jobId, { target: 'b' });                    // load(b) in flight
+      await useCase.retry(jobId, { target: 'c' });                    // load(c) in flight
+      gates[1].resolve({ ok: false, error: 'b did not wake' });
+      await flush();
+      expect(await useCase.status(jobId)).toMatchObject({ state: 'downloading', target: 'c', failure: null });
+      expect(source.cancel).not.toHaveBeenCalled();
+      gates[2].resolve({ ok: true });
+      await flush();
+      expect((await useCase.status(jobId)).state).toBe('downloading');
+    });
+
+    it('A to B to C with the first load succeeding late: that screen is stopped', async () => {
+      const gates = [];
+      const load = vi.fn(() => { const d = deferred(); gates.push(d); return d.promise; });
+      const { useCase, stop } = build({ load });
+      const { jobId } = useCase.accept({ url: URL1, target: 'a' });
+      await useCase.retry(jobId, { target: 'b' });
+      await useCase.retry(jobId, { target: 'c' });
+      stop.mockClear();
+      gates[1].resolve({ ok: true });
+      await flush();
+      expect(stop).toHaveBeenCalledWith('b');
+      expect(stop).not.toHaveBeenCalledWith('c');
+    });
+
+    it('two loads on the same target (a replay) do not stop it', async () => {
+      const { useCase, stop, source } = build();
+      const { jobId } = useCase.accept({ url: URL1, target: 'tv' });
+      source.release();
+      await flush();
+      await useCase.retry(jobId, {});
+      await flush();
+      expect(stop).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('retry limits', () => {
+    const failedJob = async (opts = {}) => {
+      const source = fakeSource({ result: { kind: 'failed', error: 'x', reason: 'unavailable' } });
+      const b = build({ source, ...opts });
+      const { jobId } = b.useCase.accept({ url: URL1, target: 'tv', username: 'u' });
+      source.release();
+      await flush();
+      return { ...b, jobId };
+    };
+
+    it('retrying a failed job twice yields ONE new job', async () => {
+      const { useCase, source, jobId } = await failedJob();
+      const first = await useCase.retry(jobId, { target: 'office' });
+      const second = await useCase.retry(jobId, { target: 'office' });
+      expect(second.summary.jobId).toBe(first.summary.jobId);
+      expect(second.summary).toMatchObject({ reused: false, previousJobId: jobId });
+      expect(source.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('a job takes five retries, then a refusal', async () => {
+      const source = fakeSource();
+      let calls = 0;
+      source.fetch = vi.fn(async () => (++calls === 1 ? { kind: 'failed', error: 'x', reason: 'unavailable' } : new Promise(() => {})));
+      const { useCase } = build({ source });
+      const first = useCase.accept({ url: URL1, target: 'tv' });
+      await flush();
+      const live = (await useCase.retry(first.jobId, {})).summary.jobId;
+      for (let i = 0; i < 5; i += 1) expect((await useCase.retry(live, { target: i % 2 ? 'a' : 'b' })).ok).toBe(true);
+      expect(await useCase.retry(live, { target: 'c' })).toEqual({ ok: false, reason: 'too_many' });
+    });
+
+    it('a person with too many live jobs cannot start another by retry', async () => {
+      const source = fakeSource();
+      let calls = 0;
+      source.fetch = vi.fn(async () => (++calls <= 2 ? { kind: 'failed', error: 'x', reason: 'unavailable' } : new Promise(() => {})));
+      const { useCase } = build({ source, maxLivePerUser: 1 });
+      const one = useCase.accept({ url: URL1, target: 'tv', username: 'u' });
+      const two = useCase.accept({ url: URL1, target: 'tv', username: 'u' });
+      await flush();
+      expect((await useCase.retry(one.jobId, {})).ok).toBe(true);   // now one live job
+      expect(await useCase.retry(two.jobId, {})).toEqual({ ok: false, reason: 'busy' });
+    });
+
+    it('carries who and which input the job came from, for the ledger', async () => {
+      const source = fakeSource({ result: { kind: 'failed', error: 'x', reason: 'unavailable' } });
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: URL1, target: 'tv', username: 'u', inputId: 'in_1' });
+      source.release();
+      await flush();
+      expect((await useCase.retry(jobId, {})).origin).toEqual({ username: 'u', inputId: 'in_1' });
+    });
+  });
+});
+
+describe('ShareJobs eviction', () => {
+  it('evicts failed, then finished, then downloading jobs: never another person\'s live job first', () => {
+    let n = 0;
+    const jobs = new ShareJobs({ newId: () => `s${String(++n).padStart(12, '0')}` });
+    const live = jobs.create({ provider: 'p', sourceId: 'x', target: 't', username: 'victim' });
+    const done = jobs.create({ provider: 'p', sourceId: 'x', target: 't' });
+    jobs.ready(done.id, { media: {} });
+    const bad = jobs.create({ provider: 'p', sourceId: 'x', target: 't' });
+    jobs.fail(bad.id, 'x');
+    for (let i = 0; i < 28; i += 1) jobs.fail(jobs.create({ provider: 'p', sourceId: 'x', target: 't' }).id, 'x');
+    expect(jobs.get(live.id)).not.toBeNull();
+    expect(jobs.get(done.id)).not.toBeNull();
+    expect(jobs.get(bad.id)).toBeNull();
   });
 });

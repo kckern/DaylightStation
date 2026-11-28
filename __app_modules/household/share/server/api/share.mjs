@@ -5,7 +5,7 @@
  *   POST /to/:target/text      the same, for one configured target (one route per target)
  *   GET  /targets              { defaultTarget, targets: [{ id, label }] }
  *   GET  /preview?url=         what a URL is (title, channel, thumbnail, length), fetching nothing
- *   POST /jobs/:id/retry       {target?} try again, for the same or another target (or `phone`)
+ *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
  *   GET  /jobs/:id/media       the fetched video (Range supported); 404 until it is fetched
  *
@@ -70,7 +70,11 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     return res.json(status);
   }));
 
-  router.post('/jobs/:id/retry', express.json({ limit: '2kb' }), asyncHandler(async (req, res) => {
+  router.post('/jobs/:id/retry', (req, res, next) => {
+    // JSON only: a cross-site form post (text/plain) must not retry anything.
+    if (!req.is('application/json')) return res.status(415).json({ error: 'unsupported_media_type' });
+    return next();
+  }, express.json({ limit: '2kb' }), asyncHandler(async (req, res) => {
     const id = jobId(req);
     if (!id) return res.status(400).json({ error: 'bad job id' });
     const asked = req.body?.target;
@@ -82,7 +86,11 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     const result = await shareRouter.retry(id, { target: asked || null });
     if (!result || result.reason === 'gone') return res.status(404).json({ state: 'gone' });
     if (result.reason === 'stale') return res.status(404).json({ state: 'gone', failure: 'stale' });
+    if (result.reason === 'too_many') return res.status(429).json({ error: 'too many retries' });
+    if (result.reason === 'busy') return res.status(429).json({ error: 'too many shares running' });
     if (!result.ok) return res.status(400).json({ error: 'target required' });
+    // The input this share came from now answers a duplicate with the job it follows.
+    if (result.origin) endpoints.remember?.(result.origin.username, result.origin.inputId, result.summary);
     return res.json(result.summary);
   }));
 

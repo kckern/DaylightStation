@@ -40,7 +40,7 @@ function fetchServiceUrl(configService, env) {
  * @param {object} deps
  * @param {object} deps.configService
  * @param {object} deps.contentRegistry - the `share:` source is registered into it
- * @param {{ load(deviceId, query): Promise<object>, stop(deviceId): Promise }} deps.screens
+ * @param {{ load(deviceId, query): Promise<object>, stop(deviceId): Promise, current(deviceId): string|null|Promise }} deps.screens
  * @param {(username: string, message: { title: string, body: string }) => Promise} [deps.notify]
  * @param {object} [deps.env] - process environment (YTDLP_FETCH_URL, SHARE_LOCAL_DIR)
  * @returns {{ handler: PlaySharedVideo, fetchService: YtDlpFetchServiceAdapter|null, stop(): void }}
