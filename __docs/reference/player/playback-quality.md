@@ -104,6 +104,70 @@ reset that preserves rolling history. Explicit Retry also preserves that history
 The future automatic ladder must respect explicit quality ceilings and `adaptive=false`. Parameter propagation
 and Plex adjustment alone do not implement that app policy.
 
+## Risk memory
+
+The server remembers where a play of a known-hard item should start, so the
+next play does not repeat a step-down the client ladder already made. It is
+part of the automatic ladder and is off with it (player config
+`adaptive_quality.enabled`).
+
+```yaml
+# household player config
+adaptive_quality:
+  enabled: true
+  risk_memory:
+    scope: display      # display (screen / device id) or client (browser profile string)
+    expiry_days: 7      # an entry lapses this long after its last bad play
+    demote_after: 3     # healthy plays at the start rung that raise it one rung
+```
+
+An entry is keyed by content ID, scope key and environment version. The scope
+key is `display:<id>` or `client:<profile>`, from what the client reports; the
+kind is part of the key, so changing `scope` never mixes the two. The
+environment version is the provider's transcode-policy version
+(`TRANSCODE_POLICY_VERSION` beside the Plex transcode profile, passed in by
+composition): bump it whenever caps, codec advertisement or the copy gates
+change, and everything learned under the old policy is ignored.
+
+The client reports outcomes; the call is idempotent on `incidentId`:
+
+```text
+POST /api/v1/playback/outcomes
+{
+  "incidentId": "<unique per outcome>",
+  "contentId": "plex:<rating-key>",
+  "display": "<device-id>",          // and/or "client": "<profile>"; or "scopeKey"
+  "kind": "stepped",                 // stepped | held | floor | healthy
+  "rung": {"maxResolution": "720", "maxVideoBitrate": 4000},
+  "evidence": {"stallCount": 3, "medianGrowthRate": 0.68, "windowMs": 60000}
+}
+-> 200 {"duplicate": false, "change": "recorded", "entry": {...}}
+```
+
+`stepped` and `floor` record the rung that held or was reached; `held` records
+the rung reached but never raises a remembered one; `healthy` at or above the
+start rung counts toward demotion, and reaching the top rung forgets the
+entry. Malformed bodies return 400. `display` falls back to the
+`X-Daylight-Device` header. While the policy is off nothing is written
+(`change: "disabled"`). Evidence is logged (`playback.outcome.recorded`), not
+stored.
+
+On `/api/v1/play/...`, the optional `display` and `client` query parameters (or
+the device header) select the entry. When the policy is on, the request has no
+explicit quality (no cap, no `transcode`, not `adaptive=false`) and an unexpired
+entry exists, the remembered rung becomes the play's quality exactly as explicit
+quality would: `maxResolution`/`maxVideoBitrate` on the response and in the
+stream URL, plus `qualitySource: "risk-memory"`, and `playback.start-rung` is
+logged. Explicit quality always wins. Like any cap, the ceiling forces a video
+encode; entries come only from plays that were already re-encoded.
+
+The memory is one YAML document in the household data directory
+(`playback/risk-memory.yml`), loaded at boot into memory; the play path reads
+only that snapshot. A write re-reads the file, applies one outcome, replaces
+it atomically and refreshes the snapshot. A Dropbox conflicted copy beside it
+is never read; an unreadable file reads as empty (`playback.risk-memory.unreadable`)
+and the next write replaces it. Config changes take effect on restart.
+
 ## Quality while a movie is held
 
 Recovery exhaustion keeps finite video on the current visit, including Media's

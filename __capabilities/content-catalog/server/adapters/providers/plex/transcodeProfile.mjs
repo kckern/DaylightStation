@@ -25,6 +25,16 @@ export const DEFAULT_MAX_RESOLUTION = '1080';  // do not upscale beyond 1080p
 export const DEFAULT_MAX_FRAME_RATE = 30;      // was 60 from source — halves encoder load
 
 /**
+ * Version of the transcode policy in this file and PlexAdapter's use of it.
+ * BUMP IT whenever the caps, the codec advertisement or the direct-play /
+ * direct-stream gates change: playback risk memory (start rungs learned from
+ * earlier plays) is keyed by it, so a bump forgets what was learned under the
+ * old policy instead of applying it to a stream that no longer costs the same.
+ * Composition passes it to the playback application as `environmentVersion`.
+ */
+export const TRANSCODE_POLICY_VERSION = 'plex-tp-2026-11-28.1';
+
+/**
  * Resolve the effective transcode caps. Explicit values lower the ceiling but
  * never raise it above the defaults (we only ever cap, never amplify).
  * @param {{maxVideoBitrate?:number, maxResolution?:string, maxFrameRate?:number}} opts
