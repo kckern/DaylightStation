@@ -119,4 +119,40 @@ public class PlayerIntentsTest {
         share.report(true, now + 1, false, false, "");
         assertFalse(share.isOpen());
     }
+
+    /** A share's fetch can take a minute: its intent does not time out at 15 s. */
+    @Test public void aShareLandingWaitsOutTheFetch() {
+        Intent<Boolean> share = PlayerIntents.shareLanding(() -> now, () -> "Getting the video \u00b7 80%");
+        share.ask(true);
+        now += 60_000;
+        share.report(false, now, false, false, "");
+        assertTrue(share.isOpen());
+        assertEquals("Getting the video \u00b7 80%", share.line("Office"));
+    }
+
+    /** A queue edit is its expected order of ids; the row is shown in its new place until the snapshot has it. */
+    @Test public void aQueueEditArrivesWhenTheSnapshotsOrderIsTheOneAsked() {
+        Intent<String> q = PlayerIntents.queueEdit(() -> now);
+        q.ask(PlayerIntents.order("a", "c", "b"));
+        now += 500;
+        assertEquals("Updating the queue\u2026", q.line("Office"));
+        assertEquals(PlayerIntents.order("a", "c", "b"), q.shown(PlayerIntents.order("a", "b", "c")));
+        q.report(PlayerIntents.order("a", "b", "c"), now + 1, false, false, "");
+        assertTrue(q.isOpen());
+        q.report(PlayerIntents.order("a", "c", "b"), now + 2, false, false, "");
+        assertFalse(q.isOpen());
+        q.ask(PlayerIntents.order("b"));
+        now += 15_000;
+        q.report(PlayerIntents.order("a", "c", "b"), now, false, false, "");
+        assertEquals("Office didn\u2019t take that change", q.line("Office"));
+        assertEquals("the edit is undone: the actual is shown", PlayerIntents.order("a", "c", "b"), q.shown(PlayerIntents.order("a", "c", "b")));
+    }
+
+    @Test public void theOrderAfterARemoveOrAMoveIsWhatMedia3Means() {
+        java.util.List<String> ids = java.util.Arrays.asList("a", "b", "c", "d");
+        assertEquals(PlayerIntents.order("a", "d"), PlayerIntents.order(PlayerIntents.afterRemove(ids, 1, 3)));
+        assertEquals("move b..c to index 2 of what is left", PlayerIntents.order("a", "d", "b", "c"), PlayerIntents.order(PlayerIntents.afterMove(ids, 1, 3, 2)));
+        assertEquals(PlayerIntents.order("d", "a", "b", "c"), PlayerIntents.order(PlayerIntents.afterMove(ids, 3, 4, 0)));
+        assertEquals("a bad range changes nothing", PlayerIntents.order("a", "b", "c", "d"), PlayerIntents.order(PlayerIntents.afterRemove(ids, 3, 9)));
+    }
 }

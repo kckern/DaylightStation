@@ -738,6 +738,7 @@ public class NowPlayingActivity extends Activity {
     /** @param snapshot the screen's answer the picker read (ScreenMemory's encoding), or null */
     private void switchTo(String id, String name, String snapshot) {
         Log.i(TAG, "now playing target " + id);
+        if (!id.equals(target)) targetIntent.ask(name);
         note("player.target", "to", LOCAL.equals(id) ? "local" : id);
         disconnect();
         target = id;
@@ -1564,6 +1565,7 @@ public class NowPlayingActivity extends Activity {
     private void beginShare(ShareStart s) {
         // What this phone knows of its share goes to the screen's own view of it: the cover and "channel · Provider".
         if (!s.onThisPhone()) ScreenShareHint.put(s.contentId(), s.art, s.channel);
+        if (!s.onThisPhone()) shareIntent.ask(true);
         main.removeCallbacks(sharePoll);
         shareAsked = false;
         // A play of the previous share still waiting for the controller must not start under this one.
@@ -1974,7 +1976,15 @@ public class NowPlayingActivity extends Activity {
      */
     private boolean screenShareMayLand(MediaController c, long nowMs) {
         if (starting == null || !starting.isShare() || share == null || share.onThisPhone() || !remote()) return true;
-        return ScreenShareLanding.landed(true, share.state().kind, Math.max(0, c.getCurrentPosition()), share.readyFor(nowMs));
+        // The share's landing is an intent (landed = the job ready and the screen's position moving): the Starting frame stays while it is open.
+        shareIntent.report(ScreenShareLanding.landed(true, share.state().kind, Math.max(0, c.getCurrentPosition()), share.readyFor(nowMs)),
+                nowMs, false, false, "");
+        return !shareIntent.isOpen();
+    }
+
+    /** The new target reports an item: the Play on… switch has arrived. */
+    private void reportTargetArrived(MediaController c, boolean hasItem, long nowMs) {
+        if (c != null && hasItem) targetIntent.report(targetName, nowMs, false, false, "");
     }
 
     private void render() {
@@ -2016,7 +2026,6 @@ public class NowPlayingActivity extends Activity {
             show(albumLine, null);
             showStart(begun.shareFailed() ? "share-failed" : "");
             statusIsSleep = false;
-        seekCue(remote() ? remoteStatus : "");
             String line = begun.shareFailed() ? begun.shareWords() : begun.title.isEmpty() && begun.phase(nowMs) == Starting.Phase.STARTING ? ""
                     : begun.line(nowMs, remote() ? targetName : "");
             status.setTextColor(begun.shareFailed() ? theme.attention : theme.inkMuted);
@@ -2084,6 +2093,13 @@ public class NowPlayingActivity extends Activity {
         // A video's error is said once, on its stage (the overlay); music and the rest keep the line.
         else line = c.getPlayerError() != null ? VideoErrors.lineBelow(videoStage.state(), errorLine()) : "";
         if (failedStart != null) line = failedStart.failedLine(remote() ? targetName : "");
+        // Local gaps (a seek on this phone) and a target switch speak here; a screen's own are in remoteStatus.
+        reportTargetArrived(c, hasItem, nowMs);
+        String gap = !remote() ? localSeek.line("This phone") : "";
+        if (gap.isEmpty()) gap = targetIntent.line(targetName);
+        if (!gap.isEmpty() && c != null && volumeLine.isEmpty()) line = gap;
+        seekCue(remote() ? remoteStatus : gap);
+        playCue(remote() ? remoteStatus : "");
         statusIsSleep = false;
         if (line.isEmpty() && !remote()) { line = SleepTimer.describeNow(); statusIsSleep = !line.isEmpty(); }
         // A kept track says where it plays from (the spec's offline mark).
@@ -2354,6 +2370,11 @@ public class NowPlayingActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         if (c != null) clock.report(Math.max(0, c.getCurrentPosition()), c.isPlaying(), now);
         long position = clock.at(now);
+        // A seek on this phone holds its place until the stream has caught up (an HLS seek may briefly report the old place).
+        if (!remote() && c != null) {
+            localSeek.report(Math.max(0, c.getCurrentPosition()), now, c.getPlaybackState() == Player.STATE_BUFFERING, false, "");
+            if (localSeek.isOpen()) position = localSeek.intent();
+        }
         if (known) position = Math.min(position, duration);
         wave.setEnabled(known && can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM));
         wave.setDurationMs(known ? duration : 0);
@@ -3604,6 +3625,7 @@ public class NowPlayingActivity extends Activity {
                 setTimes(to, d, c.getPlaybackParameters().speed);
                 if (done && can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
                     note("player.scrub", "fromPct", Math.round(100f * c.getCurrentPosition() / d), "toPct", Math.round(100f * fraction));
+                    if (!remote()) localSeek.ask(to);
                     c.seekTo(to);
                     clock.reset();
                 }
@@ -3986,7 +4008,40 @@ public class NowPlayingActivity extends Activity {
         return b;
     }
 
+    /** The intents of the controls this screen owns (the screen player holds the screen's own): a seek here, the target switch, a share's landing. */
+    private final net.kckern.daylight.cap.mediaservice.shell.Intent<Long> localSeek = PlayerIntents.seek(SystemClock::elapsedRealtime);
+    private final net.kckern.daylight.cap.mediaservice.shell.Intent<String> targetIntent = PlayerIntents.target(SystemClock::elapsedRealtime);
+    private final net.kckern.daylight.cap.mediaservice.shell.Intent<Boolean> shareIntent = PlayerIntents.shareLanding(SystemClock::elapsedRealtime, () -> share == null ? "" : share.line(targetName));
     private String lastSeekLine = "";
+    private android.animation.ValueAnimator playRing;
+    private android.graphics.drawable.RotateDrawable ring;
+
+    /** The play/pause button's ring: a dashed circle that turns while a play or pause gap is open (PlayCue). */
+    private void playCue(String line) {
+        boolean spin = PlayCue.spins(line);
+        if (spin && playRing == null) {
+            android.graphics.drawable.GradientDrawable dash = new android.graphics.drawable.GradientDrawable();
+            dash.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dash.setStroke(dp(3), 0xccffffff, dp(6), dp(6));
+            dash.setColor(0);
+            ring = new android.graphics.drawable.RotateDrawable();
+            ring.setDrawable(dash);
+            ring.setFromDegrees(0);
+            ring.setToDegrees(360);
+            playPause.setForeground(ring);
+            playRing = android.animation.ValueAnimator.ofInt(0, 10000);
+            playRing.setDuration(1200);
+            playRing.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            playRing.setInterpolator(new android.view.animation.LinearInterpolator());
+            playRing.addUpdateListener(a -> { if (ring != null) ring.setLevel((Integer) a.getAnimatedValue()); });
+            playRing.start();
+        } else if (!spin && playRing != null) {
+            playRing.cancel();
+            playRing = null;
+            ring = null;
+            playPause.setForeground(null);
+        }
+    }
     private android.animation.ObjectAnimator seekPulse;
 
     /** A seek held on a screen (PendingSeek): the elapsed time pulses softly and TalkBack hears the target once. */

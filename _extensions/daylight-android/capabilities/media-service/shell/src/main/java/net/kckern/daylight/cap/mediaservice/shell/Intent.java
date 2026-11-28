@@ -45,6 +45,7 @@ final class Intent<T> {
     private final LongSupplier clock;
     private final BiPredicate<T, T> matches;
     private final Words<T> words;
+    private final long timeoutMs;
 
     private boolean open, lost, buffering;
     private T intent, lastActual;
@@ -56,10 +57,14 @@ final class Intent<T> {
     private String closedBy = "";
     private String lastAnnounced = "";
 
-    Intent(LongSupplier clock, BiPredicate<T, T> matches, Words<T> words) {
+    Intent(LongSupplier clock, BiPredicate<T, T> matches, Words<T> words) { this(clock, matches, words, TIMEOUT_MS); }
+
+    /** {@code timeoutMs}: how long a gap may stay open (a share's fetch takes longer than a volume change). */
+    Intent(LongSupplier clock, BiPredicate<T, T> matches, Words<T> words, long timeoutMs) {
         this.clock = clock;
         this.matches = matches;
         this.words = words;
+        this.timeoutMs = timeoutMs;
     }
 
     /** The person asked for {@code value}: it is shown at once, and any older open intent is dropped. */
@@ -70,7 +75,7 @@ final class Intent<T> {
         buffering = false;
         intent = value;
         askedAt = now;
-        deadline = now + TIMEOUT_MS;
+        deadline = now + timeoutMs;
         ackedAt = -1;
         closed = Phase.SETTLED;
         closedAt = -1;
@@ -96,14 +101,14 @@ final class Intent<T> {
         if (lostNow) {
             lost = true;
             // A lost player is not a slow one: the clock waits for contact.
-            deadline = Math.max(deadline, now + TIMEOUT_MS);
+            deadline = Math.max(deadline, now + timeoutMs);
             return;
         }
         lost = false;
         lastActual = actual;
         buffering = bufferingNow;
         if (bufferingNow) {
-            deadline = askedAt + BUFFERING_MS;
+            deadline = askedAt + Math.max(BUFFERING_MS, timeoutMs);
             if (now >= deadline) expire(now);
             return;
         }

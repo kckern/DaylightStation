@@ -1730,10 +1730,15 @@ One screen, `BrowseActivity` (not exported), in three modes:
   ("Office didn't move to 8:56", "Office is still paused", "Office stayed on <title>", "Office's volume
   didn't change", "Office didn't change speed", "<target> didn't answer", "Office didn't take that
   change"); someone else's change (a note "by the TV remote") shows the actual and who ("Changed by the TV
-  remote"). Each cue is announced to TalkBack once per gap. Wired to a screen's seek, play/pause, volume
-  and next/previous (`ScreenPlayer`); speed, the target switch, queue edits and the share landing have their
-  tolerances and words (`PlayerIntents`) but are not yet routed through it, and the screen's command
-  acknowledgement is not yet fed to `acknowledged()`.
+  remote"). Each cue is announced to TalkBack once per gap. Wired for a screen: seek and the 10 s steps, play/pause (a dashed ring turns on the play button while its gap is open, `PlayCue`),
+  volume, next/previous (the new item is shown as current, "Starting <title>…"), queue edits (the rows are
+  shown in their new order until the snapshot has it; if the screen does not take it the order goes back,
+  `PlayerIntents.afterRemove`/`afterMove`), the Play on… target switch ("<target> · Connecting…"), and the
+  share's landing (the Starting frame stays while its intent is open; `ScreenShareLanding` decides the
+  boolean it is fed). The screen's command reply (200 = the screen took it, `ScreenCommands.acked`) is fed
+  to the control's `acknowledged()`, so a settled report that differs 4 s later is a contradiction. The
+  local player's seek bar holds its place too (a scrub on this phone). Speed has its intent and words but no
+  command: the device session API has none to send, so a screen's speed is read, not set, from the phone.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

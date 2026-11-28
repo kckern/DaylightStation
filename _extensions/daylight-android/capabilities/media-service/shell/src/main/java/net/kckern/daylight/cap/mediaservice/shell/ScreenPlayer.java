@@ -88,6 +88,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
     private final Intent<Boolean> playIntent = PlayerIntents.playPause(SystemClock::elapsedRealtime);
     private final Intent<Integer> volumeIntent = PlayerIntents.volume(SystemClock::elapsedRealtime);
     private final Intent<String> itemIntent = PlayerIntents.item(SystemClock::elapsedRealtime);
+    private final Intent<String> queueIntent = PlayerIntents.queueEdit(SystemClock::elapsedRealtime);
     /** While a seek is held (and for the timeout line after it) the state and status are re-read every second. */
     private final Runnable seekTick = new Runnable() {
         @Override public void run() {
@@ -99,7 +100,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     private boolean anyGap() {
         long now = SystemClock.elapsedRealtime();
-        return pendingSeek.held(now) || !intentLine().isEmpty() || playIntent.isOpen() || volumeIntent.isOpen() || itemIntent.isOpen();
+        return pendingSeek.held(now) || !intentLine().isEmpty() || playIntent.isOpen() || volumeIntent.isOpen() || itemIntent.isOpen() || queueIntent.isOpen();
     }
 
     /** A control was used: re-read the state and status now and every half second while a gap is open (the cue appears after 300 ms). */
@@ -257,6 +258,25 @@ final class ScreenPlayer extends SimpleBasePlayer {
         playIntent.report(ScreenCommands.playWhenReady(answer), at, buffering, lost, by);
         if (answer.volume >= 0) volumeIntent.report(answer.volume, at, false, lost, by);
         itemIntent.report(e == null ? "" : PlayerIntents.pack(e.queueItemId, e.title), at, buffering, lost, by);
+        queueIntent.report(queueOrder(answer), at, false, lost, by);
+    }
+
+    private static String queueOrder(ScreenSnapshot s) {
+        String[] ids = new String[s.entries.size()];
+        for (int i = 0; i < ids.length; i++) ids[i] = s.entries.get(i).queueItemId;
+        return PlayerIntents.order(ids);
+    }
+
+    /** The entries as the queue should read now: in the order a pending edit asked for (a moved row in its new place, a removed one gone), else the screen's. */
+    private java.util.List<ScreenSnapshot.Entry> shownEntries() {
+        String actual = queueOrder(snap);
+        String shown = queueIntent.shown(actual);
+        if (shown.equals(actual)) return snap.entries;
+        java.util.Map<String, ScreenSnapshot.Entry> byId = new java.util.LinkedHashMap<>();
+        for (ScreenSnapshot.Entry e : snap.entries) byId.put(e.queueItemId, e);
+        java.util.List<ScreenSnapshot.Entry> out = new java.util.ArrayList<>();
+        for (String id : shown.isEmpty() ? new String[0] : shown.split(",")) { ScreenSnapshot.Entry e = byId.remove(id); if (e != null) out.add(e); }
+        return out.isEmpty() && !shown.isEmpty() ? snap.entries : out;
     }
 
     /** Who changed it when the screen's note says someone else did ("Paused by the TV remote"); "" when it was this phone or nobody. */
@@ -276,6 +296,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         if (line.isEmpty()) line = playIntent.line(name);
         if (line.isEmpty()) line = volumeIntent.line(name);
         if (line.isEmpty()) line = itemIntent.line(name);
+        if (line.isEmpty()) line = queueIntent.line(name);
         return line;
     }
 
@@ -312,7 +333,8 @@ final class ScreenPlayer extends SimpleBasePlayer {
         }
         if (!snap.entries.isEmpty()) {
             ImmutableList.Builder<MediaItemData> playlist = ImmutableList.builder();
-            for (ScreenSnapshot.Entry e : snap.entries) playlist.add(item(e));
+            java.util.List<ScreenSnapshot.Entry> shownList = shownEntries();
+            for (ScreenSnapshot.Entry e : shownList) playlist.add(item(e));
             b.setPlaylist(playlist.build());
             b.setCurrentMediaItemIndex(Math.max(0, shownIndex()));
             b.setContentPositionMs(position());
@@ -325,9 +347,9 @@ final class ScreenPlayer extends SimpleBasePlayer {
         ScreenSnapshot.Entry e = snap.currentEntry();
         String actual = e == null ? "" : PlayerIntents.pack(e.queueItemId, e.title);
         String shown = itemIntent.shown(actual);
-        if (shown.equals(actual)) return snap.current;
         String id = shown.indexOf('|') < 0 ? shown : shown.substring(0, shown.indexOf('|'));
-        for (int i = 0; i < snap.entries.size(); i++) if (snap.entries.get(i).queueItemId.equals(id)) return i;
+        java.util.List<ScreenSnapshot.Entry> list = shownEntries();
+        for (int i = 0; i < list.size(); i++) if (list.get(i).queueItemId.equals(id)) return i;
         return snap.current;
     }
 
@@ -425,10 +447,14 @@ final class ScreenPlayer extends SimpleBasePlayer {
     }
 
     @Override protected ListenableFuture<?> handleRemoveMediaItems(int fromIndex, int toIndex) {
+        queueIntent.ask(PlayerIntents.order(PlayerIntents.afterRemove(shownIds(), fromIndex, toIndex)));
+        tickIntents();
         return sendAll(ScreenCommands.remove(device, shownIds(), fromIndex, toIndex));
     }
 
     @Override protected ListenableFuture<?> handleMoveMediaItems(int fromIndex, int toIndex, int newIndex) {
+        queueIntent.ask(PlayerIntents.order(PlayerIntents.afterMove(shownIds(), fromIndex, toIndex, newIndex)));
+        tickIntents();
         return send(ScreenCommands.move(device, shownIds(), fromIndex, toIndex, newIndex));
     }
 
@@ -523,7 +549,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
             }
             JSONObject answered = reply;
             long answeredAt = SystemClock.elapsedRealtime();
-            main.post(() -> { if (gen == generation) noteCommand(what, answered); });
+            main.post(() -> { if (gen == generation) { noteCommand(what, answered); acknowledge(request, answered); } });
             // The read is the reads' work: the next tap's command goes out meanwhile.
             settle(CommandSettle.of(request), gen, target, answeredAt, done);
         });
@@ -549,6 +575,19 @@ final class ScreenPlayer extends SimpleBasePlayer {
                 done.set(null);
             });
         });
+    }
+
+    /** The screen took the command: its control's intent now expects the screen to move (Intent.acknowledged). */
+    private void acknowledge(JSONObject request, JSONObject reply) {
+        if (!ScreenCommands.acked(reply)) return;
+        switch (ScreenCommands.controlOf(request)) {
+            case "play": playIntent.acknowledged(); break;
+            case "volume": volumeIntent.acknowledged(); break;
+            case "item": itemIntent.acknowledged(); break;
+            case "seek": pendingSeek.intent(SystemClock.elapsedRealtime()).acknowledged(); break;
+            case "queue": queueIntent.acknowledged(); break;
+            default: break;
+        }
     }
 
     private void noteCommand(String what, JSONObject reply) {

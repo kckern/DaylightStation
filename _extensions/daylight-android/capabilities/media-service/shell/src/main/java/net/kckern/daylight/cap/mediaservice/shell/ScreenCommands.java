@@ -137,6 +137,27 @@ final class ScreenCommands {
         }
     }
 
+    /** Which control a command was for ("play", "seek", "item", "volume", "queue"), so its reply can acknowledge that control's intent; "" for others. */
+    static String controlOf(JSONObject request) {
+        if (request == null) return "";
+        String command = request.optString("command", "");
+        switch (command) {
+            case "volume": return "volume";
+            case "queue": return "jump".equals(request.optString("queueOp", "")) ? "item" : "queue";
+            case "transport": {
+                String action = request.optString("action", "");
+                if ("play".equals(action) || "pause".equals(action)) return "play";
+                if ("seekAbs".equals(action) || "seekRel".equals(action)) return "seek";
+                if ("skipNext".equals(action) || "skipPrev".equals(action)) return "item";
+                return "";
+            }
+            default: return "";
+        }
+    }
+
+    /** Whether a command's reply says the screen took it (the backend answers 200 when the screen has acked it). */
+    static boolean acked(JSONObject reply) { return reply != null && reply.optBoolean("ok", false) && reply.optInt("status", 0) == 200; }
+
     private static JSONObject transport(String device, String action) {
         return with(base(device, "transport"), "action", action);
     }

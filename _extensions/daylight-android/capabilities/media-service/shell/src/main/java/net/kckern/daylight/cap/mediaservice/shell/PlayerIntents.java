@@ -66,8 +66,42 @@ final class PlayerIntents {
     static Intent<Boolean> shareLanding(LongSupplier clock, Supplier<String> job) {
         return new Intent<>(clock, (i, a) -> a, Intent.Words.of(
                 i -> job.get(),
-                (screen, i, a) -> job.get()));
+                (screen, i, a) -> job.get()), SHARE_TIMEOUT_MS);
     }
+
+    /** A share's gap stays open through the fetch (the job's own failure and slowness rules end it). */
+    static final long SHARE_TIMEOUT_MS = 5 * 60_000;
+
+    /** A queue edit on a screen: the intent is the order of queue ids asked for; arrived when the snapshot's order is that. */
+    static Intent<String> queueEdit(LongSupplier clock) {
+        return new Intent<>(clock, (i, a) -> i.equals(a), Intent.Words.of(
+                i -> "Updating the queue\u2026",
+                (screen, i, a) -> screen + " didn\u2019t take that change"));
+    }
+
+    /** The ids after Media3's removeMediaItems(from, to); unchanged for a range that is not in the list. */
+    static java.util.List<String> afterRemove(java.util.List<String> ids, int from, int to) {
+        java.util.List<String> out = new java.util.ArrayList<>(ids);
+        if (from < 0 || to > ids.size() || from >= to) return out;
+        out.subList(from, to).clear();
+        return out;
+    }
+
+    /** The ids after Media3's moveMediaItems(from, to, newIndex): the range comes out and goes in at newIndex of what is left. */
+    static java.util.List<String> afterMove(java.util.List<String> ids, int from, int to, int newIndex) {
+        java.util.List<String> out = new java.util.ArrayList<>(ids);
+        if (from < 0 || to > ids.size() || from >= to) return out;
+        java.util.List<String> range = new java.util.ArrayList<>(out.subList(from, to));
+        out.subList(from, to).clear();
+        int at = Math.max(0, Math.min(newIndex, out.size()));
+        out.addAll(at, range);
+        return out;
+    }
+
+    static String order(java.util.List<String> ids) { return String.join(",", ids); }
+
+    /** A queue order as one value. */
+    static String order(String... ids) { return String.join(",", ids); }
 
     /** The queue item id and its title packed as one intent value. */
     static String pack(String queueItemId, String title) { return queueItemId + "|" + (title == null ? "" : title); }
