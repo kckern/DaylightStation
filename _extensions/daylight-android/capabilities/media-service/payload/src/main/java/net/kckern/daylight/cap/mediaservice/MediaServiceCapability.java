@@ -790,7 +790,14 @@ public final class MediaServiceCapability implements Capability {
         if (memo != null && memo.cid.equals(cid)) {
             cut = memo.cut; tracks = memo.tracks; title = memo.title; art = memo.art; kind = memo.kind;
         } else {
-            List<Track> all = QueueMapper.fromAudioQueue(api.queue(cid, false), backend, "daylight-" + core.deviceId());
+            JSONObject asked = api.queue(cid, false);
+            List<Track> all = QueueMapper.fromAudioQueue(asked, backend, "daylight-" + core.deviceId());
+            // A container of only video is not kept (plays from home): say so, and write nothing.
+            if (all.isEmpty() && !QueueMapper.fromQueue(asked, backend, "daylight-" + core.deviceId()).isEmpty()) {
+                Outcome none = failure(404, "not_found");
+                none.body.put("video", true);
+                return none;
+            }
             // Home's queue puts a book's heard parts last (its watched/unwatched order, for
             // shows). Kept, a book is in its own order: its first part first, its next part next
             // (a place offline moves on to the part after, never to one home has not heard).

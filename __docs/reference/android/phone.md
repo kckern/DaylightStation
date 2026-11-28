@@ -508,6 +508,16 @@ queue-add event's `kind` follows the same rule. What it changes:
   radio; a saved Repeat All does not survive a video), yet its rows are plain rows, never a
   "book" row, and its end card defaults to Stop. A video queue (a season) advances in order.
   A queue saved before the kind existed that holds a film is restored as video.
+- **Queue sheet and end choice for video.** A video source is ordered like a book
+  (`QueueModel.sourceLong`) but is not one (`sourceBook()`): its other episodes show as rows
+  under "Next from <season>"; only a book collapses into one row. A season followed by items you
+  queued pauses at its end when the "Then" choice for video is Stop (`pausesAt` counts a video
+  leaving its source), and the choice is read and stored per kind (`end.video`, `end.spoken`),
+  with the line "The video has finished. Your queued are next" (`QueueModel.finishedLine`).
+  Home is never asked to shuffle a video (`Resolver`), and a keep of a container that holds only
+  video answers `not_found` with `video: true`, which the phone words as "Video plays from home
+  and is not kept on this phone"; a mixed list keeps only its audio. A carried Repeat All set on
+  music returns after a film (the mode is not remembered per kind; documented in the tests).
 - **Never crossfaded** (`Crossfade.Skip.VIDEO`, on either side of a transition), and a
   manual skip does not fade the audio out.
 - **Never long-form audio**: `CarControls.longForm(video, ...)` is false for a video, so the

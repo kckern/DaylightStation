@@ -498,7 +498,7 @@ final class KeepStore {
                 applyRules();
                 JSONObject r = new JSONObject(media.keepMode(mediaId, "preview", 30_000));
                 if (!r.optBoolean("ok", false)) {
-                    out = notPreviewed(r.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(r));
+                    out = notPreviewed(r);
                 } else {
                     JSONArray tracks = r.optJSONArray("tracks");
                     int n = tracks == null ? 0 : tracks.length();
@@ -543,6 +543,15 @@ final class KeepStore {
      * offline, a home not answering and a start still running keep it waiting for home
      * ("away": KeepFlow then keeps it, and it is fetched when home answers).
      */
+    private JSONObject notPreviewed(JSONObject reply) {
+        // The payload says when a container was all video: that is the reason, not "home does not have it".
+        if (KeepRules.videoOnly(reply)) {
+            try { return new JSONObject().put("ok", false).put("away", false).put("words", KeepRules.VIDEO_NOT_KEPT).put("cause", "NOT_FOUND"); }
+            catch (Exception never) { return new JSONObject(); }
+        }
+        return notPreviewed(reply.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(reply));
+    }
+
     private JSONObject notPreviewed(String error, String reason) {
         net.kckern.daylight.shellkit.FailureWords.Cause cause = "bad_request".equals(error) || "not_found".equals(error)
                 ? net.kckern.daylight.shellkit.FailureWords.Cause.NOT_FOUND
@@ -583,7 +592,7 @@ final class KeepStore {
                 try { reply = new JSONObject(media.keepMode(mediaId, "keep", 30_000)); }
                 catch (Exception noAnswer) { reply = new JSONObject().put("ok", false).put("error", "unreachable"); }
                 if (!reply.optBoolean("ok", false)) {
-                    JSONObject not = notPreviewed(reply.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(reply));
+                    JSONObject not = notPreviewed(reply);
                     if (!not.optBoolean("away")) line = not.optString("words");
                     else {
                         addPending(mediaId);
@@ -1653,7 +1662,7 @@ final class KeepStore {
                 applyRules();
                 JSONObject r = new JSONObject(media.groupPreview(groupId, kind, 120_000));
                 if (!r.optBoolean("ok", false)) {
-                    out = notPreviewed(r.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(r));
+                    out = notPreviewed(r);
                 } else {
                     boolean sized = networkAllowsNow();
                     JSONArray units = r.optJSONArray("units");
@@ -1912,6 +1921,8 @@ final class KeepStore {
      * Called again as a series moves on, it moves the window; with nothing to change it
      * changes nothing. Never touches a manual keep. No notification of its own.
      */
+    /** @deprecated assumes the item is not a video; say so with the video overload. */
+    @Deprecated
     void autoKeep(String trackId, String listId, long heardMs, String trigger, String title, String art) {
         autoKeep(false, trackId, listId, heardMs, trigger, title, art);
     }

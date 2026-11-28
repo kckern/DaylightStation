@@ -85,4 +85,36 @@ public class QueueRowsTest {
         c.set(2026, java.util.Calendar.NOVEMBER, 26);
         assertEquals("Queue 2026-11-26", QueueRows.playlistName(c));
     }
+
+    // ── a video source keeps its remaining episodes as rows ──────────────────
+
+    @Test public void aVideoSeasonShowsItsRemainingEpisodesAsRows() {
+        QueueModel<String> v = new QueueModel<>(x -> x, x -> false, x -> x.startsWith("film"), new Random(1));
+        QueueModelTest.Player p = new QueueModelTest.Player();
+        v.attach(p);
+        v.replace(Arrays.asList("film1", "film2", "film3"), 0, -1, 0, "Season", "c:s", null, false);
+        List<Row> rows = QueueRows.build(v, false, Collections.emptySet());
+        assertEquals(Arrays.asList("Now playing", "Next from Season"), headers(rows));
+        int items = 0;
+        for (Row r : rows) if (r.kind == Kind.ITEM && r.region == Region.SOURCE) items++;
+        assertEquals("the two other episodes are rows", 2, items);
+        for (Row r : rows) assertTrue("no book row for a video", r.kind != Kind.BOOK);
+    }
+
+    @Test public void aVideoSeasonStaysAheadOfWhatYouQueued() {
+        QueueModel<String> v = new QueueModel<>(x -> x, x -> false, x -> x.startsWith("film"), new Random(1));
+        v.attach(new QueueModelTest.Player());
+        v.replace(Arrays.asList("film1", "film2", "film3"), 0, -1, 0, "Season", "c:s", null, false);
+        v.add(Arrays.asList("song"), false, "");
+        assertEquals(Arrays.asList("Now playing", "Next from Season", "Queued by you"),
+                headers(QueueRows.build(v, false, Collections.emptySet())));
+    }
+
+    @Test public void aBookIsStillOneRow() {
+        q.replace(Arrays.asList("book1", "book2", "book3"), 0, -1, 0, "Book", "c:b", null, false);
+        List<Row> rows = QueueRows.build(q, false, Collections.emptySet());
+        boolean book = false;
+        for (Row r : rows) { if (r.kind == Kind.BOOK) book = true; assertTrue(r.region != Region.SOURCE || r.kind == Kind.END); }
+        assertTrue(book);
+    }
 }

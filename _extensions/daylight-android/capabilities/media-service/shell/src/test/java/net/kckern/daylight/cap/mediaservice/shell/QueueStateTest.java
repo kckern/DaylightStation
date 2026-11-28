@@ -61,4 +61,19 @@ public class QueueStateTest {
         assertEquals(0, QueueState.apply(back, null, CODEC));
         assertEquals(0, back.size());
     }
+
+    @Test public void aVideoSeasonKeepsItsRowsThroughARestart() throws Exception {
+        QueueModelTest.Player p = new QueueModelTest.Player();
+        QueueModel<String> q = new QueueModel<>(x -> x, x -> false, x -> x.startsWith("film"), new Random(3));
+        q.attach(p);
+        q.replace(new ArrayList<>(Arrays.asList("film1", "film2", "film3")), 0, -1, 0, "Season", "c:s", null, false);
+        JSONObject saved = new JSONObject(QueueState.encode(q, 5_000, CODEC).toString());
+        QueueModel<String> back = new QueueModel<>(x -> x, x -> false, x -> x.startsWith("film"), new Random(3));
+        back.attach(new QueueModelTest.Player());
+        assertEquals(3, QueueState.apply(back, saved, CODEC));
+        assertEquals("video", back.kind());
+        assertTrue(back.sourceLong());
+        assertTrue(!back.sourceBook());
+        assertEquals(2, back.count(QueueModel.Region.SOURCE));
+    }
 }

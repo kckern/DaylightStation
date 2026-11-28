@@ -103,6 +103,8 @@ final class QueueModel<T> {
     /** A Clear never brings radio back (§6): set by Clear all, reset by a new source. */
     private boolean radioBlocked;
 
+    /** @deprecated assumes no item is a video; pass videoOf. */
+    @Deprecated
     QueueModel(Function<T, String> idOf, Predicate<T> longOf, Random random) {
         this(idOf, longOf, item -> false, random);
     }
@@ -131,7 +133,25 @@ final class QueueModel<T> {
     String label() { return label; }
     String sourceId() { return sourceId; }
     Object sourceTag() { return sourceTag; }
+    /** The source is held in its own order (a book, a talk or a video season): no shuffle, repeat or radio. */
     boolean sourceLong() { return sourceLong; }
+
+    /**
+     * The source is one book: a single row on the queue sheet, its parts inside it. A video
+     * season is ordered ({@link #sourceLong}) but its episodes are rows of their own.
+     */
+    boolean sourceBook() {
+        if (!sourceLong) return false;
+        for (Entry<T> e : list) {
+            if (e.generation == generation && (e.region == Region.SOURCE || e.was == Region.SOURCE) && videoOf.test(e.item)) return false;
+        }
+        return true;
+    }
+
+    /** What is said when a held source ends and your queued items wait for a press. */
+    static String finishedLine(String kind) {
+        return (MediaKind.VIDEO.equals(kind) ? "The video" : "The book") + " has finished. Your queued are next";
+    }
     boolean shuffled() { return shuffled; }
     Repeat repeat() { return repeat; }
     boolean radioBlocked() { return radioBlocked; }
@@ -596,13 +616,13 @@ final class QueueModel<T> {
     }
 
     /**
-     * A book's end: playback moving on its own from the book into what you queued pauses
+     * A book's or a video season's end: playback moving on its own from it into what you queued pauses
      * there when the end choice for books is Stop (§2: "the queue continues only if you choose").
      */
     boolean pausesAt(int from, int to, End endForBooks) {
         if (from < 0 || to <= from || to >= list.size() || from >= list.size()) return false;
         Entry<T> a = list.get(from), b = list.get(to);
-        boolean leavingBook = a.longForm && (a.was == Region.SOURCE || a.region == Region.SOURCE) && a.generation == generation;
+        boolean leavingBook = (a.longForm || videoOf.test(a.item)) && (a.was == Region.SOURCE || a.region == Region.SOURCE) && a.generation == generation;
         boolean intoQueue = b.region == Region.QUEUED || b.region == Region.RADIO || b.was == Region.QUEUED || b.was == Region.RADIO;
         return leavingBook && intoQueue && endForBooks != End.KEEP_PLAYING;
     }

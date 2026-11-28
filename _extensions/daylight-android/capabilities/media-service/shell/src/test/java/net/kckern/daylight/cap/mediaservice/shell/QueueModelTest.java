@@ -621,4 +621,51 @@ public class QueueModelTest {
         assertEquals(QueueModel.End.STOP, QueueModel.endFor("spoken", "REPEAT", false));
         assertEquals(QueueModel.End.KEEP_PLAYING, QueueModel.endFor("music", null, true));
     }
+
+    @Test public void aVideoSourceIsOrderedButNotABook() {
+        q.replace(season(3), 0, -1, 0, "Season", "c:s", null, false);
+        assertTrue(q.sourceLong());
+        assertFalse(q.sourceBook());
+        q.replace(Arrays.asList("book1", "book2"), 0, -1, 0, "Book", "c:b", null, false);
+        assertTrue(q.sourceBook());
+    }
+
+    @Test public void aSeasonLeavingIntoQueuedItemsPausesWhenTheEndIsStop() {
+        playAlbum("a", 2);
+        q.add(Arrays.asList("Q1"), false, "");
+        q.replace(season(3), 0, -1, 0, "Season", "c:s", null, false);
+        same();
+        int last = q.nowIndex() + 2;
+        assertEquals("film3", q.at(last).id);
+        assertTrue(q.pausesAt(last, last + 1, End.STOP));
+        assertFalse(q.pausesAt(last, last + 1, End.KEEP_PLAYING));
+        assertFalse("inside the season nothing pauses", q.pausesAt(q.nowIndex(), q.nowIndex() + 1, End.STOP));
+    }
+
+    @Test public void theFinishedLineNamesTheKind() {
+        assertEquals("The book has finished. Your queued are next", QueueModel.finishedLine("spoken"));
+        assertEquals("The video has finished. Your queued are next", QueueModel.finishedLine("video"));
+    }
+
+    @Test public void aSavedFilmWithNoLongFlagComesBackVideoWithNoRepeatOrShuffle() {
+        q.replace(season(3), 1, -1, 0, "Season", "c:s", null, false);
+        QueueModel<String> back = new QueueModel<>(s -> s, s -> false, s -> s.startsWith("film"), new Random(1));
+        back.restore(new ArrayList<>(Arrays.asList(q.at(0), q.at(1))), 0, 0, "Season", "c:s", false, true, Repeat.ALL, q.sourceAll());
+        assertEquals("video", back.kind());
+        assertEquals(Repeat.OFF, back.repeat());
+        assertFalse(back.shuffled());
+    }
+
+    @Test public void repeatAllSetOnMusicDoesNotCarryThroughAVideoButTheLimitIsDocumented() {
+        playAlbum("a", 2);
+        assertTrue(q.setRepeat(Repeat.ALL));
+        q.add(Arrays.asList("film1"), true, "");
+        advance();
+        assertEquals("video", q.kind());
+        assertFalse("a video never repeats", q.wantsAnotherPass(QueueModel.End.REPEAT));
+        advance();
+        assertEquals("music", q.kind());
+        // The limit: what the mode was before the film is not remembered across it.
+        assertEquals(Repeat.ALL, q.repeat());
+    }
 }

@@ -386,10 +386,11 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         int from = model.nowIndex();
         int to = player.getCurrentMediaItemIndex();
         if (model.size() != player.getMediaItemCount()) { checkInStep(); return; }
-        if (auto && model.pausesAt(from, to, endFor("spoken"))) {
-            // A book reached its end: your queued wait for a press (the end card says so).
+        String leaving = model.kind();   // the item being left decides: its kind's end choice ("end.video", "end.spoken")
+        if (auto && model.pausesAt(from, to, endFor(leaving))) {
+            // A book or a video season reached its end: your queued wait for a press (the end card says so).
             player.pause();
-            say("The book has finished. Your queued are next");
+            say(QueueModel.finishedLine(leaving));
         }
         if (!model.onTransition(to)) return;
         skipOffline();

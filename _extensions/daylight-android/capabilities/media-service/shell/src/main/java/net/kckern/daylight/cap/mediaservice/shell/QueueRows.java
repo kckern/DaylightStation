@@ -46,7 +46,7 @@ final class QueueRows {
         }
         int now = m.nowIndex();
         rows.add(new Row(Kind.HEADER, Region.NOW, now, 1, "Now playing", 0));
-        if (m.sourceLong() && m.at(now).longForm) {
+        if (m.sourceBook() && m.at(now).longForm) {
             // A book is one row: its parts are not rows (Chapters is on Now playing).
             int parts = 1 + m.count(Region.SOURCE);
             rows.add(new Row(Kind.BOOK, Region.NOW, now, parts, "", 0));
@@ -58,7 +58,7 @@ final class QueueRows {
         for (Region r : order) {
             int s = m.start(r), n = m.count(r);
             if (n == 0) continue;
-            if (r == Region.SOURCE && m.sourceLong()) continue;   // the book's other parts are in its row
+            if (r == Region.SOURCE && m.sourceBook()) continue;   // the book's other parts are in its row
             rows.add(new Row(Kind.HEADER, r, s, n, header(r, m.label(), n), 0));
             for (int i = s; i < s + n; i++) {
                 QueueModel.Entry<T> e = m.at(i);

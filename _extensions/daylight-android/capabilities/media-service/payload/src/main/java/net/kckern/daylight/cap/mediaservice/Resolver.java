@@ -54,6 +54,8 @@ final class Resolver {
      */
     static Resolved resolve(List<String> mediaIds, int requestedIndex, boolean explicitPosition,
                             MediaApi api, Backend backend, String session, boolean shuffle, boolean video) throws Exception {
+        // A video is held in its own order: home is never asked to shuffle it.
+        if (video) shuffle = false;
         if (mediaIds == null || mediaIds.isEmpty()) throw new IllegalArgumentException("unknown media id");
         if (mediaIds.size() > MAX_IDS) throw new IllegalArgumentException("too many media ids");
         List<MediaId> ids = new ArrayList<>();
@@ -183,12 +185,15 @@ final class Resolver {
         return any == null ? asked : any;
     }
 
-    /** The unfiltered queue when it can be had and holds something to play; null otherwise (any failure). */
-    private static Queue unfiltered(MediaApi api, String contentId, boolean shuffle, Backend backend, String session) {
+    /** The unfiltered queue when it can be had and holds something to play; null when home refuses or is unreachable (an interrupt is kept). */
+    private static Queue unfiltered(MediaApi api, String contentId, boolean shuffle, Backend backend, String session) throws Exception {
         try {
             Queue any = new Queue(api.queueUnfiltered(contentId, shuffle), true);
             return any.tracks(backend, session).isEmpty() ? null : any;
-        } catch (Exception notThere) {
+        } catch (java.io.IOException notThere) {   // Refused (404 and the rest) or no route: the original answer stands
+            return null;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
             return null;
         }
     }

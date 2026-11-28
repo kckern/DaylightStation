@@ -278,4 +278,20 @@ public class ResolverTest {
         try { Resolver.resolve(Collections.singletonList("c:plex:76"), -1, false, offline, backend, "s"); fail(); }
         catch (IllegalArgumentException e) { assertEquals("nothing here plays", e.getMessage()); }
     }
+
+    @Test public void aVideoIsNeverAskedOfHomeShuffled() throws Exception {
+        api.responses.put("queueUnfiltered plex:60", SEASON);
+        Resolver.resolve(Arrays.asList("c:plex:60"), -1, false, api, backend, "s", true, true);
+        assertEquals(Collections.singletonList(false), api.unfilteredShuffles);
+    }
+
+    @Test public void anInterruptedFallbackKeepsTheInterruptAndTheOriginalAnswerStands() throws Exception {
+        api.responses.put("queue plex:80", "{\"items\":[]}");
+        api.interruptUnfiltered = true;
+        try {
+            resolve("c:plex:80");
+            fail("the original (empty) answer stands: nothing plays");
+        } catch (IllegalArgumentException nothingPlays) { /* expected */ }
+        assertTrue("the interrupt is kept, not swallowed", Thread.interrupted());
+    }
 }
