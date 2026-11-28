@@ -5,6 +5,7 @@
 // policy, answers `media:session-control` commands, persists the session for
 // power-cut survival, and renders the on-screen surfaces (screen notes with
 // Put it back, the next-episode countdown, the sleep fade).
+import { usePlaybackSurface } from '../../../../../__capabilities/playback/browser/public.mjs';
 import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { getActionBus } from "../../../../../__capabilities/screen-host/browser/input.mjs";
 import { useScreenOverlay } from "../../../../../__capabilities/screen-host/browser/overlays.mjs";
@@ -33,6 +34,8 @@ const RESTORE_TIMEOUT_MS = 8_000;
 const PERSIST_THROTTLE_MS = 2_000;
 const SPOT_PERSIST_INTERVAL_MS = 5_000;
 const NOTE_VISIBLE_MS = 10_000;
+// Inputs that can press an on-screen button (PlaybackSurfaceContext).
+const NOTE_BUTTON_INPUTS = new Set(['touch', 'pointer', 'remote']);
 
 export function requestRestore(snapshot, { autoplay, reason }) {
   const bus = getActionBus();
@@ -257,8 +260,16 @@ function useTick(active) {
 export function ScreenSessionSurfaces({ controls }) {
   const state = useControlsState(controls);
   const now = Date.now();
-  const latest = state.notes[0] ?? null;
-  const noteVisible = !!latest && (now - Date.parse(latest.at) < NOTE_VISIBLE_MS || !!latest.putBack);
+  // A screen declares how it is operated (screen config `input.type`). Where
+  // nobody can press a button (numpad: no OK or arrows; none), a note offers
+  // none, and a "replaced" note — which only repeats what the room just saw
+  // change — is not shown at all. 2026-11-28, office screen.
+  const { input } = usePlaybackSurface();
+  const canPress = NOTE_BUTTON_INPUTS.has(input);
+  const latestNote = state.notes[0] ?? null;
+  const latest = latestNote && (canPress || latestNote.kind !== 'replaced') ? latestNote : null;
+  const putBack = canPress ? latest?.putBack : null;
+  const noteVisible = !!latest && (now - Date.parse(latest.at) < NOTE_VISIBLE_MS || !!putBack);
   const countdown = state.countdown;
   const fading = state.sleepTimer?.fading;
   const status = state.endOfQueueStatus;
@@ -305,7 +316,7 @@ export function ScreenSessionSurfaces({ controls }) {
               {/* No "(2×)": a repeat from the same device tells someone on the couch nothing. */}
               {latest.label}
             </span>
-            {latest.putBack && (
+            {putBack && (
               <OkButton className="screen-session-note__action" data-testid="screen-note-put-back" capture={latest.kind !== 'paused'}
                 onClick={() => controls.handleSession('put-back', { noteId: latest.id })}>Put it back</OkButton>
             )}
