@@ -232,10 +232,9 @@ describe('swapping a quickstart stream to the file once it is there', () => {
     expect(shouldSwapToFile(null)).toBe(false);
   });
 
-  it('is due only for a job THIS page played from the stream, and only once', () => {
-    expect(dueForSwap(ID, ready)).toBe(false);          // a reload of a job whose file is ready: nothing to swap
-    markStreamed(ID);
-    expect(dueForSwap(ID, ready)).toBe(true);
+  it('is due for any quickstart job whose file is ready, once: what is mounted (the screen host) decides, not what the intro happened to observe', () => {
+    expect(dueForSwap(ID, ready)).toBe(true);           // first seen already fileReady: the stream may well be what plays
+    expect(dueForSwap(ID, { ...ready, fileReady: false })).toBe(false);
     markSwapped(ID);
     expect(dueForSwap(ID, ready)).toBe(false);
   });
@@ -275,14 +274,24 @@ describe('the intro and the swap, end to end in the hook', () => {
     expect(swaps).toEqual(['s000000000001']);
   }, 12000);
 
-  it('a job whose file is already ready on first sight is not swapped (nothing was streamed here)', async () => {
+  it('LIVE: the first status the intro sees is streaming + fileReady while the stream is what plays -> exactly one swap', async () => {
     const swaps = [];
-    getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); });
+    getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 61, paused: false }; });
+    answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
+    renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(swaps).toEqual(['s000000000001']), { timeout: 4000 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(swaps).toEqual(['s000000000001']);
+  });
+
+  it('a job whose file already plays (the host says so) is asked once and not retried', async () => {
+    let asked = 0;
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked += 1; req.result = { swapped: false, retry: false, reason: 'already-file' }; });
     answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
     await waitFor(() => expect(result.current.status).toBe('ready'));
     await new Promise((r) => setTimeout(r, 300));
-    expect(swaps).toEqual([]);
+    expect(asked).toBe(1);
   });
 
   it('stops asking once the background fetch has failed or been cancelled', async () => {

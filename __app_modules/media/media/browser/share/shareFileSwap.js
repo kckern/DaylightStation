@@ -32,8 +32,20 @@ export function shouldSwapToFile(job) {
   return true;
 }
 
-/** Whether to ask the screen for the swap now: file ready, played from the stream here, not swapped yet. */
-export const dueForSwap = (jobId, job) => shouldSwapToFile(job) && wasStreamed(jobId) && !wasSwapped(jobId);
+/**
+ * Whether to ask the screen for the swap now: file ready, not swapped yet. Whether the STREAM is what plays is
+ * not decided here (the intro may first see the job after its file was ready): the screen host reads what the
+ * player mounted and answers `already-file` when there is nothing to swap.
+ */
+export const dueForSwap = (jobId, job) => shouldSwapToFile(job) && !wasSwapped(jobId);
+
+/** Why a quickstart job whose file is ready is NOT due (for the log); null when it is due or not a quickstart. */
+export function notDueReason(jobId, job) {
+  if (!job || job.quickstart !== true || job.fileReady !== true) return null;
+  if (wasSwapped(jobId)) return 'already-swapped';
+  if (!shouldSwapToFile(job)) return 'stream-as-tall-as-file';
+  return null;
+}
 
 /**
  * Ask the screen host to swap, through the action bus. The host answers in `request.result`;

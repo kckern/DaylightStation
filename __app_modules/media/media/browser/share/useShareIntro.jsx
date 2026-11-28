@@ -18,7 +18,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { daylightApiResponse } from '../../../../../frontend/src/lib/api.mjs';
 import { getChildLogger } from '../../../../../frontend/src/lib/logging/singleton.js';
 import { logoUrlFor } from '../provenance/useProvenance.js';
@@ -27,7 +27,7 @@ import { ProvenanceHandoff } from '../provenance/ProvenanceHandoff.jsx';
 import { useSceneTimeline } from '../provenance/useSceneTimeline.js';
 import { ShareAcknowledgement } from './ShareAcknowledgement.jsx';
 import { getActionBus } from '../../../../../__capabilities/screen-host/browser/input.mjs';
-import { dueForSwap, markStreamed, markSwapped, wasSwapped, wasRearmed, markRearmed, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
+import { dueForSwap, notDueReason, markStreamed, markSwapped, wasSwapped, wasRearmed, markRearmed, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
 import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
 
 let _logger;
@@ -181,6 +181,14 @@ export function ShareScene({ stage, provenance, progress, failed, jobId = null, 
  */
 export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, contentId = null } = {}) {
   const due = Boolean(jobId) && dueForSwap(jobId, job);
+  // Never silent: a quickstart whose file is ready but is not swapped says why, once per reason.
+  const loggedReason = useRef(null);
+  const why = jobId ? notDueReason(jobId, job) : null;
+  useEffect(() => {
+    if (!why || loggedReason.current === why) return;
+    loggedReason.current = why;
+    logger().info('share-intro.file-swap-skipped', { jobId, reason: why, retry: false, tries: 0 });
+  }, [jobId, why]);
   useEffect(() => {
     if (!due) return undefined;
     let cancelled = false;
@@ -199,7 +207,7 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
       }
       tries += 1;
       if (out.retry && tries < maxTries) { timer = setTimeout(attempt, retryMs); return; }
-      logger().info('share-intro.file-swap-skipped', { jobId, reason: out.reason, retry: out.retry, tries });
+      logger().info('share-intro.file-swap-skipped', { jobId, reason: out.reason ?? 'unknown', retry: out.retry, tries });
       // Out of tries (a long seek, a stuck buffer): once per job, try again the next time the player plays.
       if (out.retry && !wasRearmed(jobId)) {
         markRearmed(jobId);
