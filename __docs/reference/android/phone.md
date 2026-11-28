@@ -1767,6 +1767,15 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Heal words, quickstart, plain-text preview (shell 256).** The heal ladder counts a decoder swap and a network
+  retry as working (`VideoErrorLadder.notice()` reads "Fixing this video… · m:ss"), and the fullscreen pill
+  (`FullscreenPill`) shows that notice; "Couldn't play this video" only once the ladder has given up. A quickstart
+  share (`job.quickstart`, kept once seen) reads "Starting on <screen>…" with no download percentage and no bar progress,
+  also while streaming; `fileReady` changes nothing on the phone (the screen swaps to the file at the same position).
+  Shared text with no link is asked as `GET /api/v1/share/preview?text=1` (the text never goes into a URL); the answer
+  names where text can go (the Journal), and the sheet's own decision (`ShareDecision`) stays the fallback. The Journal
+  is posted to `/api/v1/share/to/journal/text` (the destination id the server gave); `share-journal` is only the
+  phone's internal name for the queue.
 - **Evidence before a failure (`Intent`).** A gap is contradicted only by positive evidence: an acknowledged command
   and a report that is real (a position that moved between two reports, or a paused screen on a nonzero place; a state
   word) and differs. A reading of 0 or one that does not advance is an unverified clock, not evidence: after an

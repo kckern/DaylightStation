@@ -95,10 +95,13 @@ final class ShareClient {
         try {
             none.put("preview", JSONObject.NULL);
             String link = firstUrl(text);
-            // Only a link is asked of the server: shared text never goes into a URL (a text with no link has no
-            // preview, and the sheet decides from the text itself: ShareDecision).
-            if (link == null) return none;
-            final String url = backend.url("/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
+            // A link is asked by its address; shared text with no link only says "it's text" (?text=1): the text itself
+            // never goes into a URL, and the server answers with where text can go (the Journal). The sheet keeps its
+            // own decision from the text as the fallback (ShareDecision).
+            boolean plainText = link == null;
+            if (plainText && (text == null || text.trim().isEmpty())) return none;
+            final String url = backend.url(plainText ? "/api/v1/share/preview?text=1"
+                    : "/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
             Http.Reply reply;
             try { reply = within(previewMs, () -> http.get(url)); }
             catch (java.util.concurrent.TimeoutException slow) { return none; }
@@ -119,7 +122,7 @@ final class ShareClient {
                 }
                 return Replies.ok().put("preview", out);
             }
-            if (link == null) return none;
+            if (plainText) return none;
             Object d = body.opt("durationSec");
             if (d instanceof Number && ((Number) d).doubleValue() > 0) out.put("durationSec", ((Number) d).intValue());
             if (out.length() == 0) return none;

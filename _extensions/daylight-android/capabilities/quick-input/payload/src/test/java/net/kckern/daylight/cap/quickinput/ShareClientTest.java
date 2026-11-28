@@ -140,6 +140,7 @@ public class ShareClientTest {
     @Test public void noLinkIsNoRequest() throws Exception {
         body = "{\"title\":\"x\"}";
         assertTrue("text the server calls castable or says nothing of is no preview", client.preview("just words").isNull("preview"));
+        assertTrue(client.preview("   ").isNull("preview"));
     }
 
     @Test public void aPreviewThatFailsOrCrashesIsNoPreviewAndNeverThrows() throws Exception {
@@ -362,12 +363,14 @@ public class ShareClientTest {
 
     @Test public void aNonCastableTextNamesTheJournalAndAPlainNoteIsAskedByText() throws Exception {
         body = "{\"kind\":\"text\",\"castable\":false,\"title\":null,\"destination\":{\"id\":\"journal\",\"label\":\"Journal\"},\"destinations\":[{\"id\":\"journal\",\"label\":\"Journal\"}]}";
-        assertTrue("plain text is not sent to the preview route", client.preview("remember the milk").isNull("preview"));
-        JSONObject p = client.preview("https://example.com/a").getJSONObject("preview");
+        JSONObject p = client.preview("remember the milk").getJSONObject("preview");
+        assertEquals("only that it is text is said; the text is never in the URL", "https://kiosk.example/api/v1/share/preview?text=1", gets.get(0));
+        gets.clear();
+        assertTrue(client.preview("https://example.com/a").has("preview"));
+        gets.clear();
         assertFalse(p.getBoolean("castable"));
         assertEquals("text", p.getString("kind"));
         assertEquals("journal", p.getJSONObject("destination").getString("id"));
-        assertEquals("only the link was asked, once", 1, gets.size());
         body = "{\"kind\":\"text\",\"castable\":false,\"title\":null,\"destination\":null,\"destinations\":[]}";
         JSONObject none = client.preview("https://example.com/a").getJSONObject("preview");
         assertFalse(none.getBoolean("castable"));
@@ -380,6 +383,9 @@ public class ShareClientTest {
         assertTrue(Destinations.isShare("share-journal"));
         body = receipt(false, "{\"kind\":\"journal\",\"ok\":true}");
         JSONObject sent = client.send(journal, "remember the milk", ID);
+        assertTrue("the post goes to the server's own destination id, not the phone's share- name: " + postedUrl,
+                postedUrl.startsWith("https://kiosk.example/api/v1/share/to/journal/text?"));
+        assertFalse(postedUrl.contains("share-journal"));
         assertEquals("sent", sent.getString("state"));
         assertEquals("journal", sent.getJSONObject("share").getString("kind"));
         status = 503;

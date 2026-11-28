@@ -53,7 +53,7 @@ public class VideoErrorLadderTest {
         VideoErrorLadder.Decision d = ladder.onError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, -1, -1);
         assertEquals(VideoErrorLadder.Action.RETRY_NOW, d.action);
         assertEquals(2_000, d.delayMs);
-        assertEquals("a plain stream error says nothing about fixing", "", d.notice);
+        assertEquals("a retry is the ladder working: the stage says so", "Fixing this video\u2026 \u00b7 0:00", d.notice);
     }
 
     @Test public void anErrorThatRetryingCannotFixGivesUpAtOnce() {

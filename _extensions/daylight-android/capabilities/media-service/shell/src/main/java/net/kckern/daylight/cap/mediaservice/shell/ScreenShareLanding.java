@@ -26,6 +26,8 @@ final class ScreenShareLanding {
     }
 
     /** The Starting frame's bar: the job's fetch progress, full once it is ready, none while home is silent. */
+    static float fraction(ShareJobState s) { return s.quickstart && s.kind == ShareJobState.Kind.FETCHING ? 0f : fraction(s.kind, s.progress); }
+
     static float fraction(ShareJobState.Kind kind, float progress) {
         switch (kind) {
             case READY: case STREAMING: return 1f;

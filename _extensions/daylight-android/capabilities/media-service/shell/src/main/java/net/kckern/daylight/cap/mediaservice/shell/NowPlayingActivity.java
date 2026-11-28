@@ -1152,8 +1152,7 @@ public class NowPlayingActivity extends Activity {
         fsLayer.setVideoSize(c.getVideoSize());
         // While home repairs a refused source or a decoder is swapped, the pill says so (the error overlay sits in the hidden column).
         String heal = VideoHeal.notice();
-        CharSequence line = !heal.isEmpty() ? heal
-                : videoStage.state() == VideoStage.State.ERROR ? "Couldn\u2019t play this video" : status == null ? "" : status.getText();
+        CharSequence line = FullscreenPill.text(heal, videoStage.state() == VideoStage.State.ERROR, status == null ? "" : status.getText().toString());
         fsLayer.setStatus(line);
     }
 

@@ -73,11 +73,13 @@ final class VideoErrorLadder {
             healing = true;
             return new Decision(Action.WAIT_RETRY, wait, check, false, notice());
         }
+        // A decoder swap or a network retry is also the ladder working: the stage says so, never "couldn't play".
+        healing = true;
         if (decoder && !softwareUsed) {
             softwareUsed = true;
-            return new Decision(Action.RETRY_SOFTWARE, 0, false, true, "");
+            return new Decision(Action.RETRY_SOFTWARE, 0, false, true, notice());
         }
-        return new Decision(Action.RETRY_NOW, STREAM_RETRY_MS, false, softwareUsed, "");
+        return new Decision(Action.RETRY_NOW, STREAM_RETRY_MS, false, softwareUsed, notice());
     }
 
     private Decision giveUp() {

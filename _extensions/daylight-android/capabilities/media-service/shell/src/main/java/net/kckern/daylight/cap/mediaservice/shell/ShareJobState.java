@@ -29,9 +29,12 @@ final class ShareJobState {
     final long errorSince;
     /** When the job first read ready or streaming; -1 before. */
     final long readyAt;
+    /** A quickstart share: the screen starts streaming within about a second and swaps to the file itself, so there is no download to show. */
+    final boolean quickstart;
 
     private ShareJobState(Kind kind, float progress, String failure, boolean retrying, String title, String channel, String thumbnail,
-                          String stage, String target, int durationSec, int errors, long errorSince, long readyAt) {
+                          String stage, String target, int durationSec, int errors, long errorSince, long readyAt, boolean quickstart) {
+        this.quickstart = quickstart;
         this.kind = kind;
         this.progress = progress;
         this.failure = failure == null ? "" : failure;
@@ -49,7 +52,7 @@ final class ShareJobState {
 
     /** A job just started: fetching, from nothing. */
     static ShareJobState start() {
-        return new ShareJobState(Kind.FETCHING, 0f, "", false, "", "", "", "", "", 0, 0, -1, -1);
+        return new ShareJobState(Kind.FETCHING, 0f, "", false, "", "", "", "", "", 0, 0, -1, -1, false);
     }
 
     boolean terminal() { return kind == Kind.FAILED || kind == Kind.GONE; }
@@ -57,7 +60,7 @@ final class ShareJobState {
     boolean handOff() { return kind == Kind.READY || kind == Kind.STREAMING; }
 
     private ShareJobState with(Kind k, float p, String failure, boolean retrying, int errors, long errorSince, long readyAt) {
-        return new ShareJobState(k, p, failure, retrying, title, channel, thumbnail, stage, target, durationSec, errors, errorSince, readyAt);
+        return new ShareJobState(k, p, failure, retrying, title, channel, thumbnail, stage, target, durationSec, errors, errorSince, readyAt, quickstart);
     }
 
     /** The same live job asked for again (a retry that reused it): what was known stays, the error streak and the ready clock start again. */
@@ -86,7 +89,8 @@ final class ShareJobState {
         }
         ShareJobState words = new ShareJobState(kind, p, failure, false,
                 text(job, "title", title), text(job, "channel", channel), text(job, "thumbnail", thumbnail),
-                text(job, "stage", stage), text(job, "target", target), seconds(job, durationSec), 0, -1, readyAt);
+                text(job, "stage", stage), text(job, "target", target), seconds(job, durationSec), 0, -1, readyAt,
+                quickstart || job.optBoolean("quickstart", false));
         switch (state) {
             case "failed": {
                 String code = job.isNull("failure") ? "other" : job.optString("failure", "other");

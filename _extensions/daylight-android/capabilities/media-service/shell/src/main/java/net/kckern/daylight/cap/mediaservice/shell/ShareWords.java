@@ -38,6 +38,8 @@ final class ShareWords {
     static String line(ShareJobState s, boolean phone, String screenName) {
         switch (s.kind) {
             case FETCHING: {
+                // A quickstart share streams within about a second: no download percentage, the frame lands when the position advances.
+                if (s.quickstart) return phone ? "Starting\u2026" : "Starting on " + (screenName == null || screenName.isEmpty() ? "the screen" : screenName) + "\u2026";
                 int percent = Math.min(99, Math.round(s.progress * 100));
                 // A screen shows its own fetch (the intro): the phone says the same thing it does.
                 if (!phone) return percent <= 0 ? "Getting the video\u2026" : "Getting the video \u00b7 " + percent + "%";
@@ -48,6 +50,7 @@ final class ShareWords {
             case READY:
                 return phone ? "Starting…" : "Starting on " + (screenName == null || screenName.isEmpty() ? "the screen" : screenName) + "…";
             case STREAMING:
+                if (s.quickstart) return phone ? "Starting\u2026" : "Starting on " + (screenName == null || screenName.isEmpty() ? "the screen" : screenName) + "\u2026";
                 return "Streaming instead";
             default:
                 return failure(codeOf(s), screenName);
