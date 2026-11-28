@@ -35,6 +35,19 @@ describe('createBleepTone', () => {
     const gain = ctx.createGain.mock.results[0].value;
     expect(gain.gain.linearRampToValueAtTime.mock.calls[0][0]).toBeCloseTo(0.1);
   });
+  // Over a film the screen's leveling lifted, the bleep is lifted the same (volume > 1),
+  // so it never sits up to 12 dB under the dialogue it replaces; never above full scale.
+  it('takes a volume above 1 (a leveled film), capped at full scale', () => {
+    const ctx = fakeCtx();
+    const tone = createBleepTone({ createContext: () => ctx, level: 0.25 });
+    tone.start({ volume: 2 });
+    expect(ctx.createGain.mock.results[0].value.gain.linearRampToValueAtTime.mock.calls[0][0]).toBeCloseTo(0.5);
+    tone.stop();
+    const ctx2 = fakeCtx();
+    const loud = createBleepTone({ createContext: () => ctx2, level: 0.5 });
+    loud.start({ volume: 8 });
+    expect(ctx2.createGain.mock.results[0].value.gain.linearRampToValueAtTime.mock.calls[0][0]).toBe(1);
+  });
   it('is idempotent: a second start while sounding creates no second oscillator', () => {
     const ctx = fakeCtx();
     const tone = createBleepTone({ createContext: () => ctx });

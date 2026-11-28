@@ -13,6 +13,7 @@
  * where `mem` is a per-hook scratch object handlers can use to stash prior state
  * (e.g. duck saving the pre-duck volume).
  */
+import { appliedLevelingGain } from '../../../../../__capabilities/playback/browser/public.mjs';
 
 export const EFFECT_KINDS = { TRANSPORT: 'transport', AUDIO: 'audio', OVERLAY: 'overlay' };
 
@@ -70,8 +71,17 @@ registerEffectHandler('mute', {
  * The options a bleep sounds with: the set's volume, and the cue's own level when a grown-up
  * gave it one (cue level ?? film ?? household; the player falls back to the film/household level).
  */
-export function bleepOpts(el, cue) {
-  const opts = { volume: el?.volume };
+/**
+ * A bleep's sound options: the element's volume, scaled by the makeup gain a
+ * screen's loudness leveling applies to it (1 when not leveled), so a bleep over a
+ * lifted film is not up to 12 dB under the dialogue it replaces. A named sound
+ * (an <audio> element) caps at volume 1.
+ */
+export function bleepOpts(el, cue, gainOf = appliedLevelingGain) {
+  let gain = 1;
+  try { gain = Number(gainOf(el)) || 1; } catch { gain = 1; }
+  const volume = Number.isFinite(el?.volume) ? el.volume * gain : el?.volume;
+  const opts = { volume };
   if (typeof cue?.bleepLevel === 'number' && Number.isFinite(cue.bleepLevel)) opts.level = cue.bleepLevel;
   return opts;
 }

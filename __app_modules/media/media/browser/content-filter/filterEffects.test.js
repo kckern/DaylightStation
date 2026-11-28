@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getEffectHandler, registerEffectHandler, listEffectHandlers, EFFECT_KINDS } from "./filterEffects.js";
+import { getEffectHandler, registerEffectHandler, listEffectHandlers, EFFECT_KINDS, bleepOpts } from "./filterEffects.js";
 
 describe('effect registry', () => {
   it('classifies built-in effects by kind', () => {
@@ -85,6 +85,12 @@ describe('effect registry', () => {
     expect(sfx.tone).toHaveBeenCalledWith({ volume: 0.3 });
     h.onEnter({ el: { muted: false, volume: 0.6 }, cue: { id: 'n', sound: 'car-horn' }, sfx, mem: {} });
     expect(sfx.play).toHaveBeenCalledWith('car-horn', { volume: 0.6 });
+  });
+
+  it('a bleep follows the screen\'s loudness leveling: the volume is scaled by the applied makeup gain', () => {
+    const el = { muted: false, volume: 0.3 };
+    expect(bleepOpts(el, { id: 't' }, () => 2)).toEqual({ volume: 0.6 });
+    expect(bleepOpts(el, { id: 't', bleepLevel: 0.4 }, () => 1)).toEqual({ volume: 0.3, level: 0.4 });
   });
 
   it('duck: onEnter lowers volume to the cue level and onExit restores', () => {
