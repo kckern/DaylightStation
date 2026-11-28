@@ -88,6 +88,27 @@ export function buildProbeArgs(url, opts = {}) {
 }
 
 /**
+ * The argv for a metadata-only run: the JSON of one video, no format selection
+ * checked and nothing downloaded, so a live, premiere or age-gated video still
+ * describes. `--` ends the options, so the URL (untrusted) is always a
+ * positional, and never a flag.
+ * @param {string} url
+ * @returns {string[]}
+ */
+export function buildDescribeArgs(url) {
+  return [
+    '--js-runtimes', 'node',
+    '--dump-single-json',
+    '--skip-download',
+    '--no-check-formats',
+    '--no-warnings',
+    '--no-playlist',
+    '--',
+    url,
+  ];
+}
+
+/**
  * One line of the progress template `downloadOne` asks yt-dlp for:
  *   `share-progress|<downloaded bytes>|<total bytes>|<estimated total>|<file name>`
  * Fields yt-dlp does not know print as `NA`. null for any other line.
@@ -472,6 +493,28 @@ export class YtDlpAdapter extends IVideoSourceGateway {
       thumbnail: info.thumbnail ?? null,
       url: chosen.url,
       protocol: chosen.protocol || info.protocol || null
+    };
+  }
+
+  /**
+   * What a video is (title, channel, thumbnail, length), without needing a
+   * playable format and without downloading. Argv array, no shell.
+   * @param {string} url - untrusted
+   * @param {{ timeoutMs?: number, signal?: AbortSignal }} [opts] - the child is killed at either
+   * @returns {Promise<{title: string|null, channel: string|null, thumbnail: string|null, duration: number|null}>}
+   */
+  async describe(url, { timeoutMs = 10000, signal } = {}) {
+    const { stdout } = await execFileAsync('yt-dlp', buildDescribeArgs(url), {
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024 * 32,
+      ...(signal ? { signal } : {}),
+    });
+    const info = JSON.parse(stdout.trim());
+    return {
+      title: info.title ?? null,
+      channel: info.channel || info.uploader || null,
+      thumbnail: info.thumbnail ?? null,
+      duration: info.duration ?? null,
     };
   }
 

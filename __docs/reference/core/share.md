@@ -124,27 +124,47 @@ devices:
 | `POST /api/v1/share/to/<target>/text` | The same, for one configured target, or for `phone` (see below) |
 | `GET /api/v1/share/targets` | `{ defaultTarget, targets: [{ id, label }], phone: true }`. `phone: true` says this server takes a share for the phone itself (an older server omits it) |
 | `POST /api/v1/share/jobs/<job>/retry` | Body `{ target? }` (a configured target or `phone`; none means the job's own). Tries a share again, see Retry below |
-| `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }`. Any field the source could not find is `null` (a link a handler takes but cannot describe is still `200`). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
+| `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }`. Any field the source could not find is `null`, except `thumbnail`, which for a YouTube link is always set (see below). A link a handler takes but cannot describe is still `200`; a `200` with `title`, `channel` and `durationSec` all `null` means "no preview" for the client (show the first line of the shared text instead). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
 | `GET /api/v1/share/jobs/<job>` | `{ id, kind, state: downloading \| ready \| streaming \| failed, progress, title, channel, thumbnail, durationSec, failed, failure, target, stage, provenance: { provider, logo, accent } }`. `404 { state: 'gone' }` for a job nobody holds |
 | `GET /api/v1/share/jobs/<job>/media` | The fetched video, with Range. `404` until it is fetched |
 
 **Preview and job metadata.** The source describes a video (`ISharedVideoSource.preview`):
-Piped first, then a yt-dlp probe, within 3 s in all, cached 10 minutes by video id;
-a failure is `null` and never fails a share. `accept` asks for the preview in
-parallel with the fetch, so a job's `title`, `channel`, `thumbnail` and
-`durationSec` are filled a moment after the share, long before the download ends
-(each is `null` until then and stays `null` when the source has nothing). The
-fetch service's own title and length replace the preview's when the file arrives;
-a `null` from the fetch keeps the preview's. The `share:` content item carries the
-same title, thumbnail and duration from the start (`Shared video` only when none is
-known). The job also keeps the shared URL as given, for a retry; no route returns it.
+Piped first, then a metadata-only yt-dlp run (`YtDlpAdapter.describe`:
+`--dump-single-json --skip-download --no-check-formats`, the URL after `--`; it needs no
+playable format, so a live, premiere or age-gated video still describes, and it yields
+the channel), within 3 s in all. A failure is `null` and never fails a share.
+`accept` asks for the preview in parallel with the fetch and never waits for it, so a
+job's `title`, `channel`, `thumbnail` and `durationSec` are filled a moment after the
+share, long before the download ends (each is `null` until then and stays `null` when
+the source has nothing). The fetch service's own title and length replace the
+preview's when the file arrives; a `null` from the fetch keeps the preview's. The
+`share:` content item carries the same title, thumbnail and duration from the start
+(`Shared video` only when none is known). The job also keeps the shared URL as given,
+for a retry; no route returns it.
+
+Names differ by shape, on purpose: the job keeps `duration`, `status()` says
+`durationSec`, the `share:` item says `duration` (seconds in all three).
+
+**Thumbnails.** A thumbnail from a source is kept only when it is `https` and not on an
+internal host (loopback, private ranges, `.local`/`.lan`/`.internal`, a bare name, an IPv6
+literal): a self-hosted Piped often answers with its own proxy URL, which the phone cannot
+load off the house network. Otherwise the thumbnail is the video's own still, derived from
+the id (`https://i.ytimg.com/vi/<id>/hqdefault.jpg`, no network call), which is also what a
+job and `/preview` carry when every lookup failed.
 
 **Trust model (known limit).** `/targets`, `/preview` and the jobs routes are
 unauthenticated, like the rest of the share GETs: a job is reachable by its id
-(12 random hex characters), and `/preview` can make the server look up a
-YouTube video's public title. Only the 11-character video id of a recognised link
-is used and kept in logs (`share.preview.*` carry the id or the host, never the
-query string); lookups are cached and de-duplicated per id.
+(12 random hex characters), and `/preview` is internet-reachable and can make the server
+look up a YouTube video's public title. What bounds it: only the 11-character video id of a
+recognised link is used (and kept in logs: `share.preview.*` carry the id or the host,
+never the query string); a found preview is cached 10 minutes by id and a failure or
+timeout 45 s (so a loop on one id costs one lookup per window, but a loop of RANDOM ids
+still costs one lookup each); concurrent lookups for one id are shared; at most 2 yt-dlp
+runs at once (a third lookup gets no preview without starting one); the yt-dlp run gets
+only what is left of the 3 s budget and is killed at it (an abort signal), so nothing
+outlives the lookup. There is no per-IP rate limit: the repo has no shared HTTP
+rate-limit helper to reuse, so a limit belongs at the perimeter (the edge proxy) until
+one exists.
 
 **Status fields for a phone.** `failed` is the text reason (unchanged). `failure` is the machine code, `null` unless the job failed:
 
@@ -252,7 +272,7 @@ only), `share.video.accepted` (`jobId`, `provider`, `sourceId`, `target`),
 `share.video.fetch-attempt` (`fetcher`, `n`), `share.fetch.failed` /
 `share.fetch.unreachable` (`fetcher`, `reason`), `share.video.progress` (debug,
 every 25%), `share.video.ready`, `share.video.streaming` (`reason`),
-`share.video.previewed` (debug), `share.preview.timeout | failed` (`videoId`), `share.preview.unrouted` (`host`), `share.video.stalled`, `share.video.adopted`, `share.video.screen-loaded`,
+`share.video.previewed` (debug), `share.preview.timeout | failed` (`videoId`), `share.preview.unrouted` (debug; `host`, 100 characters at most), `share.preview.ytdlp-busy` (debug), `share.video.stalled`, `share.video.adopted`, `share.video.screen-loaded`,
 `share.video.failed` (`stage: fetch | screen`), `share.video.retried` (`jobId`, `newJobId`, `target`, `reused`), `share.temp.swept`. yt-dlp:
 `ytdlp.single.start | done | failed`. Screen: component `share-intro`,
 `share-intro.start | ready | streaming | failed | gone | abandon`; the Player's

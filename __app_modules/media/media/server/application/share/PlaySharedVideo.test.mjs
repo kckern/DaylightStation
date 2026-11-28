@@ -369,3 +369,26 @@ describe('PlaySharedVideo: phone target, failure codes, retry', () => {
     });
   });
 });
+
+describe('PlaySharedVideo: a slow or failed preview never holds a share', () => {
+  it('accept returns at once and starts the fetch while preview never resolves', async () => {
+    const source = fakeSource({ preview: () => new Promise(() => {}) });
+    const { useCase, load } = build({ source });
+    const out = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    expect(out.jobId).toMatch(/^s/);
+    expect(source.fetch).toHaveBeenCalled();
+    expect(load).toHaveBeenCalled();
+    await flush();
+    expect(await useCase.status(out.jobId)).toMatchObject({ state: 'downloading', title: null });
+  });
+
+  it('a source with a fallback still fills the job and the preview when every lookup failed', async () => {
+    const source = fakeSource({ preview: null });
+    source.fallbackThumbnail = (id) => `https://img.example/${id}.jpg`;
+    const { useCase } = build({ source });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ thumbnail: 'https://img.example/abc.jpg', title: null });
+    expect(await useCase.preview('https://video.example/v/1')).toEqual({ kind: 'video', provider: 'example', title: null, channel: null, thumbnail: 'https://img.example/abc.jpg', durationSec: null });
+  });
+});

@@ -197,6 +197,12 @@ describe('share routes', () => {
       expect(handler.preview).not.toHaveBeenCalled();
     });
 
+    it('400 for a repeated url parameter', async () => {
+      const { app } = build();
+      const res = await request(app).get('/api/v1/share/preview?url=https://video.example/a&url=https://video.example/b');
+      expect(res.status).toBe(400);
+    });
+
     it.each([[undefined], [''], ['not a url'], ['javascript:alert(1)'], ['ftp://video.example/x']])('400 for %s', async (url) => {
       const { app } = build();
       const res = await request(app).get('/api/v1/share/preview').query(url === undefined ? {} : { url });

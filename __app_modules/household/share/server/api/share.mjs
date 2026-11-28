@@ -49,8 +49,8 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     res.set('Cache-Control', 'no-store');
     const preview = await shareRouter.preview(url);
     if (!preview) {
-      // The host only: the rest of a link can say who or what it is about.
-      logger.info?.('share.preview.unrouted', { host: new URL(url).hostname });
+      // The host only (and bounded): the rest of a link can say who or what it is about.
+      logger.debug?.('share.preview.unrouted', { host: new URL(url).hostname.slice(0, 100) });
       return res.status(404).json({ error: 'no_handler' });
     }
     return res.json(preview);

@@ -42,6 +42,15 @@ export class ISharedVideoSource {
   async preview(sourceId) { return null; }
 
   /**
+   * A still of the video known from its id alone (no lookup), used when every
+   * preview lookup failed; null when the source has none.
+   * @param {string} sourceId
+   * @returns {string|null}
+   */
+  // eslint-disable-next-line no-unused-vars
+  fallbackThumbnail(sourceId) { return null; }
+
+  /**
    * A video this source already holds under `name` (fetched before a restart of
    * the app), or null.
    * @returns {Promise<{ provider: string, title: string|null, duration: number|null, media: object }|null>}

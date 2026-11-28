@@ -47,26 +47,70 @@ export const PREVIEW_BUDGET_MS = 3000;
 export const PREVIEW_TTL_MS = 10 * 60_000;
 const PREVIEW_CACHE_MAX = 200;
 
+/** A lookup that found nothing (or ran out of budget) is not repeated for this long. */
+export const PREVIEW_NEGATIVE_TTL_MS = 45_000;
+/** At most this many yt-dlp metadata processes at once; past it the rung is skipped. */
+export const PREVIEW_MAX_PROBES = 2;
+
 const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const seconds = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
+
+/** The still every YouTube video has, from its id alone (no network call). */
+export const ytimgThumbnail = (videoId) => `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+/** A host the phone cannot reach from outside the house: loopback, private ranges, `.local`, a bare name, an IPv6 literal. */
+export function isPrivateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (!host || host.startsWith('[') || host.includes(':')) return true;
+  if (!host.includes('.')) return true;
+  if (/\.(local|localdomain|internal|lan|home|intranet|corp)$/.test(host)) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  }
+  return false;
+}
+
+/**
+ * Keep a source's thumbnail only when the phone can load it: https, and not on an
+ * internal host (a self-hosted Piped answers with its own proxy URL). Anything else
+ * becomes the id's ytimg still.
+ */
+export function safeThumbnail(raw, videoId) {
+  const candidate = clean(raw);
+  if (candidate) {
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === 'https:' && !isPrivateHost(url.hostname)) return url.toString();
+    } catch { /* fall through to the derived still */ }
+  }
+  return ytimgThumbnail(videoId);
+}
 
 export class YouTubeSharedVideoSource extends ISharedVideoSource {
   #fetcher;
   #running = new Map();
-  #piped; #ytdlp; #clock; #budgetMs; #logger;
-  /** videoId -> { until, value } (found) or { promise } (in flight) */
+  #piped; #ytdlp; #clock; #budgetMs; #negativeTtlMs; #maxProbes; #logger;
+  #probing = 0;
+  /** videoId -> { until, value } (value null = nothing found) or { promise } (in flight) */
   #previews = new Map();
 
   /**
    * @param {object} deps
    * @param {{ fetch(url, options), stored(name), cancel(name) }} deps.fetcher - the fetch chain
    *   (FailoverVideoFetcher: the VPN fetch service, then the app's own yt-dlp)
-   * @param {{ piped?: { getVideoMeta(id) }, ytdlp?: { probe(url, opts) } }} [deps.metadata] - the
-   *   preview ladder: Piped first, then a yt-dlp probe. Either may be absent.
-   * @param {() => number} [deps.clock]
+   * @param {{ piped?: { getVideoMeta(id) }, ytdlp?: { describe(url, { timeoutMs, signal }) } }} [deps.metadata] - the
+   *   preview ladder: Piped first, then a metadata-only yt-dlp run. Either may be absent.
+   * @param {() => number} [deps.clock] - injected for the cache lifetimes only; the budget is
+   *   real time (a real `setTimeout`, and `performance.now()` for what is left of it)
    * @param {number} [deps.previewBudgetMs]
    */
-  constructor({ fetcher, metadata = {}, clock = Date.now, previewBudgetMs = PREVIEW_BUDGET_MS, logger = console }) {
+  constructor({
+    fetcher, metadata = {}, clock = Date.now, previewBudgetMs = PREVIEW_BUDGET_MS,
+    negativeTtlMs = PREVIEW_NEGATIVE_TTL_MS, maxProbes = PREVIEW_MAX_PROBES, logger = console,
+  }) {
     super();
     if (!fetcher?.fetch) throw new Error('YouTubeSharedVideoSource requires a fetcher');
     this.#fetcher = fetcher;
@@ -74,12 +118,22 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     this.#ytdlp = metadata?.ytdlp || null;
     this.#clock = clock;
     this.#budgetMs = previewBudgetMs;
+    this.#negativeTtlMs = negativeTtlMs;
+    this.#maxProbes = maxProbes;
     this.#logger = logger;
   }
 
+  /** The id's own still, for a job whose lookups all failed. null for a bad id. */
+  fallbackThumbnail(sourceId) {
+    const id = idOrNull(sourceId);
+    return id ? ytimgThumbnail(id.value) : null;
+  }
+
   /**
-   * Title, channel, thumbnail and length of the video, within a 3 s budget; cached
-   * 10 minutes by id. null on any failure: a preview never fails a share.
+   * Title, channel, thumbnail and length of the video, within a 3 s budget; a found
+   * preview is cached 10 minutes by id, and a failure or timeout 45 s (so a loop of
+   * one bad id costs one lookup per window). null on any failure: a preview never
+   * fails a share.
    */
   async preview(sourceId) {
     const id = idOrNull(sourceId);
@@ -91,12 +145,8 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     if (hit) this.#previews.delete(key);
 
     const promise = this.#lookup(id).then((value) => {
-      if (value) {
-        this.#previews.set(key, { until: this.#clock() + PREVIEW_TTL_MS, value });
-        while (this.#previews.size > PREVIEW_CACHE_MAX) this.#previews.delete(this.#previews.keys().next().value);
-      } else {
-        this.#previews.delete(key);
-      }
+      this.#previews.set(key, { until: this.#clock() + (value ? PREVIEW_TTL_MS : this.#negativeTtlMs), value });
+      while (this.#previews.size > PREVIEW_CACHE_MAX) this.#previews.delete(this.#previews.keys().next().value);
       return value;
     });
     this.#previews.set(key, { promise });
@@ -104,16 +154,19 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   }
 
   async #lookup(id) {
-    const startedAt = this.#clock();
+    const startedAt = performance.now();
+    const abort = new AbortController();
     let timer;
     const budget = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), this.#budgetMs); });
     try {
-      const found = await Promise.race([this.#ladder(id), budget]);
+      const found = await Promise.race([this.#ladder(id, { startedAt, signal: abort.signal }), budget]);
       if (found === 'timeout') {
+        // Nothing a lookup started may outlive its budget: the yt-dlp child is killed.
+        abort.abort();
         this.#logger.warn?.('share.preview.timeout', { videoId: id.value, budgetMs: this.#budgetMs });
         return null;
       }
-      this.#logger.debug?.('share.preview.done', { videoId: id.value, found: !!found, ms: this.#clock() - startedAt });
+      this.#logger.debug?.('share.preview.done', { videoId: id.value, found: !!found, ms: Math.round(performance.now() - startedAt) });
       return found;
     } catch (error) {
       this.#logger.warn?.('share.preview.failed', { videoId: id.value, error: error.message });
@@ -123,25 +176,41 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     }
   }
 
-  async #ladder(id) {
+  async #ladder(id, { startedAt, signal }) {
     if (this.#piped?.getVideoMeta) {
       try {
         const meta = await this.#piped.getVideoMeta(id.value);
         if (meta?.title) {
-          return { title: clean(meta.title), channel: clean(meta.uploader), thumbnail: clean(meta.thumbnailUrl), durationSec: seconds(meta.duration) };
+          return {
+            title: clean(meta.title), channel: clean(meta.uploader),
+            thumbnail: safeThumbnail(meta.thumbnailUrl, id.value), durationSec: seconds(meta.duration),
+          };
         }
       } catch (error) {
         this.#logger.debug?.('share.preview.piped-failed', { videoId: id.value, error: error.message });
       }
     }
-    if (this.#ytdlp?.probe) {
+    if (this.#ytdlp?.describe) {
+      const left = this.#budgetMs - (performance.now() - startedAt);
+      if (left <= 0 || signal.aborted) return null;
+      if (this.#probing >= this.#maxProbes) {
+        this.#logger.debug?.('share.preview.ytdlp-busy', { videoId: id.value, probing: this.#probing });
+        return null;
+      }
+      this.#probing += 1;
       try {
-        const info = await this.#ytdlp.probe(id.watchUrl, { timeoutMs: this.#budgetMs });
+        // Only what is left of the budget, so the child cannot outlive the lookup.
+        const info = await this.#ytdlp.describe(id.watchUrl, { timeoutMs: Math.ceil(left), signal });
         if (info?.title) {
-          return { title: clean(info.title), channel: clean(info.channel || info.uploader), thumbnail: clean(info.thumbnail), durationSec: seconds(info.duration) };
+          return {
+            title: clean(info.title), channel: clean(info.channel), thumbnail: safeThumbnail(info.thumbnail, id.value),
+            durationSec: seconds(info.duration),
+          };
         }
       } catch (error) {
         this.#logger.debug?.('share.preview.ytdlp-failed', { videoId: id.value, error: error.message });
+      } finally {
+        this.#probing -= 1;
       }
     }
     return null;

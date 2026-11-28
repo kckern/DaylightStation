@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { youtubeVideoIdFrom, YouTubeSharedVideoSource } from './YouTubeSharedVideoSource.mjs';
+import { youtubeVideoIdFrom, YouTubeSharedVideoSource, safeThumbnail, isPrivateHost, ytimgThumbnail } from './YouTubeSharedVideoSource.mjs';
 
 describe('youtubeVideoIdFrom', () => {
   it.each([
@@ -84,23 +84,23 @@ describe('YouTubeSharedVideoSource.preview', () => {
 
   it('answers from Piped first and never asks yt-dlp then', async () => {
     const piped = { getVideoMeta: vi.fn(async () => META) };
-    const ytdlp = { probe: vi.fn() };
+    const ytdlp = { describe: vi.fn() };
     expect(await make({ piped, ytdlp }).preview(ID)).toEqual(PREVIEW);
     expect(piped.getVideoMeta).toHaveBeenCalledWith(ID);
-    expect(ytdlp.probe).not.toHaveBeenCalled();
+    expect(ytdlp.describe).not.toHaveBeenCalled();
   });
 
   it('falls back to yt-dlp when Piped has nothing or throws', async () => {
-    const ytdlp = { probe: vi.fn(async () => ({ title: 'T2', duration: 9, thumbnail: 'https://img.example/2.jpg', url: 'x' })) };
+    const ytdlp = { describe: vi.fn(async () => ({ title: 'T2', channel: 'C2', duration: 9, thumbnail: 'https://img.example/2.jpg' })) };
     for (const piped of [{ getVideoMeta: async () => null }, { getVideoMeta: async () => { throw new Error('down'); } }, null]) {
-      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: null, thumbnail: 'https://img.example/2.jpg', durationSec: 9 });
+      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: 'C2', thumbnail: 'https://img.example/2.jpg', durationSec: 9 });
     }
-    expect(ytdlp.probe).toHaveBeenCalledWith('https://www.youtube.com/watch?v=dQw4w9WgXcQ', expect.objectContaining({ timeoutMs: expect.any(Number) }));
+    expect(ytdlp.describe).toHaveBeenCalledWith('https://www.youtube.com/watch?v=dQw4w9WgXcQ', expect.objectContaining({ timeoutMs: expect.any(Number), signal: expect.any(AbortSignal) }));
   });
 
   it('is null when every rung fails, and a bad id costs nothing', async () => {
     const piped = { getVideoMeta: vi.fn(async () => null) };
-    const ytdlp = { probe: vi.fn(async () => { throw new Error('nope'); }) };
+    const ytdlp = { describe: vi.fn(async () => { throw new Error('nope'); }) };
     expect(await make({ piped, ytdlp }).preview(ID)).toBeNull();
     expect(await make({ piped, ytdlp }).preview('bad id')).toBeNull();
     expect(await make({}).preview(ID)).toBeNull();
@@ -110,14 +110,14 @@ describe('YouTubeSharedVideoSource.preview', () => {
     vi.useFakeTimers();
     try {
       const piped = { getVideoMeta: () => new Promise(() => {}) };
-      const ytdlp = { probe: () => new Promise(() => {}) };
+      const ytdlp = { describe: () => new Promise(() => {}) };
       const pending = make({ piped, ytdlp }).preview(ID);
       await vi.advanceTimersByTimeAsync(3001);
       expect(await pending).toBeNull();
     } finally { vi.useRealTimers(); }
   });
 
-  it('caches a found preview for 10 minutes (injected clock), not a failure', async () => {
+  it('caches a found preview for 10 minutes (injected clock)', async () => {
     let t = 1_000;
     const piped = { getVideoMeta: vi.fn(async () => META) };
     const source = make({ piped, now: () => t });
@@ -128,12 +128,80 @@ describe('YouTubeSharedVideoSource.preview', () => {
     t += 2 * 60_000;
     await source.preview(ID);
     expect(piped.getVideoMeta).toHaveBeenCalledTimes(2);
+  });
 
-    const failing = { getVideoMeta: vi.fn(async () => null) };
-    const other = make({ piped: failing, now: () => t });
-    await other.preview(ID);
-    await other.preview(ID);
-    expect(failing.getVideoMeta).toHaveBeenCalledTimes(2);
+  it('ten calls for one failing id start one lookup per negative window (45 s)', async () => {
+    let t = 1_000;
+    const piped = { getVideoMeta: vi.fn(async () => null) };
+    const ytdlp = { describe: vi.fn(async () => { throw new Error('nope'); }) };
+    const source = make({ piped, ytdlp, now: () => t });
+    for (let i = 0; i < 10; i += 1) expect(await source.preview(ID)).toBeNull();
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(1);
+    expect(ytdlp.describe).toHaveBeenCalledTimes(1);
+    t += 44_000;
+    await source.preview(ID);
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(1);
+    t += 2_000;
+    await source.preview(ID);
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(2);
+  });
+
+  it('a budget that runs out is null, kills the yt-dlp run, and leaves no positive cache entry', async () => {
+    vi.useFakeTimers();
+    try {
+      let t = 1_000;
+      let seen;
+      const ytdlp = { describe: vi.fn((_u, { signal }) => { seen = signal; return new Promise(() => {}); }) };
+      const source = make({ ytdlp, now: () => t });
+      const pending = source.preview(ID);
+      await vi.advanceTimersByTimeAsync(3001);
+      expect(await pending).toBeNull();
+      expect(seen.aborted).toBe(true);
+      // Not a found entry: after the negative window it is looked up again.
+      t += 46_000;
+      const again = source.preview(ID);
+      await vi.advanceTimersByTimeAsync(3001);
+      expect(await again).toBeNull();
+      expect(ytdlp.describe).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('gives the yt-dlp run only what is left of the budget', async () => {
+    const piped = { getVideoMeta: async () => { await new Promise((r) => setTimeout(r, 40)); return null; } };
+    const ytdlp = { describe: vi.fn(async () => null) };
+    await make({ piped, ytdlp, budgetMs: 200 }).preview(ID);
+    const { timeoutMs } = ytdlp.describe.mock.calls[0][1];
+    expect(timeoutMs).toBeLessThan(200);
+    expect(timeoutMs).toBeGreaterThan(0);
+  });
+
+  it('at most two yt-dlp runs at once; the third lookup gets null without starting one', async () => {
+    const release = [];
+    const ytdlp = { describe: vi.fn(() => new Promise((resolve) => { release.push(() => resolve({ title: 'T', channel: 'C' })); })) };
+    const source = make({ ytdlp });
+    const ids = ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc'];
+    const results = ids.map((i) => source.preview(i));
+    expect(await results[2]).toBeNull();
+    expect(ytdlp.describe).toHaveBeenCalledTimes(2);
+    release.forEach((r) => r());
+    expect((await results[0]).title).toBe('T');
+    // A slot is free again for a new id.
+    const next = source.preview('ddddddddddd');
+    release.at(-1)();
+    expect((await next)?.title).toBe('T');
+  });
+
+  it('a yt-dlp rung that yields a channel survives a video with no playable format', async () => {
+    // describe() needs no playable format: it answers for a live or age-gated video
+    const ytdlp = { describe: vi.fn(async () => ({ title: 'Live now', channel: 'A channel', thumbnail: null, duration: null })) };
+    expect(await make({ ytdlp }).preview(ID)).toEqual({ title: 'Live now', channel: 'A channel', thumbnail: ytimgThumbnail(ID), durationSec: null });
+  });
+
+  it('keeps an https public thumbnail, and derives the ytimg still from the id otherwise', async () => {
+    const piped = { getVideoMeta: async () => ({ ...META, thumbnailUrl: 'http://piped.lan:8080/proxy/x.jpg' }) };
+    expect((await make({ piped }).preview(ID)).thumbnail).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+    expect(make({}).fallbackThumbnail(ID)).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+    expect(make({}).fallbackThumbnail('bad id')).toBeNull();
   });
 
   it('shares one lookup between concurrent callers', async () => {
@@ -141,5 +209,34 @@ describe('YouTubeSharedVideoSource.preview', () => {
     const source = make({ piped });
     await Promise.all([source.preview(ID), source.preview(ID)]);
     expect(piped.getVideoMeta).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('thumbnail scheme and host rule', () => {
+  const ID = 'dQw4w9WgXcQ';
+  const STILL = `https://i.ytimg.com/vi/${ID}/hqdefault.jpg`;
+  it.each([
+    ['https://i.ytimg.com/vi/x/hq.jpg', 'https://i.ytimg.com/vi/x/hq.jpg'],
+    ['https://piped.example.org/proxy/a.jpg?host=i.ytimg.com', 'https://piped.example.org/proxy/a.jpg?host=i.ytimg.com'],
+    ['http://i.ytimg.com/vi/x/hq.jpg', STILL],
+    ['https://piped/proxy/a.jpg', STILL],
+    ['https://piped.lan/proxy/a.jpg', STILL],
+    ['https://nas.local/a.jpg', STILL],
+    ['https://localhost/a.jpg', STILL],
+    ['https://127.0.0.1/a.jpg', STILL],
+    ['https://10.0.0.5/a.jpg', STILL],
+    ['https://192.168.1.2/a.jpg', STILL],
+    ['https://172.16.0.1/a.jpg', STILL],
+    ['https://169.254.1.1/a.jpg', STILL],
+    ['https://[::1]/a.jpg', STILL],
+    ['data:image/png;base64,AAAA', STILL],
+    ['javascript:alert(1)', STILL],
+    ['not a url', STILL],
+    ['', STILL], [null, STILL], [undefined, STILL],
+  ])('%j', (raw, expected) => expect(safeThumbnail(raw, ID)).toBe(expected));
+
+  it('knows private hosts', () => {
+    for (const h of ['localhost', 'a.local', 'x', '10.1.2.3', '172.31.0.1', '100.64.0.1', '[fe80::1]']) expect(isPrivateHost(h)).toBe(true);
+    for (const h of ['i.ytimg.com', '172.32.0.1', '8.8.8.8', 'piped.example.org']) expect(isPrivateHost(h)).toBe(false);
   });
 });

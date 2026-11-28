@@ -149,8 +149,14 @@ export class PlaySharedVideo {
     const p = await this.#safePreview(found.source, found.sourceId);
     return {
       kind: 'video', provider: found.provider,
-      title: p?.title ?? null, channel: p?.channel ?? null, thumbnail: p?.thumbnail ?? null, durationSec: p?.durationSec ?? null,
+      title: p?.title ?? null, channel: p?.channel ?? null,
+      // Deterministic from the id, so a still exists even when every lookup failed.
+      thumbnail: p?.thumbnail ?? this.#stillOf(found.source, found.sourceId), durationSec: p?.durationSec ?? null,
     };
+  }
+
+  #stillOf(source, sourceId) {
+    try { return source.fallbackThumbnail?.(sourceId) ?? null; } catch { return null; }
   }
 
   async #safePreview(source, sourceId) {
@@ -163,9 +169,10 @@ export class PlaySharedVideo {
   /** The job's title, thumbnail and length from the source, in parallel with the fetch. Never blocks or fails it. */
   async #describe(job, source) {
     const p = await this.#safePreview(source, job.sourceId);
-    if (!p) return;
-    this.#jobs.preview(job.id, p);
-    this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!p.thumbnail });
+    const still = this.#stillOf(source, job.sourceId);
+    if (!p && !still) return;
+    this.#jobs.preview(job.id, { ...(p || {}), thumbnail: p?.thumbnail ?? still });
+    this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!(p?.thumbnail || still) });
   }
 
   /** The job, adopted again from a source after a restart when one still holds its video. */
