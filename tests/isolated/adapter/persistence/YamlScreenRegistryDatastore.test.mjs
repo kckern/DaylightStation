@@ -1,7 +1,7 @@
 // The household screen registry lives beside the household media lists
 // (household[-{id}]/media/screens.yml).
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { YamlScreenRegistryDatastore } from "../../../../__app_modules/media/media/server/adapters/persistence/YamlScreenRegistryDatastore.mjs";
@@ -32,8 +32,12 @@ describe('YamlScreenRegistryDatastore', () => {
     expect(readFileSync(join(dir, 'household', 'media', 'screens.yml'), 'utf8')).toContain('Kitchen tablet');
   });
 
-  test('a malformed file reads as empty rather than throwing', async () => {
-    await store.save({ screens: [], aliases: 'nope' });
-    expect(await store.load()).toEqual({ screens: {}, aliases: {} });
+  // Since 2808000ace a malformed registry is refused, not read as empty: an
+  // empty read would let the next save overwrite the real screens.
+  test('a malformed registry is refused on save and on load, never read as empty', async () => {
+    await expect(store.save({ screens: [], aliases: 'nope' })).rejects.toThrow('Invalid household media screen registry');
+    mkdirSync(join(dir, 'household', 'media'), { recursive: true });
+    writeFileSync(join(dir, 'household', 'media', 'screens.yml'), 'screens: []\naliases: nope\n');
+    await expect(store.load()).rejects.toThrow('Invalid household media screen registry');
   });
 });

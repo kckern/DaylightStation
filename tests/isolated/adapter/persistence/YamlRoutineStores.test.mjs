@@ -16,11 +16,13 @@ describe('routine YAML stores', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  test('history: empty reads [], round-trips runs, drops junk rows', async () => {
+  // Since f5c1cf73d3 a junk row is refused, not silently dropped.
+  test('history: empty reads [], round-trips runs, refuses junk rows', async () => {
     const store = new YamlRoutineHistoryDatastore({ configService });
     expect(await store.load()).toEqual([]);
-    const runs = [{ at: 't', routine: { id: 'r', name: 'R' }, deviceId: 'fleet:x', outcome: 'started' }];
-    await store.save([...runs, null]);
+    const runs = [{ at: '2026-11-20T10:00:00.000Z', routine: { id: 'r', name: 'R' }, deviceId: 'fleet:x', outcome: 'started' }];
+    await expect(store.save([...runs, null])).rejects.toThrow('Invalid household routine history');
+    await store.save(runs);
     expect(await store.load()).toEqual(runs);
     expect(existsSync(join(dir, 'household', 'history', 'media-routines.yml'))).toBe(true);
   });
