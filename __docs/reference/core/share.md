@@ -245,7 +245,13 @@ position 0 for the whole share and the end could not complete
 `currentItem.share: { jobId, state, progress }` until the hold lifts; then the
 element's own state and time (`__docs/reference/media/media-app-technical.md`
 §9.2). No startup deadline runs during the hold, so a slow fetch never remounts
-the Player and restarts the scene.
+the Player and restarts the scene. The intro bounds the hold itself instead: a
+status route that keeps failing (any non-2xx other than 404, or a poll that
+throws) for 60 s (`SHARE_FAILING_GIVE_UP_MS`, longer than a backend restart)
+counts as gone, like a 404 for 6 s, and the failed scene then abandon runs. A
+2xx answer starts the bound over. The hold belongs to the item it was made
+for: when the queue moves on, the Player neither publishes it nor keeps the
+deadline off.
 
 All carry `title`, `thumbnail`, `duration` (seconds) and `metadata.channel` from the job
 (`Shared video` only when none is known), `metadata.ephemeral: true`,

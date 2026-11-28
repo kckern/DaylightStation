@@ -1923,13 +1923,23 @@ const Player = forwardRef(function Player(props, ref) {
   // still being fetched: SinglePlayer onRequestHold). The session bridge reads
   // it through getRequestHold, and no startup deadline runs while it holds:
   // nothing was asked to play yet, so a reload would only restart the intro.
+  // A hold belongs to the item it was made for: once the queue moves on
+  // (a keyed remount), a hold the outgoing SinglePlayer never withdrew holds
+  // nothing, so neither the published hold nor the deadline gate keep it.
   const requestHoldRef = useRef(null);
-  const [requestHeld, setRequestHeld] = useState(false);
+  const requestedContentIdRef = useRef(requestedRendererContentId);
+  requestedContentIdRef.current = requestedRendererContentId;
+  const [requestHold, setRequestHold] = useState(null);
+  const requestHeld = Boolean(requestHold && requestHold.contentId === requestedRendererContentId);
+  const readRequestHold = () => {
+    const hold = requestHoldRef.current;
+    return hold && hold.contentId === requestedContentIdRef.current ? { ...hold } : null;
+  };
   const handleRequestHold = useCallback((hold) => {
     const prev = requestHoldRef.current;
     const next = hold && typeof hold === 'object' ? { ...hold } : null;
     requestHoldRef.current = next;
-    setRequestHeld(Boolean(next));
+    setRequestHold(next);
     if (Boolean(prev) !== Boolean(next)) {
       playbackLog(next ? 'request-hold.start' : 'request-hold.end', {
         contentId: next?.contentId ?? prev?.contentId ?? null,
@@ -2749,7 +2759,7 @@ const Player = forwardRef(function Player(props, ref) {
     getPlaybackRate: () => sessionPlaybackRate,
     getMediaElement: _getMediaElFallback,
     // What the installed intro holds this title's play request for, or null.
-    getRequestHold: () => (requestHoldRef.current ? { ...requestHoldRef.current } : null),
+    getRequestHold: readRequestHold,
     getMountedContentId: () => {
       const el = _getMediaElFallback();
       if (!el || typeof el !== 'object') return null;

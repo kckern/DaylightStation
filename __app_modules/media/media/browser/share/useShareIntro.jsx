@@ -11,8 +11,8 @@
  * fallback: the same video from the source's stream) the hold lifts, the
  * Player fetches the `share:` item and the lines meet as the video starts.
  *
- * A failed job, or one the server no longer has (an app restart lost it),
- * shows the failed scene for SHARE_FAILED_SHOW_MS and then ABANDONS the play
+ * A failed job, one the server no longer has (an app restart lost it), or a
+ * status route that keeps failing for SHARE_FAILING_GIVE_UP_MS, shows the failed scene for SHARE_FAILED_SHOW_MS and then ABANDONS the play
  * (`abandon`: the Player advances past it), so the screen never waits on a
  * share that cannot come. The backend's stop is only the backstop.
  *
@@ -36,6 +36,13 @@ export const SHARE_POLL_MS = 700;
 export const SHARE_MIN_HOLD_MS = 900;
 /** A job the server no longer knows (it restarted and nobody holds the video) counts as failed after this long. */
 const GONE_AFTER_MS = 6000;
+/**
+ * A status route that keeps failing (a 5xx, or a poll that throws) counts as
+ * gone after this long. It outlasts a backend restart. While the intro holds
+ * the request no startup deadline runs, so without this bound the screen would
+ * sit on the scene, reporting `loading`, for as long as the route failed.
+ */
+export const SHARE_FAILING_GIVE_UP_MS = 60_000;
 /** The failed scene shows this long, then the play is abandoned. */
 export const SHARE_FAILED_SHOW_MS = 5000;
 
@@ -63,25 +70,37 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
     let timer = null;
     let logoFor = null;
     let goneSince = null;
+    let failingSince = null;
     setState({ key: jobId, job: null, logo: null, gone: false });
     logger().info('share-intro.start', { jobId });
+    const giveUp = (reason, detail = {}) => {
+      if (!cancelled) setState((s) => ({ ...s, key: jobId, gone: true }));
+      logger().warn('share-intro.gone', { jobId, reason, ...detail });
+    };
     const tick = async () => {
       let job = null;
+      let failure = null;
       try {
         const r = await daylightApiResponse(`/api/v1/share/jobs/${jobId}`);
         if (r.status === 404) {
+          failingSince = null;
           goneSince ??= Date.now();
-          if (Date.now() - goneSince >= GONE_AFTER_MS) {
-            if (!cancelled) setState((s) => ({ ...s, key: jobId, gone: true }));
-            logger().warn('share-intro.gone', { jobId });
-            return;
-          }
+          if (Date.now() - goneSince >= GONE_AFTER_MS) { giveUp('not-found'); return; }
         } else if (r.ok) {
           job = await r.json();
           goneSince = null;
+          failingSince = null;
+        } else {
+          failure = { status: r.status };
         }
       } catch (error) {
-        logger().sampled('share-intro.poll-failed', { jobId, error: error?.message }, { maxPerMinute: 6 });
+        failure = { error: error?.message ?? String(error) };
+      }
+      if (failure) {
+        failingSince ??= Date.now();
+        const failingForMs = Date.now() - failingSince;
+        logger().sampled('share-intro.poll-failed', { jobId, ...failure, failingForMs }, { maxPerMinute: 6 });
+        if (failingForMs >= SHARE_FAILING_GIVE_UP_MS) { giveUp('status-failing', { ...failure, failingForMs }); return; }
       }
       if (cancelled) return;
       if (job) {
