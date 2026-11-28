@@ -1773,8 +1773,8 @@ public class NowPlayingActivity extends Activity {
             playId = s.mediaId;
             playShuffle = shuffle;
             // Continue watching's resume and Play from the start: the flag and the place come with the tap.
-            playVideo = intent.getBooleanExtra(Starting.EXTRA_VIDEO, false) && !shuffle;
-            playAt = intent.hasExtra(Starting.EXTRA_AT) ? intent.getLongExtra(Starting.EXTRA_AT, -1) : -1;
+            playVideo = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
+            playAt = Starting.playAt(intent.hasExtra(Starting.EXTRA_AT), intent.getLongExtra(Starting.EXTRA_AT, -1));
             playPending();
         }
         render();

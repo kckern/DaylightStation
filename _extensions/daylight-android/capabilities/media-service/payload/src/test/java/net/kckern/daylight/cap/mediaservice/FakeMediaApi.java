@@ -86,7 +86,11 @@ class FakeMediaApi implements MediaApi {
         hides.add((hidden ? "+" : "-") + contentId);
     }
     volatile int carryStatus;
+    /** Run while a carry-on answer is being fetched (a hide that lands mid-read). */
+    volatile Runnable duringCarryOn;
     @Override public JSONObject carryOn(int limit) throws Exception {
+        Runnable during = duringCarryOn;
+        if (during != null) during.run();
         if (carryStatus > 0) { calls.add("carryOn " + limit); throw new Refused("carry-on", carryStatus); }
         return answer("carry-on", "carryOn " + limit);
     }

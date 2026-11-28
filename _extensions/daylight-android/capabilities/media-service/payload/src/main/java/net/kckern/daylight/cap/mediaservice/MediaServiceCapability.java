@@ -478,7 +478,9 @@ public final class MediaServiceCapability implements Capability {
                     api.markWatched(cid, finished);
                     done++;
                 }
-                watching.clear();
+                for (int i = 0; ids != null && i < ids.length() && i < 200; i++) {
+                    if (ContentId.valid(ids.optString(i))) watchingChanged(ids.optString(i), finished);
+                }
                 cache.invalidatePrefix(BrowseCache.VIDEO_PREFIX);
                 return new Outcome(200, Replies.ok().put("marked", done));
             }
@@ -1698,7 +1700,7 @@ public final class MediaServiceCapability implements Capability {
             branch = "kinds";
             LibraryKinds kinds = kinds();
             branch = "groups";
-            body = Lookup.groups(found, backend, 5, kinds, surface);
+            body = Lookup.groups(found, backend, 5, kinds, surface, LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES) ? videoSections() : null);
             health.answered();
             // An author found by name shows their books too (at most two authors, eight books
             // each), the authors asked at once rather than one after the other (audit).
@@ -1797,7 +1799,7 @@ public final class MediaServiceCapability implements Capability {
         boolean hidden = request.optBoolean("hidden", true);
         if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", true));
         if (hidden) hides().hide(id, clock.getAsLong()); else hides().unhide(id, clock.getAsLong());
-        watching.clear();
+        watchingChanged(id, hidden);
         boolean sent = flushHides();
         return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", sent));
     }
@@ -1818,7 +1820,37 @@ public final class MediaServiceCapability implements Capability {
         synchronized void clear() { rows = null; }
     }
 
+    static final int CARRY_ON_ASK = 60;
     private final WatchingMemo watching = new WatchingMemo();
+    /** Bumped by every hide and mark: an answer fetched across one is not remembered (home may not have heard it yet). */
+    private final java.util.concurrent.atomic.AtomicLong watchingGen = new java.util.concurrent.atomic.AtomicLong();
+    /** Rows taken out here a moment ago (hidden or marked watched), kept out of the answer until home has surely heard. */
+    private final java.util.Map<String, Long> gone = new java.util.concurrent.ConcurrentHashMap<>();
+    static final long GONE_MS = 120_000;
+
+    private void watchingChanged(String contentId, boolean taken) {
+        watchingGen.incrementAndGet();
+        watching.clear();
+        if (taken) gone.put(contentId, clock.getAsLong()); else gone.remove(contentId);
+    }
+
+    /** The video libraries (movie and show sections) of home's libraries answer, for 10 minutes; null when home has not said. */
+    private volatile VideoSections videoSections;
+    private volatile long videoSectionsAt;
+
+    private VideoSections videoSections() {
+        long now = clock.getAsLong();
+        VideoSections v = videoSections;
+        if (v != null && now - videoSectionsAt < KINDS_MS) return v;
+        try {
+            v = VideoSections.of(api.libraries());
+            videoSections = v;
+            videoSectionsAt = now;
+            return v;
+        } catch (Exception unavailable) {
+            return v;   // the last answer, or none
+        }
+    }
 
     /**
      * Continue watching (Phase B2): the films and episodes left unfinished, from home's carry-on
@@ -1833,10 +1865,14 @@ public final class MediaServiceCapability implements Capability {
         JSONArray rows = watching.get(clock.getAsLong());
         boolean offline = false;
         if (rows == null) {
+            final long generation = watchingGen.get();
             try {
-                rows = ContinueWatching.rows(api.carryOn(20), backend, 20);
+                // Home's cap is 200 and the answer is shared with long audio: ask for a good many so a shelf of open books does not crowd video out.
+                JSONObject answer = api.carryOn(CARRY_ON_ASK);
+                rows = ContinueWatching.rows(answer, backend, CARRY_ON_ASK, videoSections(), kinds());
                 health.answered();
-                watching.put(rows, clock.getAsLong());
+                // A hide or mark that happened while this was on its way is not in it yet: not remembered.
+                if (generation == watchingGen.get()) watching.put(rows, clock.getAsLong());
             } catch (MediaApi.Refused refused) {
                 if (refused.status == 404) rows = new JSONArray();
                 else if (refused.status >= 500) { health.failed(clock.getAsLong()); rows = new JSONArray(); offline = true; }
@@ -1848,7 +1884,14 @@ public final class MediaServiceCapability implements Capability {
             }
         }
         JSONArray shown = new JSONArray();
-        JSONArray visible = hides().filter(rows);
+        long nowMs = clock.getAsLong();
+        gone.values().removeIf(at -> nowMs - at > GONE_MS);
+        JSONArray visible = new JSONArray();
+        JSONArray notHidden = hides().filter(rows);
+        for (int i = 0; i < notHidden.length(); i++) {
+            JSONObject r = notHidden.optJSONObject(i);
+            if (r != null && !gone.containsKey(r.optString("contentId"))) visible.put(r);
+        }
         for (int i = 0; i < visible.length() && i < limit; i++) shown.put(visible.get(i));
         return new Outcome(200, Replies.ok().put("items", shown).put("offline", offline));
     }

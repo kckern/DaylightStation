@@ -31,6 +31,12 @@ final class Starting {
     static final String EXTRA_VIDEO = "starting.video";
     /** With EXTRA_PLAY: start at this place, in milliseconds (0 = from the start); absent = where home says it was left. */
     static final String EXTRA_AT = "starting.at";
+    /** A video tap plays as video; a video is never shuffled. */
+    static boolean playsAsVideo(boolean videoExtra, boolean shuffle) { return videoExtra && !shuffle; }
+
+    /** The place to start at in ms: 0 is "from the start" and is kept; absent (or negative) is -1, where home says. */
+    static long playAt(boolean hasExtra, long value) { return hasExtra && value >= 0 ? value : -1; }
+
     /** The tapped item is long (a book, a talk): its chapter line is reserved from the first frame. */
     static final String EXTRA_LONG = "starting.long";
     /**

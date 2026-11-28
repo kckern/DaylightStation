@@ -227,4 +227,21 @@ public class StartingTest {
         assertEquals("A clip", s.title);
         assertNotEquals("a share failure is not the player's failed phase", Starting.Phase.FAILED, s.phase(1));
     }
+
+    /** The Play tab (another capability) sets these by name: the names are a contract, and the decisions behind them are pure. */
+    @Test public void theVideoAndPlaceExtrasAreTheNamesTheHomeTabSets() {
+        assertEquals("starting.video", Starting.EXTRA_VIDEO);
+        assertEquals("starting.at", Starting.EXTRA_AT);
+        assertEquals("starting.play", Starting.EXTRA_PLAY);
+    }
+
+    @Test public void aVideoTapIsVideoAndNeverShuffledAndAZeroPlaceIsKept() {
+        assertTrue(Starting.playsAsVideo(true, false));
+        assertFalse("a video is never shuffled", Starting.playsAsVideo(true, true));
+        assertFalse(Starting.playsAsVideo(false, false));
+        assertEquals("from the start is 0, not absent", 0, Starting.playAt(true, 0));
+        assertEquals(90_000, Starting.playAt(true, 90_000));
+        assertEquals("absent means where home says", -1, Starting.playAt(false, 0));
+        assertEquals(-1, Starting.playAt(true, -5));
+    }
 }

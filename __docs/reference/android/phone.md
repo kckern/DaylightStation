@@ -1557,7 +1557,9 @@ One screen, `BrowseActivity` (not exported), in three modes:
   drops shows and seasons as it drops films). A film (hub search's `metadata.type: movie`)
   and a show (`show`) are video rows like the Movies and Shows levels': cover, title,
   "year · library" (for example "2011 · Films"), and a tap opens its page, which has Play;
-  episodes and seasons are not listed, they are reached through their show. Tracks is music only: a book part is under Books and
+  episodes and seasons are not listed, they are reached through their show; a film or show found in
+  a library the phone does not list as video (a concert video in Music) is not offered, since it
+  has no page to open (when home's libraries answer is unavailable, all are offered). Tracks is music only: a book part is under Books and
   a lecture under Talks and courses. An author is in Books (with their books first), a
   speaker in Talks and courses; Artists is music artists. The last ten searches show under
   an empty box (kept on the phone; Clear recent searches). No home: the kept collections
@@ -1591,7 +1593,21 @@ One screen, `BrowseActivity` (not exported), in three modes:
   removed list, `continue-hide`, with Undo for 6 s; the phone keeps a hide home has not heard
   and the row stays gone). The rules differ from Continue listening on purpose: no listened
   time and no 20-minute minimum; video never appears in Continue listening and audio never
-  here. Offline the section is not drawn at all (a video is not kept on the phone), and a
+  here. Details that matter: home sends an episode's season as a bare key (`parentId: 900`, maybe a
+  number), which the phone qualifies with the episode's source so the season queues
+  (`p:plex:7|plex:900`); a row is kept only when its library (`librarySectionID` / `librarySectionTitle`)
+  is one of the Plex video libraries (movie or show sections of the libraries answer), or, with that list
+  unavailable, when home's audio kinds do not name it music, books or talks (a concert video in Music
+  and a podcast typed episode stay out); the phone asks home for 60 rows (the route caps at 200) so a
+  shelf of open audiobooks does not crowd video out, and shows at most six; recency is parsed to a
+  time (ISO with an offset or `Z`, or the household store's "yyyy-MM-dd HH:mm:ss" read as UTC), never
+  compared as text. A hide or mark that lands while carry-on is being fetched is not remembered
+  (a generation count) and the row is kept out of answers for two minutes, and on the Play tab a
+  row just taken out is held out of a refresh for eight seconds, so it never flashes back; Undo and a
+  failed write put it back in its old place, and an Undo that fails says so and removes it again.
+  Marking an episode watched may surface the next episode as an "Up next" offer after the next
+  refresh. An offline reply clears the stored rows. The section fades in when it arrives after the
+  tab was drawn. Offline the section is not drawn at all (a video is not kept on the phone), and a
   home older than the route draws none: never an empty heading and never an error line on
   the Play tab.
 - **Movies and Shows** (the same Library, after the audio libraries and before the

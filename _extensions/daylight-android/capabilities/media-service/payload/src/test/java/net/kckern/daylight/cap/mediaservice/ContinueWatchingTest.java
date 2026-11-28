@@ -16,7 +16,7 @@ public class ContinueWatchingTest {
 
     private static JSONObject episode(String id, String show, String title, int season, int number, long playhead, long duration, String lastPlayed) throws Exception {
         return movie(id, title, playhead, duration, lastPlayed).put("type", "episode").put("grandparentTitle", show)
-                .put("parentIndex", season).put("itemIndex", number).put("parentId", "plex:900");
+                .put("parentIndex", season).put("itemIndex", number).put("parentId", "900");
     }
 
     private static JSONArray rows(JSONObject... items) throws Exception {
@@ -91,7 +91,7 @@ public class ContinueWatchingTest {
         assertEquals("S1 E3 · 32 min left", r.getString("subtitle"));
         assertEquals("episode", r.getString("kind"));
         assertEquals("The Pilot", r.getString("episodeTitle"));
-        assertEquals("the season queues, the episode is where it starts", "p:plex:7|plex:900", r.getString("id"));
+        assertEquals("the backend sends the season bare (parentRatingKey): the phone qualifies it with the episode's source", "p:plex:7|plex:900", r.getString("id"));
         assertEquals("Sample Show, S1 E3, The Pilot, 32 minutes left", r.getString("spoken"));
     }
 
@@ -154,5 +154,85 @@ public class ContinueWatchingTest {
 
     @Test public void noBackendMeansNoCoverUrlNotACrash() throws Exception {
         assertFalse(rows(movie("plex:1", "A", 10, 100, "2026-11-01 10:00:00")).getJSONObject(0).has("art"));
+    }
+
+    @Test public void aNumericOrAlreadyQualifiedOrBadParentIdIsHandled() throws Exception {
+        assertEquals("a JSON number", "p:plex:7|plex:900",
+                rows(episode("plex:7", "S", "E", 1, 1, 10, 100, "2026-11-01 10:00:00").put("parentId", 900)).getJSONObject(0).getString("id"));
+        assertEquals("already qualified", "p:plex:7|plex:900",
+                rows(episode("plex:7", "S", "E", 1, 1, 10, 100, "2026-11-01 10:00:00").put("parentId", "plex:900")).getJSONObject(0).getString("id"));
+        assertEquals("a parent that cannot be an id leaves the episode alone", "p:plex:7",
+                rows(episode("plex:7", "S", "E", 1, 1, 10, 100, "2026-11-01 10:00:00").put("parentId", "a|b")).getJSONObject(0).getString("id"));
+        assertEquals("none", "p:plex:7",
+                rows(episode("plex:7", "S", "E", 1, 1, 10, 100, "2026-11-01 10:00:00").put("parentId", JSONObject.NULL)).getJSONObject(0).getString("id"));
+    }
+
+    /** A carry-on row as the backend sends it: bare numeric parentId, the library, reason unfinished with spots. */
+    @Test public void aRealShapeRowWorksEndToEnd() throws Exception {
+        JSONObject real = new JSONObject("{\"contentId\":\"plex:7\",\"reason\":\"unfinished\",\"namespaceId\":null,\"lastPlayed\":\"2026-11-20 10:00:00\","
+                + "\"playhead\":600,\"duration\":2520,\"percent\":24,\"finished\":false,\"completedAt\":null,\"playedOn\":null,"
+                + "\"spots\":[{\"deviceId\":\"fleet:tv\",\"playhead\":600,\"lastPlayed\":\"2026-11-20 10:00:00\"}],"
+                + "\"title\":\"The Pilot\",\"thumbnail\":\"/api/v1/proxy/plex/library/metadata/7/thumb/1\",\"type\":\"episode\","
+                + "\"parentTitle\":\"Season 1\",\"grandparentTitle\":\"Sample Show\",\"parentId\":900,\"grandparentId\":800,"
+                + "\"itemIndex\":3,\"parentIndex\":1,\"librarySectionID\":4,\"librarySectionTitle\":\"Series\"}");
+        JSONObject r = rows(real).getJSONObject(0);
+        assertEquals("p:plex:7|plex:900", r.getString("id"));
+        assertEquals("S1 E3 · 32 min left", r.getString("subtitle"));
+    }
+
+    private static JSONObject in(JSONObject item, String id, String title) throws Exception {
+        return item.put("librarySectionID", id).put("librarySectionTitle", title);
+    }
+
+    private static VideoSections libs() throws Exception {
+        return VideoSections.of(new JSONObject("{\"items\":["
+                + "{\"id\":\"plex:library/sections/3/all\",\"title\":\"Films\",\"type\":\"movie\"},"
+                + "{\"id\":\"plex:library/sections/4/all\",\"title\":\"Series\",\"type\":\"show\"},"
+                + "{\"id\":\"plex:library/sections/5/all\",\"title\":\"Music\",\"type\":\"artist\"}]}"));
+    }
+
+    private static JSONArray gated(VideoSections v, LibraryKinds k, JSONObject... items) throws Exception {
+        JSONArray a = new JSONArray();
+        for (JSONObject i : items) a.put(i);
+        return ContinueWatching.rows(new JSONObject().put("items", a), null, 10, v, k);
+    }
+
+    @Test public void onlyRowsInAListedVideoLibraryAreKept() throws Exception {
+        JSONArray out = gated(libs(), null,
+                in(movie("plex:1", "A film", 10, 100, "2026-11-01 10:00:00"), "3", "Films"),
+                in(episode("plex:2", "S", "E", 1, 1, 10, 100, "2026-11-02 10:00:00"), "4", "Series"),
+                in(episode("plex:3", "A podcast", "Ep", 0, 0, 10, 100, "2026-11-03 10:00:00"), "5", "Music"),
+                in(movie("plex:4", "A concert", 10, 100, "2026-11-04 10:00:00"), "5", "Music"),
+                in(movie("plex:5", "By title only", 10, 100, "2026-11-05 10:00:00").put("librarySectionID", JSONObject.NULL), "", "Films"));
+        assertEquals(3, out.length());
+        assertEquals("plex:5", out.getJSONObject(0).getString("contentId"));
+    }
+
+    @Test public void aRowThatNamesNoLibraryIsKeptWhenWeCannotTell() throws Exception {
+        assertEquals(1, gated(libs(), null, movie("plex:1", "A film", 10, 100, "2026-11-01 10:00:00")).length());
+    }
+
+    @Test public void withNoLibrariesAnAudioKindLibraryIsExcludedAndTheRestKept() throws Exception {
+        LibraryKinds kinds = LibraryKinds.of(new JSONObject().put("items", new JSONArray()
+                .put(new JSONObject().put("id", "plex:library/sections/9/all").put("title", "Talks").put("sectionId", "9").put("kind", "talks"))
+                .put(new JSONObject().put("id", "plex:library/sections/5/all").put("title", "Music").put("sectionId", "5").put("kind", "music"))));
+        JSONArray out = gated(null, kinds,
+                in(episode("plex:1", "A talk", "T", 0, 0, 10, 100, "2026-11-01 10:00:00"), "9", "Talks"),
+                in(movie("plex:2", "A concert", 10, 100, "2026-11-02 10:00:00"), "5", "Music"),
+                in(movie("plex:3", "A film", 10, 100, "2026-11-03 10:00:00"), "3", "Films"));
+        assertEquals(1, out.length());
+        assertEquals("plex:3", out.getJSONObject(0).getString("contentId"));
+    }
+
+    @Test public void recencyIsATimeNotAString() throws Exception {
+        // 10:00 in one format vs 09:00 at -08:00 (= 17:00Z, later) and a Z time with fractions
+        JSONArray out = rows(movie("plex:1", "Space", 10, 100, "2026-11-20 10:00:00"),
+                movie("plex:2", "Offset", 10, 100, "2026-11-20T09:00:00-08:00"),
+                movie("plex:3", "Zulu", 10, 100, "2026-11-20T12:00:00.500Z"),
+                movie("plex:4", "Junk", 10, 100, "yesterday"));
+        assertEquals("plex:2", out.getJSONObject(0).getString("contentId"));
+        assertEquals("plex:3", out.getJSONObject(1).getString("contentId"));
+        assertEquals("plex:1", out.getJSONObject(2).getString("contentId"));
+        assertEquals("plex:4", out.getJSONObject(3).getString("contentId"));
     }
 }

@@ -170,6 +170,14 @@ final class Lookup {
      * Books; any other surface, and none, is audio only (LibraryKinds.visibleIn).
      */
     static JSONObject groups(JSONObject response, Backend backend, int perGroup, LibraryKinds kinds, String surface) throws JSONException {
+        return groups(response, backend, perGroup, kinds, surface, null);
+    }
+
+    /**
+     * {@code videoLibraries}: when it lists any, a film or show found in another library (a concert
+     * video in Music) is not offered, since the phone has no page to open it in. Without it, all are.
+     */
+    static JSONObject groups(JSONObject response, Backend backend, int perGroup, LibraryKinds kinds, String surface, VideoSections videoLibraries) throws JSONException {
         boolean video = LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES);
         JSONArray[] buckets = new JSONArray[GROUPS.length];
         int[] more = new int[GROUPS.length];
@@ -180,6 +188,7 @@ final class Lookup {
             if (item == null) continue;
             String id = Json.str(item, "id"), title = Json.str(item, "title");
             String videoKind = video ? videoKindOf(item) : null;
+            if (videoKind != null && videoLibraries != null && videoLibraries.any() && !videoLibraries.holds(item)) continue;
             String kind = videoKind != null ? videoKind : kindOf(item, kinds);
             String group = videoKind != null ? ("movie".equals(videoKind) ? "movies" : "shows") : groupOfKind(kind);
             if (group == null || !ContentId.valid(id) || title.isEmpty()) continue;

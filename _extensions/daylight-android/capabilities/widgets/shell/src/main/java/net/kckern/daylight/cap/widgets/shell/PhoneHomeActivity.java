@@ -1282,6 +1282,11 @@ public class PhoneHomeActivity extends Activity {
      * rows and there is a connection: a video is not kept on the phone, so offline there is
      * nothing to resume and nothing is drawn (never an empty heading, never an error line).
      */
+    /** Rows taken out a moment ago, kept out of any refresh until home has surely heard (WatchingRows.Held). */
+    private final WatchingRows.Held watchingHeld = new WatchingRows.Held();
+    /** Where each taken-out row was, so an Undo or a revert puts it back there. */
+    private final java.util.Map<String, Integer> watchingWas = new java.util.HashMap<>();
+
     private void loadWatching(LinearLayout into) {
         android.content.SharedPreferences cache = getSharedPreferences("daylight.home", MODE_PRIVATE);
         fillWatching(into, cache.getString("watching", ""));
@@ -1293,19 +1298,27 @@ public class PhoneHomeActivity extends Activity {
             // A refusal is not "nothing to continue": what is drawn stays.
             if (items == null || into.getParent() == null) return;
             // Offline: nothing to play, nothing drawn, and the last answer is not kept as if it were fresh.
-            if (reply.optBoolean("offline", false)) { fillWatching(into, ""); return; }
-            String now = items.toString();
+            if (reply.optBoolean("offline", false)) {
+                cache.edit().remove("watching").apply();
+                fillWatching(into, "");
+                return;
+            }
+            // A refresh that crossed a mark or a remove still in flight must not bring that row back for a moment.
+            String now = watchingHeld.filter(items, android.os.SystemClock.elapsedRealtime()).toString();
             cache.edit().putString("watching", now).apply();
             fillWatching(into, now);
         }, failure -> { /* nothing to continue is not an error: the last answer stays */ });
     }
 
     private void fillWatching(LinearLayout into, String json) {
+        boolean wasEmpty = into.getChildCount() == 0;
         into.removeAllViews();
         org.json.JSONArray items;
         try { items = json == null || json.isEmpty() ? new org.json.JSONArray() : new org.json.JSONArray(json); }
         catch (Exception unreadable) { return; }
         if (!WatchingRows.drawn(online(), items)) return;
+        // The section arriving after the tab was drawn fades in rather than snapping the rows below it down.
+        if (wasEmpty) { into.setAlpha(0f); into.animate().alpha(1f).setDuration(180).start(); }
         TextView heading = label("Continue watching", Type.TITLE, t.ink);
         heading.setPadding(0, dp(10), 0, dp(4));
         into.addView(heading);
@@ -1420,7 +1433,15 @@ public class PhoneHomeActivity extends Activity {
         android.content.SharedPreferences cache = getSharedPreferences("daylight.home", MODE_PRIVATE);
         org.json.JSONArray all;
         try { all = new org.json.JSONArray(cache.getString("watching", "[]")); } catch (Exception unreadable) { return; }
-        org.json.JSONArray now = gone ? WatchingRows.without(all, item.optString("contentId")) : WatchingRows.with(all, item);
+        String cid = item.optString("contentId");
+        if (gone) {
+            watchingWas.put(cid, Math.max(0, WatchingRows.indexOf(all, cid)));
+            watchingHeld.hold(cid, android.os.SystemClock.elapsedRealtime());
+        } else {
+            watchingHeld.release(cid);
+        }
+        org.json.JSONArray now = gone ? WatchingRows.without(all, cid)
+                : WatchingRows.with(all, item, watchingWas.containsKey(cid) ? watchingWas.get(cid) : 0);
         cache.edit().putString("watching", now.toString()).apply();
         if (watchingBox != null) fillWatching(watchingBox, now.toString());
     }
@@ -1435,6 +1456,7 @@ public class PhoneHomeActivity extends Activity {
         call("media", body.toString(), reply -> { }, failure -> {
             // The payload did not take it: the row comes back rather than being gone on this screen alone.
             if (hidden) { withoutWatching(item, false); toast("Can't remove it now: " + failure); }
+            else { withoutWatching(item, true); toast("Can't bring it back now: " + failure); }
         });
         if (hidden) snack("Removed from Continue watching", () -> hideFromWatching(item, false));
     }

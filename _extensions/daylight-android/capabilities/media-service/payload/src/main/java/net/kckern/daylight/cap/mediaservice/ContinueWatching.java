@@ -35,8 +35,17 @@ final class ContinueWatching {
      * playhead, duration, upNext, art?, spoken}.
      */
     static JSONArray rows(JSONObject answer, Backend backend, int limit) throws JSONException {
+        return rows(answer, backend, limit, null, null);
+    }
+
+    /**
+     * {@code videoLibraries}: when it lists any, only rows in those libraries stay (a concert video in a
+     * music library, a podcast typed episode, are not video the phone opens a page for). Without them,
+     * {@code kinds} (home's audio library kinds) drops rows whose library it names as music, books or talks.
+     */
+    static JSONArray rows(JSONObject answer, Backend backend, int limit, VideoSections videoLibraries, LibraryKinds kinds) throws JSONException {
         List<JSONObject> kept = new ArrayList<>();
-        List<String> keys = new ArrayList<>();
+        List<Long> keys = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         JSONArray items = answer == null ? null : answer.optJSONArray("items");
         for (int i = 0; items != null && i < items.length(); i++) {
@@ -47,6 +56,8 @@ final class ContinueWatching {
             // Long audio carries a play id of its own and a part: not for here, whatever its type says.
             if (!Json.str(item, "playContentId").isEmpty()) continue;
             if (item.optBoolean("finished", false) || !Json.str(item, "completedAt").isEmpty()) continue;
+            if (videoLibraries != null && videoLibraries.any()) { if (!videoLibraries.holds(item)) continue; }
+            else if (kinds != null && kinds.knownKindOfItem(item) != null) continue;
             String id = Json.str(item, "contentId");
             String title = Json.str(item, "title");
             if (!ContentId.valid(id) || title.isEmpty() || !seen.add(id)) continue;
@@ -56,19 +67,28 @@ final class ContinueWatching {
         // Newest first; a row with no time at all goes last. Stable, so equal rows keep home's order.
         Integer[] order = new Integer[kept.size()];
         for (int i = 0; i < order.length; i++) order[i] = i;
-        java.util.Arrays.sort(order, (a, b) -> keys.get(b).compareTo(keys.get(a)));
+        java.util.Arrays.sort(order, (a, b) -> Long.compare(keys.get(b), keys.get(a)));
         JSONArray out = new JSONArray();
         for (int i = 0; i < order.length && out.length() < Math.max(0, limit); i++) out.put(kept.get(order[i]));
         return out;
     }
 
-    /** When the row was left: the latest spot, else its own time, else (an offer) when the episode before it finished. */
-    private static String recency(JSONObject item) {
+    /** When the row was left, as epoch milliseconds (Long.MIN_VALUE for none): the latest spot, else its own time, else (an offer) when the episode before it finished. */
+    private static long recency(JSONObject item) {
         JSONArray spots = item.optJSONArray("spots");
         JSONObject spot = spots == null ? null : spots.optJSONObject(0);
-        String at = Json.first(spot == null ? "" : Json.str(spot, "lastPlayed"), Json.str(item, "lastPlayed"), Json.str(item, "afterPlayedAt"));
-        // "2026-11-02 10:00:00" and "2026-11-02T10:00:00Z" sort alike.
-        return at.replace(' ', 'T');
+        return epoch(Json.first(spot == null ? "" : Json.str(spot, "lastPlayed"), Json.str(item, "lastPlayed"), Json.str(item, "afterPlayedAt")));
+    }
+
+    /**
+     * A backend timestamp as epoch ms: ISO with Z or an offset, with or without fractions, or the
+     * "yyyy-MM-dd HH:mm:ss" the household store writes (read as UTC). Junk or none is Long.MIN_VALUE (last).
+     */
+    static long epoch(String at) {
+        if (at == null || at.trim().isEmpty()) return Long.MIN_VALUE;
+        String t = at.trim().replace(' ', 'T');
+        try { return java.time.OffsetDateTime.parse(t).toInstant().toEpochMilli(); } catch (RuntimeException notOffset) { /* next */ }
+        try { return java.time.LocalDateTime.parse(t).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(); } catch (RuntimeException notLocal) { return Long.MIN_VALUE; }
     }
 
     private static JSONObject row(JSONObject item, String kind, String id, String title, Backend backend) throws JSONException {
@@ -86,7 +106,9 @@ final class ContinueWatching {
         String label = episode ? VideoRows.episodeLabel(item.optInt("parentIndex", 0), item.optInt("itemIndex", 0)) : "";
         String second = upNext ? "Up next" : left;
         String line = label.isEmpty() ? second : second.isEmpty() ? label : label + " · " + second;
+        // The backend sends the season as a bare rating key ("900", maybe a JSON number): qualified with the episode's source.
         String parent = episode ? Json.str(item, "parentId") : "";
+        if (!parent.isEmpty() && parent.indexOf(':') < 0) parent = id.substring(0, id.indexOf(':')) + ":" + parent;
         JSONObject o = new JSONObject()
                 .put("id", MediaId.leaf(id, ContentId.valid(parent) ? parent : null))
                 .put("contentId", id).put("kind", kind).put("video", true)

@@ -1063,7 +1063,7 @@ public class MediaServiceCapabilityTest {
 
     private static final String CARRY = "{\"items\":["
             + "{\"contentId\":\"plex:101\",\"type\":\"movie\",\"title\":\"Sample Film\",\"playhead\":1500,\"duration\":6000,\"percent\":25,\"lastPlayed\":\"2026-11-20 10:00:00\",\"finished\":false,\"completedAt\":null,\"reason\":\"unfinished\"},"
-            + "{\"contentId\":\"plex:201\",\"type\":\"episode\",\"title\":\"Pilot\",\"grandparentTitle\":\"Sample Show\",\"parentIndex\":1,\"itemIndex\":3,\"parentId\":\"plex:200\",\"playhead\":600,\"duration\":2520,\"percent\":24,\"lastPlayed\":\"2026-11-25 10:00:00\",\"finished\":false,\"reason\":\"unfinished\"},"
+            + "{\"contentId\":\"plex:201\",\"type\":\"episode\",\"title\":\"Pilot\",\"grandparentTitle\":\"Sample Show\",\"parentIndex\":1,\"itemIndex\":3,\"parentId\":200,\"librarySectionID\":4,\"librarySectionTitle\":\"Series\",\"playhead\":600,\"duration\":2520,\"percent\":24,\"lastPlayed\":\"2026-11-25 10:00:00\",\"finished\":false,\"reason\":\"unfinished\"},"
             + "{\"contentId\":\"plex:301\",\"title\":\"A Book\",\"playContentId\":\"plex:302\",\"partIndex\":2,\"kind\":\"books\",\"type\":\"track\",\"playhead\":600,\"duration\":3600,\"lastPlayed\":\"2026-11-26 10:00:00\"}"
             + "],\"nowOn\":[]}";
 
@@ -1072,19 +1072,20 @@ public class MediaServiceCapabilityTest {
     }
 
     @Test public void continueWatchingIsTheVideoRowsOfCarryOnNewestFirst() throws Exception {
-        api.responses.put("carryOn 20", CARRY);
+        api.responses.put("carryOn 60", CARRY);
         JSONObject body = cap.call(new JSONObject().put("op", "continue-watching")).body;
         org.json.JSONArray items = body.getJSONArray("items");
         assertEquals(2, items.length());
         assertEquals("plex:201", items.getJSONObject(0).getString("contentId"));
         assertEquals("S1 E3 · 32 min left", items.getJSONObject(0).getString("subtitle"));
+        assertEquals("the backend's bare numeric parentId becomes the season", "p:plex:201|plex:200", items.getJSONObject(0).getString("id"));
         assertEquals("plex:101", items.getJSONObject(1).getString("contentId"));
         assertFalse(body.getBoolean("offline"));
-        assertTrue(api.calls.contains("carryOn 20"));
+        assertTrue(api.calls.contains("carryOn 60"));
     }
 
     @Test public void continueWatchingNeverTouchesContinueListening() throws Exception {
-        api.responses.put("carryOn 20", CARRY);
+        api.responses.put("carryOn 60", CARRY);
         api.responses.put("continue 12", "{\"items\":[],\"reviewCount\":0}");
         watching();
         for (String c : api.calls) assertFalse("video is not read from the audio route: " + c, c.startsWith("continue "));
@@ -1108,38 +1109,38 @@ public class MediaServiceCapabilityTest {
     }
 
     @Test public void aSecondAskWithinTheMinuteIsAnsweredFromMemory() throws Exception {
-        api.responses.put("carryOn 20", CARRY);
+        api.responses.put("carryOn 60", CARRY);
         watching();
         now += 30_000;
         watching();
-        assertEquals(1, java.util.Collections.frequency(api.calls, "carryOn 20"));
+        assertEquals(1, java.util.Collections.frequency(api.calls, "carryOn 60"));
         now += 31_000;
         watching();
-        assertEquals(2, java.util.Collections.frequency(api.calls, "carryOn 20"));
+        assertEquals(2, java.util.Collections.frequency(api.calls, "carryOn 60"));
     }
 
     @Test public void aRemovedRowStaysGoneEvenBeforeHomeHeardAndTheMemoryIsStale() throws Exception {
-        api.responses.put("carryOn 20", CARRY);
+        api.responses.put("carryOn 60", CARRY);
         watching();
         api.hideStatus = 404;   // home has not got the route yet: the hide waits on the phone
         cap.call(new JSONObject().put("op", "continue-hide").put("contentId", "plex:201").put("hidden", true));
         org.json.JSONArray items = watching();
         assertEquals(1, items.length());
         assertEquals("plex:101", items.getJSONObject(0).getString("contentId"));
-        assertEquals("the hide made the memory stale", 2, java.util.Collections.frequency(api.calls, "carryOn 20"));
+        assertEquals("the hide made the memory stale", 2, java.util.Collections.frequency(api.calls, "carryOn 60"));
     }
 
     @Test public void markingWatchedAsksHomeAgain() throws Exception {
-        api.responses.put("carryOn 20", CARRY);
+        api.responses.put("carryOn 60", CARRY);
         watching();
         cap.call(new JSONObject().put("op", "mark-finished").put("ids", new org.json.JSONArray().put("plex:101")).put("finished", true));
         watching();
-        assertEquals(2, java.util.Collections.frequency(api.calls, "carryOn 20"));
+        assertEquals(2, java.util.Collections.frequency(api.calls, "carryOn 60"));
         assertEquals(java.util.Arrays.asList("plex:101=true"), api.marked);
     }
 
     @Test public void theLimitCutsTheRows() throws Exception {
-        api.responses.put("carryOn 20", CARRY);
+        api.responses.put("carryOn 60", CARRY);
         assertEquals(1, cap.call(new JSONObject().put("op", "continue-watching").put("limit", 1)).body.getJSONArray("items").length());
     }
 
@@ -1201,5 +1202,49 @@ public class MediaServiceCapabilityTest {
         JSONObject r = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("p:plex:401|plex:301"))).body;
         assertEquals("plex:401", r.getJSONArray("tracks").getJSONObject(0).getString("id"));
         assertTrue(r.getJSONArray("tracks").getJSONObject(0).getBoolean("video"));
+    }
+
+    @Test public void aHideThatLandsWhileCarryOnIsBeingFetchedDoesNotComeBack() throws Exception {
+        api.responses.put("carryOn 60", CARRY);
+        api.duringCarryOn = () -> {
+            try { cap.call(new JSONObject().put("op", "continue-hide").put("contentId", "plex:201").put("hidden", true)); }
+            catch (Exception e) { throw new IllegalStateException(e); }
+        };
+        org.json.JSONArray first = watching();
+        api.duringCarryOn = null;
+        for (int i = 0; i < first.length(); i++) assertNotEquals("plex:201", first.getJSONObject(i).getString("contentId"));
+        org.json.JSONArray again = watching();
+        for (int i = 0; i < again.length(); i++) assertNotEquals("home's old answer must not bring it back", "plex:201", again.getJSONObject(i).getString("contentId"));
+        now += 200_000;   // home has long since heard the hide: the tombstone is forgotten, home's answer rules
+        api.responses.put("carryOn 60", "{\"items\":[]}");
+        assertEquals(0, watching().length());
+    }
+
+    @Test public void undoingAHideBringsTheRowBack() throws Exception {
+        api.responses.put("carryOn 60", CARRY);
+        cap.call(new JSONObject().put("op", "continue-hide").put("contentId", "plex:201").put("hidden", true));
+        cap.call(new JSONObject().put("op", "continue-hide").put("contentId", "plex:201").put("hidden", false));
+        assertEquals(2, watching().length());
+    }
+
+    @Test public void rowsInALibraryThatIsNotVideoAreLeftOut() throws Exception {
+        api.responses.put("libraries", "{\"items\":[{\"id\":\"plex:library/sections/4/all\",\"title\":\"Series\",\"type\":\"show\"},"
+                + "{\"id\":\"plex:library/sections/3/all\",\"title\":\"Films\",\"type\":\"movie\"},"
+                + "{\"id\":\"plex:library/sections/5/all\",\"title\":\"Music\",\"type\":\"artist\"}]}");
+        api.responses.put("carryOn 60", CARRY.replace("\"contentId\":\"plex:101\"", "\"librarySectionID\":5,\"librarySectionTitle\":\"Music\",\"contentId\":\"plex:101\""));
+        org.json.JSONArray items = watching();
+        assertEquals(1, items.length());
+        assertEquals("plex:201", items.getJSONObject(0).getString("contentId"));
+    }
+
+    @Test public void aSearchHidesAFilmInALibraryThePhoneDoesNotList() throws Exception {
+        api.responses.put("audioLibraries", "{\"items\":[]}");
+        api.responses.put("libraries", "{\"items\":[{\"id\":\"plex:library/sections/3/all\",\"title\":\"Films\",\"type\":\"movie\"}]}");
+        api.responses.put("search sample 60", "{\"items\":["
+                + "{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"itemType\":\"leaf\",\"metadata\":{\"type\":\"movie\",\"librarySectionTitle\":\"Films\"}},"
+                + "{\"id\":\"plex:102\",\"title\":\"Sample Concert\",\"itemType\":\"leaf\",\"metadata\":{\"type\":\"movie\",\"librarySectionTitle\":\"Music\"}}]}");
+        JSONObject r = cap.call(new JSONObject().put("op", "lookup").put("query", "sample").put("surface", "phone")).body;
+        assertTrue(r.toString().contains("Sample Film"));
+        assertFalse(r.toString().contains("Sample Concert"));
     }
 }

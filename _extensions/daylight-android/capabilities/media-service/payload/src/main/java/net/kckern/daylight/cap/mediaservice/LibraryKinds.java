@@ -58,6 +58,20 @@ final class LibraryKinds {
         return fallback;
     }
 
+    /**
+     * The audio kind home named for the library an item is in, or null when home did not name it
+     * (unlike {@link #ofItem}, which falls back to music for an unknown library).
+     */
+    String knownKindOfItem(JSONObject item) {
+        JSONObject meta = item == null ? null : item.optJSONObject("metadata");
+        JSONObject from = meta != null ? meta : item;
+        if (from == null) return null;
+        String title = Json.first(Json.str(from, "librarySectionTitle"), Json.str(from, "library"), Json.str(item, "librarySectionTitle"));
+        String section = Json.first(Json.str(from, "librarySectionID"), Json.str(item, "librarySectionID"));
+        if (!section.isEmpty() && byId.containsKey(section)) return byId.get(section);
+        return title.isEmpty() ? null : byTitle.get(title.toLowerCase(Locale.ROOT));
+    }
+
     /** The kind of the library an item is in (its metadata's librarySectionID / librarySectionTitle). */
     String ofItem(JSONObject item) {
         JSONObject meta = item == null ? null : item.optJSONObject("metadata");

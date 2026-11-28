@@ -282,4 +282,23 @@ public class LookupTest {
         JSONObject row = Lookup.groups(searchWith(bare), null, 5, KINDS, "phone").getJSONArray("groups").getJSONObject(0).getJSONArray("items").getJSONObject(0);
         assertFalse(row.has("subtitle"));
     }
+
+    private static VideoSections videoLibs() throws Exception {
+        return VideoSections.of(new JSONObject("{\"items\":["
+                + "{\"id\":\"plex:library/sections/3/all\",\"title\":\"Films\",\"type\":\"movie\"},"
+                + "{\"id\":\"plex:library/sections/4/all\",\"title\":\"Series\",\"type\":\"show\"}]}"));
+    }
+
+    /** A film in a library the phone does not list (a music video in Music) has no page it can open: it is not offered. */
+    @Test public void aFilmInAnUnlistedLibraryIsNotOffered() throws Exception {
+        JSONObject r = searchWith(film("plex:101", "Listed", "2011"), item("plex:102", "leaf", "movie", "Music", "A concert"));
+        JSONArray rows = Lookup.groups(r, null, 5, KINDS, "phone", videoLibs()).getJSONArray("groups").getJSONObject(0).getJSONArray("items");
+        assertEquals(1, rows.length());
+        assertEquals("plex:101", rows.getJSONObject(0).getString("contentId"));
+    }
+
+    @Test public void withNoLibraryListTheSearchStillOffersFilms() throws Exception {
+        JSONObject r = searchWith(item("plex:102", "leaf", "movie", "Music", "A concert"));
+        assertEquals(1, Lookup.groups(r, null, 5, KINDS, "phone", null).getJSONArray("groups").length());
+    }
 }

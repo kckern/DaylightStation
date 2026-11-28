@@ -55,4 +55,31 @@ public class WatchingRowsTest {
         assertFalse(WatchingRows.still(new JSONObject().put("kind", "movie")));
         assertFalse(WatchingRows.still(new JSONObject()));
     }
+
+    @Test public void anUndoPutsTheRowBackWhereItWas() throws Exception {
+        JSONArray all = rows("plex:1", "plex:2", "plex:3");
+        int at = WatchingRows.indexOf(all, "plex:2");
+        assertEquals(1, at);
+        JSONArray back = WatchingRows.with(WatchingRows.without(all, "plex:2"), row("plex:2"), at);
+        assertEquals("plex:2", back.getJSONObject(1).getString("contentId"));
+        assertEquals(3, back.length());
+        assertEquals("a place past the end is the end", "plex:2", WatchingRows.with(rows("plex:1"), row("plex:2"), 9).getJSONObject(1).getString("contentId"));
+        assertEquals(-1, WatchingRows.indexOf(all, "plex:9"));
+    }
+
+    @Test public void aRowTakenOutStaysOutOfARefreshWhileItsWriteIsInFlight() throws Exception {
+        WatchingRows.Held held = new WatchingRows.Held();
+        held.hold("plex:2", 1_000);
+        JSONArray refreshed = held.filter(rows("plex:1", "plex:2"), 2_000);
+        assertEquals("the refresh that crossed the mark does not flash it back", 1, refreshed.length());
+        assertEquals("plex:1", refreshed.getJSONObject(0).getString("contentId"));
+        assertEquals("after the hold home has surely heard", 2, held.filter(rows("plex:1", "plex:2"), 1_000 + WatchingRows.Held.HOLD_MS + 1).length());
+    }
+
+    @Test public void aRevertReleasesTheHold() throws Exception {
+        WatchingRows.Held held = new WatchingRows.Held();
+        held.hold("plex:2", 1_000);
+        held.release("plex:2");
+        assertEquals(2, held.filter(rows("plex:1", "plex:2"), 1_500).length());
+    }
 }

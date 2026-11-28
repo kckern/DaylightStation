@@ -22,12 +22,52 @@ final class WatchingRows {
         return out;
     }
 
-    /** {@code all} with {@code item} first, once (an Undo, or a revert after a failure). */
-    static JSONArray with(JSONArray all, JSONObject item) {
-        JSONArray out = new JSONArray().put(item);
+    /** {@code all} with {@code item} first, once. */
+    static JSONArray with(JSONArray all, JSONObject item) { return with(all, item, 0); }
+
+    /** {@code all} with {@code item} at {@code index} (clamped), once: an Undo or a revert puts a row back where it was. */
+    static JSONArray with(JSONArray all, JSONObject item, int index) {
         JSONArray rest = without(all, item.optString("contentId"));
-        for (int i = 0; i < rest.length(); i++) out.put(rest.opt(i));
+        int at = Math.max(0, Math.min(index, rest.length()));
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < rest.length(); i++) {
+            if (i == at) out.put(item);
+            out.put(rest.opt(i));
+        }
+        if (at >= rest.length()) out.put(item);
         return out;
+    }
+
+    /** The place of the row of {@code contentId}, or -1. */
+    static int indexOf(JSONArray all, String contentId) {
+        for (int i = 0; all != null && i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            if (o != null && contentId.equals(o.optString("contentId"))) return i;
+        }
+        return -1;
+    }
+
+    /**
+     * Rows taken out here whose write to home may still be on its way: a refresh that crosses the
+     * write would bring them back for a moment, so they are kept out of it for a few seconds.
+     */
+    static final class Held {
+        static final long HOLD_MS = 8_000;
+        private final java.util.Map<String, Long> until = new java.util.HashMap<>();
+
+        synchronized void hold(String contentId, long nowMs) { until.put(contentId, nowMs + HOLD_MS); }
+
+        synchronized void release(String contentId) { until.remove(contentId); }
+
+        synchronized JSONArray filter(JSONArray rows, long nowMs) {
+            until.values().removeIf(t -> t < nowMs);
+            JSONArray out = new JSONArray();
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject o = rows.optJSONObject(i);
+                if (o != null && !until.containsKey(o.optString("contentId"))) out.put(o);
+            }
+            return out;
+        }
     }
 
     /** The section shows only with rows and a connection: a video is never kept on the phone, so offline there is nothing to resume. */
