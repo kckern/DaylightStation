@@ -29,7 +29,7 @@ describe('the surface carries the key labels', () => {
     let seen;
     const Probe = () => { seen = usePlaybackSurface(); return null; };
     render(<PlaybackSurfaceProvider input="numpad" keys={{ toggle: 'play/pause' }}><Probe /></PlaybackSurfaceProvider>);
-    expect(seen).toEqual({ input: 'numpad', keys: { toggle: 'play/pause' } });
+    expect(seen).toEqual({ input: 'numpad', leveling: false, keys: { toggle: 'play/pause' } });
   });
 });
 

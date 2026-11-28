@@ -11,6 +11,7 @@ import { SinglePlayer } from './components/SinglePlayer.jsx';
 import { AudioLayer } from './components/AudioLayer.jsx';
 import { AmbientLayer } from './components/AmbientLayer.jsx';
 import { usePlaybackSurface } from './PlaybackSurfaceContext.js';
+import { useAudioLeveling } from './hooks/useAudioLeveling.js';
 import { useAutoHeldRecovery } from './hooks/useAutoHeldRecovery.js';
 import { PlayerOverlayLoading } from './components/PlayerOverlayLoading.jsx';
 import { holdsAfterGaveUp } from './lib/sourceAvailability.js';
@@ -2711,7 +2712,11 @@ const Player = forwardRef(function Player(props, ref) {
 
   // What the held card may offer here (heldRecoveryModel): how this surface is
   // operated, what comes next in this Player's own queue, the playing height.
-  const { input: surfaceInput } = usePlaybackSurface();
+  const { input: surfaceInput, leveling: surfaceLeveling } = usePlaybackSurface();
+  // Loudness leveling, on the screens that ask for it (screen config `audio.leveling`).
+  // A renderer registering its element (mediaAccess) is the remount signal.
+  const getLevelingMediaEl = useCallback(() => _getMediaElFallback(), []);
+  useAudioLeveling({ enabled: surfaceLeveling === true, getMediaEl: getLevelingMediaEl, signal: mediaAccess, item: effectiveMeta });
   const heldExhausted = heldForCurrentVisit || overlayProps?.isExhausted === true;
   const heldNext = useMemo(() => {
     if (!(isQueue && hasNextQueueItem)) return null;
