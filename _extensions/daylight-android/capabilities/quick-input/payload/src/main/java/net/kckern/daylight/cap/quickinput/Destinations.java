@@ -102,8 +102,16 @@ final class Destinations {
      */
     Destination find(String id) {
         for (Destination d : all) if (d.id.equals(id)) return d;
+        if (ShareDestinations.PHONE_ID.equals(id)) {
+            return new Destination(id, ShareDestinations.PHONE_LABEL, Kind.TEXT, "/api/v1/share/to/" + id + "/text");
+        }
         String target = ShareDestinations.targetOf(id);
         return target == null ? null : new Destination(id, id, Kind.TEXT, "/api/v1/share/to/" + target + "/text");
+    }
+
+    /** Whether a destination id is one the share sheet sends to: This phone, "share" or "share-<target>". */
+    static boolean isShare(String id) {
+        return id != null && (ShareDestinations.PHONE_ID.equals(id) || id.equals(SHARE_PREFIX) || id.startsWith(SHARE_PREFIX + "-"));
     }
 
     /** The prefix of a destination that takes shares from other apps (the share sheet). */

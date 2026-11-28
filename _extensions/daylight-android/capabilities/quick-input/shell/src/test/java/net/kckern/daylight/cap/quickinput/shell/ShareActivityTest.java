@@ -49,29 +49,65 @@ public class ShareActivityTest {
         assertEquals("shield-tv", all.get(1).type);
     }
 
-    @Test public void theSheetOffersWhatCanBeQueuedWithThePreselectedOneFirst() {
-        java.util.List<ShareActivity.Target> offered = ShareActivity.targets(LIVE);
-        assertEquals(3, offered.size());
-        assertEquals("share-screen-b", offered.get(0).id);
-        assertEquals("share-screen-a", offered.get(1).id);
-        assertEquals("off ones follow, still chosen by choice", "share-screen-c", offered.get(2).id);
-    }
-
-    @Test public void withThePhoneAloneTheresNothingToQueue() {
-        assertTrue(ShareActivity.targets("{\"ok\":true,\"destinations\":[{\"id\":\"phone\",\"label\":\"This phone\",\"group\":\"phone\",\"preselected\":true}]}").isEmpty());
+    @Test public void everyDestinationIsOfferedThePhoneFirstAndThePreselectedOneChosenByTheState() {
+        java.util.List<ShareActivity.Target> offered = ShareActivity.destinations(LIVE);
+        assertEquals("phone", offered.get(0).id);
+        assertEquals("share-screen-c", offered.get(3).id);
+        ShareSheetState s = new ShareSheetState(() -> 0, 3500);
+        s.destinationsLoaded(offered, "live");
+        assertEquals("share-screen-b", s.chosen().id);
     }
 
     @Test public void theFirstVersionsAnswerIsStillRead() {
-        java.util.List<ShareActivity.Target> old = ShareActivity.targets(
+        java.util.List<ShareActivity.Target> old = ShareActivity.destinations(
                 "{\"ok\":true,\"targets\":[{\"id\":\"share-office-tv\",\"label\":\"Office\"},{\"id\":\"share\",\"label\":\"Share\"}]}");
         assertEquals(2, old.size());
         assertEquals("share-office-tv", old.get(0).id);
         assertEquals(ShareActivity.Group.AVAILABLE, old.get(0).group);
     }
 
+    @Test public void theAnswersSourceIsRead() {
+        assertEquals("live", ShareActivity.sourceOf(LIVE));
+        assertEquals("cache", ShareActivity.sourceOf("{\"ok\":true,\"source\":\"cache\",\"destinations\":[]}"));
+        assertEquals("the first version had no source: take it as kept", "cache", ShareActivity.sourceOf("{\"ok\":true,\"targets\":[]}"));
+    }
+
+    @Test public void theOffCountIsTheOffRows() {
+        assertEquals(1, ShareActivity.offCount(ShareActivity.destinations(LIVE)));
+    }
+
+    @Test public void thePrimaryActionNamesWhereItPlays() {
+        assertEquals("Play on Screen A", ShareActivity.playLabel(new ShareActivity.Target("share-screen-a", "Screen A")));
+        assertEquals("Play on this phone", ShareActivity.playLabel(new ShareActivity.Target("phone", "This phone", ShareActivity.Group.PHONE, "", false)));
+    }
+
+    @Test public void aLengthReadsAsAClock() {
+        assertEquals("0:09", ShareActivity.duration(9));
+        assertEquals("12:34", ShareActivity.duration(754));
+        assertEquals("1:02:03", ShareActivity.duration(3723));
+        assertEquals("", ShareActivity.duration(-1));
+        assertEquals("", ShareActivity.duration(0));
+    }
+
+    @Test public void aFailureIsPlainWords() {
+        assertEquals("That link is too old to play", ShareActivity.failureWords("stale"));
+        assertEquals("That isn\u2019t a video link", ShareActivity.failureWords("no_video"));
+        assertEquals("That isn\u2019t a video link", ShareActivity.failureWords("unusable"));
+        assertEquals("This phone isn\u2019t supported by the server yet", ShareActivity.failureWords("phone_unsupported"));
+        assertEquals("Couldn\u2019t send that. Try again.", ShareActivity.failureWords("surprise"));
+        assertFalse(ShareActivity.failureWords("stale").contains("Daylight"));
+    }
+
+    @Test public void theSecondLineOfThePreviewIsChannelAndLength() {
+        assertEquals("A channel \u00b7 12:34", ShareActivity.byline("A channel", 754));
+        assertEquals("A channel", ShareActivity.byline("A channel", -1));
+        assertEquals("12:34", ShareActivity.byline(null, 754));
+        assertEquals("", ShareActivity.byline(null, -1));
+    }
+
     @Test public void aRefusalOrGarbageIsNoDestination() {
-        assertTrue(ShareActivity.targets("{\"ok\":false,\"error\":\"account_unavailable\"}").isEmpty());
-        assertTrue(ShareActivity.targets("nope").isEmpty());
-        assertTrue(ShareActivity.targets("{\"ok\":true,\"destinations\":[{\"id\":\"BAD ID\",\"label\":\"x\",\"group\":\"available\"}]}").isEmpty());
+        assertTrue(ShareActivity.destinations("{\"ok\":false,\"error\":\"account_unavailable\"}").isEmpty());
+        assertTrue(ShareActivity.destinations("nope").isEmpty());
+        assertTrue(ShareActivity.destinations("{\"ok\":true,\"destinations\":[{\"id\":\"BAD ID\",\"label\":\"x\",\"group\":\"available\"}]}").isEmpty());
     }
 }

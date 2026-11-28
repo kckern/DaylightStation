@@ -474,4 +474,59 @@ public class InputUploaderTest {
         assertEquals(Outcome.RETRY_UNCOUNTED, upload().outcome);
     }
 
+
+    // ── shares: the job summary and a stale refusal ──────────────────────────
+
+    private static final String SHARE_JSON = "{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\"}";
+
+    private InputQueue.Entry shareEntry(long recordedAt) throws Exception {
+        File f = new File(tmp.newFolder(), CAPTURE_ID + ".share-screen-a.txt");
+        Files.write(f.toPath(), "https://youtu.be/abc123".getBytes("UTF-8"));
+        return new InputQueue.Entry(CAPTURE_ID, f.getPath(), recordedAt, "share-screen-a", Destinations.Kind.TEXT);
+    }
+
+    @Test public void aShareReceiptKeepsItsJobSummary() throws Exception {
+        body = "{\"ok\":true,\"inputId\":\"" + CAPTURE_ID + "\",\"duplicate\":false,\"share\":" + SHARE_JSON + "}";
+        Result r = new InputUploader(backend, http).upload(shareEntry(1700000000000L));
+        assertEquals(Outcome.UPLOADED, r.outcome);
+        assertEquals("/api/v1/share/to/screen-a/text", seenUrl.substring(seenUrl.indexOf("/api"), seenUrl.indexOf('?')));
+        assertEquals("ACCEPTED", r.receiptState);
+        assertEquals("s0123456789ab", r.share.getString("jobId"));
+        assertEquals("screen-a", r.share.getString("target"));
+    }
+
+    @Test public void aShareReceiptWithNoSummaryOrABadOneHasNone() throws Exception {
+        body = receipt("inputId", true);
+        assertNull(new InputUploader(backend, http).upload(shareEntry(1700000000000L)).share);
+        body = "{\"ok\":true,\"inputId\":\"" + CAPTURE_ID + "\",\"duplicate\":false,\"share\":{\"jobId\":\"../x\",\"target\":\"screen-a\"}}";
+        Result r = new InputUploader(backend, http).upload(shareEntry(1700000000000L));
+        assertEquals(Outcome.UPLOADED, r.outcome);
+        assertNull(r.share);
+    }
+
+    @Test public void aSummaryOnAnythingButAShareIsNotKept() throws Exception {
+        body = "{\"ok\":true,\"inputId\":\"" + CAPTURE_ID + "\",\"duplicate\":false,\"share\":" + SHARE_JSON + "}";
+        assertNull(new InputUploader(backend, http).upload(memo()).share);
+    }
+
+    @Test public void aShareRefusedAfterTenMinutesIsMarkedStale() throws Exception {
+        status = 422;
+        body = "{\"ok\":false,\"error\":\"unusable_input\"}";
+        long now = 1700000000000L + 11 * 60_000L;
+        Result old = new InputUploader(backend, http, () -> Destinations.usable(java.util.Collections.<String>emptyList(), null), () -> now)
+                .upload(shareEntry(1700000000000L));
+        assertEquals(Outcome.REJECTED, old.outcome);
+        assertEquals("HTTP 422 unusable_input stale", old.detail);
+        Result fresh = new InputUploader(backend, http, () -> Destinations.usable(java.util.Collections.<String>emptyList(), null), () -> 1700000000000L + 60_000L)
+                .upload(shareEntry(1700000000000L));
+        assertEquals("HTTP 422 unusable_input", fresh.detail);
+    }
+
+    @Test public void thePhoneIsADestinationWithItsOwnRoute() throws Exception {
+        body = receipt("inputId", false);
+        File f = new File(tmp.newFolder(), CAPTURE_ID + ".phone.txt");
+        Files.write(f.toPath(), "https://youtu.be/abc123".getBytes("UTF-8"));
+        new InputUploader(backend, http).upload(new InputQueue.Entry(CAPTURE_ID, f.getPath(), 1700000000000L, "phone", Destinations.Kind.TEXT));
+        assertTrue(seenUrl, seenUrl.contains("/api/v1/share/to/phone/text?user="));
+    }
 }

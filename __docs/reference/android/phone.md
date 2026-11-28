@@ -2693,16 +2693,92 @@ processed image and the capture timestamp kept separately.
 
 ### Sharing from other apps
 
-Daylight is in Android's share sheet for plain text (`SEND`, `text/plain`): a link
+The app is in Android's share sheet for plain text (`SEND`, `text/plain`): a link
 from YouTube, a browser or any other app, often with a title around it.
-`ShareActivity` opens over the sending app, shows the first line of what is shared
-and one big button, **Send to <first share destination>**, with the other share
-destinations below it and **Cancel**. Nothing is sent until the owner taps one.
-The tap writes the shared text into the same private queue as a typed note, for
-that destination. It is sent with this install's identity, retried, and shown in
-Capture status like any capture. The backend's [share router](../core/share.md)
-decides what to do with it. A video link plays on that screen, which shows the
-provider's scene following the real fetch.
+`ShareActivity` opens over the sending app as a bottom sheet (task C5):
+
+1. **The preview.** The shared video's thumbnail, title, channel and length, from the
+   backend (`GET /api/v1/share/preview?url=`, through the payload's `share-preview` op).
+   Until it lands the sheet shows a skeleton (a grey thumbnail box and two bars), never an
+   empty sheet. With no preview (an older server answers 404 for the route, a link no
+   handler takes, nothing but a thumbnail, a failure, or no answer within 3.5 s) the sheet
+   shows the first line of the shared text, as before. A late preview still replaces that
+   line, until Send is tapped; after it, the preview is ignored.
+2. **Where it plays.** A list built like the Play on picker: **This phone** first, then
+   **Available** screens, then **Off · N** collapsed (an off screen stays choosable: a share
+   wakes it, and the row opens by itself when it is the chosen one). The destination used last
+   is already chosen and is the primary action, **Play on <label>** (**Play on this phone**
+   for the phone). Tapping a row chooses it; it never sends. The choice is kept by id when the
+   list changes under the owner. A list that came from the cache says "Can't reach home. This
+   list is from last time." Flat rows, no pills, no brand name in any text.
+3. **One tap sends.** The primary action sends once (it reads "Sending…" and nothing else
+   can be tapped while it is out).
+   - **Online fast path.** The shell writes the draft as it always did (so the draft's id is
+     the input id), then asks the payload to `share-send` it: a POST straight to the
+     destination's route (`/api/v1/share/to/<target>/text`; `…/to/phone/text` for This phone)
+     with the draft's input id, the install's identity and `X-Daylight-Recorded-At`. The
+     backend's once-only ledger holds: a repeat is answered `duplicate: true` with the same
+     `share`. On `200` the draft is deleted, the destination is remembered
+     (`share-remember`), Now playing opens on the job (hand-off below) and the sheet closes.
+   - **Offline or any trouble.** No network, a timeout (15 s), an answer that is not the
+     intake's receipt, or any status other than 200 and the two cases below: the payload
+     answers `queued` and the shell puts the draft in the quick-input queue exactly as before
+     (retried, backoff 5 s to 1 h, **Waiting to send** in Capture status). The sheet toasts
+     "Saved · sending when online", remembers the destination and closes; no hand-off.
+   - **Refused.** `422 unusable_input` is final and is **not queued**: the sheet stays open and
+     says why in plain words: "That link is too old to play" (older than 10 minutes by the
+     input id's time, or the server said `stale`) or "That isn't a video link". The owner may
+     choose another destination or cancel.
+   - **This phone on an older server.** The route does not exist there (404 that is not the
+     intake's own `unknown_user`): "This phone isn't supported by the server yet", not queued.
+     (A phone share that was queued while offline and later meets an older server is parked
+     like any rejected capture.)
+4. **A share that waited and is refused later.** A queued share the backend refuses with 422
+   after the 10 minutes it plays within reads **Share expired** in Capture status (state
+   `EXPIRED`, detail `HTTP 422 unusable_input stale`, no Replace or Retry); a fresh one that is
+   not a video reads "That isn't a video link". The queue row of an accepted share keeps the
+   job summary (`share: {kind, provider, jobId, target}`) from the receipt
+   (`InputUploader`, `InputQueue.finish`), for whatever shows a job later. "Sent · playing on
+   <label>" is not built yet.
+
+Nothing is sent until the owner taps. The text is written into the same private quick-input
+queue a typed note uses when it queues, sent with this install's identity, and shown in
+Capture status like any capture. The backend's [share router](../core/share.md) decides what
+to do with it. A video link plays on that screen, which shows the provider's scene following
+the real fetch.
+
+**The Now playing hand-off** (contract, `ShareHandoff` in shell-kit; Now playing reads it in
+task C6). After an online send that returned a job, the sheet starts the not-exported
+`NowPlayingActivity` by class name with `FLAG_ACTIVITY_NEW_TASK` and these extras (all strings
+except the duration):
+
+| Extra | Type | |
+|---|---|---|
+| `net.kckern.daylight.EXTRA_SHARE_JOB` | String | the job id, `s` and twelve hex digits. Required |
+| `net.kckern.daylight.EXTRA_SHARE_TARGET` | String | the backend's target id, or `phone`. Required |
+| `net.kckern.daylight.EXTRA_SHARE_TITLE` | String | the preview's title; absent when there was no preview |
+| `net.kckern.daylight.EXTRA_SHARE_ART` | String | the preview's thumbnail URL; optional |
+| `net.kckern.daylight.EXTRA_SHARE_CHANNEL` | String | the channel; optional |
+| `net.kckern.daylight.EXTRA_SHARE_DURATION_SEC` | int | the length in seconds; absent when unknown |
+
+With neither a job (an older ledger record answers without `share`) nor Now playing in the
+build, the sheet toasts "Sent to <label>" instead. An activity that does not know the extras
+opens as it always does.
+
+**Payload ops** (all owner-checked like `share-destinations`; never throw to the shell):
+
+- `share-preview {text}` -> `{ok:true, preview:{provider?, title?, channel?, thumbnail?,
+  durationSec?}|null}`. The payload finds the first http(s) link in the text and asks the
+  backend with a 3 s budget; an older server, an unhandled link, junk or a slow answer is
+  `preview:null`.
+- `share-send {destinationId, text, inputId}` -> `{ok:true, state:'sent', duplicate, share:{kind,
+  provider, jobId, target}|null}`, `{ok:true, state:'queued'}` (the shell queues its draft),
+  `{ok:false, state:'refused', reason:'stale'|'no_video'|'unusable'}` or `{ok:false,
+  state:'failed', reason:'phone_unsupported'}`. `destinationId` must be a share destination
+  (`phone`, `share`, `share-<target>`); anything else is `bad_request`.
+
+**Not built (deferred).** **Play next** and **Add to queue** for a shared video: the backend's
+share route plays; queue verbs would need device-session queue operations first.
 
 - **Share destinations are live, not a settings list** (task C4). The screen asks the
   payload (port op `share-destinations`) once the payload has started. A cold start shows
@@ -2738,8 +2814,8 @@ provider's scene following the real fetch.
   `{"ok":true,"source":"live|cache|fallback","offCount":N,"destinations":[{"id","target","label","type","group":"phone|available|off","preselected":bool}]}`.
   `type` is the registry's device type (for an icon), `""` when unknown. The older op
   `share-targets` still answers `{ok, targets:[{id,label}]}` from the same list (no This
-  phone; available before off). Until C5/C7, `ShareActivity` queues everything but This
-  phone: the preselected destination is the big button, the others are chips.
+  phone; available before off). `ShareActivity` lists every entry (This phone included) as
+  rows; the preselected one is the primary action.
 - **Why the merge is in quick-input's payload.** `ShareActivity` lives in quick-input and
   `screens` is a media-service op. The payload reaches the media service through its
   `PayloadPort` ("media", in process; no capability dependency is added, and quick-input
@@ -2752,7 +2828,8 @@ provider's scene following the real fetch.
 - **Text over the intake's 16 KB** keeps its start, where the link is.
 - Not over the lock screen, kept out of recents, no recents screenshot.
 - The backend refuses for good a share with no URL, or a URL nothing handles
-  (`422 unusable_input`). The capture is then parked, and Capture status shows it.
+  (`422 unusable_input`). On the fast path the sheet says so and queues nothing; a queued
+  one is parked, and Capture status shows it (see above).
 
 ### Capture status
 
@@ -3218,8 +3295,8 @@ From screenshot review of build 150 and the design sweep
 - **Capture screens** (D10): one full-width filled primary at the bottom (Send, Done), an
   8 dp rectangle (`CaptureUi.primary`); a capture's Try again, Replace and View are text
   buttons at the end of its row (`CaptureUi.textButton`); the capture list is flat rows;
-  links are muted ink. **Share** chooses its destination with choice chips (the default
-  chosen) and sends with one "Send to <destination>".
+  links are muted ink. **Share** is a bottom sheet: the video preview, then flat destination
+  rows (This phone, Available, Off · N) with the last one chosen, and one primary "Play on <destination>".
 - **Switches** (D11): the widgets sheet's on/off rows are flat rows with a standard
   `Switch` tinted from the theme (`Toggle.create`); its buttons are rectangles, not pills.
 - **On this phone** (D12, `DownloadsActivity`): a kept item is a flat row whose end icon

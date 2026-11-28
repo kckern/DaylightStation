@@ -172,11 +172,24 @@ public class DestinationsTest {
         assertNull(d.find("share-Screen_A"));
         assertNull(d.find("share-a/../b"));
         assertNull(d.find("journal-x"));
-        assertNull(d.find("phone"));
         assertNull(d.find("share-" + "x".repeat(30)));
     }
 
     @Test public void theLabelOfALiveShareDestinationIsItsId() {
         assertEquals("share-screen-a", Destinations.usable(Arrays.asList(Destinations.DEFAULTS), null).label("share-screen-a"));
+    }
+
+    @Test public void thePhoneHasTheShareRouteForThePhone() {
+        Destinations d = Destinations.usable(java.util.Collections.<String>emptyList(), null);
+        Destination phone = d.find("phone");
+        assertNotNull(phone);
+        assertEquals("/api/v1/share/to/phone/text", phone.route);
+        assertEquals(Destinations.Kind.TEXT, phone.kind);
+        assertEquals("This phone", phone.label);
+        assertTrue(Destinations.isShare("phone"));
+        assertTrue(Destinations.isShare("share"));
+        assertTrue(Destinations.isShare("share-screen-a"));
+        assertFalse(Destinations.isShare("journal-note"));
+        assertFalse(Destinations.isShare(null));
     }
 }

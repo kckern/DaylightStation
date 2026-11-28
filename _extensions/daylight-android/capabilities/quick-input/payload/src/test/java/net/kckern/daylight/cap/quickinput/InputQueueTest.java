@@ -418,4 +418,47 @@ public class InputQueueTest {
         assertFalse(reopened.retryCapture("original", owner, 5));
         assertFalse(reopened.add("original", file, 1000));
     }
+
+    private static final String SHARE_OWNER_FILE = "/inputs/owner-%s/1700000000000-ab12cd34.share-screen-a.txt";
+
+    @Test public void aFinishedShareKeepsItsJobSummaryInTheRowAndAcrossARestart() throws Exception {
+        String owner = net.kckern.daylight.cap.quickinput.shell.CaptureScope.key("https://home.example", "alice");
+        InputQueue queue = new InputQueue(state);
+        String id = "1700000000000-ab12cd34";
+        queue.add(id, String.format(SHARE_OWNER_FILE, owner), 1000, "share-screen-a", Kind.TEXT);
+        JSONObject share = new JSONObject().put("kind", "video").put("provider", "youtube").put("jobId", "s0123456789ab").put("target", "screen-a");
+        assertTrue(queue.finish(id, "ACCEPTED", null, null, share));
+        JSONObject row = new InputQueue(state).captureStatus(owner, 5).getJSONObject(0);
+        assertEquals("ACCEPTED", row.getString("state"));
+        assertEquals("share-screen-a", row.getString("dest"));
+        assertEquals("s0123456789ab", row.getJSONObject("share").getString("jobId"));
+        assertEquals("screen-a", row.getJSONObject("share").getString("target"));
+    }
+
+    @Test public void aFinishedInputWithNoShareHasNoShareKey() throws Exception {
+        String owner = net.kckern.daylight.cap.quickinput.shell.CaptureScope.key("https://home.example", "alice");
+        InputQueue queue = new InputQueue(state);
+        queue.add("o1", "/inputs/owner-" + owner + "/o1.journal.ogg", 1000);
+        queue.uploaded("o1");
+        assertFalse(queue.captureStatus(owner, 5).getJSONObject(0).has("share"));
+    }
+
+    @Test public void aShareTheServerCalledStaleReadsExpiredNotUnusable() throws Exception {
+        String owner = net.kckern.daylight.cap.quickinput.shell.CaptureScope.key("https://home.example", "alice");
+        InputQueue queue = new InputQueue(state);
+        queue.add("1700000000000-aaaaaaaa", String.format(SHARE_OWNER_FILE, owner), 1000, "share-screen-a", Kind.TEXT);
+        queue.claim(5000);
+        queue.park("1700000000000-aaaaaaaa", "HTTP 422 unusable_input stale");
+        assertEquals("EXPIRED", queue.captureStatus(owner, 5).getJSONObject(0).getString("state"));
+    }
+
+    @Test public void aStaleShareIsNeverOfferedARetry() throws Exception {
+        String owner = net.kckern.daylight.cap.quickinput.shell.CaptureScope.key("https://home.example", "alice");
+        InputQueue queue = new InputQueue(state);
+        String id = "1700000000000-aaaaaaaa";
+        queue.add(id, String.format(SHARE_OWNER_FILE, owner), 1000, "share-screen-a", Kind.TEXT);
+        queue.claim(5000);
+        queue.park(id, "HTTP 422 unusable_input stale");
+        assertFalse(queue.retryCapture(id, owner, 9000));
+    }
 }

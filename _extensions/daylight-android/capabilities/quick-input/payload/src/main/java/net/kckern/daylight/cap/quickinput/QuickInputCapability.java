@@ -139,12 +139,15 @@ public final class QuickInputCapability implements Capability {
         String owner = captureOwner.get();
         if (!"status".equals(op) && !"retry".equals(op) && !"replace".equals(op)
                 && !"view".equals(op) && !"health".equals(op) && !"share-targets".equals(op)
-                && !"share-destinations".equals(op) && !"share-remember".equals(op)) return Replies.err("bad_request").toString();
+                && !"share-destinations".equals(op) && !"share-remember".equals(op)
+                && !"share-preview".equals(op) && !"share-send".equals(op)) return Replies.err("bad_request").toString();
         if (owner == null || !owner.equals(body.optString("owner"))) return Replies.err("account_unavailable").toString();
         // The share sheet's choices: ids and labels only, never a route.
         if ("share-targets".equals(op)) return shareTargets().toString();
         if ("share-destinations".equals(op)) return shareDestinations().toString();
         if ("share-remember".equals(op)) return shareRemember(body.optString("id")).toString();
+        if ("share-preview".equals(op)) return sharePreview(body.optString("text")).toString();
+        if ("share-send".equals(op)) return shareSend(body.optString("destinationId"), body.optString("text"), body.optString("inputId")).toString();
         InputQueue q = requireQueue();
         switch (op) {
             case "status":
@@ -603,9 +606,10 @@ public final class QuickInputCapability implements Capability {
             JSONObject row = new JSONObject(rows.getJSONObject(i).toString());
             String state = row.getString("state");
             row.put("destination", configured.label(row.getString("dest")));
-            row.put("message", QueueNotice.captureMessage(state));
+            String dest = row.getString("dest");
+            row.put("message", QueueNotice.captureMessage(state, dest));
             row.put("action", "DELIVERED".equals(state) && row.has("entryDate")
-                    ? "View in Health" : QueueNotice.captureAction(state));
+                    ? "View in Health" : QueueNotice.captureAction(state, dest));
             display.put(row);
         }
         if (!owner.equals(captureOwner.get())) return Replies.err("account_unavailable");
@@ -801,6 +805,49 @@ public final class QuickInputCapability implements Capability {
         if (id == null || !(ShareDestinations.PHONE_ID.equals(id) || Destinations.ID.matcher(id).matches())) return Replies.err("bad_request");
         shares().remember(id);
         return Replies.ok();
+    }
+
+    private ShareClient shareClient;
+
+    private synchronized ShareClient shareClient() {
+        if (shareClient == null) {
+            queueOrNull(); // resolves the state directory
+            shareClient = new ShareClient(backend, http, clock, new File(stateDir == null ? new File(".") : stateDir, "share-tmp"));
+        }
+        return shareClient;
+    }
+
+    /**
+     * What the shared link is, for the sheet (op share-preview): {@code {ok, preview:{provider?, title?,
+     * channel?, thumbnail?, durationSec?}|null}}. Null for an older server, a link nothing handles, a
+     * slow answer or any failure; never an error.
+     */
+    JSONObject sharePreview(String text) {
+        try {
+            return shareClient().preview(text);
+        } catch (RuntimeException impossible) {
+            return Replies.err("bad_request");
+        }
+    }
+
+    /**
+     * The online fast path of a share (op share-send): straight to the destination's route with the
+     * draft's input id. {@code {ok:true,state:'sent',duplicate,share|null}}, {@code {ok:true,state:'queued'}}
+     * (the shell then queues its draft: the queue sends it as before), {@code {ok:false,state:'refused',
+     * reason}} (not queued) or {@code {ok:false,state:'failed',reason:'phone_unsupported'}}.
+     */
+    JSONObject shareSend(String destinationId, String text, String inputId) {
+        try {
+            if (destinationId == null || !Destinations.isShare(destinationId) || text == null
+                    || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > Destinations.Kind.TEXT.maxBytes) {
+                return Replies.err("bad_request");
+            }
+            Destinations.Destination dest = destinations(null).find(destinationId);
+            if (dest == null || dest.kind != Destinations.Kind.TEXT) return Replies.err("bad_request");
+            return shareClient().send(dest, text, inputId);
+        } catch (RuntimeException impossible) {
+            return Replies.err("bad_request");
+        }
     }
 
     /** Ids, labels and kinds. No route: where the backend is reached is not for a status answer. */

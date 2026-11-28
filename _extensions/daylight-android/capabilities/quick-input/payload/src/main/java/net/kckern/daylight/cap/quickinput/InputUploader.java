@@ -63,6 +63,8 @@ final class InputUploader implements UploadPump.Sender {
     /** What the intake takes as X-Daylight-Device from this app. */
     private static final Pattern DEVICE = Pattern.compile("fleet:[A-Za-z0-9._-]{1,96}");
     private static final String LEGACY_MEMO_ROUTE = "/api/v1/journalist/memo";
+    /** The backend does not play a share older than this (X-Daylight-Recorded-At). */
+    static final long STALE_SHARE_MS = ShareClient.STALE_MS;
     static final long MIN_WAIT_MS = 60_000L;
     static final long MAX_WAIT_MS = 24 * 3_600_000L;
     /** A 429 that names no time. */
@@ -97,6 +99,8 @@ final class InputUploader implements UploadPump.Sender {
         final String entryDate;
         /** For WAIT: how long before anything is sent again. */
         final long waitMs;
+        /** A share's job summary from the receipt ({kind, provider, jobId, target}); null for anything else. */
+        final JSONObject share;
 
         Result(Outcome outcome, String detail) { this(outcome, detail, 0); }
 
@@ -105,6 +109,11 @@ final class InputUploader implements UploadPump.Sender {
         }
 
         Result(Outcome outcome, String detail, long waitMs, String entryId, String entryDate) {
+            this(outcome, detail, waitMs, entryId, entryDate, null);
+        }
+
+        Result(Outcome outcome, String detail, long waitMs, String entryId, String entryDate, JSONObject share) {
+            this.share = share;
             this.outcome = outcome;
             this.receiptState = outcome == Outcome.UPLOADED ? (entryId == null ? "ACCEPTED" : "DELIVERED") : null;
             this.entryId = entryId;
@@ -120,6 +129,7 @@ final class InputUploader implements UploadPump.Sender {
     private final Backend backend;
     private final Http http;
     private final Routes routes;
+    private final java.util.function.LongSupplier clock;
 
     /** With the contract's default destinations. */
     InputUploader(Backend backend, Http http) {
@@ -127,9 +137,14 @@ final class InputUploader implements UploadPump.Sender {
     }
 
     InputUploader(Backend backend, Http http, Routes routes) {
+        this(backend, http, routes, System::currentTimeMillis);
+    }
+
+    InputUploader(Backend backend, Http http, Routes routes, java.util.function.LongSupplier clock) {
         this.backend = backend;
         this.http = http;
         this.routes = routes;
+        this.clock = clock;
     }
 
     /** Why this install cannot send at all, or null. Checked before a memo is recorded, too. */
@@ -214,6 +229,10 @@ final class InputUploader implements UploadPump.Sender {
         String code = intakeError(s, reply.body);
         String detail = "HTTP " + s + (code == null ? "" : " " + code);
         if (code != null && (s == 400 || s == 413 || s == 415 || s == 422)) {
+            // A share the backend will not take, after the ten minutes it plays within: it expired in the queue.
+            if (s == 422 && Destinations.isShare(memo.dest) && clock.getAsLong() - memo.recordedAtMs > STALE_SHARE_MS) {
+                return new Result(Outcome.REJECTED, detail + " stale");
+            }
             return new Result(Outcome.REJECTED, detail);
         }
         if (s == 403 && "device_not_allowed".equals(code)) return new Result(Outcome.NOT_ALLOWED, detail);
@@ -252,7 +271,8 @@ final class InputUploader implements UploadPump.Sender {
             if (LEGACY_MEMO_ROUTE.equals(route) && !receipt.has("inputId")) id = receipt.opt("memoId");
             if (Boolean.TRUE.equals(receipt.opt("ok")) && receipt.opt("duplicate") instanceof Boolean && entry.id.equals(id)) {
                 JSONObject saved = receipt.optJSONObject("finalReceipt");
-                if (saved == null) return new Result(Outcome.UPLOADED, "");
+                JSONObject share = Destinations.isShare(entry.dest) ? shareSummary(receipt.optJSONObject("share")) : null;
+                if (saved == null) return new Result(Outcome.UPLOADED, "", 0, null, null, share);
                 String entryId = saved.optString("entryId", "");
                 String date = saved.optString("date", "");
                 boolean meal = (route.equals("/api/v1/nutribot/voice") || route.equals("/api/v1/nutribot/text")
@@ -268,6 +288,21 @@ final class InputUploader implements UploadPump.Sender {
             // Leave the original capture available under its existing input ID.
         }
         return new Result(Outcome.RETRY_UNCOUNTED, "unexpected answer");
+    }
+
+    /** The summary of a share's job, or null when it is not one the phone can follow. */
+    static JSONObject shareSummary(JSONObject share) {
+        if (share == null) return null;
+        String job = share.optString("jobId", ""), target = share.optString("target", "");
+        if (!job.matches("s[0-9a-f]{12}") || !target.matches("[a-z0-9][a-z0-9-]{0,31}")) return null;
+        try {
+            String kind = share.optString("kind", ""), provider = share.optString("provider", "");
+            return new JSONObject().put("kind", kind.matches("[a-z0-9][a-z0-9-]{0,31}") ? kind : "video")
+                    .put("provider", provider.matches("[a-z0-9][a-z0-9-]{0,31}") ? provider : "")
+                    .put("jobId", job).put("target", target);
+        } catch (JSONException impossible) {
+            return null;
+        }
     }
 
     /** The intake's own refusal, identified by the documented status and error code. */

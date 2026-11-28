@@ -1,0 +1,81 @@
+package net.kckern.daylight.cap.quickinput.shell;
+
+import org.json.JSONObject;
+
+/**
+ * The payload's answers to the share sheet's two calls, read: share-preview (what the link is)
+ * and share-send (the online fast path). Pure; anything unreadable is the safe reading: no
+ * preview, or "queue it as before".
+ */
+final class ShareAnswers {
+    private ShareAnswers() { }
+
+    /** What the shared link is, from the backend's preview. Any field may be null (or -1 for the length). */
+    static final class Preview {
+        final String title, channel, thumbnail;
+        final int durationSec;
+        Preview(String title, String channel, String thumbnail, int durationSec) {
+            this.title = title;
+            this.channel = channel;
+            this.thumbnail = thumbnail;
+            this.durationSec = durationSec;
+        }
+    }
+
+    /** The preview in a share-preview answer, or null when there is none. */
+    static Preview preview(String answer) {
+        try {
+            JSONObject reply = new JSONObject(answer);
+            if (!reply.optBoolean("ok")) return null;
+            JSONObject p = reply.optJSONObject("preview");
+            if (p == null) return null;
+            return new Preview(text(p, "title"), text(p, "channel"), text(p, "thumbnail"), p.optInt("durationSec", -1));
+        } catch (Exception unreadable) {
+            return null;
+        }
+    }
+
+    private static String text(JSONObject o, String key) {
+        Object v = o.opt(key);
+        if (!(v instanceof String)) return null;
+        String s = ((String) v).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    enum Kind { SENT, QUEUED, REFUSED, FAILED }
+
+    /** What share-send did. A refused or failed answer carries its reason; a sent one its job when the server named it. */
+    static final class Send {
+        final Kind kind;
+        final String jobId, target, reason;
+        Send(Kind kind, String jobId, String target, String reason) {
+            this.kind = kind;
+            this.jobId = jobId;
+            this.target = target;
+            this.reason = reason;
+        }
+    }
+
+    static Send send(String answer) {
+        Send queue = new Send(Kind.QUEUED, null, null, null);
+        try {
+            JSONObject reply = new JSONObject(answer);
+            String state = reply.optString("state", "");
+            boolean ok = reply.optBoolean("ok");
+            if (ok && "queued".equals(state)) return queue;
+            if (ok && "sent".equals(state)) {
+                JSONObject share = reply.optJSONObject("share");
+                String job = share == null ? null : share.optString("jobId", "");
+                String target = share == null ? null : share.optString("target", "");
+                boolean ours = job != null && job.matches("s[0-9a-f]{12}") && target != null && target.matches("[a-z0-9][a-z0-9-]{0,31}");
+                return new Send(Kind.SENT, ours ? job : null, ours ? target : null, null);
+            }
+            String reason = reply.optString("reason", "");
+            if (!ok && "refused".equals(state) && !reason.isEmpty()) return new Send(Kind.REFUSED, null, null, reason);
+            if (!ok && "failed".equals(state) && !reason.isEmpty()) return new Send(Kind.FAILED, null, null, reason);
+            return queue;
+        } catch (Exception unreadable) {
+            return queue;
+        }
+    }
+}

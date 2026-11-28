@@ -94,7 +94,7 @@ final class UploadPump {
             try {
                 switch (result.outcome) {
                     case UPLOADED:
-                        if (!queue.finish(memo.id, result.receiptState, result.entryId, result.entryDate)) return pass;
+                        if (!queue.finish(memo.id, result.receiptState, result.entryId, result.entryDate, result.share)) return pass;
                         file.delete();
                         pass.uploaded++;
                         pass.uploadedBytes += bytes;

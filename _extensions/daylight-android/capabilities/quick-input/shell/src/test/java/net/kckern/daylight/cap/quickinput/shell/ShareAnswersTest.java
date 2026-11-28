@@ -1,0 +1,69 @@
+package net.kckern.daylight.cap.quickinput.shell;
+
+import static org.junit.Assert.*;
+
+import org.junit.Test;
+
+public class ShareAnswersTest {
+    @Test public void aPreviewAnswerIsRead() {
+        ShareAnswers.Preview p = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"provider\":\"youtube\",\"title\":\"A talk\",\"channel\":\"A channel\","
+                + "\"thumbnail\":\"https://img.example/t.jpg\",\"durationSec\":754}}");
+        assertEquals("A talk", p.title);
+        assertEquals("A channel", p.channel);
+        assertEquals("https://img.example/t.jpg", p.thumbnail);
+        assertEquals(754, p.durationSec);
+    }
+
+    @Test public void noPreviewIsNull() {
+        assertNull(ShareAnswers.preview("{\"ok\":true,\"preview\":null}"));
+        assertNull(ShareAnswers.preview("{\"ok\":true}"));
+        assertNull(ShareAnswers.preview("{\"ok\":false,\"error\":\"account_unavailable\"}"));
+        assertNull(ShareAnswers.preview("nope"));
+        assertNull(ShareAnswers.preview(null));
+    }
+
+    @Test public void aPreviewWithMissingFieldsKeepsWhatItHas() {
+        ShareAnswers.Preview p = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"thumbnail\":\"https://img.example/t.jpg\"}}");
+        assertNull(p.title);
+        assertNull(p.channel);
+        assertEquals(-1, p.durationSec);
+    }
+
+    @Test public void aSentShareCarriesItsJob() {
+        ShareAnswers.Send a = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\",\"duplicate\":false,"
+                + "\"share\":{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\"}}");
+        assertEquals(ShareAnswers.Kind.SENT, a.kind);
+        assertEquals("s0123456789ab", a.jobId);
+        assertEquals("screen-a", a.target);
+    }
+
+    @Test public void aSentShareWithNoSummaryHasNoJob() {
+        ShareAnswers.Send a = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\",\"duplicate\":true,\"share\":null}");
+        assertEquals(ShareAnswers.Kind.SENT, a.kind);
+        assertNull(a.jobId);
+    }
+
+    @Test public void queuedRefusedAndFailedAreTold() {
+        assertEquals(ShareAnswers.Kind.QUEUED, ShareAnswers.send("{\"ok\":true,\"state\":\"queued\"}").kind);
+        ShareAnswers.Send refused = ShareAnswers.send("{\"ok\":false,\"state\":\"refused\",\"reason\":\"stale\"}");
+        assertEquals(ShareAnswers.Kind.REFUSED, refused.kind);
+        assertEquals("stale", refused.reason);
+        ShareAnswers.Send failed = ShareAnswers.send("{\"ok\":false,\"state\":\"failed\",\"reason\":\"phone_unsupported\"}");
+        assertEquals(ShareAnswers.Kind.FAILED, failed.kind);
+        assertEquals("phone_unsupported", failed.reason);
+    }
+
+    @Test public void anythingElseMeansQueueIt() {
+        for (String junk : new String[] { null, "", "nope", "{\"ok\":false,\"error\":\"account_unavailable\"}", "{\"ok\":true}",
+                "{\"ok\":true,\"state\":\"surprise\"}", "{\"ok\":false,\"state\":\"refused\"}" }) {
+            ShareAnswers.Send a = ShareAnswers.send(junk);
+            assertEquals(junk, ShareAnswers.Kind.QUEUED, a.kind);
+        }
+    }
+
+    @Test public void aJobIdThatIsNotOursIsDropped() {
+        ShareAnswers.Send a = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\",\"share\":{\"jobId\":\"../x\",\"target\":\"screen-a\"}}");
+        assertEquals(ShareAnswers.Kind.SENT, a.kind);
+        assertNull(a.jobId);
+    }
+}
