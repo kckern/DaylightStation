@@ -40,10 +40,21 @@ public class DirectShareTest {
         for (DirectShare.Entry e : list) assertFalse(e.label.toLowerCase().contains("daylight"));
     }
 
-    @Test public void aScreenThatIsOffIsNotPublishedButOneThatIsOnIs() {
+    /** A sleeping screen is wakeable (a share wakes it): it is published too, after the ones that are on. */
+    @Test public void aScreenThatIsOffIsPublishedAfterTheOnesThatAreOn() {
         List<DirectShare.Entry> all = DirectShare.shortcuts(targets(), new HashMap<>(), 10);
-        assertEquals(5, all.size());
-        assertFalse(ids(all).contains("send:share-garage"));
+        assertEquals(6, all.size());
+        assertEquals("send:share-garage", all.get(5).id);
+        List<Target> offFirst = Arrays.asList(
+                new Target("share-tv", "Office TV", Group.OFF, "shield-tv", false),
+                new Target("share-den", "Den", Group.AVAILABLE, "shield-tv", false));
+        assertEquals(Arrays.asList("send:share-den", "send:share-tv"), ids(DirectShare.shortcuts(offFirst, new HashMap<>(), 4)));
+    }
+
+    @Test public void aSleepingOfficeTvUsedMostRanksFirstEvenThoughItIsOff() {
+        Map<String, Long> used = new HashMap<>();
+        used.put("send:share-garage", 500L);
+        assertEquals("send:share-garage", DirectShare.shortcuts(targets(), used, 4).get(0).id);
     }
 
     @Test public void theMostRecentlyUsedRanksFirstAndTiesKeepTheListsOrder() {

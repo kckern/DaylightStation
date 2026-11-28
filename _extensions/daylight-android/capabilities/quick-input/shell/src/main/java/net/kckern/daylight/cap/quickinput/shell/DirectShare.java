@@ -13,7 +13,7 @@ import java.util.Map;
 
 /**
  * Direct Share: the household's screens in the top row of Android's share sheet, beside contacts, so
- * sharing is one tap. One dynamic shortcut per playable target (a screen that is on, and This phone),
+ * sharing is one tap. One dynamic shortcut per target the sheet lists (This phone, the screens that are on, and those that are off: a share wakes them),
  * labelled with the screen's own name, at most {@link #CAP}, the most recently used first. A shortcut's
  * id names its target ("send:share-office"); the share sheet hands that id back as
  * {@code Intent.EXTRA_SHORTCUT_ID} and the share goes straight to that screen. An id that is not ours,
@@ -45,12 +45,17 @@ final class DirectShare {
     /** The shortcuts to publish: playable targets, most recently used first (ties in the list's own order), at most {@code cap}. */
     static List<Entry> shortcuts(List<Target> targets, Map<String, Long> lastUsed, int cap) {
         List<Target> playable = new ArrayList<>();
-        for (Target t : targets) if (t.group != Group.OFF && t.label != null && !t.label.trim().isEmpty()) playable.add(t);
+        // Every target the sheet lists: a screen that is off is wakeable (a share wakes it), so it is published too.
+        for (Target t : targets) if (t.label != null && !t.label.trim().isEmpty()) playable.add(t);
         final Map<String, Long> used = lastUsed == null ? new HashMap<String, Long>() : lastUsed;
         final List<Target> order = playable;
         List<Target> sorted = new ArrayList<>(playable);
-        // Stable: equal stamps keep the list's order.
-        java.util.Collections.sort(sorted, (a, b) -> Long.compare(used.getOrDefault(ID_PREFIX + b.id, 0L), used.getOrDefault(ID_PREFIX + a.id, 0L)));
+        // Most recently used first; then a screen that is on before one that is off; then the list's own order (the sort is stable).
+        java.util.Collections.sort(sorted, (a, b) -> {
+            int byUse = Long.compare(used.getOrDefault(ID_PREFIX + b.id, 0L), used.getOrDefault(ID_PREFIX + a.id, 0L));
+            if (byUse != 0) return byUse;
+            return Boolean.compare(a.group == Group.OFF, b.group == Group.OFF);
+        });
         List<Entry> out = new ArrayList<>();
         for (int i = 0; i < sorted.size() && i < cap; i++) {
             Target t = sorted.get(i);

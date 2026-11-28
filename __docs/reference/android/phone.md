@@ -1713,14 +1713,15 @@ One screen, `BrowseActivity` (not exported), in three modes:
 - **Direct Share: the screens in the top row of the share sheet.** `res/xml/share_shortcuts.xml` declares
   a `share-target` for `text/plain` (category `net.kckern.daylight.phone.SHARE_TARGET`) on the launcher
   activity; the app publishes one long-lived dynamic shortcut per playable target ("This phone" and every
-  screen that is on, labelled with the screen's own name, at most 4, the most recently used first,
+  screen the sheet lists, labelled with the screen's own name, at most 4, the most recently used first,
   `DirectShare`) with the framework's `ShortcutManager` (the app has no androidx.core). They are
   refreshed on every start of the Play tab, when the share sheet loads where shares may go, and after a
   share (which also stamps the use and calls `reportShortcutUsed`). A tap arrives as the share with
   `Intent.EXTRA_SHORTCUT_ID` ("send:<destination id>"): `ShareActivity` chooses that destination as soon
   as the list is in and sends at once through the same fast path (the compact sending card, then the hand-off
   to Now playing); an id that is not ours or a screen that is gone shows the full sheet. A screen that is
-  off is not published, but one chosen from the sheet still wakes it.
+  off is published too (a share wakes it), after the ones that are on when use is equal; only a target
+  the backend does not list for sharing is left out.
 - **A video's transport row** (local and on a screen, `TransportRow`): Previous (the item again, or
   the previous item within its first 3 s when there is one), back 10 s, Play/Pause, forward 10 s, Next.
   Next is greyed, not clickable and read "Next, unavailable" when nothing follows the current item (a
