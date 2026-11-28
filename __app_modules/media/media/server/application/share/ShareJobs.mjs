@@ -155,12 +155,11 @@ export class ShareJobs {
     if (job) job.progressAt = this.#clock();
   }
 
-  /** A job for this video on this screen that is still in play: loading, ready or streaming. */
-  findLive({ target, provider, sourceId }) {
-    for (const job of this.#jobs.values()) {
-      if (job.target === target && job.provider === provider && job.sourceId === sourceId && job.state !== 'failed') return { ...job };
-    }
-    return null;
+  /** Jobs for this video on this screen that are not failed (loading, ready or streaming), newest first. */
+  liveVideoOn({ target, provider, sourceId }) {
+    return [...this.#jobs.values()].reverse()
+      .filter((job) => job.target === target && job.provider === provider && job.sourceId === sourceId && job.state !== 'failed')
+      .map((job) => ({ ...job }));
   }
 
   /** Jobs still downloading on one screen. */

@@ -81,7 +81,7 @@ export class WakeAndLoadService {
    */
   /** @type {Map<string, Promise<Object>>} In-flight wake-and-load per device */
   #inflight = new Map();
-  #dispatchCorrelation = new Map();
+  #inflightPlay = new Map();  #dispatchCorrelation = new Map();
   #contentRequiresCamera;
 
   constructor(deps) {
@@ -134,7 +134,11 @@ export class WakeAndLoadService {
     if (this.#inflight.has(deviceId)) {
       // Distinct queue intents must not be mistaken for a repeated wake tap.
       // Serialize operation envelopes through the existing per-screen wake.
-      if (query.itemAction) {
+      // A load for a DIFFERENT title is a new intent too (a newer share to the same screen):
+      // folding it into the earlier one would play the old title and never the new.
+      const inflightPlay = this.#inflightPlay.get(deviceId) ?? null;
+      const differentTitle = query.play != null && String(query.play) !== String(inflightPlay ?? '');
+      if (query.itemAction || differentTitle) {
         await this.#inflight.get(deviceId).catch(() => {});
         return this.execute(deviceId, query, options);
       }
@@ -143,10 +147,12 @@ export class WakeAndLoadService {
     }
 
     let completedDispatchId = options.dispatchId;
+    this.#inflightPlay.set(deviceId, query.play ?? null);
     const promise = this.#executeInner(deviceId, query, options)
       .then(result => { completedDispatchId = result?.dispatchId || completedDispatchId; return result; })
       .finally(() => {
         this.#inflight.delete(deviceId);
+        this.#inflightPlay.delete(deviceId);
         if (completedDispatchId) this.#dispatchCorrelation.delete(completedDispatchId);
       });
     this.#inflight.set(deviceId, promise);

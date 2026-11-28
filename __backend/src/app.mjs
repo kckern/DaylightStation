@@ -2868,19 +2868,14 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   // __docs/reference/core/share.md. After wakeAndLoadService (it plays there).
   // ==========================================================================
   try {
-    const { createMediaShare } = await import("../../__app_modules/media/media/server/composition/share.mjs");
+    const { createMediaShare, createShareScreens } = await import("../../__app_modules/media/media/server/composition/share.mjs");
     const { createShare } = await import("../../__app_modules/household/share/server/composition/share.mjs");
     const mediaShare = createMediaShare({
       configService,
       contentRegistry,
       rootLogger,
       env: process.env,
-      screens: {
-        load: (deviceId, query) => wakeAndLoadService.execute(deviceId, query),
-        stop: (deviceId) => sessionControlService.transport(deviceId, { action: 'stop', commandId: `share-stop-${Date.now()}` }),
-        // What the screen's session says it is playing, so a stop reaches only a screen still on the share.
-        current: (deviceId) => sessionControlService.getSnapshot(deviceId)?.snapshot?.currentItem?.contentId ?? null,
-      },
+      screens: createShareScreens({ wakeAndLoadService, sessionControlService }),
       notify: (username, { title, body }) => notificationStack.notificationService.send({
         title, body, category: 'household_alert', urgency: 'normal', metadata: { username },
       }),

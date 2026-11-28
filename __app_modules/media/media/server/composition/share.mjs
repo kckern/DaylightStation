@@ -32,6 +32,20 @@ export const SHARE_LOCAL_DIR = '/tmp/daylight-share';
 export const SHARE_TEMP_MAX_AGE_MS = 6 * 3600_000;
 const SWEEP_EVERY_MS = 3600_000;
 
+/**
+ * The screens port the share handler runs on, over the wake-and-load and session
+ * services. `load` passes its options through (the share's origin rides there; without
+ * it the screen would name the load "Automation").
+ */
+export function createShareScreens({ wakeAndLoadService, sessionControlService }) {
+  return {
+    load: (deviceId, query, options = {}) => wakeAndLoadService.execute(deviceId, query, options),
+    stop: (deviceId) => sessionControlService.transport(deviceId, { action: 'stop', commandId: `share-stop-${Date.now()}` }),
+    // What the screen's session says it is playing, so a stop (or an attach) reaches only a screen on this share.
+    current: (deviceId) => sessionControlService.getSnapshot(deviceId)?.snapshot?.currentItem?.contentId ?? null,
+  };
+}
+
 function fetchServiceUrl(configService, env) {
   let url = null;
   try { url = configService.resolveServiceUrl?.('ytdlp_fetch') || null; } catch { url = null; }

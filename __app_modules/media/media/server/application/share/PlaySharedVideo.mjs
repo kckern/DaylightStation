@@ -59,13 +59,17 @@ const FAILURE_TEXT = Object.freeze({
 const FAILURES = Object.freeze(['unavailable', 'fetch-failed', 'screen-unreachable', 'superseded', 'stale', 'other']);
 /** Fetches running at once, across all screens; the rest wait their turn. */
 export const SHARE_MAX_CONCURRENT_FETCHES = 2;
+/** A job waits for a fetch slot at most this long, then fails (a queue that never moves must not hold it forever). */
+export const SHARE_QUEUE_MAX_WAIT_MS = 3 * 60_000;
+/** A fetch kept running for a job whose screen failed is cancelled this long after the failure. */
+export const SHARE_HELD_FETCH_MAX_MS = 10 * 60_000;
 
 export class PlaySharedVideo {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
   #thumbs = new Map();
   #thumbFlight = new Map();
   #displayName;
-  #maxFetches; #fetchActive = 0; #fetchQueue = []; #queued = new Set(); #fetching = new Set(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
+  #maxFetches; #fetchActive = 0; #fetchQueue = []; #queued = new Map(); #fetching = new Set(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
 
   constructor({
@@ -110,6 +114,22 @@ export class PlaySharedVideo {
   matches(url) { return this.#recognize(url) !== null; }
 
   /**
+   * A job this share can attach to: one still loading, or a finished one the screen is
+   * STILL playing (its session says `share:<job>`). A finished job on a screen that has
+   * moved on is history: sharing the video again plays it again. When the screen's
+   * session cannot be read at once, only a loading job counts.
+   */
+  #attachable(match) {
+    const candidates = this.#jobs.liveVideoOn(match);
+    const loading = candidates.find((j) => j.state === 'downloading');
+    if (loading) return loading;
+    let shown;
+    try { shown = this.#screens.current?.(match.target); } catch { shown = undefined; }
+    if (shown && typeof shown.then === 'function') shown = undefined;   // not readable synchronously
+    return candidates.find((j) => shown === `share:${j.id}`) ?? null;
+  }
+
+  /**
    * Newest wins on a screen: a job still loading there for ANOTHER video ends as
    * `superseded` (its fetch cancelled, or dropped from the queue before it ever
    * starts). A job already playing is left: the share takes over the screen and the
@@ -128,7 +148,7 @@ export class PlaySharedVideo {
   /** A fetch starts now when fewer than the cap are running; otherwise it waits its turn. */
   #enqueueFetch(job, source) {
     if (this.#fetchActive < this.#maxFetches) { this.#startFetch(job, source); return; }
-    this.#queued.add(job.id);
+    this.#queued.set(job.id, this.#clock());
     this.#fetchQueue.push({ job, source });
     this.#logger.info?.('share.video.queued', { jobId: job.id, waiting: this.#fetchQueue.length });
   }
@@ -173,7 +193,7 @@ export class PlaySharedVideo {
     if (!found) throw new Error('not a video link any source recognises');
     // The same video already loading or playing on that screen: no second fetch, no restart.
     if (target !== PHONE_TARGET) {
-      const running = this.#jobs.findLive({ target, provider: found.provider, sourceId: found.sourceId });
+      const running = this.#attachable({ target, provider: found.provider, sourceId: found.sourceId });
       if (running) {
         this.#logger.info?.('share.video.attached', { jobId: running.id, target });
         return { kind: 'video', provider: found.provider, jobId: running.id, target, attached: true };
@@ -270,6 +290,12 @@ export class PlaySharedVideo {
   #originOf(job) {
     const name = this.#sharerName(job);
     return { kind: 'share', device: 'phone', ...(name ? { name } : {}) };
+  }
+
+  /** The same origin as a routine named for the phone: what a screen on an older bundle accepts. */
+  #routineOriginOf(job) {
+    const name = this.#sharerName(job);
+    return { kind: 'routine', name: name ? `${name}'s phone` : 'A phone' };
   }
 
   /** The sharer's display name from the household profile (never an id), or null. */
@@ -493,22 +519,48 @@ export class PlaySharedVideo {
     try { return Boolean(await this.#streamPlayable(contentId)); } catch { return false; }
   }
 
-  /** The no-progress deadline, checked while the job downloads. */
+  /**
+   * The deadlines a job lives under, checked every `stallMs / 3`:
+   *   waiting for a fetch slot  -> fails `fetch-failed` after SHARE_QUEUE_MAX_WAIT_MS
+   *   downloading               -> no progress for `stallMs`: cancelled, streamed instead
+   *   failed but its fetch runs (the screen failed, the fetch was kept) -> cancelled
+   *                               SHARE_HELD_FETCH_MAX_MS after the failure, so it never
+   *                               holds one of the fetch slots for good
+   */
   #watch(jobId) {
     const every = Math.max(1000, Math.round(this.#stallMs / 3));
     const check = () => {
       const job = this.#jobs.get(jobId);
-      if (!job || job.state !== 'downloading') return;
-      // A job waiting its turn has not started: nothing to stall.
-      if (this.#queued.has(jobId)) { this.#schedule(check, every); return; }
-      if (this.#clock() - job.progressAt >= this.#stallMs) {
-        const source = this.#sourceOf.get(jobId);
-        this.#logger.warn?.('share.video.stalled', { jobId, progress: job.progress, stallMs: this.#stallMs });
-        Promise.resolve(source?.cancel?.(jobId)).catch(() => {});
-        void this.#notFetchable(job, source, `no progress for ${Math.round(this.#stallMs / 1000)}s`, 'stalled');
+      if (!job) return;
+      if (this.#queued.has(jobId)) {
+        if (this.#clock() - this.#queued.get(jobId) >= SHARE_QUEUE_MAX_WAIT_MS) {
+          this.#queued.delete(jobId);
+          this.#logger.warn?.('share.video.queue-timeout', { jobId });
+          this.#failed(job, 'waited too long for a fetch slot', 'fetch', 'fetch-failed');
+          return;
+        }
+        this.#schedule(check, every);
         return;
       }
-      this.#schedule(check, every);
+      if (job.state === 'downloading') {
+        if (this.#clock() - job.progressAt >= this.#stallMs) {
+          const source = this.#sourceOf.get(jobId);
+          this.#logger.warn?.('share.video.stalled', { jobId, progress: job.progress, stallMs: this.#stallMs });
+          Promise.resolve(source?.cancel?.(jobId)).catch(() => {});
+          void this.#notFetchable(job, source, `no progress for ${Math.round(this.#stallMs / 1000)}s`, 'stalled');
+          return;
+        }
+        this.#schedule(check, every);
+        return;
+      }
+      if (job.state === 'failed' && this.#fetching.has(jobId)) {
+        if (this.#clock() - job.updatedAt >= SHARE_HELD_FETCH_MAX_MS) {
+          this.#logger.warn?.('share.video.held-fetch-expired', { jobId });
+          Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});
+          return;
+        }
+        this.#schedule(check, every);
+      }
     };
     this.#schedule(check, every);
   }
@@ -520,8 +572,21 @@ export class PlaySharedVideo {
       const now = this.#jobs.get(job.id);
       return !now || now.generation !== generation || now.target !== target;
     };
+    // A newer share took this screen while the load ran: its own load owns the screen now.
+    const superseded = () => this.#jobs.get(job.id)?.failure === 'superseded';
     try {
-      const result = await this.#screens.load(target, { play: `share:${job.id}` }, { origin: this.#originOf(job) });
+      const play = { play: `share:${job.id}` };
+      let result = await this.#screens.load(target, play, { origin: this.#originOf(job) });
+      // A screen still on an older bundle rejects `origin.kind: share`: once more with a
+      // routine origin, which it understands and which still reads as a name.
+      if (result && result.ok === false && /origin\.kind/.test(JSON.stringify(result))) {
+        this.#logger.warn?.('share.video.origin-fallback', { jobId: job.id, target });
+        result = await this.#screens.load(target, play, { origin: this.#routineOriginOf(job) });
+      }
+      if (superseded()) {
+        this.#logger.debug?.('share.video.load-superseded', { jobId: job.id, target, by: 'newer-share' });
+        return;
+      }
       if (stale()) {
         // The job is on another target now: this one's answer changes nothing. A screen
         // that did start is let go (it was only just told to play this share).
@@ -536,7 +601,7 @@ export class PlaySharedVideo {
       }
       this.#logger.info?.('share.video.screen-loaded', { jobId: job.id, target });
     } catch (error) {
-      if (stale()) return;
+      if (stale() || superseded()) return;
       this.#failed(job, error.message, 'screen', 'screen-unreachable');
     }
   }
