@@ -123,6 +123,8 @@ import { createArcadeBluetoothRuntime } from "../../__app_modules/games/arcade/s
 import { createArcadeGameSessionTracking } from "../../__app_modules/games/arcade/server/composition/arcadeGameSessions.mjs";
 import { createArcadeGameSessionsRouter } from "../../__app_modules/games/arcade/server/api/arcadeGameSessions.mjs";
 import { createApiRouters } from "./5_composition/modules/contentApi.mjs";
+import { createPlaybackRiskMemory } from "../../__capabilities/playback/server/composition/content-api.mjs";
+import { PLEX_TRANSCODE_POLICY_VERSION } from "../../__capabilities/content-catalog/server/composition/proxy-services.mjs";
 import { createFitnessPlayableModule } from "../../__app_modules/wellness/fitness/server/composition-fitness-api.mjs";
 import { createBooksModule } from "../../__capabilities/book-catalog/server/composition/booksApi.mjs";
 import { createFinanceApiRouter } from "../../__app_modules/money/finance/server/composition/financeApi.mjs";
@@ -1267,7 +1269,17 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   const {playLedger,loadOriginHints}=await createMediaPlayLedger({configService,householdId,rootLogger});
 
   const agendaResourceAliases=agendaOwnership.aliases;
+  // Playback risk memory: start rungs the client quality ladder learned, keyed
+  // by the transcode policy version (a bump forgets them). Store and player
+  // config are read once here; the play path reads the in-memory snapshot.
+  const playbackRiskMemory = await createPlaybackRiskMemory({
+    filePath: configService.getHouseholdPath('playback/risk-memory.yml', householdId),
+    loadPlayerConfig: new ConfigApiYamlSource({ playerConfigPath: path.join(configService.getHouseholdPath('', householdId), 'player', 'config') }).loadPlayerConfig,
+    environmentVersion: PLEX_TRANSCODE_POLICY_VERSION,
+    logger: rootLogger,
+  });
   const { routers: contentRouters, services: contentServices } = createApiRouters({
+    playbackRiskMemory,
     resourceAliases:agendaResourceAliases,
     registry: contentRegistry,
     viewerForRequest: req => { try { return screenOrUserViewerFor(req,householdId); } catch { return null; } },
@@ -1589,6 +1601,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     siblings: contentRouters.siblings,
     queue: contentRouters.queue,
     play: contentRouters.play,
+    playback: contentRouters.playback,
     localContent: contentRouters.localContent,
     // Local media browsing and streaming
     local: contentRouters.local,

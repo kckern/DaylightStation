@@ -1,3 +1,5 @@
+import { decideStartRung, scopeKeyFor } from '../../domain/playback/decideStartRung.mjs';
+
 /** Resolve playback reads and build their public DTO without exposing adapters to HTTP. */
 export class PlaybackReadService {
   /**
@@ -5,15 +7,20 @@ export class PlaybackReadService {
    * @param {(playables: Array) => boolean} [deps.isOrderedWork] - true for a book, a talk
    *   series or a course heard as audio (QueueService.isOrderedWork, library kinds). Such a
    *   work ignores shuffle here as it does in the queue. Absent = nothing is ordered.
+   * @param {Object} [deps.riskMemory] - playback risk memory (start rung): `{ repository
+   *   (IPlaybackRiskRepository, snapshot reads only), policy (normalizeQualityLadder),
+   *   settings (normalizeRiskMemory), environmentVersion }`. Absent = never consulted.
    */
-  constructor({ contentIdResolver, contentCatalog, contentQueryService = null, playResponseService, isOrderedWork = null, random = Math.random, now = () => new Date(), logger = console }) {
+  constructor({ contentIdResolver, contentCatalog, contentQueryService = null, playResponseService, isOrderedWork = null, riskMemory = null, random = Math.random, now = () => new Date(), nowMs = () => Date.now(), logger = console }) {
     this.contentIdResolver = contentIdResolver;
     this.contentCatalog = contentCatalog;
     this.contentQueryService = contentQueryService;
     this.playResponseService = playResponseService;
     this.isOrderedWork = typeof isOrderedWork === 'function' ? isOrderedWork : null;
+    this.riskMemory = riskMemory?.repository && riskMemory?.environmentVersion ? riskMemory : null;
     this.random = random;
     this.now = now;
+    this.nowMs = nowMs;
     this.logger = logger;
   }
 
@@ -21,7 +28,7 @@ export class PlaybackReadService {
     return this.contentCatalog.playbackManifest('plex', id, options);
   }
 
-  async resolve({ compoundId, shuffle = false, resume, session, bookmark = false, quality = {} }) {
+  async resolve({ compoundId, shuffle = false, resume, session, bookmark = false, quality = {}, reported = null }) {
     const resolved = this.contentIdResolver.resolve(compoundId);
     if (!resolved) return { kind: 'unknown_source' };
     const { source, localId } = resolved;
@@ -46,7 +53,7 @@ export class PlaybackReadService {
         if (!playables.length) return { kind: 'no_playables' };
         selectedItem = playables[Math.floor(this.random() * playables.length)];
       }
-      return { kind: 'found', body: await this.#response(selectedItem, resolved, { resume, session, quality }) };
+      return { kind: 'found', body: await this.#response(selectedItem, resolved, { resume, session, quality, reported }) };
     }
 
     const item = await this.contentCatalog.getItem(resolved);
@@ -74,6 +81,7 @@ export class PlaybackReadService {
           resume,
           session,
           quality,
+          reported,
           containerId: `${source}:${localId}`,
         }),
       };
@@ -82,8 +90,32 @@ export class PlaybackReadService {
     const progressNamespace = await this.contentCatalog.progressNamespace(resolved, item.id);
     const watchState = await this.playResponseService.getWatchState(item, progressNamespace, source);
     if (bookmark && watchState?.bookmark) watchState.playhead = watchState.bookmark.playhead;
-    const descriptor = this.contentCatalog.describeItem(item, resolved, session, quality);
-    return { kind: 'found', body: this.playResponseService.toPlayResponse(item, watchState, { descriptor, resume, session, quality }) };
+    const start = this.#startRung(item, quality, reported);
+    const effective = start ? { ...quality, ...start } : quality;
+    const descriptor = this.contentCatalog.describeItem(item, resolved, session, effective);
+    const body = this.playResponseService.toPlayResponse(item, watchState, { descriptor, resume, session, quality: effective });
+    return { kind: 'found', body: start ? { ...body, qualitySource: 'risk-memory' } : body };
+  }
+
+  /**
+   * The start-rung ceiling risk memory sets for this play, or null. Reads the
+   * repository's in-memory snapshot only: no file I/O on the play path. The
+   * ceiling then travels exactly like explicit quality (response fields, the
+   * stream url, the provider's decision).
+   */
+  #startRung(item, quality, reported) {
+    if (!this.riskMemory || !reported || !item?.id) return null;
+    const { repository, policy, settings, environmentVersion } = this.riskMemory;
+    if (!policy?.enabled) return null;
+    const scopeKey = scopeKeyFor(reported, settings);
+    if (!scopeKey) return null;
+    const key = { contentId: item.id, scopeKey, environmentVersion };
+    const found = repository.findEntry(key);
+    if (!found) return null;
+    const { ceiling, reason } = decideStartRung({ entries: [found], key, quality, policy, riskMemory: settings, now: this.nowMs() });
+    if (ceiling) this.logger.info?.('playback.start-rung', { contentId: item.id, scopeKey, ceiling, reason });
+    else this.logger.debug?.('playback.start-rung.skipped', { contentId: item.id, scopeKey, reason });
+    return ceiling;
   }
 
   /**
@@ -118,11 +150,14 @@ export class PlaybackReadService {
     }
   }
 
-  async #response(item, resolution, options) {
+  async #response(item, resolution, { reported = null, ...options }) {
     const progressNamespace = await this.contentCatalog.progressNamespace(resolution, item.id);
     const watchState = await this.playResponseService.getWatchState(item, progressNamespace, resolution.source);
-    const descriptor = this.contentCatalog.describeItem(item, resolution, options.session, options.quality);
-    return this.playResponseService.toPlayResponse(item, watchState, { descriptor, ...options });
+    const start = this.#startRung(item, options.quality, reported);
+    const quality = start ? { ...options.quality, ...start } : options.quality;
+    const descriptor = this.contentCatalog.describeItem(item, resolution, options.session, quality);
+    const body = this.playResponseService.toPlayResponse(item, watchState, { descriptor, ...options, quality });
+    return start ? { ...body, qualitySource: 'risk-memory' } : body;
   }
 }
 

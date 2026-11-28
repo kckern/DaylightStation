@@ -50,3 +50,8 @@ export function createCatalogProxyServices({ logger, mediaBasePath, registry, pr
     : null;
   return { proxyLogger, proxyMediaService, mintPlaybackStream, compositeHeroService, dynamicStreamService, remoteThumbnailService };
 }
+
+// The Plex transcode-policy version, for consumers keyed by it (playback risk
+// memory's environmentVersion). Re-exported here so composition never reaches
+// into the provider adapter directly.
+export { TRANSCODE_POLICY_VERSION as PLEX_TRANSCODE_POLICY_VERSION } from "../adapters/providers/plex/transcodeProfile.mjs";
