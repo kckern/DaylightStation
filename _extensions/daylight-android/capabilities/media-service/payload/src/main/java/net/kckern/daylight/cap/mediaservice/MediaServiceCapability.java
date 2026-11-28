@@ -357,6 +357,23 @@ public final class MediaServiceCapability implements Capability {
      * http} (the server answered, but not with a job). Home being unreachable is the ordinary
      * 502 unreachable.
      */
+    /**
+     * Ask home to play one item of a playlist share ({@code contentId}: "share:pl-<id>:<i>"): the play route creates that
+     * item's job and the next one's. The answer is not used (the queue's read-only media route turns ready when the job
+     * is); {ok, result:"ok"} or "refused" (a bad id, or home said no).
+     */
+    private Outcome shareItemPlay(JSONObject request) throws Exception {
+        String id = Json.str(request, "contentId");
+        if (!SharePlaylistFollow.isItem(id)) return failure(400, "bad_request");
+        try {
+            api.play(id, true);
+            health.answered();
+            return new Outcome(200, Replies.ok().put("result", "ok"));
+        } catch (MediaApi.Refused refused) {
+            return new Outcome(200, Replies.ok().put("result", "refused").put("http", refused.status));
+        }
+    }
+
     private Outcome shareStatus(JSONObject request) throws Exception {
         String job = Json.str(request, "jobId");
         String playlist = SharePlaylistFollow.idOf(job);
@@ -630,9 +647,10 @@ public final class MediaServiceCapability implements Capability {
             if ("track-lyrics".equals(op)) return trackDetail(request, false);
             if ("track-chapters".equals(op)) return trackChapters(request);
             if ("share-status".equals(op)) return shareStatus(request);
+            if ("share-item-play".equals(op)) return shareItemPlay(request);
             if ("share-retry".equals(op)) return shareRetry(request);
             if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), runningOnEmulator())));
-            if ("screen-session".equals(op)) return new Outcome(200, screens.session(Json.str(request, "device")));
+            if ("screen-session".equals(op)) return new Outcome(200, ScreenThumbs.absolutize(screens.session(Json.str(request, "device")), ref -> backend.absolute(ref)));
             if ("screen-command".equals(op)) return new Outcome(200, screens.command(request));
             return failure(400, "bad_request");
         } catch (IllegalArgumentException refused) {

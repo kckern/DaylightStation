@@ -357,7 +357,8 @@ public class ShareActivity extends Activity {
 
     private boolean routed(ShareAnswers.Preview got) {
         state.previewRoute(got.castable, got.destinationId, got.destinationLabel);
-        if ("playlist".equals(got.kind)) state.previewPlaylist(true, got.title, got.count, got.capped, got.note);
+        if ("playlist".equals(got.kind) && got.failure != null) state.previewPlaylistFailed(got.message);
+        else if ("playlist".equals(got.kind)) state.previewPlaylist(true, got.title, got.count, got.capped, got.note);
         else if (got.playlistCount > 0) state.previewPlaylist(false, got.playlistTitle, got.playlistCount, false, null);
         if (!got.castable) {
             state.previewFailed();

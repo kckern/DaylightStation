@@ -37,11 +37,16 @@ public class ShareClientTest {
     private RuntimeException crash;
     private long delayMs;
     private final List<String> gets = new ArrayList<>();
+    private final List<Map<String, String>> getHeaders = new ArrayList<>();
     private String postedUrl, postedType, postedText;
     private Map<String, String> postedHeaders;
     private int posts;
 
     private final Http http = new Http() {
+        @Override public Reply get(String url, Map<String, String> headers) throws IOException {
+            getHeaders.add(headers);
+            return get(url);
+        }
         @Override public Reply get(String url) throws IOException {
             gets.add(url);
             pause();
@@ -416,5 +421,14 @@ public class ShareClientTest {
         assertEquals(24, v.getJSONObject("playlist").getInt("count"));
         assertEquals("Piano", v.getJSONObject("playlist").getString("title"));
         assertFalse(v.getJSONObject("playlist").has("internal"));
+    }
+
+    @Test public void theFeatureHeaderRidesTheShareAndBothRequests() throws Exception {
+        body = "{\"title\":\"A\"}";
+        client.preview(VIDEO);
+        assertEquals("playlist", getHeaders.get(0).get("X-Daylight-Share-Features"));
+        body = receipt(false, SHARE);
+        client.send(SCREEN, VIDEO, ID);
+        assertEquals("playlist", postedHeaders.get("X-Daylight-Share-Features"));
     }
 }

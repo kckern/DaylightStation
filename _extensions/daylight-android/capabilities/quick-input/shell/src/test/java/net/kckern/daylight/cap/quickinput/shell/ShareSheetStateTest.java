@@ -335,4 +335,12 @@ public class ShareSheetStateTest {
         s.beginSend();
         assertFalse(s.chooseScope(PlaylistCard.Scope.JUST_THIS));
     }
+
+    @Test public void aPlaylistThePhoneCannotGetIsSaidPlainly() {
+        s.previewPlaylistFailed(null);
+        assertEquals("This playlist can\u2019t be played here", s.playlistLine());
+        ShareSheetState other = new ShareSheetState(() -> now, 3500);
+        other.previewPlaylistFailed("This playlist is private");
+        assertEquals("This playlist is private", other.playlistLine());
+    }
 }

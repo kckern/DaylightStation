@@ -199,6 +199,20 @@ public class DaylightMediaService extends MediaLibraryService {
     private Boolean carLongForm;
     private PlaybackEvents events;
     private ExecutorService io;
+
+    /**
+     * An item of a YouTube playlist share has been reached: ask home to play it, which creates its job and the next item's
+     * (the queue's media route is read-only and 404s until a job is ready). Fire and forget; the player's own retries and the
+     * item frame cover the wait.
+     */
+    private void warmPlaylistItem(MediaItem item) {
+        final String content = ItemStartingFrame.contentIdOf(item == null ? "" : item.mediaId);
+        final ExecutorService pool = io;
+        if (content.isEmpty() || pool == null) return;
+        try {
+            pool.execute(() -> { try { media.shareItemPlay(content, 8000); } catch (Exception home) { /* the retries cover it */ } });
+        } catch (RuntimeException closing) { /* stopping */ }
+    }
     private DrivingRadio radio;
     private android.content.SharedPreferences radioPrefs;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener driveChanged = (prefs, key) -> {
@@ -421,6 +435,7 @@ public class DaylightMediaService extends MediaLibraryService {
                 loadChapters(item);
                 recovery.moved();
                 prefetchNext();
+                warmPlaylistItem(item);
             }
 
             @Override public void onPlaybackStateChanged(int state) {

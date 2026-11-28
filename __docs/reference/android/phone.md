@@ -1767,6 +1767,14 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Playlist backend contract (shell 265).** The share preview and the share send carry
+  `X-Daylight-Share-Features: playlist` (without it the backend reads a playlist link as the single video for the phone, or
+  refuses a bare playlist link for it: the sheet says "This playlist can't be played here" or the backend's words). A
+  playlist item's media route is read-only and 404s until its job is ready, so the item `/play` answered (it creates that
+  item's job and the next) is the first track of a playlist queue (`Resolver`), and the service asks home to play each
+  playlist item it reaches (`share-item-play`, fire and forget). A screen's snapshot thumbnail that is a backend path
+  (`/api/v1/share/playlists/<pl>/items/<i>/thumbnail`) is made absolute in the payload (`ScreenThumbs`). Queued share
+  sends (the drafts queue) do not carry the header yet.
 - **The playlist item frame (shell 264, display only).** `ItemStartingFrame` is driven by what the player reports (a screen's
   snapshot or this phone's controller): the current item `share:pl-<id>:<i>`, whether it plays, its position. It shows
   while the item is not playing yet and drops when the position advances past 1.5 s while playing; a different item

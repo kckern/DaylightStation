@@ -91,6 +91,14 @@ final class ShareSheetState {
         this.playlistNote = note;
     }
 
+    private String playlistFailure = "";
+
+    /** The backend could not give a playlist for this phone (playlist-unsupported, playlist-unavailable): its words, or a plain default. */
+    void previewPlaylistFailed(String message) {
+        if (send != Send.IDLE) return;
+        playlistFailure = message == null || message.trim().isEmpty() ? "This playlist can\u2019t be played here" : message.trim();
+    }
+
     boolean hasPlaylist() { return playlistCount > 0; }
     boolean isPlaylistLink() { return playlistLink; }
     PlaylistCard.Scope scope() { return scope; }
@@ -104,6 +112,7 @@ final class ShareSheetState {
 
     /** The card's playlist line: "Playlist · 24 videos" for a playlist, "From <playlist> · 24 videos" for a video in one; "" when none. */
     String playlistLine() {
+        if (!playlistFailure.isEmpty()) return playlistFailure;
         if (!hasPlaylist()) return "";
         return playlistLink ? PlaylistCard.playlistLine(playlistCount, playlistCapped, playlistNote)
                 : PlaylistCard.fromLine(playlistTitle, playlistCount);

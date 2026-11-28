@@ -165,4 +165,29 @@ public class ShareOpsTest {
         api.sharePlaylistBody = "{\"state\":\"gone\"}";
         assertEquals("gone", status("pl-1a2b3c4d").getString("result"));
     }
+
+    @Test public void playingAPlaylistItemAsksHomeToPlayItAndRefusesAnythingElse() throws Exception {
+        api.responses.put("play share:pl-1a2b3c4d:2", "{\"contentId\":\"share:pl-1a2b3c4d:2\",\"mediaType\":\"video\",\"mediaUrl\":\"/x\"}");
+        JSONObject r = cap.call(new JSONObject().put("op", "share-item-play").put("contentId", "share:pl-1a2b3c4d:2")).body;
+        assertEquals("ok", r.getString("result"));
+        assertEquals(Arrays.asList("play share:pl-1a2b3c4d:2"), api.calls);
+        api.calls.clear();
+        JSONObject bad = cap.call(new JSONObject().put("op", "share-item-play").put("contentId", "plex:12")).body;
+        assertFalse(bad.getBoolean("ok"));
+        assertTrue("no call for a forged id", api.calls.isEmpty());
+        JSONObject gone = cap.call(new JSONObject().put("op", "share-item-play").put("contentId", "share:pl-1a2b3c4d:9")).body;
+        assertEquals("refused", gone.getString("result"));
+    }
+
+    @Test public void aScreensThumbnailPathIsMadeAbsoluteAndOthersStay() throws Exception {
+        JSONObject reply = new JSONObject("{\"ok\":true,\"snapshot\":{\"currentItem\":{\"thumbnail\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/0/thumbnail\"},"
+                + "\"queue\":{\"items\":[{\"thumbnail\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/1/thumbnail\"},{\"thumbnail\":\"https://i.ytimg.com/a.jpg\"},{\"thumbnail\":\"/other/x.jpg\"},{}]}}}");
+        ScreenThumbs.absolutize(reply, ref -> "https://kiosk.example" + ref);
+        assertEquals("https://kiosk.example/api/v1/share/playlists/pl-1a2b3c4d/items/0/thumbnail",
+                reply.getJSONObject("snapshot").getJSONObject("currentItem").getString("thumbnail"));
+        org.json.JSONArray items = reply.getJSONObject("snapshot").getJSONObject("queue").getJSONArray("items");
+        assertEquals("https://kiosk.example/api/v1/share/playlists/pl-1a2b3c4d/items/1/thumbnail", items.getJSONObject(0).getString("thumbnail"));
+        assertEquals("https://i.ytimg.com/a.jpg", items.getJSONObject(1).getString("thumbnail"));
+        assertEquals("/other/x.jpg", items.getJSONObject(2).getString("thumbnail"));
+    }
 }

@@ -45,6 +45,9 @@ final class ShareClient {
     static final long STALE_MS = 10 * 60_000L;
     static final long PREVIEW_MS = 3000;
     static final long SEND_MS = 15_000;
+    /** Tells the backend this phone expands YouTube playlists: without it a playlist link plays as the one video (or is refused for the phone). */
+    static final String FEATURES_HEADER = "X-Daylight-Share-Features";
+    static final String FEATURES = "playlist";
 
     private static final Pattern URL = Pattern.compile("https?://[^\\s<>\"'()\\[\\]{}]+", Pattern.CASE_INSENSITIVE);
     private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}");
@@ -103,7 +106,7 @@ final class ShareClient {
             final String url = backend.url(plainText ? "/api/v1/share/preview?text=1"
                     : "/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
             Http.Reply reply;
-            try { reply = within(previewMs, () -> http.get(url)); }
+            try { reply = within(previewMs, () -> http.get(url, java.util.Collections.singletonMap(FEATURES_HEADER, FEATURES))); }
             catch (java.util.concurrent.TimeoutException slow) { return none; }
             if (reply == null || reply.status != 200) return none;
             JSONObject body = IntakeJson.parse(reply.body);
@@ -206,6 +209,7 @@ final class ShareClient {
             Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
             Map<String, String> headers = new HashMap<>();
             headers.put("X-Daylight-Input-Id", inputId);
+            headers.put(FEATURES_HEADER, FEATURES);
             headers.put("X-Daylight-Recorded-At", String.valueOf(clock.getAsLong()));
             return http.postFile(url, Destinations.Kind.TEXT.contentType(null), file, headers);
         } finally {

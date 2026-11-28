@@ -115,6 +115,12 @@ final class Resolver {
             String answered = QueueMapper.id(play);
             if (!answered.isEmpty() && !answered.equals(id.contentId)) {
                 List<Track> whole = queueOf(api, id.contentId, shuffle, video, backend, session).tracks(backend, session);
+                // A playlist share's items are made when reached: the queue's media route is read-only and 404s until the item's job
+                // is ready, so the item /play answered (it creates that item's job and the next) plays from the play answer's URL.
+                Track answeredTrack = SharePlaylistFollow.isItem(answered) ? QueueMapper.fromItem(play, backend, session) : null;
+                if (answeredTrack != null) {
+                    for (int at = 0; at < whole.size(); at++) if (whole.get(at).id.equals(answered)) whole.set(at, answeredTrack);
+                }
                 if (single && !shuffle) {
                     // The answer is where the container is at (a book's part in progress, at
                     // its place): play starts there, not at the queue's first item.

@@ -26,6 +26,16 @@ final class SharePlaylistFollow {
         return ID.matcher(s).matches() ? s : "";
     }
 
+    /** Whether {@code contentId} is one item of a playlist share ("share:pl-<8hex>:<i>"). */
+    static boolean isItem(String contentId) { return contentId != null && ITEM.matcher(contentId).matches(); }
+
+    /** The content id of the item after {@code contentId} in its playlist, "" when it is not an item. */
+    static String next(String contentId) {
+        if (contentId == null) return "";
+        Matcher m = ITEM.matcher(contentId);
+        return m.matches() ? "share:" + m.group(1) + ":" + (Integer.parseInt(m.group(2)) + 1) : "";
+    }
+
     /** The item index a content id like "share:pl-1a2b3c4d:3" names for this playlist, else -1. */
     static int indexOf(String held, String playlistId) {
         if (held == null) return -1;

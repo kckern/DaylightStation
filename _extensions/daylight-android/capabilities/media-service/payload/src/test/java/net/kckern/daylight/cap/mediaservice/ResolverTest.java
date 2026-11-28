@@ -360,8 +360,9 @@ public class ResolverTest {
 
     @Test public void aPlaylistShareResolvesToItsWholeQueueThroughTheGenericPath() throws Exception {
         // The play route answers the playlist's first item for the container id: the generic rule queues the whole container.
-        api.responses.put("play share:pl-1a2b3c4d?resume=false", "{\"contentId\":\"share:pl-1a2b3c4d:0\",\"title\":\"One\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/0/media\"}");
-        api.responses.put("play share:pl-1a2b3c4d", "{\"contentId\":\"share:pl-1a2b3c4d:0\",\"title\":\"One\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/0/media\"}");
+        String played = "{\"contentId\":\"share:pl-1a2b3c4d:0\",\"title\":\"One\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/play-resolved/0\"}";
+        api.responses.put("play share:pl-1a2b3c4d?resume=false", played);
+        api.responses.put("play share:pl-1a2b3c4d", played);
         api.responses.put("queueUnfiltered share:pl-1a2b3c4d", PLAYLIST);
         api.responses.put("queue share:pl-1a2b3c4d", PLAYLIST);
         Resolver.Resolved r = Resolver.resolve(Arrays.asList("p:share:pl-1a2b3c4d"), -1, false, api, backend, "s", false, true);
@@ -370,6 +371,8 @@ public class ResolverTest {
         assertEquals("share:pl-1a2b3c4d:2", r.tracks.get(2).id);
         assertTrue("video, so no audio-only rendition", r.tracks.get(1).video);
         assertTrue(r.tracks.get(1).url.endsWith("/api/v1/share/playlists/pl-1a2b3c4d/items/1/media"));
+        // The first item plays from what /play answered (it made that item's job); the queue's media route would 404 until ready.
+        assertTrue("the first item resolves through /play: " + r.tracks.get(0).url, r.tracks.get(0).url.endsWith("/api/v1/play-resolved/0"));
         assertEquals(0, r.startIndex);
         assertTrue("a share is ephemeral: no progress, no list remembered", Ephemeral.isShare("share:pl-1a2b3c4d:1"));
     }
