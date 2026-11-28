@@ -46,14 +46,42 @@ export class ShareContentSource {
   get prefixes() { return [{ prefix: 'share' }]; }
   getCapabilities() { return ['playable']; }
 
+  /** The playlist item an id names (`share:pl-<id>:<index>`), or null. */
+  #playlistItemOf(id) {
+    const m = /^share:(pl-[0-9a-f]{8}):(\d{1,3})$/.exec(String(id ?? '').trim());
+    return m ? { playlistId: m[1], index: Number(m[2]) } : null;
+  }
+
+  /** The queue of a shared playlist, as items that have NO job yet: each resolves lazily when the queue reaches it. */
+  #playlistQueue(id) {
+    const m = /^share:(pl-[0-9a-f]{8})$/.exec(String(id ?? '').trim());
+    const status = m ? this.#jobs.playlistStatus?.(m[1]) : null;
+    if (!status || status.supersededBy) return null;
+    return status.items.map((item) => new PlayableItem({
+      id: item.contentId, source: 'share', title: item.title || providerTitle('youtube'), type: 'video',
+      duration: item.durationSec ?? null, thumbnail: item.thumbnail ?? null, resumable: false,
+      mediaType: 'video', mediaUrl: `${this.#mediaPrefix.replace(/\/jobs$/, '/playlists')}/${status.id}/items/${item.index}/media`,
+      metadata: { contentFormat: 'video', format: 'video', ephemeral: true, provider: 'youtube', shareState: 'queued', playlist: { id: status.id, index: item.index, count: status.count, title: status.title } },
+    }));
+  }
+
   async getItem(id) {
-    const jobId = String(id ?? '').replace(/^share:/, '').trim();
+    const inPlaylist = this.#playlistItemOf(id);
+    let jobId = String(id ?? '').replace(/^share:/, '').trim();
+    let listed = null;
+    if (inPlaylist) {
+      // The queue reached this item: its job is created now (and the next one's).
+      const reached = this.#jobs.playlistItem?.(inPlaylist.playlistId, inPlaylist.index);
+      if (!reached) return null;
+      jobId = reached.jobId;
+      listed = reached.item;
+    }
     const job = await this.#jobs.item(jobId);
     if (!job) return null;
     const base = {
-      id: `share:${job.id}`,
+      id: inPlaylist ? `share:${inPlaylist.playlistId}:${inPlaylist.index}` : `share:${job.id}`,
       source: 'share',
-      title: job.title || providerTitle(job.provider),
+      title: job.title || listed?.title || providerTitle(job.provider),
       type: 'video',
       duration: job.duration ?? null,
       // The backend's own path (relayed from the job's thumbnail): the phone takes only
@@ -64,6 +92,7 @@ export class ShareContentSource {
     // `format` is what the phone sets the player up with; `mimeType` only for the fetched file
     // (an avc1 + m4a mp4), never guessed for a stream. `shareState` says what is behind the URL.
     const metadata = {
+      ...(job.playlist ? { playlist: job.playlist, jobId: job.id } : {}),
       contentFormat: 'video', format: 'video', ephemeral: true, provider: job.provider, shareState: job.state,
       ...(job.channel ? { channel: job.channel } : {}),
       ...(job.state === 'ready' ? { mimeType: 'video/mp4' } : {}),
@@ -121,11 +150,13 @@ export class ShareContentSource {
   }
 
   async resolvePlayables(id) {
+    const queue = this.#playlistQueue(id);
+    if (queue) return queue;
     const item = await this.getItem(id);
     return item ? [item] : [];
   }
 
-  async getList() { return []; }
+  async getList(id) { return this.#playlistQueue(id) ?? []; }
   async resolveSiblings() { return null; }
 }
 

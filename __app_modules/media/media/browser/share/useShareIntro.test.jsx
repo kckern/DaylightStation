@@ -350,3 +350,26 @@ describe('a swap that ran out of tries is re-armed once, at the next play', () =
     expect(player.subscribers).toBe(0);                 // and does not subscribe a second time
   });
 });
+
+describe('an item of a shared playlist (a job created when the queue reaches it)', () => {
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks the backend for the item\'s job, holds the request meanwhile, then follows that job like any share', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answers.push({ status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('downloading', 0.2), job('ready', 1));
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
+    expect(result.current).toMatchObject({ holdRequest: true });          // held from the first render, before any job exists
+    await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job');
+    expect(daylightApiResponse.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    expect(daylightApiResponse.mock.calls[1][0]).toBe('/api/v1/share/jobs/s000000000001');
+    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+  }, 8000);
+
+  it('an id that is not a share or a playlist item draws nothing', () => {
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'plex:9' } }));
+    expect(result.current).toBeNull();
+  });
+});

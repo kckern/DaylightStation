@@ -157,6 +157,31 @@ Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 
 **The thumbnail relay.** The `share:` item's `thumbnail` is the backend path `/api/v1/share/jobs/<job>/thumbnail`, because the phone takes only backend-origin art for its lock screen, notification and mini player; the status and `/preview` keep the original URL for the share sheet. The route fetches ONLY the URL the job stored (never one from the client): `https`, a public host on the allow-list (the ytimg hosts, plus the configured Piped host and its subdomains: a thumbnail from any other host is not relayed, and the item then has no art), no redirects, an image content type (when the stored thumbnail's host is not allowed, or its fetch fails, the source's own `https://i.ytimg.com/vi/<id>/hqdefault.jpg` is relayed instead; a Piped proxy thumbnail is stored as that ytimg still to begin with), 2 MB at most (enforced while reading, so a body with no length is cut off at the cap), 3 s. An answer is kept 10 minutes, a failure 60 s, and concurrent requests for one job share one fetch.
 
+## YouTube playlists
+
+| Link | What is shared |
+|---|---|
+| `youtube.com/playlist?list=<id>` | the playlist: the first 50 items ("Playing the first 50" in `note` when it is longer; `total` keeps the real count) |
+| `watch?v=X&list=<id>` (also `youtu.be/X?list=`) | the WHOLE playlist from X on (the default); the preview is the video with a `playlist: { id, title, count, capped }` beside it |
+| the same without `list=` | "Just this video": the PHONE sends the link with `list` (and `index`) removed (the intake body is the shared text, so there is no `scope` field) and it is a single share as before |
+| a Mix or radio (`list=RD…`), uploads/auto lists (`UL…`, `UU…`), liked or watch-later (`LL`, `WL`) | only the video (a REAL playlist id starts `PL` or `OLAK5uy_`) |
+| a playlist that is private, removed or unreadable | the video when the link has one, else `{ kind: 'playlist', failure: 'playlist-unavailable' }` (no 422: a plain 200 with the failure) |
+
+**Preview** (`GET /preview?url=`): a playlist link answers `{ kind: 'playlist', provider: 'youtube', title, channel, thumbnail, count, capped, note? }` (or `failure: 'playlist-unavailable'`, `message`). A video in a real playlist answers the video's preview plus `playlist`.
+
+**Send** answers `share: { kind: 'playlist', provider, target, playlistId: 'pl-<8 hex>', contentId: 'share:pl-<8 hex>', count, total, capped }`. A screen is loaded with `queue=share:<playlistId>`; for `phone` nothing is loaded: the phone plays `contentId` (its queue) natively.
+
+**Just in time.** The playlist is read once (flat, `yt-dlp --flat-playlist`, no video resolved) and kept as a record whose items have NO job. The queue's items are `share:pl-<id>:<index>` (title, still, length from the flat read, so a remote sees every item and Next); `ShareContentSource.resolvePlayables('share:pl-<id>')` / `getList` list them and create no job. An item resolves lazily: `getItem('share:pl-<id>:<i>')` (or the screen intro's `POST /playlists/<pl>/items/<i>/job`, or `GET /playlists/<pl>/items/<i>/media`) creates item i's job NOW and the NEXT item's, and gives up the fetches of the items before i: never more than the playing item and the next one per playlist (skipping ahead creates the jobs on demand, with the normal loading ceremony; quickstart applies per item). The fetch cap and priority apply across the playlist like any job. Nothing is kept in history (every item is ephemeral).
+
+**Newest wins.** A new playlist, or a new single share, to the screen replaces the whole playlist: its jobs end `superseded` and its `supersededBy` names the new playlist; the replaced queue can no longer create jobs (`404 { state: 'gone' }`).
+
+| Shape | |
+|---|---|
+| `GET /api/v1/share/playlists/<pl>` | `{ id, kind: 'playlist', provider, title, channel, thumbnail, target, count, total, capped, supersededBy, items: [{ index, contentId: 'share:<pl>:<index>', title, thumbnail, durationSec, jobId: string\|null, state }] }` |
+| `POST /api/v1/share/playlists/<pl>/items/<i>/job` | `{ jobId, index, count }` (creates the job and the next one's; idempotent) |
+| a job's status | gains `playlist: { id, index, count, title }` (null for a single share) |
+| the queue's items (`share:<pl>:<i>`) | `metadata.playlist: { id, index, count, title }`, `metadata.ephemeral: true`; once resolved `metadata.jobId` |
+
 ## Quickstart: a long video does not make the screen wait for the download
 
 A 2 hour video took minutes to fetch while the screen sat in the intro. A video whose source says it is at least `quickstart.minDurationSec` long (default 300; `share/config.yml`: `quickstart: { minDurationSec: 300 }`) starts from the stream at once:

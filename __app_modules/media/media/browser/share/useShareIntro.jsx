@@ -54,6 +54,14 @@ export const SHARE_FAILING_GIVE_UP_MS = 60_000;
 /** The failed scene shows this long, then the play is abandoned. */
 export const SHARE_FAILED_SHOW_MS = 5000;
 
+const PLAYLIST_ITEM = /^share:(pl-[0-9a-f]{8}):(\d{1,3})$/;
+
+/** `share:pl-<id>:<index>`: an item of a shared playlist, whose job is created when the queue reaches it. */
+export function playlistItemOf(contentId) {
+  const m = PLAYLIST_ITEM.exec(String(contentId ?? ''));
+  return m ? { playlistId: m[1], index: Number(m[2]) } : null;
+}
+
 export function shareJobIdOf(contentId) {
   const m = SHARE_ID.exec(String(contentId ?? ''));
   return m ? m[1] : null;
@@ -211,8 +219,32 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20 } =
   }, [jobId, due, retryMs, maxTries]);
 }
 
+/** The job of a playlist item the queue reached: asked of the backend (it creates it just in time, idempotently). */
+export function usePlaylistItemJob(contentId) {
+  const item = playlistItemOf(contentId);
+  const key = item ? `${item.playlistId}:${item.index}` : null;
+  const [resolved, setResolved] = useState({ key: null, jobId: null });
+  useEffect(() => {
+    if (!item) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await daylightApiResponse(`/api/v1/share/playlists/${item.playlistId}/items/${item.index}/job`, { method: 'POST' });
+        if (!r.ok) { logger().warn('share-intro.playlist-item-failed', { playlistId: item.playlistId, index: item.index, status: r.status }); return; }
+        const body = await r.json();
+        if (!cancelled) setResolved({ key, jobId: body.jobId });
+      } catch (error) {
+        logger().warn('share-intro.playlist-item-failed', { playlistId: item.playlistId, index: item.index, error: error?.message });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return { pending: Boolean(item), jobId: resolved.key === key ? resolved.jobId : null };
+}
+
 export function useShareIntro({ media }) {
-  const jobId = shareJobIdOf(media?.assetId);
+  const playlistItem = usePlaylistItemJob(media?.assetId);
+  const jobId = shareJobIdOf(media?.assetId) ?? playlistItem.jobId;
   const { job, logo, gone } = useShareJob(jobId);
   useShareFileSwap(jobId, job);
   const failed = gone || job?.state === 'failed';
@@ -220,7 +252,8 @@ export function useShareIntro({ media }) {
   const progress = job ? (job.quickstart ? 1 : Math.max(0, Math.min(1, Number(job.progress) || 0))) : 0;
   // Held until there is something to play: the fetched file, or the stream.
   const playable = job?.state === 'ready' || job?.state === 'streaming';
-  const holdRequest = !!jobId && !playable;
+  // A playlist item whose job is still being created holds the request too (the scene covers from the request).
+  const holdRequest = (!!jobId && !playable) || (playlistItem.pending && !jobId);
 
   // A failed (or lost) share shows its scene, then the play is abandoned.
   const [abandon, setAbandon] = useState(false);
@@ -244,7 +277,7 @@ export function useShareIntro({ media }) {
   // (snapshot `currentItem.share`, media-app-technical §9.2).
   const jobState = gone ? 'gone' : (job?.state ?? 'pending');
   const hold = useMemo(() => (jobId ? { kind: 'share', jobId, state: jobState, progress } : null), [jobId, jobState, progress]);
-  return useMemo(() => (jobId && !wasSwapped(jobId)
+  return useMemo(() => ((jobId || playlistItem.pending) && !wasSwapped(jobId)
     ? { status, minHoldMs: SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold }
-    : null), [jobId, status, render, holdRequest, abandon, hold]);
+    : null), [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold]);
 }

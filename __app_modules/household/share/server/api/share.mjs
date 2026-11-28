@@ -10,6 +10,8 @@
  *   GET  /preview?url=|text=1  what a URL is (title, channel, thumbnail, length), fetching nothing; for
  *                              what nothing can cast: { kind:'text', castable:false, destination, destinations }
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
+ *   GET  /playlists/:pl        a shared playlist: its items and their jobs
+ *   POST /playlists/:pl/items/:i/job   the queue reached an item: its job (and the next item's) now
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
  *   GET  /jobs/:id/thumbnail   the job's own thumbnail, relayed (image only; no URL from the client)
  *   GET  /jobs/:id/media       the fetched video (Range supported); 404 until it is fetched
@@ -168,6 +170,41 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     if (!image?.body || !IMAGE_TYPES.test(type)) return res.status(404).json({ error: 'no thumbnail' });
     res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
     return res.send(image.body);
+  }));
+
+  const PLAYLIST = /^pl-[0-9a-f]{8}$/;
+  const playlistParams = (req) => {
+    const pl = String(req.params.pl);
+    const index = Number(req.params.i);
+    return PLAYLIST.test(pl) && Number.isInteger(index) && index >= 0 && index < 200 ? { pl, index } : null;
+  };
+
+  // A shared playlist: every item (title, still, length) and which already have a job.
+  router.get('/playlists/:pl', (req, res) => {
+    if (!PLAYLIST.test(String(req.params.pl))) return res.status(400).json({ error: 'bad playlist id' });
+    res.set('Cache-Control', 'no-store');
+    const status = shareRouter.playlistStatus(String(req.params.pl));
+    return status ? res.json(status) : res.status(404).json({ state: 'gone' });
+  });
+
+  // The queue reached an item: its job is created now (idempotent), and the next item's. The screen's intro asks this.
+  router.post('/playlists/:pl/items/:i/job', (req, res) => {
+    const p = playlistParams(req);
+    if (!p) return res.status(400).json({ error: 'bad playlist item' });
+    res.set('Cache-Control', 'no-store');
+    const r = shareRouter.playlistItem(p.pl, p.index);
+    return r ? res.json({ jobId: r.jobId, index: r.index, count: r.count }) : res.status(404).json({ state: 'gone' });
+  });
+
+  // The item's file, like /jobs/<id>/media, creating the job just in time.
+  router.get('/playlists/:pl/items/:i/media', asyncHandler(async (req, res) => {
+    const p = playlistParams(req);
+    if (!p) return res.status(400).json({ error: 'bad playlist item' });
+    const r = shareRouter.playlistItem(p.pl, p.index);
+    if (!r) return res.status(404).json({ state: 'gone' });
+    const media = await shareRouter.media(r.jobId);
+    if (!media) return res.status(404).json({ error: 'not fetched' });
+    return streamMediaResourceWithRanges(req, res, media, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   }));
 
   router.get('/jobs/:id/media', asyncHandler(async (req, res) => {

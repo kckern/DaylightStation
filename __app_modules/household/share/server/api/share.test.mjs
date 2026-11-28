@@ -34,6 +34,8 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     matches: (url) => url.startsWith('https://video.example/'),
     accept: vi.fn(({ target }) => ({ kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
+    playlistStatus: (pl) => (pl === 'pl-0a1b2c3d' ? { id: pl, kind: 'playlist', title: 'A list', count: 2, items: [{ index: 0, contentId: 'share:pl-0a1b2c3d:0', title: 'One', jobId: 's000000000001' }, { index: 1, contentId: 'share:pl-0a1b2c3d:1', title: 'Two', jobId: null }] } : null),
+    playlistItem: vi.fn((pl, i) => (pl === 'pl-0a1b2c3d' && i < 2 ? { jobId: 's000000000001', index: i, count: 2 } : null)),
     thumbnail: vi.fn(async (id) => (id === 's000000000001' ? { contentType: 'image/jpeg', body: Buffer.from('jpegbytes') } : (id === 's0000000000bb' ? { contentType: 'text/html', body: Buffer.from('<x>') } : null))),
     retry: vi.fn(async (id, { target }) => {
       if (id === 's0000000000ff') return { ok: false, reason: 'stale' };
@@ -426,6 +428,41 @@ describe('share routes', () => {
         expect((await request(app).get('/api/v1/share/preview').query({ url: 'https://video.example/v/1' })).body.kind).toBe('video');
         expect((await request(app).get('/api/v1/share/preview')).status).toBe(400);
       });
+    });
+  });
+
+  describe('a shared playlist', () => {
+    it('lists its items, and 404s an unknown playlist', async () => {
+      const { app } = build();
+      const res = await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d');
+      expect(res.status).toBe(200);
+      expect(res.body.items.map((i) => [i.contentId, i.jobId])).toEqual([['share:pl-0a1b2c3d:0', 's000000000001'], ['share:pl-0a1b2c3d:1', null]]);
+      expect((await request(app).get('/api/v1/share/playlists/pl-ffffffff')).status).toBe(404);
+      expect((await request(app).get('/api/v1/share/playlists/nope')).status).toBe(400);
+    });
+
+    it('the queue reaching an item creates its job through the route (idempotent), 404 past the end', async () => {
+      const { app, handler } = build();
+      const ok = await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job');
+      expect(ok.body).toEqual({ jobId: 's000000000001', index: 1, count: 2 });
+      expect(handler.playlistItem).toHaveBeenCalledWith('pl-0a1b2c3d', 1);
+      expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/9/job')).status).toBe(404);
+      expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/x/job')).status).toBe(400);
+    });
+
+    it('the item\'s file streams like a job\'s, after creating its job', async () => {
+      const { app } = build();
+      const res = await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d/items/0/media');
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/video\/mp4/);
+    });
+
+    it('a playlist share answers its queue id, count and cap in the share summary', async () => {
+      const { app, handler } = build();
+      handler.matches = () => true;
+      handler.accept.mockResolvedValueOnce({ kind: 'playlist', provider: 'youtube', target: 'office-tv', playlistId: 'pl-0a1b2c3d', contentId: 'share:pl-0a1b2c3d', count: 50, total: 120, capped: true });
+      const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://www.youtube.com/playlist?list=PLabcdefghijklmnop');
+      expect(res.body.share).toEqual({ kind: 'playlist', provider: 'youtube', target: 'office-tv', playlistId: 'pl-0a1b2c3d', contentId: 'share:pl-0a1b2c3d', count: 50, total: 120, capped: true });
     });
   });
 

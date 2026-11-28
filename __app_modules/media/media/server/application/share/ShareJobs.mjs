@@ -38,7 +38,7 @@ export class ShareJobs {
     const now = this.#clock();
     const job = {
       id, provider, sourceId, sourceUrl, target, username, inputId, origin,
-      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null, backgroundFetch: null, seenOnScreen: false,
+      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null, backgroundFetch: null, seenOnScreen: false, playlist: null,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -204,6 +204,12 @@ export class ShareJobs {
   /** Quickstart jobs on one screen whose file is still coming (their stream is what plays). */
   backgroundFetchingOn(target) {
     return [...this.#jobs.values()].filter((j) => j.target === target && j.state === 'streaming' && j.quickstart && !j.fileReady).map((j) => ({ ...j }));
+  }
+
+  /** This job is one item of a shared playlist: { id, index, count, title }. */
+  inPlaylist(id, playlist) {
+    const job = this.#jobs.get(id);
+    if (job) job.playlist = playlist;
   }
 
   /** A newer share took this screen: the job ends, naming its successor. */

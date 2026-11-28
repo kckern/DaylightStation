@@ -41,6 +41,32 @@ export function youtubeVideoIdFrom(url) {
   return null;
 }
 
+/**
+ * A playlist worth playing: a person's list (`PL…`) or an album (`OLAK5uy_…`). Mixes and radio
+ * (`RD…`), the "uploads" and "auto" lists (`UL…`, `UU…`), liked, watch-later and the rest are
+ * generated for the viewer and endless: they are the single video.
+ */
+export const isRealPlaylistId = (id) => /^(?:PL|OLAK5uy_)[A-Za-z0-9_-]{10,60}$/.test(String(id ?? ''));
+
+/**
+ * What a YouTube link names: the video (or null) and its REAL playlist (or null).
+ * `youtube.com/playlist?list=PL…` is a playlist alone; `watch?v=X&list=PL…` is a video in one; a mix is only the video.
+ * @returns {{ videoId: string|null, playlistId: string|null }|null}
+ */
+export function youtubeLinkFrom(url) {
+  let parsed;
+  try { parsed = new URL(String(url ?? '')); } catch { return null; }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  const list = parsed.searchParams.get('list');
+  const playlistId = isRealPlaylistId(list) ? list : null;
+  const videoId = youtubeVideoIdFrom(url)?.value ?? null;
+  if (HOSTS.has(host) && parsed.pathname.split('/').filter(Boolean)[0] === 'playlist') {
+    return playlistId ? { videoId: null, playlistId } : null;
+  }
+  return videoId ? { videoId, playlistId } : null;
+}
+
 /** The whole preview lookup (every rung together) gets this long. */
 export const PREVIEW_BUDGET_MS = 3000;
 /** A found preview is reused this long. */
@@ -356,8 +382,31 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   }
 
   recognize(url) {
-    const id = youtubeVideoIdFrom(url);
-    return id ? { provider: YOUTUBE_PROVIDER, sourceId: id.value } : null;
+    const link = youtubeLinkFrom(url);
+    if (!link) return null;
+    return { provider: YOUTUBE_PROVIDER, sourceId: link.videoId, ...(link.playlistId && { playlistId: link.playlistId }) };
+  }
+
+  /**
+   * The items of a playlist, flat (no video is fetched): title, channel, thumbnail and the first `limit`
+   * items with their lengths. null when it cannot be read (private, removed, no yt-dlp) within its budget.
+   */
+  async playlist(listId, { limit = 50, timeoutMs = 8000 } = {}) {
+    if (!isRealPlaylistId(listId) || !this.#ytdlp?.describePlaylist) return null;
+    try {
+      const out = await this.#ytdlp.describePlaylist(`https://www.youtube.com/playlist?list=${listId}`, { limit, timeoutMs });
+      const items = (out?.items ?? []).map((i) => ({
+        sourceId: i.id, title: clean(i.title), durationSec: seconds(i.duration), thumbnail: i.id ? ytimgThumbnail(i.id) : null,
+      })).filter((i) => idOrNull(i.sourceId));
+      if (!items.length) return null;
+      return {
+        title: clean(out.title), channel: clean(out.channel), thumbnail: items[0].thumbnail,
+        count: Number.isFinite(out.count) && out.count >= items.length ? out.count : items.length, items,
+      };
+    } catch (error) {
+      this.#logger.warn?.('share.playlist.failed', { error: String(error.message).slice(0, 80) });
+      return null;
+    }
   }
 
   async fetch(sourceId, options = {}) {

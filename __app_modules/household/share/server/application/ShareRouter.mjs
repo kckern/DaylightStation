@@ -122,6 +122,24 @@ export class ShareRouter {
     return null;
   }
 
+  /** A shared playlist's items (title, still, length, job state), or null. */
+  playlistStatus(playlistId) {
+    for (const h of this.#handlers) {
+      const s = h.playlistStatus?.(playlistId);
+      if (s) return s;
+    }
+    return null;
+  }
+
+  /** The item a playlist's queue reached: its job exists now (and the next item's); null for an unknown or replaced playlist. */
+  playlistItem(playlistId, index) {
+    for (const h of this.#handlers) {
+      const r = h.playlistItem?.(playlistId, index);
+      if (r) return r;
+    }
+    return null;
+  }
+
   /** The job's own thumbnail as { contentType, body }, or null. */
   async thumbnail(jobId) {
     for (const h of this.#handlers) {

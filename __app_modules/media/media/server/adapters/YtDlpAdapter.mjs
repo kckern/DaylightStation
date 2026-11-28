@@ -109,6 +109,15 @@ export function buildDescribeArgs(url) {
 }
 
 /**
+ * The argv for reading a playlist FLAT: its entries (id, title, length) with no video resolved, the
+ * first `limit` only. `--` ends the options, so the URL (untrusted) is always a positional.
+ */
+export function buildPlaylistArgs(url, limit = 50) {
+  const n = Math.max(1, Math.min(200, Math.floor(Number(limit)) || 50));
+  return ['--js-runtimes', 'node', '--flat-playlist', '-J', '--no-warnings', '--playlist-end', String(n), '--', url];
+}
+
+/**
  * One line of the progress template `downloadOne` asks yt-dlp for:
  *   `share-progress|<downloaded bytes>|<total bytes>|<estimated total>|<file name>`
  * Fields yt-dlp does not know print as `NA`. null for any other line.
@@ -493,6 +502,24 @@ export class YtDlpAdapter extends IVideoSourceGateway {
       thumbnail: info.thumbnail ?? null,
       url: chosen.url,
       protocol: chosen.protocol || info.protocol || null
+    };
+  }
+
+  /**
+   * A playlist, flat: { title, channel, count, items: [{ id, title, duration }] }. No video is resolved
+   * or downloaded; killed at the budget or by the signal.
+   */
+  async describePlaylist(url, { limit = 50, timeoutMs = 8000, signal } = {}) {
+    const { stdout } = await execFileAsync('yt-dlp', buildPlaylistArgs(url, limit), {
+      timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16, killSignal: 'SIGKILL', ...(signal ? { signal } : {}),
+    });
+    const info = JSON.parse(stdout.trim());
+    const entries = Array.isArray(info.entries) ? info.entries : [];
+    return {
+      title: info.title ?? null,
+      channel: info.channel || info.uploader || null,
+      count: Number(info.playlist_count) || entries.length,
+      items: entries.filter((e) => e?.id).map((e) => ({ id: e.id, title: e.title ?? null, duration: e.duration ?? null })),
     };
   }
 

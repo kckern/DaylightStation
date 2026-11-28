@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { youtubeVideoIdFrom, YouTubeSharedVideoSource, safeThumbnail, isPrivateHost, ytimgThumbnail } from './YouTubeSharedVideoSource.mjs';
+import { youtubeVideoIdFrom, youtubeLinkFrom, isRealPlaylistId, YouTubeSharedVideoSource, safeThumbnail, isPrivateHost, ytimgThumbnail } from './YouTubeSharedVideoSource.mjs';
 
 describe('youtubeVideoIdFrom', () => {
   it.each([
@@ -442,5 +442,58 @@ describe('YouTubeSharedVideoSource: the still never holds the title back', () =>
     const probeImage = vi.fn(async () => true);
     await new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, previewBudgetMs: 3000, logger: quiet }).preview(ID);
     expect(probeImage.mock.calls[0][1]).toMatchObject({ signal: expect.any(AbortSignal) });
+  });
+});
+
+describe('YouTube playlist links', () => {
+  const PL = 'PLabcdefghijklmnop';
+  it.each([
+    ['https://www.youtube.com/playlist?list=' + PL, { videoId: null, playlistId: PL }],
+    ['https://youtube.com/playlist?list=' + PL + '&si=x', { videoId: null, playlistId: PL }],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=' + PL, { videoId: 'dQw4w9WgXcQ', playlistId: PL }],
+    ['https://youtu.be/dQw4w9WgXcQ?list=' + PL + '&index=3', { videoId: 'dQw4w9WgXcQ', playlistId: PL }],
+    ['https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=OLAK5uy_abcdefghijklm', { videoId: 'dQw4w9WgXcQ', playlistId: 'OLAK5uy_abcdefghijklm' }],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', { videoId: 'dQw4w9WgXcQ', playlistId: null }],
+  ])('%s', (url, expected) => expect(youtubeLinkFrom(url)).toEqual(expected));
+
+  it.each([
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ',          // a Mix
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDEMabcdefghijk',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=ULdQw4w9WgXcQ',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=UUabcdefghijklmnop',    // an uploads list
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=LL',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=WL',
+  ])('a mix or auto list is only the video: %s', (url) => {
+    expect(youtubeLinkFrom(url)).toEqual({ videoId: 'dQw4w9WgXcQ', playlistId: null });
+  });
+
+  it('a playlist page with a mix or no list is not ours; look-alike hosts are not YouTube', () => {
+    expect(youtubeLinkFrom('https://www.youtube.com/playlist?list=RDabcdefghijkl')).toBeNull();
+    expect(youtubeLinkFrom('https://www.youtube.com/playlist')).toBeNull();
+    expect(youtubeLinkFrom('https://evil.example/playlist?list=' + PL)).toBeNull();
+    expect(youtubeLinkFrom('https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ&list=' + PL)).toBeNull();
+    expect(youtubeLinkFrom('not a url')).toBeNull();
+    expect(isRealPlaylistId(PL)).toBe(true);
+    expect(isRealPlaylistId('RDabcdefghijkl')).toBe(false);
+  });
+
+  it('recognize names the playlist beside the video, and a mix is just the video', () => {
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() } });
+    expect(source.recognize('https://www.youtube.com/playlist?list=' + PL)).toEqual({ provider: 'youtube', sourceId: null, playlistId: PL });
+    expect(source.recognize('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=' + PL)).toEqual({ provider: 'youtube', sourceId: 'dQw4w9WgXcQ', playlistId: PL });
+    expect(source.recognize('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ')).toEqual({ provider: 'youtube', sourceId: 'dQw4w9WgXcQ' });
+  });
+
+  it('reads a playlist flat through yt-dlp: items with lengths and stills, the count, and null when it cannot', async () => {
+    const describePlaylist = vi.fn(async () => ({ title: 'Mix tape', channel: 'A channel', count: 120, items: [{ id: 'dQw4w9WgXcQ', title: 'One', duration: 200 }, { id: 'bad id', title: 'junk' }, { id: 'aaaaaaaaaaa', title: 'Two', duration: null }] }));
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { ytdlp: { describePlaylist } }, logger: { info() {}, warn() {}, debug() {} } });
+    const out = await source.playlist(PL, { limit: 50 });
+    expect(describePlaylist).toHaveBeenCalledWith('https://www.youtube.com/playlist?list=' + PL, expect.objectContaining({ limit: 50 }));
+    expect(out).toMatchObject({ title: 'Mix tape', channel: 'A channel', count: 120 });
+    expect(out.items.map((i) => [i.sourceId, i.durationSec])).toEqual([['dQw4w9WgXcQ', 200], ['aaaaaaaaaaa', null]]);
+    expect(out.items[0].thumbnail).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+    const failing = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { ytdlp: { describePlaylist: async () => { throw new Error('private'); } } }, logger: { info() {}, warn() {}, debug() {} } });
+    expect(await failing.playlist(PL)).toBeNull();
+    expect(await source.playlist('RDabc')).toBeNull();
   });
 });
