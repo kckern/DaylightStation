@@ -598,7 +598,14 @@ export class FileAdapter extends IContentSource {
       // Load media progress for resume position (canonical format after P0 migration)
       const progress = this._getMediaProgress(localId);
       const resumePosition = progress?.playhead ?? null;
-      let duration = progress?.duration ?? null;
+      // A video's length is its timeline end (describePlayback: zero origins),
+      // so the file's own probed length (cached) wins. The progress memory's
+      // duration is an estimate (seconds / (percent / 100), percent rounded to
+      // 0.1) and only a fallback: an end past the real one would make the
+      // natural end `early-eof` and loop recovery until the item is held.
+      let duration = mediaType === 'video'
+        ? (await this._probeFileDuration(resolved.path)) ?? progress?.duration ?? null
+        : progress?.duration ?? null;
 
       // Parse ID3 tags for audio files
       let audioMetadata = {};
@@ -608,7 +615,7 @@ export class FileAdapter extends IContentSource {
       }
 
       // Probe file for duration if not available from progress memory or ID3
-      if (duration == null) {
+      if (duration == null && mediaType !== 'video') {
         duration = await this._probeFileDuration(resolved.path);
       }
 

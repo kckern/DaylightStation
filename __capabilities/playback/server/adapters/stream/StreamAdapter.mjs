@@ -45,12 +45,14 @@ export class StreamAdapter {
       id: `stream:${token}`,
       title: result.title || profile?.name || url,
       thumbnail: result.poster || null,
-      metadata: { contentFormat: result.format, sourceUrl: url },
+      // `metadata.live` is how a live item reaches the player (as plex-live's).
+      metadata: { contentFormat: result.format, sourceUrl: url, ...(result.isLive === true ? { live: true } : {}) },
     });
     // Item does not whitelist these — assign as own props (read by PlayResponseService):
     item.mediaUrl = mediaUrl;
     item.mediaType = result.format;
     item.duration = result.duration ?? null;
+    if (result.isLive === true) item.isLive = true;
     return item;
   }
 

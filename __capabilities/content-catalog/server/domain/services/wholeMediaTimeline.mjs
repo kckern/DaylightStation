@@ -17,10 +17,25 @@
 const VIDEO_TYPES = new Set(['video', 'hls_video', 'dash_video']);
 
 export function wholeMediaTimeline(item) {
-  if (!item || !VIDEO_TYPES.has(item.mediaType) || item.isLive === true) return {};
+  if (!item || !VIDEO_TYPES.has(item.mediaType) || item.isLive === true || item.metadata?.live === true) return {};
   const duration = Number(item.duration);
   if (!Number.isFinite(duration) || duration <= 0) return {};
   return { contentTimeline: { rendererStartSeconds: 0, contentStartSeconds: 0 } };
+}
+
+/**
+ * The full `/play.contentTimeline` for such an item, for a source whose item
+ * reaches the Player without `/play` (a queue entry it plays directly, e.g. a
+ * resolved Immich video): the catalog end plus the zero origins. Null when
+ * wholeMediaTimeline describes none.
+ */
+export function wholeMediaContentTimeline(item) {
+  if (!wholeMediaTimeline(item).contentTimeline) return null;
+  return {
+    expectedEndSeconds: Number(item.duration), provenance: 'catalog',
+    clipStartSeconds: null, clipEndSeconds: null,
+    rendererStartSeconds: 0, contentStartSeconds: 0,
+  };
 }
 
 export default wholeMediaTimeline;
