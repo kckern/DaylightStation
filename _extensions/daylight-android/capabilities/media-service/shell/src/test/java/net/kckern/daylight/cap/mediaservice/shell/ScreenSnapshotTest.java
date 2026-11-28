@@ -150,9 +150,21 @@ public class ScreenSnapshotTest {
         assertEquals("replaced", s.noteKind);
         assertEquals("routine", s.originKind);
         assertEquals("Shared from this phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), true));
-        assertEquals("a share from elsewhere", "Shared video", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false));
+        assertEquals("a share from another phone", "Shared from a phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false));
+        assertEquals("with the sharer's name", "Shared from Sam\u2019s phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false, "Sam"));
+        assertFalse(ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false).contains("Automation"));
         assertEquals("another note is its own label", "Paused by Phone", ScreenSnapshot.noteWords("Paused by Phone", "paused", s.currentEntry(), true));
         ScreenSnapshot.Entry music = new ScreenSnapshot.Entry("q", "plex:5", "A song", "", 1000);
         assertEquals("a replaced note on music is left as the backend words it", "Replaced by Automation", ScreenSnapshot.noteWords("Replaced by Automation", "replaced", music, true));
+    }
+
+    @Test public void aShareOriginsNameIsRead() throws Exception {
+        JSONObject r = new JSONObject(SHARE_NOW);
+        r.getJSONObject("snapshot").getJSONObject("meta").put("origin", new JSONObject().put("kind", "share").put("name", "Sam"));
+        ScreenSnapshot s = ScreenSnapshot.parse(r);
+        assertEquals("share", s.originKind);
+        assertEquals("Sam", s.originName);
+        assertEquals("Shared from Sam\u2019s phone", s.noteLine(false));
+        assertEquals("Shared from this phone", s.noteLine(true));
     }
 }

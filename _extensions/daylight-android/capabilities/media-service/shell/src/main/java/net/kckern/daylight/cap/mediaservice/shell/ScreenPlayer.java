@@ -311,11 +311,12 @@ final class ScreenPlayer extends SimpleBasePlayer {
                     COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS);
         }
         if (snap.entries.isEmpty()) return c.build();
-        c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
+        c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
                 COMMAND_SEEK_FORWARD, COMMAND_SEEK_TO_MEDIA_ITEM, COMMAND_SEEK_TO_DEFAULT_POSITION,
                 COMMAND_CHANGE_MEDIA_ITEMS, COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE);
         ScreenSnapshot.Entry current = snap.currentEntry();
+        // Next only when something follows the current item (a share is a one-item queue): never a live button that does nothing.
+        if (TransportRow.hasNext(snap.current, snap.entries.size(), snap.repeat)) c.addAll(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM);
         if (current != null && current.durationMs > 0) c.add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
         return c.build();
     }

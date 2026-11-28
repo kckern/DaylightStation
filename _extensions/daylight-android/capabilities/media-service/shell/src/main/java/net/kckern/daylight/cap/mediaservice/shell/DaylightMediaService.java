@@ -531,10 +531,16 @@ public class DaylightMediaService extends MediaLibraryService {
             // and a steering-wheel skip becomes a 10s jump. See CarControls.
             @Override public Player.Commands getAvailableCommands() {
                 Player.Commands all = super.getAvailableCommands();
+                // A video offers Next only when something follows it (notification, lock screen, Now playing).
+                if (videoNow() && !TransportRow.advertisesNext(true, player.hasNextMediaItem())) {
+                    all = all.buildUpon().remove(Player.COMMAND_SEEK_TO_NEXT).remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).build();
+                }
                 return longForm() ? CarControls.withoutTrackSkips(all) : all;
             }
 
             @Override public boolean isCommandAvailable(int command) {
+                if (videoNow() && (command == Player.COMMAND_SEEK_TO_NEXT || command == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                        && !player.hasNextMediaItem()) return false;
                 return !(longForm() && CarControls.isTrackSkip(command)) && super.isCommandAvailable(command);
             }
 

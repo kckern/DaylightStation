@@ -65,17 +65,18 @@ final class ScreenSnapshot {
     /** The newest note the screen shows ("Paused by Phone"), or empty. */
     final String note;
     /** The newest note's kind ("replaced", "paused"…) and the session's origin kind ("routine", "device"…); "" when absent. */
-    final String noteKind, originKind;
+    final String noteKind, originKind, originName;
     /** When the screen last reported, for an OFF screen; else empty. */
     final String lastSeenAt;
 
     private ScreenSnapshot(Reach reach, String state, List<Entry> entries, int current, long positionMs,
             boolean shuffle, String repeat, int volume, String note, String lastSeenAt) {
-        this(reach, state, entries, current, positionMs, shuffle, repeat, volume, note, "", "", lastSeenAt);
+        this(reach, state, entries, current, positionMs, shuffle, repeat, volume, note, "", "", "", lastSeenAt);
     }
 
     private ScreenSnapshot(Reach reach, String state, List<Entry> entries, int current, long positionMs,
-            boolean shuffle, String repeat, int volume, String note, String noteKind, String originKind, String lastSeenAt) {
+            boolean shuffle, String repeat, int volume, String note, String noteKind, String originKind, String originName, String lastSeenAt) {
+        this.originName = originName;
         this.noteKind = noteKind;
         this.originKind = originKind;
         this.reach = reach;
@@ -166,7 +167,7 @@ final class ScreenSnapshot {
                 config != null && config.optBoolean("shuffle", false),
                 config == null ? "off" : config.optString("repeat", "off"),
                 volume > 100 ? 100 : volume, newestNote(snap.optJSONObject("controls")),
-                newestNoteKind(snap.optJSONObject("controls")), originKind(snap.optJSONObject("meta")),
+                newestNoteKind(snap.optJSONObject("controls")), originKind(snap.optJSONObject("meta")), originName(snap.optJSONObject("meta")),
                 reply.optString("lastSeenAt", ""));
     }
 
@@ -186,7 +187,7 @@ final class ScreenSnapshot {
             case ERROR: return "Home could not answer for " + screenName;
             case IDLE: return "Nothing playing on " + screenName;
             // A note says why playback stopped ("Paused by Phone"); while the screen plays it is history.
-            default: return "playing".equals(state) ? "" : noteWords(note, noteKind, currentEntry(), startedHere);
+            default: return "playing".equals(state) ? "" : noteLine(startedHere);
         }
     }
 
@@ -199,6 +200,15 @@ final class ScreenSnapshot {
         if (v.isEmpty() && fallback != null) v = fallback.optString(key, "");
         return v == null || "null".equals(v) ? "" : v;
     }
+
+    private static String originName(JSONObject meta) {
+        JSONObject origin = meta == null ? null : meta.optJSONObject("origin");
+        String name = origin == null || !"share".equals(origin.optString("kind", "")) ? "" : origin.optString("name", "");
+        return name == null || "null".equals(name) ? "" : name.trim();
+    }
+
+    /** The note's words on the phone: see {@link #noteWords}. */
+    String noteLine(boolean startedHere) { return noteWords(note, noteKind, currentEntry(), startedHere, originName); }
 
     private static String originKind(JSONObject meta) {
         JSONObject origin = meta == null ? null : meta.optJSONObject("origin");
@@ -223,8 +233,14 @@ final class ScreenSnapshot {
      * backend's own label.
      */
     static String noteWords(String label, String noteKind, Entry current, boolean startedHere) {
+        return noteWords(label, noteKind, current, startedHere, "");
+    }
+
+    /** {@code sharer}: the name the backend gives for who shared it, when it does. */
+    static String noteWords(String label, String noteKind, Entry current, boolean startedHere, String sharer) {
         if ("replaced".equals(noteKind) && current != null && current.contentId.startsWith("share:")) {
-            return startedHere ? "Shared from this phone" : "Shared video";
+            if (startedHere) return "Shared from this phone";
+            return sharer == null || sharer.isEmpty() ? "Shared from a phone" : "Shared from " + sharer + "\u2019s phone";
         }
         return label;
     }

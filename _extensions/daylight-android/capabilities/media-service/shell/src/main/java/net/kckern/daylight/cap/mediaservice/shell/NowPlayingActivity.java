@@ -2016,6 +2016,7 @@ public class NowPlayingActivity extends Activity {
             show(albumLine, null);
             showStart(begun.shareFailed() ? "share-failed" : "");
             statusIsSleep = false;
+        seekCue(remote() ? remoteStatus : "");
             String line = begun.shareFailed() ? begun.shareWords() : begun.title.isEmpty() && begun.phase(nowMs) == Starting.Phase.STARTING ? ""
                     : begun.line(nowMs, remote() ? targetName : "");
             status.setTextColor(begun.shareFailed() ? theme.attention : theme.inkMuted);
@@ -2107,6 +2108,8 @@ public class NowPlayingActivity extends Activity {
         MediaController cc = controller;
         boolean chapterNext = !chapters.isEmpty() && !remote() && cc != null && chapters.nextStart(cc.getCurrentPosition()) >= 0;
         enable(next, canSkipNext() || chapterNext);
+        // A video's Next that cannot be pressed says so to TalkBack.
+        if (isVideo()) next.setContentDescription(TransportRow.forVideo(canSkipNext(), remote()).nextDescription);
 
         // Spoken word and video seek (±30 s, speed); music shuffles. The kind decides, not the length.
         MediaKind.Controls set = MediaKind.controls(kind());
@@ -3981,6 +3984,28 @@ public class NowPlayingActivity extends Activity {
             try { action.run(); } catch (RuntimeException e) { Log.w(TAG, "now playing: " + e.getClass().getSimpleName()); }
         });
         return b;
+    }
+
+    private String lastSeekLine = "";
+    private android.animation.ObjectAnimator seekPulse;
+
+    /** A seek held on a screen (PendingSeek): the elapsed time pulses softly and TalkBack hears the target once. */
+    private void seekCue(String line) {
+        boolean seeking = SeekCue.seeking(line);
+        if (seeking && seekPulse == null) {
+            seekPulse = android.animation.ObjectAnimator.ofFloat(elapsed, View.ALPHA, 1f, 0.35f);
+            seekPulse.setDuration(600);
+            seekPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            seekPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            seekPulse.start();
+        } else if (!seeking && seekPulse != null) {
+            seekPulse.cancel();
+            seekPulse = null;
+            elapsed.setAlpha(1f);
+        }
+        String say = SeekCue.announcement(lastSeekLine, line);
+        lastSeekLine = line == null ? "" : line;
+        if (say != null) wave.announceForAccessibility(say);
     }
 
     private static void enable(View v, boolean on) {

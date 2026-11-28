@@ -1707,6 +1707,15 @@ One screen, `BrowseActivity` (not exported), in three modes:
   While the preview loads the card is a skeleton; when it fails or times out it shows "YouTube video"
   (or "Video") with the picture YouTube serves for the id (`https://i.ytimg.com/vi/<id>/hqdefault.jpg`,
   `PreviewFallback`), never the link; a late preview still fills the card until Send.
+- **A video's transport row** (local and on a screen, `TransportRow`): Previous (the item again, or
+  the previous item within its first 3 s when there is one), back 10 s, Play/Pause, forward 10 s, Next.
+  Next is greyed, not clickable and read "Next, unavailable" when nothing follows the current item (a
+  screen: nothing after it in the snapshot's queue, repeat-all of one item is nothing; a share: a
+  one-item queue); the media notification and lock screen offer Next for a video only when there is
+  one. A share's note reads "Shared from this phone", "Shared from a phone", or "Shared from <name>'s
+  phone" when the backend names the sharer (`meta.origin` of kind `share`), never "Automation" or
+  "Shared video". While a seek is held the elapsed time pulses softly and TalkBack hears "Seeking to
+  1:20" once (`SeekCue`), beside the status line.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the
