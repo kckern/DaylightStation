@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const answers = [];
@@ -13,6 +13,7 @@ vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({
 class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 0); } get src() { return this._src; } }
 
 const { useShareIntro, shareJobIdOf, SHARE_FAILED_SHOW_MS } = await import('./useShareIntro.jsx');
+const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
 const job = (state, progress) => ({ status: 200, body: { id: 's000000000001', state, progress, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
 
 describe('useShareIntro', () => {
@@ -58,5 +59,48 @@ describe('useShareIntro', () => {
       await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
       await waitFor(() => expect(result.current.abandon).toBe(true));
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('the screen acknowledges what is loading', () => {
+  const ID = 's000000000001';
+
+  it('words who shared it: the name, or "a phone", never an id', () => {
+    expect(sharedFromLabel('Sam')).toBe("Shared from Sam's phone");
+    expect(sharedFromLabel('  ')).toBe('Shared from a phone');
+    expect(sharedFromLabel(null)).toBe('Shared from a phone');
+  });
+
+  it('shows the thumbnail through the backend relay, the title, the channel and the sharer', () => {
+    render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'A long title', channel: 'A channel', thumbnail: 'https://i.ytimg.com/x.jpg', sharedBy: 'Sam' }} />);
+    expect(screen.getByText('A long title')).toBeTruthy();
+    expect(screen.getByText('A channel')).toBeTruthy();
+    expect(screen.getByText("Shared from Sam's phone")).toBeTruthy();
+    const img = document.querySelector('.share-ack__thumb');
+    expect(img.getAttribute('src')).toBe(shareThumbnailUrl(ID));
+    expect(img.getAttribute('src')).not.toMatch(/ytimg|https?:/);
+  });
+
+  it('draws only what is known: no title yet is no title line, never "Shared video"; the title appears when it arrives', () => {
+    const { rerender } = render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: null, channel: null, thumbnail: null, sharedBy: null }} />);
+    expect(document.querySelector('.share-ack__title')).toBeNull();
+    expect(document.querySelector('.share-ack__thumb')).toBeNull();
+    expect(screen.getByText('Shared from a phone')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Shared video/);
+    rerender(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'Late title', channel: null, thumbnail: null, sharedBy: null }} />);
+    expect(screen.getByText('Late title')).toBeTruthy();
+  });
+
+  it('draws nothing before the job is known, and fades out as the scene leaves', () => {
+    const { container, rerender } = render(<ShareAcknowledgement jobId={ID} phase="linking" job={null} />);
+    expect(container.firstChild).toBeNull();
+    rerender(<ShareAcknowledgement jobId={ID} phase="docked" job={{ title: 'T' }} />);
+    expect(document.querySelector('.share-ack--leaving')).toBeTruthy();
+  });
+
+  it('drops a thumbnail that fails to load, keeping the words', () => {
+    render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'T', thumbnail: 'https://i.ytimg.com/x.jpg' }} />);
+    document.querySelector('.share-ack__thumb').dispatchEvent(new Event('error'));
+    return waitFor(() => expect(document.querySelector('.share-ack__thumb')).toBeNull());
   });
 });

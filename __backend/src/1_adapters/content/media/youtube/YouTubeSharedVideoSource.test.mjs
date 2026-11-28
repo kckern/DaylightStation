@@ -73,7 +73,8 @@ describe('YouTubeSharedVideoSource', () => {
 describe('YouTubeSharedVideoSource.preview', () => {
   const ID = 'dQw4w9WgXcQ';
   const META = { title: 'A title', uploader: 'A channel', thumbnailUrl: 'https://img.example/t.jpg', duration: 212 };
-  const PREVIEW = { title: 'A title', channel: 'A channel', thumbnail: 'https://img.example/t.jpg', durationSec: 212 };
+  // A source's own non-YouTube thumbnail (a Piped proxy) is stored as the id's ytimg still.
+  const PREVIEW = { title: 'A title', channel: 'A channel', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', durationSec: 212 };
   const make = ({ piped, ytdlp, now = () => 1_000, budgetMs = 3000 } = {}) => new YouTubeSharedVideoSource({
     fetcher: { fetch: vi.fn() },
     metadata: { piped, ytdlp },
@@ -93,7 +94,7 @@ describe('YouTubeSharedVideoSource.preview', () => {
   it('falls back to yt-dlp when Piped has nothing or throws', async () => {
     const ytdlp = { describe: vi.fn(async () => ({ title: 'T2', channel: 'C2', duration: 9, thumbnail: 'https://img.example/2.jpg' })) };
     for (const piped of [{ getVideoMeta: async () => null }, { getVideoMeta: async () => { throw new Error('down'); } }, null]) {
-      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: 'C2', thumbnail: 'https://img.example/2.jpg', durationSec: 9 });
+      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: 'C2', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', durationSec: 9 });
     }
     expect(ytdlp.describe).toHaveBeenCalledWith('https://www.youtube.com/watch?v=dQw4w9WgXcQ', expect.objectContaining({ timeoutMs: expect.any(Number), signal: expect.any(AbortSignal) }));
   });
@@ -187,6 +188,7 @@ describe('YouTubeSharedVideoSource.preview', () => {
     expect((await results[0]).title).toBe('T');
     // A slot is free again for a new id.
     const next = source.preview('ddddddddddd');
+    await new Promise((r) => setTimeout(r, 0));
     release.at(-1)();
     expect((await next)?.title).toBe('T');
   });
@@ -201,6 +203,7 @@ describe('YouTubeSharedVideoSource.preview', () => {
     await Promise.all(held);
     // The slot is free: the same id is looked up now, not answered null from a cache.
     const next = source.preview('ccccccccccc');
+    await new Promise((r) => setTimeout(r, 0));
     release.at(-1)();
     expect((await next)?.title).toBe('T');
   });
@@ -252,5 +255,106 @@ describe('thumbnail scheme and host rule', () => {
   it('knows private hosts', () => {
     for (const h of ['localhost', 'a.local', 'x', '10.1.2.3', '172.31.0.1', '100.64.0.1', '[fe80::1]']) expect(isPrivateHost(h)).toBe(true);
     for (const h of ['i.ytimg.com', '172.32.0.1', '8.8.8.8', 'piped.example.org']) expect(isPrivateHost(h)).toBe(false);
+  });
+});
+
+describe('YouTubeSharedVideoSource.preview: oEmbed first', () => {
+  const ID = 'dQw4w9WgXcQ';
+  const OE = { title: 'oEmbed title', author: 'oEmbed channel', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' };
+  const make = ({ oembed, piped, ytdlp, now = () => 1_000 } = {}) => new YouTubeSharedVideoSource({
+    fetcher: { fetch: vi.fn() }, metadata: { oembed, piped, ytdlp }, clock: now, previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} },
+  });
+  const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+
+  /** Advance fake time in 10 ms steps; the ms at which the promise first settled. */
+  async function settledAt(promise, limitMs = 4000) {
+    let at = null;
+    let value;
+    promise.then((v) => { value = v; at = at ?? 'done'; });
+    for (let t = 0; t <= limitMs; t += 10) {
+      await vi.advanceTimersByTimeAsync(10);
+      if (at === 'done') return { ms: t + 10, value };
+    }
+    return { ms: null, value };
+  }
+
+  it('answers from oEmbed first and fast; Piped fills the length', async () => {
+    vi.useFakeTimers();
+    try {
+      const oembed = { get: vi.fn(() => later(100, OE)) };
+      const piped = { getVideoMeta: vi.fn(() => later(200, { title: 'Piped title', uploader: 'Piped channel', duration: 212 })) };
+      const ytdlp = { describe: vi.fn() };
+      const { ms, value } = await settledAt(make({ oembed, piped, ytdlp }).preview(ID));
+      expect(value).toEqual({ title: 'oEmbed title', channel: 'oEmbed channel', thumbnail: OE.thumbnail, durationSec: 212 });
+      expect(oembed.get).toHaveBeenCalledWith(ID, expect.objectContaining({ timeoutMs: expect.any(Number), signal: expect.any(AbortSignal) }));
+      expect(ytdlp.describe).not.toHaveBeenCalled();
+      expect(ms).toBeLessThanOrEqual(320);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a slow Piped (2.6 s) never holds the title back: about 0.7 s instead of 2.6 s, and the length upgrades the cache', async () => {
+    vi.useFakeTimers();
+    try {
+      let t = 1_000;
+      const oembed = { get: vi.fn(() => later(100, OE)) };
+      const slowMeta = { title: 'Piped title', duration: 212 };
+      const piped = { getVideoMeta: vi.fn(() => later(2600, slowMeta)) };
+      const withOembed = make({ oembed, piped, now: () => t });
+      const fast = await settledAt(withOembed.preview(ID));
+      expect(fast.value).toEqual({ title: 'oEmbed title', channel: 'oEmbed channel', thumbnail: OE.thumbnail, durationSec: null });
+      expect(fast.ms).toBeLessThanOrEqual(720);
+
+      // The old ladder (Piped only) takes the whole 2.6 s for the same answer.
+      const old = await settledAt(make({ piped: { getVideoMeta: vi.fn(() => later(2600, { ...slowMeta, uploader: 'C' })) } }).preview(ID));
+      expect(old.ms).toBeGreaterThanOrEqual(2600);
+
+      // Piped lands later and fills the cached entry.
+      await vi.advanceTimersByTimeAsync(2500);
+      t += 5_000;
+      const again = await withOembed.preview(ID);
+      expect(again.durationSec).toBe(212);
+      expect(oembed.get).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('with oEmbed answered and no Piped or yt-dlp, it answers at once', async () => {
+    const oembed = { get: vi.fn(async () => OE) };
+    expect(await make({ oembed }).preview(ID)).toMatchObject({ title: 'oEmbed title', durationSec: null });
+  });
+
+  it('oEmbed 404 or 401 (null) falls through to the old ladder', async () => {
+    const oembed = { get: vi.fn(async () => null) };
+    const piped = { getVideoMeta: vi.fn(async () => ({ title: 'Piped title', uploader: 'Piped channel', thumbnailUrl: 'https://i.ytimg.com/a.jpg', duration: 9 })) };
+    expect(await make({ oembed, piped }).preview(ID)).toEqual({ title: 'Piped title', channel: 'Piped channel', thumbnail: 'https://i.ytimg.com/a.jpg', durationSec: 9 });
+    const ytdlp = { describe: vi.fn(async () => ({ title: 'T', channel: 'C', thumbnail: null, duration: 4 })) };
+    expect((await make({ oembed, ytdlp }).preview(ID)).channel).toBe('C');
+  });
+
+  it('oEmbed that throws or is down falls through too', async () => {
+    const oembed = { get: vi.fn(async () => { throw new Error('down'); }) };
+    const piped = { getVideoMeta: vi.fn(async () => ({ title: 'Piped title', duration: 9 })) };
+    expect((await make({ oembed, piped }).preview(ID)).title).toBe('Piped title');
+  });
+
+  it('keeps the thumbnail rule: an oEmbed thumbnail off the allow-list or on http becomes the ytimg still', async () => {
+    const oembed = { get: vi.fn(async () => ({ ...OE, thumbnail: 'http://i.ytimg.com/x.jpg' })) };
+    expect((await make({ oembed }).preview(ID)).thumbnail).toBe(`https://i.ytimg.com/vi/${ID}/hqdefault.jpg`);
+  });
+
+  it('the negative cache and probe cap still hold when oEmbed has nothing', async () => {
+    const oembed = { get: vi.fn(async () => null) };
+    const piped = { getVideoMeta: vi.fn(async () => null) };
+    const source = make({ oembed, piped });
+    for (let i = 0; i < 5; i += 1) expect(await source.preview(ID)).toBeNull();
+    expect(oembed.get).toHaveBeenCalledTimes(1);
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it('a yt-dlp run only fills a missing length (and is skipped when Piped gave it)', async () => {
+    const oembed = { get: vi.fn(async () => OE) };
+    const ytdlp = { describe: vi.fn(async () => ({ title: 'T', channel: 'C', thumbnail: null, duration: 77 })) };
+    const piped = { getVideoMeta: vi.fn(async () => null) };
+    expect((await make({ oembed, piped, ytdlp }).preview(ID)).durationSec).toBe(77);
+    expect(ytdlp.describe).toHaveBeenCalledTimes(1);
   });
 });

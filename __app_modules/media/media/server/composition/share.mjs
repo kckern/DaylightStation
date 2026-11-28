@@ -16,6 +16,7 @@ import { HttpClient } from '#system/services/HttpClient.mjs';
 import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.mjs';
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
+import { fetchYouTubeOEmbed } from '#adapters/content/media/youtube/YouTubeOEmbed.mjs';
 import { fetchShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
 import { YtDlpFetchServiceAdapter } from '#adapters/video/YtDlpFetchServiceAdapter.mjs';
@@ -30,6 +31,20 @@ export const SHARE_LOCAL_DIR = '/tmp/daylight-share';
 /** A locally fetched file lives this long. */
 export const SHARE_TEMP_MAX_AGE_MS = 6 * 3600_000;
 const SWEEP_EVERY_MS = 3600_000;
+
+/**
+ * The screens port the share handler runs on, over the wake-and-load and session
+ * services. `load` passes its options through (the share's origin rides there; without
+ * it the screen would name the load "Automation").
+ */
+export function createShareScreens({ wakeAndLoadService, sessionControlService }) {
+  return {
+    load: (deviceId, query, options = {}) => wakeAndLoadService.execute(deviceId, query, options),
+    stop: (deviceId) => sessionControlService.transport(deviceId, { action: 'stop', commandId: `share-stop-${Date.now()}` }),
+    // What the screen's session says it is playing, so a stop (or an attach) reaches only a screen on this share.
+    current: (deviceId) => sessionControlService.getSnapshot(deviceId)?.snapshot?.currentItem?.contentId ?? null,
+  };
+}
 
 function fetchServiceUrl(configService, env) {
   let url = null;
@@ -92,13 +107,17 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
 
   const handler = new PlaySharedVideo({
     jobs: new ShareJobs(),
-    sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { piped, ytdlp }, logger })],
+    sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger })],
     screens,
     notify,
     presentation,
     logger,
     schedule: (fn, ms) => setTimeout(fn, ms).unref?.(),
     streamPlayable,
+    displayName: (username) => {
+      const profile = configService.getUserProfile?.(username);
+      return profile?.display_name || profile?.name || null;
+    },
     fetchImage: (url) => fetchShareImage(url, { allowHosts: pipedImageHosts }),
   });
 

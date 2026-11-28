@@ -21,7 +21,7 @@
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 import {
   createDefaultSessionControls, isEndOfQueueMode, validateSessionActionParams,
-  NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
+  NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SHARE_PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
 } from '@shared-contracts/media/sessionControls.mjs';
 import { AUTO_CONTINUE_ADDED_BY } from '@shared-contracts/media/continuation.mjs';
 
@@ -74,6 +74,15 @@ export function originLabel(origin) {
       .map((w) => WORDS[w.toLowerCase()] ?? (w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
   }
   return UNNAMED_ORIGIN;
+}
+
+/** The note for something a person shared from a phone: their name when known (never an id or "Automation"). */
+export function noteLabel(verb, origin) {
+  if (origin?.kind === 'share') {
+    const name = typeof origin.name === 'string' ? origin.name.trim() : '';
+    return name && !isMachineLabel(name) ? `Shared from ${name}'s phone` : 'Shared from a phone';
+  }
+  return `${verb} by ${originLabel(origin)}`;
 }
 
 const originKey = (origin) => `${origin?.kind ?? 'unknown'}:${origin?.id ?? origin?.name ?? ''}`;
@@ -440,15 +449,16 @@ export function createScreenSessionControls({
       note = {
         id: `note-${at.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         kind, origin, originKey: originKey(origin), count: 1, at: iso(at),
-        label: `${NOTE_VERBS[kind]} by ${originLabel(origin)}`,
+        label: noteLabel(NOTE_VERBS[kind], origin),
       };
       state.notes = [note, ...state.notes].slice(0, MAX_NOTES);
     }
-    restore = { snapshot: before, noteId: note.id, generation, expiresAt: at + PUT_BACK_WINDOW_MS };
+    const putBackMs = origin?.kind === 'share' ? SHARE_PUT_BACK_WINDOW_MS : PUT_BACK_WINDOW_MS;
+    restore = { snapshot: before, noteId: note.id, generation, expiresAt: at + putBackMs };
     logger().info('note.recorded', { ownerId, kind, count: note.count, origin, contentId: before?.currentItem?.contentId ?? null });
     notify();
     // Re-publish when the Put it back window closes so remotes drop the offer.
-    setTimeout(() => notify(), PUT_BACK_WINDOW_MS + 50);
+    setTimeout(() => notify(), putBackMs + 50);
     return note;
   }
 

@@ -132,7 +132,13 @@ devices:
 | `GET /api/v1/share/jobs/<job>/media` | The fetched video, with Range. `404` until it is fetched |
 
 **Preview and job metadata.** The source describes a video (`ISharedVideoSource.preview`):
-Piped first, then a metadata-only yt-dlp run (`YtDlpAdapter.describe`:
+**YouTube's oEmbed first** (`youtube.com/oembed`, built from the validated video id only,
+https, no redirects, 1.5 s: title, channel, thumbnail, normally well under a second).
+With the title in hand, Piped (then a yt-dlp run) may only add the LENGTH, and only for
+a 0.6 s grace: a slow one never holds the title back (a measured Piped call took 2.6 s),
+and a length that lands after the answer upgrades the cached entry (an entry with no
+length is kept 45 s, one with it 10 minutes). oEmbed answering 401 or 404 (private,
+removed) or being down falls through to the ladder as it was: Piped, then a metadata-only yt-dlp run (`YtDlpAdapter.describe`:
 `--dump-single-json --skip-download --no-check-formats`, the URL after `--`; it needs no
 playable format, so a live, premiere or age-gated video still describes, and it yields
 the channel), within 3 s in all. A failure is `null` and never fails a share.
@@ -148,7 +154,29 @@ for a retry; no route returns it.
 Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 `durationSec`, the `share:` item says `duration` (seconds in all three).
 
-**The thumbnail relay.** The `share:` item's `thumbnail` is the backend path `/api/v1/share/jobs/<job>/thumbnail`, because the phone takes only backend-origin art for its lock screen, notification and mini player; the status and `/preview` keep the original URL for the share sheet. The route fetches ONLY the URL the job stored (never one from the client): `https`, a public host on the allow-list (the ytimg hosts, plus the configured Piped host and its subdomains: a thumbnail from any other host is not relayed, and the item then has no art), no redirects, an image content type, 2 MB at most (enforced while reading, so a body with no length is cut off at the cap), 3 s. An answer is kept 10 minutes, a failure 60 s, and concurrent requests for one job share one fetch.
+**The thumbnail relay.** The `share:` item's `thumbnail` is the backend path `/api/v1/share/jobs/<job>/thumbnail`, because the phone takes only backend-origin art for its lock screen, notification and mini player; the status and `/preview` keep the original URL for the share sheet. The route fetches ONLY the URL the job stored (never one from the client): `https`, a public host on the allow-list (the ytimg hosts, plus the configured Piped host and its subdomains: a thumbnail from any other host is not relayed, and the item then has no art), no redirects, an image content type (when the stored thumbnail's host is not allowed, or its fetch fails, the source's own `https://i.ytimg.com/vi/<id>/hqdefault.jpg` is relayed instead; a Piped proxy thumbnail is stored as that ytimg still to begin with), 2 MB at most (enforced while reading, so a body with no length is cut off at the cap), 3 s. An answer is kept 10 minutes, a failure 60 s, and concurrent requests for one job share one fetch.
+
+**Loads for a different title are never merged.** `WakeAndLoadService.execute` folds a repeated tap (same `play`) into the load already running for a screen, but a load for a DIFFERENT title waits for it and then runs its own, and the NEWEST request wins: one that is no longer the latest when its turn comes is skipped (`{ ok: false, superseded: true }`, no load), so A, B, C ends on C without playing B, and A, B, A ends on A (a repeat of the running title folds in only while nothing different is queued behind it). With the old rule a newer share arriving while the screen was still waking was answered with the older share's result, and the screen played the superseded job. The share handler also ignores a load whose job a newer share superseded in the meantime (no stop: the newer share owns the screen).
+
+**Kiosks on an older bundle.** The share origin (`kind: 'share'`) is new to the screen's command validator; a screen that has not reloaded since the deploy rejects it. `WakeAndLoadService` keeps the receiver's real rejection as `steps.load.wsError` (it used to say only `ack-timeout`), and the handler reads that, only when the load as a whole failed (a rejection followed by a URL load that played is a success and is not retried), and only for a job that still owns the screen. It then sends the load once more with a routine origin named for the phone ("<name>'s phone"), which the old bundle understands and shows as a readable note. Reload the kiosks after a deploy that changes the contracts. A share leaves no play-ledger or play-log origin at all (it is ephemeral), so nothing records the share origin beyond the screen's own note.
+
+**Who started the load.** The share's load of a screen carries `origin: { kind: 'share', device: 'phone', name? }` (the sharer's display name from the household profile when the share came with a username), so the screen's own note reads "Shared from <name>'s phone" (or "Shared from a phone"), never "Replaced by Automation" (what a load nobody names becomes). The contracts accept `kind: 'share'` (`envelopes.mjs`, `sessionControls.mjs`; the note label is `noteLabel` in `screenSessionControls.js`).
+
+**A title not known yet** is the service's name ("YouTube video"; "Video" for an unknown service), never "Shared video". The real title (oEmbed, or the fetch service's own) replaces it in the job status and the item as it arrives; a screen's already-published `currentItem.title` is whatever the queue resolved when it started.
+
+**Concurrency and failover** (every rule is a pure decision in `PlaySharedVideo` / `ShareJobs`):
+
+| Situation | Rule |
+|---|---|
+| A new share to a screen with another video still LOADING | Newest wins. The older job ends `failed`, `failure: 'superseded'`, `supersededBy: <newer jobId>`; its fetch is cancelled, or it is dropped from the queue before it ever fetches. No stop is sent to the screen (the newer share is loading there) and no "did not play" alert goes out |
+| The same video shared again to that screen | While it is still loading, or while the screen STILL plays it (its session says `share:<job>`; read synchronously, and when it cannot be read only a loading job counts): no second fetch, no restart, `accept` answers the running job with `attached: true` (same `jobId`); the second phone follows it. A finished job on a screen that has moved on is history: the share plays it again as a new job. Another screen, the phone target or a failed job start afresh |
+| A share to a screen playing something else | The share takes over. The screen's note reads "Shared from <name>'s phone" and Put it back stays available 60 s (`SHARE_PUT_BACK_WINDOW_MS`; 10 s for a remote's command) |
+| Many shares at once | Fetches run at most 2 at a time across all screens (`maxConcurrentFetches`); the rest wait (`queued: true` in the status, no stall clock until they start, and a job waits at most 3 minutes for a slot, then fails `fetch-failed`). Per screen only the latest pending share is kept (earlier ones end `superseded` before fetching) |
+| The fetch fails | Stream instead; if the target cannot play that stream (the phone and an embed): `fetch-failed` |
+| The screen will not start, or drops off | `failure: 'screen-unreachable'`; the FETCH KEEPS RUNNING (cancelled 10 minutes after the failure if nobody retargets, so it never holds a fetch slot for good). A retry for another screen on that job picks the running fetch up (or the finished file) and plays at once: same `jobId`, `reused: true` |
+| Leaving Now playing or cancelling the sheet | Nothing is sent: a share continues; only `retry` and a newer share change a job |
+
+New status fields: `supersededBy` (jobId or null), `queued` (boolean) and `sharedBy` (the sharer's display name, or null; the screen's intro shows it as "Shared from <name>'s phone").
 
 **An embed cannot stream to the phone.** When the fetch fails, a screen still falls back to the source's stream (for YouTube, possibly an embed page). For target `phone` the stream must be a `video` or `hls_video` item (`streamPlayable`); an embed makes the job `failed` with `failure: fetch-failed`, so the phone offers Play on another instead of an item it cannot play. The same rule holds on retry: a job already streaming an embed on a screen cannot move to `phone` (`POST /jobs/<job>/retry {target:'phone'}` answers `409 { error: 'not playable on the phone' }` and changes nothing), and `ShareContentSource` never hands a non-`video`/`hls_video` stream to a job whose target is `phone`.
 
@@ -181,6 +209,7 @@ one exists.
 | `fetch-failed` | No fetcher could get it and there is no stream either (also a stalled fetch, a too-large file, a fetcher that threw) |
 | `screen-unreachable` | The target screen would not wake or start |
 | `stale` | Reserved for a share too old to act on. A stale NEW share is refused at the intake (`422`); a stale RETRY answers `404 { state: 'gone', failure: 'stale' }`. Never in a job's status |
+| `superseded` | A newer share to the same screen replaced this one while it was still loading. `supersededBy` names the newer job; the phone says "Replaced by a newer share on <screen>" (from `target`) |
 | `other` | Anything without a code (a failed job always carries one of the above in practice) |
 
 `target` is the screen id or `phone` (`null` for a job adopted after a restart). `stage` is `fetch` while downloading, `play` once ready or streaming, and for a failed job where it failed: `fetch` or `screen` (`play` is not used for failures yet: a screen that fails after taking the video is not reported back). A job adopted after a restart answers `state: ready, target: null, stage: play, failure: null`.

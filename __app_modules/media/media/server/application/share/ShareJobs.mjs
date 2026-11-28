@@ -38,7 +38,7 @@ export class ShareJobs {
     const now = this.#clock();
     const job = {
       id, provider, sourceId, sourceUrl, target, username, inputId,
-      retries: 0, retriedAs: null, generation: 0,
+      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -147,6 +147,52 @@ export class ShareJobs {
   retriedAs(id, newId) {
     const job = this.#jobs.get(id);
     if (job) job.retriedAs = newId;
+  }
+
+  /** The stall clock starts when the fetch does, not when the job was queued. */
+  progressClock(id) {
+    const job = this.#jobs.get(id);
+    if (job) job.progressAt = this.#clock();
+  }
+
+  /** Jobs for this video on this screen that are not failed (loading, ready or streaming), newest first. */
+  liveVideoOn({ target, provider, sourceId }) {
+    return [...this.#jobs.values()].reverse()
+      .filter((job) => job.target === target && job.provider === provider && job.sourceId === sourceId && job.state !== 'failed')
+      .map((job) => ({ ...job }));
+  }
+
+  /** Jobs still downloading on one screen. */
+  downloadingOn(target) {
+    return [...this.#jobs.values()].filter((j) => j.target === target && j.state === 'downloading').map((j) => ({ ...j }));
+  }
+
+  /** A newer share took this screen: the job ends, naming its successor. */
+  supersede(id, byId) {
+    const job = this.#jobs.get(id);
+    if (!job || job.state !== 'downloading') return false;
+    Object.assign(job, { state: 'failed', media: null, error: 'superseded', failure: 'superseded', failedStage: 'fetch', supersededBy: byId, updatedAt: this.#clock() });
+    return true;
+  }
+
+  /** The fetch ended after the screen had failed: keep what it fetched for a retarget. */
+  hold(id, { media, title = null, duration = null }) {
+    const job = this.#jobs.get(id);
+    if (job?.state === 'failed' && job.failure === 'screen-unreachable') job.held = { media, title, duration };
+  }
+
+  /** A screen failure undone by a retarget: ready with the held file, or downloading again with the running fetch. */
+  revive(id) {
+    const job = this.#jobs.get(id);
+    if (!job || job.state !== 'failed' || job.failure !== 'screen-unreachable') return null;
+    const now = this.#clock();
+    Object.assign(job, { error: null, failure: null, failedStage: null, progressAt: now, updatedAt: now });
+    if (job.held) {
+      Object.assign(job, { state: 'ready', progress: 1, media: job.held.media, title: job.held.title ?? job.title, duration: job.held.duration ?? job.duration, held: null });
+    } else {
+      job.state = 'downloading';
+    }
+    return { ...job };
   }
 
   /** Jobs of one person still downloading. */

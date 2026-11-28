@@ -7,7 +7,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMediaShare } from './share.mjs';
+import { createMediaShare, createShareScreens } from './share.mjs';
 
 const quiet = () => { const l = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), child: () => l }; return l; };
 const dirs = [];
@@ -34,5 +34,27 @@ describe('createMediaShare', () => {
       expect(registered[0].meta).toEqual({ category: 'media', provider: 'share' });
       expect(typeof wired.handler.retry).toBe('function');
     } finally { wired.stop(); }
+  });
+});
+
+describe('createShareScreens (what app.mjs hands the share handler)', () => {
+  it('passes the load options through, so the share origin reaches WakeAndLoadService.execute', async () => {
+    const wakeAndLoadService = { execute: vi.fn(async () => ({ ok: true })) };
+    const screens = createShareScreens({ wakeAndLoadService, sessionControlService: { transport: vi.fn(), getSnapshot: vi.fn() } });
+    const origin = { kind: 'share', device: 'phone', name: 'Sam' };
+    await screens.load('tv', { play: 'share:s000000000001' }, { origin });
+    expect(wakeAndLoadService.execute).toHaveBeenCalledWith('tv', { play: 'share:s000000000001' }, { origin });
+  });
+
+  it('reads what a screen plays from its session snapshot, and stops through the transport', async () => {
+    const sessionControlService = {
+      transport: vi.fn(async () => ({ ok: true })),
+      getSnapshot: vi.fn((id) => (id === 'tv' ? { snapshot: { currentItem: { contentId: 'share:s000000000001' } } } : null)),
+    };
+    const screens = createShareScreens({ wakeAndLoadService: { execute: vi.fn() }, sessionControlService });
+    expect(screens.current('tv')).toBe('share:s000000000001');
+    expect(screens.current('office')).toBeNull();
+    await screens.stop('tv');
+    expect(sessionControlService.transport).toHaveBeenCalledWith('tv', expect.objectContaining({ action: 'stop' }));
   });
 });

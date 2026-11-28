@@ -25,6 +25,7 @@ import { logoUrlFor } from '../provenance/useProvenance.js';
 import { imageNeedsPlate } from '../provenance/logoContrast.js';
 import { ProvenanceHandoff } from '../provenance/ProvenanceHandoff.jsx';
 import { useSceneTimeline } from '../provenance/useSceneTimeline.js';
+import { ShareAcknowledgement } from './ShareAcknowledgement.jsx';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -108,10 +109,16 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
 }
 
 /** The scene for one Player stage, with the real progress while it links. */
-export function ShareScene({ stage, provenance, progress, failed }) {
+export function ShareScene({ stage, provenance, progress, failed, jobId = null, job = null }) {
   const phase = useSceneTimeline(stage);
   if (!phase || phase === 'done' || !provenance) return null;
-  return <ProvenanceHandoff phase={phase} provenance={provenance} progress={progress} failed={failed} />;
+  // The logo and lines are the hero; what is loading is acknowledged beneath, never gating them.
+  return (
+    <>
+      <ProvenanceHandoff phase={phase} provenance={provenance} progress={progress} failed={failed} />
+      {!failed && <ShareAcknowledgement jobId={jobId} job={job} phase={phase} />}
+    </>
+  );
 }
 
 export function useShareIntro({ media }) {
@@ -137,8 +144,8 @@ export function useShareIntro({ media }) {
 
   // A lost job still shows the failed scene: with no logo from the server, none is drawn.
   const render = useCallback(
-    (stage) => <ShareScene stage={stage} provenance={logo} progress={progress} failed={failed} />,
-    [logo, progress, failed],
+    (stage) => <ShareScene stage={stage} provenance={logo} progress={progress} failed={failed} jobId={jobId} job={job} />,
+    [logo, progress, failed, jobId, job],
   );
   const status = logo ? 'ready' : (gone ? 'none' : 'pending');
   return useMemo(() => (jobId

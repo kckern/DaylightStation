@@ -23,6 +23,10 @@
  */
 import { PlayableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 
+/** What a video with no known title is called: its service, never "Shared video". */
+const PROVIDER_TITLES = Object.freeze({ youtube: 'YouTube video' });
+export const providerTitle = (provider) => PROVIDER_TITLES[provider] || 'Video';
+
 export class ShareContentSource {
   #jobs; #resolveItem; #mediaPrefix; #logger;
 
@@ -49,7 +53,7 @@ export class ShareContentSource {
     const base = {
       id: `share:${job.id}`,
       source: 'share',
-      title: job.title || 'Shared video',
+      title: job.title || providerTitle(job.provider),
       type: 'video',
       duration: job.duration ?? null,
       // The backend's own path (relayed from the job's thumbnail): the phone takes only

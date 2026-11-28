@@ -79,8 +79,11 @@ function validateOrigin(origin, errors, prefix = 'origin') {
   } else if (origin.kind === 'routine') {
     if (!isStr(origin.name)) errors.push(`${prefix}.name: required for routine origin`);
     if (origin.triggerId !== undefined && !isStr(origin.triggerId)) errors.push(`${prefix}.triggerId: must be string when present`);
+  } else if (origin.kind === 'share') {
+    // A share from a phone: the name (the sharer's) is optional.
+    if (origin.device !== undefined && !isStr(origin.device)) errors.push(`${prefix}.device: must be string when present`);
   } else {
-    errors.push(`${prefix}.kind: must be device|routine`);
+    errors.push(`${prefix}.kind: must be device|routine|share`);
   }
 }
 

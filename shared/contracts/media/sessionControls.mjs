@@ -33,6 +33,8 @@ export const ORIGIN_NAME_MAX_LENGTH = 80;
 export const NEXT_EPISODE_COUNTDOWN_SECONDS = 10;
 /** How long a screen keeps the pre-change snapshot that Put it back restores. */
 export const PUT_BACK_WINDOW_MS = 10_000;
+/** A share taking over a screen keeps Put it back this long: the sharer is on a phone, not at the remote. */
+export const SHARE_PUT_BACK_WINDOW_MS = 60_000;
 /** Fade-out length before a sleep timer stops playback. */
 export const SLEEP_FADE_MS = 10_000;
 /** "Keep similar things playing" skips anything played within this window. */
@@ -73,7 +75,7 @@ export function validateSessionActionParams(params) {
 function validateOriginLike(origin, prefix, errors) {
   if (origin === null || origin === undefined) return;
   if (!isObj(origin)) { errors.push(`${prefix}: must be object or null`); return; }
-  if (!['device', 'routine', 'unknown'].includes(origin.kind)) errors.push(`${prefix}.kind: must be device|routine|unknown`);
+  if (!['device', 'routine', 'share', 'unknown'].includes(origin.kind)) errors.push(`${prefix}.kind: must be device|routine|share|unknown`);
 }
 
 function validatePosition(value, prefix, errors) {
