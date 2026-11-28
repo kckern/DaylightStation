@@ -6,7 +6,7 @@ import org.junit.Test;
 
 public class FullscreenPillTest {
     @Test public void whileTheLadderWorksThePillSaysSoEvenIfTheStageIsInError() {
-        assertEquals("Fixing this video\u2026 \u00b7 0:07", FullscreenPill.text("Fixing this video\u2026 \u00b7 0:07", true, ""));
+        assertEquals("no clock that could freeze", "Fixing this video\u2026", FullscreenPill.text("Fixing this video\u2026 \u00b7 0:07", true, ""));
     }
 
     @Test public void onlyAfterTheLadderGivesUpDoesItSayCouldntPlay() {
