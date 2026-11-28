@@ -491,6 +491,9 @@ public class DaylightMediaService extends MediaLibraryService {
         });
 
         events = new PlaybackEvents(player, media, io);
+        events.suppressWhen(() -> ProgressGuard.suppressed((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+                getSharedPreferences(CrossfadeEngine.PREFS, MODE_PRIVATE).getBoolean(ProgressGuard.PREF, false),
+                new java.io.File(getFilesDir(), ProgressGuard.FILE).exists()));
         events.attach();
         current = this;
         MainLoopGuard.install(this);

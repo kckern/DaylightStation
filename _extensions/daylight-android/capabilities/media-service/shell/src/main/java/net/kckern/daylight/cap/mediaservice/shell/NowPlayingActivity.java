@@ -1051,14 +1051,21 @@ public class NowPlayingActivity extends Activity {
             strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         }
         int side = m == VideoLayout.Mode.PIP ? 0 : full ? dp(24) : dp(20);
-        col.setPadding(side, m == VideoLayout.Mode.PIP ? 0 : dp(4), side, full ? 0 : dp(12));
+        col.setPadding(side, full ? 0 : dp(4), side, full ? 0 : dp(12));
         // The deck over the bottom of the picture: its own height pulled back out of the stage's.
         LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deck.getLayoutParams();
         LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) topBar.getLayoutParams();
         LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) player.getLayoutParams();
         boolean over = m.overlaysControls();
+        plp.height = 0;
+        plp.weight = 1;
         dlp.topMargin = over ? -Math.max(0, deck.getHeight()) : 0;
         plp.topMargin = over ? -dp(48) : 0;
+        if (over) {
+            // The stage and deck get the whole column (a negative margin adds nothing to a weighted share).
+            int whole = VideoLayout.overlaidPlayerHeight(col.getHeight(), col.getPaddingTop(), col.getPaddingBottom());
+            if (whole > 0) { plp.height = whole; plp.weight = 0; }
+        }
         deck.setLayoutParams(dlp);
         player.setLayoutParams(plp);
         topBar.setLayoutParams(tlp);
@@ -1068,7 +1075,7 @@ public class NowPlayingActivity extends Activity {
         ((LinearLayout.LayoutParams) bottom.getLayoutParams()).topMargin = over ? 0 : dp(12);
         restyleOverlay();
         overlayShown = true;
-        for (View v : new View[] { deck, topBar }) { v.animate().cancel(); v.setAlpha(1f); }
+        for (View v : new View[] { deck, topBar, fullscreenButton }) { v.animate().cancel(); v.setAlpha(1f); }
         // The deck's own height is not known in the new window until it has been laid out once (deckFit): no flash before.
         if (over) { deckFitted = false; deck.setAlpha(0f); }
         if (!m.hidesAllChrome() && !(stage == Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
@@ -1100,6 +1107,18 @@ public class NowPlayingActivity extends Activity {
         LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deck.getLayoutParams();
         if (deck.getHeight() > 0 && dlp.topMargin != -deck.getHeight()) deckFit.onLayoutChange(deck, 0, 0, 0, 0, 0, 0, 0, 0);
     }
+
+    /** The column was laid out in a new size while the controls overlay the picture: the player's height follows it. */
+    private final View.OnLayoutChangeListener colFit = (v, l, t, r, b, ol, ot, or, ob) -> {
+        if (!layoutMode.overlaysControls()) return;
+        LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) player.getLayoutParams();
+        int whole = VideoLayout.overlaidPlayerHeight(col.getHeight(), col.getPaddingTop(), col.getPaddingBottom());
+        if (whole > 0 && (plp.height != whole || plp.weight != 0)) {
+            plp.height = whole;
+            plp.weight = 0;
+            main.post(() -> player.setLayoutParams(plp));
+        }
+    };
 
     private final View.OnLayoutChangeListener deckFit = (v, l, t, r, b, ol, ot, or, ob) -> {
         if (!layoutMode.overlaysControls() || deck.getHeight() <= 0) return;
@@ -2610,7 +2629,10 @@ public class NowPlayingActivity extends Activity {
             String[] last = radio.last();
             if (last != null && !last[0].isEmpty()) {
                 String what = last[1].isEmpty() ? "what played last" : last[1];
-                startList.addView(startRow(0, "Resume " + what, last[2], "start.resume",
+                // A video with no cover shows the video glyph (CoverFace), never a blank tile.
+                int glyph = CoverFace.forItem(radio.lastWasVideo(), !last[3].isEmpty()) == CoverFace.Face.VIDEO_GLYPH
+                        ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video : 0;
+                startList.addView(startRow(glyph, "Resume " + what, last[2], "start.resume",
                         () -> playHereNow(last[0], false, last[1], last[2], last[3], radio.lastWasLong()), last[3]));
             }
         }
@@ -3262,6 +3284,7 @@ public class NowPlayingActivity extends Activity {
         top.addView(padSlot, new LinearLayout.LayoutParams(dp(48), dp(48)));
         col.addView(top);
         // The top bar and the deck are drawn over the picture in fullscreen: nothing clips them, and they sit above it.
+        col.addOnLayoutChangeListener(colFit);
         col.setClipChildren(false);
         col.setClipToPadding(false);
         top.setElevation(dp(2));

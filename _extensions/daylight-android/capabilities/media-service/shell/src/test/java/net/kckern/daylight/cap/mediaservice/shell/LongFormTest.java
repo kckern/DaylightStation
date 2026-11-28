@@ -99,4 +99,13 @@ public class LongFormTest {
         assertEquals("another show", 1f, LongForm.speedForVideo("video:other", mem), 0);
         assertEquals("the audiobook default is untouched", 1.5f, LongForm.speedFor(true, "list:new", mem), 0);
     }
+
+    @Test public void aVideoStepsBackNoMoreThanFiveSeconds() {
+        assertEquals(0, LongForm.resumeRewindMs(5_000, true));
+        assertEquals(3_000, LongForm.resumeRewindMs(30_000, true));
+        assertEquals(LongForm.VIDEO_REWIND_MAX_MS, LongForm.resumeRewindMs(4 * 60_000, true));
+        assertEquals(5_000, LongForm.resumeRewindMs(4 * 3_600_000L, true));
+        assertEquals("audio keeps its table", 30_000, LongForm.resumeRewindMs(4 * 3_600_000L, false));
+        assertEquals(10_000, LongForm.resumeRewindMs(4 * 60_000, false));
+    }
 }

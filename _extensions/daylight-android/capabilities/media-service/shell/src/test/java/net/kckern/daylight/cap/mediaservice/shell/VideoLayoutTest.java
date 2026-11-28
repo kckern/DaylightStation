@@ -126,4 +126,13 @@ public class VideoLayoutTest {
         assertFalse(VideoLayout.backExitsFullscreen(PORTRAIT_STAGE));
         assertFalse(VideoLayout.backExitsFullscreen(PIP));
     }
+
+    @Test public void theOverlaidPlayerTakesTheWholeColumnSoNoStripIsLeftBelowThePicture() {
+        // A negative margin does not add to a weighted child's share, so the height is given outright.
+        assertEquals(1080, VideoLayout.overlaidPlayerHeight(1080, 0, 0));
+        assertEquals(1070, VideoLayout.overlaidPlayerHeight(1080, 10, 0));
+        assertEquals(1060, VideoLayout.overlaidPlayerHeight(1080, 10, 10));
+        assertEquals("not laid out yet: 0 means the weighted share stays", 0, VideoLayout.overlaidPlayerHeight(0, 0, 0));
+        assertEquals(0, VideoLayout.overlaidPlayerHeight(5, 10, 10));
+    }
 }

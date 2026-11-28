@@ -91,6 +91,15 @@ final class VideoLayout {
         return state != VideoStage.State.HIDDEN && state != VideoStage.State.ERROR && stageIsArt;
     }
 
+    /**
+     * The height of the player (stage and deck) when the top bar overlays it: the whole column
+     * inside its padding. A weighted child gets no extra share from a negative margin, so the
+     * height is given outright; 0 when the column has not been laid out (the weight stays).
+     */
+    static int overlaidPlayerHeight(int columnHeight, int paddingTop, int paddingBottom) {
+        return columnHeight <= 0 ? 0 : Math.max(0, columnHeight - paddingTop - paddingBottom);
+    }
+
     /** Back leaves fullscreen before it closes the player. */
     static boolean backExitsFullscreen(Mode mode) { return mode == Mode.LANDSCAPE_FULL; }
 

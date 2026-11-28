@@ -503,7 +503,7 @@ queue-add event's `kind` follows the same rule. What it changes:
 - **Controls** (`MediaKind.controls(kind)`): a video has speed and the jumps (back and
   forward) and no shuffle, repeat, lyrics or crossfade. Its speed is remembered per
   collection under a `video:` key and starts at 1x; it never takes the audiobook default
-  (`LongForm.speedForVideo`). A resume after a pause steps back as for long audio.
+  (`LongForm.speedForVideo`). A resume after a pause steps back as for long audio, but never more than `LongForm.VIDEO_REWIND_MAX_MS` (5 s): intentional, so the picture picks up a little before where it stopped; a book keeps its 30 s.
 - **The queue**: a video source keeps its order like a book (no shuffle, no Repeat All, no
   radio; a saved Repeat All does not survive a video), yet its rows are plain rows, never a
   "book" row, and its end card defaults to Stop. A video queue (a season) advances in order.
@@ -588,6 +588,16 @@ queue-add event's `kind` follows the same rule. What it changes:
   lock or call (the activity stops outside the window) also pauses a playing video; `pip` and `audio`
   let the sound go on. The setting is read from the payload when the media service starts: a changed
   `media.videoBackground` needs the service restarted, and an empty stored value means `pip`.
+- **Fullscreen height.** With the top bar overlaying the picture the player is given the whole column
+  height outright (`VideoLayout.overlaidPlayerHeight`; a negative margin adds nothing to a weighted
+  share, which left a 48 dp strip under the picture), and the corner button's alpha is reset with the
+  deck's when the layout changes. The idle Now playing "Resume <title>" tile of a video with no cover
+  shows the video glyph (`CoverFace`).
+- **Testing without touching the household (debug builds only).** An emulator reaches the real
+  backend, and playback progress posts `/api/v1/play/log` for any id after 10 s. In a debuggable
+  build only, `ProgressGuard` makes the phone post none: set `noProgress` true in the
+  `daylight.player` prefs, or create the file `files/noprogress` in the app's data dir
+  (`adb shell run-as <package> touch files/noprogress`). A release build ignores both.
 - **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
   in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`

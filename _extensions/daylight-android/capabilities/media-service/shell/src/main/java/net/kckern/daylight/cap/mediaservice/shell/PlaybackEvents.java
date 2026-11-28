@@ -31,6 +31,11 @@ final class PlaybackEvents implements Player.Listener {
         }
     };
 
+    private java.util.function.BooleanSupplier suppressed = () -> false;
+
+    /** A debug build may post nothing (ProgressGuard): asked on every event. */
+    void suppressWhen(java.util.function.BooleanSupplier s) { suppressed = s; }
+
     PlaybackEvents(Player player, PayloadMedia media, Executor io) {
         this.player = player;
         this.media = media;
@@ -97,7 +102,7 @@ final class PlaybackEvents implements Player.Listener {
     }
 
     private void send(MediaItem current, long position, long duration, String state) {
-        if (current == null) return;
+        if (current == null || suppressed.getAsBoolean()) return;
         final String id = current.mediaId;
         final String title = current.mediaMetadata.title == null ? "" : current.mediaMetadata.title.toString();
         final String listId = current.mediaMetadata.extras == null ? "" : current.mediaMetadata.extras.getString(NodeItems.EXTRA_LIST_ID, "");

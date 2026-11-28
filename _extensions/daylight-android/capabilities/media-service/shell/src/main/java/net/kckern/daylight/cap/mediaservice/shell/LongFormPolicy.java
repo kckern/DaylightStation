@@ -99,7 +99,7 @@ final class LongFormPolicy implements Player.Listener {
         long was = pausedAt;
         pausedAt = 0;
         if (was <= 0 || !(longForm.getAsBoolean() || video.getAsBoolean())) return;
-        long back = LongForm.resumeRewindMs(clock.getAsLong() - was);
+        long back = LongForm.resumeRewindMs(clock.getAsLong() - was, video.getAsBoolean());
         if (back <= 0) return;
         long to = Math.max(0, player.getCurrentPosition() - back);
         player.seekTo(to);

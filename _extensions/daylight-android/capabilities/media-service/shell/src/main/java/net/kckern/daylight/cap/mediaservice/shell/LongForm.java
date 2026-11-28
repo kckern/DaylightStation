@@ -42,6 +42,15 @@ final class LongForm {
         return 30_000;
     }
 
+    /** A video steps back no further than this on resuming (a film's picture, not a book's sentence). */
+    static final long VIDEO_REWIND_MAX_MS = 5_000;
+
+    /** As above, capped at {@link #VIDEO_REWIND_MAX_MS} for a video. */
+    static long resumeRewindMs(long pausedMs, boolean video) {
+        long back = resumeRewindMs(pausedMs);
+        return video ? Math.min(back, VIDEO_REWIND_MAX_MS) : back;
+    }
+
     /** Time left as the listener will spend it: the media's remainder divided by the speed. */
     static long remainingAtSpeed(long positionMs, long durationMs, float speed) {
         long left = Math.max(0, durationMs - positionMs);
