@@ -8,15 +8,16 @@ vi.mock('../lib/playbackLogger.js', () => ({ playbackLog: vi.fn() }));
 
 const ON = normalizeQualityLadder({ enabled: true });
 
-function setup({ policy = ON, conversion = 'video', applyResult = { ok: true } } = {}) {
-  const ctx = { expectedConversion: conversion, quality: {}, playingHeight: 1080 };
+function setup({ policy = ON, conversion = 'video', applyResult = { ok: true }, qualitySource = null } = {}) {
+  const ctx = { expectedConversion: conversion, quality: {}, playingHeight: 1080, qualitySource };
   const applyStep = vi.fn(() => applyResult);
+  const reportOutcome = vi.fn();
   let now = 0;
   const hook = renderHook((props) => useQualityLadder(props), {
-    initialProps: { policy, visitKey: 'visit-1', mediaKey: INCIDENT.contentId, readContext: () => ctx, applyStep, now: () => now },
+    initialProps: { policy, visitKey: 'visit-1', mediaKey: INCIDENT.contentId, readContext: () => ctx, applyStep, reportOutcome, now: () => now },
   });
   const feed = (stall) => { now = stall.atMs; let out; act(() => { out = hook.result.current.onStallEvidence(stall); }); return out; };
-  return { hook, ctx, applyStep, feed };
+  return { hook, ctx, applyStep, reportOutcome, feed };
 }
 
 describe('useQualityLadder', () => {
@@ -64,6 +65,46 @@ describe('useQualityLadder', () => {
       expect(applyStep).not.toHaveBeenCalled();
       expect(outs.every((o) => o.suppressNudge === false)).toBe(true);
     }
+  });
+});
+
+describe('useQualityLadder outcomes (risk memory)', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('reports each applied step as stepped, and the ladder end as floor, once', () => {
+    const { reportOutcome, ctx, feed } = setup();
+    INCIDENT.stalls.slice(0, 3).forEach(feed);
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(reportOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'stepped', contentId: INCIDENT.contentId, rung: { maxResolution: '720', maxVideoBitrate: 4000 },
+      incidentId: expect.stringContaining('visit-1'), evidence: expect.objectContaining({ stallCount: 3 }) }));
+    Object.assign(ctx, { quality: { maxResolution: '720', maxVideoBitrate: 4000 }, playingHeight: 720 });
+    INCIDENT.stalls.slice(3).forEach((s) => {
+      feed(s);
+      act(() => { vi.advanceTimersByTime(0); });
+      const last = reportOutcome.mock.calls.at(-1)[0];
+      if (last.kind === 'stepped' && last.rung.maxResolution === '480') Object.assign(ctx, { quality: { ...last.rung }, playingHeight: 480 });
+    });
+    const kinds = reportOutcome.mock.calls.map(([o]) => `${o.kind}:${o.rung.maxResolution}`);
+    expect(kinds).toEqual(['stepped:720', 'stepped:480', 'floor:480']);
+  });
+
+  it('counts a clean play that started from risk memory as healthy, once, after ten minutes', () => {
+    const { reportOutcome, ctx } = setup({ qualitySource: 'risk-memory' });
+    Object.assign(ctx, { quality: { maxResolution: '720', maxVideoBitrate: 4000 } }); // the remembered start rung
+    act(() => { vi.advanceTimersByTime(10 * 60_000); });
+    expect(reportOutcome).toHaveBeenCalledTimes(1);
+    expect(reportOutcome).toHaveBeenCalledWith(expect.objectContaining({ kind: 'healthy', rung: { maxResolution: '720', maxVideoBitrate: 4000 } }));
+    act(() => { vi.advanceTimersByTime(30 * 60_000); });
+    expect(reportOutcome).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports nothing when the ladder is off', () => {
+    const { reportOutcome, feed } = setup({ policy: normalizeQualityLadder({}), qualitySource: 'risk-memory' });
+    INCIDENT.stalls.slice(0, 6).forEach(feed);
+    act(() => { vi.advanceTimersByTime(20 * 60_000); });
+    expect(reportOutcome).not.toHaveBeenCalled();
   });
 });
 

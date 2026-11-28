@@ -221,6 +221,14 @@ stream URL, plus `qualitySource: "risk-memory"`, and `playback.start-rung` is
 logged. Explicit quality always wins. Like any cap, the ceiling forces a video
 encode; entries come only from plays that were already re-encoded.
 
+The Player (`hooks/useQualityLadder.js`) sends its display (`?device=` id,
+else the `/screen/<name>` route name) on every play request, and reports:
+`stepped` with the new rung after each applied step, `floor` once when the
+ladder ends at the floor or step cap, and `healthy` once for a visit that
+started at a remembered rung (`qualitySource: "risk-memory"`) and took no step
+in its first ten minutes. A failed report logs `playback.quality.outcome-failed`
+and never affects playback.
+
 The memory is one YAML document in the household data directory
 (`playback/risk-memory.yml`), loaded at boot into memory; the play path reads
 only that snapshot. A write re-reads the file, applies one outcome, replaces

@@ -2590,6 +2590,8 @@ const Player = forwardRef(function Player(props, ref) {
       try { quality = normalizePlaybackQuality(effectiveMeta || {}); } catch { quality = {}; }
       return {
         expectedConversion: effectiveMeta?.expectedConversion ?? null,
+        // 'risk-memory' when the server started this visit at a remembered rung.
+        qualitySource: effectiveMeta?.qualitySource ?? null,
         quality,
         playingHeight: Number(_getMediaElFallback()?.videoHeight) || null,
       };
