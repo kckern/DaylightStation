@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('#system/utils/FileIO.mjs', () => ({
   loadYamlSafe: vi.fn(() => ({ 'plex:1': { percent: 50, playhead: 10 } })),
   saveYaml: vi.fn(),
+  saveYamlToPathAtomic: vi.fn(),
   deleteYaml: vi.fn(),
   listYamlFiles: vi.fn(() => []),
   dirExists: vi.fn(() => false),

@@ -2,7 +2,7 @@
 import { MediaProgress } from "../../../../content-catalog/server/progress.mjs";
 import {
   loadYamlSafe,
-  saveYaml,
+  saveYamlToPathAtomic,
   deleteYaml,
   listYamlFiles,
   dirExists,
@@ -113,8 +113,12 @@ export class YamlMediaProgressMemory extends IMediaProgressMemory {
    */
   _writeFile(storagePath, data) {
     const basePath = this._getBasePath(storagePath);
-    // saveYaml handles directory creation internally
-    saveYaml(basePath, data);
+    const filePath = /\.ya?ml$/.test(basePath) ? basePath : `${basePath}.yml`;
+    // Staged write + rename: needs only the folder's permission, not the
+    // file's. 2026-11-27 18:36-19:09 PST, 128 workout progress writes failed
+    // with EACCES while 14_fitness.yml was briefly not the app's (a root-owned
+    // sync write). A reader (or the sync client) never sees a half file either.
+    saveYamlToPathAtomic(filePath, data);
     // Invalidate so the next read reloads (the in-process mtime may not advance
     // within the same millisecond as this write).
     this._readCache.delete(storagePath);
