@@ -118,6 +118,25 @@ export function buildPlaylistArgs(url, limit = 50) {
 }
 
 /**
+ * The playlist yt-dlp's flat read (`-J --flat-playlist`) answers, as { title, channel, count, items }.
+ * Entries yt-dlp could not name (a private or deleted video shows as `[Private video]`) are dropped;
+ * a missing length stays null; `count` is the playlist's real size, which may exceed the entries read.
+ */
+export function parsePlaylistInfo(info) {
+  const entries = Array.isArray(info?.entries) ? info.entries : [];
+  const unavailable = (e) => /^\[(?:private|deleted|unavailable)[^\]]*\]$/i.test(String(e?.title ?? '')) || e?.availability === 'private';
+  const items = entries
+    .filter((e) => e && typeof e.id === 'string' && e.id && !unavailable(e))
+    .map((e) => ({ id: e.id, title: e.title ?? null, duration: Number.isFinite(Number(e.duration)) && Number(e.duration) > 0 ? Number(e.duration) : null }));
+  return {
+    title: info?.title ?? null,
+    channel: info?.channel || info?.uploader || null,
+    count: Number(info?.playlist_count) || items.length,
+    items,
+  };
+}
+
+/**
  * One line of the progress template `downloadOne` asks yt-dlp for:
  *   `share-progress|<downloaded bytes>|<total bytes>|<estimated total>|<file name>`
  * Fields yt-dlp does not know print as `NA`. null for any other line.
@@ -513,14 +532,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
     const { stdout } = await execFileAsync('yt-dlp', buildPlaylistArgs(url, limit), {
       timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16, killSignal: 'SIGKILL', ...(signal ? { signal } : {}),
     });
-    const info = JSON.parse(stdout.trim());
-    const entries = Array.isArray(info.entries) ? info.entries : [];
-    return {
-      title: info.title ?? null,
-      channel: info.channel || info.uploader || null,
-      count: Number(info.playlist_count) || entries.length,
-      items: entries.filter((e) => e?.id).map((e) => ({ id: e.id, title: e.title ?? null, duration: e.duration ?? null })),
-    };
+    return parsePlaylistInfo(JSON.parse(stdout.trim()));
   }
 
   /**
