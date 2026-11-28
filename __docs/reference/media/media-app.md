@@ -874,6 +874,28 @@ whether the aim, learning or a one-off choice decided it), `habit.pick-recorded`
 - **An id for a source that does not exist** (`plex-main:12345`) settles within
   a second to "No results": the search names the unknown source instead of
   asking every library for the literal text.
+- **A pasted video link** (both search surfaces: the phone's full-screen search and
+  the dock's box). Words holding an http(s) URL, or exactly one 11-character video
+  id, also ask the share router what the link is (`GET /api/v1/share/preview`;
+  a bare id is asked as `https://youtu.be/<id>`), 350 ms after the last keystroke,
+  aborted when the words change. A video it can describe gets ONE row above the
+  results, from the same shared result row: its thumbnail, title, and channel ·
+  length. Its ▶ names a screen (the aimed or learned screen for videos when a
+  share reaches it, else the share default) and plays the link there AS A SHARE
+  (`POST /api/v1/share/link`): the screen shows the share intro, the fetch, the
+  failover to streaming, newest wins. ⋯ lists **Play on <screen>** for every screen
+  a share target names (`GET /api/v1/share/targets` gives each target's household
+  `device`; a screen with no share target is not offered). A tap on the row opens
+  that list (looking, never playing). There is no Play here and no phone: the
+  phone's own share sheet is the way to play a link on the phone. The row says
+  **Sending to Office…**, **Sent to Office** or **Couldn’t play on Office**, and a
+  play teaches the habits store that screen for videos. Ordinary words are
+  unaffected: the server's "no preview" (404, or title, channel and length all
+  null, as an 11-letter word gets) shows nothing extra, and normal search runs
+  alongside. Logs carry the link's host or the bare id, never the link
+  (`search-link`: `search.link.previewed | preview-failed | targets-failed | play |
+  played | play-failed`). Code: `__app_modules/media/media/browser/search/link/`.
+  Details: `__docs/reference/core/share.md` ("Played from Media's search").
 
 ## Browse pages: headers and navigation (2026-11-27)
 

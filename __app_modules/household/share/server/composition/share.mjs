@@ -9,7 +9,7 @@ import { quickInputLimits } from '../../../../../__capabilities/quick-input/serv
 import { ShareRouter } from '../application/ShareRouter.mjs';
 import { createShareQuickInputs, SHARE_BOT } from '../application/shareQuickInputs.mjs';
 import { createShareRouter } from '../api/share.mjs';
-import { sharePolicy, shareIntakePaths, longTargetIds, TARGET_ID_PHONE_MAX } from '../domain/sharePolicy.mjs';
+import { sharePolicy, shareIntakePaths, longTargetIds, shareTargetsView, TARGET_ID_PHONE_MAX } from '../domain/sharePolicy.mjs';
 
 /** The exact intake paths app.mjs keeps its CORS and body parsers off. */
 export function shareSelfGuardedPaths(configService, householdId = null) {
@@ -33,5 +33,7 @@ export function createShare({ configService, householdId = null, dataService, ha
     logger,
   });
   logger.info('share.ready', { defaultTarget: policy.defaultTarget, targets: policy.targets.map((t) => t.id), handlers: handlers.map((h) => h.kind) });
-  return { router: createShareRouter({ endpoints, policy, router, logger }), policy };
+  // Each target's household device, so a client that speaks devices offers only screens a share reaches.
+  const targets = shareTargetsView(policy, (id) => !!configService.getDeviceConfig?.(id, householdId));
+  return { router: createShareRouter({ endpoints, policy, router, targets, logger }), policy };
 }

@@ -105,6 +105,14 @@ vi.mock("../../../../../frontend/src/lib/logging/Logger.js", () => {
   return { default: getLogger, getLogger };
 });
 
+// ── A pasted link's card (link/useLinkResult.js has its own suite) ──
+let linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
+const linkWords = vi.fn();
+vi.mock("./link/useLinkResult.js", () => ({
+  useLinkResult: (words) => { linkWords(words); return linkResult; },
+  isLinkItem: (item) => String(item?.id ?? '').startsWith('share-link:'),
+}));
+
 import { MediaContentSearch } from "./MediaContentSearch.jsx";
 import { MantineProvider } from '@mantine/core';
 import { CastTargetProvider, CAST_TARGET_KEY } from "../cast/CastTargetProvider.jsx";
@@ -139,6 +147,7 @@ beforeEach(() => {
   navPush.mockReset();
   notificationsShow.mockReset();
   comboboxProps = undefined;
+  linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
   searchContext = {
     scopes: [{ key: 'all', label: 'All', params: '' }],
     currentScopeKey: 'all',
@@ -395,5 +404,33 @@ describe('MediaContentSearch', () => {
       expect(screen.queryByTestId('search-destination-chip')).toBeNull();
       expect(comboboxProps.onTabKey?.(1) ?? false).toBe(false);
     });
+  });
+});
+
+
+describe('MediaContentSearch: a pasted video link', () => {
+  const URL = 'https://youtu.be/jNQXAC9IVRw';
+  const item = { id: `share-link:${URL}`, title: 'Me at the zoo', mediaType: 'video', itemType: 'leaf' };
+  const labels = { play: 'Office Screen', playElsewhere: true, menu: [{ kind: 'linkPlayOn:office-tv', label: 'Play on Office Screen' }] };
+
+  it('the box\'s words reach the link lookup; its card leads the results only for those words', () => {
+    const playPrimary = vi.fn();
+    const onAction = vi.fn(() => true);
+    linkResult = { item, rowLabels: labels, playPrimary, onAction };
+    render(withAim(<MediaContentSearch />));
+    fireEvent.input(screen.getByTestId('mock-search-input'), { target: { value: URL } });
+    expect(linkWords).toHaveBeenLastCalledWith(URL);
+    const found = [{ id: 'plex:1', title: 'Zoo Day', type: 'movie' }];
+    expect(comboboxProps.transformResults(found, { query: URL }).map((r) => r.id)).toEqual([item.id, 'plex:1']);
+    expect(comboboxProps.transformResults(found, { query: 'zoo' }).map((r) => r.id)).toEqual(['plex:1']);
+    expect(comboboxProps.resultRowLabels(item)).toBe(labels);
+    // ▶ and ⋯ play it on a screen; a tap on the card dispatches nothing.
+    comboboxProps.onPlayAll(item);
+    expect(playPrimary).toHaveBeenCalledTimes(1);
+    comboboxProps.onAction({ kind: 'linkPlayOn:office-tv', item });
+    expect(onAction).toHaveBeenCalledWith('linkPlayOn:office-tv');
+    comboboxProps.onChange(item.id, item);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(dispatchLeafVerb).not.toHaveBeenCalled();
   });
 });

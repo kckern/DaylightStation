@@ -38,6 +38,23 @@ export function sharePolicy(raw) {
 }
 
 /**
+ * The targets as `GET /targets` lists them: each with `device`, the household
+ * device (`devices.yml` id) it plays on, or null when no such device is
+ * configured. A client that speaks devices (the Media app's screen list) offers a
+ * share only on a device some target names; it never guesses from the id.
+ * @param {{ targets: Array<{ id: string, label: string }> }} policy
+ * @param {(id: string) => boolean} isDevice
+ * @returns {Array<{ id: string, label: string, device: string|null }>}
+ */
+export function shareTargetsView(policy, isDevice) {
+  return (policy?.targets ?? []).map((t) => {
+    let device = null;
+    try { device = typeof isDevice === 'function' && isDevice(t.id) ? t.id : null; } catch { device = null; }
+    return { id: t.id, label: t.label, device };
+  });
+}
+
+/**
  * The URL a share is about: the first http(s) URL in the shared text (apps put
  * a title or a sentence around it). null when there is none.
  */

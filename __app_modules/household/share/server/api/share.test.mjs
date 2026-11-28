@@ -10,7 +10,7 @@ import { Readable } from 'node:stream';
 import { createShareRouter } from './share.mjs';
 import { ShareRouter } from '../application/ShareRouter.mjs';
 import { createShareQuickInputs } from '../application/shareQuickInputs.mjs';
-import { sharePolicy } from '../domain/sharePolicy.mjs';
+import { sharePolicy, shareTargetsView } from '../domain/sharePolicy.mjs';
 
 const nullLogger = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -311,5 +311,62 @@ describe('share routes', () => {
       const res = await request(app).get('/api/v1/share/preview').query(url === undefined ? {} : { url });
       expect(res.status).toBe(400);
     });
+  });
+});
+
+describe('share routes: a link played from the household site', () => {
+  const site = (app, body, { device = 'browser:abc123', type = 'application/json' } = {}) => {
+    const req = request(app).post('/api/v1/share/link').set('Content-Type', type);
+    return req.send(type === 'application/json' ? JSON.stringify(body) : String(body));
+  };
+  const withDevice = (device) => (app) => {
+    const outer = express();
+    outer.use((req, _res, next) => { req.deviceId = device; req.deviceIdSource = 'header'; next(); });
+    outer.use(app);
+    return outer;
+  };
+
+  it('/targets names the household device each target plays on (null when none is configured)', async () => {
+    const handler = { kind: 'video', matches: () => false, accept: vi.fn() };
+    const policy = sharePolicy({ targets: { 'livingroom-tv': { label: 'Living room TV' }, 'den-tv': { label: 'Den' } } });
+    const app = express();
+    app.use('/api/v1/share', createShareRouter({
+      endpoints: { byTarget: new Map(), default: null }, policy, router: new ShareRouter({ handlers: [handler], logger: nullLogger }),
+      targets: shareTargetsView(policy, (id) => id === 'livingroom-tv'), logger: nullLogger,
+    }));
+    const res = await request(app).get('/api/v1/share/targets');
+    expect(res.body.targets).toEqual([
+      { id: 'livingroom-tv', label: 'Living room TV', device: 'livingroom-tv' },
+      { id: 'den-tv', label: 'Den', device: null },
+    ]);
+  });
+
+  it('plays the link on a configured screen through the same handler, named for the asking device', async () => {
+    const { app, handler } = build();
+    const res = await site(withDevice('browser:abc123')(app), { url: 'https://video.example/v/1?si=track', target: 'office-tv', from: 'Kitchen iPad' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ kind: 'video', jobId: 's000000000001', target: 'office-tv' });
+    expect(handler.accept).toHaveBeenCalledWith({
+      url: 'https://video.example/v/1?si=track', target: 'office-tv', username: null, inputId: null,
+      origin: { kind: 'device', id: 'browser:abc123', name: 'Kitchen iPad' },
+    });
+  });
+
+  it('a request naming no device is a routine carrying the name', async () => {
+    const { app, handler } = build();
+    await site(app, { url: 'https://video.example/v/1', target: 'office-tv' });
+    expect(handler.accept.mock.calls[0][0].origin).toEqual({ kind: 'routine', name: 'Media app' });
+  });
+
+  it('refuses what is not JSON, an unknown or phone target, a bad URL and a link nothing handles', async () => {
+    const { app, handler } = build();
+    expect((await site(app, 'https://video.example/v/1', { type: 'text/plain' })).status).toBe(415);
+    expect((await site(app, { url: 'https://video.example/v/1', target: 'garage-tv' })).body).toEqual({ error: 'unknown target' });
+    expect((await site(app, { url: 'https://video.example/v/1', target: 'phone' })).status).toBe(400);
+    expect((await site(app, { url: 'javascript:alert(1)', target: 'office-tv' })).body).toEqual({ error: 'bad url' });
+    const other = await site(app, { url: 'https://elsewhere.example/x', target: 'office-tv' });
+    expect(other.status).toBe(422);
+    expect(other.body).toEqual({ error: 'unusable_input' });
+    expect(handler.accept).not.toHaveBeenCalled();
   });
 });

@@ -32,12 +32,12 @@ export class ShareJobs {
   }
 
   /** @returns {object} the new job (a copy) */
-  create({ provider, sourceId, target, username = null, sourceUrl = null, inputId = null }) {
+  create({ provider, sourceId, target, username = null, sourceUrl = null, inputId = null, origin = null }) {
     const id = this.#newId();
     if (!SHARE_JOB_ID.test(id)) throw new Error('bad share job id');
     const now = this.#clock();
     const job = {
-      id, provider, sourceId, sourceUrl, target, username, inputId,
+      id, provider, sourceId, sourceUrl, target, username, inputId, origin,
       retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,

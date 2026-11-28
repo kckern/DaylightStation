@@ -1114,3 +1114,14 @@ describe('PlaySharedVideo: pre-deploy review', () => {
     });
   });
 });
+
+describe('PlaySharedVideo: a link played from the household site', () => {
+  it('names the device that asked, not a phone, on the screen and on a retarget', async () => {
+    const { useCase, load } = build();
+    const origin = { kind: 'device', id: 'browser:abc', name: 'Kitchen iPad' };
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv', origin });
+    expect(load).toHaveBeenCalledWith('tv', { play: `share:${jobId}` }, { origin });
+    await useCase.retry(jobId, { target: 'office' });
+    expect(load).toHaveBeenLastCalledWith('office', { play: `share:${jobId}` }, { origin });
+  });
+});

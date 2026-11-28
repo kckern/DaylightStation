@@ -106,6 +106,14 @@ vi.mock("../../../../../frontend/src/lib/api.mjs", () => ({
   DaylightAPI: vi.fn(async (path) => (path === 'api/v1/media/config' ? { searchScopes: scopeConfig } : {})),
 }));
 
+// ── A pasted link's card (link/useLinkResult.js has its own suite) ──
+let linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
+const linkWords = vi.fn();
+vi.mock("./link/useLinkResult.js", () => ({
+  useLinkResult: (words) => { linkWords(words); return linkResult; },
+  isLinkItem: (item) => String(item?.id ?? '').startsWith('share-link:'),
+}));
+
 import mediaLog from "../logging/mediaLog.js";
 import { SearchProvider } from "./SearchProvider.jsx";
 import { CastTargetProvider } from "../cast/CastTargetProvider.jsx";
@@ -145,6 +153,7 @@ beforeEach(() => {
   comboState = { search: null, results: [] };
   comboExtra = {};
   fleetDevices = [];
+  linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
   scopeConfig = [
     { key: 'all', label: 'All', params: '' },
     { key: 'ambient', label: 'Ambient', params: 'source=plex&plex.libraryId=9' },
@@ -722,5 +731,41 @@ describe('SearchMode: smart long list (eight, then Show all N)', () => {
     expect(screen.getAllByTestId(/^search-mode-result-plex:\d+$/)).toHaveLength(11);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('search-mode-result-plex:8')));
     expect(mediaLog.listMoreExpanded).toHaveBeenCalledWith({ surface: 'search-mode', shown: 8, hidden: 3 });
+  });
+});
+
+
+describe('SearchMode: a pasted video link', () => {
+  const URL = 'https://youtu.be/jNQXAC9IVRw?si=x';
+  const item = { id: `share-link:${URL}`, title: 'Me at the zoo', thumbnail: 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg', mediaType: 'video', itemType: 'leaf' };
+
+  it('shows ONE card above the results, with no "No results" line, and its ▶ and ⋯ play it on a screen', async () => {
+    const playPrimary = vi.fn();
+    const onAction = vi.fn(() => true);
+    linkResult = {
+      item, playPrimary, onAction,
+      rowLabels: { play: 'Office', playTitle: 'Play Me at the zoo on Office', playElsewhere: true, subtitle: 'jawed · 0:19', menu: [{ kind: 'linkPlayOn:office-tv', label: 'Play on Office' }] },
+    };
+    comboState = { search: URL, results: [] };
+    render(<Harness />);
+    expect(linkWords).toHaveBeenLastCalledWith(URL);
+    const card = await screen.findByTestId('search-mode-link');
+    expect(card.textContent).toContain('Me at the zoo');
+    expect(card.textContent).toContain('jawed · 0:19');
+    expect(screen.queryByTestId('search-mode-empty')).toBeNull();
+    fireEvent.click(screen.getByTestId(`result-play-all-${item.id}`));
+    expect(playPrimary).toHaveBeenCalledTimes(1);
+    expect(dispatchLeafVerbMock).not.toHaveBeenCalled();
+    expect(dispatchMock).not.toHaveBeenCalled();
+  });
+
+  it('sits above the normal results, which still show', async () => {
+    linkResult = { item, playPrimary: vi.fn(), onAction: vi.fn(), rowLabels: { play: 'Office', playElsewhere: true, menu: [] } };
+    comboState = { search: URL, results: [{ id: 'plex:1', title: 'Zoo Day', type: 'movie', itemType: 'leaf' }] };
+    render(<Harness />);
+    const list = await screen.findByTestId('search-mode-results');
+    const rows = [...list.querySelectorAll('li.result-row')];
+    expect(rows[0].getAttribute('data-testid')).toBe('search-mode-link');
+    expect(list.textContent).toContain('Zoo Day');
   });
 });

@@ -61,3 +61,15 @@ describe('target ids the phone cannot carry', () => {
     expect(longTargetIds(null)).toEqual([]);
   });
 });
+
+describe('shareTargetsView', () => {
+  it('names the device a target is, or null; a throwing lookup is null', async () => {
+    const { shareTargetsView } = await import('./sharePolicy.mjs');
+    const policy = sharePolicy({ targets: { 'office-tv': { label: 'Office' }, 'den-tv': {} } });
+    expect(shareTargetsView(policy, (id) => id === 'office-tv')).toEqual([
+      { id: 'office-tv', label: 'Office', device: 'office-tv' },
+      { id: 'den-tv', label: 'den-tv', device: null },
+    ]);
+    expect(shareTargetsView(policy, () => { throw new Error('x'); }).every((t) => t.device === null)).toBe(true);
+  });
+});

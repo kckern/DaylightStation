@@ -56,8 +56,31 @@ import { TopMoreList } from '@/lib/ui/TopMore.jsx';
 import { SEARCH_RESULTS_SHOWN } from "./searchLimits.js";
 import { isContainer } from "../../../../../__capabilities/content-catalog/browser/combobox-state.mjs";
 import { useSearchRecents } from "./useSearchRecents.js";
+import { useLinkResult } from "./link/useLinkResult.js";
 import "./Search.scss";
 import "../shell/SessionControls.scss";
+
+// A pasted video link's one result (link/useLinkResult.js): the shared row, its ▶
+// and ⋯ play it on a screen as a share. A tap is a look, and the only thing to
+// look at is where it can play, so it opens the ⋯ list.
+function LinkResultRow({ link }) {
+  const moreTriggerRef = useRef(null);
+  return (
+    <ResultRow
+      item={link.item}
+      title={link.item.title}
+      subtitle={link.rowLabels.subtitle}
+      thumbnail={link.item.thumbnail}
+      onTap={() => moreTriggerRef.current?.click()}
+      onPlayAll={link.playPrimary}
+      rowLabels={link.rowLabels}
+      onAction={({ kind }) => link.onAction(kind)}
+      MoreMenu={ActionMenu}
+      moreTriggerRef={moreTriggerRef}
+      testId="search-mode-link-result"
+    />
+  );
+}
 
 function SearchResultRow({ onAction, ...props }) {
   const moreTriggerRef = useRef(null);
@@ -297,6 +320,8 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   } = combo;
   const searchText = state.search ?? '';
   searchTextRef.current = searchText;
+  // A pasted YouTube link or video id: one result for it, above the rest.
+  const link = useLinkResult(addTo ? '' : searchText);
   // Written only once the open has restored the last words (below), so the
   // first, empty render does not erase them.
   const restoredRef = useRef(false);
@@ -390,7 +415,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   const awaitingResults = searchText.trim().length >= 2 && searchSettled === false && !streamError;
   // A picked scope that came up empty offers the wider search instead.
   const showScopeEmpty = scopeEmpty && results.length === 0 && !isSearching && !streamError;
-  const showEmpty = !showScopeEmpty && results.length === 0 && !isSearching && !awaitingResults && !streamError && !hasUnresolvedSourceFailures && searchText.trim().length >= 2 && !fellBackToAll;
+  const showEmpty = !showScopeEmpty && !link.item && results.length === 0 && !isSearching && !awaitingResults && !streamError && !hasUnresolvedSourceFailures && searchText.trim().length >= 2 && !fellBackToAll;
   const emptyMessage = showScopeEmpty
     ? `Nothing for “${searchText}” in ${currentScope?.label || 'this scope'}`
     : `No results for “${searchText}”. Try a different word or change the scope.`;
@@ -592,6 +617,11 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
             >
               Search everything
             </Button>
+          </li>
+        )}
+        {link.item && (
+          <li className="result-row search-mode-link" data-testid="search-mode-link">
+            <LinkResultRow link={link} />
           </li>
         )}
         {/* Smart long lists: the first eight, then Show all N (stays open

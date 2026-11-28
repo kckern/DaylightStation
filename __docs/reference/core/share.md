@@ -124,7 +124,8 @@ devices:
 |---|---|
 | `POST /api/v1/share/text` | A share for the default target. The body is the shared text (`text/plain`). It is a [quick-input intake](quick-input.md): same headers, answers, allowance and once-only rule |
 | `POST /api/v1/share/to/<target>/text` | The same, for one configured target, or for `phone` (see below) |
-| `GET /api/v1/share/targets` | `{ defaultTarget, targets: [{ id, label }], phone: true }`. `phone: true` says this server takes a share for the phone itself (an older server omits it) |
+| `GET /api/v1/share/targets` | `{ defaultTarget, targets: [{ id, label, device }], phone: true }`. `device` is the household device (`devices.yml` id) the target plays on, or `null` when no such device is configured (`shareTargetsView`). `phone: true` says this server takes a share for the phone itself (an older server omits it) |
+| `POST /api/v1/share/link` | A link played from the household site (Media's search). JSON only (`415` otherwise): `{ url, target, from? }`. `target` must be a configured screen target (`phone` is refused, `400 unknown target`), `url` http(s) of at most 2048 characters (`400 bad url`). The same handler as a share: `200 { kind, provider, jobId, target, attached? }`, or `422 { error: 'unusable_input' }` for a link nothing handles. See "Played from Media's search" |
 | `POST /api/v1/share/jobs/<job>/retry` | Body `{ target? }` (a configured target or `phone`; none means the job's own). Tries a share again, see Retry below |
 | `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }`. Any field the source could not find is `null`, except `thumbnail`, which for a YouTube link is always set (see below). A link a handler takes but cannot describe is still `200`; a `200` with `title`, `channel` and `durationSec` all `null` means "no preview" for the client (show the first line of the shared text instead). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
 | `GET /api/v1/share/jobs/<job>` | `{ id, kind, state: downloading \| ready \| streaming \| failed, progress, title, channel, thumbnail, durationSec, failed, failure, target, stage, provenance: { provider, logo, accent } }`. `404 { state: 'gone' }` for a job nobody holds |
@@ -276,14 +277,50 @@ The intake paths are listed in app.mjs's `exceptPaths` through
 parsers stay off them. The router is mounted by the `/share` row of the route
 table in `4_api/v1/routers/api.mjs`.
 
+## Played from Media's search
+
+Pasting a video link (or a bare 11-character id) into the Media app's search box
+plays it on a screen as a share (`__docs/reference/media/media-app.md`, "Finding
+and starting things"). The page asks `/preview` what the link is and `/targets`
+where it can go, and plays with `POST /api/v1/share/link`. From there it is the
+same job, intro, fetch, failover, attach-to-the-same-video and newest-wins as a
+share from the phone.
+
+**Why not the quick-input intake.** The `/to/<target>/text` routes are the phone's
+queue: a `fleet:` device bound to a person (`quick_input.share`), once-only per input
+id, a daily allowance. A web page is a `browser:` id and can never be bound, so the
+site has its own JSON route into the same `ShareRouter.route`. It has no ledger
+(nothing to retry from a queue; a second press for the same video on the same screen
+attaches to the running job) and no username, so nobody is notified on a failure:
+the person is looking at the card. JSON only keeps a cross-site form post out. It
+takes screens only: a `phone` job is followed only by the phone that shared it, and
+nothing on the site would follow one.
+
+**The seam: screens vs targets.** Media's picker speaks household devices
+(`livingroom-tv`, `office-tv`); the share router speaks configured targets. A
+target id is meant to be a `devices.yml` id, and `/targets` now says so per target:
+`device` is that id when the household has such a device, else `null`. The page
+offers a screen only when a target names it and Media's fleet lists it, and posts to
+that target's id; an older server (no `device`) offers nothing rather than guess.
+
+**Who started it.** The screen's note names the device that asked, not a phone:
+the load carries `origin: { kind: 'device', id: <the X-Daylight-Device id>, name?:
+<the browser's chosen name, from 'from'> }` (`PlaySharedVideo.accept({ origin })`, kept
+on the job, so a retarget carries it too). A request naming no device is a routine
+named by `from` (or "Media app").
+
+**Logs.** The route logs nothing of the link; the handler logs the video id as for any
+share. The page logs `search-link` events with the link's host or the bare id only.
+
 ## Pieces
 
 | Layer | File | What |
 |---|---|---|
-| Domain | `__app_modules/household/share/server/domain/sharePolicy.mjs` | `share/config.yml`, the first URL in shared text, intake paths |
+| Domain | `__app_modules/household/share/server/domain/sharePolicy.mjs` | `share/config.yml`, the first URL in shared text, intake paths, `shareTargetsView` (each target's device) |
 | Application | `household/share/server/application/ShareRouter.mjs` | Stale check, URL → first matching handler, status and media. Knows no service by name |
 | Application | `household/share/server/application/shareQuickInputs.mjs` | One quick-input intake per target (bot `share`, kind text), over one ledger |
-| API | `household/share/server/api/share.mjs` | The routes above |
+| API | `household/share/server/api/share.mjs` | The routes above (`/link`: the site's way in) |
+| Browser | `media/media/browser/search/link/` | Media's search: `linkCandidate` (what to ask about; screens from targets), `shareLinkApi` (no request logging of the link), `useLinkResult` (the card, its ▶ and ⋯) |
 | Application | `media/media/server/application/share/PlaySharedVideo.mjs` | The video handler: job, fetch, stream fallback, stall deadline, screen load, adoption after a restart, failure handling |
 | Application | `media/media/server/application/share/ports/ISharedVideoSource.mjs` | `recognize`, `fetch` (→ an opaque media resource), `stored`, `cancel`, `streamContentId` |
 | Application | `media/media/server/application/share/ShareJobs.mjs` | Jobs in memory |

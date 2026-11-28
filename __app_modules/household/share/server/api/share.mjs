@@ -3,7 +3,9 @@
  *
  *   POST /text                 a share (the shared text, as a quick input of kind text) for the default target
  *   POST /to/:target/text      the same, for one configured target (one route per target)
- *   GET  /targets              { defaultTarget, targets: [{ id, label }] }
+ *   GET  /targets              { defaultTarget, targets: [{ id, label, device }], phone: true }
+ *   POST /link                 (JSON only) { url, target, from? } a link played from the household site
+ *                              (Media's search): the same handler as a share, no quick input
  *   GET  /preview?url=         what a URL is (title, channel, thumbnail, length), fetching nothing
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
@@ -21,7 +23,28 @@ import { asyncHandler } from '#system/http/middleware/index.mjs';
 import { streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
 import { quickInputRoute, quickInputPreflight } from '../../../../../__capabilities/quick-input/server/api.mjs';
 
-export function createShareRouter({ endpoints, policy, router: shareRouter, logger = console }) {
+/** A device id the site's own requests carry (`X-Daylight-Device`), as the screen's note may name it. */
+const ORIGIN_DEVICE_ID = /^(fleet|browser|ephemeral):[A-Za-z0-9._-]{1,96}$/;
+
+/**
+ * Who asked for a link played from the household site: the device the request names
+ * (never a phone's share), with the name the person gave that browser.
+ */
+function siteOrigin(req) {
+  const id = req.deviceIdSource === 'header' && ORIGIN_DEVICE_ID.test(String(req.deviceId ?? '')) ? req.deviceId : null;
+  const raw = typeof req.body?.from === 'string' ? req.body.from.trim() : '';
+  const name = raw && raw.length <= 80 ? raw : null;
+  if (id) return { kind: 'device', id, ...(name ? { name } : {}) };
+  // A request that names no device (an old page, a script): a routine carries the name.
+  return { kind: 'routine', name: name || 'Media app' };
+}
+
+/**
+ * @param {Array<{ id, label, device }>} [deps.targets] - the targets as `/targets` lists them, each with
+ *   its household device (the composition builds it: sharePolicy's shareTargetsView); default: no device
+ */
+export function createShareRouter({ endpoints, policy, router: shareRouter, targets = null, logger = console }) {
+  const listed = targets ?? policy.targets.map((t) => ({ id: t.id, label: t.label, device: null }));
   if (!endpoints?.byTarget || !shareRouter) throw new Error('createShareRouter requires endpoints and the share router');
   const router = express.Router();
   const route = (target) => ({ kind: 'text', logger, naming: { logContext: { bot: 'share', kind: 'text', target } } });
@@ -36,8 +59,36 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
   router.get('/targets', (req, res) => {
     res.set('Cache-Control', 'no-store');
     // `phone: true`: this server takes a share for the phone itself (an older one does not say so).
-    res.json({ defaultTarget: policy.defaultTarget, targets: policy.targets, phone: true });
+    // `device`: the household device each target plays on, so a client that speaks
+    // devices (Media's screen list) offers only the screens a share can reach.
+    res.json({ defaultTarget: policy.defaultTarget, targets: listed, phone: true });
   });
+
+  // A link played from the household site (the Media app's search box): the same handler,
+  // jobs, intro, failover and newest-wins as a share, without the quick-input intake (that
+  // is the PHONE's queue: a device bound to a person, once-only per input id). A screen
+  // only: nobody on the site follows a `phone` job. JSON only, so a cross-site form post
+  // cannot start one. Nothing of the link is logged here (the handler logs the video id).
+  router.post('/link', (req, res, next) => {
+    if (!req.is('application/json')) return res.status(415).json({ error: 'unsupported_media_type' });
+    return next();
+  }, express.json({ limit: '4kb' }), asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const target = req.body?.target;
+    if (typeof target !== 'string' || !policy.targets.some((t) => t.id === target)) {
+      return res.status(400).json({ error: 'unknown target' });
+    }
+    const raw = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    let url = null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') url = parsed.toString();
+    } catch { /* malformed: 400 below */ }
+    if (!url || raw.length > 2048) return res.status(400).json({ error: 'bad url' });
+    const result = shareRouter.route({ text: url, target, username: null, origin: siteOrigin(req) });
+    if (!result.routed) return res.status(422).json({ error: 'unusable_input' });
+    return res.json(result.summary);
+  }));
 
   router.get('/preview', asyncHandler(async (req, res) => {
     const raw = typeof req.query.url === 'string' ? req.query.url.trim() : '';

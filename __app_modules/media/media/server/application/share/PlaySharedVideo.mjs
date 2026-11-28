@@ -186,9 +186,11 @@ export class PlaySharedVideo {
    * Start one share. Returns at once; the fetch and the screen run on.
    * A target of `phone` wakes no screen: only the fetch runs, and the phone
    * plays the file or the stream itself.
+   * `origin`, when given, is who asked for the load (a link played from the household
+   * site names its own device); without it the load is a share from a phone.
    * @returns {{ kind: 'video', provider: string, jobId: string, target: string }}
    */
-  accept({ url, target, username = null, inputId = null }) {
+  accept({ url, target, username = null, inputId = null, origin = null }) {
     const found = this.#recognize(url);
     if (!found) throw new Error('not a video link any source recognises');
     // The same video already loading or playing on that screen: no second fetch, no restart.
@@ -199,7 +201,7 @@ export class PlaySharedVideo {
         return { kind: 'video', provider: found.provider, jobId: running.id, target, attached: true };
       }
     }
-    const job = this.#jobs.create({ provider: found.provider, sourceId: found.sourceId, target, username, sourceUrl: url, inputId });
+    const job = this.#jobs.create({ provider: found.provider, sourceId: found.sourceId, target, username, sourceUrl: url, inputId, origin });
     this.#pruneSources();
     this.#sourceOf.set(job.id, found.source);
     this.#logger.info?.('share.video.accepted', { jobId: job.id, provider: found.provider, sourceId: found.sourceId, target });
@@ -254,7 +256,7 @@ export class PlaySharedVideo {
       if (job.username && this.#jobs.liveFor(job.username) >= this.#maxLive) return { ok: false, reason: 'busy' };
       this.#jobs.noteRetry(job.id);
       Promise.resolve(source?.cancel?.(job.id)).catch(() => {});
-      const summary = this.accept({ url: job.sourceUrl, target: next, username: job.username, inputId: job.inputId });
+      const summary = this.accept({ url: job.sourceUrl, target: next, username: job.username, inputId: job.inputId, origin: job.origin ?? null });
       this.#jobs.retriedAs(job.id, summary.jobId);
       this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: summary.jobId, target: next, reused: false });
       return { ok: true, origin, summary: { ...summary, reused: false, previousJobId: job.id } };
@@ -288,6 +290,7 @@ export class PlaySharedVideo {
    * "Automation" (what a load nobody names becomes). The sharer's name, when known.
    */
   #originOf(job) {
+    if (job.origin) return job.origin;
     const name = this.#sharerName(job);
     return { kind: 'share', device: 'phone', ...(name ? { name } : {}) };
   }

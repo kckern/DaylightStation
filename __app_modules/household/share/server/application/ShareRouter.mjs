@@ -5,7 +5,8 @@
  * A handler (registered by the app that owns that kind of thing):
  *   kind                         'video', ...
  *   matches(url) -> boolean
- *   accept({ url, target, username, inputId }) -> summary   (returns at once; work runs on)
+ *   accept({ url, target, username, inputId, origin? }) -> summary   (returns at once; work runs on;
+ *                                origin: who asked, for a link played from the household site)
  *   status(jobId) -> object|null (or a Promise)     (optional)
  *   media(jobId) -> opaque media resource|null      (optional)
  *   thumbnail(jobId) -> { contentType, body }|null  (optional)
@@ -40,9 +41,10 @@ export class ShareRouter {
 
   /**
    * @param {Date|null} [input.capturedAt] - when the phone captured the share, when believed
+   * @param {object|null} [input.origin] - who asked for the load, when not a phone's share (the household site)
    * @returns {{ routed: true, summary: object }|{ routed: false, reason: 'no_url'|'no_handler'|'stale' }}
    */
-  route({ text, target, username, capturedAt = null, inputId = null }) {
+  route({ text, target, username, capturedAt = null, inputId = null, origin = null }) {
     if (capturedAt instanceof Date && this.#clock() - capturedAt.getTime() > this.#maxAgeMs) {
       this.#logger.info?.('share.stale', { target, ageS: Math.round((this.#clock() - capturedAt.getTime()) / 1000) });
       return { routed: false, reason: 'stale' };
@@ -57,7 +59,7 @@ export class ShareRouter {
       this.#logger.info?.('share.unrouted', { host });
       return { routed: false, reason: 'no_handler' };
     }
-    const summary = handler.accept({ url, target, username, inputId });
+    const summary = handler.accept({ url, target, username, inputId, ...(origin ? { origin } : {}) });
     this.#logger.info?.('share.routed', { kind: handler.kind, target });
     return { routed: true, summary };
   }
