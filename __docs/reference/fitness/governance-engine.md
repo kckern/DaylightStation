@@ -700,6 +700,16 @@ challenge. There is no "a subject must also contribute" rule on the challenge
 path (owner ruling 2026-10-29: guests are never punished, but count toward
 winning). They are still never blamed — only subjects appear in `missingUsers`.
 
+The target is fixed when a zone challenge starts: `requiredCount` on the
+challenge is the number the toast shows, and evaluation never asks for more
+(`_challengeRequiredCount` takes the smaller of that and the live count). A
+rider who joins, or whose strap comes online during a floor pause, can help
+win the challenge but cannot raise its bar. Riders leaving still lower it, so
+the challenge stays winnable. (Field case 2026-11-27: "some warm" started at 1
+of 3 subjects; a fourth strap arrived during the pause, the live count became
+ceil(0.3 × 4) = 2, and one rider in Warm no longer cleared a challenge that
+read 1.)
+
 A household member picked onto a borrowed strap from the Family tab is not a
 guest at all (`occupantType: 'member'`): they are a subject, held to challenges
 like anyone else (see `guest-mode.md`). Continuous zone requirements are satisfied by subjects
