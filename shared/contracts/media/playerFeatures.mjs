@@ -12,6 +12,7 @@
 // (sessionControls imports it).
 
 import { normalizePlaybackQualityChange } from './playbackQuality.mjs';
+import { subtitleKind, subtitleDelivery } from './subtitles.mjs';
 
 export const PLAYER_FEATURE_ACTIONS = Object.freeze(['set-tracks', 'set-quality', 'close-brief', 'music-behind']);
 export const MUSIC_BEHIND_OPS = Object.freeze(['start', 'play', 'pause', 'next', 'prev', 'stop']);
@@ -106,11 +107,30 @@ export function plexTracksFromMetadata(metadata) {
       audio.push(track);
       if (s.selected) selectedAudio = track.id;
     } else if (s.streamType === PLEX_SUBTITLE) {
-      subtitles.push(track);
+      // Text subtitles are drawn by the Player (a sidecar WebVTT); image
+      // ones (PGS, VobSub) can only be burned. See subtitles.mjs.
+      const codec = typeof s.codec === 'string' && s.codec ? s.codec.toLowerCase() : null;
+      const kind = subtitleKind(codec);
+      subtitles.push({
+        ...track,
+        ...(codec ? { codec } : {}),
+        ...(kind ? { kind } : {}),
+        ...(typeof s.key === 'string' && s.key ? { external: true } : {}),
+        ...(typeof s.extendedDisplayTitle === 'string' && s.extendedDisplayTitle ? { detail: s.extendedDisplayTitle } : {}),
+      });
       if (s.selected) selectedSubtitle = track.id;
     }
   }
   if (audio.length === 0 && subtitles.length === 0) return null;
+  // Two subtitles with one name ("English" as PGS and as an external SRT) are
+  // told apart by Plex's extended title ("English (PGS)", "English (SRT
+  // External)"), so a person can see which one they are choosing.
+  const counts = new Map();
+  for (const t of subtitles) counts.set(t.label, (counts.get(t.label) ?? 0) + 1);
+  for (const t of subtitles) {
+    if (counts.get(t.label) > 1 && t.detail && t.detail !== t.label) t.label = t.detail;
+    delete t.detail;
+  }
   return {
     source: 'plex',
     audio,
@@ -139,6 +159,7 @@ export function trackChoiceFrom(track) {
     language: track.language ?? null,
     label: track.label ?? null,
     ...(track.forced ? { forced: true } : {}),
+    ...(track.kind ? { kind: track.kind } : {}),
   };
 }
 
@@ -149,7 +170,12 @@ export function trackChoiceFrom(track) {
 export function matchTrack(tracks, choice) {
   if (!Array.isArray(tracks) || !choice) return null;
   const sameLang = (t) => choice.language && t.language === choice.language;
-  return tracks.find((t) => sameLang(t) && t.label === choice.label)
+  // Same kind as the choice (text / image); a choice that predates kinds
+  // prefers a text subtitle, which the Player draws without a re-encode.
+  const sameKind = (t) => (choice.kind ? t.kind === choice.kind : t.kind !== 'image');
+  return tracks.find((t) => sameLang(t) && t.label === choice.label && sameKind(t))
+    ?? tracks.find((t) => sameLang(t) && t.label === choice.label)
+    ?? tracks.find((t) => sameLang(t) && !!t.forced === !!choice.forced && sameKind(t))
     ?? tracks.find((t) => sameLang(t) && !!t.forced === !!choice.forced)
     ?? tracks.find((t) => sameLang(t))
     ?? (choice.label ? tracks.find((t) => t.label === choice.label) : null)
@@ -173,8 +199,9 @@ export function selectionForPreference(tracks, preference) {
     if (tracks.selected.subtitle) selection.subtitle = SUBTITLES_OFF;
   } else if (preference.subtitle && tracks.subtitles.length > 0) {
     const match = matchTrack(tracks.subtitles, preference.subtitle);
-    // A Plex subtitle is only shown when it is burned in, so a match is
-    // always requested, even when Plex already lists it as selected.
+    // A Plex subtitle is only shown when it is burned in or drawn as a
+    // sidecar, so a match is always requested, even when Plex already lists
+    // it as selected.
     if (match) selection.subtitle = match.id;
   }
   return Object.keys(selection).length > 0 ? selection : null;
@@ -196,9 +223,28 @@ export function preferenceFromSelection(tracks, selection, previous = null) {
 }
 
 /**
+ * Split a Plex selection by how it reaches the screen: a TEXT subtitle is a
+ * sidecar the Player draws (never on the mint); audio, an image subtitle and
+ * "off" go on the mint.
+ * @returns {{ mint: Object|null, sidecar: Object|null }} sidecar is the chosen subtitle track
+ */
+export function splitSubtitleDelivery(tracks, selection) {
+  if (!isObj(selection)) return { mint: null, sidecar: null };
+  const chosen = isStr(selection.subtitle) && selection.subtitle !== SUBTITLES_OFF
+    ? tracks?.subtitles?.find((t) => t.id === selection.subtitle) ?? null
+    : null;
+  if (!chosen || subtitleDelivery(chosen) !== 'sidecar') {
+    return { mint: Object.keys(selection).length ? { ...selection } : null, sidecar: null };
+  }
+  const { subtitle, ...rest } = selection;
+  return { mint: Object.keys(rest).length ? rest : null, sidecar: chosen };
+}
+
+/**
  * Stream-mint query params for a Plex selection (tech doc §4.11):
  * `audioStreamID`, `subtitleStreamID` (0 = off). The backend selects the
- * streams on the part and burns a chosen subtitle into the picture.
+ * streams on the part and burns a chosen subtitle into the picture — so only
+ * an IMAGE subtitle belongs here (splitSubtitleDelivery).
  */
 export function plexStreamParams(selection) {
   if (!isObj(selection)) return null;

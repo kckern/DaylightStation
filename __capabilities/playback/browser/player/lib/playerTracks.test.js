@@ -144,3 +144,46 @@ describe('engine adapters', () => {
     expect(trackEngineFor(null)).toBeNull();
   });
 });
+
+describe('sidecar subtitles (plex:655577)', () => {
+  const GODZILLA = {
+    id: 'plex:655577',
+    mediaUrl: '/api/v1/proxy/plex/stream/655577?session=s1',
+    metadata: { type: 'movie', Media: [{ Part: [{ id: 825811, Stream: [
+      { id: 1444226, streamType: 2, codec: 'aac', languageCode: 'jpn', displayTitle: 'Japanese', selected: true },
+      { id: 1444227, streamType: 3, codec: 'pgs', languageCode: 'eng', displayTitle: 'English', extendedDisplayTitle: 'English (PGS)' },
+      { id: 1444228, streamType: 3, codec: 'srt', key: '/library/streams/1444228', languageCode: 'eng', displayTitle: 'English', extendedDisplayTitle: 'English (SRT External)' },
+    ] }] }] },
+  };
+
+  it('a remembered text subtitle becomes a sidecar and the stream URL is untouched (no burn)', () => {
+    const store = createTrackPreferenceStore({ namespace: 'side', storage: null });
+    rememberSelection(GODZILLA, trackStateFor(GODZILLA), { subtitle: '1444228' }, store.get, store.set);
+    const out = applyRememberedTracks(GODZILLA, store.get);
+    expect(out.info).toBe(GODZILLA);
+    expect(out.applied).toBeNull();
+    expect(out.sidecar).toEqual({
+      contentId: 'plex:655577', streamId: '1444228', url: '/api/v1/proxy/plex/subtitles/655577/1444228.vtt',
+      label: 'English (SRT External)', language: 'eng', codec: 'srt',
+    });
+    expect(trackStateFor(out.info, { applied: out.applied, sidecar: out.sidecar }).selected.subtitle).toBe('1444228');
+  });
+
+  it('an explicit choice wins over the remembered match, by stream id', () => {
+    // A preference recorded with the old shared label "English" and no kind.
+    const getPreference = () => ({ subtitle: { language: 'eng', label: 'English' } });
+    expect(applyRememberedTracks(GODZILLA, getPreference, { explicit: { subtitle: '1444227' } }).info.mediaUrl)
+      .toBe('/api/v1/proxy/plex/stream/655577?session=s1&subtitleStreamID=1444227');
+    expect(applyRememberedTracks(GODZILLA, getPreference, { explicit: { subtitle: '1444228' } }).sidecar.streamId).toBe('1444228');
+  });
+
+  it('burns the text subtitle only after its sidecar failed', () => {
+    const out = applyRememberedTracks(GODZILLA, () => null, { explicit: { subtitle: '1444228' }, burnSubtitle: true });
+    expect(out.sidecar).toBeNull();
+    expect(out.info.mediaUrl).toMatch(/subtitleStreamID=1444228$/);
+  });
+
+  it('"off" with nothing selected on Plex needs no mint', () => {
+    expect(applyRememberedTracks(GODZILLA, () => null, { explicit: { subtitle: 'off' } })).toEqual({ info: GODZILLA, applied: null, sidecar: null });
+  });
+});

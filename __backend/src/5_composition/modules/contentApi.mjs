@@ -108,7 +108,7 @@ export function createApiRouters(config) {
 
   const { playbackReadService } = createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, configService, riskMemory: playbackRiskMemory?.riskMemory ?? null, logger });
 
-  const { proxyLogger, proxyMediaService, mintPlaybackStream, compositeHeroService, dynamicStreamService, remoteThumbnailService } = createCatalogProxyServices({ logger, mediaBasePath, registry, proxyService, configService, retroarchProxy });
+  const { proxyLogger, proxyMediaService, mintPlaybackStream, getSubtitleSidecar, compositeHeroService, dynamicStreamService, remoteThumbnailService } = createCatalogProxyServices({ logger, mediaBasePath, registry, proxyService, configService, retroarchProxy });
   const passthroughHandlers = createProxyPassthroughHandlers(proxyService);
   const { legacyLocalContentService } = createLegacyContentOperations({ registry, dataPath, mediaBasePath, mediaProgressMemory, logger });
 
@@ -118,6 +118,7 @@ export function createApiRouters(config) {
       proxy: createProxyRouter({
         proxyMediaService,
         mintPlaybackStream,
+        getSubtitleSidecar,
         compositeHeroService,
         remoteThumbnailService,
         dynamicStreamService,

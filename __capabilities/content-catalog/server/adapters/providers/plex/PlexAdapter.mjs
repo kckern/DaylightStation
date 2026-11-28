@@ -5,6 +5,7 @@ import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { ContentCategory } from "../../../domain/value-objects/ContentCategory.mjs";
 import { PlexClient } from "./PlexClient.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
+import { subtitleKind } from '#shared/contracts/media/subtitles.mjs';
 import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix, expectedConversion } from "./transcodeProfile.mjs";
 
 /**
@@ -26,6 +27,11 @@ const PLEX_SESSION_MAX_LENGTH = 96;
 const TRACK_LOCK_EXPIRY_MS = 60_000;
 const TRACK_DECISION_DEADLINE_MS = 45_000;
 const TRACK_REFRESH_DEADLINE_MS = 10_000;
+// A sidecar subtitle read: an external file answers in milliseconds; an
+// embedded text stream makes Plex extract it from the container.
+const SUBTITLE_METADATA_DEADLINE_MS = 10_000;
+const SUBTITLE_EXTERNAL_TIMEOUT_MS = 15_000;
+const SUBTITLE_EMBEDDED_TIMEOUT_MS = 30_000;
 
 /** FNV-1a, 32-bit, hex. Used only to keep sanitising injective — not a hash of anything secret. */
 function fnv1aHex(str) {
@@ -2612,6 +2618,57 @@ export class PlexAdapter {
     const mediaType = this._determineMediaType(item.metadata?.type ?? item.type);
     if (!['video', 'hls_video', 'dash_video'].includes(mediaType)) return {};
     return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline, ...conversion };
+  }
+
+  /**
+   * The text of one TEXT subtitle stream of an item, for a sidecar WebVTT
+   * (the Player draws it; nothing is burned or re-minted). Only the item's own
+   * subtitle streams are served, and only text ones — an image subtitle (PGS,
+   * VobSub) can only be burned. One metadata read, one stream read.
+   * @param {string} ratingKey
+   * @param {string} streamId
+   * @returns {Promise<{ kind: 'found', bytes: Buffer, codec: string, external: boolean, language: string|null }
+   *   | { kind: 'not_found'|'unsupported'|'transient', reason: string }>}
+   */
+  async getSubtitleStream(ratingKey, streamId) {
+    const rk = String(ratingKey).replace(/^plex:/, '');
+    const sid = String(streamId);
+    let stream;
+    try {
+      const data = await this.client.getMetadata(rk, { deadline: SUBTITLE_METADATA_DEADLINE_MS });
+      const parts = (data?.MediaContainer?.Metadata?.[0]?.Media ?? []).flatMap((m) => m?.Part ?? []);
+      stream = parts.flatMap((p) => p?.Stream ?? []).find((s) => s?.streamType === 3 && String(s.id) === sid) ?? null;
+    } catch (error) {
+      this.logger.warn?.('plex.subtitle.metadata-failed', { ratingKey: rk, streamId: sid, code: error?.code ?? null });
+      return { kind: 'transient', reason: 'metadata-unavailable' };
+    }
+    if (!stream) {
+      this.logger.warn?.('plex.subtitle.not-on-item', { ratingKey: rk, streamId: sid });
+      return { kind: 'not_found', reason: 'not-a-subtitle-of-this-item' };
+    }
+    const codec = String(stream.codec ?? stream.format ?? '').toLowerCase();
+    if (subtitleKind(codec) !== 'text') {
+      this.logger.info?.('plex.subtitle.not-text', { ratingKey: rk, streamId: sid, codec });
+      return { kind: 'unsupported', reason: 'image-subtitle' };
+    }
+    const external = typeof stream.key === 'string' && stream.key.length > 0;
+    const startedAt = Date.now();
+    try {
+      const bytes = await this.client.getStreamBytes(sid, {
+        timeout: external ? SUBTITLE_EXTERNAL_TIMEOUT_MS : SUBTITLE_EMBEDDED_TIMEOUT_MS,
+      });
+      this.logger.info?.('plex.subtitle.fetched', {
+        ratingKey: rk, streamId: sid, codec, external, bytes: bytes.length, elapsedMs: Date.now() - startedAt,
+      });
+      if (bytes.length === 0) return { kind: 'not_found', reason: 'empty-stream' };
+      return { kind: 'found', bytes, codec, external, language: stream.languageCode ?? null };
+    } catch (error) {
+      const status = error?.response?.status ?? error?.status ?? null;
+      this.logger.warn?.('plex.subtitle.fetch-failed', {
+        ratingKey: rk, streamId: sid, codec, external, status, code: error?.code ?? null, elapsedMs: Date.now() - startedAt,
+      });
+      return status === 404 ? { kind: 'not_found', reason: 'stream-missing' } : { kind: 'transient', reason: 'stream-unavailable' };
+    }
   }
 
   async getMediaUrl(id, opts = {}) {

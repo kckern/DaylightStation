@@ -4,7 +4,7 @@ import {
   validatePlayerFeatureParams, plexTracksFromMetadata, trackPreferenceKey,
   matchTrack, selectionForPreference, preferenceFromSelection, plexStreamParams,
   withStreamParams, parseStreamParams, resolveBriefMode, briefLabel,
-  validatePlayerFeatureControls, isSlideshowItem,
+  validatePlayerFeatureControls, isSlideshowItem, trackChoiceFrom, splitSubtitleDelivery,
 } from './playerFeatures.mjs';
 import { SESSION_ACTIONS, validateSessionActionParams, validateSessionControls, createDefaultSessionControls } from './sessionControls.mjs';
 
@@ -155,5 +155,44 @@ describe('published player feature controls', () => {
     expect(isSlideshowItem({ format: 'image' })).toBe(true);
     expect(isSlideshowItem({ mediaType: 'image' })).toBe(true);
     expect(isSlideshowItem({ format: 'video' })).toBe(false);
+  });
+});
+
+// Sidecar subtitles: plex:655577 "Godzilla vs. Hedorah" really carries two
+// subtitles both named "English" — an embedded PGS (image) and an external
+// SRT (text). Chosen: the SRT 1444228. Minted: the PGS 1444227, burned.
+describe('two subtitles with one name (plex:655577)', () => {
+  const META = { Media: [{ Part: [{ id: 825811, Stream: [
+    { id: 1444226, streamType: 2, codec: 'aac', languageCode: 'jpn', displayTitle: 'Japanese (AAC Mono)', selected: true },
+    { id: 1444227, streamType: 3, codec: 'pgs', languageCode: 'eng', displayTitle: 'English', extendedDisplayTitle: 'English (PGS)', index: 2 },
+    { id: 1444228, streamType: 3, codec: 'srt', key: '/library/streams/1444228', languageCode: 'eng', displayTitle: 'English', extendedDisplayTitle: 'English (SRT External)' },
+    { id: 1444229, streamType: 3, codec: 'srt', key: '/library/streams/1444229', languageCode: 'fra', displayTitle: 'Français', extendedDisplayTitle: 'Français (SRT External)' },
+  ] }] }] };
+  const tracks = plexTracksFromMetadata(META);
+
+  it('labels them apart and says which kind each is', () => {
+    expect(tracks.subtitles).toEqual([
+      { id: '1444227', language: 'eng', label: 'English (PGS)', codec: 'pgs', kind: 'image' },
+      { id: '1444228', language: 'eng', label: 'English (SRT External)', codec: 'srt', kind: 'text', external: true },
+      { id: '1444229', language: 'fra', label: 'Français', codec: 'srt', kind: 'text', external: true },
+    ]);
+  });
+
+  it('a remembered choice finds the same stream again, not the first "English" (the id mismatch)', () => {
+    const choice = trackChoiceFrom(tracks.subtitles[1]);
+    expect(choice).toEqual({ language: 'eng', label: 'English (SRT External)', kind: 'text' });
+    expect(matchTrack(tracks.subtitles, choice).id).toBe('1444228');
+    // A choice remembered before labels and kinds: prefers the text track.
+    expect(matchTrack(tracks.subtitles, { language: 'eng', label: 'English' }).id).toBe('1444228');
+    // An image choice stays an image choice.
+    expect(selectionForPreference(tracks, { subtitle: trackChoiceFrom(tracks.subtitles[0]) })).toEqual({ subtitle: '1444227' });
+  });
+
+  it('a text subtitle leaves the mint; an image one stays on it', () => {
+    expect(splitSubtitleDelivery(tracks, { subtitle: '1444228' })).toEqual({ mint: null, sidecar: tracks.subtitles[1] });
+    expect(splitSubtitleDelivery(tracks, { subtitle: '1444228', audio: '1444226' })).toEqual({ mint: { audio: '1444226' }, sidecar: tracks.subtitles[1] });
+    expect(splitSubtitleDelivery(tracks, { subtitle: '1444227' })).toEqual({ mint: { subtitle: '1444227' }, sidecar: null });
+    expect(splitSubtitleDelivery(tracks, { subtitle: 'off' })).toEqual({ mint: { subtitle: 'off' }, sidecar: null });
+    expect(splitSubtitleDelivery(tracks, null)).toEqual({ mint: null, sidecar: null });
   });
 });
