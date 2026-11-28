@@ -157,4 +157,30 @@ public class AutoKeepRulesTest {
         assertEquals("Removed: not played for 30 days", AutoKeepRules.removedWords("stale"));
         assertEquals("Not kept automatically: needs room", AutoKeepRules.NEEDS_ROOM);
     }
+
+    // ── an automatic keep that waits for Wi-Fi is shown, and goes on mobile data this time ──
+
+    @Test public void anAutomaticKeepWaitsForWifiOnlyOnMeteredDataNotAllowedForKeeps() {
+        assertTrue("connected, metered, keeps held to Wi-Fi", AutoKeepRules.waitsForWifi(true, true, false));
+        assertFalse("mobile data allowed (or 'this time')", AutoKeepRules.waitsForWifi(true, true, true));
+        assertFalse("on Wi-Fi", AutoKeepRules.waitsForWifi(true, false, false));
+        assertFalse("offline is not waiting for Wi-Fi: it is tried again", AutoKeepRules.waitsForWifi(false, true, false));
+    }
+
+    @Test public void theWaitingRowIsNamedAfterTheBookNotThePart() {
+        assertEquals("Purgatorio", AutoKeepRules.pendingTitle("Purgatorio", "Canto 1"));
+        assertEquals("Canto 1", AutoKeepRules.pendingTitle("", "Canto 1"));
+        assertEquals("Canto 1", AutoKeepRules.pendingTitle(null, "Canto 1"));
+        assertEquals("a book", AutoKeepRules.pendingTitle(null, null));
+    }
+
+    @Test public void aPendingKeepCarriesItsTitleAndCoverAndReadsBackOlderOnesWithNone() throws Exception {
+        String json = AutoKeepRules.pendingJson("talks", 600_000L, 5L, "Purgatorio", "https://x/a.jpg");
+        JSONObject p = new JSONObject(json);
+        assertEquals("Purgatorio", p.getString("title"));
+        assertEquals("https://x/a.jpg", p.getString("art"));
+        assertEquals("talks", p.getString("listId"));
+        // One written before titles (an older build) still reads: its row says "a book".
+        assertEquals("a book", AutoKeepRules.pendingTitle(new JSONObject("{\"listId\":\"\",\"heardMs\":1}").optString("title", ""), null));
+    }
 }

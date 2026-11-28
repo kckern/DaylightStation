@@ -202,4 +202,27 @@ final class AutoKeepRules {
         int n = Math.max(1, items);
         return "Keeping " + n + (n == 1 ? " item" : " items") + (total > 0 ? " · " + done + " of " + total : "");
     }
+
+    /**
+     * An automatic keep that cannot start now because the phone is on mobile data and keeps are
+     * held to Wi-Fi (and "mobile data this time" is not on): it is shown as "Waiting for Wi-Fi"
+     * and goes by itself when the phone is on Wi-Fi, or when the person says mobile data this time.
+     */
+    static boolean waitsForWifi(boolean connected, boolean metered, boolean cellularAllowed) {
+        return connected && metered && !cellularAllowed;
+    }
+
+    /** What the waiting row is called: the book (its album), else the part's own title. */
+    static String pendingTitle(String album, String title) {
+        if (album != null && !album.isEmpty()) return album;
+        return title != null && !title.isEmpty() ? title : "a book";
+    }
+
+    /** The persisted record of an automatic keep waiting for Wi-Fi. */
+    static String pendingJson(String listId, long heardMs, long at, String title, String art) {
+        try {
+            return new org.json.JSONObject().put("listId", listId == null ? "" : listId).put("heardMs", heardMs).put("at", at)
+                    .put("title", title == null ? "" : title).put("art", art == null ? "" : art).toString();
+        } catch (org.json.JSONException never) { return "{}"; }
+    }
 }

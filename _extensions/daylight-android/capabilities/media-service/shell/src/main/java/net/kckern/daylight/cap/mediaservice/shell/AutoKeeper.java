@@ -116,7 +116,11 @@ final class AutoKeeper implements Player.Listener {
         if (last != null && now - last < ASK_AGAIN_MS) return;
         askedAt.put(id, now);
         Log.i(TAG, "keep: automatic keep asked (" + trigger + ")");
-        store.autoKeep(id, NodeItems.listId(item), prefs.getLong("ms." + key(item), 0), trigger);
+        CharSequence album = item.mediaMetadata.albumTitle, title = item.mediaMetadata.title;
+        String art = item.mediaMetadata.artworkUri == null ? "" : item.mediaMetadata.artworkUri.toString();
+        store.autoKeep(id, NodeItems.listId(item), prefs.getLong("ms." + key(item), 0), trigger,
+                AutoKeepRules.pendingTitle(album == null ? null : album.toString(), title == null ? null : title.toString()),
+                art.startsWith("https://") ? art : "");
     }
 
     private boolean eligible(MediaItem item) {

@@ -1927,7 +1927,18 @@ removed.
     mobile data only the part playing is fetched, and only when mobile data is allowed; the
     rest follows on Wi-Fi (job 7213, unmetered). Automatic keeps share a quarter of the limit
     between them and never push out a manual keep; with no room the keep is skipped and On
-    this phone (and the book's page) say "Not kept automatically: needs room". Automatic
+    this phone (and the book's page) say "Not kept automatically: needs room".
+    **Waiting for Wi-Fi is shown (shell 215).** On mobile data with keeps held to Wi-Fi the ask is
+    kept (`autoPending.<track id>` in the keep prefs, with the book's title and cover) and drawn as
+    a row in On this phone: "Waiting for Wi-Fi · Kept automatically", with "Use mobile data once"
+    and "Remove" ("Won't be kept automatically": it is not asked again) in its menu; it was
+    invisible before (acceptance 214: asked at 10 minutes, nothing shown). It goes by itself when
+    the network allows it (Wi-Fi, or mobile data allowed or chosen this time), by the sync and the
+    Wi-Fi job. An ask that could not be made for a transient reason (offline, home not answering,
+    a refused keep) stays waiting ("Waiting for home" once the network allows) instead of
+    vanishing; only a settled outcome (kept, declined, music, a manual keep, needs room) clears it.
+    Every outcome is in the log: `keep: automatic keep not made: <reason>`. To check it on a
+    debug build, `files/autokeep-debug.json` `{"afterMin": 1}` shortens the minutes. Automatic
     keeps have no notification of their own; while their bytes move Android still requires
     the downloads notification, which then reads "Keeping <title> for offline".
   - **Shown as.** "Kept automatically" in the item's state everywhere the kept index is
