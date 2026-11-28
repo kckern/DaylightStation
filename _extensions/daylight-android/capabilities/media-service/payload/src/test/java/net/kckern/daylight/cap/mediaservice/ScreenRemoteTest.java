@@ -294,4 +294,36 @@ public class ScreenRemoteTest {
         assertEquals(1, left.length());
         assertEquals("office-tv", left.getJSONObject(0).getString("id"));
     }
+
+    @Test public void aSpeedChangeIsATransportRateCommandToTheDeviceSession() throws Exception {
+        JSONObject reply = remote.command(new JSONObject().put("device", "office-tv").put("command", "transport")
+                .put("action", "rate").put("value", 1.5));
+        String call = calls.get(0);
+        assertTrue(call, call.startsWith("POST https://home.example/api/v1/device/office-tv/session/transport "));
+        JSONObject sent = new JSONObject(call.substring(call.indexOf('{')));
+        assertEquals("rate", sent.getString("action"));
+        assertEquals(1.5, sent.getDouble("value"), 0);
+        assertEquals("cmd-1", sent.getString("commandId"));
+        assertTrue(reply.getBoolean("accepted"));
+    }
+
+    @Test public void aSpeedOutsideTheScreensRangeOrStepIsRefusedBeforeAnyCall() throws Exception {
+        for (double bad : new double[] { 0.25, 2.5, 1.33, Double.NaN }) {
+            try {
+                remote.command(new JSONObject().put("device", "office-tv").put("command", "transport").put("action", "rate").put("value", bad));
+                fail("rate " + bad);
+            } catch (IllegalArgumentException | org.json.JSONException expected) { /* refused */ }
+        }
+        assertTrue(calls.isEmpty());
+    }
+
+    @Test public void everyTransportTheRemoteSendsStillGoesOut() throws Exception {
+        for (String[] a : new String[][] { { "play", null }, { "pause", null }, { "skipNext", null }, { "skipPrev", null },
+                { "seekRel", "10" }, { "seekAbs", "5" } }) {
+            JSONObject req = new JSONObject().put("device", "office-tv").put("command", "transport").put("action", a[0]);
+            if (a[1] != null) req.put("value", Double.parseDouble(a[1]));
+            remote.command(req);
+        }
+        assertEquals(6, calls.size());
+    }
 }

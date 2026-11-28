@@ -32,7 +32,7 @@ final class ScreenRemote {
     static final Pattern BROWSER = Pattern.compile("browser:[A-Za-z0-9_-]{4,64}");
     /** A browser screen is listed while it has reported in within this long (it announces every minute). */
     static final long BROWSER_FRESH_MS = 2 * 60_000;
-    private static final Pattern TRANSPORT = Pattern.compile("play|pause|stop|seekAbs|seekRel|skipNext|skipPrev");
+    private static final Pattern TRANSPORT = Pattern.compile("play|pause|stop|seekAbs|seekRel|skipNext|skipPrev|rate");
     private static final Pattern QUEUE_OP = Pattern.compile("jump|remove|clear|reorder");
     private static final Pattern REPEAT = Pattern.compile("off|one|all");
     private static final Pattern INPUT = Pattern.compile("navigate|select|escape");
@@ -185,6 +185,12 @@ final class ScreenRemote {
                 if (!TRANSPORT.matcher(action).matches()) throw new IllegalArgumentException("transport action");
                 body.put("action", action);
                 if (action.startsWith("seek")) body.put("value", finite(request, "value"));
+                // Playback speed: 0.5 to 2.0 in steps of 0.05 (the screen's own range); anything else is a bug here, not a request.
+                if (action.equals("rate")) {
+                    double rate = finite(request, "value");
+                    if (rate < 0.5 || rate > 2.0 || Math.abs(rate * 20 - Math.round(rate * 20)) > 1e-6) throw new IllegalArgumentException("rate");
+                    body.put("value", rate);
+                }
                 path = "/transport";
                 body.put("origin", origin());
                 break;

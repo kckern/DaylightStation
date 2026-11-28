@@ -1767,6 +1767,11 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Speed reaches the screen (shell 267).** The payload's `ScreenRemote` whitelists the transport actions it sends; `rate`
+  was missing, so a speed change was refused as a bad request before any call. `rate` is now a transport action with its
+  value checked (0.5 to 2.0 in steps of 0.05) and goes out as `POST /api/v1/device/<id>/session/transport`
+  `{action:'rate', value, commandId, origin}`; a value outside the range or step is refused before any call. Tested at the
+  HTTP call (method, path, body), with every other transport action (play, pause, skips, seeks) checked to still go out.
 - **Later playlist items on this phone, rate limits, queued shares (shell 266).** The player's data source is wrapped in a
   `ResolvingDataSource` scoped to playlist item media addresses (`PlaylistItemGate`): a request for
   `/api/v1/share/playlists/<pl>/items/<i>/media` is held while the gate asks home to play the item (`share-item-play`: it
