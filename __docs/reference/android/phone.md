@@ -1703,10 +1703,24 @@ One screen, `BrowseActivity` (not exported), in three modes:
   is not buffering; after 15 s (a buffering screen waits longer, at most 30 s) the screen's position is
   shown again with "The screen didn't move to 1:20" for 4 s; a second seek replaces the target. The
   status line says "Seeking to 1:20…" meanwhile. The local player's seek on an HLS stream was not checked.
-- **The share sheet.** Its Android target is "Play on…" (`share_target_label`), never the app's name.
+- **The share sheet.** The app's name in Android's share sheet is the application label (the phone's
+  device file says `label: Daylight`, the owner's choice for the application label only); its second line
+  is the share activity's own label, "HomePlay" (`share_target_label`), and the header inside the sheet
+  is set explicitly to "Play on…" (`share_header`), so it never inherits either.
   While the preview loads the card is a skeleton; when it fails or times out it shows "YouTube video"
   (or "Video") with the picture YouTube serves for the id (`https://i.ytimg.com/vi/<id>/hqdefault.jpg`,
   `PreviewFallback`), never the link; a late preview still fills the card until Send.
+- **Direct Share: the screens in the top row of the share sheet.** `res/xml/share_shortcuts.xml` declares
+  a `share-target` for `text/plain` (category `net.kckern.daylight.phone.SHARE_TARGET`) on the launcher
+  activity; the app publishes one long-lived dynamic shortcut per playable target ("This phone" and every
+  screen that is on, labelled with the screen's own name, at most 4, the most recently used first,
+  `DirectShare`) with the framework's `ShortcutManager` (the app has no androidx.core). They are
+  refreshed on every start of the Play tab, when the share sheet loads where shares may go, and after a
+  share (which also stamps the use and calls `reportShortcutUsed`). A tap arrives as the share with
+  `Intent.EXTRA_SHORTCUT_ID` ("send:<destination id>"): `ShareActivity` chooses that destination as soon
+  as the list is in and sends at once through the same fast path (the compact sending card, then the hand-off
+  to Now playing); an id that is not ours or a screen that is gone shows the full sheet. A screen that is
+  off is not published, but one chosen from the sheet still wakes it.
 - **A video's transport row** (local and on a screen, `TransportRow`): Previous (the item again, or
   the previous item within its first 3 s when there is one), back 10 s, Play/Pause, forward 10 s, Next.
   Next is greyed, not clickable and read "Next, unavailable" when nothing follows the current item (a
@@ -3758,7 +3772,8 @@ From screenshot review of build 150 and the design sweep
   aren't set up on this phone", "That link has expired. Try it again from the app",
   "Sharing isn't set up on this phone yet". Tiles and widget fallbacks are "Action 1–4",
   "Playlist" and "Open"; the widgets are "Actions" and "Playlist"; the notification channel
-  is "General". The device file's `label:` (default "Home", at most 30 characters; buildSrc
+  is "General". The device file's `label:` (default "Home", at most 30 characters, the phone's is "Daylight" by the
+  owner's choice, for the application label only; buildSrc
   `DeviceSpec.label`) is the manifest's `${appLabel}`: the application, the share target and
   the kiosk activity. At run time the notification channel group, the shell's notice and the
   car's title read the installed app's label. Code identifiers, `X-Daylight-*` headers, log

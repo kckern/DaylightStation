@@ -142,14 +142,15 @@ public class ShareActivityTest {
         assertEquals("", ShareActivity.handoffChannel(null, null));
     }
 
-    @Test public void theSharesActivityLabelIsTheQuestionNotTheApp() throws Exception {
+    @Test public void theSharesActivityLabelIsHomePlayAndItsHeaderTheQuestion() throws Exception {
         String manifest = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/main/AndroidManifest.xml")), java.nio.charset.StandardCharsets.UTF_8);
         int at = manifest.indexOf("shell.ShareActivity\"");
         String tag = manifest.substring(at, manifest.indexOf(">", at));
         assertTrue(tag, tag.contains("android:label=\"@string/share_target_label\""));
         assertFalse(tag.contains("appLabel"));
         String strings = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/main/res/values/share_strings.xml")), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(strings.contains(">Play on\u2026<"));
+        assertTrue("the second line of the share sheet", strings.contains("name=\"share_target_label\">HomePlay<"));
+        assertTrue("the header inside the sheet is the question", strings.contains("name=\"share_header\">Play on\u2026<"));
         assertFalse(strings.toLowerCase().contains("daylight"));
     }
 }

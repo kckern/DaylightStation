@@ -97,6 +97,9 @@ public class PhoneHomeActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(t.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ShellStart.ensure(this);
+        // The screens in the top row of the share sheet (Direct Share), refreshed on every start; absent in a build without quick-input.
+        try { Class.forName("net.kckern.daylight.cap.quickinput.shell.DirectSharePublisher").getMethod("refreshAsync", android.content.Context.class).invoke(null, this); }
+        catch (ReflectiveOperationException | RuntimeException absent) { /* no sharing in this build */ }
         draw();
         refresh();
     }

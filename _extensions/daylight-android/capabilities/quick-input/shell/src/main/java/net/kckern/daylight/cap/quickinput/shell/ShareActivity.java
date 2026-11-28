@@ -245,6 +245,8 @@ public class ShareActivity extends Activity {
         super.onCreate(savedInstanceState);
         net.kckern.daylight.shellkit.UiTelemetry.install(this);
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
+        // The header inside the sheet is the question, not the activity label the system lists under the app's name.
+        setTitle(getString(R.string.share_header));
         Intent intent = getIntent();
         boolean plainText = intent != null && Intent.ACTION_SEND.equals(intent.getAction())
                 && intent.getType() != null && intent.getType().startsWith("text/");
@@ -344,7 +346,11 @@ public class ShareActivity extends Activity {
         main.post(() -> {
             if (isFinishing() || isDestroyed()) return;
             if (list.isEmpty()) { if (state.destinationsTimedOut()) render(); return; }
-            if (state.destinationsLoaded(list, how)) render();
+            if (state.destinationsLoaded(list, how)) {
+                render();
+                if ("live".equals(how)) DirectSharePublisher.publish(getApplicationContext(), list);
+                goDirect(list);
+            }
         });
     }
 
@@ -364,6 +370,21 @@ public class ShareActivity extends Activity {
             if (changed) render();
         });
     }
+
+    /** A tap on a screen in the share sheet's top row: that screen is chosen and the share goes at once (no destination list). */
+    private void goDirect(List<Target> list) {
+        if (directDone) return;
+        String id = getIntent() == null ? null : getIntent().getStringExtra(Intent.EXTRA_SHORTCUT_ID);
+        if (id == null) return;
+        directDone = true;
+        Target target = DirectShare.resolve(id, list);
+        // A screen that is gone (or an id that is not ours) is the full sheet, as if it had been opened from the list.
+        if (target == null || !state.choose(target.id)) { net.kckern.daylight.shellkit.UiTelemetry.event("Share", "share.direct_unknown", new JSONObject()); return; }
+        net.kckern.daylight.shellkit.UiTelemetry.event("Share", "share.direct", new JSONObject());
+        send();
+    }
+
+    private boolean directDone;
 
     private void tick() {
         if (isFinishing() || isDestroyed()) return;
@@ -635,6 +656,9 @@ public class ShareActivity extends Activity {
         if (!ShareSender.begin(key) || !state.beginSend()) return;
         final Target target = state.chosen();
         final String who = owner;
+        // The screen used ranks first from now, and the shortcuts are published again in that order.
+        DirectSharePublisher.used(getApplicationContext(), target.id);
+        DirectSharePublisher.refreshAsync(getApplicationContext());
         final String body = text;
         final ShareAnswers.Preview shown = state.preview() == ShareSheetState.Preview.READY
                 ? new ShareAnswers.Preview(state.title(), state.channel(), state.thumbnail(), state.durationSec(), state.provider()) : null;

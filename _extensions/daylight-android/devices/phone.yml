@@ -4,7 +4,7 @@ id: phone
 package: net.kckern.daylight.phone
 # The name Android shows for the app: the launcher, Settings, the share sheet, the
 # notification group and the car. The app's own screens never name a brand.
-label: Home
+label: Daylight
 android: { minSdk: 26, targetSdk: 33 }
 abis: []
 # bind: none. A phone joins networks outside the house, and every app installed on it can
@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 249, versionName: "0.1-phone.249" }
+shell: { versionCode: 250, versionName: "0.1-phone.250" }
 # The household site's host, so an https link to it (in a relayed push, say) can open in
 # the app. Private: resolved from `placeholders:` when this device's manifest is built.
 appLinks: { host: "{phone_link_host}" }
