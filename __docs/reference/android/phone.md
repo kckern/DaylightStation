@@ -2611,12 +2611,17 @@ the route, and the route in force when the input is sent is the one used. An
 input whose destination has since been removed is parked with "unknown
 destination" and kept.
 
-The phone's device file adds two share destinations (see "Sharing from other apps"):
+The phone's device file adds one share destination, the offline fallback (see
+"Sharing from other apps"; the live ones are not settings lines):
 
 | Slot | Destination id | Kind | Route | Label |
 |---|---|---|---|---|
-| 6 | `share-livingroom-tv` | text | `/api/v1/share/to/livingroom-tv/text` | Living room TV |
-| 7 | `share-office-tv` | text | `/api/v1/share/to/office-tv/text` | Office |
+| 6 | `share` | text | `/api/v1/share/text` | Share |
+
+A destination id of the form `share-<target id>` that no settings line names still
+resolves: `Destinations.find` gives it the text route `/api/v1/share/to/<target id>/text`
+(the target id limited to `[a-z0-9][a-z0-9-]*` so the id stays within 32 characters).
+A settings line for the same id wins. Nothing else is resolved this way.
 
 ### Who can start a capture
 
@@ -2699,12 +2704,49 @@ Capture status like any capture. The backend's [share router](../core/share.md)
 decides what to do with it. A video link plays on that screen, which shows the
 provider's scene following the real fetch.
 
-- **Share destinations** are the text destinations whose id is `share` or starts
-  with `share-`, in slot order. The first one is the big button. The screen asks the
-  payload for them (port op `share-targets`, ids and labels only) once the payload
-  has started. A cold start shows "Starting up…" and waits as long as the loader
-  gives the payload (`PayloadReady`), then up to 8 s for the account and the answer
-  (`READY_WAIT_MS`).
+- **Share destinations are live, not a settings list** (task C4). The screen asks the
+  payload (port op `share-destinations`) once the payload has started. A cold start shows
+  "Starting up…" and waits as long as the loader gives the payload (`PayloadReady`), then
+  up to 8 s for the account and the answer (`READY_WAIT_MS`). The payload builds the list
+  (`ShareDirectory`, merged by the pure `ShareDestinations`):
+  1. the backend's share targets (`GET /api/v1/share/targets`: `defaultTarget` and
+     `targets[{id,label}]`), intersected with
+  2. the live screens: the media service's `screens` op (the Play on… list, without this
+     phone) and, for each target that is a live screen, its `screen-session` (503 or 404 is
+     off, the same reading the Play on sheet files under "Off"). A screen with no share
+     route is never offered; a target that is not in the live list is **off**, not dropped
+     (a share wakes a screen, so an off one can still be chosen). A screen that does not
+     answer within 3 s counts as available; with no media service or no answer to
+     `screens`, every target is available.
+  3. **This phone** (`phone`) is always first, then available screens in the backend's
+     order, then the off ones.
+  4. The destination used last is remembered (`share-remember` after a send, kept with the
+     cache) and **preselected** while it is not off; else the backend's default target if
+     it is available; else the first available; else This phone. Exactly one entry is
+     preselected.
+  5. **Offline**: when the backend does not answer (no route, 404 from an older server, an
+     unreadable answer), the last fetched list is used, groups as they were, until it is
+     7 days old. With nothing cached, the device file's `share` line (the household's
+     default target) so a first-run offline share still queues. A live answer refreshes the
+     cache; a failed one never overwrites it. State file: `share-destinations.json` in the
+     payload's state directory.
+  6. A live destination's id is `share-<target id>`; the queue sends it to
+     `/api/v1/share/to/<target id>/text` (`Destinations.find`, above). Ids that cannot be
+     a destination id (more than 26 characters after `share-`, upper case, `_`) are left out.
+
+  The answer (ids, labels, never a route):
+  `{"ok":true,"source":"live|cache|fallback","offCount":N,"destinations":[{"id","target","label","type","group":"phone|available|off","preselected":bool}]}`.
+  `type` is the registry's device type (for an icon), `""` when unknown. The older op
+  `share-targets` still answers `{ok, targets:[{id,label}]}` from the same list (no This
+  phone; available before off). Until C5/C7, `ShareActivity` queues everything but This
+  phone: the preselected destination is the big button, the others are chips.
+- **Why the merge is in quick-input's payload.** `ShareActivity` lives in quick-input and
+  `screens` is a media-service op. The payload reaches the media service through its
+  `PayloadPort` ("media", in process; no capability dependency is added, and quick-input
+  still builds and works without media-service: the list is then the backend's targets,
+  all available). The alternative, a `share-destinations` op in the media service called by
+  the shell, would have made the share sheet depend on media-service being installed. The
+  media service's ops are used as they are: no new op there.
 - **No destination** ("Sharing has no destination on this phone") or **not set up**
   ("Sharing isn't set up on this phone yet"): nothing is queued.
 - **Text over the intake's 16 KB** keeps its start, where the link is.

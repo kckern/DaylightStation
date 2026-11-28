@@ -118,11 +118,11 @@ test('quick-input exports only the share sheet entry: a capture starts inside th
   }
 });
 
-test('the phone sends shares to share destinations, the living-room TV first', () => {
+test('the phone keeps one fallback share destination; live targets come from the backend', () => {
   const lines = Object.entries(phone.defaults).filter(([k]) => k.startsWith('input.dest.')).map(([, v]) => v);
   const shares = lines.filter((v) => /^share(-|\|)/.test(v));
-  assert.ok(shares.length >= 1);
-  assert.match(shares[0], /^share-livingroom-tv\|[^|]+\|text\|\/api\/v1\/share\/to\/livingroom-tv\/text$/);
+  assert.equal(shares.length, 1, 'no static per-screen share line: the sheet reads the live list');
+  assert.match(shares[0], /^share\|[^|]+\|text\|\/api\/v1\/share\/text$/);
 });
 
 test('the phone enables Call prompts and keeps general web capture off', () => {

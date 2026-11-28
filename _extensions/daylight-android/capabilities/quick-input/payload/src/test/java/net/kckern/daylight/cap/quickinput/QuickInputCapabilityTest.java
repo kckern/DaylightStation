@@ -38,6 +38,7 @@ public class QuickInputCapabilityTest {
     /** The body the backend answers with; null for the usual one of the status. */
     private volatile String answer;
     private volatile boolean linkUp = true;
+    private volatile String shareTargetsBody = "{\"defaultTarget\":\"screen-a\",\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"},{\"id\":\"screen-b\",\"label\":\"Screen B\"}]}";
     private long now = 10_000;
     private int recordScreens;
     /** Every capture screen asked for: "voice journal Journal". */
@@ -63,7 +64,13 @@ public class QuickInputCapabilityTest {
     private final List<String> types = Collections.synchronizedList(new ArrayList<String>());
 
     private final Http http = new Http() {
-        @Override public Reply get(String url) { throw new AssertionError(); }
+        @Override public Reply get(String url) throws IOException {
+            if (url.endsWith("/api/v1/share/targets")) {
+                if (down) throw new IOException("no route to host");
+                return new Reply(200, shareTargetsBody);
+            }
+            throw new AssertionError(url);
+        }
         @Override public Reply postJson(String url, String json) { throw new AssertionError(); }
         @Override public Reply postFile(String url, String contentType, File file, Map<String, String> headers) throws IOException {
             if (down) throw new IOException("no route to host");
@@ -666,4 +673,94 @@ public class QuickInputCapabilityTest {
         assertEquals(Collections.singletonList(id), uploads);
     }
 
+
+    // ── share destinations (C4) ───────────────────────────────────────────────
+
+    private static final String MEDIA_PORT = "media";
+
+    private JSONObject asOwner(String op) throws Exception {
+        String owner = net.kckern.daylight.cap.quickinput.shell.CaptureScope.key("https://kiosk.example", "example-user");
+        return new JSONObject().put("op", op).put("owner", owner);
+    }
+
+    @Test public void theShareSheetGetsLiveDestinationsWithGroupsAndThePreselection() throws Exception {
+        PayloadPort media = PayloadPort.named(MEDIA_PORT);
+        PayloadPort.Handler fake = request -> {
+            JSONObject r = new JSONObject(request);
+            if ("screens".equals(r.getString("op"))) {
+                return "{\"ok\":true,\"items\":[{\"id\":\"screen-a\",\"name\":\"A\",\"type\":\"shield-tv\"},{\"id\":\"screen-b\",\"name\":\"B\",\"type\":\"shield-tv\"}]}";
+            }
+            return "{\"ok\":true,\"status\":" + ("screen-a".equals(r.getString("device")) ? 503 : 204) + "}";
+        };
+        media.attach(fake);
+        try {
+            JSONObject a = cap.shareDestinations();
+            assertTrue(a.getBoolean("ok"));
+            assertEquals("live", a.getString("source"));
+            org.json.JSONArray list = a.getJSONArray("destinations");
+            assertEquals("phone", list.getJSONObject(0).getString("id"));
+            assertEquals("share-screen-b", list.getJSONObject(1).getString("id"));
+            assertEquals("available", list.getJSONObject(1).getString("group"));
+            assertTrue(list.getJSONObject(1).getBoolean("preselected"));
+            assertEquals("share-screen-a", list.getJSONObject(2).getString("id"));
+            assertEquals("off", list.getJSONObject(2).getString("group"));
+            assertEquals(1, a.getInt("offCount"));
+        } finally {
+            media.detach(fake);
+        }
+    }
+
+    @Test public void withTheBackendDownTheCachedListAnswersAndNothingCachedFallsBackToTheShareLine() throws Exception {
+        core.settings().set("input.dest.6", "share|Share|text|/api/v1/share/text");
+        down = true;
+        JSONObject first = cap.shareDestinations();
+        assertEquals("fallback", first.getString("source"));
+        assertEquals("share", first.getJSONArray("destinations").getJSONObject(1).getString("id"));
+        down = false;
+        assertEquals("live", cap.shareDestinations().getString("source"));
+        down = true;
+        JSONObject again = cap.shareDestinations();
+        assertEquals("cache", again.getString("source"));
+        assertEquals("share-screen-a", again.getJSONArray("destinations").getJSONObject(1).getString("id"));
+    }
+
+    @Test public void theLegacyShareTargetsOpStillAnswersIdsAndLabels() throws Exception {
+        JSONObject legacy = cap.shareTargets();
+        assertTrue(legacy.getBoolean("ok"));
+        org.json.JSONArray t = legacy.getJSONArray("targets");
+        assertEquals("share-screen-a", t.getJSONObject(0).getString("id"));
+        assertEquals("Screen A", t.getJSONObject(0).getString("label"));
+        assertFalse("never This phone", legacy.toString().contains("\"phone\""));
+    }
+
+    @Test public void aRememberedDestinationIsPreselectedNextTime() throws Exception {
+        cap.shareRemember("share-screen-b");
+        assertEquals("share-screen-b", cap.shareDestinations().getJSONArray("destinations").getJSONObject(2).getString("id"));
+        org.json.JSONArray list = cap.shareDestinations().getJSONArray("destinations");
+        assertTrue(list.getJSONObject(2).getBoolean("preselected"));
+        assertFalse(list.getJSONObject(1).getBoolean("preselected"));
+    }
+
+    @Test public void theShareOpsAreServedOnlyToTheCaptureOwner() throws Exception {
+        PayloadPort port = PayloadPort.named(QuickInputCapability.PORT);
+        CoreRuntime real = TestCore.createWithContext(tmp.newFolder(), new FakeContext(tmp.newFolder()));
+        QuickInputCapability started = new QuickInputCapability(http, null, null, System::currentTimeMillis, () -> true, NO_SCREENS);
+        real.add(started);
+        real.prepare(new JSONObject());
+        real.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        real.settings().set(Backend.USER, "example-user");
+        started.start();
+        try {
+            for (String op : new String[] { "share-destinations", "share-targets", "share-remember" }) {
+                assertEquals(op, "account_unavailable", new JSONObject(port.call(new JSONObject().put("op", op).put("owner", "someone-else").toString(), 0)).getString("error"));
+            }
+            JSONObject ok = new JSONObject(port.call(asOwner("share-destinations").toString(), 0));
+            assertTrue(ok.toString(), ok.getBoolean("ok"));
+            assertEquals("phone", ok.getJSONArray("destinations").getJSONObject(0).getString("id"));
+            assertTrue(new JSONObject(port.call(asOwner("share-remember").put("id", "phone").toString(), 0)).getBoolean("ok"));
+            assertFalse(new JSONObject(port.call(asOwner("share-remember").put("id", "../x").toString(), 0)).getBoolean("ok"));
+        } finally {
+            started.stop();
+        }
+    }
 }

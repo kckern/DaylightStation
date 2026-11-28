@@ -150,4 +150,33 @@ public class DestinationsTest {
     @Test public void theDefaultsHaveNoShareTarget() {
         assertTrue(Destinations.usable(Arrays.asList(Destinations.DEFAULTS), null).shareTargets().isEmpty());
     }
+
+    @Test public void aLiveShareDestinationResolvesToTheShareRouteOfItsTarget() {
+        Destinations d = Destinations.usable(Arrays.asList(Destinations.DEFAULTS), null);
+        Destination live = d.find("share-screen-a");
+        assertNotNull(live);
+        assertEquals(Kind.TEXT, live.kind);
+        assertEquals("/api/v1/share/to/screen-a/text", live.route);
+        assertTrue("it is a plain route", Destinations.routeOk(live.route));
+    }
+
+    @Test public void aConfiguredLineWinsOverTheLiveResolution() {
+        Destinations d = of(null, "share-screen-a|Mine|text|/api/v1/share/to/other/text");
+        assertEquals("/api/v1/share/to/other/text", d.find("share-screen-a").route);
+    }
+
+    @Test public void onlyTheShareRouteIsResolvedThisWay() {
+        Destinations d = Destinations.usable(Arrays.asList(Destinations.DEFAULTS), null);
+        assertNull(d.find("share"));
+        assertNull(d.find("share-"));
+        assertNull(d.find("share-Screen_A"));
+        assertNull(d.find("share-a/../b"));
+        assertNull(d.find("journal-x"));
+        assertNull(d.find("phone"));
+        assertNull(d.find("share-" + "x".repeat(30)));
+    }
+
+    @Test public void theLabelOfALiveShareDestinationIsItsId() {
+        assertEquals("share-screen-a", Destinations.usable(Arrays.asList(Destinations.DEFAULTS), null).label("share-screen-a"));
+    }
 }

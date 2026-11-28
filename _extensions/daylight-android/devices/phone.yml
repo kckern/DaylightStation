@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 224, versionName: "0.1-phone.224" }
+shell: { versionCode: 225, versionName: "0.1-phone.225" }
 # The household site's host, so an https link to it (in a relayed push, say) can open in
 # the app. Private: resolved from `placeholders:` when this device's manifest is built.
 appLinks: { host: "{phone_link_host}" }
@@ -61,11 +61,13 @@ defaults:
   # would replace the default of its slot.
   #
   #
-  # Shares from other apps (the share sheet, ShareActivity) go to the destinations whose id
-  # is "share" or starts with "share-", in slot order; the first is the big button. Each is a
-  # text route of the backend's share router: one per screen in the household's share/config.yml.
-  input.dest.6: "share-livingroom-tv|Living room TV|text|/api/v1/share/to/livingroom-tv/text"
-  input.dest.7: "share-office-tv|Office|text|/api/v1/share/to/office-tv/text"
+  # Shares from other apps (the share sheet, ShareActivity). Where a share may go is NOT listed
+  # here: the sheet asks the household's share router (and the screens that are on) every time
+  # it opens, and keeps the last list for offline. This one line is the fallback for a first
+  # run with no answer and no cached list: it sends to the household's default target, and
+  # the backend's own routing decides what plays. Each live target is a destination named
+  # "share-<target id>"; its route (/api/v1/share/to/<target id>/text) is made, not set.
+  input.dest.6: "share|Share|text|/api/v1/share/text"
   # One-tap actions, defined once here and shown as launcher shortcuts, tiles and the
   # widget. Each is "id|label|icon|target"; a target is input:<voice|text|photo>:<destination id>,
   # open:/page, bookmark:<id>, media:<content id> or api:/api/... (an empty POST to that

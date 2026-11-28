@@ -369,6 +369,8 @@ public class InputUploaderTest {
                 { "meal", Destinations.Kind.VOICE, ".ogg", "/api/v1/nutribot/voice", "audio/ogg" },
                 { "meal-note", Destinations.Kind.TEXT, ".txt", "/api/v1/nutribot/text", "text/plain; charset=utf-8" },
                 { "meal-photo", Destinations.Kind.PHOTO, ".jpg", "/api/v1/nutribot/photo", "image/jpeg" },
+                // A live share destination (the share sheet's list comes from the backend): no settings line names it.
+                { "share-screen-a", Destinations.Kind.TEXT, ".txt", "/api/v1/share/to/screen-a/text", "text/plain; charset=utf-8" },
         };
         for (Object[] row : table) {
             Result r = new InputUploader(backend, http).upload(entry((String) row[0], (Destinations.Kind) row[1], (String) row[2], 64));

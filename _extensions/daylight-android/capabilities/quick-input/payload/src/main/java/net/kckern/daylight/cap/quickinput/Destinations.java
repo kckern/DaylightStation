@@ -92,9 +92,18 @@ final class Destinations {
 
     List<Destination> all() { return all; }
 
+    /**
+     * A configured destination, or else the share route of a live share target: "share-"
+     * and a screen's id name /api/v1/share/to/<screen id>/text, the text route the backend's
+     * share router has for each target. The share sheet's list comes from the backend (see
+     * ShareDestinations), so no settings line has to name a screen; a line, when there is
+     * one, still wins. Only that one route can be reached this way, and the id is limited to
+     * the characters of a plain route segment.
+     */
     Destination find(String id) {
         for (Destination d : all) if (d.id.equals(id)) return d;
-        return null;
+        String target = ShareDestinations.targetOf(id);
+        return target == null ? null : new Destination(id, id, Kind.TEXT, "/api/v1/share/to/" + target + "/text");
     }
 
     /** The prefix of a destination that takes shares from other apps (the share sheet). */

@@ -55,11 +55,34 @@ public class ShareActivity extends Activity {
     private String text;
     private boolean sending;
 
+    /** Where a destination stands in the sheet's list (the payload's ShareDestinations groups). */
+    enum Group {
+        PHONE, AVAILABLE, OFF;
+
+        static Group of(String word) {
+            if ("phone".equals(word)) return PHONE;
+            if ("off".equals(word)) return OFF;
+            return AVAILABLE;
+        }
+    }
+
     /** One place a share may go. */
     static final class Target {
         final String id;
         final String label;
-        Target(String id, String label) { this.id = id; this.label = label; }
+        final Group group;
+        /** The registry's device type, for an icon; "" when unknown. */
+        final String type;
+        /** The one the sheet starts on: the last one used, else the default. */
+        final boolean preselected;
+        Target(String id, String label) { this(id, label, Group.AVAILABLE, "", false); }
+        Target(String id, String label, Group group, String type, boolean preselected) {
+            this.id = id;
+            this.label = label;
+            this.group = group;
+            this.type = type;
+            this.preselected = preselected;
+        }
     }
 
     /** The text a share carries, within the intake's limit, or null when there is none. */
@@ -74,22 +97,44 @@ public class ShareActivity extends Activity {
         return TextDraft.body(cut) == null ? null : cut;
     }
 
-    /** The payload's answer, read: the share destinations in order, the default first. */
-    static List<Target> targets(String answer) {
+    /**
+     * The payload's answer to share-destinations, read in full: This phone first, then the
+     * available screens, then the off ones, each with its group and whether it is preselected.
+     * An older answer (share-targets: ids and labels) reads as all available. Empty when the
+     * payload refused or the answer is not one.
+     */
+    static List<Target> destinations(String answer) {
         List<Target> out = new ArrayList<>();
         try {
             JSONObject reply = new JSONObject(answer);
             if (!reply.optBoolean("ok")) return out;
-            JSONArray list = reply.optJSONArray("targets");
+            JSONArray list = reply.optJSONArray("destinations");
+            boolean old = list == null;
+            if (old) list = reply.optJSONArray("targets");
             for (int i = 0; list != null && i < list.length(); i++) {
                 JSONObject t = list.optJSONObject(i);
                 String id = t == null ? null : MemoFiles.dest(t.optString("id"));
                 String label = t == null ? null : MemoFiles.label(t.optString("label"));
-                if (id != null) out.add(new Target(id, label == null ? id : label));
+                if (id == null) continue;
+                out.add(new Target(id, label == null ? id : label, old ? Group.AVAILABLE : Group.of(t.optString("group")),
+                        old ? "" : t.optString("type"), !old && t.optBoolean("preselected")));
             }
         } catch (org.json.JSONException unreadable) {
             out.clear();
         }
+        return out;
+    }
+
+    /**
+     * What this sheet can queue today: everything but This phone (playing on the phone has no send
+     * path until the phone player takes a share), the preselected one first and the rest in the
+     * payload's order. The first is the big button.
+     */
+    static List<Target> targets(String answer) {
+        List<Target> queueable = new ArrayList<>(), out = new ArrayList<>();
+        for (Target t : destinations(answer)) if (t.group != Group.PHONE) queueable.add(t);
+        for (Target t : queueable) if (t.preselected && out.isEmpty()) out.add(t);
+        for (Target t : queueable) if (!out.contains(t)) out.add(t);
         return out;
     }
 
@@ -165,7 +210,7 @@ public class ShareActivity extends Activity {
         List<Target> found = new ArrayList<>();
         if (owner != null) {
             try {
-                String request = new JSONObject().put("op", "share-targets").put("owner", owner).toString();
+                String request = new JSONObject().put("op", "share-destinations").put("owner", owner).toString();
                 found = targets(PayloadPort.named(MemoFiles.PORT).call(request, Math.max(1000, until - System.currentTimeMillis())));
             } catch (Exception unavailable) {
                 found = new ArrayList<>();
@@ -253,6 +298,7 @@ public class ShareActivity extends Activity {
             boolean ok = queued;
             main.post(() -> {
                 if (ok) {
+                    rememberLater(owner, target);
                     say("Sent to " + target.label);
                     finish();
                 } else {
@@ -261,6 +307,18 @@ public class ShareActivity extends Activity {
                 }
             });
         });
+    }
+
+    /** Tells the payload where this went, so the next sheet starts there. Best effort: it never blocks the sheet. */
+    private void rememberLater(String owner, Target target) {
+        Thread t = new Thread(() -> {
+            try {
+                PayloadPort.named(MemoFiles.PORT).call(new JSONObject().put("op", "share-remember").put("owner", owner)
+                        .put("id", target.id).toString(), 3000);
+            } catch (Exception ignored) { /* the sheet still starts on the default */ }
+        }, "Daylight-share-remember");
+        t.setDaemon(true);
+        t.start();
     }
 
     @Override protected void onDestroy() {

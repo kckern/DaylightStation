@@ -138,10 +138,13 @@ public final class QuickInputCapability implements Capability {
         if ("recorded".equals(op)) return Replies.ok().put("waiting", recorded()).toString();
         String owner = captureOwner.get();
         if (!"status".equals(op) && !"retry".equals(op) && !"replace".equals(op)
-                && !"view".equals(op) && !"health".equals(op) && !"share-targets".equals(op)) return Replies.err("bad_request").toString();
+                && !"view".equals(op) && !"health".equals(op) && !"share-targets".equals(op)
+                && !"share-destinations".equals(op) && !"share-remember".equals(op)) return Replies.err("bad_request").toString();
         if (owner == null || !owner.equals(body.optString("owner"))) return Replies.err("account_unavailable").toString();
         // The share sheet's choices: ids and labels only, never a route.
         if ("share-targets".equals(op)) return shareTargets().toString();
+        if ("share-destinations".equals(op)) return shareDestinations().toString();
+        if ("share-remember".equals(op)) return shareRemember(body.optString("id")).toString();
         InputQueue q = requireQueue();
         switch (op) {
             case "status":
@@ -744,17 +747,60 @@ public final class QuickInputCapability implements Capability {
         return Destinations.usable(lines, problems);
     }
 
-    /** Where a share from another app may go (ShareActivity): ids and labels, the default first. */
-    JSONObject shareTargets() {
+    /** The state file of the share sheet's offline cache and remembered destination, in the payload's state directory. */
+    static final String SHARE_STATE_FILE = "share-destinations.json";
+    /** The media service's PayloadPort: its screens and screen-session ops give the live list (task C4). */
+    static final String MEDIA_PORT = "media";
+    /** How long the media service gets to be attached before the list is the backend's targets alone. */
+    private static final long MEDIA_WAIT_MS = 500;
+    private ShareDirectory shares;
+
+    private synchronized ShareDirectory shares() {
+        if (shares == null) {
+            queueOrNull(); // resolves the state directory
+            File file = stateDir == null ? null : new File(stateDir, SHARE_STATE_FILE);
+            shares = new ShareDirectory(http, backend::url,
+                    request -> PayloadPort.named(MEDIA_PORT).call(request, MEDIA_WAIT_MS), file, clock, this::shareFallback);
+        }
+        return shares;
+    }
+
+    /** The device file's static share line, kept so a first-run offline share still queues. */
+    private ShareDestinations.Dest shareFallback() {
+        for (Destinations.Destination d : destinations(null).shareTargets()) {
+            return new ShareDestinations.Dest(d.id, d.id, d.label, "", ShareDestinations.Group.AVAILABLE, false);
+        }
+        return null;
+    }
+
+    /**
+     * Where a share from another app may go (ShareActivity, op share-destinations): This phone, then
+     * the backend's share targets that are live screens, then the off ones; each with its id, label,
+     * device type, group (phone, available, off) and whether it is the preselected one. Never a route.
+     * Merged and cached in ShareDestinations / ShareDirectory.
+     */
+    JSONObject shareDestinations() {
         try {
-            JSONArray targets = new JSONArray();
-            for (Destinations.Destination d : destinations(null).shareTargets()) {
-                targets.put(new JSONObject().put("id", d.id).put("label", d.label));
-            }
-            return Replies.ok().put("targets", targets);
-        } catch (org.json.JSONException impossible) {
+            return shares().load().toAnswer();
+        } catch (org.json.JSONException | RuntimeException impossible) {
             return Replies.err("bad_request");
         }
+    }
+
+    /** The same list as the first version of the share sheet read it (op share-targets): ids and labels, no This phone. */
+    JSONObject shareTargets() {
+        try {
+            return shares().load().toLegacy();
+        } catch (org.json.JSONException | RuntimeException impossible) {
+            return Replies.err("bad_request");
+        }
+    }
+
+    /** Remembers where a share went, so the next sheet preselects it (op share-remember). */
+    JSONObject shareRemember(String id) {
+        if (id == null || !(ShareDestinations.PHONE_ID.equals(id) || Destinations.ID.matcher(id).matches())) return Replies.err("bad_request");
+        shares().remember(id);
+        return Replies.ok();
     }
 
     /** Ids, labels and kinds. No route: where the backend is reached is not for a status answer. */
