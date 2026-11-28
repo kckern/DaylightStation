@@ -123,6 +123,23 @@ final class ShareClient {
                 return Replies.ok().put("preview", out);
             }
             if (plainText) return none;
+            // A YouTube playlist (kind playlist: its own count and note) or a video inside one (the video's preview
+            // plus its playlist): the sheet says so and offers the whole-playlist switch.
+            if ("playlist".equals(body.optString("kind", ""))) {
+                out.put("kind", "playlist");
+                if (body.opt("count") instanceof Number) out.put("count", ((Number) body.opt("count")).intValue());
+                out.put("capped", body.optBoolean("capped", false));
+                copyString(body, out, "note", 200);
+                copyString(body, out, "failure", 40);
+                copyString(body, out, "message", 200);
+            }
+            JSONObject pl = body.optJSONObject("playlist");
+            if (pl != null && pl.opt("count") instanceof Number) {
+                JSONObject keep = new JSONObject().put("count", ((Number) pl.opt("count")).intValue()).put("capped", pl.optBoolean("capped", false));
+                copyString(pl, keep, "id", 40);
+                copyString(pl, keep, "title", 300);
+                out.put("playlist", keep);
+            }
             Object d = body.opt("durationSec");
             if (d instanceof Number && ((Number) d).doubleValue() > 0) out.put("durationSec", ((Number) d).intValue());
             if (out.length() == 0) return none;

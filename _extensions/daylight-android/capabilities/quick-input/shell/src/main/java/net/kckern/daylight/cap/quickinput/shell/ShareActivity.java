@@ -357,6 +357,8 @@ public class ShareActivity extends Activity {
 
     private boolean routed(ShareAnswers.Preview got) {
         state.previewRoute(got.castable, got.destinationId, got.destinationLabel);
+        if ("playlist".equals(got.kind)) state.previewPlaylist(true, got.title, got.count, got.capped, got.note);
+        else if (got.playlistCount > 0) state.previewPlaylist(false, got.playlistTitle, got.playlistCount, false, null);
         if (!got.castable) {
             state.previewFailed();
             return true;
@@ -421,6 +423,7 @@ public class ShareActivity extends Activity {
         // The sheet's question follows where the share can go: "Play on…" for a video, "Save to Journal" for text.
         setTitle(state.route(text) == ShareDecision.Route.JOURNAL ? ShareDecision.saveWords(state.journalLabel()) : getString(R.string.share_header));
         layout.addView(previewBlock(t));
+        if (state.hasPlaylist() && !state.isPlaylistLink()) addScopeSwitch(t);
         if (fatal) {
             layout.addView(spaced(CaptureUi.text(this, status, Type.BODY, t.inkMuted, false), 16));
             addCancel();
@@ -515,9 +518,11 @@ public class ShareActivity extends Activity {
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(name);
             String by = byline(state.channel(), state.durationSec());
+            String plLine = state.playlistLine();
+            if (!plLine.isEmpty()) by = by.isEmpty() ? plLine : (state.isPlaylistLink() ? plLine : by + "\n" + plLine);
             if (!by.isEmpty()) {
                 TextView sub = CaptureUi.text(this, by, Type.LABEL, t.inkMuted, false);
-                sub.setMaxLines(1);
+                sub.setMaxLines(3);
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 words.addView(sub);
             }
@@ -535,6 +540,23 @@ public class ShareActivity extends Activity {
         bar.setLayoutParams(new LinearLayout.LayoutParams(width, CaptureUi.dp(this, heightDp)));
         bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return bar;
+    }
+
+    /** A video shared from inside a playlist: a two-way switch, "Whole playlist" (the default) or "Just this video". */
+    private void addScopeSwitch(DaylightTheme t) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (final PlaylistCard.Scope option : PlaylistCard.Scope.values()) {
+            boolean on = state.scope() == option;
+            TextView chip = CaptureUi.text(this, PlaylistCard.scopeWords(option), Type.LABEL, on ? t.primary : t.inkMuted, on);
+            chip.setPadding(CaptureUi.dp(this, 14), CaptureUi.dp(this, 8), CaptureUi.dp(this, 14), CaptureUi.dp(this, 8));
+            chip.setSelected(on);
+            chip.setContentDescription(PlaylistCard.scopeWords(option) + (on ? ", selected" : ""));
+            chip.setOnClickListener(v -> { if (state.chooseScope(option)) render(); });
+            row.addView(chip);
+        }
+        layout.addView(spaced(row, 10));
     }
 
     private void addDestinations(DaylightTheme t) {
@@ -720,7 +742,7 @@ public class ShareActivity extends Activity {
             DirectSharePublisher.used(getApplicationContext(), target.id);
             DirectSharePublisher.refreshAsync(getApplicationContext());
         }
-        final String body = text;
+        final String body = state.bodyToSend(text);
         final ShareAnswers.Preview shown = state.preview() == ShareSheetState.Preview.READY
                 ? new ShareAnswers.Preview(state.title(), state.channel(), state.thumbnail(), state.durationSec(), state.provider()) : null;
         sendKey = key;

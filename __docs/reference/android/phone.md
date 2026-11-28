@@ -1767,6 +1767,14 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **YouTube playlist shares, the sheet (shell 261).** The preview's `kind: playlist` (count, `capped`, the backend's
+  note) or a video's `playlist:{title, count}` reaches the sheet. A playlist link's card reads "Playlist · 24 videos"
+  (and the note when capped); a video inside a playlist reads "From <playlist> · 24 videos" under its own card, with a
+  two-way switch, "Whole playlist" (the default) or "Just this video". "Just this video" sends the link with `list=` and
+  `index=` stripped (`PlaylistLink.strip`: every YouTube host form, other parameters and the fragment kept, only the first
+  link changed); the backend has no scope field. The switch is locked once sent. The remote queue, the per-item Starting
+  frame and "This phone" playing `share:pl-<id>` are not built yet: a playlist share to a screen is sent and the
+  hand-off falls back to the "Sent to <screen>" toast.
 - **Share sheet title follows the route (shell 257).** The sheet's question reads "Play on…" for a video and "Save to
   Journal" for text no screen can play (`ShareDecision.saveWords`); a link shows as its host.
 - **Heal words, quickstart, plain-text preview (shell 256).** The heal ladder counts a decoder swap and a network

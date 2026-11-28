@@ -403,4 +403,18 @@ public class ShareClientTest {
         body = "{\"ok\":false,\"error\":\"unusable_input\",\"inputId\":\"" + ID + "\",\"failure\":\"not-castable\"}";
         assertEquals("not_castable", client.send(SCREEN, "remember the milk", ID).getString("reason"));
     }
+
+    @Test public void aPlaylistPreviewKeepsItsCountNoteAndAVideosPlaylist() throws Exception {
+        body = "{\"kind\":\"playlist\",\"provider\":\"youtube\",\"title\":\"Piano\",\"channel\":\"C\",\"thumbnail\":\"https://img.example/t.jpg\",\"count\":50,\"capped\":true,\"note\":\"Playing the first 50\"}";
+        JSONObject p = client.preview("https://www.youtube.com/playlist?list=PLxyz").getJSONObject("preview");
+        assertEquals("playlist", p.getString("kind"));
+        assertEquals(50, p.getInt("count"));
+        assertTrue(p.getBoolean("capped"));
+        assertEquals("Playing the first 50", p.getString("note"));
+        body = "{\"title\":\"One\",\"playlist\":{\"id\":\"PL1\",\"title\":\"Piano\",\"count\":24,\"capped\":false,\"internal\":1}}";
+        JSONObject v = client.preview(VIDEO).getJSONObject("preview");
+        assertEquals(24, v.getJSONObject("playlist").getInt("count"));
+        assertEquals("Piano", v.getJSONObject("playlist").getString("title"));
+        assertFalse(v.getJSONObject("playlist").has("internal"));
+    }
 }

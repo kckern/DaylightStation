@@ -98,4 +98,19 @@ public class ShareAnswersTest {
         assertEquals(ShareAnswers.Kind.REFUSED, no.kind);
         assertEquals("not_castable", no.reason);
     }
+
+    @Test public void aPlaylistPreviewAndAVideoInAPlaylistAreRead() {
+        ShareAnswers.Preview pl = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"kind\":\"playlist\",\"provider\":\"youtube\",\"title\":\"Piano\","
+                + "\"count\":50,\"capped\":true,\"note\":\"Playing the first 50\"}}");
+        assertEquals("playlist", pl.kind);
+        assertEquals(50, pl.count);
+        assertTrue(pl.capped);
+        assertEquals("Playing the first 50", pl.note);
+        ShareAnswers.Preview video = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"title\":\"One\",\"playlist\":{\"id\":\"PL1\",\"title\":\"Piano\",\"count\":24,\"capped\":false}}}");
+        assertNull(video.kind);
+        assertEquals(24, video.playlistCount);
+        assertEquals("Piano", video.playlistTitle);
+        ShareAnswers.Preview gone = ShareAnswers.preview("{\"ok\":true,\"preview\":{\"kind\":\"playlist\",\"failure\":\"playlist-unavailable\",\"message\":\"Private\"}}");
+        assertEquals("playlist-unavailable", gone.failure);
+    }
 }

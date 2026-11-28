@@ -309,4 +309,30 @@ public class ShareSheetStateTest {
         assertFalse(s.journalConfigured());
         assertFalse(s.canSend());
     }
+
+    @Test public void aVideoInAPlaylistPlaysTheWholePlaylistUnlessSwitched() {
+        s.previewPlaylist(false, "Piano lessons", 24, false, null);
+        String shared = "https://youtu.be/abc123DEF45?list=PLxyz&index=3";
+        assertEquals(PlaylistCard.Scope.WHOLE, s.scope());
+        assertEquals("From Piano lessons \u00b7 24 videos", s.playlistLine());
+        assertEquals("the link goes as shared", shared, s.bodyToSend(shared));
+        assertTrue(s.chooseScope(PlaylistCard.Scope.JUST_THIS));
+        assertEquals("https://youtu.be/abc123DEF45", s.bodyToSend(shared));
+        assertFalse("choosing the same again changes nothing", s.chooseScope(PlaylistCard.Scope.JUST_THIS));
+    }
+
+    @Test public void aPlaylistLinkHasNoSwitchAndSendsAsShared() {
+        s.previewPlaylist(true, "Piano lessons", 50, true, "Playing the first 50");
+        assertEquals("Playlist \u00b7 50 videos\nPlaying the first 50", s.playlistLine());
+        String shared = "https://www.youtube.com/playlist?list=PLxyz";
+        s.chooseScope(PlaylistCard.Scope.JUST_THIS);
+        assertEquals(shared, s.bodyToSend(shared));
+    }
+
+    @Test public void theChoiceIsLockedOnceSent() {
+        s.previewPlaylist(false, "P", 3, false, null);
+        s.destinationsLoaded(list(), "live");
+        s.beginSend();
+        assertFalse(s.chooseScope(PlaylistCard.Scope.JUST_THIS));
+    }
 }

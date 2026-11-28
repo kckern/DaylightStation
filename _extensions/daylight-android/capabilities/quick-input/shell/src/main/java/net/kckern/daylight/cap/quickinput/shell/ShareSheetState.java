@@ -74,6 +74,46 @@ final class ShareSheetState {
         return true;
     }
 
+    // A YouTube playlist (or a video inside one) and the owner's scope choice: the whole playlist unless switched.
+    private boolean playlistLink;
+    private int playlistCount = -1;
+    private boolean playlistCapped;
+    private String playlistNote, playlistTitle;
+    private PlaylistCard.Scope scope = PlaylistCard.defaultScope();
+
+    /** The preview says this is a playlist (kind playlist) or a video inside one. */
+    void previewPlaylist(boolean isPlaylistLink, String title, int count, boolean capped, String note) {
+        if (send != Send.IDLE) return;
+        this.playlistLink = isPlaylistLink;
+        this.playlistTitle = title;
+        this.playlistCount = count;
+        this.playlistCapped = capped;
+        this.playlistNote = note;
+    }
+
+    boolean hasPlaylist() { return playlistCount > 0; }
+    boolean isPlaylistLink() { return playlistLink; }
+    PlaylistCard.Scope scope() { return scope; }
+
+    boolean chooseScope(PlaylistCard.Scope next) {
+        if (send != Send.IDLE && send != Send.FAILED) return false;
+        if (next == scope) return false;
+        scope = next;
+        return true;
+    }
+
+    /** The card's playlist line: "Playlist · 24 videos" for a playlist, "From <playlist> · 24 videos" for a video in one; "" when none. */
+    String playlistLine() {
+        if (!hasPlaylist()) return "";
+        return playlistLink ? PlaylistCard.playlistLine(playlistCount, playlistCapped, playlistNote)
+                : PlaylistCard.fromLine(playlistTitle, playlistCount);
+    }
+
+    /** What is sent: the text as shared, or, for "Just this video", with its playlist parts stripped. */
+    String bodyToSend(String text) {
+        return hasPlaylist() && !playlistLink && scope == PlaylistCard.Scope.JUST_THIS ? PlaylistLink.strip(text) : text;
+    }
+
     private Boolean castable;
     private String journalId = "journal", journalLabel = "Journal";
 

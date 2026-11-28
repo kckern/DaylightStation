@@ -18,6 +18,15 @@ final class ShareAnswers {
         final String provider;
         /** Whether a screen can play it: false for text (a page, a Plex link, a note); true when the backend did not say otherwise. */
         boolean castable = true;
+        /** "playlist" for a YouTube playlist link; null for anything else. */
+        String kind;
+        /** A playlist link's count and cap, with the backend's note ("Playing the first 50"); a failure code and words when it is unavailable. */
+        int count = -1;
+        boolean capped;
+        String note, failure, message;
+        /** A video inside a playlist: the playlist's title and size ({@code count} -1 when it is not in one). */
+        String playlistTitle;
+        int playlistCount = -1;
         /** Where a non-castable share can go instead ("journal", "Journal"); null when the backend named none. */
         String destinationId, destinationLabel;
         Preview(String title, String channel, String thumbnail, int durationSec) { this(title, channel, thumbnail, durationSec, null); }
@@ -40,6 +49,16 @@ final class ShareAnswers {
             if (p == null) return null;
             Preview out = new Preview(text(p, "title"), text(p, "channel"), text(p, "thumbnail"), p.optInt("durationSec", -1), text(p, "provider"));
             out.castable = p.has("castable") ? p.optBoolean("castable", true) : !"text".equals(p.optString("kind", ""));
+            if ("playlist".equals(p.optString("kind", ""))) {
+                out.kind = "playlist";
+                out.count = p.optInt("count", -1);
+                out.capped = p.optBoolean("capped", false);
+                out.note = text(p, "note");
+                out.failure = text(p, "failure");
+                out.message = text(p, "message");
+            }
+            JSONObject pl = p.optJSONObject("playlist");
+            if (pl != null && pl.has("count")) { out.playlistCount = pl.optInt("count", -1); out.playlistTitle = text(pl, "title"); }
             JSONObject dest = p.optJSONObject("destination");
             if (dest != null) { out.destinationId = text(dest, "id"); out.destinationLabel = text(dest, "label"); }
             return out;
