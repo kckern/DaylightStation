@@ -1,0 +1,46 @@
+/**
+ * Swapping a quickstart share from its stream to the file. The stream the job started from
+ * (the source's own, often 360p) plays at once; when the fetched file (up to 1080p) is ready the
+ * screen re-adopts the SAME item at its position (the screen host does it: `media:share-file-ready`),
+ * which resolves to the file now. This module holds the decisions that live with the intro: when to
+ * ask, never twice for a job, and never for a job this page did not start from the stream.
+ *
+ * Reference: __docs/reference/core/share.md (Quickstart)
+ */
+
+/** Jobs this page has played from the stream (a reload of a job whose file is ready has nothing to swap). */
+const streamed = new Set();
+/** Jobs already swapped: a module-level set, because the swap remounts the Player and the intro with it. */
+const swapped = new Set();
+
+export const markStreamed = (jobId) => { if (jobId) streamed.add(jobId); };
+export const markSwapped = (jobId) => { if (jobId) swapped.add(jobId); };
+export const wasSwapped = (jobId) => swapped.has(jobId);
+export const wasStreamed = (jobId) => streamed.has(jobId);
+export function resetFileSwapsForTests() { streamed.clear(); swapped.clear(); }
+
+/** A quickstart job whose file is ready, unless the stream already plays as tall as the file. */
+export function shouldSwapToFile(job) {
+  if (!job || job.quickstart !== true || job.fileReady !== true) return false;
+  const stream = Number(job.streamHeight);
+  const file = Number(job.fileHeight);
+  if (Number.isFinite(stream) && Number.isFinite(file) && stream >= file) return false;
+  return true;
+}
+
+/** Whether to ask the screen for the swap now: file ready, played from the stream here, not swapped yet. */
+export const dueForSwap = (jobId, job) => shouldSwapToFile(job) && wasStreamed(jobId) && !wasSwapped(jobId);
+
+/**
+ * Ask the screen host to swap, through the action bus. The host answers in `request.result`;
+ * no answer (a screen without the host) is not a swap and not worth retrying.
+ * @returns {{ swapped: true, ... }|{ swapped: false, retry: boolean, reason: string }}
+ */
+export function requestFileSwap(bus, jobId) {
+  const request = { jobId, result: null };
+  try { bus.emit('media:share-file-ready', request); } catch { /* answered below */ }
+  return request.result ?? { swapped: false, retry: false, reason: 'no-host' };
+}
+
+/** Whether the backend's background fetch is over (a terminal state): stop asking for the file. */
+export const backgroundFetchOver = (job) => ['ready', 'failed', 'cancelled'].includes(job?.backgroundFetch);

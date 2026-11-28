@@ -9,7 +9,7 @@ A quick input is something captured away from a bot's chat and uploaded to it: a
 | `POST /api/v1/nutribot/voice` | audio | A spoken meal description |
 | `POST /api/v1/nutribot/text` | text | A typed meal description |
 | `POST /api/v1/nutribot/photo` | image | A meal photo |
-| `POST /api/v1/share/text`, `POST /api/v1/share/to/<target>/text` | text | Something shared from another app: routed by the [share router](share.md) (a video link plays on the target screen). Binding key `share`; no conversation, so `unknown_user` does not apply |
+| `POST /api/v1/share/text`, `POST /api/v1/share/to/<target>/text` | text | Something shared from another app: routed by the [share router](share.md) (a video link plays on the target screen; text nothing can cast goes to a destination such as the Journal through the Journalist's text intake). Binding key `share`; no conversation, so `unknown_user` does not apply |
 
 What each bot does with an input is in its own reference: [Journalist](../journalist/journalist-domain.md#quick-input-intake), [Nutribot](../nutrition/README.md#quick-input-intake).
 
@@ -53,7 +53,7 @@ The request is answered when the bot has finished with the input. A long recordi
 | 404 | `{ok: false, error: "unknown_user", message}` | Bound device, but the user has no conversation with this bot |
 | 413 | `{ok: false, error: "too_large", message, maxBytes}` | Over the kind's limit |
 | 415 | `{ok: false, error: "unsupported_media_type", message}` | Content type not in the kind's list |
-| 422 | `{ok: false, error: "empty_transcription" \| "unusable_input", inputId}` | Nothing usable in the input: no intelligible speech; an image that is not the type it says, or that the bot could not find anything in; text the bot could not use. A retry answers 422 again without redoing the work |
+| 422 | `{ok: false, error: "empty_transcription" \| "unusable_input", inputId, failure?}` | Nothing usable in the input: no intelligible speech; an image that is not the type it says, or that the bot could not find anything in; text the bot could not use. A retry answers 422 again without redoing the work. A bot may add `failure` (a short word such as `not-castable` from the share route), kept with the refusal and repeated on a retry |
 | 429 | `{ok: false, error: "daily_limit", message, limit, retryAfterSeconds}` plus `Retry-After: <seconds>` | The user's daily allowance for this bot is used up. `limit` is `"inputs"` or `"bytes"`; `retryAfterSeconds` is the time to the user's local midnight |
 | 500 | `{ok: false, error: "processing_failed", inputId}` | The bot's processing or a reply threw. May be retried |
 | 503 | `{ok: false, error: "unavailable", message}` | A service the bot needs is not configured on this backend |

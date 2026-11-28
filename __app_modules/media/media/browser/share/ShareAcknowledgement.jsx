@@ -59,6 +59,7 @@ export function ShareAcknowledgement({ jobId, job, phase }) {
         {title && <div className="share-ack__title">{title}</div>}
         {channel && <div className="share-ack__channel">{channel}</div>}
         <div className="share-ack__from">{sharedFromLabel(job?.sharedBy)}</div>
+        {job?.quickstart === true && <div className="share-ack__starting">Starting…</div>}
       </div>
     </div>
   );
@@ -67,7 +68,7 @@ export function ShareAcknowledgement({ jobId, job, phase }) {
 ShareAcknowledgement.propTypes = {
   jobId: PropTypes.string,
   job: PropTypes.shape({
-    title: PropTypes.string, channel: PropTypes.string, thumbnail: PropTypes.string, sharedBy: PropTypes.string,
+    title: PropTypes.string, channel: PropTypes.string, thumbnail: PropTypes.string, sharedBy: PropTypes.string, quickstart: PropTypes.bool,
   }),
   phase: PropTypes.string,
 };

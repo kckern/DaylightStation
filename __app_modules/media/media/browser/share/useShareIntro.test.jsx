@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderHook, render, screen, waitFor } from '@testing-library/react';
+import { renderHook, render, screen, waitFor, cleanup, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const answers = [];
@@ -15,6 +15,8 @@ class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 
 
 const { useShareIntro, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS } = await import('./useShareIntro.jsx');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
+const { shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
+const { getActionBus, resetActionBus } = await import('../../../../../__capabilities/screen-host/browser/input.mjs');
 const job = (state, progress) => ({ status: 200, body: { id: 's000000000001', state, progress, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
 
 describe('useShareIntro', () => {
@@ -158,4 +160,146 @@ describe('the screen acknowledges what is loading', () => {
     document.querySelector('.share-ack__thumb').dispatchEvent(new Event('error'));
     return waitFor(() => expect(document.querySelector('.share-ack__thumb')).toBeNull());
   });
+
+  it('says "Starting…" for a quickstart share, and nothing of the kind for a normal one', () => {
+    render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'T', quickstart: true }} />);
+    expect(screen.getByText('Starting…')).toBeTruthy();
+    document.body.innerHTML = '';
+    render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'T', quickstart: false }} />);
+    expect(screen.queryByText('Starting…')).toBeNull();
+  });
+});
+
+describe('a quickstart share in the intro hook', () => {
+  it('lets go at once (the stream plays) and its scene does not follow the background download', async () => {
+    answers.length = 0;
+    vi.stubGlobal('Image', FakeImage);
+    answers.push({ status: 200, body: { id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.02, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.holdRequest).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  // The give-up bound (SHARE_FAILING_GIVE_UP_MS) is for a share still being
+  // prepared. A quickstart already plays from the stream: a status route that
+  // then keeps failing only ends the slow wait for the file, never "gone".
+  it('a status route failing after the stream started does not make a playing share gone', async () => {
+    cleanup(); // earlier hooks would keep polling
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    const streaming = { id: 's000000000003', state: 'streaming', quickstart: true, fileReady: false, backgroundFetch: 'running', progress: 0.02, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } };
+    let polls = 0;
+    // Its own answers: the first poll says streaming, every later one is a 503.
+    daylightApiResponse.mockImplementation(async (path) => {
+      if (!String(path).includes('s000000000003')) return { ok: false, status: 404, json: async () => null };
+      polls += 1;
+      return polls === 1 ? { ok: true, status: 200, json: async () => streaming } : { ok: false, status: 503, json: async () => null };
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.stubGlobal('Image', FakeImage);
+      const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000003' } }));
+      await waitFor(() => expect(result.current.holdRequest).toBe(false));
+      await act(async () => { await vi.advanceTimersByTimeAsync(SHARE_FAILING_GIVE_UP_MS + 30_000); });
+      expect(polls).toBeGreaterThan(2);
+      expect(result.current.hold.state).toBe('streaming');
+      expect(result.current.abandon).toBe(false);
+    } finally {
+      vi.useRealTimers(); vi.unstubAllGlobals();
+      daylightApiResponse.mockReset();
+      daylightApiResponse.mockImplementation(async () => {
+        const next = answers.length > 1 ? answers.shift() : answers[0];
+        if (next.throws) throw new Error('network down');
+        return { ok: next.status === 200, status: next.status, json: async () => next.body };
+      });
+    }
+  });
+});
+
+describe('swapping a quickstart stream to the file once it is there', () => {
+  const ID = 's000000000001';
+  const ready = { quickstart: true, fileReady: true, state: 'streaming' };
+  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); });
+
+  it('the rule: only a quickstart job whose file is ready, unless the stream is already as tall as the file', () => {
+    expect(shouldSwapToFile(ready)).toBe(true);
+    expect(shouldSwapToFile({ ...ready, fileReady: false })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, quickstart: false })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 720, fileHeight: 1080 })).toBe(true);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 1080 })).toBe(false);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 720 })).toBe(false);
+    expect(shouldSwapToFile(null)).toBe(false);
+  });
+
+  it('is due only for a job THIS page played from the stream, and only once', () => {
+    expect(dueForSwap(ID, ready)).toBe(false);          // a reload of a job whose file is ready: nothing to swap
+    markStreamed(ID);
+    expect(dueForSwap(ID, ready)).toBe(true);
+    markSwapped(ID);
+    expect(dueForSwap(ID, ready)).toBe(false);
+  });
+
+  it('asks the screen host through the bus and returns its answer; no host is no swap and no retry', () => {
+    getActionBus().subscribe('media:share-file-ready', (req) => { req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 12, paused: false }; });
+    expect(requestFileSwap(getActionBus(), ID)).toMatchObject({ swapped: true, toSrcKind: 'file' });
+    resetActionBus();
+    expect(requestFileSwap(getActionBus(), ID)).toEqual({ swapped: false, retry: false, reason: 'no-host' });
+  });
+
+  it('a background fetch that is over (ready, failed or cancelled) is terminal', () => {
+    for (const s of ['ready', 'failed', 'cancelled']) expect(backgroundFetchOver({ backgroundFetch: s })).toBe(true);
+    for (const s of ['running', null, undefined]) expect(backgroundFetchOver({ backgroundFetch: s })).toBe(false);
+  });
+});
+
+describe('the intro and the swap, end to end in the hook', () => {
+  const body = (extra) => ({ id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.3, backgroundFetch: 'running', provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null }, ...extra });
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks for exactly ONE swap, and the remounted intro is null (the scene does not replay)', async () => {
+    const swaps = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 99, paused: true }; });
+    answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
+    const first = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(first.result.current.status).toBe('ready'));
+    await waitFor(() => expect(swaps).toEqual(['s000000000001']), { timeout: 6000 });
+    // the swap remounts the Player and the intro with it: the new one draws nothing and asks for nothing
+    first.unmount();
+    answers.length = 0;
+    answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
+    const second = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    expect(second.result.current).toBeNull();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(swaps).toEqual(['s000000000001']);
+  }, 12000);
+
+  it('a job whose file is already ready on first sight is not swapped (nothing was streamed here)', async () => {
+    const swaps = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); });
+    answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(swaps).toEqual([]);
+  });
+
+  it('stops asking once the background fetch has failed or been cancelled', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answers.push({ status: 200, body: body({ fileReady: false, backgroundFetch: 'failed' }) });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(daylightApiResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('a swap the host refuses is retried, a bounded number of times', async () => {
+    let asked = 0;
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked += 1; req.result = asked < 2 ? { swapped: false, retry: true, reason: 'seeking' } : { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 5, paused: false }; });
+    answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, backgroundFetch: 'ready' }) });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    await waitFor(() => expect(asked).toBe(2), { timeout: 8000 });
+  }, 12000);
 });

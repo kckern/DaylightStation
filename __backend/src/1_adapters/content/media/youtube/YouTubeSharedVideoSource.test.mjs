@@ -261,8 +261,8 @@ describe('thumbnail scheme and host rule', () => {
 describe('YouTubeSharedVideoSource.preview: oEmbed first', () => {
   const ID = 'dQw4w9WgXcQ';
   const OE = { title: 'oEmbed title', author: 'oEmbed channel', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' };
-  const make = ({ oembed, piped, ytdlp, now = () => 1_000 } = {}) => new YouTubeSharedVideoSource({
-    fetcher: { fetch: vi.fn() }, metadata: { oembed, piped, ytdlp }, clock: now, previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} },
+  const make = ({ oembed, piped, ytdlp, now = () => 1_000, probeImage } = {}) => new YouTubeSharedVideoSource({
+    fetcher: { fetch: vi.fn() }, metadata: { oembed, piped, ytdlp }, clock: now, ...(probeImage ? { probeImage } : {}), previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} },
   });
   const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
 
@@ -356,5 +356,91 @@ describe('YouTubeSharedVideoSource.preview: oEmbed first', () => {
     const piped = { getVideoMeta: vi.fn(async () => null) };
     expect((await make({ oembed, piped, ytdlp }).preview(ID)).durationSec).toBe(77);
     expect(ytdlp.describe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('YouTubeSharedVideoSource thumbnails: 16:9 first', () => {
+  const ID = 'dQw4w9WgXcQ';
+  const still = (n) => `https://i.ytimg.com/vi/${ID}/${n}.jpg`;
+  const oembed = { get: vi.fn(async () => ({ title: 'T', author: 'C', thumbnail: still('hqdefault') })) };
+  const make = (probeImage, over = {}) => new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, previewBudgetMs: 3000, logger: { info() {}, warn() {}, debug() {} }, ...over });
+  const exists = (...names) => vi.fn(async (url) => names.some((n) => url.endsWith(`/${n}.jpg`)));
+
+  it('maxresdefault when it exists', async () => {
+    expect((await make(exists('maxresdefault', 'sddefault', 'hqdefault')).preview(ID)).thumbnail).toBe(still('maxresdefault'));
+  });
+  it('sddefault when maxres does not exist (404), in that order', async () => {
+    const probe = exists('sddefault', 'hqdefault');
+    expect((await make(probe).preview(ID)).thumbnail).toBe(still('sddefault'));
+    expect(probe.mock.calls.map(([u]) => u.split('/').pop())).toEqual(['maxresdefault.jpg', 'sddefault.jpg']);
+  });
+  it('the source\'s own hqdefault only as the last fallback', async () => {
+    expect((await make(exists()).preview(ID)).thumbnail).toBe(still('hqdefault'));
+    expect((await make(vi.fn(async () => { throw new Error('down'); })).preview(ID)).thumbnail).toBe(still('hqdefault'));
+  });
+  it('checks once per id', async () => {
+    const probe = exists('maxresdefault');
+    const source = make(probe, { negativeTtlMs: 0 });
+    await source.preview(ID);
+    const calls = probe.mock.calls.length;
+    await source.preview(ID);
+    expect(probe.mock.calls.length).toBe(calls);
+  });
+  it('no probe wired: the source\'s own thumbnail, as before', async () => {
+    expect((await make(null).preview(ID)).thumbnail).toBe(still('hqdefault'));
+  });
+  it('lists the stills for the relay, 16:9 first', () => {
+    expect(make(null).thumbnailCandidates(ID)).toEqual([still('maxresdefault'), still('sddefault'), still('hqdefault')]);
+    expect(make(null).thumbnailCandidates('bad')).toEqual([]);
+  });
+});
+
+describe('YouTubeSharedVideoSource: the still never holds the title back', () => {
+  const ID = 'dQw4w9WgXcQ';
+  const still = (n) => `https://i.ytimg.com/vi/${ID}/${n}.jpg`;
+  const oembed = { get: vi.fn(async () => ({ title: 'T', author: 'C', thumbnail: still('hqdefault') })) };
+  const quiet = { info() {}, warn() {}, debug() {} };
+  const later = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+
+  it('a slow probe: the title goes out with the stored thumbnail, and the better still upgrades the cache', async () => {
+    vi.useFakeTimers();
+    try {
+      let t = 1_000;
+      const probeImage = vi.fn((u) => later(2000, u.endsWith('maxresdefault.jpg')));
+      const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, clock: () => t, previewBudgetMs: 3000, logger: quiet });
+      const pending = source.preview(ID);
+      await vi.advanceTimersByTimeAsync(700);
+      expect((await pending).thumbnail).toBe(still('hqdefault'));
+      await vi.advanceTimersByTimeAsync(2500);
+      t += 5_000;
+      expect((await source.preview(ID)).thumbnail).toBe(still('maxresdefault'));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('only definite 404s are remembered: a probe that could not tell is asked again', async () => {
+    const answers = [null, null, true];
+    const probeImage = vi.fn(async () => (answers.length ? answers.shift() : true));
+    let t = 1_000;
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, clock: () => t, negativeTtlMs: 0, previewBudgetMs: 3000, logger: quiet });
+    expect((await source.preview(ID)).thumbnail).toBe(still('hqdefault'));
+    t += 1;
+    expect((await source.preview(ID)).thumbnail).toBe(still('maxresdefault'));
+  });
+
+  it('a definite 404 on both is remembered (not probed again)', async () => {
+    const probeImage = vi.fn(async () => false);
+    let t = 1_000;
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, clock: () => t, negativeTtlMs: 0, previewBudgetMs: 3000, logger: quiet });
+    await source.preview(ID);
+    const calls = probeImage.mock.calls.length;
+    t += 1;
+    await source.preview(ID);
+    expect(probeImage.mock.calls.length).toBe(calls);
+  });
+
+  it('the probe is handed the lookup\'s abort signal', async () => {
+    const probeImage = vi.fn(async () => true);
+    await new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { oembed }, probeImage, previewBudgetMs: 3000, logger: quiet }).preview(ID);
+    expect(probeImage.mock.calls[0][1]).toMatchObject({ signal: expect.any(AbortSignal) });
   });
 });

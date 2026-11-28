@@ -128,8 +128,37 @@ describe('ShareContentSource', () => {
       expect(readContentPosition(12, playResponse(item, src.describePlayback(item)).contentTimeline)).toBe(12);
     });
 
+    it('a quickstart whose file is ready (the swap target) is the file: zero origins, native time is content time', async () => {
+      const stream = { title: 'S', mediaType: 'hls_video', mediaUrl: 'https://cdn.example/v.m3u8', duration: 6980, metadata: { contentFormat: 'hls_video' } };
+      const src = source(job('streaming', { streamContentId: 'stream:abc', quickstart: true, fileReady: true, duration: 6980 }), async () => stream);
+      const item = await src.getItem('share:s000000000001');
+      expect(item.metadata).toMatchObject({ fileReady: true, shareState: 'ready' });
+      expect(src.describePlayback(item)).toEqual({ contentTimeline: { rendererStartSeconds: 0, contentStartSeconds: 0 } });
+      const { contentTimeline } = playResponse(item, src.describePlayback(item));
+      expect(contentTimeline).toMatchObject({ expectedEndSeconds: 6980, rendererStartSeconds: 0, contentStartSeconds: 0 });
+      expect(readContentPosition(2411.5, contentTimeline)).toBe(2411.5);
+    });
+
     it('an embed (a web page) has no timeline to describe', () => {
       expect(source(null).describePlayback({ mediaType: 'webview' })).toEqual({});
+    });
+  });
+
+  describe('quickstart: the stream first, the file once it is there', () => {
+    const stream = { title: 'S', mediaType: 'video', mediaUrl: 'https://cdn.example/v.m3u8', metadata: { contentFormat: 'hls_video' } };
+    const q = (extra) => source(job('streaming', { streamContentId: 'stream:abc', quickstart: true, ...extra }), async () => stream).getItem('share:s000000000001');
+
+    it('before the file is ready the stream plays', async () => {
+      const item = await q({ fileReady: false });
+      expect(item.mediaUrl).toBe('https://cdn.example/v.m3u8');
+      expect(item.metadata).toMatchObject({ shareState: 'streaming' });
+    });
+
+    it('once the file is ready an item asked for again is the FILE (a stream failure reloads onto it)', async () => {
+      const item = await q({ fileReady: true });
+      expect(item.mediaUrl).toBe('/api/v1/share/jobs/s000000000001/media');
+      expect(item.metadata).toMatchObject({ shareState: 'ready', mimeType: 'video/mp4', fileReady: true, ephemeral: true });
+      expect(item.id).toBe('share:s000000000001');
     });
   });
 });

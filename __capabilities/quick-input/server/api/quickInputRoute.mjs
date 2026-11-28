@@ -211,10 +211,10 @@ export function quickInputRoute(endpoint, options = {}) {
     return refuse(req, res, 429, 'daily_limit', { limit: limitName(limit), retryAfterSeconds });
   };
 
-  const nothingUsable = (req, res, reason) => {
+  const nothingUsable = (req, res, reason, failure = null) => {
     const input = req.quickInput;
-    log('info', 'rejected', input, { reason, status: 422 });
-    return res.status(422).json({ ok: false, error: reason, ...ids(input.inputId) });
+    log('info', 'rejected', input, { reason, status: 422, ...(failure && { failure }) });
+    return res.status(422).json({ ok: false, error: reason, ...ids(input.inputId), ...(failure && { failure }) });
   };
 
   // Cheapest and least revealing first: nothing is said about a user to a
@@ -308,7 +308,7 @@ export function quickInputRoute(endpoint, options = {}) {
     }
     if (outcome === 'daily_limit') return refuseForToday(req, res, result);
     if (outcome === 'unavailable') return refuse(req, res, 503, 'unavailable');
-    if (outcome === 'empty_transcription' || outcome === 'unusable_input') return nothingUsable(req, res, outcome);
+    if (outcome === 'empty_transcription' || outcome === 'unusable_input') return nothingUsable(req, res, outcome, typeof details.failure === 'string' ? details.failure : null);
 
     // An outcome this route does not know is a fault in the bot's handler.
     log('error', 'failed', input, { bytes, durationMs, error: `unknown outcome: ${String(outcome)}`, code: null });

@@ -3,10 +3,12 @@
  *
  *   POST /text                 a share (the shared text, as a quick input of kind text) for the default target
  *   POST /to/:target/text      the same, for one configured target (one route per target)
- *   GET  /targets              { defaultTarget, targets: [{ id, label, device }], phone: true }
+ *   GET  /targets              { defaultTarget, targets: [{ id, label, device }], phone: true,
+ *                                destinations, fallback }
  *   POST /link                 (JSON only) { url, target, from? } a link played from the household site
  *                              (Media's search): the same handler as a share, no quick input
- *   GET  /preview?url=         what a URL is (title, channel, thumbnail, length), fetching nothing
+ *   GET  /preview?url=|text=1  what a URL is (title, channel, thumbnail, length), fetching nothing; for
+ *                              what nothing can cast: { kind:'text', castable:false, destination, destinations }
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
  *   GET  /jobs/:id/thumbnail   the job's own thumbnail, relayed (image only; no URL from the client)
@@ -61,7 +63,11 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     // `phone: true`: this server takes a share for the phone itself (an older one does not say so).
     // `device`: the household device each target plays on, so a client that speaks
     // devices (Media's screen list) offers only the screens a share can reach.
-    res.json({ defaultTarget: policy.defaultTarget, targets: listed, phone: true });
+    res.json({
+      defaultTarget: policy.defaultTarget, targets: listed, phone: true,
+      // Receivers of what nothing can cast, and which one is the default.
+      destinations: policy.destinations ?? [], fallback: policy.fallback ?? null,
+    });
   });
 
   // A link played from the household site (the Media app's search box): the same handler,
@@ -85,27 +91,31 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') url = parsed.toString();
     } catch { /* malformed: 400 below */ }
     if (!url || raw.length > 2048) return res.status(400).json({ error: 'bad url' });
-    const result = shareRouter.route({ text: url, target, username: null, origin: siteOrigin(req) });
+    const result = await shareRouter.route({ text: url, target, username: null, origin: siteOrigin(req) });
     if (!result.routed) return res.status(422).json({ error: 'unusable_input' });
     return res.json(result.summary);
   }));
 
   router.get('/preview', asyncHandler(async (req, res) => {
+    // A repeated parameter is not a URL (an array); `text` is the shared text when it holds no link.
     const raw = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    // `text=1` says "plain text, no link": the text itself never rides in a URL (it would be logged).
+    const plainText = req.query.text === '1';
     let url = null;
     try {
       const parsed = new URL(raw);
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') url = parsed.toString();
-    } catch { /* malformed: 400 below */ }
-    if (!url) return res.status(400).json({ error: 'bad url' });
+    } catch { /* not a URL: maybe plain text below */ }
+    if (!url && !plainText) return res.status(400).json({ error: 'bad url' });
     res.set('Cache-Control', 'no-store');
-    const preview = await shareRouter.preview(url);
-    if (!preview) {
-      // The host only (and bounded): the rest of a link can say who or what it is about.
-      logger.debug?.('share.preview.unrouted', { host: new URL(url).hostname.slice(0, 100) });
-      return res.status(404).json({ error: 'no_handler' });
-    }
-    return res.json(preview);
+    const preview = url ? await shareRouter.preview(url) : null;
+    if (preview) return res.json(preview);
+    // Nothing casts it: what the share sheet offers instead (the default destination), never a refusal.
+    // The host only is logged: the rest of a link can say who or what it is about.
+    logger.debug?.('share.preview.not-castable', { host: url ? new URL(url).hostname.slice(0, 100) : null });
+    const gateway = shareRouter.gateway;
+    if (!gateway) return res.status(404).json({ error: 'no_handler' });
+    return res.json(await gateway.preview({ text: url || 'text', url }));
   }));
 
   const jobId = (req) => {

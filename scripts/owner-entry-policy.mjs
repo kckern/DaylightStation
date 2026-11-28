@@ -33,6 +33,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__capabilities/playback/browser/media/liveEdge.js': null,
   '__capabilities/playback/browser/media/handoffExecutor.js': null,
   '__capabilities/playback/browser/playlist.js': null,
+  '__capabilities/playback/browser/sessions/playerSessionRegistry.js': null,
   '__app_modules/learning/piano/cli/piano-attempt-void.cli.mjs': null,
   '__app_modules/learning/piano/cli/piano-chess.cli.mjs': null,
   '__app_modules/learning/piano/cli/piano-midi-e2e.cli.mjs': null,

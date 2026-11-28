@@ -63,6 +63,8 @@ const seconds = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round
 
 /** The still every YouTube video has, from its id alone (no network call). */
 export const ytimgThumbnail = (videoId) => `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+/** 16:9 stills first (maxresdefault does not exist for every video), the 4:3 letterboxed hqdefault last. */
+export const ytimgStills = (videoId) => ['maxresdefault', 'sddefault', 'hqdefault'].map((n) => `https://i.ytimg.com/vi/${videoId}/${n}.jpg`);
 
 /**
  * The thumbnail a job stores: a source's own only when it is already YouTube's (ytimg),
@@ -111,7 +113,7 @@ export function safeThumbnail(raw, videoId) {
 export class YouTubeSharedVideoSource extends ISharedVideoSource {
   #fetcher;
   #running = new Map();
-  #oembed; #piped; #ytdlp; #clock; #fillGraceMs; #budgetMs; #negativeTtlMs; #maxProbes; #logger;
+  #probeImage; #stills = new Map(); #oembed; #piped; #ytdlp; #clock; #fillGraceMs; #budgetMs; #negativeTtlMs; #maxProbes; #logger;
   #probing = 0;
   /** videoId -> { until, value } (value null = nothing found) or { promise } (in flight) */
   #previews = new Map();
@@ -130,11 +132,12 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
    */
   constructor({
     fetcher, metadata = {}, clock = Date.now, previewBudgetMs = PREVIEW_BUDGET_MS,
-    negativeTtlMs = PREVIEW_NEGATIVE_TTL_MS, maxProbes = PREVIEW_MAX_PROBES, fillGraceMs = PREVIEW_FILL_GRACE_MS, logger = console,
+    probeImage = null, negativeTtlMs = PREVIEW_NEGATIVE_TTL_MS, maxProbes = PREVIEW_MAX_PROBES, fillGraceMs = PREVIEW_FILL_GRACE_MS, logger = console,
   }) {
     super();
     if (!fetcher?.fetch) throw new Error('YouTubeSharedVideoSource requires a fetcher');
     this.#fetcher = fetcher;
+    this.#probeImage = typeof probeImage === 'function' ? probeImage : null;
     this.#oembed = metadata?.oembed || null;
     this.#fillGraceMs = fillGraceMs;
     this.#piped = metadata?.piped || null;
@@ -144,6 +147,38 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     this.#negativeTtlMs = negativeTtlMs;
     this.#maxProbes = maxProbes;
     this.#logger = logger;
+  }
+
+  /** The stills to try for this video, 16:9 first (the relay falls back through them). */
+  thumbnailCandidates(sourceId) {
+    const id = idOrNull(sourceId);
+    return id ? ytimgStills(id.value) : [];
+  }
+
+  /**
+   * The best still that exists: maxresdefault (16:9), then sddefault, else what the source gave
+   * (oEmbed's is the 4:3 hqdefault). Asked once per id (an hour) and only when a probe is wired.
+   * The probe answers true (exists), false (a definite 404) or null (could not tell: a timeout,
+   * a network error): only definite answers are remembered, so a blip is never cached as "no still".
+   */
+  async #bestStill(id, current, signal) {
+    if (!this.#probeImage) return current;
+    const hit = this.#stills.get(id.value);
+    if (hit && hit.until > this.#clock()) return hit.url ?? current;
+    let url = null;
+    let definite = true;
+    for (const candidate of ytimgStills(id.value).slice(0, 2)) {
+      if (signal?.aborted) return current;
+      let answer = null;
+      try { answer = await this.#probeImage(candidate, { signal }); } catch { answer = null; }
+      if (answer === true) { url = candidate; break; }
+      if (answer !== false) definite = false;
+    }
+    if (url || definite) {
+      this.#stills.set(id.value, { until: this.#clock() + 60 * 60_000, url });
+      while (this.#stills.size > PREVIEW_CACHE_MAX) this.#stills.delete(this.#stills.keys().next().value);
+    }
+    return url ?? current;
   }
 
   /** The id's own still, for a job whose lookups all failed. null for a bad id. */
@@ -212,19 +247,32 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   async #ladder(id, ctx) {
     const first = await this.#fromOEmbed(id, ctx);
     if (!first) return this.#fallbackLadder(id, ctx);
-    ctx.partial = first;
+    ctx.partial = first;   // the title is out: from here a slow length or still never holds it back
     const left = this.#budgetMs - (performance.now() - ctx.startedAt);
-    if (left < MIN_FILL_BUDGET_MS || (!this.#piped?.getVideoMeta && !this.#ytdlp?.describe)) return first;
+    const canFill = Boolean(this.#piped?.getVideoMeta || this.#ytdlp?.describe);
+    if (left < MIN_FILL_BUDGET_MS || (!canFill && !this.#probeImage)) return first;
 
-    const fill = this.#fillLength(id, ctx);
+    // The length (Piped / yt-dlp) and the best still (ytimg probes) in parallel, inside the budget.
+    const fill = canFill ? this.#fillLength(id, ctx) : Promise.resolve(null);
+    const still = this.#probeImage ? this.#bestStill(id, first.thumbnail, ctx.signal) : Promise.resolve(first.thumbnail);
+    const settled = { length: undefined, thumbnail: undefined };
+    const track = Promise.all([
+      fill.then((v) => { settled.length = v; }),
+      still.then((v) => { settled.thumbnail = v; }),
+    ]);
     let timer;
-    const grace = new Promise((resolve) => { timer = setTimeout(() => resolve(null), Math.min(this.#fillGraceMs, left)); });
-    const length = await Promise.race([fill, grace]);
+    const grace = new Promise((resolve) => { timer = setTimeout(resolve, Math.min(this.#fillGraceMs, left)); });
+    await Promise.race([track, grace]);
     clearTimeout(timer);
-    if (length) return { ...first, durationSec: length };
-    // Still running: when it lands it upgrades the cached entry (the budget's abort ends a yt-dlp run).
-    fill.then((late) => this.#upgradeLength(ctx.key, first, late)).catch(() => {});
-    return first;
+
+    const result = {
+      ...first,
+      ...(settled.length ? { durationSec: settled.length } : {}),
+      ...(settled.thumbnail ? { thumbnail: settled.thumbnail } : {}),
+    };
+    // Whatever was still running when the answer went out upgrades the cached entry when it lands.
+    track.then(() => this.#upgrade(ctx.key, result, { durationSec: settled.length, thumbnail: settled.thumbnail })).catch(() => {});
+    return result;
   }
 
   async #fromOEmbed(id, ctx) {
@@ -255,11 +303,13 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     return info && info !== BUSY ? seconds(info.duration) : null;
   }
 
-  #upgradeLength(key, first, length) {
-    if (!length) return;
+  /** A length or a still that landed after the answer went out: the cached entry (the one that was returned) gets it. */
+  #upgrade(key, returned, { durationSec, thumbnail }) {
     const entry = this.#previews.get(key);
-    if (entry?.value !== first) return;
-    this.#previews.set(key, { until: this.#clock() + PREVIEW_TTL_MS, value: { ...first, durationSec: length } });
+    if (entry?.value !== returned) return;
+    const next = { ...returned, ...(durationSec ? { durationSec } : {}), ...(thumbnail ? { thumbnail } : {}) };
+    if (next.durationSec === returned.durationSec && next.thumbnail === returned.thumbnail) return;
+    this.#previews.set(key, { until: this.#clock() + (next.durationSec ? PREVIEW_TTL_MS : this.#negativeTtlMs), value: next });
   }
 
   async #fallbackLadder(id, ctx) {
@@ -269,7 +319,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
         if (meta?.title) {
           return {
             title: clean(meta.title), channel: clean(meta.uploader),
-            thumbnail: storedThumbnail(meta.thumbnailUrl, id.value), durationSec: seconds(meta.duration),
+            thumbnail: await this.#bestStill(id, storedThumbnail(meta.thumbnailUrl, id.value), ctx.signal), durationSec: seconds(meta.duration),
           };
         }
       } catch (error) {
@@ -279,7 +329,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     const info = await this.#describeWithYtdlp(id, ctx);
     if (info === BUSY) return BUSY;
     if (info?.title) {
-      return { title: clean(info.title), channel: clean(info.channel), thumbnail: storedThumbnail(info.thumbnail, id.value), durationSec: seconds(info.duration) };
+      return { title: clean(info.title), channel: clean(info.channel), thumbnail: await this.#bestStill(id, storedThumbnail(info.thumbnail, id.value), ctx.signal), durationSec: seconds(info.duration) };
     }
     return null;
   }

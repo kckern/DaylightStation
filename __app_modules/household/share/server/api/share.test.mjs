@@ -9,12 +9,26 @@ import request from 'supertest';
 import { Readable } from 'node:stream';
 import { createShareRouter } from './share.mjs';
 import { ShareRouter } from '../application/ShareRouter.mjs';
+import { ShareGateway } from '../application/ShareGateway.mjs';
 import { createShareQuickInputs } from '../application/shareQuickInputs.mjs';
 import { sharePolicy, shareTargetsView } from '../domain/sharePolicy.mjs';
 
 const nullLogger = { debug() {}, info() {}, warn() {}, error() {} };
 
-function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, now = Date.now(), logger = nullLogger } = {}) {
+/** A Journalist-shaped destination whose intake is a fake: it records what it was handed. */
+function journalDestination({ reason = null, allows, retryAfterSeconds = 3600 } = {}) {
+  const delivered = [];
+  return {
+    delivered,
+    id: 'journal',
+    label: 'Journalist',
+    ...(allows ? { allows } : {}),
+    accepts: (shared) => shared.text.trim().length > 0,
+    deliver: vi.fn(async (shared, sharer) => { delivered.push({ shared, sharer }); return reason ? { ok: false, reason, ...(reason === 'daily_limit' && { retryAfterSeconds }) } : { ok: true }; }),
+  };
+}
+
+function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, now = Date.now(), logger = nullLogger, journal = null } = {}) {
   const handler = {
     kind: 'video',
     matches: (url) => url.startsWith('https://video.example/'),
@@ -35,8 +49,9 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
       open: (range) => Readable.from([Buffer.from('0123456789'.slice(range ? range.start : 0, range ? range.end + 1 : 10))]),
     } : null),
   };
-  const policy = sharePolicy({ default_target: 'livingroom-tv', targets: { 'livingroom-tv': { label: 'Living room TV' }, 'office-tv': { label: 'Office' } } });
-  const router = new ShareRouter({ handlers: [handler], logger, clock: () => now });
+  const policy = sharePolicy({ default_target: 'livingroom-tv', fallback: 'journal', targets: { 'livingroom-tv': { label: 'Living room TV' }, 'office-tv': { label: 'Office' } } });
+  const gateway = new ShareGateway({ destinations: journal ? [journal] : [], labels: { journal: 'Journal' }, fallback: 'journal', logger: nullLogger });
+  const router = new ShareRouter({ handlers: [handler], gateway, logger, clock: () => now });
   const ledgerFiles = new Map();
   const endpoints = createShareQuickInputs({
     router,
@@ -265,6 +280,155 @@ describe('share routes', () => {
     });
   });
 
+  describe('what nothing can cast goes to the journal', () => {
+    it('a video link still casts to a screen', async () => {
+      const journal = journalDestination();
+      const { app, handler } = build({ journal });
+      const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://video.example/v/1');
+      expect(res.body.share).toMatchObject({ kind: 'video', target: 'office-tv' });
+      expect(handler.accept).toHaveBeenCalledTimes(1);
+      expect(journal.deliver).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a Plex link', 'Inception on Plex https://l.plex.tv/abc123'],
+      ['an article URL', 'Read this https://example.com/article?id=7'],
+      ['plain text', 'remember to call the dentist'],
+    ])('%s sent to the journal destination is delivered verbatim and answered {kind:journal, ok:true}', async (_n, text) => {
+      const journal = journalDestination();
+      const { app, handler } = build({ journal });
+      const res = await share(app, '/api/v1/share/to/journal/text', text);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ ok: true, duplicate: false, share: { kind: 'journal', ok: true } });
+      expect(journal.delivered[0].shared.text).toBe(text);
+      expect(journal.delivered[0].sharer).toMatchObject({ username: 'user_1', inputId: 'in_1' });
+      expect(handler.accept).not.toHaveBeenCalled();
+    });
+
+    it('the same send retried is delivered once and answers the same', async () => {
+      const journal = journalDestination();
+      const { app } = build({ journal });
+      const first = await share(app, '/api/v1/share/to/journal/text', 'a note');
+      const again = await share(app, '/api/v1/share/to/journal/text', 'a note');
+      expect(again.body).toMatchObject({ duplicate: true, share: first.body.share });
+      expect(journal.deliver).toHaveBeenCalledTimes(1);
+    });
+
+    it('non-castable text sent to a SCREEN is 422 not-castable (an old phone build gets a plain error)', async () => {
+      const { app, handler } = build({ journal: journalDestination() });
+      for (const [i, text] of [['a', 'just a note'], ['b', 'https://example.com/article'], ['c', 'https://l.plex.tv/abc123']]) {
+        const res = await share(app, '/api/v1/share/to/office-tv/text', text, { id: `in_${i}` });
+        expect(res.status).toBe(422);
+        expect(res.body).toMatchObject({ ok: false, error: 'unusable_input', failure: 'not-castable' });
+      }
+      const dflt = await share(app, '/api/v1/share/text', 'plain', { id: 'in_d' });
+      expect(dflt.body.failure).toBe('not-castable');
+      expect(handler.accept).not.toHaveBeenCalled();
+    });
+
+    it('a stale share keeps its plain refusal (no failure word)', async () => {
+      const now = Date.now();
+      const { app } = build({ now, journal: journalDestination() });
+      const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://video.example/v/1', { recordedAt: now - 11 * 60_000 });
+      expect(res.status).toBe(422);
+      expect(res.body.failure).toBeUndefined();
+    });
+
+    it('a destination that is not set up or whose allowance is used answers 503 (try again later)', async () => {
+      const res = await share(build({ journal: journalDestination({ reason: 'unavailable' }) }).app, '/api/v1/share/to/journal/text', 'a note');
+      expect(res.status).toBe(503);
+      const none = await share(build({ journal: null }).app, '/api/v1/share/to/journal/text', 'a note');
+      expect(none.status).toBe(503);
+    });
+
+    it('a device bound for shares but not for the Journalist is refused at the journal (403), and still sends to a screen', async () => {
+      const { app } = build({ journal: journalDestination({ allows: () => false }) });
+      const refused = await share(app, '/api/v1/share/to/journal/text', 'a note');
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toBe('device_not_allowed');
+      const bound = build({ journal: journalDestination({ allows: (key, user) => key === 'phone' && user === 'user_1' }) });
+      expect((await share(bound.app, '/api/v1/share/to/journal/text', 'a note')).status).toBe(200);
+    });
+
+    it('a destination that cannot tell yet (early boot) is a retryable 503, not a 403', async () => {
+      const { app } = build({ journal: journalDestination({ allows: () => null, reason: 'unavailable' }) });
+      expect((await share(app, '/api/v1/share/to/journal/text', 'a note')).status).toBe(503);
+    });
+
+    it('a share made long ago still reaches the journal; a screen still refuses it', async () => {
+      const now = Date.now();
+      const journal = journalDestination();
+      const { app } = build({ now, journal });
+      const old = { recordedAt: now - 3 * 3_600_000 };
+      expect((await share(app, '/api/v1/share/to/journal/text', 'an old note', { id: 'in_j', ...old })).status).toBe(200);
+      expect(journal.delivered).toHaveLength(1);
+      expect((await share(app, '/api/v1/share/to/office-tv/text', 'https://video.example/v/1', { id: 'in_s', ...old })).status).toBe(422);
+    });
+
+    it('the same input id refused on a screen can still go to the journal, and the other way round', async () => {
+      const journal = journalDestination();
+      const { app } = build({ journal });
+      const refused = await share(app, '/api/v1/share/to/office-tv/text', 'a note worth keeping', { id: 'same' });
+      expect(refused.body.failure).toBe('not-castable');
+      const kept = await share(app, '/api/v1/share/to/journal/text', 'a note worth keeping', { id: 'same' });
+      expect(kept.status).toBe(200);
+      expect(kept.body.share).toEqual({ kind: 'journal', ok: true });
+      // and a retry of the refusal is still the refusal
+      expect((await share(app, '/api/v1/share/to/office-tv/text', 'a note worth keeping', { id: 'same' })).status).toBe(422);
+
+      const second = build({ journal: journalDestination() });
+      expect((await share(second.app, '/api/v1/share/to/journal/text', 'another note', { id: 'other' })).status).toBe(200);
+      expect((await share(second.app, '/api/v1/share/to/office-tv/text', 'another note', { id: 'other' })).status).toBe(422);
+    });
+
+    it('the Journalist\'s own daily allowance is a 429 with Retry-After', async () => {
+      const { app } = build({ journal: journalDestination({ reason: 'daily_limit', retryAfterSeconds: 4200 }) });
+      const res = await share(app, '/api/v1/share/to/journal/text', 'one note too many');
+      expect(res.status).toBe(429);
+      expect(res.headers['retry-after']).toBe('4200');
+      expect(res.body).toMatchObject({ error: 'daily_limit', limit: 'inputs', retryAfterSeconds: 4200 });
+    });
+
+    it('tracking parameters are shed before delivery, the rest of the link kept', async () => {
+      const journal = journalDestination();
+      const { app } = build({ journal });
+      await share(app, '/api/v1/share/to/journal/text', 'read https://example.com/a?id=7&utm_source=x&fbclid=y now');
+      expect(journal.delivered[0].shared.text).toBe('read https://example.com/a?id=7 now');
+      expect(journal.delivered[0].shared.url).toBe('https://example.com/a?id=7');
+    });
+
+    it('lists the destinations and the fallback beside the targets', async () => {
+      const { app } = build({ journal: journalDestination() });
+      expect((await request(app).get('/api/v1/share/targets')).body).toMatchObject({ destinations: [{ id: 'journal', label: 'Journal' }], fallback: 'journal' });
+    });
+
+    describe('the preview of what nothing can cast', () => {
+      it('is the text shape with the default destination, for a URL or plain text', async () => {
+        const { app } = build({ journal: journalDestination() });
+        const shape = { kind: 'text', castable: false, title: null, destination: { id: 'journal', label: 'Journal' }, destinations: [{ id: 'journal', label: 'Journal' }] };
+        const url = await request(app).get('/api/v1/share/preview').query({ url: 'https://l.plex.tv/abc123' });
+        expect(url.status).toBe(200);
+        expect(url.body).toEqual(shape);
+        const text = await request(app).get('/api/v1/share/preview').query({ text: '1' });
+        expect(text.status).toBe(200);
+        expect(text.body).toEqual(shape);
+      });
+
+      it('plain text previews with text=1 (the text itself never rides in the URL)', async () => {
+        const { app } = build({ journal: journalDestination() });
+        const res = await request(app).get('/api/v1/share/preview').query({ text: '1' });
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ kind: 'text', castable: false, destination: { id: 'journal' } });
+      });
+
+      it('a castable link still previews as a video, and nothing at all is still a 400', async () => {
+        const { app } = build({ journal: journalDestination() });
+        expect((await request(app).get('/api/v1/share/preview').query({ url: 'https://video.example/v/1' })).body.kind).toBe('video');
+        expect((await request(app).get('/api/v1/share/preview')).status).toBe(400);
+      });
+    });
+  });
+
   describe('GET /preview log hygiene', () => {
     const spy = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
     const everything = (l) => JSON.stringify([l.debug.mock.calls, l.info.mock.calls, l.warn.mock.calls, l.error.mock.calls]);
@@ -292,11 +456,11 @@ describe('share routes', () => {
       expect(handler.accept).not.toHaveBeenCalled();
     });
 
-    it('404 no_handler for a URL nothing takes', async () => {
+    it('a URL nothing takes is the text shape (no destination when none is set up), never a refusal', async () => {
       const { app, handler } = build();
       const res = await request(app).get('/api/v1/share/preview').query({ url: 'https://other.example/x' });
-      expect(res.status).toBe(404);
-      expect(res.body).toEqual({ error: 'no_handler' });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ kind: 'text', castable: false, title: null, destination: null, destinations: [] });
       expect(handler.preview).not.toHaveBeenCalled();
     });
 

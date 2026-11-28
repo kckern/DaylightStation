@@ -27,6 +27,10 @@
  *       Take the input in and store it. `summary` is added to the accepted
  *       answer. `nothing` means there was nothing usable in it; `notify`, if
  *       given, tells the user so and may fail without failing the input.
+ *       `failure` (a short machine word, e.g. 'not-castable') is kept with the
+ *       outcome and added to the refusal's body, so a retry answers it again.
+ *       `dailyLimit: { limit, retryAfterSeconds }` answers the daily-limit refusal for a limit
+ *       the bot itself reached (not stored; may be sent again).
  *       `unavailable` means a service the bot needs is not configured; the
  *       input is not stored and may be sent again.
  *       Throwing means the attempt failed and may be tried again.
@@ -133,7 +137,7 @@ export class QuickInputIntake {
     const noted = (step) => `${step}Sent`;
 
     const record = this.#ledger.record(username, kind, inputId);
-    if (record?.outcome) return { kind: record.outcome, inputId };
+    if (record?.outcome) return { kind: record.outcome, inputId, ...(record.failure && { failure: record.failure }) };
 
     const input = { conversationId, username, inputId, body, mimeType, capturedAt: null };
     const storedReceipt = () => this.#handler.storedReceipt
@@ -198,9 +202,11 @@ export class QuickInputIntake {
 
       const outcome = await this.#handler.process(input) || {};
       if (outcome.unavailable) return { kind: 'unavailable', inputId };
+      // A limit the bot's own destination reached: retryable, so not noted as an outcome.
+      if (outcome.dailyLimit) return { kind: 'daily_limit', inputId, limit: outcome.dailyLimit.limit ?? 'inputs', retryAfterSeconds: outcome.dailyLimit.retryAfterSeconds };
       if (outcome.nothing) {
         // Noted first, so a retry of the same input does not redo the work.
-        this.#ledger.mark(username, kind, inputId, { outcome: outcome.nothing });
+        this.#ledger.mark(username, kind, inputId, { outcome: outcome.nothing, ...(outcome.failure && { failure: outcome.failure }) });
         if (outcome.notify) {
           try {
             await outcome.notify();
@@ -208,7 +214,7 @@ export class QuickInputIntake {
             this.#logger.warn?.(`${this.#events}.apologyFailed`, { ...this.#describe(input), error: error?.message });
           }
         }
-        return { kind: outcome.nothing, inputId };
+        return { kind: outcome.nothing, inputId, ...(outcome.failure && { failure: outcome.failure }) };
       }
 
       state = outcome.state ?? {};

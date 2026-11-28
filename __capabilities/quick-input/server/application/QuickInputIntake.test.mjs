@@ -249,3 +249,22 @@ test('a record written before acknowledgements existed answers a duplicate with 
   assert.deepEqual(await intake.execute(input()), { kind: 'duplicate', inputId: 'i1' });
   assert.equal(calls.process.length, 0);
 });
+
+test('a refusal can carry a failure word, kept for a retry', async () => {
+  const { intake, calls } = build({ outcome: { nothing: 'unusable_input', failure: 'not-castable' } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'unusable_input', inputId: 'i1', failure: 'not-castable' });
+  assert.deepEqual(await intake.execute(input()), { kind: 'unusable_input', inputId: 'i1', failure: 'not-castable' });
+  assert.equal(calls.process.length, 1);
+});
+
+test('a refusal with no failure word answers exactly as before', async () => {
+  const { intake } = build({ outcome: { nothing: 'unusable_input' } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'unusable_input', inputId: 'i1' });
+});
+
+test('a limit the bot itself reached answers daily_limit, and is not noted (it may be sent again)', async () => {
+  const { intake, calls } = build({ outcome: { dailyLimit: { limit: 'inputs', retryAfterSeconds: 4200 } } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'daily_limit', inputId: 'i1', limit: 'inputs', retryAfterSeconds: 4200 });
+  assert.deepEqual(await intake.execute(input()), { kind: 'daily_limit', inputId: 'i1', limit: 'inputs', retryAfterSeconds: 4200 });
+  assert.equal(calls.process.length, 2);
+});

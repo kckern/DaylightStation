@@ -5,8 +5,8 @@
  * A handler (registered by the app that owns that kind of thing):
  *   kind                         'video', ...
  *   matches(url) -> boolean
- *   accept({ url, target, username, inputId, origin? }) -> summary   (returns at once; work runs on;
- *                                origin: who asked, for a link played from the household site)
+ *   accept({ url, target, username, inputId, origin? }) -> summary | Promise<summary>   (returns at once;
+ *                                work runs on; origin: who asked, for a link played from the household site)
  *   status(jobId) -> object|null (or a Promise)     (optional)
  *   media(jobId) -> opaque media resource|null      (optional)
  *   thumbnail(jobId) -> { contentType, body }|null  (optional)
@@ -21,15 +21,15 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { sharedUrlIn, redactUrls } from '../domain/sharePolicy.mjs';
+import { sharedUrlIn, redactUrls, stripTrackingParams } from '../domain/sharePolicy.mjs';
 
 /** Shares older than this are refused (the phone queued them while offline). */
 export const SHARE_MAX_AGE_MS = 10 * 60_000;
 
 export class ShareRouter {
-  #handlers; #logger; #clock; #maxAgeMs;
+  #handlers; #logger; #clock; #maxAgeMs; #gateway;
 
-  constructor({ handlers = [], logger = console, clock = Date.now, maxAgeMs = SHARE_MAX_AGE_MS } = {}) {
+  constructor({ handlers = [], gateway = null, logger = console, clock = Date.now, maxAgeMs = SHARE_MAX_AGE_MS } = {}) {
     for (const h of handlers) {
       if (typeof h?.matches !== 'function' || typeof h?.accept !== 'function') throw new Error('share handler needs matches and accept');
     }
@@ -37,31 +37,54 @@ export class ShareRouter {
     this.#logger = logger;
     this.#clock = clock;
     this.#maxAgeMs = maxAgeMs;
+    this.#gateway = gateway;
   }
+
+  /** The destinations for what nothing can cast (a ShareGateway), or null. */
+  get gateway() { return this.#gateway; }
 
   /**
    * @param {Date|null} [input.capturedAt] - when the phone captured the share, when believed
    * @param {object|null} [input.origin] - who asked for the load, when not a phone's share (the household site)
-   * @returns {{ routed: true, summary: object }|{ routed: false, reason: 'no_url'|'no_handler'|'stale' }}
+   * `target` is a screen, `phone`, or a destination id of the gateway (`journal`): a destination
+   * takes the shared text verbatim whatever it is; a screen takes only what a handler casts.
+   * @returns {Promise<{ routed: true, summary: object }|{ routed: false, reason: 'not_castable'|'stale'|'unavailable'|'unknown_user' }>}
    */
-  route({ text, target, username, capturedAt = null, inputId = null, origin = null }) {
-    if (capturedAt instanceof Date && this.#clock() - capturedAt.getTime() > this.#maxAgeMs) {
+  async route({ text, target, username, capturedAt = null, inputId = null, origin = null }) {
+    // A screen refuses a share made long ago (it would start as a surprise); a destination takes it at
+    // its own age limit, a note having none.
+    const isDestination = Boolean(this.#gateway?.has(target));
+    const maxAge = isDestination ? this.#gateway.maxAgeMs(target) : this.#maxAgeMs;
+    if (maxAge != null && capturedAt instanceof Date && this.#clock() - capturedAt.getTime() > maxAge) {
       this.#logger.info?.('share.stale', { target, ageS: Math.round((this.#clock() - capturedAt.getTime()) / 1000) });
       return { routed: false, reason: 'stale' };
     }
     const url = sharedUrlIn(text);
-    if (!url) return { routed: false, reason: 'no_url' };
-    const handler = this.#handlers.find((h) => h.matches(url));
+    if (isDestination) {
+      // Tracking parameters are shed on the way in; the rest of a link stays exactly as shared.
+      const clean = stripTrackingParams(text);
+      const delivered = await this.#gateway.deliver(target, { text: clean, url: url ? sharedUrlIn(clean) : null }, { username, inputId, capturedAt });
+      if (!delivered?.ok) return { routed: false, reason: delivered?.reason ?? 'unavailable', ...(delivered?.retryAfterSeconds && { retryAfterSeconds: delivered.retryAfterSeconds }) };
+      const { ok, reason, ...rest } = delivered;
+      this.#logger.info?.('share.routed', { kind: target, target });
+      return { routed: true, summary: { kind: target, ok: true, ...rest } };
+    }
+    const handler = url ? this.#handlers.find((h) => h.matches(url)) : null;
     if (!handler) {
       // The host only: the rest of a shared link can say who or what it is about.
       let host = null;
-      try { host = new URL(url).hostname; } catch { /* not reached: sharedUrlIn parsed it */ }
+      try { host = url ? new URL(url).hostname : null; } catch { /* not reached: sharedUrlIn parsed it */ }
       this.#logger.info?.('share.unrouted', { host });
-      return { routed: false, reason: 'no_handler' };
+      return { routed: false, reason: 'not_castable' };
     }
-    const summary = handler.accept({ url, target, username, inputId, ...(origin ? { origin } : {}) });
+    const summary = await handler.accept({ url, target, username, inputId, ...(origin ? { origin } : {}) });
     this.#logger.info?.('share.routed', { kind: handler.kind, target });
     return { routed: true, summary };
+  }
+
+  /** Whether a handler casts this link (so the share sheet shows a screen picker, not a destination). */
+  canCast(url) {
+    return Boolean(url) && this.#handlers.some((h) => h.matches(url));
   }
 
   /**

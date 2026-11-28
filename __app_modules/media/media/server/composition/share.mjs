@@ -17,13 +17,13 @@ import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.m
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
 import { fetchYouTubeOEmbed } from '#adapters/content/media/youtube/YouTubeOEmbed.mjs';
-import { fetchShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
+import { fetchShareImage, probeShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
 import { YtDlpFetchServiceAdapter } from '#adapters/video/YtDlpFetchServiceAdapter.mjs';
 import { LocalVideoFetcher } from '#adapters/video/LocalVideoFetcher.mjs';
 import { FailoverVideoFetcher } from '#adapters/video/FailoverVideoFetcher.mjs';
 import { ShareJobs } from '../application/share/ShareJobs.mjs';
-import { PlaySharedVideo } from '../application/share/PlaySharedVideo.mjs';
+import { PlaySharedVideo, SHARE_QUICKSTART_MIN_SEC } from '../application/share/PlaySharedVideo.mjs';
 import { provenancePolicy } from './provenance.mjs';
 
 /** Container-local: not a mount, so not synced, and gone with the container. */
@@ -105,9 +105,14 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
   let pipedImageHosts = [];
   try { pipedImageHosts = pipedHost ? [new URL(pipedHost).hostname] : []; } catch { pipedImageHosts = []; }
 
+  // `share/config.yml` `quickstart.minDurationSec`: a video at least this long starts from the stream.
+  const configured = Number(configService.getHouseholdAppConfig?.(null, 'share')?.quickstart?.minDurationSec);
+  const quickstartMinSec = Number.isFinite(configured) && configured > 0 ? configured : SHARE_QUICKSTART_MIN_SEC;
+
   const handler = new PlaySharedVideo({
+    quickstartMinSec,
     jobs: new ShareJobs(),
-    sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger })],
+    sources: [new YouTubeSharedVideoSource({ fetcher, probeImage: probeShareImage, metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger })],
     screens,
     notify,
     presentation,
