@@ -352,4 +352,25 @@ public class ResolverTest {
         assertEquals("plex:702", r.tracks.get(r.startIndex).id);
         assertFalse("the audio-only profile is never asked for a video tap", api.calls.contains("queue plex:700"));
     }
+
+    private static final String PLAYLIST = "{\"items\":["
+            + "{\"contentId\":\"share:pl-1a2b3c4d:0\",\"title\":\"One\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/0/media\",\"duration\":100},"
+            + "{\"contentId\":\"share:pl-1a2b3c4d:1\",\"title\":\"Two\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/1/media\",\"duration\":100},"
+            + "{\"contentId\":\"share:pl-1a2b3c4d:2\",\"title\":\"Three\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/2/media\",\"duration\":100}]}";
+
+    @Test public void aPlaylistShareResolvesToItsWholeQueueThroughTheGenericPath() throws Exception {
+        // The play route answers the playlist's first item for the container id: the generic rule queues the whole container.
+        api.responses.put("play share:pl-1a2b3c4d?resume=false", "{\"contentId\":\"share:pl-1a2b3c4d:0\",\"title\":\"One\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/0/media\"}");
+        api.responses.put("play share:pl-1a2b3c4d", "{\"contentId\":\"share:pl-1a2b3c4d:0\",\"title\":\"One\",\"mediaType\":\"video\",\"mediaUrl\":\"/api/v1/share/playlists/pl-1a2b3c4d/items/0/media\"}");
+        api.responses.put("queueUnfiltered share:pl-1a2b3c4d", PLAYLIST);
+        api.responses.put("queue share:pl-1a2b3c4d", PLAYLIST);
+        Resolver.Resolved r = Resolver.resolve(Arrays.asList("p:share:pl-1a2b3c4d"), -1, false, api, backend, "s", false, true);
+        assertEquals("every item of the playlist, each to resolve its own media when reached", 3, r.tracks.size());
+        assertEquals("share:pl-1a2b3c4d:0", r.tracks.get(0).id);
+        assertEquals("share:pl-1a2b3c4d:2", r.tracks.get(2).id);
+        assertTrue("video, so no audio-only rendition", r.tracks.get(1).video);
+        assertTrue(r.tracks.get(1).url.endsWith("/api/v1/share/playlists/pl-1a2b3c4d/items/1/media"));
+        assertEquals(0, r.startIndex);
+        assertTrue("a share is ephemeral: no progress, no list remembered", Ephemeral.isShare("share:pl-1a2b3c4d:1"));
+    }
 }

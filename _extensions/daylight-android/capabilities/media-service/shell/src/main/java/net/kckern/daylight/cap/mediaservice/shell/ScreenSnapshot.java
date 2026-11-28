@@ -35,6 +35,9 @@ final class ScreenSnapshot {
         final String channel, provider;
         /** The item's landscape art when the snapshot carries it ("backdrop"); "" when it does not. */
         String backdrop = "";
+        /** A playlist item's place (the queue item's {@code playlist:{id,index,count,title}}): count 0 when it is not one. */
+        String playlistId = "", playlistTitle = "";
+        int playlistIndex, playlistCount;
 
         Entry(String queueItemId, String contentId, String title, String thumbnail, long durationMs) {
             this(queueItemId, contentId, title, thumbnail, durationMs, "", "", "");
@@ -149,6 +152,13 @@ final class ScreenSnapshot {
                     seconds(best.opt("duration"), seconds(item.opt("duration"), -1)),
                     first(best, item, "format"), first(best, item, "channel"), first(best, item, "provider"));
             made.backdrop = first(best, item, "backdrop");
+            JSONObject pl = best.optJSONObject("playlist") != null ? best.optJSONObject("playlist") : item.optJSONObject("playlist");
+            if (pl != null) {
+                made.playlistId = pl.optString("id", "");
+                made.playlistTitle = pl.optString("title", "");
+                made.playlistIndex = pl.optInt("index", 0);
+                made.playlistCount = pl.optInt("count", 0);
+            }
             entries.add(made);
             if (playing) currentIndex = entries.size() - 1;
         }
@@ -202,7 +212,12 @@ final class ScreenSnapshot {
             case ERROR: return "Home could not answer for " + screenName;
             case IDLE: return "Nothing playing on " + screenName;
             // A note says why playback stopped ("Paused by Phone"); while the screen plays it is history.
-            default: return "playing".equals(state) ? "" : pausedWords(noteLine(startedHere), noteKind, screenName);
+            default: {
+                // A skip to the next item of a YouTube playlist whose job is not playing yet: the item and its place.
+                String skip = playlistStarting();
+                if (!skip.isEmpty()) return skip;
+                return "playing".equals(state) ? "" : pausedWords(noteLine(startedHere), noteKind, screenName);
+            }
         }
     }
 
@@ -213,6 +228,19 @@ final class ScreenSnapshot {
     static String pausedWords(String line, String noteKind, String screenName) {
         if (!"paused".equals(noteKind) || line == null || line.isEmpty()) return line;
         return line.toLowerCase(java.util.Locale.ROOT).contains("phone") ? "Paused from this phone" : "Paused on " + screenName;
+    }
+
+    /**
+     * "Starting “Three” · 3 of 24" while the screen has moved on to an item of a playlist and is still loading it
+     * (its job is being made: no picture yet); "" otherwise.
+     */
+    String playlistStarting() {
+        Entry e = currentEntry();
+        if (e == null || e.playlistCount <= 0) return "";
+        boolean loading = "loading".equals(state) || "buffering".equals(state) || "stalled".equals(state);
+        if (!loading) return "";
+        String place = (e.playlistIndex + 1) + " of " + e.playlistCount;
+        return e.title.isEmpty() ? "Starting \u00b7 " + place : "Starting \u201c" + e.title + "\u201d \u00b7 " + place;
     }
 
     static boolean isVideoFormat(String format) {

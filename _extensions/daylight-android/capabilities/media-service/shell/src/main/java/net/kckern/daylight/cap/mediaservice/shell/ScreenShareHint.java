@@ -77,6 +77,11 @@ final class ScreenShareHint {
 
     /** The by-line of a remote item: what the snapshot says ("channel · Provider"), else the hand-off's, else the screen's name. */
     static String byline(ScreenSnapshot.Entry e, String screenName) {
+        // An item of a playlist names its playlist and its place: "3 of 24 \u00b7 Piano lessons".
+        if (e.playlistCount > 0) {
+            String place = (e.playlistIndex + 1) + " of " + e.playlistCount;
+            return e.playlistTitle.isEmpty() ? place : place + " \u00b7 " + e.playlistTitle;
+        }
         if (!e.channel.isEmpty()) {
             String p = providerName(e.provider);
             return p.isEmpty() ? e.channel : e.channel + " \u00b7 " + p;

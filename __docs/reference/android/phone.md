@@ -1767,6 +1767,14 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Playlists on screens and on this phone (shell 263).** On This phone a playlist plays through the generic container
+  path, no new resolver: the play request `p:share:pl-<id>` makes the play route answer the playlist's first item, so
+  `Resolver` queues the whole container from `GET /api/v1/queue/share:pl-<id>` (every item `share:pl-<id>:<i>`, video,
+  each with its own `/share/playlists/<pl>/items/<i>/media` URL that the backend resolves when reached; a share is
+  ephemeral by its id). A screen's queue entry carries `playlist:{id,index,count,title}`: the remote's second line reads
+  "3 of 24 · <playlist title>" (`ScreenShareHint.byline`), and a skip to an item whose job is still loading reads
+  "Starting “<title>” · 3 of 24" on the status line (`ScreenSnapshot.playlistStarting`). Not done: a full Starting frame
+  (progress bar, landing on the position advancing) for a skip: the status line only.
 - **Following a playlist share (shell 262).** A playlist is `pl-` and eight hex digits; the send answer's
   `share:{kind:'playlist', playlistId}` is the hand-off's id (`ShareStart` and `ShareHandoff` accept both `s<12hex>` and
   `pl-<8hex>`, and `share:pl-<8hex>` as a content id). The payload's `share-status` op takes a playlist id (and `held`,
