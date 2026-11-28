@@ -545,15 +545,45 @@ queue-add event's `kind` follows the same rule. What it changes:
   deck (its controls stay in place); the bottom row and the seek bar are the ordinary ones.
   Hidden for a video (`Chrome`): the waveform (the bar is the plain position bar and the levels
   are not asked for), the quality line, the lyrics badge and button, chapters (a later task) and
-  swipe-the-cover-to-skip. A swipe down on the picture still closes the sheet.
+  swipe-the-cover-to-skip. A swipe down on the picture closes the sheet in the portrait stage only (not in
+  landscape, fullscreen or the small window).
+- **Landscape and fullscreen** (`VideoLayout`). The activity declares
+  `configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"`, so a
+  rotation does not recreate it: the controller, the surface and the position stay, and
+  `onConfigurationChanged` re-themes and lays out again. A video in a landscape window is
+  fullscreen at once (`LANDSCAPE_FULL`): the picture fills the window aspect-fitted on black, the
+  status and navigation bars go (`WindowInsetsController`, the system UI flags before Android 11;
+  a swipe from the edge shows them for a moment), and the top bar and the deck lie over the
+  picture on a fade of the page color, with the title lines and the status line left out. They
+  hide by themselves 3 s after the last touch while it plays; a tap on the picture brings them
+  back or hides them; paused, they stay. In portrait a flat fullscreen icon in the picture's
+  corner ("Fullscreen" / "Exit fullscreen") asks for sensor-landscape and keeps asking while
+  fullscreen is wanted (a reset straight after the turn would turn a phone held upright back);
+  leaving asks for portrait and releases the request once the window is portrait. A tall video
+  (width below height) fills a portrait window with the same icon, no turn. Music and spoken
+  word keep today's layout in every window. The queue, the lyrics and the D-pad also leave the
+  fullscreen layout (it is the cover stage's).
+- **Picture-in-picture** (`VideoLifecycle`, `PipParams`; `supportsPictureInPicture`). `media.videoBackground`
+  says what leaving does to a video that is playing (home, recents): `pip` (default) floats it in
+  the small window (the aspect ratio of the picture, clamped to 1:2.39 to 2.39:1; on Android 12 and
+  later auto-enter is on while a video plays under this setting), `pause` pauses it, `audio` lets the
+  sound go on and the picture detaches as before. Where the phone will not float it (before
+  Android 8, the feature off) `pip` pauses. A paused video, music and spoken word are left alone.
+  The window shows only the picture, with a Play/Pause action that sends the media session's own
+  media button to `DaylightMediaService` (no receiver was added); tapping the window returns to Now
+  playing; closing it (the activity stops while in the window and was never resumed) pauses the
+  video.
+- **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
+  in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
   (through the queue player) by `syncVideoSurface`: right after every successful connect and on
   every render while a video is current, and only when the controller offers
   `COMMAND_SET_VIDEO_SURFACE`. It is cleared (`clearVideoSurfaceView`) in `disconnect()` before the
   controller is released (so `onStop` detaches it; the item goes on playing as audio), and when the
   item stops being a video or the target becomes a screen. A surface binds to one controller at a
-  time, and a rotation builds a new activity and controller, so the new surface attaches again
-  after each connect. If the first-frame event is missed, a poster over a playing, sized video
+  time. A rotation no longer recreates Now playing (see **Landscape and fullscreen**), but a
+  recreation for another reason (process death) builds a new activity and controller, so the new
+  surface attaches again after each connect. If the first-frame event is missed, a poster over a playing, sized video
   gives way after 2 s (`VideoStage.ASSUME_FRAME_MS`).
 - **The mini player and the notification** carry a video's title and cover like any item;
   `NowPlayingNote.Entry` has no lyrics or waveform fields, so there is nothing music-only to
@@ -2123,6 +2153,7 @@ removed.
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `media.videoBackground` | `pip` | What leaving Now playing does to a playing video: `pip` (float it in a small window; pauses where the phone cannot), `pause`, or `audio` (sound only, no picture) |
 | `media.crossfadeSec` | 4 | Crossfade between songs on this phone, seconds (0–12, 0 = off): the household default; the person's choice in Now playing's ⋮ wins |
 | `media.downloadCapMb` | 4096 | The most downloads may take, in MB (0 for no cap). The limit that applies is never more than the free space minus 2 GB |
 | `media.downloadOnCellular` | false | Whether downloads may use mobile data. Off: they wait for Wi-Fi (Use mobile data once lets what is waiting go now) |

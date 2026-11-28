@@ -1,0 +1,75 @@
+package net.kckern.daylight.cap.mediaservice.shell;
+
+/**
+ * How Now playing lays out a video: the stage's geometry for the window it is in. Pure.
+ *
+ * <p>PORTRAIT_STAGE is today's layout (the cover's frame, 16:9 for a video; also what music
+ * and spoken word keep in any window). LANDSCAPE_FULL: the picture fills the window,
+ * aspect-fitted, with the top bar and the transport laid over it (they hide after
+ * {@link #AUTO_HIDE_MS} while it plays, a tap brings them back) and the system bars out of
+ * the way. A tall video can also be fullscreen in a portrait window by the user's flag.
+ * PIP: the picture alone, in the small window.
+ */
+final class VideoLayout {
+    private VideoLayout() { }
+
+    enum Mode {
+        PORTRAIT_STAGE, LANDSCAPE_FULL, PIP;
+
+        /** The status and navigation bars are out of the way. */
+        boolean immersive() { return this != PORTRAIT_STAGE; }
+
+        /** The top bar and the deck are drawn over the picture, not beside it. */
+        boolean overlaysControls() { return this == LANDSCAPE_FULL; }
+
+        /** Nothing but the picture. */
+        boolean hidesAllChrome() { return this == PIP; }
+
+        /** Swipe down to close is for the portrait sheet: it would fight a tap on the picture here. */
+        boolean allowsDismissSwipe() { return this == PORTRAIT_STAGE; }
+    }
+
+    /** What the fullscreen button does from where the window is. */
+    enum Toggle { ENTER_LANDSCAPE, EXIT_LANDSCAPE, ENTER_PORTRAIT_FULL, EXIT_PORTRAIT_FULL }
+
+    /** The orientation Now playing asked of the system and has not yet released. */
+    enum Request { NONE, LANDSCAPE, PORTRAIT }
+
+    /** The controls over the picture hide this long after the last touch. */
+    static final long AUTO_HIDE_MS = 3000;
+
+    /**
+     * The stage's geometry. {@code fullscreen} is the user's flag; it fills a portrait window
+     * only for a tall video (a wide one waits for the window to turn); the size is the
+     * picture's (0 when not known yet: taken as wide).
+     */
+    static Mode of(String kind, boolean landscape, boolean fullscreen, boolean pip, int width, int height) {
+        if (!MediaKind.VIDEO.equals(kind)) return Mode.PORTRAIT_STAGE;
+        if (pip) return Mode.PIP;
+        if (landscape) return Mode.LANDSCAPE_FULL;
+        return fullscreen && tall(width, height) ? Mode.LANDSCAPE_FULL : Mode.PORTRAIT_STAGE;
+    }
+
+    /** What the button asks for: from landscape, back to portrait; from portrait, landscape (a tall video: just the full window). */
+    static Toggle toggle(boolean landscape, boolean fullscreen, int width, int height) {
+        if (landscape) return Toggle.EXIT_LANDSCAPE;
+        if (tall(width, height)) return fullscreen ? Toggle.EXIT_PORTRAIT_FULL : Toggle.ENTER_PORTRAIT_FULL;
+        // A wide picture in a portrait window with the flag set is a turn not yet made: tapping again cancels it.
+        return fullscreen ? Toggle.EXIT_LANDSCAPE : Toggle.ENTER_LANDSCAPE;
+    }
+
+    /**
+     * Whether the orientation request can be dropped (back to "whatever the sensor says"). A
+     * portrait request is dropped once the window is portrait; never straight after setting
+     * it (the fix Jellyfin's player carries). A landscape request is held while fullscreen
+     * is wanted: dropping it would turn a phone held upright straight back.
+     */
+    static boolean releaseRequest(Request asked, boolean landscapeNow) {
+        return asked == Request.PORTRAIT && !landscapeNow;
+    }
+
+    /** The overlaid controls fade out on their own only while the picture plays. */
+    static boolean autoHides(Mode mode, boolean playing) { return mode.overlaysControls() && playing; }
+
+    private static boolean tall(int width, int height) { return width > 0 && height > 0 && width < height; }
+}

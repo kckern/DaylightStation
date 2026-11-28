@@ -55,6 +55,8 @@ public final class MediaServiceCapability implements Capability {
     static final String DOWNLOAD_CAP_MB = "media.downloadCapMb";
     /** Crossfade between songs on this phone, seconds (0 = off): the household default; the person's choice in Now playing wins. */
     static final String CROSSFADE_SEC = "media.crossfadeSec";
+    /** Leaving Now playing while a video plays: pip (float it, the default), pause, or audio (sound only). */
+    static final String VIDEO_BACKGROUND = "media.videoBackground";
     static final String DOWNLOAD_ON_CELLULAR = "media.downloadOnCellular";
     /** A kept book is removed a day after it is finished (with Undo for a day). Off by default. */
     static final String REMOVE_FINISHED = "media.removeFinished";
@@ -149,6 +151,8 @@ public final class MediaServiceCapability implements Capability {
         core.settings().declare(PLAY_ON_TARGET, SettingsRegistry.Type.BOOLEAN, false, null);
         core.settings().declare(DOWNLOAD_CAP_MB, SettingsRegistry.Type.INTEGER, 4096, SettingsRegistry.range(0, 512_000));
         core.settings().declare(CROSSFADE_SEC, SettingsRegistry.Type.INTEGER, 4, SettingsRegistry.range(0, 12));
+        core.settings().declare(VIDEO_BACKGROUND, SettingsRegistry.Type.STRING, "pip",
+                value -> "pip".equals(value) || "pause".equals(value) || "audio".equals(value) ? null : "media.videoBackground: pip, pause or audio");
         core.settings().declare(DOWNLOAD_ON_CELLULAR, SettingsRegistry.Type.BOOLEAN, false, null);
         core.settings().declare(REMOVE_FINISHED, SettingsRegistry.Type.BOOLEAN, false, null);
         core.settings().declare(REMOVE_FINISHED_AFTER, SettingsRegistry.Type.INTEGER, 1440, SettingsRegistry.range(1, 100_000));
@@ -511,7 +515,8 @@ public final class MediaServiceCapability implements Capability {
                         .put("homeDown", health.down(clock.getAsLong())));
             }
             if ("playerRules".equals(op)) {
-                return new Outcome(200, Replies.ok().put("crossfadeSec", (Integer) core.settings().get(CROSSFADE_SEC)));
+                return new Outcome(200, Replies.ok().put("crossfadeSec", (Integer) core.settings().get(CROSSFADE_SEC))
+                        .put("videoBackground", (String) core.settings().get(VIDEO_BACKGROUND)));
             }
             if ("downloadRules".equals(op)) {
                 return new Outcome(200, Replies.ok().put("capMb", (Integer) core.settings().get(DOWNLOAD_CAP_MB))

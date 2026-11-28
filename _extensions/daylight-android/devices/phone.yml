@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 229, versionName: "0.1-phone.229" }
+shell: { versionCode: 230, versionName: "0.1-phone.230" }
 # The household site's host, so an https link to it (in a relayed push, say) can open in
 # the app. Private: resolved from `placeholders:` when this device's manifest is built.
 appLinks: { host: "{phone_link_host}" }
@@ -118,6 +118,10 @@ defaults:
   # Crossfade between songs (music only; never inside an album played in order, never for
   # books or talks), seconds; 0 is off. The person's choice in Now playing's menu wins.
   media.crossfadeSec: 4
+  # Leaving Now playing (home, recents) while a video plays: pip floats it in a small
+  # window, pause pauses it, audio lets the sound go on with no picture. Where the phone
+  # cannot float it, pip pauses.
+  media.videoBackground: pip
   # The apps that may connect to the media session beside this app and the system (a
   # car, an assistant): "package=sha256 of its signing certificate", comma-separated.
   # Signer verified on the Play-installed Android Auto app. The package must also

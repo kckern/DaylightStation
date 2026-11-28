@@ -308,6 +308,11 @@ public class DaylightMediaService extends MediaLibraryService {
                 if (rules.optBoolean("ok", false) && rules.has("crossfadeSec")) {
                     CrossfadeEngine.rememberDefault(this, rules.optInt("crossfadeSec", Crossfade.DEFAULT_SEC));
                 }
+                // What leaving Now playing does to a playing video (media.videoBackground); Now playing reads it.
+                if (rules.optBoolean("ok", false) && rules.has("videoBackground")) {
+                    getSharedPreferences(CrossfadeEngine.PREFS, MODE_PRIVATE).edit()
+                            .putString("videoBackground", VideoLifecycle.setting(rules.optString("videoBackground"))).apply();
+                }
             } catch (Exception keepLast) { /* the last default stays */ }
         });
 
