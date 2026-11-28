@@ -1372,3 +1372,69 @@ describe('PlaySharedVideo: the heights the screen compares before swapping to th
     expect(await useCase.status(a.jobId)).toMatchObject({ fileReady: true, fileHeight: 1080, streamHeight: null });
   });
 });
+
+describe('PlaySharedVideo: the background fetch and the screen (review)', () => {
+  const LONG = 'https://video.example/v/long';
+  const src = () => gatedSource({ durations: { long: 6980 }, stream: 'youtube:abc' });
+  const tick = (scheduled) => scheduled.filter((x) => x.ms === 10_000).forEach((x) => x.fn());
+
+  it('a screen still waking (showing what was there before) never abandons the fetch; only after it was seen on the share', async () => {
+    const source = src();
+    let shown = 'plex:the-programme-before';
+    const { useCase, scheduled } = build({ source, stallMs: 30_000, current: () => shown });
+    useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    tick(scheduled);                                         // still the old programme: not "moved on"
+    expect(source.cancel).not.toHaveBeenCalled();
+    expect((await useCase.status('s000000000001')).backgroundFetch).toBe('running');
+  });
+
+  it('seen on the share once, then something else: the fetch is cancelled and the job says so', async () => {
+    const source = src();
+    let shown = 'plex:before';
+    const { useCase, scheduled } = build({ source, stallMs: 30_000, current: () => shown });
+    const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    shown = `share:${jobId}`;
+    tick(scheduled);                                         // seen playing the share
+    expect(source.cancel).not.toHaveBeenCalled();
+    shown = 'plex:something-else';
+    scheduled.filter((x) => x.ms === 10_000 || x.ms === 15_000 || x.ms < 10_000).forEach((x) => x.fn());
+    expect(source.cancel).toHaveBeenCalledWith(jobId);
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming', quickstart: true, backgroundFetch: 'cancelled' });
+  });
+
+  it('backgroundFetch says running, ready, failed or cancelled; null when not a quickstart', async () => {
+    const running = src();
+    const a = build({ source: running });
+    const j = a.useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    expect((await a.useCase.status(j.jobId)).backgroundFetch).toBe('running');
+    running.calls[0].done();
+    await flush();
+    expect((await a.useCase.status(j.jobId)).backgroundFetch).toBe('ready');
+
+    const bad = src();
+    const b = build({ source: bad });
+    const k = b.useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    bad.calls[0].done({ kind: 'failed', error: 'x', reason: 'error' });
+    await flush();
+    expect(await b.useCase.status(k.jobId)).toMatchObject({ state: 'streaming', backgroundFetch: 'failed' });
+
+    const short = build({ source: gatedSource({ durations: { short: 60 } }) });
+    const s = short.useCase.accept({ url: 'https://video.example/v/short', target: 'tv' });
+    await flush();
+    expect((await short.useCase.status(s.jobId)).backgroundFetch).toBeNull();
+  });
+
+  it('a stalled background fetch ends as cancelled (the screen stops polling)', async () => {
+    const source = src();
+    const { useCase, scheduled, advance } = build({ source, stallMs: 30_000 });
+    const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    advance(31_000);
+    tick(scheduled);
+    expect((await useCase.status(jobId)).backgroundFetch).toBe('cancelled');
+  });
+});

@@ -38,7 +38,7 @@ export class ShareJobs {
     const now = this.#clock();
     const job = {
       id, provider, sourceId, sourceUrl, target, username, inputId,
-      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null,
+      retries: 0, retriedAs: null, generation: 0, supersededBy: null, held: null, quickstart: false, fileReady: false, fileHeight: null, streamHeight: null, backgroundFetch: null, seenOnScreen: false,
       state: 'downloading', progress: 0, progressAt: now,
       title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       failure: null, failedStage: null,
@@ -113,15 +113,29 @@ export class ShareJobs {
   quickstart(id, streamContentId) {
     const job = this.#jobs.get(id);
     if (!job || job.state !== 'downloading') return false;
-    Object.assign(job, { state: 'streaming', quickstart: true, streamContentId, updatedAt: this.#clock() });
+    Object.assign(job, { state: 'streaming', quickstart: true, backgroundFetch: 'running', streamContentId, updatedAt: this.#clock() });
     return true;
+  }
+
+  /** How the background fetch of a quickstart job ended: 'failed' (it errored) or 'cancelled' (we stopped it). */
+  backgroundEnded(id, how) {
+    const job = this.#jobs.get(id);
+    if (!job?.quickstart || job.fileReady || job.backgroundFetch !== 'running') return;
+    job.backgroundFetch = how;
+    job.updatedAt = this.#clock();
+  }
+
+  /** The screen has been seen playing this share (its session said so): only then may "it moved on" mean anything. */
+  seenOnScreen(id) {
+    const job = this.#jobs.get(id);
+    if (job) job.seenOnScreen = true;
   }
 
   /** The background file is done: recorded, playback is NOT interrupted (the stream keeps playing). */
   fileReady(id, { media, title = null, duration = null, height = null }) {
     const job = this.#jobs.get(id);
     if (!job || job.state !== 'streaming' || !job.quickstart) return false;
-    Object.assign(job, { fileReady: true, fileHeight: Number.isFinite(height) && height > 0 ? height : null, media, progress: 1, title: title ?? job.title, duration: duration ?? job.duration, updatedAt: this.#clock() });
+    Object.assign(job, { fileReady: true, backgroundFetch: 'ready', fileHeight: Number.isFinite(height) && height > 0 ? height : null, media, progress: 1, title: title ?? job.title, duration: duration ?? job.duration, updatedAt: this.#clock() });
     return true;
   }
 

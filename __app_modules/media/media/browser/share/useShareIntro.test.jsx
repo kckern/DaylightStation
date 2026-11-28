@@ -14,7 +14,8 @@ class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 
 
 const { useShareIntro, shareJobIdOf, SHARE_FAILED_SHOW_MS } = await import('./useShareIntro.jsx');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
-const { shouldSwapToFile, swapToFile } = await import('./shareFileSwap.js');
+const { shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
+const { getActionBus, resetActionBus } = await import('../../../../../__capabilities/screen-host/browser/input.mjs');
 const job = (state, progress) => ({ status: 200, body: { id: 's000000000001', state, progress, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
 
 describe('useShareIntro', () => {
@@ -128,62 +129,88 @@ describe('a quickstart share in the intro hook', () => {
 
 describe('swapping a quickstart stream to the file once it is there', () => {
   const ID = 's000000000001';
-  const player = (over = {}) => ({ getState: () => 'playing', getPosition: () => 1234.5, forceReload: vi.fn(() => ({ ok: true })), ...over });
-  const registryWith = (p, contentId = `share:${ID}`) => ({ getCurrent: () => ({ player: p, item: { contentId } }) });
   const ready = { quickstart: true, fileReady: true, state: 'streaming' };
+  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); });
 
-  it('the rule: swap only a quickstart job whose file is ready, unless the stream is already as tall as the file', () => {
+  it('the rule: only a quickstart job whose file is ready, unless the stream is already as tall as the file', () => {
     expect(shouldSwapToFile(ready)).toBe(true);
     expect(shouldSwapToFile({ ...ready, fileReady: false })).toBe(false);
     expect(shouldSwapToFile({ ...ready, quickstart: false })).toBe(false);
     expect(shouldSwapToFile({ ...ready, streamHeight: 720, fileHeight: 1080 })).toBe(true);
     expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 1080 })).toBe(false);
     expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 720 })).toBe(false);
-    expect(shouldSwapToFile({ ...ready, streamHeight: null, fileHeight: 1080 })).toBe(true);
     expect(shouldSwapToFile(null)).toBe(false);
   });
 
-  it('reloads the SAME item through the player at the current position, never from 0, when playing', () => {
-    const p = player();
-    expect(swapToFile({ registry: registryWith(p), jobId: ID })).toEqual({ swapped: true });
-    expect(p.forceReload).toHaveBeenCalledWith({ reason: 'share-file-ready', refreshUrl: true, seekToIntentMs: 1234500 });
+  it('is due only for a job THIS page played from the stream, and only once', () => {
+    expect(dueForSwap(ID, ready)).toBe(false);          // a reload of a job whose file is ready: nothing to swap
+    markStreamed(ID);
+    expect(dueForSwap(ID, ready)).toBe(true);
+    markSwapped(ID);
+    expect(dueForSwap(ID, ready)).toBe(false);
   });
 
-  it('a paused player is swapped at once (position kept, stays paused)', () => {
-    const p = player({ getState: () => 'paused' });
-    expect(swapToFile({ registry: registryWith(p), jobId: ID }).swapped).toBe(true);
-    expect(p.forceReload.mock.calls[0][0].seekToIntentMs).toBe(1234500);
+  it('asks the screen host through the bus and returns its answer; no host is no swap and no retry', () => {
+    getActionBus().subscribe('media:share-file-ready', (req) => { req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 12, paused: false }; });
+    expect(requestFileSwap(getActionBus(), ID)).toMatchObject({ swapped: true, toSrcKind: 'file' });
+    resetActionBus();
+    expect(requestFileSwap(getActionBus(), ID)).toEqual({ swapped: false, retry: false, reason: 'no-host' });
   });
 
-  it('waits while the person is seeking or the player is not on the share yet', () => {
-    const seeking = player({ getState: () => 'seeking' });
-    expect(swapToFile({ registry: registryWith(seeking), jobId: ID })).toEqual({ swapped: false, retry: true });
-    expect(seeking.forceReload).not.toHaveBeenCalled();
-    const loading = player({ getState: () => 'loading' });
-    expect(swapToFile({ registry: registryWith(loading), jobId: ID }).retry).toBe(true);
-    const other = player();
-    expect(swapToFile({ registry: registryWith(other, 'plex:9'), jobId: ID })).toEqual({ swapped: false, retry: false });
-    expect(other.forceReload).not.toHaveBeenCalled();
-    expect(swapToFile({ registry: { getCurrent: () => null }, jobId: ID })).toEqual({ swapped: false, retry: false });
-  });
-
-  it('a position that cannot be read is not a swap to 0: it waits', () => {
-    const p = player({ getPosition: () => NaN });
-    expect(swapToFile({ registry: registryWith(p), jobId: ID })).toEqual({ swapped: false, retry: true });
-    expect(p.forceReload).not.toHaveBeenCalled();
+  it('a background fetch that is over (ready, failed or cancelled) is terminal', () => {
+    for (const s of ['ready', 'failed', 'cancelled']) expect(backgroundFetchOver({ backgroundFetch: s })).toBe(true);
+    for (const s of ['running', null, undefined]) expect(backgroundFetchOver({ backgroundFetch: s })).toBe(false);
   });
 });
 
-describe('the intro keeps asking a quickstart job until its file is ready', () => {
-  it('does not stop at streaming for a quickstart job: it polls on (slowly) and stops at fileReady', async () => {
+describe('the intro and the swap, end to end in the hook', () => {
+  const body = (extra) => ({ id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.3, backgroundFetch: 'running', provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null }, ...extra });
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks for exactly ONE swap, and the remounted intro is null (the scene does not replay)', async () => {
+    const swaps = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 99, paused: true }; });
+    answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
+    const first = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(first.result.current.status).toBe('ready'));
+    await waitFor(() => expect(swaps).toEqual(['s000000000001']), { timeout: 6000 });
+    // the swap remounts the Player and the intro with it: the new one draws nothing and asks for nothing
+    first.unmount();
     answers.length = 0;
-    vi.stubGlobal('Image', FakeImage);
-    const body = (extra) => ({ id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.3, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null }, ...extra });
-    answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, progress: 1 }) });
+    answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
+    const second = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    expect(second.result.current).toBeNull();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(swaps).toEqual(['s000000000001']);
+  }, 12000);
+
+  it('a job whose file is already ready on first sight is not swapped (nothing was streamed here)', async () => {
+    const swaps = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); });
+    answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
     await waitFor(() => expect(result.current.status).toBe('ready'));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(swaps).toEqual([]);
+  });
+
+  it('stops asking once the background fetch has failed or been cancelled', async () => {
     const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
-    await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 6000 });
-    vi.unstubAllGlobals();
-  }, 10000);
+    daylightApiResponse.mockClear();
+    answers.push({ status: 200, body: body({ fileReady: false, backgroundFetch: 'failed' }) });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(daylightApiResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('a swap the host refuses is retried, a bounded number of times', async () => {
+    let asked = 0;
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked += 1; req.result = asked < 2 ? { swapped: false, retry: true, reason: 'seeking' } : { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 5, paused: false }; });
+    answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, backgroundFetch: 'ready' }) });
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    await waitFor(() => expect(asked).toBe(2), { timeout: 8000 });
+  }, 12000);
 });

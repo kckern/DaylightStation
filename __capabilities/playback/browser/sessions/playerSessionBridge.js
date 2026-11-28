@@ -587,8 +587,6 @@ export function createPlayerSessionBridge({
   const player = {
     getRecoveryIdentity: () => readHandle()?.getRecoveryIdentity?.() ?? null,
     getRecoveryTarget: () => readHandle()?.getRecoveryTarget?.() ?? null,
-    // Reload the same item at a position through the Player's own recovery (a quickstart share swapping to its file).
-    forceReload: (opts) => readHandle()?.forceMediaReload?.(opts) ?? null,
     getState,
     getPosition,
     getDuration,

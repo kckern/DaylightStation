@@ -459,6 +459,7 @@ export class PlaySharedVideo {
       supersededBy: job.supersededBy ?? null,
       quickstart: job.quickstart === true,
       fileReady: job.fileReady === true,
+      backgroundFetch: job.quickstart ? (job.backgroundFetch ?? null) : null,
       fileHeight: job.fileHeight ?? null,
       streamHeight: job.streamHeight ?? null,
       sharedBy: this.#sharerName(job),
@@ -556,8 +557,10 @@ export class PlaySharedVideo {
         if (result?.kind === 'downloaded') {
           this.#jobs.fileReady(job.id, { media: result.media, title: result.title, duration: result.duration, height: result.height });
           this.#logger.info?.('share.video.file-ready', { jobId: job.id, ms: this.#clock() - startedAt });
-        } else if (result?.reason !== 'cancelled') {
-          this.#logger.warn?.('share.video.background-fetch-failed', { jobId: job.id, reason: result?.reason ?? 'error' });
+        } else {
+          // A cancel we made already said so; any other end of the fetch is a failure of the FILE only.
+          this.#jobs.backgroundEnded(job.id, result?.reason === 'cancelled' ? 'cancelled' : 'failed');
+          if (result?.reason !== 'cancelled') this.#logger.warn?.('share.video.background-fetch-failed', { jobId: job.id, reason: result?.reason ?? 'error' });
         }
         return;
       }
@@ -571,7 +574,7 @@ export class PlaySharedVideo {
       void this.#notFetchable(job, source, result?.error || 'fetch failed', result?.reason || 'error');
     } catch (error) {
       if (this.#jobs.get(job.id)?.state === 'downloading') void this.#notFetchable(job, source, error.message, 'error');
-      else this.#logger.debug?.('share.video.background-fetch-threw', { jobId: job.id });
+      else { this.#jobs.backgroundEnded(job.id, 'failed'); this.#logger.debug?.('share.video.background-fetch-threw', { jobId: job.id }); }
     }
   }
 
@@ -646,22 +649,31 @@ export class PlaySharedVideo {
         return;
       }
       if (job.state === 'streaming' && job.quickstart && !job.fileReady && this.#fetching.has(jobId)) {
-        // The background fetch of a quickstart job: bounded like any other, but a stall only ends the
-        // fetch (the stream keeps playing; the file simply never arrives).
-        // The screen has moved on to something else: nobody will use the file.
+        // The background fetch of a quickstart job: bounded like any other, but ending it only gives up
+        // the file (the stream keeps playing; the sharer is not alerted).
+        const stop = (reason, event) => {
+          this.#logger.info?.(event, { jobId });
+          this.#jobs.backgroundEnded(jobId, 'cancelled');
+          Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});
+          return reason;
+        };
+        // The screen has moved on: nobody will use the file. Only once it has been SEEN playing the
+        // share (while it wakes it still shows what was there before, which is not "moved on").
         let shown = null;
         try { shown = this.#screens.current?.(job.target) ?? null; } catch { shown = null; }
-        if (shown && typeof shown === 'string' && shown !== `share:${jobId}` && job.target !== PHONE_TARGET) {
-          this.#logger.info?.('share.video.background-fetch-abandoned', { jobId });
-          Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});
-          return;
+        if (typeof shown === 'string' && job.target !== PHONE_TARGET) {
+          if (shown === `share:${jobId}`) {
+            if (!job.seenOnScreen) this.#jobs.seenOnScreen(jobId);
+          } else if (job.seenOnScreen) {
+            stop('moved-on', 'share.video.background-fetch-abandoned');
+            return;
+          }
         }
         if (this.#clock() - job.progressAt >= this.#stallMs) {
-          this.#logger.warn?.('share.video.background-fetch-stalled', { jobId });
-          Promise.resolve(this.#sourceOf.get(jobId)?.cancel?.(jobId)).catch(() => {});
+          stop('stalled', 'share.video.background-fetch-stalled');
           return;
         }
-        this.#schedule(check, every);
+        this.#schedule(check, Math.min(every, 15_000));
         return;
       }
       if (job.state === 'failed' && this.#fetching.has(jobId)) {
