@@ -541,6 +541,36 @@ describe('ScorePassage recorded verdicts (timed runs)', () => {
     await waitFor(() => expect(onExpectation).toHaveBeenCalled());
     await waitFor(() => expect(wrong()).toEqual([65]));
   });
+
+  it('gives a chord (one engraved group) one verdict: half played with a wrong key is wrong, never green too', async () => {
+    // The engraver hands every head of a chord the same group element. One note right, one still owed and
+    // a wrong key played: the group used to take green AND the wrong class with an ×, and green won.
+    document.body.innerHTML = '';
+    const group = notehead(65);
+    h.steps = fourBarSteps().map((step) => (step.notes[0].midi !== 65 ? step
+      : { ...step, notes: [{ ...step.notes[0], el: group }, { ...step.notes[0], midi: 69, el: group }] }));
+    const verdicts = verdictMap([[1, [[65, { state: 'hit', driftMs: 0 }], [70, { state: 'wrong', midi: 70 }]]]]);
+    const onExpectation = vi.fn();
+    renderPassage({ onExpectation, verdicts, cursorIndex: 0 });
+    await waitFor(() => expect(onExpectation).toHaveBeenCalled());
+    await waitFor(() => expect(wrong()).toEqual([65]));
+    expect(group.classList.contains('piano-note-verdict-hit')).toBe(false);
+    expect(group.getAttribute('data-verdict')).toBe('owed');
+  });
+
+  it('a chord whose notes are all right is green', async () => {
+    h.steps = fourBarSteps().map((step) => {
+      if (step.notes[0].midi !== 65) return step;
+      const group = notehead(65);
+      return { ...step, notes: [{ ...step.notes[0], el: group }, { ...step.notes[0], midi: 69, el: group }] };
+    });
+    const verdicts = verdictMap([[1, [[65, { state: 'hit', driftMs: 0 }], [69, { state: 'hit', driftMs: 0 }]]]]);
+    const onExpectation = vi.fn();
+    renderPassage({ onExpectation, verdicts, cursorIndex: 0 });
+    await waitFor(() => expect(onExpectation).toHaveBeenCalled());
+    await waitFor(() => expect(classed('piano-note-verdict-hit')).toEqual([65]));
+    expect(wrong()).toEqual([]);
+  });
 });
 
 describe('ScorePassage tied notes', () => {

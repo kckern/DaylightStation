@@ -517,7 +517,8 @@ export default function ScorePassage({
     if (!owed.length || owed.some((note) => note.midi === wrongMidi)) return undefined;
     // The nearest owed pitch anchors it: a fumbled left-hand note lands on the left-hand staff.
     const anchor = owed.reduce((best, note) => (Math.abs(note.midi - wrongMidi) < Math.abs(best.midi - wrongMidi) ? note : best));
-    const ghost = paintWrongGhost(anchor, wrongMidi, { fifths: ghostContext.fifths, clef: ghostContext.clefOf(anchor.staff ?? 0) });
+    const chordMidis = owed.filter((note) => note.el === anchor.el).map((note) => note.midi);
+    const ghost = paintWrongGhost(anchor, wrongMidi, { fifths: ghostContext.fifths, clef: ghostContext.clefOf(anchor.staff ?? 0), chordMidis });
     if (ghost) logger().debug('piano.score-passage.wrong-ghost', { id: sourceId ?? null, owed: anchor.midi, played: wrongMidi });
     return () => ghost?.remove();
   }, [currentStep, ghostContext, sourceId, wrongMidi]);
@@ -537,16 +538,24 @@ export default function ScorePassage({
       // A held head is judged with the note that struck it (owner, 2026-11-24): same verdict, same mark.
       const notes = [...(elsByOnset.get(onsetKey(event.onsetQuarter)) ?? []), ...(tiesByStart.get(onsetKey(event.onsetQuarter)) ?? [])];
       const wrong = [...byMidi.values()].some((verdict) => verdict.state === 'wrong');
+      // Every head of a chord is one engraved group (one `el`), so the chord gets ONE verdict: the worst
+      // of its notes. Painted note by note, a chord with one note right and one still owed after a wrong
+      // key carried green and × together, and green won (2026-11-28, a left-hand take).
+      const byEl = new Map();
       for (const note of notes) {
         if (!note.el) continue;
         const verdict = byMidi.get(note.midi);
-        const kind = verdict ? VERDICT_KIND[verdict.state] : null;
-        const name = kind ? `piano-note-verdict-${kind}` : wrong ? WRONG : null;
-        if (!name) continue;
-        note.el.classList.add(name);
-        note.el.setAttribute('data-verdict', verdict?.state ?? 'owed');
-        classed.push([note.el, name]);
-        const mark = verdictMark(note.el, kind ?? (wrong ? 'wrong' : null));
+        const kind = (verdict && VERDICT_KIND[verdict.state]) || (wrong ? 'wrong' : null);
+        if (!kind) continue;
+        const held = byEl.get(note.el);
+        if (!held || VERDICT_SEVERITY[kind] > VERDICT_SEVERITY[held.kind]) byEl.set(note.el, { kind, state: verdict?.state ?? 'owed' });
+      }
+      for (const [el, { kind, state }] of byEl) {
+        const name = kind === 'wrong' ? WRONG : `piano-note-verdict-${kind}`;
+        el.classList.add(name);
+        el.setAttribute('data-verdict', state);
+        classed.push([el, name]);
+        const mark = verdictMark(el, kind);
         if (mark) ticks.push(mark);
       }
     });
@@ -591,6 +600,8 @@ const MAX_PASSAGE_SYSTEMS = 2;
 const MIN_PASSAGE_SCALE = 0.65;
 /** A recorded verdict state → the class suffix painted on its engraved note. */
 const VERDICT_KIND = Object.freeze({ hit: 'hit', early: 'early', late: 'late', lapsed: 'unplayed', miss: 'unplayed' });
+// Which verdict a chord (one engraved group) shows when its notes disagree: the one most in need of fixing.
+const VERDICT_SEVERITY = Object.freeze({ hit: 0, early: 1, late: 1, unplayed: 2, wrong: 3 });
 // A right note is green and needs nothing more (owner, 2026-11-24): only a note to fix carries a mark —
 // early ◂ / late ▸ say which way, missed ○ / wrong × say which red.
 const VERDICT_MARK = Object.freeze({ early: '\u25C2', late: '\u25B8', unplayed: '\u25CB', wrong: '\u00D7' });
