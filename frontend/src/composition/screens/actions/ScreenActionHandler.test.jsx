@@ -910,6 +910,35 @@ describe('ScreenActionHandler', () => {
     });
   });
 
+  describe('remote playback rate', () => {
+    it('routes a remote rate to the active Player owner', () => {
+      const owner = vi.fn();
+      getPlayerQueueOpRegistry().register(owner);
+      render(
+        <ScreenOverlayProvider>
+          <ScreenActionHandler />
+        </ScreenOverlayProvider>
+      );
+      act(() => getActionBus().emit('media:set-rate', { value: 1.5, commandId: 'rate-1' }));
+      expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-rate', value: 1.5, commandId: 'rate-1' }));
+    });
+
+    it('with no Player, the rate is refused by its own ack', () => {
+      const unregister = getPlayerQueueOpRegistry().register(vi.fn());
+      unregister();
+      const errors = [];
+      const unsub = getActionBus().subscribe('command-handler-error', (p) => errors.push(p));
+      render(
+        <ScreenOverlayProvider>
+          <ScreenActionHandler />
+        </ScreenOverlayProvider>
+      );
+      act(() => getActionBus().emit('media:set-rate', { value: 1.5, commandId: 'rate-2' }));
+      unsub();
+      expect(errors).toEqual([expect.objectContaining({ commandId: 'rate-2', code: 'PLAYBACK_OWNER_UNAVAILABLE' })]);
+    });
+  });
+
   describe('go to live', () => {
     it('routes a remote go-live to the active Player owner', () => {
       const owner = vi.fn();

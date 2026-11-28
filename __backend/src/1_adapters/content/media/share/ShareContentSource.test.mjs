@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ShareContentSource } from './ShareContentSource.mjs';
+import { PlayResponseService } from '../../../../../../__capabilities/playback/server/application/services/PlayResponseService.mjs';
+import { readContentPosition } from '../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js';
 
 const handler = (job) => ({ item: async (id) => (job && id === job.id ? job : null) });
 const job = (state, extra = {}) => ({ id: 's000000000001', state, provider: 'example', title: 'A video', duration: 30, streamContentId: null, ...extra });
@@ -99,6 +101,35 @@ describe('ShareContentSource', () => {
     it('is the real title as soon as the job has it', async () => {
       const item = await source(job('ready', { title: 'The real title', provider: 'youtube' })).getItem('share:s000000000001');
       expect(item.title).toBe('The real title');
+    });
+  });
+
+  // The screen publishes the playhead through the play response's timeline: a
+  // known length (the job's duration) with unknown origins is "unverified", so
+  // the published position stayed 0 for the whole share and its end could not
+  // complete. A shared video is the whole video from its first second.
+  describe('playback timeline (the screen\'s published position)', () => {
+    const playResponse = (item, descriptor) => new PlayResponseService({ mediaProgressMemory: null })
+      .toPlayResponse(item, null, { descriptor: { mediaType: item.mediaType, ...descriptor } });
+
+    it('a fetched share describes a zero-origin timeline, so native time is content time', async () => {
+      const src = source(job('ready', { duration: 1609 }));
+      const item = await src.getItem('share:s000000000001');
+      expect(src.describePlayback(item)).toEqual({ contentTimeline: { rendererStartSeconds: 0, contentStartSeconds: 0 } });
+      const { contentTimeline } = playResponse(item, src.describePlayback(item));
+      expect(contentTimeline).toMatchObject({ expectedEndSeconds: 1609, rendererStartSeconds: 0, contentStartSeconds: 0 });
+      expect(readContentPosition(53.7, contentTimeline)).toBe(53.7);
+    });
+
+    it('a streaming share (an hls stream of the whole video) also starts at zero', async () => {
+      const stream = { title: 'S', mediaType: 'hls_video', mediaUrl: 'https://cdn.example/v.m3u8', duration: 31, metadata: { contentFormat: 'hls_video' } };
+      const src = source(job('streaming', { streamContentId: 'stream:abc' }), async () => stream);
+      const item = await src.getItem('share:s000000000001');
+      expect(readContentPosition(12, playResponse(item, src.describePlayback(item)).contentTimeline)).toBe(12);
+    });
+
+    it('an embed (a web page) has no timeline to describe', () => {
+      expect(source(null).describePlayback({ mediaType: 'webview' })).toEqual({});
     });
   });
 });

@@ -35,6 +35,11 @@ export function SinglePlayer(props = {}) {
     onRegisterMediaAccess,
     onRegisterResilienceBridge,
     onRequestRecovery,
+    // Told what the installed intro holds this title's play request for (a
+    // shared video still being fetched), and null once it lets go or the
+    // title goes. The Player publishes it (getRequestHold) and the session
+    // snapshot reports a load in progress instead of the exposed node.
+    onRequestHold = null,
     onTerminalCandidate,
     onStallEvidence = null,
     recoveryHeld = false,
@@ -258,6 +263,18 @@ export function SinglePlayer(props = {}) {
   // abandons the play: the Player advances past it, once, as for an item that
   // will not play. The intro has already shown why.
   const introAbandons = !isReady && intro?.abandon === true;
+  const holdDetail = introHoldsRequest ? intro?.hold ?? null : null;
+  const heldContentId = introHoldsRequest ? effectiveContentId : null;
+  const onRequestHoldRef = useRef(onRequestHold);
+  onRequestHoldRef.current = onRequestHold;
+  useEffect(() => {
+    const report = onRequestHoldRef.current;
+    if (typeof report !== 'function') return undefined;
+    if (!heldContentId) { report(null); return undefined; }
+    report({ contentId: String(heldContentId), ...(holdDetail ?? {}) });
+    return undefined;
+  }, [heldContentId, holdDetail]);
+  useEffect(() => () => { onRequestHoldRef.current?.(null); }, []);
   const abandonedRef = useRef(null);
   useEffect(() => {
     if (!introAbandons || abandonedRef.current === effectiveContentId) return;
@@ -729,5 +746,6 @@ SinglePlayer.propTypes = {
   maxVideoBitrate: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   maxResolution: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   upscaleEffects: PropTypes.oneOf(['auto', 'blur-only', 'crt-only', 'aggressive', 'none']),
-  onRequestRecovery: PropTypes.func
+  onRequestRecovery: PropTypes.func,
+  onRequestHold: PropTypes.func
 };

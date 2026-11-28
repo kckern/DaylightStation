@@ -160,6 +160,44 @@ describe('FileAdapter', () => {
     });
   });
 
+  // A video's end is its timeline end (zero origins: describePlayback), so the
+  // file's own probed length wins. The progress memory's duration is an
+  // estimate (seconds / (percent / 100), percent rounded to 0.1): 16 s at
+  // "1.0%" reads as 1600. A stored end past the real one made the natural end
+  // `early-eof` and looped recovery until the item was held.
+  describe('video duration', () => {
+    const memory = (duration) => ({ findProgress: vi.fn().mockReturnValue({ playhead: 16, percent: 1, duration }) });
+
+    test('probes the file first; the progress memory\'s estimate never overrides it', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath, mediaProgressMemory: memory(1900) });
+      adapter._parseFile = vi.fn().mockResolvedValue({ format: { duration: 1884.2 } });
+      const item = await adapter.getItem('video/test.mp4');
+      expect(item.mediaType).toBe('video');
+      expect(item.duration).toBe(1884);
+      expect(item.resumePosition).toBe(16);
+    });
+
+    test('the probe cache re-probes a replaced file (its mtime moved) and stays bounded', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath });
+      adapter._parseFile = vi.fn().mockResolvedValue({ format: { duration: 100 } });
+      expect(await adapter._probeFileDuration('/m/a.mp4', 1000)).toBe(100);
+      expect(await adapter._probeFileDuration('/m/a.mp4', 1000)).toBe(100);
+      expect(adapter._parseFile).toHaveBeenCalledTimes(1);
+      adapter._parseFile.mockResolvedValue({ format: { duration: 250 } });
+      expect(await adapter._probeFileDuration('/m/a.mp4', 2000)).toBe(250);
+      expect(adapter._parseFile).toHaveBeenCalledTimes(2);
+      for (let i = 0; i < FileAdapter.PROBE_CACHE_MAX + 10; i += 1) await adapter._probeFileDuration(`/m/f${i}.mp4`, 1);
+      expect(adapter._durationCache.size).toBe(FileAdapter.PROBE_CACHE_MAX);
+    });
+
+    test('falls back to the progress memory only when the file cannot be probed', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath, mediaProgressMemory: memory(1900) });
+      adapter._parseFile = vi.fn().mockRejectedValue(new Error('unreadable'));
+      const item = await adapter.getItem('video/test.mp4');
+      expect(item.duration).toBe(1900);
+    });
+  });
+
   describe('ID3 tag parsing', () => {
     test('should include artist from audio file metadata', async () => {
       const adapter = new FileAdapter({

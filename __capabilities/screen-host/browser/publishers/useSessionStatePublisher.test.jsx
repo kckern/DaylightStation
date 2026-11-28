@@ -11,6 +11,10 @@ vi.mock('../../../../frontend/src/services/WebSocketService.js', () => ({
 // Import AFTER mock so the mock is in effect.
 import { wsService } from '../../../../frontend/src/services/WebSocketService.js';
 import { useSessionStatePublisher } from './useSessionStatePublisher.js';
+import { createPlayerSessionRegistry } from '../../../playback/browser/sessions/playerSessionRegistry.js';
+import { createPlayerSessionBridge } from '../../../playback/browser/sessions/playerSessionBridge.js';
+import { createRegistrySessionSource } from '../../../playback/browser/sessions/registrySessionSource.js';
+import { validateSessionSnapshot } from '@shared-contracts/media/shapes.mjs';
 
 function makeSnapshot(overrides = {}) {
   const base = createIdleSessionSnapshot({ sessionId: 's-1', ownerId: 'tv-1' });
@@ -215,5 +219,51 @@ describe('useSessionStatePublisher', () => {
       subscribe: source.subscribe,
     }));
     expect(wsService.send).not.toHaveBeenCalled();
+  });
+
+  // The office screen, 2026-11-28: a YouTube share published `playing` at 0
+  // for the whole share. While the intro holds the request the broadcast says
+  // `loading` with the fetch on the item; once it plays, the element's time.
+  describe('a shared video through the real bridge', () => {
+    const queue = { items: [{ queueItemId: 'q-share', contentId: 'share:s000000000001', format: 'video', priority: 'queue' }], currentIndex: 0, upNextCount: 0 };
+    function publishFrom(handle) {
+      const registry = createPlayerSessionRegistry();
+      const bridge = createPlayerSessionBridge({ getPlayerHandle: () => handle, registry, pollMs: 1000 });
+      bridge.start();
+      const source = createRegistrySessionSource({ registry, ownerId: 'office-tv', audience: null });
+      renderHook(() => useSessionStatePublisher({ deviceId: 'office-tv', getSnapshot: source.getSnapshot, subscribe: source.subscribe }));
+      return bridge;
+    }
+    const baseHandle = (over) => ({
+      getMediaElement: () => ({ paused: false, ended: false }),
+      getNowPlaying: () => ({ item: { contentId: 'share:s000000000001', format: 'video', title: 'A shared video', duration: 1609 } }),
+      getQueueSnapshot: () => queue,
+      getDuration: () => 1609,
+      getMountedContentId: () => 'share:s000000000001',
+      ...over,
+    });
+
+    it('broadcasts loading at 0 with currentItem.share while the intro holds the request', () => {
+      const bridge = publishFrom(baseHandle({
+        getContentTime: () => 33,
+        getRequestHold: () => ({ contentId: 'share:s000000000001', kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.5 }),
+      }));
+      const sent = wsService.send.mock.calls.at(-1)[0].snapshot;
+      expect(sent).toMatchObject({ state: 'loading', position: 0, currentItem: { share: { jobId: 's000000000001', state: 'downloading', progress: 0.5 } } });
+      expect(validateSessionSnapshot(sent).valid).toBe(true);
+      bridge.stop();
+    });
+
+    it('broadcasts the element\'s time once the share plays', () => {
+      let t = 53.7;
+      const bridge = publishFrom(baseHandle({ getContentTime: () => t, getRequestHold: () => null }));
+      expect(wsService.send.mock.calls.at(-1)[0].snapshot.position).toBe(53.7);
+      t = 58.7;
+      act(() => { vi.advanceTimersByTime(5000); });
+      const sent = wsService.send.mock.calls.at(-1)[0].snapshot;
+      expect(sent.position).toBe(58.7);
+      expect(sent.currentItem.share).toBeUndefined();
+      bridge.stop();
+    });
   });
 });

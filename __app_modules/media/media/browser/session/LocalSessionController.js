@@ -8,6 +8,7 @@ import { createIdleSessionSnapshot } from '@shared-contracts/media/shapes.mjs';
 import {
   preparePlaybackOwnerAdoption,
   samePlaybackOwnerIdentity,
+  hasNativePlaybackRenderer,
 } from '@shared-contracts/media/playback-owner.mjs';
 import { createSessionStore } from "./sessionStore.js";
 import { createPositionChannel } from "./positionChannel.js";
@@ -1162,21 +1163,27 @@ export function createLocalSessionController({
 
     get capabilities() {
       const item = snap().currentItem;
+      // Nothing playing: the speed is this device's own setting for what plays next.
       if (!item) return { seekable: false, live: false, reason: 'Nothing is playing', acked: false, speed: { available: true, reason: null } };
       if (item.isLive === true) {
         return {
           seekable: false, live: true,
-          reason: 'Live playback has no seekable position', acked: false, speed: { available: true, reason: null },
+          reason: 'Live playback has no seekable position', acked: false,
+          speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
         };
       }
+      // Same verdict as a screen: only a native video or audio renderer applies a rate.
+      const speed = hasNativePlaybackRenderer(item.format ?? 'video')
+        ? { available: true, reason: null }
+        : { available: false, reason: "Playback speed can't change for this item" };
       if (!Number.isFinite(item.duration) || item.duration <= 0) {
         return {
           seekable: false, live: false,
-          reason: 'Playback duration is unavailable', acked: false, speed: { available: true, reason: null },
+          reason: 'Playback duration is unavailable', acked: false, speed,
         };
       }
       return {
-        seekable: true, live: false, reason: null, acked: false, speed: { available: true, reason: null },
+        seekable: true, live: false, reason: null, acked: false, speed,
       };
     },
 

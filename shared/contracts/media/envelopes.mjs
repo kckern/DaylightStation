@@ -11,6 +11,7 @@ import {
   isInputDirection,
   isRepeatMode,
   TRANSPORT_INTENTS,
+  isPlaybackRate,
 } from './commands.mjs';
 import { validateSessionActionParams, isEndOfQueueMode, END_OF_QUEUE_MODES, ORIGIN_NAME_MAX_LENGTH } from './sessionControls.mjs';
 import { validateSessionSnapshot, validatePlayableItem } from './shapes.mjs';
@@ -103,6 +104,9 @@ function validateCommandParams(command, params, errors) {
     }
     if ((p.action === 'seekAbs' || p.action === 'seekRel') && !isNum(p.value)) {
       errors.push(`params.value: required finite number for action "${p.action}"`);
+    }
+    if (p.action === 'rate' && !isPlaybackRate(p.value)) {
+      errors.push(`params.value: required playback rate ${PLAYBACK_RATE_MIN}..${PLAYBACK_RATE_MAX} in 0.05 steps for action "rate"`);
     }
     if (p.intent !== undefined && !TRANSPORT_INTENTS.includes(p.intent)) {
       errors.push(`params.intent: must be one of ${TRANSPORT_INTENTS.join('|')} when present`);

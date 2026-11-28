@@ -78,7 +78,10 @@ proxy exposes only channel media.
 | Routes | `/api/v1/proxy/plex-live/*` and `/api/v1/proxy/plex-live-art/*` in `4_api/v1/routers/proxy.mjs` |
 
 The item is `mediaType: hls_video`, `duration: null`, `resumable: false`,
-`metadata.live: true`, so the Player plays it through hls.js. The Player still
+`metadata.live: true`, so the Player plays it through hls.js. The play
+response and the queue entry carry `isLive: true` for it (any item with
+`isLive` or `metadata.live`), so the Player offers Go to live, refuses a speed
+change, and the screen publishes LIVE instead of a position. The Player still
 reports progress against the live window (about 90 s); `RecordPlaybackProgress`
 sees `metadata.live` and stores no playhead, completion or media-server session
 for it. The play still appears in the screen's play ledger (`play.log.updated`

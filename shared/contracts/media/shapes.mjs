@@ -29,6 +29,16 @@ export function validatePlayableItem(obj) {
   if (!isStr(obj.format) || !FORMATS.has(obj.format)) e.push('PlayableItem.format: invalid');
   if (obj.title != null && !isStr(obj.title)) e.push('PlayableItem.title: must be string');
   if (obj.duration != null && !isNum(obj.duration)) e.push('PlayableItem.duration: must be number');
+  // Optional: a shared video whose play request is held while it is fetched (§9.2).
+  if (obj.share !== undefined) {
+    const s = obj.share;
+    if (!s || typeof s !== 'object') e.push('PlayableItem.share: must be an object');
+    else {
+      if (!isStr(s.jobId)) e.push('PlayableItem.share.jobId: required string');
+      if (!isStr(s.state)) e.push('PlayableItem.share.state: required string');
+      if (!inRange(s.progress, 0, 1)) e.push('PlayableItem.share.progress: 0..1');
+    }
+  }
   return result(e);
 }
 

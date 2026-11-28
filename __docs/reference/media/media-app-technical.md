@@ -1309,10 +1309,28 @@ Drives transport on the remote session.
 
 **Request body:**
 ```json
-{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive",
+{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive" | "rate",
   "value": <number, optional>,
   "commandId": "<uuid>" }
 ```
+
+`rate` sets the playback speed: `value` is required, from 0.25 to 4 (the Player's range) in steps of
+0.05 (`isPlaybackRate` in `shared/contracts/media/commands.mjs`); anything else
+is a 400. Example: `{ "action": "rate", "value": 1.5, "commandId": "<uuid>" }`.
+The screen applies it to its Player's session rate (`Player` `set-rate` op),
+which is kept per show or collection, else per queue item: a recovery remount
+of the same item keeps it, and a new item starts at its own rate. The ack comes
+from the outcome: a live stream answers `502` `RATE_UNSUPPORTED` ("Playback
+speed cannot change on a live stream"), and so does any item no native video or
+audio renderer plays (`hasNativePlaybackRenderer`: a readalong or singalong,
+an image, a composite, an app, a game, a reader, an embed: "Playback speed
+can't change for this item"); no Player answers `PLAYBACK_OWNER_UNAVAILABLE`. The applied
+rate is published as `snapshot.config.playbackRate` (§9.2). The Media app's
+Remote offers Speed when `capabilities.speed.available` (an on-demand item
+that is not live and whose format has a native renderer). The Remote sends this
+transport `rate`; `PUT /session/rate` (config setting `playbackRate`, §4.x
+table) sets the same session rate with no live or renderer check and acks on
+receipt, for senders that already know the item takes a speed.
 
 `goLive` (STEER.4a/AC3) takes no `value`: the screen moves its media element to
 its live edge (the furthest of the end of the last seekable range, the last
@@ -1981,8 +1999,8 @@ shape consumed by `useScreenCommands`):
 
 #### 6.2.1 `command: "transport"`
 ```json
-{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive",
-  "value": <number>,
+{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive" | "rate",
+  "value": <number>,     /* seekAbs/seekRel seconds; rate: 0.25..4 in 0.05 steps */
   "intent": "move",     /* optional: this stop takes playback to another screen */
   "keepMusic": true     /* optional boolean, `stop` only: the sender's explicit answer to
                            "Keep the music playing?" for a slideshow with music behind it */ }
@@ -2535,7 +2553,7 @@ Central portable type.
     "repeat": "off" | "one" | "all",
     "shader": "<string>" | null,
     "volume": <0..10002 int>,
-    "playbackRate": <float, default 1.0>
+    "playbackRate": <float, default 1.0>   /* the rate the media element plays at */
   },
   "meta": {
     "updatedAt": "<ISO-8601>",
@@ -2575,6 +2593,30 @@ their faces. Absent means nobody declared.
 - The relay passes `snapshot` through untouched; a field outside the snapshot
   would be dropped (`ClientIngressService`), and browser `currentItem` keeps
   only six fields — which is why `audience` lives here.
+
+**`config.playbackRate`** is the rate the screen's media element actually
+plays at (the Player's effective rate: a remote's `rate`, else the item's or
+queue's own, else 1). A remote shows it as the current speed and sets it with
+transport `rate` (§4.3).
+
+**A shared video still being fetched.** While a screen's intro holds a
+`share:<job>` title's play request (the video is still downloading; see
+`__docs/reference/core/share.md`), the screen publishes `state: "loading"`,
+`position: 0` and an optional `currentItem.share`:
+
+```json
+"share": { "jobId": "<job>", "state": "pending" | "downloading" | "failed" | "gone" | "<job state>", "progress": <0..1> }
+```
+
+The hold, not the media element, decides this: a Player reused from the
+previous item can still expose that item's node, and it must not speak for the
+held title. `currentItem.share` is absent once the hold lifts; from then on
+`state` and `position` are the element's own (the share's play response
+describes zero timeline origins, so native time is content time). Optional and
+validated only when present (`validatePlayableItem`), so older readers ignore
+it. Source: `Player.getRequestHold()`, fed by `SinglePlayer` `onRequestHold`
+from the intro's `hold`; read in `playerSessionBridge.js`. A held request also
+arms no startup deadline (`useMediaResilience` `requestHeld`).
 
 Queue items added by "keep similar things playing" carry
 `addedBy: "auto-continue"` and the batch's `itemActionId`.

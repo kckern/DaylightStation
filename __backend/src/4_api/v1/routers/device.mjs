@@ -5,7 +5,7 @@ import { buildErrorBody, ERROR_CODES } from '#shared-contracts/media/errors.mjs'
 import { validateHandoffCommandAck, validateHandoffParams } from '#shared-contracts/media/handoff.mjs';
 import { validateSessionSnapshot } from '#shared-contracts/media/shapes.mjs';
 import { buildCommandEnvelope, validateCommandEnvelope } from '#shared-contracts/media/envelopes.mjs';
-import { TRANSPORT_ACTIONS, QUEUE_OPS, REPEAT_MODES, INPUT_ACTIONS, INPUT_DIRECTIONS, isTransportAction, isKeepMusicParam, isQueueOp, isRepeatMode, isInputAction, isInputDirection } from '#shared-contracts/media/commands.mjs';
+import { TRANSPORT_ACTIONS, QUEUE_OPS, REPEAT_MODES, INPUT_ACTIONS, INPUT_DIRECTIONS, isTransportAction, isPlaybackRate, isKeepMusicParam, isQueueOp, isRepeatMode, isInputAction, isInputDirection } from '#shared-contracts/media/commands.mjs';
 import { END_OF_QUEUE_MODES, isEndOfQueueMode, validateSessionActionParams } from '#shared-contracts/media/sessionControls.mjs';
 import { normalizePlaybackQuality, normalizePlaybackQualityChange } from '#shared-contracts/media/playbackQuality.mjs';
 
@@ -416,6 +416,9 @@ export function createDeviceRouter({ fleetService, presenceService, sessionServi
     if (!isTransportAction(action)) return res.status(400).json(buildErrorBody({ error: `action must be one of: ${TRANSPORT_ACTIONS.join(', ')}` }));
     if ((action === 'seekAbs' || action === 'seekRel') && !(typeof value === 'number' && Number.isFinite(value))) {
       return res.status(400).json(buildErrorBody({ error: `value must be a finite number for action "${action}"` }));
+    }
+    if (action === 'rate' && !isPlaybackRate(value)) {
+      return res.status(400).json(buildErrorBody({ error: 'value must be a playback rate from 0.25 to 4 in steps of 0.05 for action "rate"' }));
     }
     const { origin, error: originError } = commandOrigin(req);
     if (originError) return badRequest(res, originError);

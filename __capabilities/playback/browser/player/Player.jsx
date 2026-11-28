@@ -44,6 +44,7 @@ import { getTrackOwner, hasTrackOwners, subscribeTrackOwners } from './lib/track
 import { trackEngineFor } from './lib/engineTracks.js';
 import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection, sidecarFor } from './lib/playerTracks.js';
 import { subtitleDelivery } from '@shared-contracts/media/subtitles.mjs';
+import { isPlaybackRate } from '@shared-contracts/media/commands.mjs';
 import { SubtitleOverlay } from './components/SubtitleOverlay.jsx';
 import { usePlayerConfig } from './hooks/usePlayerConfig.js';
 import { useQualityLadder } from './hooks/useQualityLadder.js';
@@ -1943,6 +1944,36 @@ const Player = forwardRef(function Player(props, ref) {
     }
   }, [isQueue, hasNextQueueItem, advance, clear, playQueue, onResilienceEvent, effectiveMeta, currentMediaGuid, holdRefusals, publishHeldProblem, finiteVideo, recoveryIdentity]);
 
+  // The installed intro holding this title's play request (a shared video
+  // still being fetched: SinglePlayer onRequestHold). The session bridge reads
+  // it through getRequestHold, and no startup deadline runs while it holds:
+  // nothing was asked to play yet, so a reload would only restart the intro.
+  // A hold belongs to the item it was made for: once the queue moves on
+  // (a keyed remount), a hold the outgoing SinglePlayer never withdrew holds
+  // nothing, so neither the published hold nor the deadline gate keep it.
+  const requestHoldRef = useRef(null);
+  const requestedContentIdRef = useRef(requestedRendererContentId);
+  requestedContentIdRef.current = requestedRendererContentId;
+  const [requestHold, setRequestHold] = useState(null);
+  const requestHeld = Boolean(requestHold && requestHold.contentId === requestedRendererContentId);
+  const readRequestHold = () => {
+    const hold = requestHoldRef.current;
+    return hold && hold.contentId === requestedContentIdRef.current ? { ...hold } : null;
+  };
+  const handleRequestHold = useCallback((hold) => {
+    const prev = requestHoldRef.current;
+    const next = hold && typeof hold === 'object' ? { ...hold } : null;
+    requestHoldRef.current = next;
+    setRequestHold(next);
+    if (Boolean(prev) !== Boolean(next)) {
+      playbackLog(next ? 'request-hold.start' : 'request-hold.end', {
+        contentId: next?.contentId ?? prev?.contentId ?? null,
+        kind: next?.kind ?? prev?.kind ?? null,
+        state: next?.state ?? prev?.state ?? null,
+      }, { level: 'info' });
+    }
+  }, []);
+
   // Self-contained formats (titlecard, etc.) have no media element —
   // suppress the resilience overlay which would never exit startup.
   const isSelfContainedFormat = effectiveMeta?.format === 'titlecard';
@@ -1980,6 +2011,7 @@ const Player = forwardRef(function Player(props, ref) {
     externalStalled: effectiveMeta ? playbackMetrics.stalled : null,
     // Self-contained formats (titlecard) have no media element — disable resilience monitoring
     held: heldForCurrentVisit,
+    requestHeld,
     disabled: isSelfContainedFormat
   });
 
@@ -2556,7 +2588,11 @@ const Player = forwardRef(function Player(props, ref) {
     if (!prepared.valid) return { ok: false, code: 'INVALID_SNAPSHOT', errors: prepared.errors };
     const adopted = prepared.snapshot;
     const adoptedCurrent = adopted.queue.items[adopted.queue.currentIndex] ?? null;
-    const boundaryRequest = adoptedCurrent?.contentId == null ? null : {
+    // A live item has no position to carry (a move, a restore): it mounts at
+    // its live edge, with no renderer boundary or start seek, as a local
+    // adoption does (PlayerBridge). The boundary refuses live by design.
+    const adoptsLive = adoptedCurrent?.isLive === true || adopted.currentItem?.isLive === true;
+    const boundaryRequest = adoptedCurrent?.contentId == null || adoptsLive ? null : {
       operationId: options.operationId ?? options.transferId,
       expectedContentId: adoptedCurrent.contentId,
       targetSeconds: adopted.position,
@@ -2581,7 +2617,8 @@ const Player = forwardRef(function Player(props, ref) {
     else ownerStoppedRef.current = false;
     adoptQueueSnapshot(adopted);
     setQueueHasAdvanced(true);
-    setTargetTimeSeconds(adopted.position);
+    setTargetTimeSeconds(adoptsLive ? null : adopted.position);
+    if (adoptsLive) playbackLog('adopt-live-edge', { contentId: adoptedCurrent?.contentId ?? null }, { level: 'info' });
     pendingAdoptedConfigRef.current = {
       config: adopted.config,
       queueItemId: adopted.queue.executionOrder[0] ?? null,
@@ -2749,8 +2786,11 @@ const Player = forwardRef(function Player(props, ref) {
     setVolume: setOwnerVolume,
     setPlaybackRate: setOwnerPlaybackRate,
     getVolume: () => sessionVolume,
-    getPlaybackRate: () => sessionPlaybackRate,
+    // What the element actually plays at (session > item > queue > 1).
+    getPlaybackRate: () => effectivePlaybackRate,
     getMediaElement: _getMediaElFallback,
+    // What the installed intro holds this title's play request for, or null.
+    getRequestHold: readRequestHold,
     getMountedContentId: () => {
       const el = _getMediaElFallback();
       if (!el || typeof el !== 'object') return null;
@@ -2889,7 +2929,7 @@ const Player = forwardRef(function Player(props, ref) {
         fromContentId: effectiveMeta?.contentId ?? effectiveMeta?.assetId ?? null,
       }, { level: 'info' });
     },
-  }), [recoveryIdentity, externalRecoveryIdentity, acceptRecoveryIntent, beginRecoveryVisit, isQueue, isShuffle, shuffleOn, repeatMode, advance, singleAdvance, rawJumpTo, sessionVolume, sessionPlaybackRate, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.assetId, effectiveMeta?.contentId, resilienceControllerRef, withTransport, queueSnapshot, playerInstanceId, queueShader, issueOwnerRevision, adoptQueueSnapshot, applyQueueSnapshot, setTargetTimeSeconds, setShader, setShaderUserCycled, inspectRendererBoundaryRequest, beginRendererBoundary, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, currentTrackState, forceSinglePlayerRemount, adoptSessionSnapshot, retryHeldPlayback, onDeck, playQueue]);
+  }), [recoveryIdentity, externalRecoveryIdentity, acceptRecoveryIntent, beginRecoveryVisit, isQueue, isShuffle, shuffleOn, repeatMode, advance, singleAdvance, rawJumpTo, sessionVolume, sessionPlaybackRate, effectivePlaybackRate, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.assetId, effectiveMeta?.contentId, resilienceControllerRef, withTransport, queueSnapshot, playerInstanceId, queueShader, issueOwnerRevision, adoptQueueSnapshot, applyQueueSnapshot, setTargetTimeSeconds, setShader, setShaderUserCycled, inspectRendererBoundaryRequest, beginRendererBoundary, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, currentTrackState, forceSinglePlayerRemount, adoptSessionSnapshot, retryHeldPlayback, onDeck, playQueue]);
 
   useEffect(() => () => {
     clearRemountTimer();
@@ -2953,6 +2993,29 @@ const Player = forwardRef(function Player(props, ref) {
           commandId: payload.commandId, code: result.code, error: 'This playback has no live edge to return to',
         });
       }
+      return;
+    }
+    if (op === 'set-rate') {
+      // A remote's speed (transport `rate`). The rate is the owner's session
+      // rate (kept per show/collection, else per queue or item), so a recovery
+      // remount of the same item keeps it. Acked by its outcome.
+      const fail = (code, error) => getActionBus().emit('command-handler-error', { commandId: payload.commandId, code, error });
+      if (!isPlaybackRate(payload.value)) return fail('INVALID_RATE', 'Playback speed must be from 0.25 to 4 in steps of 0.05');
+      const format = effectiveMeta?.format ?? activeSource?.format;
+      const mediaType = effectiveMeta?.mediaType ?? activeSource?.mediaType;
+      if (effectiveMeta?.isLive === true || activeSource?.isLive === true) {
+        playbackLog('remote-rate-refused', { reason: 'live', value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', 'Playback speed cannot change on a live stream');
+      }
+      // Only a native video or audio renderer applies a rate: a readalong or
+      // singalong scroller, an image, an app or an embed would ignore it.
+      if (!hasNativePlaybackRenderer(format ?? mediaType ?? 'video')) {
+        playbackLog('remote-rate-refused', { reason: 'renderer', format: format ?? mediaType ?? null, value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', "Playback speed can't change for this item");
+      }
+      setOwnerPlaybackRate(payload.value);
+      playbackLog('remote-rate-applied', { value: payload.value, contentId: effectiveMeta?.contentId ?? activeSource?.contentId ?? null }, { level: 'info' });
+      getActionBus().emit('media:session-control-applied', { commandId: payload.commandId });
       return;
     }
     if (op === 'skip-prev') {
@@ -3078,7 +3141,7 @@ const Player = forwardRef(function Player(props, ref) {
     }
 
     pushOnDeck(item, { displaceToQueue: !!onDeckCfg?.displace_to_queue });
-  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, setOwnerPlaybackRate, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
+  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.format, effectiveMeta?.mediaType, effectiveMeta?.contentId, activeSource?.format, activeSource?.mediaType, activeSource?.contentId, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
 
   // Register once in mount order while the ref supplies the latest stateful
   // callback. Re-registering on every queue change would let a background
@@ -3165,6 +3228,7 @@ const Player = forwardRef(function Player(props, ref) {
     onRegisterMediaAccess: rendererRegistration.onRegisterMediaAccess,
     onRegisterResilienceBridge: handleRegisterResilienceBridge,
     onRequestRecovery: handleRequestRecovery,
+    onRequestHold: handleRequestHold,
     onTerminalCandidate,
     onStallEvidence: qualityLadder.onStallEvidence,
     recoveryHeld: heldForCurrentVisit,

@@ -26,6 +26,8 @@ export function toQueueItem(item) {
     mediaType: item.mediaType,
     format: item.metadata?.contentFormat || item.metadata?.format || item.mediaType,
     duration: item.duration,
+    // A live item says so (STEER.4a/AC3), as in the play response.
+    ...((item.isLive === true || item.metadata?.live === true) ? { isLive: true } : {}),
 
     // Display
     thumbnail: item.thumbnail,

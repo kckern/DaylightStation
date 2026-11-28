@@ -6,6 +6,7 @@ import { resolveFileAudioSource } from './FileAudioRendition.mjs';
 import { ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { PlayableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { ItemSelectionService } from "../../../../../../__capabilities/content-catalog/server/domain/services/ItemSelectionService.mjs";
+import { wholeMediaTimeline } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import {
   fileExists,
@@ -91,6 +92,9 @@ const MAX_COVER_SIZE = 10 * 1024 * 1024; // 10MB
 import { IContentSource } from "../../../../../../__capabilities/content-catalog/server/application/ports/IContentSource.mjs";
 
 export class FileAdapter extends IContentSource {
+  /** Probed durations kept in memory (one entry per file). */
+  static PROBE_CACHE_MAX = 2000;
+
   /**
    * @param {Object} config
    * @param {string} config.mediaBasePath - Base path for media files
@@ -205,6 +209,9 @@ export class FileAdapter extends IContentSource {
     }
   }
 
+  /** Timeline origins: a file is served whole, so its native time is content time. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
+
   async audioSource(item) {
     if (item?.mediaType !== 'video') return null;
     return resolveFileAudioSource(this.mediaBasePath, item.metadata?.filePath);
@@ -216,23 +223,35 @@ export class FileAdapter extends IContentSource {
   }
 
   /**
-   * Probe a media file for duration using music-metadata.
+   * Probe a media file for duration using music-metadata. Cached per path and
+   * modification time (a replaced file re-probes), least recently used first
+   * out past PROBE_CACHE_MAX entries.
    * @param {string} filePath - Full path to the media file
+   * @param {number|null} [mtimeMs] - The file's modification time, when known
    * @returns {Promise<number|null>} Duration in seconds, or null
    * @private
    */
-  async _probeFileDuration(filePath) {
+  async _probeFileDuration(filePath, mtimeMs = null) {
     if (!this._durationCache) this._durationCache = new Map();
-    if (this._durationCache.has(filePath)) return this._durationCache.get(filePath);
+    const cached = this._durationCache.get(filePath);
+    if (cached && cached.mtimeMs === mtimeMs) {
+      this._durationCache.delete(filePath);
+      this._durationCache.set(filePath, cached);
+      return cached.duration;
+    }
+    let duration = null;
     try {
       const metadata = await (this._parseFile || parseFile)(filePath, { duration: true });
-      const duration = metadata?.format?.duration ? Math.round(metadata.format.duration) : null;
-      this._durationCache.set(filePath, duration);
-      return duration;
+      duration = metadata?.format?.duration ? Math.round(metadata.format.duration) : null;
     } catch (err) {
-      this._durationCache.set(filePath, null);
-      return null;
+      duration = null;
     }
+    this._durationCache.delete(filePath);
+    this._durationCache.set(filePath, { mtimeMs, duration });
+    while (this._durationCache.size > FileAdapter.PROBE_CACHE_MAX) {
+      this._durationCache.delete(this._durationCache.keys().next().value);
+    }
+    return duration;
   }
 
   /**
@@ -594,7 +613,14 @@ export class FileAdapter extends IContentSource {
       // Load media progress for resume position (canonical format after P0 migration)
       const progress = this._getMediaProgress(localId);
       const resumePosition = progress?.playhead ?? null;
-      let duration = progress?.duration ?? null;
+      // A video's length is its timeline end (describePlayback: zero origins),
+      // so the file's own probed length (cached) wins. The progress memory's
+      // duration is an estimate (seconds / (percent / 100), percent rounded to
+      // 0.1) and only a fallback: an end past the real one would make the
+      // natural end `early-eof` and loop recovery until the item is held.
+      let duration = mediaType === 'video'
+        ? (await this._probeFileDuration(resolved.path, stats.mtimeMs ?? null)) ?? progress?.duration ?? null
+        : progress?.duration ?? null;
 
       // Parse ID3 tags for audio files
       let audioMetadata = {};
@@ -604,8 +630,8 @@ export class FileAdapter extends IContentSource {
       }
 
       // Probe file for duration if not available from progress memory or ID3
-      if (duration == null) {
-        duration = await this._probeFileDuration(resolved.path);
+      if (duration == null && mediaType !== 'video') {
+        duration = await this._probeFileDuration(resolved.path, stats.mtimeMs ?? null);
       }
 
       // Extract parent folder name for parentTitle (e.g., "audio/sfx/intro.mp3" -> "SFX")

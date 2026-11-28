@@ -97,6 +97,9 @@ export class PlayResponseService {
       // quality ladder (qualityLadder.mjs) runs only on a video re-encode.
       ...(descriptor.expectedConversion !== undefined ? { expectedConversion: descriptor.expectedConversion } : {}),
       resumable: item.resumable ?? false,
+      // A live item says so (STEER.4a/AC3): the Player offers Go to live, no
+      // position or speed, and publishes `isLive` instead of a duration.
+      ...((item.isLive === true || item.metadata?.live === true) ? { isLive: true } : {}),
       thumbnail: item.thumbnail,
       image: item.thumbnail,
       metadata: item.metadata,

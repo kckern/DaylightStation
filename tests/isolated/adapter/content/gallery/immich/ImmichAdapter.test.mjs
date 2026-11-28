@@ -1,5 +1,7 @@
 import { vi, describe, test, expect, beforeEach } from 'vitest';
 import { ImmichAdapter } from "../../../../../../__capabilities/content-catalog/server/adapters/providers/gallery/immich/ImmichAdapter.mjs";
+import { toQueueItem } from "../../../../../../__capabilities/playback/server/api/queue.mjs";
+import { createContentTimeline, validateMovieCompletion, readContentPosition } from "../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js";
 
 describe('ImmichAdapter', () => {
   const mockHttpClient = {
@@ -126,6 +128,33 @@ describe('ImmichAdapter', () => {
       expect(result.mediaUrl).toBe('/api/v1/proxy/immich/assets/video-123/video/playback');
       expect(result.metadata.localDateTime).toBe('2018-10-08T16:08:28');
       expect(result.metadata.captureTimeZone).toBe('UTC');
+    });
+
+    // A queued Immich video plays straight from its queue entry (SinglePlayer's
+    // resolved-Immich direct path skips /play), so describePlayback never runs:
+    // the item itself carries its whole-file timeline into the queue entry.
+    test('a video carries its whole-file timeline into the queue entry, so it reaches content-end', async () => {
+      mockHttpClient.get.mockResolvedValue({ data: { id: 'x', type: 'VIDEO', originalFileName: 'x.mp4', duration: '00:00:30.000' } });
+      const adapter = new ImmichAdapter({ host: 'http://localhost:2283', apiKey: 'test-key' }, { httpClient: mockHttpClient });
+      const item = await adapter.getItem('immich:x');
+      expect(item.contentTimeline).toEqual({
+        expectedEndSeconds: 30, provenance: 'catalog', clipStartSeconds: null, clipEndSeconds: null,
+        rendererStartSeconds: 0, contentStartSeconds: 0,
+      });
+      const entry = toQueueItem(item);
+      expect(entry).toMatchObject({ contentId: 'immich:x', format: 'video', duration: 30 });
+      // As SinglePlayer builds it for the direct path (withTracks).
+      const t = entry.contentTimeline;
+      const timeline = createContentTimeline({ catalogDurationSeconds: t.expectedEndSeconds, rendererStartSeconds: t.rendererStartSeconds, contentStartSeconds: t.contentStartSeconds });
+      expect(readContentPosition(12, timeline)).toBe(12);
+      expect(validateMovieCompletion({ timeline, nativeSeconds: 29.6 })).toEqual({ complete: true, reason: 'content-end' });
+    });
+
+    test('an image carries no timeline', async () => {
+      mockHttpClient.get.mockResolvedValue({ data: { id: 'p', type: 'IMAGE', originalFileName: 'p.jpg' } });
+      const adapter = new ImmichAdapter({ host: 'http://localhost:2283', apiKey: 'test-key' }, { httpClient: mockHttpClient });
+      const item = await adapter.getItem('immich:p');
+      expect(item.contentTimeline).toBeUndefined();
     });
 
     test('returns null for non-existent asset', async () => {

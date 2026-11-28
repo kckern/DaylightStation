@@ -189,6 +189,25 @@ export function createPlayerSessionBridge({
     }
   };
 
+  // A held play request (Player.getRequestHold): the installed intro holds the
+  // title's play request while its source is still being prepared (a shared
+  // video being fetched). Nothing plays yet, and a Player reused from the
+  // previous item may still expose that item's node, so the hold, not the
+  // node, says what the screen is doing. Only a hold for the current queue
+  // entry counts.
+  const readRequestHold = () => {
+    const handle = readHandle();
+    if (!handle || typeof handle.getRequestHold !== 'function') return null;
+    let hold = null;
+    try { hold = handle.getRequestHold() ?? null; } catch { return null; }
+    if (!hold || typeof hold !== 'object' || typeof hold.contentId !== 'string') return null;
+    const queue = readQueueSnapshot();
+    const current = Number.isInteger(queue?.currentIndex) && queue.currentIndex >= 0
+      ? queue.items?.[queue.currentIndex] : null;
+    const currentId = current?.contentId ?? normalizePlayableItem(readNowPlayingMeta()?.item ?? null, readHint())?.contentId ?? null;
+    return currentId != null && String(currentId) === hold.contentId ? hold : null;
+  };
+
   const nativeError = (el) => {
     const error = el?.error;
     if (!error) return null;
@@ -486,6 +505,8 @@ export function createPlayerSessionBridge({
       const ownerState = handle.getOwnerState?.();
       if (ownerState) return ownerState;
     } catch { /* native state fallback below */ }
+    // A held request is a load in progress, whatever node is still exposed.
+    if (readRequestHold()) return 'loading';
     const el = readMediaEl();
     // No media element yet (still resolving /play, or a non-AV format like an
     // image slideshow) — report loading rather than lying about playback.
@@ -508,6 +529,7 @@ export function createPlayerSessionBridge({
   const getPosition = () => {
     const handle = readHandle();
     if (!handle) return 0;
+    if (readRequestHold()) return 0;
     try {
       const meta = readNowPlayingMeta()?.item ?? readHint();
       const t = typeof handle.getContentTime === 'function' ? handle.getContentTime()
@@ -566,6 +588,16 @@ export function createPlayerSessionBridge({
     if (item.duration == null) {
       const d = getDuration();
       if (d != null) item.duration = d;
+    }
+    // What a held shared video's fetch is doing (contract: currentItem.share).
+    const hold = readRequestHold();
+    if (hold?.kind === 'share' && typeof hold.jobId === 'string') {
+      const progress = Number(hold.progress);
+      item.share = {
+        jobId: hold.jobId,
+        state: typeof hold.state === 'string' ? hold.state : 'pending',
+        progress: Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0,
+      };
     }
     return item;
   };
@@ -776,7 +808,8 @@ export function createPlayerSessionBridge({
       }
 
       const item = getCurrentItem();
-      const itemKey = item ? `${item.contentId}|${item.title ?? ''}` : null;
+      // A held share's fetch state is part of the item (progress rides the heartbeat).
+      const itemKey = item ? `${item.contentId}|${item.title ?? ''}|${item.share?.state ?? ''}` : null;
       if (itemKey !== lastItemKey) {
         lastItemKey = itemKey;
         emitQueue();

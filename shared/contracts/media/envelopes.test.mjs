@@ -280,6 +280,19 @@ describe('validateCommandEnvelope — failure cases', () => {
     expect(r.valid).toBe(false);
   });
 
+  it('a transport rate carries a speed in range and on step', () => {
+    const env = (value) => validateCommandEnvelope({
+      type: 'command', targetDevice: 'tv-1', commandId: 'c1', command: 'transport',
+      params: { action: 'rate', ...(value === undefined ? {} : { value }) }, ts: new Date().toISOString(),
+    });
+    expect(env(1.5).valid).toBe(true);
+    expect(env(0.75).valid).toBe(true);
+    expect(env(undefined).valid).toBe(false);
+    expect(env(5).valid).toBe(false);
+    expect(env(1.01).valid).toBe(false);
+    expect(env('1.5').valid).toBe(false);
+  });
+
   it('rejects a transport seekAbs missing value', () => {
     const r = validateCommandEnvelope({
       type: 'command',

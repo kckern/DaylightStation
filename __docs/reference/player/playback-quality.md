@@ -310,7 +310,25 @@ Catalog movie duration is preserved in `/play.contentTimeline.expectedEndSeconds
 with `provenance: catalog`, separately from observed renderer `duration`.
 The provider's presentation descriptor supplies verified renderer and content
 origins. The current Plex descriptor supplies zero origins for originals,
-full-timeline DASH, and zero-offset HLS. A resume offset in a stream URL does
+full-timeline DASH, and zero-offset HLS. Sources whose renderer plays the
+whole recording from its first second supply zero origins for a video with a
+known length (`wholeMediaTimeline`, content-catalog domain): `files:` (and the
+`freshvideo:` pick, a files video), `immich:` video assets, a resolved
+`youtube:` or `stream:` recording, and `share:` (fetched or streamed). Because a whole
+file's end is then its timeline end, its length must be the file's own:
+`files:` probes a video first (cached) and uses the progress memory's
+estimated duration only as a fallback. An Immich video in a queue plays from
+its queue entry without `/play`, so the item itself carries the full timeline
+(`wholeMediaContentTimeline`) and `toQueueItem` copies it. A `stream:` item that
+yt-dlp reports `is_live` is live (`isLive`, `metadata.live`) and describes
+none. A clip
+window over such a file (`segment`) is in the file's own clock and maps
+through those origins. A stream with no known length (live), audio, images and
+embeds describe none. `readalong:` video chapters and `talk:` videos describe
+it too: each is one file streamed whole with ranges and played from 0 by
+ContentScroller, whose registered element is the Player's clock, so without
+origins their published position froze. Their completion is not
+timeline-gated (ContentScroller advances on `ended`). A resume offset in a stream URL does
 not establish a relative timeline. A verified relative renderer maps its time
 as `nativeSeconds - rendererStartSeconds + contentStartSeconds`; these origins
 belong to its renderer generation.

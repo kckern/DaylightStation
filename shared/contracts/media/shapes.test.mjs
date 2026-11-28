@@ -62,4 +62,14 @@ describe('shape validators', () => {
     const p = { contentId: 'plex-main:1', format: 'video', title: 'Test' };
     expect(validatePlayableItem(p).valid).toBe(true);
   });
+
+  // A shared video still being fetched (tech doc §9.2): optional, so older
+  // readers ignore it and older publishers stay valid.
+  it('accepts a held share\'s fetch state on the item, and rejects a malformed one', () => {
+    const p = { contentId: 'share:s000000000001', format: 'video' };
+    expect(validatePlayableItem({ ...p, share: { jobId: 's000000000001', state: 'downloading', progress: 0.4 } }).valid).toBe(true);
+    expect(validatePlayableItem({ ...p, share: { jobId: 's000000000001', state: 'downloading', progress: 1.5 } }).valid).toBe(false);
+    expect(validatePlayableItem({ ...p, share: { state: 'downloading', progress: 0 } }).valid).toBe(false);
+    expect(validatePlayableItem({ ...p, share: 'downloading' }).valid).toBe(false);
+  });
 });

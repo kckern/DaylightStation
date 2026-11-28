@@ -616,14 +616,11 @@ describe('RemoteSessionController', () => {
     await p;
   });
 
-  it('setPlaybackRate PUTs the rate to the screen', async () => {
+  it('setPlaybackRate clamps to the Player\'s range and steps (0.25..4, 0.05)', async () => {
     const { ackRouter, http, ctl } = setup();
-    const p = ctl.config.setPlaybackRate(1.5);
-    expect(http).toHaveBeenCalledWith(
-      'api/v1/device/tv/session/rate',
-      expect.objectContaining({ rate: 1.5, commandId: 'cmd-1' }),
-      'PUT'
-    );
+    const p = ctl.config.setPlaybackRate(9);
+    expect(http).toHaveBeenCalledWith('api/v1/device/tv/session/transport',
+      expect.objectContaining({ action: 'rate', value: 4, commandId: 'cmd-1' }), 'POST');
     ackRouter.resolve({ commandId: 'cmd-1', ok: true });
     await p;
   });
@@ -651,23 +648,45 @@ describe('RemoteSessionController', () => {
 
   it('capabilities distinguish on-demand, live, and unavailable seeking with a reason', () => {
     const { fleetStore, ctl } = setup();
-    const speed = { available: true, reason: null };
+    const on = { available: true, reason: null };
     expect(ctl.capabilities).toEqual({
-      seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed,
+      seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed: on,
     });
     fleetStore.receive({ deviceId: 'tv', snapshot: {
       state: 'playing', currentItem: { contentId: 'plex:1', duration: 120, isLive: false },
     } });
     expect(ctl.capabilities).toEqual({
-      seekable: true, live: false, reason: null, acked: true, speed,
+      seekable: true, live: false, reason: null, acked: true, speed: on,
     });
     fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: 'cam:1', isLive: true } } });
     expect(ctl.capabilities).toEqual({
-      seekable: false, live: true, reason: 'Live playback has no seekable position', acked: true, speed,
+      seekable: false, live: true, reason: 'Live playback has no seekable position', acked: true,
+      speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
     });
     fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: 'plex:2', duration: null } } });
     expect(ctl.capabilities).toEqual({
-      seekable: false, live: false, reason: 'Playback duration is unavailable', acked: true, speed,
+      seekable: false, live: false, reason: 'Playback duration is unavailable', acked: true, speed: on,
     });
+  });
+
+  it('offers speed only for an item a native video or audio renderer plays', () => {
+    const { fleetStore, ctl } = setup();
+    for (const format of ['readalong', 'singalong', 'image', 'composite', 'app', 'game', 'readable_paged', 'readable_flow', 'webview']) {
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 } } });
+      expect(ctl.capabilities.speed).toEqual({ available: false, reason: "Playback speed can't change for this item" });
+    }
+    for (const format of ['video', 'hls_video', 'dash_video', 'audio']) {
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 } } });
+      expect(ctl.capabilities.speed).toEqual({ available: true, reason: null });
+    }
+  });
+
+  it('sets a screen\'s playback speed through transport rate, resolving on the ack', async () => {
+    const { ackRouter, http, ctl } = setup();
+    const p = ctl.config.setPlaybackRate(1.5);
+    expect(http).toHaveBeenCalledWith('api/v1/device/tv/session/transport',
+      expect.objectContaining({ action: 'rate', value: 1.5, commandId: 'cmd-1' }), 'POST');
+    ackRouter.resolve({ commandId: 'cmd-1', ok: true });
+    await expect(p).resolves.toMatchObject({ ok: true });
   });
 });

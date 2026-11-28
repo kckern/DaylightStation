@@ -13,6 +13,7 @@ import {
 } from '#system/utils/FileIO.mjs';
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { PlayableItem } from "../../../items.mjs";
+import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -38,6 +39,9 @@ export class ReadalongAdapter {
     this.storagePaths = storagePaths || {};
     this.resolvers = {};
   }
+
+  /** Timeline origins: a video chapter is one file streamed whole and played from 0 (ContentScroller), so its native time is content time; audio describes none. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
 
   get source() {
     return 'readalong';
