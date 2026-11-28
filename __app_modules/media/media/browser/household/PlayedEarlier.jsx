@@ -10,7 +10,7 @@ import { useApiResource } from "../../../../../frontend/src/lib/hooks/useApiReso
 import { ErrorState, LoadingState, useRetryRegion } from '@/lib/ui';
 import mediaLog from "../logging/mediaLog.js";
 import { playedEarlierPath } from "./householdApi.js";
-import { playedAtLabel, toItem } from "./householdModel.js";
+import { playedAtLabel, readableTitle, toItem } from "./householdModel.js";
 import { useFavourites, householdResourceLogger } from "./useHousehold.js";
 import { useItemVerbs } from "./useItemVerbs.jsx";
 import { ItemMenu } from "./ItemMenu.jsx";
@@ -83,9 +83,9 @@ export function PlayedEarlier({ screenId, currentContentId = null }) {
       {items.length > 0 && (
         <ul className="played-earlier-list">
           {items.map((row, index) => {
-            const item = toItem({ ...row, kind: 'item' });
+            const title = readableTitle(row);
+            const item = toItem({ ...row, title, kind: 'item' });
             if (!item) return null;
-            const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : 'Untitled';
             const testId = `played-earlier-${index}`;
             const context = [row.grandparentTitle, playedAtLabel(row.startedAt ?? row.localTime)].filter(Boolean).join(' · ');
             return (

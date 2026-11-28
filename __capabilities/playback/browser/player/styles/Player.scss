@@ -801,3 +801,42 @@ inset: 0;
     background-position: 256px 256px;
   }
 }
+// Sidecar subtitles (components/SubtitleOverlay.jsx): text subtitles the
+// Player draws over the picture, so choosing one never re-encodes the stream.
+// Opaque white text with a hard outline — no translucent box over the film.
+.player > .player-subtitles {
+    position: absolute;
+    left: 5%;
+    right: 5%;
+    bottom: 7%;
+    top: auto;
+    width: auto;
+    height: auto;
+    max-height: 40%;
+    z-index: 5;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2em;
+    text-align: center;
+    color: #fff;
+    font-family: 'Roboto Condensed', sans-serif;
+    font-weight: 500;
+    font-size: clamp(18px, 4.2vh, 64px);
+    line-height: 1.2;
+    text-shadow:
+        -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000,
+        0 0 6px #000;
+
+    .player-subtitles__cue {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+
+    .player-subtitles__line {
+        display: block;
+        white-space: pre-wrap;
+    }
+}

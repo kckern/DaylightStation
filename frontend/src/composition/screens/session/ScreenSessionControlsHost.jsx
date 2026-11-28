@@ -302,7 +302,8 @@ export function ScreenSessionSurfaces({ controls }) {
         {noteVisible && (
           <div className="screen-session-note" role="status" data-testid="screen-note" data-note-kind={latest.kind}>
             <span className="screen-session-note__label" data-testid="screen-note-label">
-              {latest.label}{latest.count > 1 ? ` (${latest.count}×)` : ''}
+              {/* No "(2×)": a repeat from the same device tells someone on the couch nothing. */}
+              {latest.label}
             </span>
             {latest.putBack && (
               <OkButton className="screen-session-note__action" data-testid="screen-note-put-back" capture={latest.kind !== 'paused'}

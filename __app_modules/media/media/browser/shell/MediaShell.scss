@@ -1282,6 +1282,11 @@ $amber-ink: $on-accent;
 
   // Optimistic-overlay feedback: anything awaiting device confirmation dims.
   [data-pending='true'] { opacity: 0.6; }
+
+  // The page is left-aligned; the shared session controls centre themselves
+  // in a 720px column, which floated the screen notes ~90px in from the
+  // transport above them (2026-11-28 render).
+  .session-controls { margin: 0; max-width: none; }
 }
 
 // ---- Cast picker + popover (NOTE: .dispatch-target-picker and the cast

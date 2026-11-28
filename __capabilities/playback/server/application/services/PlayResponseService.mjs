@@ -93,6 +93,9 @@ export class PlayResponseService {
         rendererStartSeconds: descriptor.contentTimeline?.rendererStartSeconds ?? null,
         contentStartSeconds: descriptor.contentTimeline?.contentStartSeconds ?? null,
       } } : {}),
+      // none | remux | video (provider prediction); the client's automatic
+      // quality ladder (qualityLadder.mjs) runs only on a video re-encode.
+      ...(descriptor.expectedConversion !== undefined ? { expectedConversion: descriptor.expectedConversion } : {}),
       resumable: item.resumable ?? false,
       thumbnail: item.thumbnail,
       image: item.thumbnail,

@@ -5,7 +5,8 @@ import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { ContentCategory } from "../../../domain/value-objects/ContentCategory.mjs";
 import { PlexClient } from "./PlexClient.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
-import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix } from "./transcodeProfile.mjs";
+import { subtitleKind } from '#shared/contracts/media/subtitles.mjs';
+import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix, expectedConversion } from "./transcodeProfile.mjs";
 
 /**
  * Characters that may appear unescaped in a Plex session identifier.
@@ -26,6 +27,11 @@ const PLEX_SESSION_MAX_LENGTH = 96;
 const TRACK_LOCK_EXPIRY_MS = 60_000;
 const TRACK_DECISION_DEADLINE_MS = 45_000;
 const TRACK_REFRESH_DEADLINE_MS = 10_000;
+// A sidecar subtitle read: an external file answers in milliseconds; an
+// embedded text stream makes Plex extract it from the container.
+const SUBTITLE_METADATA_DEADLINE_MS = 10_000;
+const SUBTITLE_EXTERNAL_TIMEOUT_MS = 15_000;
+const SUBTITLE_EMBEDDED_TIMEOUT_MS = 30_000;
 
 /** FNV-1a, 32-bit, hex. Used only to keep sanitising injective — not a hash of anything secret. */
 function fnv1aHex(str) {
@@ -536,6 +542,13 @@ export class PlexAdapter {
     try {
       // Strip source prefix if present
       const localId = id.replace(/^plex:/, '');
+
+      // A surround clip is its recording's rating key plus the queue's `#n`
+      // (`349220#11`, surroundSegments.mjs). Describe it by its recording: as a
+      // container path the `#` cut the request short and the title fell back
+      // to the raw id, which the play ledger then stored and showed.
+      const clip = /^(\d+)#\d+$/.exec(localId);
+      if (clip) return this.getItem(clip[1], opts);
 
       // If ID is a numeric rating key, fetch metadata directly
       if (/^\d+$/.test(localId)) {
@@ -2596,11 +2609,66 @@ export class PlexAdapter {
     // the full content timeline. Resume seeks do not move either origin.
     const contentTimeline = ['video', 'hls_video', 'dash_video'].includes(item.mediaType)
       ? { rendererStartSeconds: 0, contentStartSeconds: 0 } : undefined;
+    // What the mint will cost (the client's quality ladder only runs on a
+    // video re-encode). Same gates as loadMediaUrl, from metadata alone.
+    const conversion = contentTimeline
+      ? { expectedConversion: expectedConversion(item.metadata, { protocol: this.protocol, quality }) } : {};
     if (item.mediaType === 'audio' || !(quality.transcode === 'force'
-      || quality.maxResolution != null || quality.maxVideoBitrate != null)) return contentTimeline ? { contentTimeline } : {};
+      || quality.maxResolution != null || quality.maxVideoBitrate != null)) return contentTimeline ? { contentTimeline, ...conversion } : {};
     const mediaType = this._determineMediaType(item.metadata?.type ?? item.type);
     if (!['video', 'hls_video', 'dash_video'].includes(mediaType)) return {};
-    return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline };
+    return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline, ...conversion };
+  }
+
+  /**
+   * The text of one TEXT subtitle stream of an item, for a sidecar WebVTT
+   * (the Player draws it; nothing is burned or re-minted). Only the item's own
+   * subtitle streams are served, and only text ones — an image subtitle (PGS,
+   * VobSub) can only be burned. One metadata read, one stream read.
+   * @param {string} ratingKey
+   * @param {string} streamId
+   * @returns {Promise<{ kind: 'found', bytes: Buffer, codec: string, external: boolean, language: string|null }
+   *   | { kind: 'not_found'|'unsupported'|'transient', reason: string }>}
+   */
+  async getSubtitleStream(ratingKey, streamId) {
+    const rk = String(ratingKey).replace(/^plex:/, '');
+    const sid = String(streamId);
+    let stream;
+    try {
+      const data = await this.client.getMetadata(rk, { deadline: SUBTITLE_METADATA_DEADLINE_MS });
+      const parts = (data?.MediaContainer?.Metadata?.[0]?.Media ?? []).flatMap((m) => m?.Part ?? []);
+      stream = parts.flatMap((p) => p?.Stream ?? []).find((s) => s?.streamType === 3 && String(s.id) === sid) ?? null;
+    } catch (error) {
+      this.logger.warn?.('plex.subtitle.metadata-failed', { ratingKey: rk, streamId: sid, code: error?.code ?? null });
+      return { kind: 'transient', reason: 'metadata-unavailable' };
+    }
+    if (!stream) {
+      this.logger.warn?.('plex.subtitle.not-on-item', { ratingKey: rk, streamId: sid });
+      return { kind: 'not_found', reason: 'not-a-subtitle-of-this-item' };
+    }
+    const codec = String(stream.codec ?? stream.format ?? '').toLowerCase();
+    if (subtitleKind(codec) !== 'text') {
+      this.logger.info?.('plex.subtitle.not-text', { ratingKey: rk, streamId: sid, codec });
+      return { kind: 'unsupported', reason: 'image-subtitle' };
+    }
+    const external = typeof stream.key === 'string' && stream.key.length > 0;
+    const startedAt = Date.now();
+    try {
+      const bytes = await this.client.getStreamBytes(sid, {
+        timeout: external ? SUBTITLE_EXTERNAL_TIMEOUT_MS : SUBTITLE_EMBEDDED_TIMEOUT_MS,
+      });
+      this.logger.info?.('plex.subtitle.fetched', {
+        ratingKey: rk, streamId: sid, codec, external, bytes: bytes.length, elapsedMs: Date.now() - startedAt,
+      });
+      if (bytes.length === 0) return { kind: 'not_found', reason: 'empty-stream' };
+      return { kind: 'found', bytes, codec, external, language: stream.languageCode ?? null };
+    } catch (error) {
+      const status = error?.response?.status ?? error?.status ?? null;
+      this.logger.warn?.('plex.subtitle.fetch-failed', {
+        ratingKey: rk, streamId: sid, codec, external, status, code: error?.code ?? null, elapsedMs: Date.now() - startedAt,
+      });
+      return status === 404 ? { kind: 'not_found', reason: 'stream-missing' } : { kind: 'transient', reason: 'stream-unavailable' };
+    }
   }
 
   async getMediaUrl(id, opts = {}) {
@@ -2711,6 +2779,19 @@ export class PlexAdapter {
         const topLevelTypes = Array.isArray(query.tier1AllowedTypes) && query.tier1AllowedTypes.length > 0
           ? query.tier1AllowedTypes
           : TIER1_DEFAULT_TYPES;
+        // Collections arrive from the hub as tags; resolve them to the
+        // collection itself (one lookup per tag) unless the caller's surface
+        // excludes collections. A mediaType filter already drops them above.
+        if (topLevelTypes.includes('collection') && !query.mediaType) {
+          let tags = allResults.flatMap(r => r.collectionTags || []);
+          if (rawLibraryId) {
+            const allowedIds = new Set(libraryIds);
+            tags = tags.filter(t => allowedIds.has(String(t.librarySectionID)));
+          }
+          const known = new Set(items.map(i => String(i.ratingKey)));
+          const resolved = await this._resolveCollectionTags(tags);
+          items = [...resolved.filter(c => !known.has(String(c.ratingKey))), ...items];
+        }
         const filtered = items.filter(item => topLevelTypes.includes(item.type));
         const converted = filtered.map(item => {
           if (item.type === 'track') return this._hubResultToTrackItem(item);
@@ -2926,6 +3007,68 @@ export class PlexAdapter {
       });
       return [];
     }
+  }
+
+  /**
+   * Resolve the collection tags /hubs/search returns (Collections hub
+   * `Directory` entries: tag name + tag index, no ratingKey) into hub-shaped
+   * collection results. One `?title=` lookup in the tag's own section per
+   * tag, one at a time (Plex serializes requests; never walk the library),
+   * matched on the collection's `index` == tag id. A tag whose collection
+   * cannot be found is dropped, never invented.
+   * @param {Array<{id: string, tag: string, librarySectionID: number|string, librarySectionTitle: string|null}>} tags
+   * @returns {Promise<Array<Object>>} hub-result-shaped items of type 'collection'
+   * @private
+   */
+  async _resolveCollectionTags(tags) {
+    const MAX_COLLECTION_TAGS = 5;
+    const seen = new Set();
+    const unique = [];
+    for (const t of tags || []) {
+      const key = `${t.librarySectionID}:${t.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(t);
+    }
+    const out = [];
+    for (const t of unique.slice(0, MAX_COLLECTION_TAGS)) {
+      try {
+        const data = await this.client.getContainer(
+          `/library/sections/${encodeURIComponent(t.librarySectionID)}/collections?title=${encodeURIComponent(t.tag)}`
+        );
+        const candidates = data?.MediaContainer?.Metadata || [];
+        const match = candidates.find(c => c.index != null && String(c.index) === String(t.id))
+          || candidates.find(c => c.title?.toLowerCase() === t.tag.toLowerCase());
+        if (!match?.ratingKey) {
+          this.logger.warn?.('plex.search.collection-tag.unresolved', {
+            tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, candidates: candidates.length,
+          });
+          continue;
+        }
+        out.push({
+          ratingKey: match.ratingKey,
+          id: match.ratingKey,
+          title: match.title,
+          type: 'collection',
+          thumb: match.thumb || null,
+          composite: match.composite || null,
+          childCount: match.childCount || null,
+          leafCount: null,
+          librarySectionTitle: t.librarySectionTitle,
+          librarySectionID: t.librarySectionID,
+        });
+      } catch (err) {
+        this.logger.warn?.('plex.search.collection-tag.lookup-failed', {
+          tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, error: err.message,
+        });
+      }
+    }
+    if (unique.length > 0) {
+      this.logger.debug?.('plex.search.collection-tags', {
+        tags: unique.length, looked: Math.min(unique.length, MAX_COLLECTION_TAGS), resolved: out.length,
+      });
+    }
+    return out;
   }
 
   /**

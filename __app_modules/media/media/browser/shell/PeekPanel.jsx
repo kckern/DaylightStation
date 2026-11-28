@@ -24,12 +24,13 @@ import { remoteStatusLine, playbackStateLabel } from "./stateCopy.js";
 import { heroSubtitle } from "./nowPlayingModel.js";
 import { useRemoteStopFeedback } from "./useRemoteStopFeedback.js";
 import { SessionControlFrame } from "../controller/SessionControlFrame.jsx";
-import { GlobalAimLabel } from "../cast/AimLabel.jsx";
 import { SessionControlsPanel, SessionControlMenuItems } from "./SessionControlsPanel.jsx";
 import { useSearchLauncher } from "./SearchLauncherContext.js";
 import { LineUpOffer } from "./LineUpOffer.jsx";
 import { MoveToMenu } from "./MoveToMenu.jsx";
 import { StartedByLine } from "../house/RowExtras.jsx";
+import { GlobalAimLabel } from "../cast/AimLabel.jsx";
+import { useCastTarget } from "../cast/useCastTarget.js";
 import { TopMoreMenu } from '@/lib/ui/TopMore.jsx';
 import { rankScreens, screenCanTop, SCREEN_TOP_N } from "../fleet/screenRanking.js";
 import { liveRank } from "../fleet/browserLiveness.js";
@@ -75,6 +76,8 @@ export function PeekPanel({ deviceId }) {
     mediaLog.peekSwitched({ from: deviceId, to: toId });
     push('peek', { deviceId: toId });
   };
+  const { targetIds: aimIds = [] } = useCastTarget() ?? {};
+  const aimIsThisScreen = aimIds.length === 1 && aimIds[0] === deviceId;
   const queueRef = useRef(null);
   const searchLauncher = useSearchLauncher();
   const { queueKeptCount, noteStop } = useRemoteStopFeedback(deviceId, realSnap, entry);
@@ -178,7 +181,7 @@ export function PeekPanel({ deviceId }) {
       {location && <Text size="sm" c="dimmed" className="peek-location">{location}</Text>}
 
       {/* One hero for the far session (Now Playing ruling 2026-11-27): its
-          picture, the title once, a subtitle, and the state on this screen. */}
+          picture, the title once, a subtitle, and the state in one word. */}
       <div className={`np-head np-head--remote${heroArt ? '' : ' np-head--bare'}`}>
         {heroArt && artFailed !== heroArt && (
           <img className="np-art np-art--remote" data-testid="peek-art" src={heroArt} alt="" onError={() => setArtFailed(heroArt)} />
@@ -191,7 +194,8 @@ export function PeekPanel({ deviceId }) {
             className="peek-status np-where"
             data-pending={statePending || currentItemPending ? 'true' : undefined}
           >
-            {snap?.currentItem ? `${playbackStateLabel(snap?.state) || 'Waiting'} on ${deviceName(device, deviceId)}` : statusLine}
+            {/* The screen is named once, in the header; the state is a word. */}
+            {snap?.currentItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine}
           </Text>
           {snap?.currentItem && (
             <StartedByLine deviceId={deviceId} contentId={snap.currentItem.contentId ?? null} />
@@ -199,7 +203,11 @@ export function PeekPanel({ deviceId }) {
         </div>
       </div>
 
-      <GlobalAimLabel />
+      {/* The aim (where the next ▶ goes) only when it is somewhere else
+          (peek UX 2026-11-27): aimed at this very screen it repeated the
+          header's name and room, and its "Busy — started from" repeated the
+          Started by line above. */}
+      {!aimIsThisScreen && <GlobalAimLabel />}
 
       <SessionControlFrame targetKind="remote">
       {snap?.currentItem && <SeekBar

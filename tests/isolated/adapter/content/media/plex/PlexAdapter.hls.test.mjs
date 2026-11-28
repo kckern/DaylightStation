@@ -107,3 +107,22 @@ describe('Plex playable transport alignment', () => {
     expect(buildClientProfileExtra({ protocol: 'hls', downmixAudio: true })).toContain('protocol=hls');
   });
 });
+
+describe('play response expectedConversion (adaptive quality ladder input)', () => {
+  it('tells the client a 10-bit source will be re-encoded, and an h264/aac mp4 will not', async () => {
+    const tenBit = setup({ bitDepth: 10, container: 'mkv', audio: 'eac3' });
+    const item = await tenBit.adapter.getItem('plex:675677');
+    expect(tenBit.adapter.describePlayback(item, {}).expectedConversion).toBe('video');
+    const plain = setup({ audio: 'aac' });
+    const plainItem = await plain.adapter.getItem('plex:675677');
+    expect(plain.adapter.describePlayback(plainItem, {}).expectedConversion).toBe('none');
+    expect(plain.adapter.describePlayback(plainItem, { maxResolution: '720' }).expectedConversion).toBe('video');
+  });
+
+  it('carries it on the play response', async () => {
+    const { adapter } = setup({ bitDepth: 10, container: 'mkv', audio: 'eac3' });
+    const item = await adapter.getItem('plex:675677');
+    const response = new PlayResponseService({}).toPlayResponse(item, null, { descriptor: adapter.describePlayback(item, {}) });
+    expect(response.expectedConversion).toBe('video');
+  });
+});

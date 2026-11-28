@@ -373,6 +373,10 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+  // Spoken, never copied: a selection of the page used to carry every hidden
+  // label ("Plays on Office Screen", "Office Screen", "100%") as if it were
+  // on screen (peek UX 2026-11-27). Screen readers still read it.
+  user-select: none;
 }
 
 .cast-tray-text {

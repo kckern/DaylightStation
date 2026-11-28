@@ -67,8 +67,10 @@ test('[PLACE.1a/AC2] the aim reads as the screen\'s name and room, "This device 
   // The full aim label (name and room, This device with its name, a list or a
   // count) is on a screen's Remote; details lead with PLAY and the search box
   // chip names one destination.
-  const remoteAim = async (pg, viewport) => {
-    await openRemote(pg, A, viewport);
+  // Read on another screen's Remote: a Remote does not repeat an aim at the
+  // very screen it steers (its header already names it), peek UX 2026-11-27.
+  const remoteAim = async (pg, viewport, steer = B) => {
+    await openRemote(pg, steer, viewport);
     return pg.getByTestId('peek-panel').getByTestId('aim-label');
   };
   // This device, named: the browser knows its own name.
@@ -89,6 +91,10 @@ test('[PLACE.1a/AC2] the aim reads as the screen\'s name and room, "This device 
   await setAim(page, vp, [A]);
   label = await remoteAim(page, vp);
   await expect(label).toContainText(`${A_NAME} · `);
+  // ...and on A's own Remote the aim is not repeated under the hero.
+  await openRemote(page, A, vp);
+  await expect(page.getByTestId('peek-panel').getByTestId('aim-label')).toHaveCount(0);
+  label = await remoteAim(page, vp);
   // (the room is the screen's configured location: "Virtual browser" for the fixture screens)
   await expect(label).toContainText('Virtual browser');
   await context.close();

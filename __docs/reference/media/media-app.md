@@ -198,7 +198,10 @@ its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
   line". Automations still play. Anyone can turn it off.
 - **Notes and Put it back.** When a device pauses, stops, replaces or moves a
   screen's playback, that screen shows "Paused by <device>" (repeats grouped,
-  volume never noted), and every device's Remote for that screen lists the
+  volume never noted). `<device>` is a real name or a configured device id
+  read as a name ("Office TV"); a browser nobody has named, a made-up
+  "Browser 4778f429" or any hash reads "another device" — an id never
+  reaches a screen. The screen shows no repeat count; every device's Remote for that screen lists the
   same notes — so a speaker that can't show a note is still covered. For
   10 s, **Put it back** restores the item, its spot and its queue, from the
   screen or from any Remote.
@@ -1310,7 +1313,10 @@ seek, transport, then queue. The queue is the whole play order: what already
 played folds into one "N played ›" row that opens in place, the current row
 reads **Now**, then the next five and More (k). A row opens the item's info
 view; its ⋯ holds Play Now, Move up / down, Remove from queue and Open detail
-(`actions/itemMenuTable.js` surface `queue`). "When the queue ends" is one
+(`actions/itemMenuTable.js` surface `queue`). A queue holding only what plays
+now lists nothing (peek UX, 2026-11-27): its one row, count and Shuffle /
+Repeat / Clear repeated the player above, so `queue-panel` holds just the end
+choice and Played earlier until a second item is queued. "When the queue ends" is one
 compact segmented control under the queue. Capability differences do not remove controls;
 the control stays visible and states the receiver-provided reason it is
 unavailable. Stop retains the queue and Clear remains a separate action.
@@ -1338,8 +1344,17 @@ where I am", offered at ≥ 10% of a known duration, `cast/flingStart.js`). The
 start rides the snapshot `position`, which both destinations already honour —
 no new wire field.
 
+A Remote names its screen once, in the header (name, then room); the hero's
+state line is the state alone ("Playing", "Paused"), and Played earlier reads
+titles, never ids (`householdModel.readableTitle`: a row whose title is its own
+id reads as its show or album, else "Untitled <kind>"). Hidden screen-reader
+text (`.media-sr-only`) is `user-select: none`, so a copy of the page carries
+only what is on screen.
+
 Aim labels always read the one persisted global aim, including while a person
-is steering a different screen in Peek. A busy origin is shown only when a
+is steering a different screen in Peek. A Remote shows the aim label only when
+the aim is somewhere other than the screen it steers: aimed at that screen it
+would repeat the header, and its busy note would repeat the Started by line. A busy origin is shown only when a
 fresh receiver snapshot carries explicit `meta.origin` provenance: either a
 known `{ kind: 'device', id }` belonging to a different client/device, or a
 named `{ kind: 'routine', name }`. The current browser client and configured

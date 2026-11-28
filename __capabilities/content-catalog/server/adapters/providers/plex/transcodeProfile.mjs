@@ -25,6 +25,16 @@ export const DEFAULT_MAX_RESOLUTION = '1080';  // do not upscale beyond 1080p
 export const DEFAULT_MAX_FRAME_RATE = 30;      // was 60 from source — halves encoder load
 
 /**
+ * Version of the transcode policy in this file and PlexAdapter's use of it.
+ * BUMP IT whenever the caps, the codec advertisement or the direct-play /
+ * direct-stream gates change: playback risk memory (start rungs learned from
+ * earlier plays) is keyed by it, so a bump forgets what was learned under the
+ * old policy instead of applying it to a stream that no longer costs the same.
+ * Composition passes it to the playback application as `environmentVersion`.
+ */
+export const TRANSCODE_POLICY_VERSION = 'plex-tp-2026-11-28.1';
+
+/**
  * Resolve the effective transcode caps. Explicit values lower the ceiling but
  * never raise it above the defaults (we only ever cap, never amplify).
  * @param {{maxVideoBitrate?:number, maxResolution?:string, maxFrameRate?:number}} opts
@@ -173,4 +183,27 @@ export function canDirectStreamVideo(metadata) {
   // >8-bit cannot be copied to our 8-bit client profile — Plex re-encodes it,
   // so the caps must stay on.
   return !isHighBitDepthVideo(media);
+}
+
+/**
+ * What delivery a video play will cost, predicted from metadata with the same
+ * gates `PlexAdapter.loadMediaUrl` applies at mint: 'none' (the original
+ * file), 'remux' (video copied, container/audio converted), 'video' (the
+ * picture is re-encoded), or null when the media is unknown. Carried on the
+ * play response as `expectedConversion` so the client's automatic quality
+ * ladder runs only where a lower rung makes the encode cheaper (a copy or the
+ * original cannot get cheaper by asking). A subtitle burn chosen at mint can
+ * still turn 'none'/'remux' into an encode; the ladder then simply stays off.
+ * @param {object|null} metadata  Plex item metadata (Media[0])
+ * @param {{protocol?: string, quality?: object}} [opts]
+ */
+export function expectedConversion(metadata, { protocol = 'hls', quality = {} } = {}) {
+  const media = metadata?.Media?.[0];
+  if (!media || !media.videoCodec) return null;
+  const forced = quality?.transcode === 'force' || quality?.maxResolution != null
+    || quality?.maxVideoResolution != null || quality?.maxVideoBitrate != null;
+  if (forced) return 'video';
+  if (canDirectPlayH264(metadata)) return 'none';
+  if (protocol !== 'dash' && canDirectStreamVideo(metadata)) return 'remux';
+  return 'video';
 }

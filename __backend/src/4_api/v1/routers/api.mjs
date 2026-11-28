@@ -94,6 +94,7 @@ export function createApiRouter(config) {
     '/siblings': 'siblings',
     '/queue': 'queue',
     '/play': 'play',
+    '/playback': 'playback',  // POST /playback/outcomes: client quality-ladder outcomes (risk memory)
     '/local-content': 'localContent',
     '/local': 'local',
     '/health/mentions': 'healthMentions',

@@ -246,8 +246,10 @@ test('[PLAY.1a/AC4][PLACE.5a/AC3][PLACE.5a/AC4] when the aimed screen is busy wi
   const { page, done } = await setup(browser, request);
   // The aim's full label (name, "Busy — started from …") is on the screen's
   // Remote; details lead with PLAY and the search box chip names the screen.
+  // Read on B's Remote: A's own Remote does not repeat an aim at itself
+  // (its Started by line says who started it), peek UX 2026-11-27.
   const remoteAim = async () => {
-    await openRemote(page, A, vp);
+    await openRemote(page, B, vp);
     const panel = page.getByTestId('peek-panel');
     await expect(panel.getByTestId('aim-label')).toContainText(A_NAME, { timeout: 30000 });
     return panel.getByTestId('aim-busy-origin');

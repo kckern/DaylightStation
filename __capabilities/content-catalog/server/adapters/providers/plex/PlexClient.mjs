@@ -173,6 +173,42 @@ export class PlexClient {
   }
 
   /**
+   * The raw bytes of one subtitle stream (`GET /library/streams/:id`): the
+   * file itself for an external subtitle, Plex's extraction for an embedded
+   * one. Bounded by `timeout`; never logs the authenticated URL.
+   * @param {string|number} streamId
+   * @returns {Promise<Buffer>}
+   */
+  async getStreamBytes(streamId, { timeout = 20_000 } = {}) {
+    const id = String(streamId);
+    if (!/^\d{1,12}$/.test(id)) throw new Error('invalid stream id');
+    let url = `${this.#host}/library/streams/${id}`;
+    if (this.#token) url = `${url}?X-Plex-Token=${this.#token}`;
+    const headers = this.#token ? { 'X-Plex-Token': this.#token } : {};
+    const startedAt = Date.now();
+    try {
+      // Production wires axios (no requestRaw); the app's HttpClient has requestRaw. Support both.
+      const response = typeof this.#httpClient.requestRaw === 'function'
+        ? await this.#httpClient.requestRaw('GET', url, { headers, timeout, responseType: 'buffer' })
+        : await this.#httpClient.get(url, { headers, timeout, responseType: 'arraybuffer' });
+      const status = response?.status ?? null;
+      if (status != null && (status < 200 || status >= 300)) {
+        const error = new Error(`stream answered ${status}`);
+        error.status = status;
+        throw error;
+      }
+      const body = response?.data ?? response?.body ?? null;
+      return Buffer.from(body ?? []);
+    } catch (error) {
+      this.#logger.warn?.('plex.request.stream-failed', {
+        streamId: id, elapsedMs: Date.now() - startedAt,
+        status: error?.response?.status ?? error?.status ?? null, code: error?.code ?? null,
+      });
+      throw error;
+    }
+  }
+
+  /**
    * Alternative clear logos Plex knows for an item (the choices behind its "select art" picker).
    * @returns {Promise<Object>} MediaContainer.Metadata[] entries: { key, ratingKey, provider, selected, thumb }
    */
@@ -266,7 +302,7 @@ export class PlexClient {
    * @param {Object} [options] - Search options
    * @param {string} [options.libraryId] - Filter by library section ID
    * @param {number} [options.limit] - Max results per hub (default: 10)
-   * @returns {Promise<{results: Array}>} Flattened search results
+   * @returns {Promise<{results: Array, collectionTags: Array}>} Flattened search results, plus the Collections hub's tag entries (unresolved)
    */
   async hubSearch(query, options = {}) {
     const { libraryId, limit = 10 } = options;
@@ -281,7 +317,24 @@ export class PlexClient {
 
     // Flatten results from all hubs
     const results = [];
+    // The Collections hub answers in `Directory`, not `Metadata`: one collection
+    // TAG per match (type "tag", tagType 2, id = the tag index), without the
+    // collection's ratingKey. Hand them back separately for the adapter to
+    // resolve; reading only `Metadata` dropped every collection from search.
+    const collectionTags = [];
     for (const hub of container.Hub || []) {
+      for (const dir of hub.Directory || []) {
+        const isCollectionTag = Number(dir.tagType) === 2
+          || (hub.type === 'collection' && dir.type === 'tag');
+        if (!isCollectionTag || !dir.tag || dir.id == null || dir.librarySectionID == null) continue;
+        collectionTags.push({
+          id: String(dir.id),
+          tag: dir.tag,
+          count: dir.count ?? null,
+          librarySectionID: dir.librarySectionID,
+          librarySectionTitle: dir.librarySectionTitle || null,
+        });
+      }
       for (const item of hub.Metadata || []) {
         results.push({
           ratingKey: item.ratingKey,
@@ -306,7 +359,7 @@ export class PlexClient {
       }
     }
 
-    return { results };
+    return { results, collectionTags };
   }
 }
 

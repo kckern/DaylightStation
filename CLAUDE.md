@@ -226,6 +226,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | Player surround (classical chrome: sidecars, movement detection) | `__docs/reference/player/surround/classical/README.md` |
 | Station sequences (playlist pinned head + station IDs between songs; radio-station playlists) | `__docs/reference/player/surround/sequences.md` |
 | Media source healing (Plex refuses a file: proxy 503, Player waits, backend repair ladder) | `__docs/reference/player/media-source-healing.md` |
+| Subtitles (text subtitles as a sidecar WebVTT drawn by the Player with no re-mint; image subtitles burned; `/api/v1/proxy/plex/subtitles/:ratingKey/:streamId.vtt`, SRT/ASS→VTT, explicit stream-id pinning) | `__docs/reference/player/subtitles.md` |
 | Home Line video calling (state, signaling, recovery, observability) | `__docs/reference/call/README.md` |
 | Real-time game kit (step runner, frame driver, effect dispatcher, tick lerp, run roles, simulated piano clock, gem-ceremony ordering) | `__docs/reference/gaming/realtime-kit.md` |
 | Piano home progress strip (per-child piece or course card, Silver/Gold passage map, kiosk-only curfew, `activity/desk`) | `__docs/reference/piano/home-desk.md` |

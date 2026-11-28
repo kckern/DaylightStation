@@ -42,8 +42,11 @@ import { getNaturalEndPolicy } from './lib/naturalEndPolicy.js';
 import { AuxiliaryPlayerContext } from './lib/auxiliaryPlayerContext.js';
 import { getTrackOwner, hasTrackOwners, subscribeTrackOwners } from './lib/trackPolicy.js';
 import { trackEngineFor } from './lib/engineTracks.js';
-import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection } from './lib/playerTracks.js';
+import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection, sidecarFor } from './lib/playerTracks.js';
+import { subtitleDelivery } from '@shared-contracts/media/subtitles.mjs';
+import { SubtitleOverlay } from './components/SubtitleOverlay.jsx';
 import { usePlayerConfig } from './hooks/usePlayerConfig.js';
+import { useQualityLadder } from './hooks/useQualityLadder.js';
 import { REVIEW_ACTIVE } from "../player-support/reviewParams.js";
 import { DaylightAPI } from '../../../../frontend/src/lib/api.mjs';
 import { seekToLiveEdge } from "../media/liveEdge.js";
@@ -355,7 +358,9 @@ const Player = forwardRef(function Player(props, ref) {
     if (typeof gate === 'function') { gate(run); return undefined; }
     return run();
   }, [rawAdvance, beginRecoveryVisit]);
-  const { onDeck: onDeckCfg } = usePlayerConfig();
+  const { onDeck: onDeckCfg, adaptiveQuality } = usePlayerConfig();
+  const ladderSeekRef = useRef(null);
+  const ladderDeliveryRef = useRef(null);
 
   const hasNextQueueItem = useMemo(() => (
     isQueue
@@ -568,7 +573,22 @@ const Player = forwardRef(function Player(props, ref) {
     ? String(singlePlayerProps.contentId)
     : resolveContentId(singlePlayerProps);
 
-  const [resolvedMeta, setResolvedMeta] = useState(null);
+  // The renderer's resolved meta (the /play answer) belongs to ONE item. It is
+  // held with the item it was resolved for and read only while that item is
+  // current: the reset effect below clears it after commit, but the first render
+  // of a new item runs before that, and anything it seeds from the meta then is
+  // the outgoing item's. On 2026-11-28 that seeded the new item's seek intent
+  // with the previous film's resume (257 s), so a film starting from the top
+  // was taken for a resume and its intro (the provenance scene) never showed.
+  const resolvedMetaOwner = `${currentMediaGuid ?? ''}|${requestedRendererContentId ?? ''}`;
+  const [resolvedMetaState, setResolvedMetaState] = useState(null);
+  const resolvedMeta = resolvedMetaState && resolvedMetaState.owner === resolvedMetaOwner
+    ? resolvedMetaState.meta : null;
+  const resolvedMetaOwnerRef = useRef(resolvedMetaOwner);
+  resolvedMetaOwnerRef.current = resolvedMetaOwner;
+  const setResolvedMeta = useCallback((meta) => {
+    setResolvedMetaState(meta ? { owner: resolvedMetaOwnerRef.current, meta } : null);
+  }, []);
   const [mediaAccess, setMediaAccess] = useState(() => createDefaultMediaAccess());
   const [playbackMetrics, setPlaybackMetrics] = useState(() => createDefaultPlaybackMetrics());
   const [remountState, setRemountState] = useState(() => ({
@@ -944,20 +964,40 @@ const Player = forwardRef(function Player(props, ref) {
     }
     setResolvedMeta(singlePlayerProps?.qualityOverrides
       ? withPlaybackQuality(meta, singlePlayerProps.qualityOverrides) : meta);
-  }, [singlePlayerProps?.qualityOverrides]);
+  }, [singlePlayerProps?.qualityOverrides, setResolvedMeta]);
 
   // --- Subtitles and audio language (RQ-STEER-14) ---------------------------
   // Opt-in: everything below is inert unless an owner claims this Player
   // (lib/trackPolicy.js). With no owner the resolver returns the item as is.
   const appliedTracksRef = useRef(null); // { contentId, applied }
+  // What a person chose on THIS item, by stream id: { contentId, selection,
+  // burnSubtitle? }. The next resolve of that item uses it as is — the
+  // remembered preference only matches by language and name, and two tracks
+  // can share both (plex:655577: "English" PGS 1444227 and "English" SRT
+  // 1444228 — the SRT was chosen, the PGS was minted and burned).
+  const explicitTracksRef = useRef(null);
+  // A TEXT subtitle the Player draws itself (components/SubtitleOverlay.jsx):
+  // { contentId, streamId, url, label, language, codec }.
+  const [sidecarSubtitle, setSidecarSubtitle] = useState(null);
+  const sidecarSubtitleRef = useRef(null);
+  sidecarSubtitleRef.current = sidecarSubtitle;
+  const sidecarFallbackRef = useRef(new Set()); // contentId:streamId already burned after a failed sidecar
   const resolvedMetaRef = useRef(null);
   resolvedMetaRef.current = resolvedMeta;
   const resolveTracks = useCallback((info) => {
     const owner = getTrackOwner(playerInstanceId);
     if (!owner || !info) return info;
-    const out = applyRememberedTracks(info, (key) => owner.getPreference?.(key) ?? null);
-    appliedTracksRef.current = { contentId: info.id ?? info.contentId ?? null, applied: out.applied };
-    if (out.applied) playbackLog('tracks.remembered-applied', { contentId: info.id ?? null, ...out.applied }, { level: 'info' });
+    const contentId = info.id ?? info.contentId ?? null;
+    const pinned = explicitTracksRef.current;
+    if (pinned && pinned.contentId !== contentId) explicitTracksRef.current = null;
+    const explicit = pinned?.contentId === contentId ? pinned : null;
+    const out = applyRememberedTracks(info, (key) => owner.getPreference?.(key) ?? null, {
+      explicit: explicit?.selection ?? null, burnSubtitle: explicit?.burnSubtitle === true,
+    });
+    appliedTracksRef.current = { contentId, applied: out.applied };
+    setSidecarSubtitle(out.sidecar ?? null);
+    if (out.applied) playbackLog('tracks.remembered-applied', { contentId: info.id ?? null, explicit: !!explicit, ...out.applied }, { level: 'info' });
+    if (out.sidecar) playbackLog('subtitles.sidecar-chosen', { contentId, streamId: out.sidecar.streamId, codec: out.sidecar.codec, explicit: !!explicit, on: 'resolve' }, { level: 'info' });
     return out.info;
   }, [playerInstanceId]);
   const currentTrackState = useCallback(() => {
@@ -966,8 +1006,8 @@ const Player = forwardRef(function Player(props, ref) {
     const applied = appliedTracksRef.current?.contentId === contentId ? appliedTracksRef.current.applied : null;
     let engine = null;
     try { engine = trackEngineFor(mediaAccessRef.current?.getTrackEngine?.() ?? null); } catch { engine = null; }
-    return { state: trackStateFor(resolvedMeta, { applied, engine }), engine };
-  }, [resolvedMeta]);
+    return { state: trackStateFor(resolvedMeta, { applied, engine, sidecar: sidecarSubtitle }), engine };
+  }, [resolvedMeta, sidecarSubtitle]);
   const lastPublishedTracksRef = useRef(null);
   useEffect(() => {
     // The owner may bind this Player after it mounts (the screen registers its
@@ -998,6 +1038,8 @@ const Player = forwardRef(function Player(props, ref) {
     if (!observation || !sameRecoveryTarget(observation.target, recoveryIdentity.getTarget())) return;
     getLogger().sampled('playback.delivery-observation', deliveryObservationSummary(observation),
       { maxPerMinute: 12, aggregate: true });
+    // The quality ladder reads fragment timing to tell encoder from link.
+    ladderDeliveryRef.current?.(observation);
     props.onDeliveryObservation?.(observation);
   }, [recoveryIdentity, props.onDeliveryObservation]);
 
@@ -2455,6 +2497,8 @@ const Player = forwardRef(function Player(props, ref) {
   }, [issueOwnerRevision, withTransport, acceptRecoveryIntent]);
 
   const seekOwner = useCallback((seconds) => {
+    // A person's seek: its first stalls are startup, not a delivery deficit.
+    ladderSeekRef.current?.('user');
     if (!Number.isFinite(seconds)) return false;
     acceptRecoveryIntent('seek');
     // Seeking away from a completed end makes the next end a new completion.
@@ -2540,7 +2584,7 @@ const Player = forwardRef(function Player(props, ref) {
   const openHeldQuality = useCallback(() => {
     if (typeof props.onOpenPlaybackQuality === 'function') props.onOpenPlaybackQuality();
   }, [props.onOpenPlaybackQuality]);
-  const applyQualityToCurrent = useCallback((quality) => {
+  const applyQualityToCurrent = useCallback((quality, { reason = 'manual-quality', target } = {}) => {
     const item = { ...effectiveMeta, contentId: effectiveMeta.contentId ?? effectiveMeta.assetId,
       format: effectiveMeta.format ?? 'video' };
     const ownedQueue = queueSnapshot.items.length ? queueSnapshot : {
@@ -2559,7 +2603,7 @@ const Player = forwardRef(function Player(props, ref) {
       meta: { ownerId: playerInstanceId, updatedAt: new Date().toISOString() } };
     const result = playbackQualityChange(snapshot, { contentId: item.contentId, quality });
     if (!result.ok) return result;
-    const adopted = adoptSessionSnapshot(result.snapshot, { reason: 'manual-quality', autoplay: !paused });
+    const adopted = adoptSessionSnapshot(result.snapshot, { reason, target, autoplay: !paused });
     if (adopted.ok) { setHeldFailure(null); lastProblemRef.current = null; }
     return adopted;
   }, [effectiveMeta, queueSnapshot, currentMediaGuid, playbackMetrics,
@@ -2570,6 +2614,39 @@ const Player = forwardRef(function Player(props, ref) {
     // force (a launch bitrate cap, a forced transcode) and lower only the height.
     return applyQualityToCurrent({ ...normalizePlaybackQuality(effectiveMeta), maxResolution: resolution });
   }, [applyQualityToCurrent, effectiveMeta]);
+
+  // Automatic quality step-down (shared/contracts/media/qualityLadder.mjs):
+  // recurring stalls with the buffer growing below real time on a video
+  // re-encode replace the stream at a lower rung, keeping position, pause and
+  // tracks (the same adoption as Quality, as a recovery action). Off unless
+  // player config `adaptive_quality.enabled`. 2026-11-27: a film starved for
+  // 8 minutes at 0.68x real time and nothing reacted.
+  const qualityLadder = useQualityLadder({
+    policy: adaptiveQuality,
+    visitKey: currentMediaGuid,
+    mediaKey: effectiveMeta?.contentId ?? effectiveMeta?.assetId ?? null,
+    readContext: () => {
+      let quality = {};
+      try { quality = normalizePlaybackQuality(effectiveMeta || {}); } catch { quality = {}; }
+      return {
+        expectedConversion: effectiveMeta?.expectedConversion ?? null,
+        // 'risk-memory' when the server started this visit at a remembered rung.
+        qualitySource: effectiveMeta?.qualitySource ?? null,
+        quality,
+        playingHeight: Number(_getMediaElFallback()?.videoHeight) || null,
+      };
+    },
+    // A step replaces every override, so it carries the ones in force
+    // (a person's bitrate cap, adaptive) and lowers resolution and bitrate.
+    applyStep: (rung) => {
+      let inForce = {};
+      try { inForce = normalizePlaybackQuality(effectiveMeta || {}); } catch { inForce = {}; }
+      return applyQualityToCurrent({ ...inForce, ...rung },
+        { reason: 'recovery-quality', target: recoveryIdentity.getTarget() });
+    },
+  });
+  ladderSeekRef.current = qualityLadder.recordSeek;
+  ladderDeliveryRef.current = qualityLadder.recordDelivery;
 
   // What the held card may offer here (heldRecoveryModel): how this surface is
   // operated, what comes next in this Player's own queue, the playing height.
@@ -2697,10 +2774,32 @@ const Player = forwardRef(function Player(props, ref) {
       rememberSelection(resolvedMetaRef.current, state, selection,
         (key) => owner.getPreference?.(key) ?? null, (key, pref) => owner.setPreference?.(key, pref));
       if (state.source === 'plex') {
-        // Plex plays the part's selected streams: re-mint at the same spot
-        // (pause state is carried by the remount).
+        const contentId = state.contentId;
+        const applied = appliedTracksRef.current?.contentId === contentId ? appliedTracksRef.current.applied : null;
+        const burned = !!applied?.subtitle && applied.subtitle !== 'off';
+        const chosen = selection.subtitle && selection.subtitle !== 'off'
+          ? state.subtitles.find((t) => t.id === selection.subtitle) ?? null : null;
+        // A sidecar that already failed on this item is burned instead.
+        const failedBefore = !!chosen && sidecarFallbackRef.current.has(`${contentId}:${chosen.id}`);
+        const sidecar = chosen && !failedBefore && subtitleDelivery(chosen) === 'sidecar' ? sidecarFor(resolvedMetaRef.current, chosen) : null;
+        const audioChange = selection.audio != null && selection.audio !== state.selected.audio;
+        explicitTracksRef.current = { contentId, selection: { ...selection }, ...(failedBefore ? { burnSubtitle: true } : {}) };
+        if (!audioChange && !burned && (sidecar || selection.subtitle === 'off')) {
+          // A text subtitle on or off: the Player draws it; the stream is
+          // left exactly as it is (no re-mint, no re-encode).
+          const before = sidecarSubtitleRef.current;
+          setSidecarSubtitle(sidecar);
+          lastPublishedTracksRef.current = null;
+          playbackLog('tracks.selected', { contentId, source: 'plex', appliedBy: 'sidecar', ...selection }, { level: 'info' });
+          if (sidecar) playbackLog('subtitles.sidecar-chosen', { contentId, streamId: sidecar.streamId, codec: sidecar.codec, explicit: true, on: 'select' }, { level: 'info' });
+          else if (before) playbackLog('subtitles.sidecar-detached', { contentId, streamId: before.streamId }, { level: 'info' });
+          return { ok: true, appliedBy: 'sidecar' };
+        }
+        // Audio, an image subtitle, or taking a burned subtitle off: Plex
+        // plays the part's selected streams, so re-mint at the same spot
+        // (pause state is carried by the remount) with exactly this choice.
         const seconds = Number(withTransport((api) => api.getCurrentTime?.()) ?? _getMediaElFallback()?.currentTime ?? 0);
-        playbackLog('tracks.selected', { contentId: state.contentId, source: 'plex', seconds, ...selection }, { level: 'info' });
+        playbackLog('tracks.selected', { contentId, source: 'plex', appliedBy: 'restream', seconds, ...selection }, { level: 'info' });
         forceSinglePlayerRemount({ seekSeconds: Number.isFinite(seconds) ? seconds : 0, reason: 'track-change', source: 'tracks' });
         return { ok: true, appliedBy: 'restream' };
       }
@@ -2974,6 +3073,8 @@ const Player = forwardRef(function Player(props, ref) {
       <PlayerOverlayLoading
         {...overlayProps}
         held={heldForCurrentVisit}
+        // The quality ladder's step says why the picture is reloading.
+        linkNotice={qualityLadder.notice ?? overlayProps.linkNotice}
         isExhausted={heldForCurrentVisit || overlayProps.isExhausted}
         shouldRender={heldForCurrentVisit || overlayProps.shouldRender}
         isVisible={heldForCurrentVisit || overlayProps.isVisible}
@@ -3040,6 +3141,7 @@ const Player = forwardRef(function Player(props, ref) {
     onRegisterResilienceBridge: handleRegisterResilienceBridge,
     onRequestRecovery: handleRequestRecovery,
     onTerminalCandidate,
+    onStallEvidence: qualityLadder.onStallEvidence,
     recoveryHeld: heldForCurrentVisit,
     seekToIntentSeconds: targetTimeSeconds,
     onSeekRequestConsumed: handleSeekRequestConsumed,
@@ -3126,6 +3228,26 @@ const Player = forwardRef(function Player(props, ref) {
     ? effectiveMeta.ambientVolume
     : 0.1;
 
+  // Sidecar subtitles follow the Player's content clock; drawn only for the
+  // item they belong to.
+  const currentContentId = resolvedMeta ? (resolvedMeta.id ?? resolvedMeta.contentId ?? null) : null;
+  const activeSidecar = sidecarSubtitle && sidecarSubtitle.contentId === currentContentId ? sidecarSubtitle : null;
+  const subtitleTime = () => {
+    const t = withTransport((api) => api.getCurrentTime?.());
+    return Number.isFinite(t) ? t : (_getMediaElFallback()?.currentTime ?? null);
+  };
+  const handleSidecarFailed = (failed) => {
+    // The sidecar could not be read: burn that subtitle in instead, once.
+    const key = `${failed?.contentId}:${failed?.streamId}`;
+    if (!failed?.streamId || sidecarFallbackRef.current.has(key) || sidecarSubtitleRef.current?.url !== failed.url) return;
+    sidecarFallbackRef.current.add(key);
+    explicitTracksRef.current = { contentId: failed.contentId, selection: { subtitle: failed.streamId }, burnSubtitle: true };
+    setSidecarSubtitle(null);
+    const seconds = Number(subtitleTime() ?? 0);
+    playbackLog('subtitles.sidecar-fallback-burn', { contentId: failed.contentId, streamId: failed.streamId, seconds }, { level: 'warn' });
+    forceSinglePlayerRemount({ seekSeconds: Number.isFinite(seconds) ? seconds : 0, reason: 'track-change', source: 'subtitle-sidecar-failed' });
+  };
+
   const mainContent = sanitizedSinglePlayerProps ? (
     <SinglePlayer
       key={singlePlayerKey}
@@ -3151,6 +3273,9 @@ const Player = forwardRef(function Player(props, ref) {
       )}
       {overlayElements}
       {mainContent}
+      {activeSidecar && (
+        <SubtitleOverlay sidecar={activeSidecar} getTime={subtitleTime} onFailed={handleSidecarFailed} />
+      )}
       <OnDeckCard key={onDeckFlashKey} item={onDeck} flashKey={onDeckFlashKey} />
     </div>
   );

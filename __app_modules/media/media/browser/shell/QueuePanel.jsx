@@ -114,6 +114,21 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
     );
   }
 
+  // A queue of only what plays now has nothing to list: its one row would
+  // repeat the title, art and "Now" the player above already shows (peek UX,
+  // 2026-11-27). What comes after it is the end-of-queue choice; Shuffle and
+  // Repeat return once there is a second item.
+  const onlyCurrent = q.items.length === 1 && q.currentIndex === 0
+    && !!snapshot?.currentItem && q.items[0]?.contentId === snapshot.currentItem.contentId;
+  if (onlyCurrent) {
+    return (
+      <div data-testid="queue-panel" className="queue-panel queue-panel--solo" data-solo="true">
+        <EndOfQueueChoice target={target} targetName={remoteId ? deviceName(remoteDevice, remoteId) : null} />
+        {playedEarlier}
+      </div>
+    );
+  }
+
   const indexOf = new Map(q.items.map((item, index) => [item.queueItemId, index]));
   const { earlier, window: windowed, later } = queueWindow(q.items, q.currentIndex);
   const toggleEarlier = () => {

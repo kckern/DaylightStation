@@ -5,6 +5,9 @@ import { createConfigRouter } from '../../../../__backend/src/4_api/v1/routers/c
 import { ConfigQueryService } from '../../../../__backend/src/3_applications/config/ConfigQueryService.mjs';
 import { loadYaml } from '../../../../__backend/src/0_system/utils/FileIO.mjs';
 import path from 'node:path';
+import { DEFAULT_QUALITY_LADDER } from '../../../../shared/contracts/media/qualityLadder.mjs';
+
+const LADDER_OFF = JSON.parse(JSON.stringify(DEFAULT_QUALITY_LADDER));
 
 function makeLogger() {
   return {
@@ -32,7 +35,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor('/opt/Code/DaylightStation-on-deck/data/household'));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
   });
 
   it('returns defaults when config file is missing', async () => {
@@ -40,7 +43,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`/tmp/nonexistent-data-${Date.now()}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
   });
 
   it('clamps preempt_seconds to [0, 600]', async () => {
@@ -56,7 +59,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 600, displace_to_queue: true } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 600, displace_to_queue: true }, adaptive_quality: LADDER_OFF });
 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
@@ -74,7 +77,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 0, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 0, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
@@ -92,7 +95,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
@@ -110,7 +113,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 10, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 10, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
@@ -128,7 +131,7 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
@@ -145,9 +148,23 @@ describe('GET /api/v1/config/player', () => {
     app.use('/api/v1/config', routerFor(`${tmpDir}/household`, logger));
     const res = await request(app).get('/api/v1/config/player');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false } });
+    expect(res.body).toEqual({ on_deck: { preempt_seconds: 15, displace_to_queue: false }, adaptive_quality: LADDER_OFF });
     expect(logger.warn).toHaveBeenCalledWith('config.player.load-failed', expect.objectContaining({ error: expect.anything() }));
 
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('serves the automatic quality ladder policy (adaptive_quality), off unless enabled', async () => {
+    const fs = await import('node:fs/promises');
+    const tmpDir = `/tmp/ladder-test-${Date.now()}`;
+    await fs.mkdir(`${tmpDir}/household/player`, { recursive: true });
+    await fs.writeFile(`${tmpDir}/household/player/config.yml`,
+      'adaptive_quality:\n  enabled: true\n  displays: [office-tv]\n  floor: "720"\n');
+    const app = express();
+    app.use('/api/v1/config', routerFor(`${tmpDir}/household`));
+    const res = await request(app).get('/api/v1/config/player');
+    expect(res.body.adaptive_quality).toMatchObject({ enabled: true, displays: ['office-tv'], floor: '720' });
+    expect(res.body.adaptive_quality.rungs.map((r) => `${r.maxResolution}/${r.maxVideoBitrate}`)).toEqual(['1080/8000', '1080/4000', '720/4000']);
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 });
