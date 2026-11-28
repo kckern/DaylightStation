@@ -2982,9 +2982,11 @@ const Player = forwardRef(function Player(props, ref) {
         playbackLog('remote-rate-refused', { reason: 'live', value: payload.value }, { level: 'info' });
         return fail('RATE_UNSUPPORTED', 'Playback speed cannot change on a live stream');
       }
-      if (format === 'webview' || mediaType === 'webview') {
-        playbackLog('remote-rate-refused', { reason: 'embed', value: payload.value }, { level: 'info' });
-        return fail('RATE_UNSUPPORTED', 'Playback speed cannot change on an embedded page');
+      // Only a native video or audio renderer applies a rate: a readalong or
+      // singalong scroller, an image, an app or an embed would ignore it.
+      if (!hasNativePlaybackRenderer(format ?? mediaType ?? 'video')) {
+        playbackLog('remote-rate-refused', { reason: 'renderer', format: format ?? mediaType ?? null, value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', "Playback speed can't change for this item");
       }
       setOwnerPlaybackRate(payload.value);
       playbackLog('remote-rate-applied', { value: payload.value, contentId: effectiveMeta?.contentId ?? activeSource?.contentId ?? null }, { level: 'info' });

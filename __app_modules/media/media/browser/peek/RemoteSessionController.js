@@ -9,6 +9,7 @@ import { createPositionChannel } from "../session/positionChannel.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
 import mediaLog from "../logging/mediaLog.js";
 import { normalizePlaybackQuality, normalizePlaybackQualityChange } from '@shared-contracts/media/playbackQuality.mjs';
+import { hasNativePlaybackRenderer } from '@shared-contracts/media/playback-owner.mjs';
 
 function uuid() {
   try { if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID(); } catch { /* ignore */ }
@@ -443,9 +444,10 @@ export function createRemoteSessionController({
           speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
         };
       }
-      const speed = item.format === 'webview'
-        ? { available: false, reason: 'Playback speed cannot change on an embedded page' }
-        : { available: true, reason: null };
+      // Only a native video or audio renderer applies a rate (the screen refuses the rest).
+      const speed = hasNativePlaybackRenderer(item.format ?? 'video')
+        ? { available: true, reason: null }
+        : { available: false, reason: "Playback speed can't change for this item" };
       if (!Number.isFinite(item.duration) || item.duration <= 0) {
         return {
           seekable: false, live: false,

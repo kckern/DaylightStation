@@ -1320,12 +1320,14 @@ is a 400. Example: `{ "action": "rate", "value": 1.5, "commandId": "<uuid>" }`.
 The screen applies it to its Player's session rate (`Player` `set-rate` op),
 which is kept per show or collection, else per queue item: a recovery remount
 of the same item keeps it, and a new item starts at its own rate. The ack comes
-from the outcome: a live stream or an embedded page answers `502`
-`RATE_UNSUPPORTED` ("Playback speed cannot change on a live stream" / "... on
-an embedded page"), no Player answers `PLAYBACK_OWNER_UNAVAILABLE`. The applied
+from the outcome: a live stream answers `502` `RATE_UNSUPPORTED` ("Playback
+speed cannot change on a live stream"), and so does any item no native video or
+audio renderer plays (`hasNativePlaybackRenderer`: a readalong or singalong,
+an image, a composite, an app, a game, a reader, an embed: "Playback speed
+can't change for this item"); no Player answers `PLAYBACK_OWNER_UNAVAILABLE`. The applied
 rate is published as `snapshot.config.playbackRate` (§9.2). The Media app's
-Remote offers Speed when `capabilities.speed.available` (an on-demand item that
-is not live or an embed).
+Remote offers Speed when `capabilities.speed.available` (an on-demand item
+that is not live and whose format has a native renderer).
 
 `goLive` (STEER.4a/AC3) takes no `value`: the screen moves its media element to
 its live edge (the furthest of the end of the last seekable range, the last

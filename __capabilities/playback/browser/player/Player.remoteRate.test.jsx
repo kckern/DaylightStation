@@ -70,6 +70,22 @@ describe('Player: remote playback rate', () => {
     expect(events[0].error).toMatch(/speed/i);
   });
 
+  // Only a native video or audio renderer applies a rate; a readalong
+  // scroller, a singalong, an image or an app would ignore it while the ack
+  // said it applied.
+  it.each([
+    ['a readalong chapter', { contentId: 'readalong:scripture/nt/nirv/26046', format: 'readalong', mediaType: 'audio', duration: 300, title: 'John 1' }],
+    ['a singalong', { contentId: 'singalong:hymn/2', format: 'singalong', mediaType: 'audio', duration: 180, title: 'Hymn' }],
+    ['an image', { contentId: 'immich:p', format: 'image', mediaType: 'image', title: 'Photo' }],
+  ])('refuses %s (no native renderer applies a rate)', async (_name, item) => {
+    const ref = React.createRef();
+    render(<Player ref={ref} play={item} clear={() => {}} />);
+    await waitFor(() => expect(state.frame?.contentId).toBe(item.contentId));
+    setRate(1.5);
+    expect(ref.current.getPlaybackRate()).toBe(1);
+    expect(events).toEqual([expect.objectContaining({ name: 'command-handler-error', code: 'RATE_UNSUPPORTED', error: "Playback speed can't change for this item" })]);
+  });
+
   it('refuses a rate off the contract (a bad value never reaches the element)', async () => {
     const ref = React.createRef();
     const item = fresh(2);

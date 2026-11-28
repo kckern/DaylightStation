@@ -661,6 +661,18 @@ describe('RemoteSessionController', () => {
     });
   });
 
+  it('offers speed only for an item a native video or audio renderer plays', () => {
+    const { fleetStore, ctl } = setup();
+    for (const format of ['readalong', 'singalong', 'image', 'composite', 'app', 'game', 'readable_paged', 'readable_flow', 'webview']) {
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 } } });
+      expect(ctl.capabilities.speed).toEqual({ available: false, reason: "Playback speed can't change for this item" });
+    }
+    for (const format of ['video', 'hls_video', 'dash_video', 'audio']) {
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 } } });
+      expect(ctl.capabilities.speed).toEqual({ available: true, reason: null });
+    }
+  });
+
   it('sets a screen\'s playback speed through transport rate, resolving on the ack', async () => {
     const { ackRouter, http, ctl } = setup();
     const p = ctl.config.setPlaybackRate(1.5);
