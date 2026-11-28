@@ -116,6 +116,14 @@ public class QueueMapperTest {
         assertEquals("hls_video", json.getString("format"));
     }
 
+    @Test public void aVideoWhoseOnlyFormatIsInItsMetadataStillGetsTheHlsMimeFromItsMediaType() throws Exception {
+        // Not a share: no item.format, metadata.format says plain "video", the media type says HLS. HLS wins.
+        Track t = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"plex:33\",\"mediaType\":\"hls_video\","
+                + "\"metadata\":{\"format\":\"video\"},\"mediaUrl\":\"/api/v1/proxy/plex/stream/33\"}"), backend, "s");
+        assertEquals("hls_video", t.format);
+        assertEquals("application/x-mpegURL", t.mime);
+    }
+
     @Test public void aProgressiveVideoHasNoMimeAndAnAudioItemHasNoVideoKeys() throws Exception {
         Track mp4 = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"plex:31\",\"mediaType\":\"video\",\"format\":\"video\","
                 + "\"mediaUrl\":\"/api/v1/proxy/plex/library/parts/9/1/file.mp4\"}"), backend, "s");

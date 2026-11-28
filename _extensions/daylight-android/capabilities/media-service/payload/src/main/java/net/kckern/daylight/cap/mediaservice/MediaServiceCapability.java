@@ -353,7 +353,7 @@ public final class MediaServiceCapability implements Capability {
 
     /**
      * A shared video's job, for Now playing's poll: {ok, result:"ok", job:{the status}},
-     * {ok, result:"gone"} (an unknown or expired job, or a refused id), or {ok, result:"error",
+     * {ok, result:"gone"} (an unknown or expired job: a 404 only), or {ok, result:"error",
      * http} (the server answered, but not with a job). Home being unreachable is the ordinary
      * 502 unreachable.
      */
@@ -362,7 +362,8 @@ public final class MediaServiceCapability implements Capability {
         if (!SHARE_JOB.matcher(job).matches()) return failure(400, "bad_request");
         ShareReply r = api.shareStatus(job);
         health.answered();
-        if (r.status == 404 || r.status == 400) return new Outcome(200, Replies.ok().put("result", "gone"));
+        // Only a 404 is a job that is gone; a 400 (or 429, 5xx) is the server not taking the question: an error, so the poll goes on.
+        if (r.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
         JSONObject body = r.status >= 200 && r.status < 300 ? parseObject(r.body) : null;
         if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", r.status));
         return new Outcome(200, Replies.ok().put("result", "ok").put("job", body));

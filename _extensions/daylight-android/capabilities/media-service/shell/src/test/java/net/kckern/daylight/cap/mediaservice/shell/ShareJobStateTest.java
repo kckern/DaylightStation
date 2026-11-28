@@ -138,4 +138,22 @@ public class ShareJobStateTest {
         ShareJobState s = step(ShareJobState.start(), "{\"state\":\"ready\"}", 1).next(null, 2);
         assertEquals("a screen watch that loses the network still hands over", ShareJobState.Kind.READY, s.kind);
     }
+
+    @Test public void progressIsAFractionNotAPercent() throws Exception {
+        assertEquals(0.4f, step(ShareJobState.start(), "{\"state\":\"downloading\",\"progress\":0.4}", 1).progress, 0.0001f);
+        // A server that sent 0..100 would read as 40 here: it must not pass for 4000 percent, nor reach "done" while fetching.
+        ShareJobState percent = step(ShareJobState.start(), "{\"state\":\"downloading\",\"progress\":40}", 1);
+        assertTrue(percent.progress <= ShareJobState.MAX_WHILE_FETCHING);
+        assertTrue(percent.progress <= 1f);
+    }
+
+    @Test public void aReusedJobKeepsWhatItKnewButStartsTheClockAgain() throws Exception {
+        ShareJobState s = step(ShareJobState.start(), "{\"state\":\"downloading\",\"progress\":0.6,\"title\":\"A clip\"}", 1);
+        ShareJobState again = s.reused();
+        assertEquals(ShareJobState.Kind.FETCHING, again.kind);
+        assertEquals(0.6f, again.progress, 0.0001f);
+        assertEquals("A clip", again.title);
+        assertEquals(0, again.errors);
+        assertEquals(-1, again.readyAt);
+    }
 }

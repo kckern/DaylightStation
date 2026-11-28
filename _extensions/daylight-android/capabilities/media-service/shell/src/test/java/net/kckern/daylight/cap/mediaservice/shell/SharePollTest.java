@@ -66,16 +66,23 @@ public class SharePollTest {
         assertEquals(SharePoll.STOP, p.delay(ShareJobState.start().next(new JSONObject().put("ok", true).put("result", "gone"), 1), 1));
     }
 
-    @Test public void aScreenKeepsWatchingAfterReadyUntilItPlaysOrTheBudgetEnds() throws Exception {
+    @Test public void aScreenKeepsWatchingAfterReadyForTheWholeBudgetWhateverTheStage() throws Exception {
+        // The backend's status says stage "play" for every ready or streaming job: the stage never ends the watch.
         SharePoll p = new SharePoll(true);
         p.begin(0);
-        ShareJobState ready = stateOf("{\"state\":\"ready\",\"stage\":\"screen\"}", 10_000);
+        ShareJobState ready = stateOf("{\"state\":\"ready\",\"stage\":\"play\"}", 10_000);
         assertEquals(3_000, p.delay(ready, 10_000));
         assertEquals(3_000, p.delay(ready, 50_000));
         assertEquals("the watch budget is forty-five seconds from the first ready", SharePoll.STOP, p.delay(ready, 55_000));
         SharePoll q = new SharePoll(true);
         q.begin(0);
-        assertEquals("playing on the screen ends it", SharePoll.STOP, q.delay(stateOf("{\"state\":\"ready\",\"stage\":\"play\"}", 1), 1));
+        assertEquals("stage play on the first ready answer is not the end", 3_000, q.delay(stateOf("{\"state\":\"streaming\",\"stage\":\"play\"}", 1), 1));
+    }
+
+    @Test public void thisPhoneStopsAskingAtOnceWhenReady() throws Exception {
+        SharePoll p = new SharePoll(false);
+        p.begin(0);
+        assertEquals(SharePoll.STOP, p.delay(stateOf("{\"state\":\"ready\",\"stage\":\"play\"}", 1), 1));
     }
 
     @Test public void comingBackStartsTheErrorStreakAgainButNotTheFetchBudget() throws Exception {

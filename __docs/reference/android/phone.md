@@ -2818,7 +2818,7 @@ is a screen, and Now playing switches to it as the Play on… picker does. The p
 The payload has two ops so the shell never speaks HTTP:
 
 - `share-status {jobId}` -> `{ok:true, result:"ok", job:{the status route's body}}`,
-  `{ok:true, result:"gone"}` (404 or 400: an unknown or expired job), `{ok:true, result:"error",
+  `{ok:true, result:"gone"}` (a 404 only: an unknown or expired job; a 400, 429 or 5xx is `result:"error"` and the poll goes on), `{ok:true, result:"error",
   http}` (any other answer, or one that is not a job), or `{ok:false, error:"unreachable"}`
   (a 502) when home was not reached.
 - `share-retry {jobId, target?}` -> `{ok:true, result:"ok", jobId, target, reused, previousJobId}`
@@ -2835,7 +2835,7 @@ words beside the title):
 | Fetching, no progress yet | "Fetching…" | status line, bar |
 | Fetching | "Fetching 40%" (never above 99 until ready; progress only moves forward) | same |
 | Ready, this phone | "Starting…", then the video plays in the stage | same |
-| Ready, a screen | "Starting on <screen>…" until the screen reports the item, the job says it is playing, or 45 s | same |
+| Ready, a screen | "Starting on <screen>…" until the screen reports the item (the remote's current item is `share:<job>`) or 45 s after the first ready. The backend says `stage:"play"` for every ready job, so the stage never ends the watch; a late `screen-unreachable` failure inside the 45 s is shown with its words | same |
 | Streaming (the fetch fell back) | "Streaming instead" | same |
 | Home not answering | "Can't reach home · trying again" | same |
 | Failed `unavailable` | "This video isn't available" | frame keeps title and cover; Try again, Play on another |
@@ -2854,9 +2854,9 @@ posts it for the pick (the activity switches to the pick only when the retry is 
 reply naming a new job is polled in place of the old one). The poll is every 2 s while fetching,
 2 then 4 then 8 s (no slower) while home is not answering, every 3 s on a screen after it is
 ready (to catch a wake that fails); it stops when the video is handed to playback, on a failure
-or a gone job, and when the activity stops (Back or Home: the bar's line is taken away, the
+or a gone job, when the share has landed (or been handed to the player, or a screen has it: the run is then settled and is not saved, so a recreation of Now playing (process death, a font or locale change; a rotation does not recreate it) never replays the video from 0), and when the activity stops (Back or Home: the bar's line is taken away, the
 backend job is not cancelled and nothing plays behind the person's back). It starts again, with
-a fresh error streak, when the activity is back. A frame is never drawn empty while waiting:
+a fresh error streak, when the activity is back; a play that was asked for but never made (the controller was not connected when the person left) is asked for again then (`ShareRun.replayHere`), and the bar's "Starting…" is taken away whenever the share has not landed. A second share drops a play of the first that was still waiting. A failed share's frame is not restored by a recreation (the share's bar entry is already gone; the person shares again). A "Try again" that the backend answers with the same live job keeps its progress. The ready moment and a failure are announced once to a screen reader, never the progress. A frame is never drawn empty while waiting:
 the video's face and a live line are always up. An older server (no `channel`, `thumbnail`,
 `failure`, `target`, `stage`) works: the missing fields read as absent, a failure is "That didn't
 play", and with no retry route Try again says "Can't retry from here".

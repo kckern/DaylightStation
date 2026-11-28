@@ -206,4 +206,20 @@ public class ShareSenderTest {
         assertFalse(ShareSender.inFlight(key));
         assertTrue("the owner may send again", ShareSender.begin(key));
     }
+
+    @Test public void aSendThatThrowsAnythingStillEndsAsAFailureSoTheKeyIsFreed() {
+        ShareSender.clearForTests();
+        assertTrue(ShareSender.begin("k"));
+        ShareSender.Result r = ShareSender.guarded(() -> { throw new StackOverflowError("an Error, not an Exception"); });
+        assertEquals(ShareSender.Outcome.FAILED, r.outcome);
+        assertEquals("other", r.reason);
+        ShareSender.complete("k", r, "owner", "dest", "Label", true, new Fx());
+        assertFalse("the key is free again", ShareSender.inFlight("k"));
+        assertTrue(ShareSender.begin("k"));
+    }
+
+    @Test public void aSendThatReturnsKeepsItsResult() {
+        ShareSender.Result sent = new ShareSender.Result(ShareSender.Outcome.SENT, "s0123456789ab", "phone", null);
+        assertSame(sent, ShareSender.guarded(() -> sent));
+    }
 }

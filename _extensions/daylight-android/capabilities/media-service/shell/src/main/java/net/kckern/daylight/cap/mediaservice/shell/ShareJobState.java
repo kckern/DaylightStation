@@ -60,6 +60,11 @@ final class ShareJobState {
         return new ShareJobState(k, p, failure, retrying, title, channel, thumbnail, stage, target, durationSec, errors, errorSince, readyAt);
     }
 
+    /** The same live job asked for again (a retry that reused it): what was known stays, the error streak and the ready clock start again. */
+    ShareJobState reused() {
+        return with(Kind.FETCHING, progress, "", false, 0, -1, -1);
+    }
+
     /** Back in the activity after a time away: the error streak starts again; what was known stays. */
     ShareJobState afterReturn() {
         return with(kind == Kind.UNREACHABLE ? Kind.FETCHING : kind, progress, failure, false, 0, -1, readyAt);

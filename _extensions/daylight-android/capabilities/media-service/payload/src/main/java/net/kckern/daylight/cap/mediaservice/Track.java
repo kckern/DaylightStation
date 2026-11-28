@@ -53,13 +53,26 @@ final class Track {
     Track video(String format) {
         this.video = true;
         this.format = format == null ? "" : format;
-        this.mime = mimeOf(this.format);
+        this.mime = mimeOf(this.format, url);
         return this;
     }
 
     /** The MIME type to hand the player for a backend format; null lets it infer from the URL. */
     static String mimeOf(String format) {
         return "hls_video".equals(format) ? "application/x-mpegURL" : null;
+    }
+
+    /**
+     * As {@link #mimeOf(String)}, and a stream whose URL path ends in {@code .m3u8} is HLS even
+     * when the backend calls it plain "video" (a streaming share): the player cannot always
+     * infer it from a URL with a token on it.
+     */
+    static String mimeOf(String format, String url) {
+        String known = mimeOf(format);
+        if (known != null || url == null) return known;
+        int cut = url.length();
+        for (char stop : new char[] { '?', '#' }) { int i = url.indexOf(stop); if (i >= 0 && i < cut) cut = i; }
+        return url.substring(0, cut).toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8") ? "application/x-mpegURL" : null;
     }
 
     JSONObject toJson() throws JSONException {

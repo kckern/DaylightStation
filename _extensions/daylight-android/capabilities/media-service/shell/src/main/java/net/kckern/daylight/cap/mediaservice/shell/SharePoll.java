@@ -5,7 +5,7 @@ package net.kckern.daylight.cap.mediaservice.shell;
  * the clock passed in. A fetch is asked every 2 s; a failed ask backs off 2, 4, 8 s and no
  * slower; home gone for a minute, or a fetch past ten minutes, is given up on in plain words
  * (never an empty draw). This phone stops asking once the video is ready or streaming (it
- * plays it); a screen is watched a little longer, as the wake can still fail. Pure.
+ * plays it); a screen is watched for 45 s after the first ready, whatever the stage, as the wake can still fail. Pure.
  */
 final class SharePoll {
     /** The delay that means "do not ask again". */
@@ -46,7 +46,9 @@ final class SharePoll {
                 return STOP;
             case READY:
             case STREAMING:
-                if (!screen || "play".equals(s.stage)) return STOP;
+                // The backend's status says stage "play" for every ready job, so the stage never ends
+                // the watch: a screen's wake can still fail the job after it was ready (screen-unreachable).
+                if (!screen) return STOP;
                 if (s.readyAt >= 0 && now - s.readyAt >= SCREEN_WATCH_MS) return STOP;
                 return SCREEN_WATCH_POLL_MS;
             case UNREACHABLE: {

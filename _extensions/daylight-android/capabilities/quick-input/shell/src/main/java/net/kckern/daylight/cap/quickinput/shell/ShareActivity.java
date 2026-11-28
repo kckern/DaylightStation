@@ -636,8 +636,8 @@ public class ShareActivity extends Activity {
         render();
         final android.content.Context app = getApplicationContext();
         SENDS.execute(() -> {
-            ShareSender.Result result = ShareSender.run(new DraftStore(app, who),
-                    (request, waitMs) -> PayloadPort.named(MemoFiles.PORT).call(request, waitMs), who, target.id, target.label, body);
+            ShareSender.Result result = ShareSender.guarded(() -> ShareSender.run(new DraftStore(app, who),
+                    (request, waitMs) -> PayloadPort.named(MemoFiles.PORT).call(request, waitMs), who, target.id, target.label, body));
             // The ending does not depend on this sheet: it goes through the application's context.
             new Handler(Looper.getMainLooper()).post(() -> ShareSender.complete(key, result, who, target.id, target.label,
                     ShareHandoff.installed(app), new Finish(app, shown, target.label)));

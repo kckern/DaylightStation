@@ -56,9 +56,17 @@ public class ShareOpsTest {
         api.shareStatusCode = 404;
         api.shareStatusBody = "{\"state\":\"gone\"}";
         assertEquals("gone", status(JOB).getString("result"));
-        api.shareStatusCode = 400;
-        api.shareStatusBody = "{\"error\":\"bad job id\"}";
-        assertEquals("gone", status(JOB).getString("result"));
+    }
+
+    @Test public void aRefusedRequestIsAnErrorNotAGoneJob() throws Exception {
+        // Only a 404 means the job is gone; a 400 (the server did not understand us) must not read as "too old".
+        for (int code : new int[] { 400, 429, 500, 502, 503 }) {
+            api.shareStatusCode = code;
+            api.shareStatusBody = "{\"error\":\"x\"}";
+            JSONObject r = status(JOB);
+            assertEquals("http " + code, "error", r.getString("result"));
+            assertEquals(code, r.getInt("http"));
+        }
     }
 
     @Test public void aServerErrorOrAnUnreadableBodyIsAnError() throws Exception {

@@ -98,6 +98,20 @@ final class ShareSender {
         return new Result(answer.kind == ShareAnswers.Kind.REFUSED ? Outcome.REFUSED : Outcome.FAILED, null, null, answer.reason);
     }
 
+    /**
+     * Runs a send so that it always ends in a result: anything it throws (an Error too) is a
+     * FAILED send, so the caller still completes it and the key is never left in flight, which
+     * would block that text from being shared again.
+     */
+    static Result guarded(java.util.concurrent.Callable<Result> send) {
+        try {
+            Result r = send.call();
+            return r != null ? r : new Result(Outcome.FAILED, null, null, "other");
+        } catch (Throwable failed) {
+            return new Result(Outcome.FAILED, null, null, "other");
+        }
+    }
+
     // ── what the outcome does ────────────────────────────────────────────────────
 
     static final String TOAST_QUEUED = "Saved · sending when online";

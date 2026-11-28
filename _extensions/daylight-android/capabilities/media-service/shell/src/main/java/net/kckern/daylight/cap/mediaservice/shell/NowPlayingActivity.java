@@ -1361,6 +1361,8 @@ public class NowPlayingActivity extends Activity {
     private void beginShare(ShareStart s) {
         main.removeCallbacks(sharePoll);
         shareAsked = false;
+        // A play of the previous share still waiting for the controller must not start under this one.
+        playId = ShareRun.supersede(playId);
         long now = SystemClock.elapsedRealtime();
         share = new ShareRun(s, now);
         if (!s.target.equals(target)) switchTo(s.target, nameOf(s.target), null);
@@ -1398,7 +1400,7 @@ public class NowPlayingActivity extends Activity {
     private void onShareReply(ShareRun run, String job, JSONObject reply) {
         shareAsked = false;
         if (share != run || !run.jobId().equals(job) || !started) return;
-        ShareRun.Step step = run.onReply(reply, SystemClock.elapsedRealtime());
+        ShareRun.Step step = run.onReply(reply, SystemClock.elapsedRealtime(), heldContentId());
         // What the status knew of the video (a title, a cover) fills a frame that lacked it.
         Starting s = starting;
         if (s != null && s.isShare() && !s.shareFailed()) {
@@ -1416,6 +1418,7 @@ public class NowPlayingActivity extends Activity {
                 break;
             case SCREEN_PLAYING:
                 note("share.screen-handed");
+                run.settle();
                 if (starting != null && starting.isShare()) starting = null;
                 NowPlayingNote.abandonStart(target, run.mediaId());
                 break;
@@ -1426,8 +1429,18 @@ public class NowPlayingActivity extends Activity {
             default:
                 refreshShareNote();
         }
+        // Said once on ready and once on a failure, never on progress.
+        String said = run.takeAnnouncement(targetName);
+        if (!said.isEmpty() && root != null) root.announceForAccessibility(said);
         render();
-        if (step.delayMs >= 0) main.postDelayed(sharePoll, step.delayMs);
+        if (step.delayMs >= 0 && run.polling()) main.postDelayed(sharePoll, step.delayMs);
+    }
+
+    /** The content id the controller's player holds now ("" for none): a video already in it is never played again. */
+    private String heldContentId() {
+        MediaController c = controller;
+        MediaItem item = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        return item == null ? "" : item.mediaId;
     }
 
     private void refreshShareNote() {
@@ -1500,12 +1513,13 @@ public class NowPlayingActivity extends Activity {
     private void onRetryReply(ShareRun run, JSONObject reply) {
         if (share != run) return;
         String result = reply == null || !reply.optBoolean("ok", false) ? ShareWords.UNREACHABLE : reply.optString("result", "error");
-        String newTarget = reply == null ? null : ShareStart.targetOf(reply.optString("target", ""));
+        // A reply with no target keeps the run's own.
+        String newTarget = reply == null ? null : ShareStart.targetOr(reply.optString("target", ""), run.target());
         String newJob = reply == null ? "" : reply.optString("jobId", "");
         if ("ok".equals(result) && newJob.matches("s[0-9a-f]{12}") && newTarget != null) {
             long now = SystemClock.elapsedRealtime();
             String was = target;
-            run.retried(newJob, newTarget, now);
+            run.retried(newJob, newTarget, now, reply.optBoolean("reused", false));
             if (!newTarget.equals(was)) {
                 String name = !shareMoveName.isEmpty() ? shareMoveName : nameOf(newTarget);
                 switchTo(newTarget, name, null);
@@ -1525,22 +1539,29 @@ public class NowPlayingActivity extends Activity {
     private void pauseShare() {
         main.removeCallbacks(sharePoll);
         shareAsked = false;
-        if (share != null && share.polling()) NowPlayingNote.abandonStart(target, share.mediaId());
+        // The bar's "Starting…" goes whenever the share has not landed (also a play asked for but never made).
+        Starting s = starting;
+        if (share != null && s != null && s.isShare() && !s.shareFailed() && !share.settled()) NowPlayingNote.abandonStart(target, share.mediaId());
     }
 
     /** Back: ask again at once, with a fresh error streak, and put the bar's line back. */
     private void resumeShare() {
-        if (share == null || !share.polling()) return;
+        if (share == null) return;
+        // A play that was asked for while the controller was not there never happened: ask again.
+        share.replayHere();
+        if (!share.polling()) return;
         share.returned();
         if (starting != null && starting.isShare() && !starting.shareFailed()) refreshShareNote();
         pollShare();
     }
 
     private void saveShare(Bundle out) {
-        if (share == null) return;
+        // Only a share still on its way is saved: a landed, handed-over or failed one is not replayed by a recreation.
+        // (A failed share's frame is not restored: its bar entry is already gone and the person can share again.)
+        if (share == null || !share.savable()) return;
         out.putString(SAVED_SHARE + "job", share.jobId());
         out.putString(SAVED_SHARE + "target", share.onThisPhone() ? "phone" : share.target());
-        out.putString(SAVED_SHARE + "title", share.title());
+        out.putString(SAVED_SHARE + "title", share.savedTitle());
         out.putString(SAVED_SHARE + "art", share.art());
         out.putString(SAVED_SHARE + "channel", share.channel());
     }
@@ -1549,7 +1570,7 @@ public class NowPlayingActivity extends Activity {
         ShareStart s = ShareStart.of(saved.getString(SAVED_SHARE + "job"), saved.getString(SAVED_SHARE + "target"),
                 saved.getString(SAVED_SHARE + "title"), saved.getString(SAVED_SHARE + "art"), saved.getString(SAVED_SHARE + "channel"), 0);
         if (s == null || !s.target.equals(target)) return;
-        share = new ShareRun(s, SystemClock.elapsedRealtime());
+        share = ShareRun.restore(s, false, SystemClock.elapsedRealtime());
         if (starting == null || !starting.isShare()) showShareStart(SystemClock.elapsedRealtime());
         else starting.live(share.line(targetName));
     }
@@ -1603,6 +1624,8 @@ public class NowPlayingActivity extends Activity {
             MediaItem held = c.getCurrentMediaItem();
             starting.notePrevious(held == null || isRequest(held.mediaId) ? "" : held.mediaId, starting.askedAt);
         }
+        // The shared video goes to the player now: its run is done (a recreation does not replay it).
+        if (ShareRun.isShareRequest(id) && share != null && ("p:" + share.contentId()).equals(id)) share.settle();
         Log.i(TAG, "now playing: starting the tapped item here" + (shuffle ? ", shuffled" : ""));
         note("player.play-here", "shuffle", shuffle);
         c.setMediaItem(playRequest(id, shuffle));
@@ -1727,6 +1750,8 @@ public class NowPlayingActivity extends Activity {
         notePrevious(c);
         if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta)) {
             note("player.started", "ms", nowMs - starting.askedAt);
+            // The shared video has landed: its run is done (no replay on a recreation, no more polling).
+            if (starting.isShare() && share != null) { share.settle(); main.removeCallbacks(sharePoll); }
             starting = null;
         }
         if (starting != null && !starting.isShare() && c != null && c.getPlayerError() != null) starting.fail();

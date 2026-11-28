@@ -34,4 +34,14 @@ public class EphemeralTest {
         JSONObject saved = new JSONObject().put("id", "share:s0123456789ab").put("url", "https://x.example/media").put("title", "A clip");
         assertNull(QueueState.ITEMS.read(saved));
     }
+
+    @Test public void theShellsRuleAgreesWithTheSharedFixture() throws Exception {
+        for (String line : java.nio.file.Files.readAllLines(java.nio.file.Paths.get("..", "ephemeral-ids.txt"))) {
+            if (line.startsWith("#") || line.trim().isEmpty()) continue;
+            String[] parts = line.split(" ", 2);
+            String id = parts.length > 1 ? parts[1] : "";
+            assertEquals(line, "true".equals(parts[0]), Ephemeral.isShare(id));
+            assertEquals(line, "true".equals(parts[0]), net.kckern.daylight.shellkit.EphemeralIds.isShare(id));
+        }
+    }
 }

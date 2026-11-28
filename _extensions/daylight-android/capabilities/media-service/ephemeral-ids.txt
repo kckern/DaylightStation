@@ -1,0 +1,10 @@
+# One line per case: true|false, a space, the id. Read by the payload, shell and shell-kit tests: the three copies of the rule must agree.
+true share:s0123456789ab
+true p:share:s0123456789ab
+true c:share:s0123456789ab
+false plex:1
+false sharepoint:1
+false p:plex:1
+false c:plex:50
+false xshare:s0123456789ab
+false

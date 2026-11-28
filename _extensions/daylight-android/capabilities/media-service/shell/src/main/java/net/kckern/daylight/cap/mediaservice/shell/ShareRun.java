@@ -36,6 +36,9 @@ final class ShareRun {
     private ShareJobState state = ShareJobState.start();
     private SharePoll poll;
     private boolean played, handedOver;
+    /** The share has landed (playing, or on the screen), was handed to the player or failed: nothing here plays it again. */
+    private boolean settled;
+    private boolean announcedReady, announcedFailure;
     /** A local failure code (home silent, too slow); "" otherwise. */
     private String localFailure = "";
 
@@ -46,6 +49,14 @@ final class ShareRun {
         this.poll = new SharePoll(!start.onThisPhone());
         this.poll.begin(now);
     }
+
+    /** The run restored from a saved state; null when that run was already settled (nothing to start). */
+    static ShareRun restore(ShareStart start, boolean wasSettled, long now) {
+        return wasSettled ? null : new ShareRun(start, now);
+    }
+
+    /** A play request still waiting for a controller when a new share begins is the old share's: dropped. Else as given. */
+    static String supersede(String pendingPlayId) { return isShareRequest(pendingPlayId) ? null : pendingPlayId; }
 
     /** Whether a play request id names a shared video ("p:share:<job>"). */
     static boolean isShareRequest(String mediaId) { return mediaId != null && mediaId.startsWith("p:share:"); }
@@ -67,8 +78,42 @@ final class ShareRun {
 
     boolean failed() { return !localFailure.isEmpty() || state.terminal(); }
 
+    /** The video landed, was handed to the player, or a screen has it: it will not be played again, saved or asked about. */
+    void settle() { settled = true; }
+
+    boolean settled() { return settled; }
+
+    /** Worth saving across a recreation: still going, not landed, not failed. */
+    boolean savable() { return !settled && !failed(); }
+
+    /** The title to save: only one the preview gave (the default stands for "not known yet"). */
+    String savedTitle() { return start.titleKnown ? start.title : ""; }
+
     /** True while the activity should keep asking. */
-    boolean polling() { return !failed() && !played && !handedOver; }
+    boolean polling() { return !settled && !failed() && !played && !handedOver; }
+
+    /**
+     * Back after a time away with a play that was asked for but never made (the controller was
+     * not there when the person left): ask again. A settled, failed or screen run is untouched.
+     */
+    void replayHere() {
+        if (settled || failed() || !onThisPhone()) return;
+        played = false;
+    }
+
+    /** What a screen reader is told, once on ready and once on failure; "" otherwise (progress is never announced). */
+    String takeAnnouncement(String screenName) {
+        if (failed()) {
+            if (announcedFailure) return "";
+            announcedFailure = true;
+            return failureWords(screenName);
+        }
+        if (state.handOff() && !announcedReady) {
+            announcedReady = true;
+            return "Ready. Starting the video.";
+        }
+        return "";
+    }
 
     String failureCode() { return !localFailure.isEmpty() ? localFailure : ShareWords.codeOf(state); }
 
@@ -80,8 +125,11 @@ final class ShareRun {
     String line(String screenName) { return ShareWords.line(state, onThisPhone(), screenName); }
 
     /** One answer of the status op, or null when none came. */
-    Step onReply(JSONObject reply, long now) {
-        if (failed()) return new Step(Act.NONE, SharePoll.STOP);
+    Step onReply(JSONObject reply, long now) { return onReply(reply, now, ""); }
+
+    /** As above; {@code heldId} is the content id the target's player holds now ("" for none or unknown). */
+    Step onReply(JSONObject reply, long now, String heldId) {
+        if (settled || failed()) return new Step(Act.NONE, SharePoll.STOP);
         state = state.next(reply, now);
         if (state.terminal()) return new Step(Act.FAILED, SharePoll.STOP);
         if (poll.unreachableTooLong(state, now)) { localFailure = ShareWords.UNREACHABLE; return new Step(Act.FAILED, SharePoll.STOP); }
@@ -90,9 +138,12 @@ final class ShareRun {
         if (state.handOff()) {
             if (onThisPhone()) {
                 if (played) return new Step(Act.NONE, SharePoll.STOP);
+                // The video is already in the player (a recreated screen, a second answer): never reload it from 0.
+                if (contentId().equals(heldId)) { played = true; settled = true; return new Step(Act.NONE, SharePoll.STOP); }
                 played = true;
                 return new Step(Act.PLAY_HERE, SharePoll.STOP);
             }
+            // A screen: only the end of the watch hands over here (the remote's own item landing does it too, through settle()).
             if (delay == SharePoll.STOP && !handedOver) {
                 handedOver = true;
                 return new Step(Act.SCREEN_PLAYING, SharePoll.STOP);
@@ -112,10 +163,17 @@ final class ShareRun {
     void returned() { state = state.afterReturn(); }
 
     /** A retry made a job (a new id, or the same one moved) for {@code newTarget} (the activity's id). */
-    void retried(String newJobId, String newTarget, long now) {
+    void retried(String newJobId, String newTarget, long now) { retried(newJobId, newTarget, now, false); }
+
+    /** {@code reused}: the backend kept the live job (same id), so its progress carries on instead of going back to 0. */
+    void retried(String newJobId, String newTarget, long now, boolean reused) {
+        ShareJobState before = state;
         jobId = newJobId;
         target = "phone".equals(newTarget) ? NowPlayingActivity.LOCAL : newTarget;
-        state = ShareJobState.start();
+        state = reused && !before.terminal() ? before.reused() : ShareJobState.start();
+        settled = false;
+        announcedReady = false;
+        announcedFailure = false;
         poll = new SharePoll(!onThisPhone());
         poll.begin(now);
         played = false;

@@ -50,6 +50,12 @@ final class ShareStart {
         return "phone".equals(backendTarget) ? NowPlayingActivity.LOCAL : backendTarget;
     }
 
+    /** A reply's target as the activity names it, else {@code current} (a reply without one keeps the run's own). */
+    static String targetOr(String backendTarget, String current) {
+        String t = targetOf(backendTarget);
+        return t != null ? t : current;
+    }
+
     static String cover(String url) {
         String u = clean(url, 2000);
         return u.startsWith("https://") || u.startsWith("http://") ? u : "";

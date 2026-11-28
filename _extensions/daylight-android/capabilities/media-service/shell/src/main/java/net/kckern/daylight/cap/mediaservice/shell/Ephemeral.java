@@ -9,6 +9,6 @@ final class Ephemeral {
     private Ephemeral() { }
 
     static boolean isShare(String id) {
-        return id != null && (id.startsWith("share:") || id.startsWith("p:share:") || id.startsWith("c:share:"));
+        return net.kckern.daylight.shellkit.EphemeralIds.isShare(id);
     }
 }

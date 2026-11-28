@@ -48,4 +48,12 @@ public class ShareStartTest {
         assertEquals(0, ShareStart.of("s0123456789ab", "phone", "t", "", "", -5).durationSec);
         assertEquals(0, ShareStart.of("s0123456789ab", "phone", "t", "", "", 10_000_000).durationSec);
     }
+
+    @Test public void aRetryReplyWithoutATargetKeepsTheRunsOwn() {
+        assertEquals("screen-a", ShareStart.targetOr("", "screen-a"));
+        assertEquals("screen-a", ShareStart.targetOr(null, "screen-a"));
+        assertEquals("screen-a", ShareStart.targetOr("a/b", "screen-a"));
+        assertEquals("local", ShareStart.targetOr("phone", "screen-a"));
+        assertEquals("screen-b", ShareStart.targetOr("screen-b", "local"));
+    }
 }
