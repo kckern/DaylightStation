@@ -66,6 +66,8 @@ final class ScreenSnapshot {
     final int volume;
     /** The screen's playback rate (1.0 normal) when its snapshot carries one; -1 when it does not (speed is not offered then). */
     float rate = -1f;
+    /** The current item is a live stream or an embedded page: its speed cannot change. */
+    boolean rateLocked;
     /** The newest note the screen shows ("Paused by Phone"), or empty. */
     final String note;
     /** The newest note's kind ("replaced", "paused"…) and the session's origin kind ("routine", "device"…); "" when absent. */
@@ -175,7 +177,11 @@ final class ScreenSnapshot {
                 volume > 100 ? 100 : volume, newestNote(snap.optJSONObject("controls")),
                 newestNoteKind(snap.optJSONObject("controls")), originKind(snap.optJSONObject("meta")), originName(snap.optJSONObject("meta")),
                 reply.optString("lastSeenAt", ""));
-        double rate = snap.optDouble("playbackRate", -1);
+        // The element's real rate is snapshot.config.playbackRate.
+        double rate = config == null ? -1 : config.optDouble("playbackRate", -1);
+        JSONObject cur = snap.optJSONObject("currentItem");
+        parsed.rateLocked = cur != null && (cur.optBoolean("isLive", false) || cur.optBoolean("embed", false)
+                || "embed".equals(cur.optString("format", "")) || "iframe".equals(cur.optString("format", "")));
         parsed.rate = rate > 0 && !Double.isNaN(rate) && !Double.isInfinite(rate) ? (float) rate : -1f;
         return parsed;
     }

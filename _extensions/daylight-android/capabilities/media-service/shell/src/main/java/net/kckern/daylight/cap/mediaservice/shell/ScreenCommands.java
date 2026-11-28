@@ -106,9 +106,9 @@ final class ScreenCommands {
         return with(base(device, "repeat"), "mode", word);
     }
 
-    /** Playback speed on the screen: {@code transport} action {@code rate}, a value from 0.5 to 2.0. */
+    /** Playback speed on the screen: {@code transport} action {@code rate}, 0.5 to 2.0 in steps of 0.05. */
     static JSONObject rate(String device, float value) {
-        return transport(device, "rate", Math.max(0.5, Math.min(2.0, Math.round(value * 100) / 100.0)));
+        return transport(device, "rate", Math.max(0.5, Math.min(2.0, Math.round(value * 20) / 20.0)));
     }
 
     static JSONObject volume(String device, int level) {

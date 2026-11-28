@@ -109,6 +109,13 @@ final class VideoLayout {
     /** The error overlay's content stays above the deck that overlays the bottom of the stage. */
     static int errorBottomInset(Mode mode, int deckHeight) { return mode.overlaysControls() ? Math.max(0, deckHeight) : 0; }
 
+    /**
+     * The picture's surface is handed to the player only once the window's layout is decided: a surface attached in
+     * the portrait stage and moved a moment later into the fullscreen layer makes the codec flush and re-attach,
+     * which a decoder can fail (the emulator's HEVC one did: a black picture). One attach, in the right place.
+     */
+    static boolean surfaceMayAttach(boolean layoutApplied, boolean wanted) { return layoutApplied && wanted; }
+
     /** Back leaves fullscreen before it closes the player. */
     static boolean backExitsFullscreen(Mode mode) { return mode == Mode.LANDSCAPE_FULL; }
 

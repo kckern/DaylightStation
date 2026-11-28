@@ -60,6 +60,8 @@ final class FullscreenLayer extends FrameLayout {
     private final SeekBar seek;
     private final SharedPreferences prefs;
 
+    private TimeLabels labels;
+    private LinearLayout bottomBox;
     private VideoFit.Mode fit = VideoFit.Mode.FIT;
     private VideoFit.Insets cutout = new VideoFit.Insets(0, 0, 0, 0);
     private int vw, vh, rotation;
@@ -159,7 +161,7 @@ final class FullscreenLayer extends FrameLayout {
                 bubble.setVisibility(VISIBLE);
                 float x = s.getLeft() + bottomRow.getLeft() + s.getPaddingLeft() + (s.getWidth() - s.getPaddingLeft() - s.getPaddingRight()) * p / 1000f;
                 bubble.setTranslationX(x - bubble.getWidth() / 2f);
-                bubble.setTranslationY(bottomRow.getTop() - dp(40));
+                bubble.setTranslationY(bottomBox.getTop() + bottomRow.getTop() - dp(40));
                 elapsed.setText(NowPlayingActivity.clock(ms));
             }
             @Override public void onStartTrackingTouch(SeekBar s) { scrubbing = true; timer.touch(SystemClock.elapsedRealtime()); }
@@ -180,7 +182,13 @@ final class FullscreenLayer extends FrameLayout {
         bottomRow.addView(seek, slp);
         bottomRow.addView(remaining, new LinearLayout.LayoutParams(-2, -2));
         bottomRow.addView(exit, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        addView(bottomRow, new LayoutParams(-1, -2, Gravity.BOTTOM));
+        labels = new TimeLabels(c);
+        LinearLayout bottomBox = new LinearLayout(c);
+        bottomBox.setOrientation(LinearLayout.VERTICAL);
+        bottomBox.addView(bottomRow, new LinearLayout.LayoutParams(-1, -2));
+        bottomBox.addView(labels, new LinearLayout.LayoutParams(-1, dp(14)));
+        addView(bottomBox, new LayoutParams(-1, -2, Gravity.BOTTOM));
+        this.bottomBox = bottomBox;
 
         bubble = pillText();
         bubble.setVisibility(GONE);
@@ -302,7 +310,7 @@ final class FullscreenLayer extends FrameLayout {
 
     private void setControlsShown(boolean on) {
         int v = on ? VISIBLE : GONE;
-        top.setVisibility(v); bottomRow.setVisibility(v); centre.setVisibility(v);
+        top.setVisibility(v); bottomBox.setVisibility(v); centre.setVisibility(v);
         topScrim.setVisibility(v); bottomScrim.setVisibility(v);
         if (!on) bubble.setVisibility(GONE);
         if (on) timer.show(SystemClock.elapsedRealtime()); else timer.hide();
@@ -323,6 +331,7 @@ final class FullscreenLayer extends FrameLayout {
             seek.setProgress(d > 0 ? (int) Math.min(1000, p * 1000 / d) : 0);
         }
         remaining.setText(d > 0 ? "-" + NowPlayingActivity.clock(d - p) : "");
+        labels.set(d, seek.getLeft() + bottomRow.getLeft(), seek.getWidth());
         seek.setSecondaryProgress(d > 0 ? (int) Math.min(1000, c.getBufferedPosition() * 1000 / d) : 0);
     }
 
@@ -412,6 +421,35 @@ final class FullscreenLayer extends FrameLayout {
         });
         // TalkBack: the controls stay and every gesture has a button.
         touch.setAccessibilityDelegate(new View.AccessibilityDelegate() { });
+    }
+
+    /** Small dim time labels under the seek bar at round times (TimeScale.restLabels), drawn at the bar's own x range. */
+    private final class TimeLabels extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private long duration;
+        private int barLeft, barWidth;
+
+        TimeLabels(Context c) {
+            super(c);
+            paint.setColor(0xb0ffffff);
+            paint.setTextSize(9 * getResources().getDisplayMetrics().density);
+            paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void set(long durationMs, int left, int width) {
+            if (durationMs == duration && left == barLeft && width == barWidth) return;
+            duration = durationMs; barLeft = left; barWidth = width;
+            invalidate();
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            if (duration < 60_000 || barWidth <= 0) return;
+            float d = getResources().getDisplayMetrics().density;
+            for (TimeScale.Mark m : TimeScale.restLabels(duration, barWidth, 40 * d, 44 * d)) {
+                c.drawText(m.label, barLeft + barWidth * m.x, 10 * d, paint);
+            }
+        }
     }
 
     // ── small builders ───────────────────────────────────────────────────────

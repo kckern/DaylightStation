@@ -362,11 +362,12 @@ public class ShareClientTest {
 
     @Test public void aNonCastableTextNamesTheJournalAndAPlainNoteIsAskedByText() throws Exception {
         body = "{\"kind\":\"text\",\"castable\":false,\"title\":null,\"destination\":{\"id\":\"journal\",\"label\":\"Journal\"},\"destinations\":[{\"id\":\"journal\",\"label\":\"Journal\"}]}";
-        JSONObject p = client.preview("remember the milk").getJSONObject("preview");
+        assertTrue("plain text is not sent to the preview route", client.preview("remember the milk").isNull("preview"));
+        JSONObject p = client.preview("https://example.com/a").getJSONObject("preview");
         assertFalse(p.getBoolean("castable"));
         assertEquals("text", p.getString("kind"));
         assertEquals("journal", p.getJSONObject("destination").getString("id"));
-        assertEquals("https://kiosk.example/api/v1/share/preview?text=remember+the+milk", gets.get(gets.size() - 1).replace("%20", "+"));
+        assertEquals("only the link was asked, once", 1, gets.size());
         body = "{\"kind\":\"text\",\"castable\":false,\"title\":null,\"destination\":null,\"destinations\":[]}";
         JSONObject none = client.preview("https://example.com/a").getJSONObject("preview");
         assertFalse(none.getBoolean("castable"));
@@ -374,8 +375,9 @@ public class ShareClientTest {
     }
 
     @Test public void aJournalSendIsReadAndAnUnavailableJournalIsSaidAtOnce() throws Exception {
-        Destinations.Destination journal = Destinations.journal();
+        Destinations.Destination journal = Destinations.usable(new java.util.ArrayList<String>(), new java.util.ArrayList<String>()).find("share-journal");
         assertEquals("/api/v1/share/to/journal/text", journal.route);
+        assertTrue(Destinations.isShare("share-journal"));
         body = receipt(false, "{\"kind\":\"journal\",\"ok\":true}");
         JSONObject sent = client.send(journal, "remember the milk", ID);
         assertEquals("sent", sent.getString("state"));
@@ -385,6 +387,12 @@ public class ShareClientTest {
         JSONObject down = client.send(journal, "remember the milk", ID);
         assertEquals("failed", down.getString("state"));
         assertEquals("unavailable", down.getString("reason"));
+        status = 429;
+        body = "{\"ok\":false,\"error\":\"daily_limit\",\"limit\":\"inputs\",\"retryAfterSeconds\":3600}";
+        assertEquals("daily_limit", client.send(journal, "remember the milk", ID).getString("reason"));
+        status = 403;
+        body = "{\"ok\":false,\"error\":\"device_not_allowed\"}";
+        assertEquals("device_not_allowed", client.send(journal, "remember the milk", ID).getString("reason"));
         status = 422;
         body = "{\"ok\":false,\"error\":\"unusable_input\",\"inputId\":\"" + ID + "\",\"failure\":\"not-castable\"}";
         assertEquals("not_castable", client.send(SCREEN, "remember the milk", ID).getString("reason"));

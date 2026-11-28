@@ -65,6 +65,8 @@ final class ShareDecision {
     static String savedWords(String label) { return "Saved to " + label; }
 
     static String failedWords(String label, String reason) {
+        if ("daily_limit".equals(reason)) return label + "\u2019s daily limit reached \u00b7 Try again later";
+        if ("device_not_allowed".equals(reason)) return "This phone can\u2019t save to the " + label;
         return "unavailable".equals(reason) ? "Couldn\u2019t save to " + label + " \u00b7 Try again later" : failedWords(label);
     }
 

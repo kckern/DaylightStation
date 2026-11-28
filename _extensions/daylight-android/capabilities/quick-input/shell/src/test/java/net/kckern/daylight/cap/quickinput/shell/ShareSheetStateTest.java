@@ -287,7 +287,7 @@ public class ShareSheetStateTest {
         s.previewFailed();
         assertEquals(ShareDecision.Route.JOURNAL, s.route("https://example.com/a"));
         assertTrue("it can be saved before any screen list arrives", s.canSend());
-        assertEquals("journal", s.journal().id);
+        assertEquals("share-journal", s.journal().id);
         assertEquals("Journal", s.journalLabel());
     }
 

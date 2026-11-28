@@ -155,4 +155,10 @@ public class VideoLayoutTest {
         assertEquals(android.view.Gravity.CENTER_HORIZONTAL | android.view.Gravity.BOTTOM, VideoLayout.frameGravity(true));
         assertEquals(android.view.Gravity.CENTER, VideoLayout.frameGravity(false));
     }
+
+    @Test public void theSurfaceIsAttachedOnlyOnceTheLayoutIsDecided() {
+        assertFalse(VideoLayout.surfaceMayAttach(false, true));
+        assertTrue(VideoLayout.surfaceMayAttach(true, true));
+        assertFalse(VideoLayout.surfaceMayAttach(true, false));
+    }
 }

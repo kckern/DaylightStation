@@ -408,7 +408,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         }
         if (snap.entries.isEmpty()) return c.build();
         // Speed only when the screen reports its rate: a control that cannot show the real value is not offered.
-        if (snap.rate > 0) c.addAll(COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM);
+        if (snap.rate > 0 && !snap.rateLocked) c.addAll(COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM);
         c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
                 COMMAND_SEEK_FORWARD, COMMAND_SEEK_TO_MEDIA_ITEM, COMMAND_SEEK_TO_DEFAULT_POSITION,
                 COMMAND_CHANGE_MEDIA_ITEMS, COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE);
@@ -621,11 +621,19 @@ final class ScreenPlayer extends SimpleBasePlayer {
     /** What the status line says about one command's answer; empty when it was done. */
     static String commandLine(JSONObject reply, String screen) {
         if (reply == null || "unreachable".equals(reply.optString("error"))) return "Can't reach home";
+        String rateCode = reply.optString("code", "");
+        // Speed: a live stream or an embedded page cannot change; a screen with nothing playing says so.
+        if ("RATE_UNSUPPORTED".equals(rateCode)) {
+            String why = reply.optString("message", "");
+            return why.isEmpty() ? "Playback speed cannot change on this item" : why;
+        }
+        if ("PLAYBACK_OWNER_UNAVAILABLE".equals(rateCode)) return screen + " isn\u2019t playing anything";
         if (!reply.optBoolean("ok", false)) return "Could not send that to " + screen;
         if (reply.optBoolean("accepted", false)) return "";
         if ("no_answer".equals(reply.optString("code"))) return screen + " did not answer in time; it may still happen";
         int status = reply.optInt("status", 0);
         String code = reply.optString("code", "");
+        if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) return "";
         if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) return "";
         if (status == 409) return screen + " is off";
         // DEVICE_NOT_FOUND is a screen not heard from; any other 404 is a route this

@@ -845,7 +845,7 @@ public final class QuickInputCapability implements Capability {
                     || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > Destinations.Kind.TEXT.maxBytes) {
                 return Replies.err("bad_request");
             }
-            Destinations.Destination dest = Destinations.JOURNAL_ID.equals(destinationId) ? Destinations.journal() : destinations(null).find(destinationId);
+            Destinations.Destination dest = destinations(null).find(destinationId);
             if (dest == null || dest.kind != Destinations.Kind.TEXT) return Replies.err("bad_request");
             ShareClient client = shareClient();
             // With nowhere to keep anything the share is not sent from here: the shell queues its draft.

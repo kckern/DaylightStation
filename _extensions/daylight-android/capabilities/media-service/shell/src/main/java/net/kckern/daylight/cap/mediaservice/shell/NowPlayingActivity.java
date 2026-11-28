@@ -226,6 +226,8 @@ public class NowPlayingActivity extends Activity {
     private float videoCorner;
     private FullscreenLayer fsLayer;
     private boolean fsActive;
+    /** The first applyLayout has run: the surface is attached once, where the window wants it (VideoLayout.surfaceMayAttach). */
+    private boolean layoutApplied;
     private VideoLayout.Mode layoutMode = VideoLayout.Mode.PORTRAIT_STAGE;
     /** The person asked for fullscreen (the corner button); the window follows when it has turned. */
     private boolean fullscreenFlag;
@@ -939,7 +941,7 @@ public class NowPlayingActivity extends Activity {
         MediaController c = controller;
         MediaItem item = c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
         videoStage.setItem(item != null && NodeItems.isVideo(item), remote(), item == null ? "" : item.mediaId);
-        boolean want = videoStage.wantsSurface() && c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE);
+        boolean want = VideoLayout.surfaceMayAttach(layoutApplied, videoStage.wantsSurface() && c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE));
         if (want) {
             if (surfaceOn != c) {
                 detachVideoSurface(surfaceOn);
@@ -1101,6 +1103,7 @@ public class NowPlayingActivity extends Activity {
             applyMode();
         }
         if (layoutMode == VideoLayout.Mode.LANDSCAPE_FULL) compactDeck();
+        if (!layoutApplied) { layoutApplied = true; syncVideoSurface(); }
         syncFullscreenButton(vs);
         syncFullscreenLayer();
         syncOverlay();
@@ -1147,7 +1150,11 @@ public class NowPlayingActivity extends Activity {
             fsLayer.setItem(item.mediaId == null ? "" : item.mediaId, t == null ? "" : t.toString(), sub == null ? "" : sub.toString());
         }
         fsLayer.setVideoSize(c.getVideoSize());
-        fsLayer.setStatus(status == null ? "" : status.getText());
+        // While home repairs a refused source or a decoder is swapped, the pill says so (the error overlay sits in the hidden column).
+        String heal = VideoHeal.notice();
+        CharSequence line = !heal.isEmpty() ? heal
+                : videoStage.state() == VideoStage.State.ERROR ? "Couldn\u2019t play this video" : status == null ? "" : status.getText();
+        fsLayer.setStatus(line);
     }
 
     private void applyMode() {

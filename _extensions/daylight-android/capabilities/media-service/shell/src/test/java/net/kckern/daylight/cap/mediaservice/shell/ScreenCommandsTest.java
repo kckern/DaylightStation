@@ -141,8 +141,16 @@ public class ScreenCommandsTest {
         assertEquals("transport", r.optString("command"));
         assertEquals("rate", r.optString("action"));
         assertEquals(1.5, r.optDouble("value"), 0.001);
+        assertEquals("steps of 0.05", 1.25, ScreenCommands.rate("d", 1.27f).optDouble("value"), 0.0001);
         assertEquals(2.0, ScreenCommands.rate("d", 3f).optDouble("value"), 0.001);
         assertEquals(0.5, ScreenCommands.rate("d", 0.1f).optDouble("value"), 0.001);
         assertEquals("speed", ScreenCommands.controlOf(r));
+    }
+
+    @Test public void aRefusedSpeedChangeIsSaidPlainly() throws Exception {
+        assertEquals("Playback speed cannot change on a live stream", ScreenPlayer.commandLine(new JSONObject(
+                "{\"ok\":false,\"status\":502,\"code\":\"RATE_UNSUPPORTED\",\"message\":\"Playback speed cannot change on a live stream\"}"), "Office"));
+        assertEquals("Office isn\u2019t playing anything", ScreenPlayer.commandLine(new JSONObject(
+                "{\"ok\":false,\"status\":502,\"code\":\"PLAYBACK_OWNER_UNAVAILABLE\"}"), "Office"));
     }
 }

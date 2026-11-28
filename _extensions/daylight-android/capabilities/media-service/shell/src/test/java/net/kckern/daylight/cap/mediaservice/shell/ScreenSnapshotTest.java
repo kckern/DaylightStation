@@ -177,10 +177,19 @@ public class ScreenSnapshotTest {
 
     @Test public void theScreensPlaybackRateIsReadWhenItCarriesOne() throws Exception {
         ScreenSnapshot with = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
-                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1,\"playbackRate\":1.25}}"));
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1,\"config\":{\"playbackRate\":1.25}}}"));
         assertEquals(1.25f, with.rate, 0.001f);
         ScreenSnapshot without = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
                 + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1}}"));
         assertTrue("no rate: speed is not offered", without.rate < 0);
+    }
+
+    @Test public void aLiveItemOrAnEmbedLocksTheSpeed() throws Exception {
+        ScreenSnapshot live = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex-live:x\",\"title\":\"A\",\"isLive\":true},\"position\":1,\"config\":{\"playbackRate\":1}}}"));
+        assertTrue(live.rateLocked);
+        ScreenSnapshot film = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1,\"config\":{\"playbackRate\":1}}}"));
+        assertFalse(film.rateLocked);
     }
 }

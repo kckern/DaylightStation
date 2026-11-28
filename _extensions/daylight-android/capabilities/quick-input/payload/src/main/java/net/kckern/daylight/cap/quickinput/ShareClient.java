@@ -95,12 +95,10 @@ final class ShareClient {
         try {
             none.put("preview", JSONObject.NULL);
             String link = firstUrl(text);
-            String plain = text == null ? "" : text.trim();
-            if (link == null && plain.isEmpty()) return none;
-            // Text with no link is asked of the server too (?text=): it answers kind text, castable false.
-            final String url = backend.url(link == null
-                    ? "/api/v1/share/preview?text=" + URLEncoder.encode(plain.length() > 500 ? plain.substring(0, 500) : plain, "UTF-8")
-                    : "/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
+            // Only a link is asked of the server: shared text never goes into a URL (a text with no link has no
+            // preview, and the sheet decides from the text itself: ShareDecision).
+            if (link == null) return none;
+            final String url = backend.url("/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
             Http.Reply reply;
             try { reply = within(previewMs, () -> http.get(url)); }
             catch (java.util.concurrent.TimeoutException slow) { return none; }
@@ -212,8 +210,16 @@ final class ShareClient {
         }
         String code = errorOf(reply.body);
         // The journal is down or its allowance is used: said at once, not queued.
-        if (reply.status == 503 && dest.route.endsWith("/to/journal/text")) {
+        boolean journal = dest.route.endsWith("/to/journal/text");
+        if (journal && reply.status == 503) {
             return new JSONObject().put("ok", false).put("state", "failed").put("reason", "unavailable");
+        }
+        // The Journal's daily allowance is used (never queued: a retry before Retry-After would only be refused again).
+        if (journal && reply.status == 429) {
+            return new JSONObject().put("ok", false).put("state", "failed").put("reason", "daily_limit");
+        }
+        if (journal && reply.status == 403 && "device_not_allowed".equals(code)) {
+            return new JSONObject().put("ok", false).put("state", "failed").put("reason", "device_not_allowed");
         }
         if (reply.status == 422 && "not-castable".equals(failureOf(reply.body))) {
             return new JSONObject().put("ok", false).put("state", "refused").put("reason", "not_castable");

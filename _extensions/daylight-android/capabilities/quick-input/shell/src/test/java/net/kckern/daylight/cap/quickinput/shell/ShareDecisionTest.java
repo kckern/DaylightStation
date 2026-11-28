@@ -47,4 +47,9 @@ public class ShareDecisionTest {
         assertEquals("Couldn\u2019t save to Journal \u00b7 Try again later", ShareDecision.failedWords("Journal", "unavailable"));
         assertEquals("Couldn\u2019t save to Journal \u00b7 Try again", ShareDecision.failedWords("Journal", "other"));
     }
+
+    @Test public void theJournalsLimitAndANotBoundDeviceHavePlainWords() {
+        assertEquals("Journal\u2019s daily limit reached \u00b7 Try again later", ShareDecision.failedWords("Journal", "daily_limit"));
+        assertEquals("This phone can\u2019t save to the Journal", ShareDecision.failedWords("Journal", "device_not_allowed"));
+    }
 }

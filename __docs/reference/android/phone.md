@@ -1756,6 +1756,17 @@ One screen, `BrowseActivity` (not exported), in three modes:
   centre 16:9 (the sheet and `PlaylistArtwork`). `TimeScale.restLabels` gives a bar with no chapters up to five small
   dim time labels under it at round times (30 s up to 2 min, 2 min to 10, 5 min to 30, 10 min to an hour, 30 min to 3
   h, then hours), clear of the elapsed and remaining labels; chapter marks replace them.
+- **Fullscreen details (shell 255).** The surface is handed to the player only once the window's layout is decided
+  (`VideoLayout.surfaceMayAttach`), so it is attached once, in the layer. A black picture on the emulator was the
+  emulator's HEVC decoder failing (`c2.goldfish.hevc.decoder`) and the service's heal ladder re-preparing with a
+  software decoder (about ten seconds); the fullscreen status pill now says what is happening (the heal notice, or
+  "Couldn't play this video"), because the error overlay lives in the portrait column. The fullscreen seek bar has the
+  same labelled time marks as the portrait bar (`TimeScale.restLabels`); the scrub bubble sits above the thumb.
+  Share failover: preview is asked only for a link (shared text never goes into a URL; plain text decides from itself),
+  the Journal is the share target `share-journal`, a 429 `daily_limit` reads "Journal's daily limit reached · Try again
+  later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
+  `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
+  backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
 - **Evidence before a failure (`Intent`).** A gap is contradicted only by positive evidence: an acknowledged command
   and a report that is real (a position that moved between two reports, or a paused screen on a nonzero place; a state
   word) and differs. A reading of 0 or one that does not advance is an unverified clock, not evidence: after an

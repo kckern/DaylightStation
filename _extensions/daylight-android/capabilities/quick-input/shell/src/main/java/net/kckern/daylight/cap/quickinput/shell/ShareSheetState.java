@@ -101,7 +101,10 @@ final class ShareSheetState {
     private ShareDecision.Route lastRoute = ShareDecision.Route.UNDECIDED;
 
     /** Where a non-castable share is saved. */
-    ShareActivity.Target journal() { return new ShareActivity.Target(journalId, journalLabel); }
+    ShareActivity.Target journal() {
+        // The queue and the payload know it as a share target: "share-journal" is /api/v1/share/to/journal/text.
+        return new ShareActivity.Target("share-" + journalId, journalLabel);
+    }
 
     String journalLabel() { return journalLabel; }
 
