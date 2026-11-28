@@ -10,13 +10,17 @@ final class FullscreenPill {
 
     static final String FAILED = "Couldn\u2019t play this video";
 
+    /** The heal notice's words without its " \u00b7 m:ss" clock (nothing re-renders a stage while its picture is black, so the clock would freeze). */
+    static String withoutClock(String notice) {
+        if (notice == null) return "";
+        int clock = notice.indexOf(" \u00b7 ");
+        return clock < 0 ? notice : notice.substring(0, clock);
+    }
+
     static String text(String healNotice, boolean stageError, String status) {
         // The ladder's notice carries a m:ss clock, but nothing re-renders the pill while the picture is black, so it
         // would sit frozen at 0:01: the pill says the words without the clock.
-        if (healNotice != null && !healNotice.isEmpty()) {
-            int clock = healNotice.indexOf(" \u00b7 ");
-            return clock < 0 ? healNotice : healNotice.substring(0, clock);
-        }
+        if (healNotice != null && !healNotice.isEmpty()) return withoutClock(healNotice);
         if (stageError) return FAILED;
         return status == null ? "" : status;
     }

@@ -30,4 +30,11 @@ public class FullscreenPillTest {
         assertFalse(l.healing());
         assertEquals(FullscreenPill.FAILED, FullscreenPill.text(l.notice(), true, ""));
     }
+
+    @Test public void theStageNoticeLosesItsClockToo() {
+        assertEquals("Fixing this video\u2026", FullscreenPill.withoutClock("Fixing this video\u2026 \u00b7 0:07"));
+        assertEquals("Fixing this video\u2026", FullscreenPill.withoutClock("Fixing this video\u2026"));
+        assertEquals("", FullscreenPill.withoutClock(null));
+        assertEquals("", FullscreenPill.withoutClock(""));
+    }
 }

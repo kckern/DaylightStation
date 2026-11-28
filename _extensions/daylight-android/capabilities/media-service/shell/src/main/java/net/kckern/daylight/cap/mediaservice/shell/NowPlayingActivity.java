@@ -1017,7 +1017,8 @@ public class NowPlayingActivity extends Activity {
         if (frameLp.gravity != VideoLayout.frameGravity(video)) { frameLp.gravity = VideoLayout.frameGravity(video); artFrame.setLayoutParams(frameLp); }
         videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
         // While home repairs a refused source the overlay says so, with the time and no Try again (VideoErrorLadder).
-        String heal = VideoHeal.notice();
+        // No m:ss clock in the words: nothing re-renders the stage while a heal is waiting, so it would sit frozen.
+        String heal = FullscreenPill.withoutClock(VideoHeal.notice());
         lastHealNotice = heal;
         boolean healing = !heal.isEmpty() && video && !remoteVideo;
         errorWords.setText(healing ? heal : "Couldn\u2019t play this video");
@@ -2405,7 +2406,7 @@ public class NowPlayingActivity extends Activity {
 
     private void tickPosition() {
         main.removeCallbacks(ticker);
-        if (!VideoHeal.notice().equals(lastHealNotice)) renderVideoStage();
+        if (!FullscreenPill.withoutClock(VideoHeal.notice()).equals(lastHealNotice)) renderVideoStage();
         MediaController c = controller;
         if (starting != null && c != null && c.getMediaItemCount() > 0 && startedNow(c, c.getMediaMetadata())) { render(); return; }
         if (starting != null) {
