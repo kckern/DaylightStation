@@ -4,6 +4,7 @@ import { ListableItem } from "../../../../domain/capabilities/Listable.mjs";
 import { PlayableItem } from "../../../../domain/capabilities/Playable.mjs";
 import { DisplayableItem } from "../../../../domain/capabilities/Displayable.mjs";
 import { ContentCategory } from "../../../../domain/value-objects/ContentCategory.mjs";
+import { wholeMediaTimeline } from "../../../../domain/services/wholeMediaTimeline.mjs";
 import { ImmichClient } from "./ImmichClient.mjs";
 import { immichDimensions } from "./immichDimensions.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
@@ -62,6 +63,9 @@ export class ImmichAdapter {
   }
 
   /** @returns {string} */
+  /** Timeline origins: a video asset plays whole, so its native time is content time. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
+
   get source() {
     return this.#source;
   }

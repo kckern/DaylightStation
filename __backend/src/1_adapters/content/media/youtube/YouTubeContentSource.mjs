@@ -1,6 +1,7 @@
 import { Item } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { YouTubeVideoId } from "../../../../../../__capabilities/content-catalog/server/domain/value-objects/YouTubeVideoId.mjs";
 import { encodeStreamUrl } from "../../../../../../__capabilities/playback/server/domain/streamUrlCodec.mjs";
+import { wholeMediaTimeline } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 
 /**
  * `youtube:<videoId>` content source — an anti-corruption layer that turns a
@@ -111,6 +112,9 @@ export class YouTubeContentSource {
     item.duration = duration ?? null;
     return item;
   }
+
+  /** Timeline origins: a resolved stream of the whole video starts at zero; the embed (a web page) has none. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
 
   /**
    * Text search through Piped. Explicit only: YouTube is the whole internet,

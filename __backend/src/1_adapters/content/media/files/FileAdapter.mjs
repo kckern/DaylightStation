@@ -6,6 +6,7 @@ import { resolveFileAudioSource } from './FileAudioRendition.mjs';
 import { ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { PlayableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { ItemSelectionService } from "../../../../../../__capabilities/content-catalog/server/domain/services/ItemSelectionService.mjs";
+import { wholeMediaTimeline } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import {
   fileExists,
@@ -204,6 +205,9 @@ export class FileAdapter extends IContentSource {
       return {};
     }
   }
+
+  /** Timeline origins: a file is served whole, so its native time is content time. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
 
   async audioSource(item) {
     if (item?.mediaType !== 'video') return null;

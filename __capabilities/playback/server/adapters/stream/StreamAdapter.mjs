@@ -1,5 +1,6 @@
 import { Item } from "../../../../content-catalog/server/items.mjs";
 import { decodeStreamUrl } from "../../domain/streamUrlCodec.mjs";
+import { wholeMediaTimeline } from "../../../../content-catalog/server/items.mjs";
 
 /**
  * Vendor-blind content source for arbitrary online URLs.
@@ -63,6 +64,9 @@ export class StreamAdapter {
       return null;
     }
   }
+
+  /** Timeline origins: a resolved recording plays whole; a stream with no known length (live) describes none. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
 
   async resolvePlayables(id) {
     const item = await this.getItem(id);
