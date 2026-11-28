@@ -59,6 +59,21 @@ public final class KeptIndex {
         } catch (Exception notWritten) { /* shown again at the next change */ }
     }
 
+    /**
+     * The kept item that is {@code id} or holds the track {@code id}. A waiting row (an automatic
+     * keep waiting for Wi-Fi, {@code pendingAuto}) is drawn with the track's own id as its
+     * contentId but holds nothing: it is never a kept item, so it can never hide itself on the next write.
+     */
+    public static JSONObject holding(List<JSONObject> index, String id) {
+        for (JSONObject k : index) {
+            if (k.optBoolean("pendingAuto")) continue;
+            if (id.equals(k.optString("contentId"))) return k;
+            JSONArray ids = k.optJSONArray("trackIds");
+            for (int i = 0; ids != null && i < ids.length(); i++) if (id.equals(ids.optString(i))) return k;
+        }
+        return null;
+    }
+
     /** Whether {@code contentId} is a track of a fully kept collection (plays without a network). */
     public static boolean onPhone(List<JSONObject> index, String contentId) {
         for (JSONObject k : index) {
@@ -138,10 +153,12 @@ public final class KeptIndex {
     public static String describe(JSONObject k) {
         String words = stateWords(k);
         if (!k.optBoolean("auto")) return words;
+        // A book kept in part on mobile data: its rest waits for Wi-Fi, and the row says so.
+        String rest = k.optBoolean("restWaiting") ? " · Rest waiting for Wi-Fi" : "";
         if (READY.equals(k.optString("state", ""))) {
-            return (k.optBoolean("finished") ? "Finished · " : "") + KEPT_AUTOMATICALLY + " · " + size(k.optLong("bytes"));
+            return (k.optBoolean("finished") ? "Finished · " : "") + KEPT_AUTOMATICALLY + " · " + size(k.optLong("bytes")) + rest;
         }
-        return words + " · " + KEPT_AUTOMATICALLY;
+        return words + " · " + KEPT_AUTOMATICALLY + rest;
     }
 
     /**
@@ -153,7 +170,7 @@ public final class KeptIndex {
         // Queued counts: while a stall's remedy has the downloads stopped for a moment the index says Queued, the row keeps its live words.
         if (live == null || !(DOWNLOADING.equals(state) || UPDATING.equals(state) || QUEUED.equals(state))) return describe(k);
         String words = (UPDATING.equals(state) ? "Updating · " : "") + live.words();
-        return k.optBoolean("auto") ? words + " · " + KEPT_AUTOMATICALLY : words;
+        return k.optBoolean("auto") ? words + " · " + KEPT_AUTOMATICALLY + (k.optBoolean("restWaiting") ? " · Rest waiting for Wi-Fi" : "") : words;
     }
 
     /** {@link #describe(JSONObject, LiveDownload)} with whatever {@link LiveDownloads} holds for the item now. */

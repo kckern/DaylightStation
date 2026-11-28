@@ -554,7 +554,7 @@ public final class DownloadsActivity extends Activity {
                 case RETRY: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Try again", () -> store.retry(cid, this::say)); break;
                 case RESUME: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_download, "Resume download", () -> { store.resume(cid); fill(); }); break;
                 case PAUSE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_stop, "Pause download", () -> { store.pause(cid); fill(); }); break;
-                case MOBILE_ONCE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_download, "Use mobile data once", store::useMobileDataOnce); break;
+                case MOBILE_ONCE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_download, "Use mobile data once", () -> store.useMobileDataOnce(cid)); break;
                 case REMOVE:
                     // What is really freed: only the tracks no other keep holds (shared copies stay).
                     sheet.destructive(net.kckern.daylight.shellkit.R.drawable.daylight_ic_delete, "Remove from this phone", () -> confirm("Remove " + h.title + "?",

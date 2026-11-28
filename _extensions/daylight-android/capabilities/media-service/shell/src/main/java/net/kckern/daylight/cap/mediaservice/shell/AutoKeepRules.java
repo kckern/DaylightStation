@@ -1,11 +1,14 @@
 package net.kckern.daylight.cap.mediaservice.shell;
 
+import net.kckern.daylight.shellkit.KeptIndex;
+
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * "Kept automatically while you listen" (ops:docs/superpowers/specs/2026-11-26-phone-downloads-lifecycle.md
@@ -235,5 +238,101 @@ final class AutoKeepRules {
             return new org.json.JSONObject().put("listId", listId == null ? "" : listId).put("heardMs", heardMs).put("at", at)
                     .put("title", title == null ? "" : title).put("art", art == null ? "" : art).toString();
         } catch (org.json.JSONException never) { return "{}"; }
+    }
+
+    // ── the waiting record (review of 215) ──────────────────────────────────
+
+    /** What an automatic keep attempt came to: tried again later, settled for good, or part kept on mobile data (the rest waits). */
+    static final int RETRY = 0, SETTLED = 1, KEPT_PART = 2;
+
+    /** Whether the waiting record stays after an attempt: for a retry, and for the rest of a book kept in part on mobile data. */
+    static boolean keepsPending(int outcome) { return outcome == RETRY || outcome == KEPT_PART; }
+
+    /**
+     * "Use mobile data once" was chosen on one row: it lets that item's automatic keep go on
+     * mobile data, never another's. A manual keep's "this time" (no item chosen) opens no
+     * automatic keep.
+     */
+    static boolean mobileOnceAppliesTo(String chosenId, String id) {
+        return chosenId != null && !chosenId.isEmpty() && chosenId.equals(id);
+    }
+
+    /** Whether a waiting automatic keep may be tried now: connected, and not metered unless allowed (setting) or chosen for it. */
+    static boolean tryNow(boolean connected, boolean metered, boolean onCellular, String onceFor, String id) {
+        return KeepRules.networkAllows(connected, metered, onCellular || mobileOnceAppliesTo(onceFor, id));
+    }
+
+    /** A waiting record older than this was never settled and is let go. */
+    static final long PENDING_MAX_MS = 14 * DAY_MS;
+
+    static boolean pendingStale(long at, long now) { return at > 0 && now - at > PENDING_MAX_MS; }
+
+    /** The waiting row is drawn only while a retry can come: automatic keep on, not stale, and nothing kept holds the track. */
+    static boolean drawsPending(boolean autoKeepOn, long at, long now, boolean heldByAKeep) {
+        return autoKeepOn && !pendingStale(at, now) && !heldByAKeep;
+    }
+
+    /** The prefs keys of "removed from the waiting row" for these tracks (a manual keep clears them). */
+    static List<String> declinedKeysFor(List<String> trackIds) {
+        List<String> out = new java.util.ArrayList<>();
+        if (trackIds != null) for (String id : trackIds) out.add("autoPendingDeclined." + id);
+        return out;
+    }
+
+    /** Remove on a row is "stop waiting" only for a waiting record that no kept item holds. */
+    static boolean removesWaiting(boolean hasPendingRecord, boolean heldByAKeep) { return hasPendingRecord && !heldByAKeep; }
+
+    /**
+     * On a metered link, a waiting record whose track a keep already holds is the rest of a book
+     * kept in part: it waits for an unmetered link (trying it again here would find the part kept
+     * and settle the record away).
+     */
+    static boolean skipRestOnMetered(boolean metered, boolean heldByAKeep) { return metered && heldByAKeep; }
+
+    /** The outcome of a keep that was made or found made: part when on a metered link the scope is not the whole book. */
+    static int keptOutcome(boolean metered, List<String> all, List<String> scope) {
+        return metered && !sameParts(all, scope) ? KEPT_PART : SETTLED;
+    }
+
+    /** The item "Use mobile data once" is for: the chosen row when it waits, else what was chosen before (a manual keep's no-argument call changes nothing). */
+    static String onceFor(String previous, String chosenId, boolean chosenHasWaitingRecord) {
+        return chosenId != null && !chosenId.isEmpty() && chosenHasWaitingRecord ? chosenId : (previous == null ? "" : previous);
+    }
+
+    /**
+     * The waiting rows for the index being written: one per fresh {@code autoPending.*} record
+     * whose track no kept item of THIS pass holds, with nothing taken from the previous index (a
+     * row written before is never an input, so it cannot hide itself on the next write). Every
+     * write, from a sync, a keep job or a restart, gives the same rows. Nothing is drawn while
+     * automatic keep is off (no retry is coming). {@code waitsForWifi(id)}: the state is Waiting
+     * for Wi-Fi while the rule holds it, else Waiting for home.
+     */
+    static List<JSONObject> pendingRows(Map<String, String> records, java.util.Set<String> heldIds, boolean autoKeepOn, long now,
+                                        java.util.function.Predicate<String> waitsForWifi) {
+        List<JSONObject> out = new ArrayList<>();
+        if (records == null) return out;
+        for (Map.Entry<String, String> r : records.entrySet()) {
+            if (!r.getKey().startsWith("autoPending.")) continue;
+            String trackId = r.getKey().substring("autoPending.".length());
+            JSONObject p;
+            try { p = new JSONObject(r.getValue()); } catch (Exception unreadable) { continue; }
+            if (!drawsPending(autoKeepOn, p.optLong("at", 0), now, heldIds.contains(trackId))) continue;
+            try {
+                JSONObject e = new JSONObject().put("contentId", trackId).put("pendingAuto", true)
+                        .put("title", pendingTitle(p.optString("title", ""), null)).put("auto", true)
+                        .put("trackIds", new org.json.JSONArray()).put("done", 0).put("total", 0).put("failed", 0).put("bytes", 0)
+                        .put("state", waitsForWifi.test(trackId) ? KeptIndex.WAITING_WIFI : KeptIndex.WAITING_HOME);
+                if (!p.optString("art", "").isEmpty()) e.put("art", p.optString("art"));
+                out.add(e);
+            } catch (org.json.JSONException never) { /* put on a fresh object */ }
+        }
+        return out;
+    }
+
+    /** The waiting-record keys of these tracks: removed with the keep that held them (nothing is left to complete). */
+    static List<String> pendingKeysFor(List<String> trackIds) {
+        List<String> out = new ArrayList<>();
+        if (trackIds != null) for (String id : trackIds) out.add("autoPending." + id);
+        return out;
     }
 }
