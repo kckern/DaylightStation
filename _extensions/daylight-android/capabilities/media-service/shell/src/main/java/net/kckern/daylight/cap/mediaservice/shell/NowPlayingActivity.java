@@ -2062,7 +2062,19 @@ public class NowPlayingActivity extends Activity {
         if (c != null && hasItem) targetIntent.report(targetName, nowMs, false, false, "");
     }
 
-    private void render() {
+    /**
+     * Every caller renders through the guard: a render asked for from inside a render (a listener the render itself
+     * set off, tickPosition) is posted, never run inline (RenderLoop). render -> tickPosition -> render used to
+     * recurse until the stack overflowed.
+     */
+    private final RenderLoop renderLoop = new RenderLoop(new RenderLoop.Poster() {
+        @Override public void post(Runnable r) { main.post(r); }
+        @Override public void postDelayed(Runnable r, long ms) { main.postDelayed(r, ms); }
+    }, this::renderNow);
+
+    private void render() { renderLoop.render(); }
+
+    private void renderNow() {
         MediaController c = controller;
         MediaMetadata meta = c == null ? MediaMetadata.EMPTY : c.getMediaMetadata();
         boolean hasItem = c != null && c.getMediaItemCount() > 0;
@@ -2408,7 +2420,10 @@ public class NowPlayingActivity extends Activity {
         main.removeCallbacks(ticker);
         if (!FullscreenPill.withoutClock(VideoHeal.notice()).equals(lastHealNotice)) renderVideoStage();
         MediaController c = controller;
-        if (starting != null && c != null && c.getMediaItemCount() > 0 && startedNow(c, c.getMediaMetadata())) { render(); return; }
+        // Landing is the render's job, on the next frame: only when it would land (a share still waiting on its landing
+        // intent keeps the Starting frame and the 200 ms tick below, never a render per tick).
+        if (starting != null && c != null && c.getMediaItemCount() > 0 && startedNow(c, c.getMediaMetadata())
+                && screenShareMayLand(c, SystemClock.elapsedRealtime())) { renderLoop.postRender(); return; }
         if (starting != null) {
             // Nothing of the old item's time shows under the new title.
             wave.setEnabled(false);
@@ -2435,7 +2450,7 @@ public class NowPlayingActivity extends Activity {
         // A sleep timer's line counts down with the clock, not only when the player says something.
         if (statusIsSleep) {
             String sleep = SleepTimer.describeNow();
-            if (sleep.isEmpty()) render();
+            if (sleep.isEmpty()) renderLoop.postRender();
             else if (!sleep.contentEquals(status.getText())) { status.setText(sleep); status.setContentDescription(sleep); }
         }
         long duration = c == null ? C.TIME_UNSET : c.getDuration();
