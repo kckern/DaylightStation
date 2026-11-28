@@ -177,6 +177,19 @@ describe('FileAdapter', () => {
       expect(item.resumePosition).toBe(16);
     });
 
+    test('the probe cache re-probes a replaced file (its mtime moved) and stays bounded', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath });
+      adapter._parseFile = vi.fn().mockResolvedValue({ format: { duration: 100 } });
+      expect(await adapter._probeFileDuration('/m/a.mp4', 1000)).toBe(100);
+      expect(await adapter._probeFileDuration('/m/a.mp4', 1000)).toBe(100);
+      expect(adapter._parseFile).toHaveBeenCalledTimes(1);
+      adapter._parseFile.mockResolvedValue({ format: { duration: 250 } });
+      expect(await adapter._probeFileDuration('/m/a.mp4', 2000)).toBe(250);
+      expect(adapter._parseFile).toHaveBeenCalledTimes(2);
+      for (let i = 0; i < FileAdapter.PROBE_CACHE_MAX + 10; i += 1) await adapter._probeFileDuration(`/m/f${i}.mp4`, 1);
+      expect(adapter._durationCache.size).toBe(FileAdapter.PROBE_CACHE_MAX);
+    });
+
     test('falls back to the progress memory only when the file cannot be probed', async () => {
       const adapter = new FileAdapter({ mediaBasePath: fixturesPath, mediaProgressMemory: memory(1900) });
       adapter._parseFile = vi.fn().mockRejectedValue(new Error('unreadable'));
