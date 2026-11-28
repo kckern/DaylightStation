@@ -631,3 +631,101 @@ describe('PlaySharedVideo.thumbnail', () => {
     expect(await bare.useCase.thumbnail(j.jobId)).toBeNull();
   });
 });
+
+describe('PlaySharedVideo: an embed never reaches the phone', () => {
+  const failFetch = () => fakeSource({ result: { kind: 'failed', error: 'x', reason: 'error' } });
+  const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+  it('a TV job streaming an embed: a retry to phone is refused, and nothing moves', async () => {
+    const source = failFetch();
+    const streamPlayable = vi.fn(async () => false);
+    const { useCase, stop } = build({ source, streamPlayable });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    source.release();
+    await flush();
+    expect((await useCase.status(jobId)).state).toBe('streaming');
+    expect(await useCase.retry(jobId, { target: 'phone' })).toEqual({ ok: false, reason: 'unplayable' });
+    expect(streamPlayable).toHaveBeenCalledWith('stream:abc');
+    expect((await useCase.status(jobId)).target).toBe('tv');
+    expect(stop).not.toHaveBeenCalled();
+    // The screen is still allowed to retry itself.
+    expect((await useCase.retry(jobId, { target: 'office' })).ok).toBe(true);
+  });
+
+  it('a throwing check counts as not playable; a playable stream moves to the phone', async () => {
+    for (const [check, expected] of [[async () => { throw new Error('down'); }, false], [async () => true, true]]) {
+      const source = failFetch();
+      const { useCase } = build({ source, streamPlayable: check });
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      source.release();
+      await flush();
+      expect((await useCase.retry(jobId, { target: 'phone' })).ok).toBe(expected);
+    }
+  });
+
+  it('exposes the job target to the item, so the content source can refuse an embed for a phone job', async () => {
+    const source = failFetch();
+    const { useCase } = build({ source, streamPlayable: async () => true });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'phone' });
+    source.release();
+    await flush();
+    expect(await useCase.item(jobId)).toMatchObject({ state: 'streaming', target: 'phone' });
+  });
+
+  it('a retarget during the playable check is honoured: moved off the phone keeps the embed', async () => {
+    const source = failFetch();
+    const gate = deferred();
+    const { useCase } = build({ source, streamPlayable: () => gate.promise });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'phone' });
+    source.release();
+    await flush();                                   // the check is pending
+    await useCase.retry(jobId, { target: 'tv' });   // job state is still downloading: reuse, moves to the tv
+    gate.resolve(false);
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming', target: 'tv' });
+  });
+
+  it('a retarget TO the phone during the check is checked too', async () => {
+    const source = failFetch();
+    const gate = deferred();
+    const checks = [];
+    const { useCase } = build({ source, streamPlayable: (id) => { checks.push(id); return checks.length === 1 ? Promise.resolve(true) : Promise.resolve(false); } });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    // the screen target never asks; moving to the phone while the fetch result is in flight does
+    await useCase.retry(jobId, { target: 'phone' });
+    source.release();
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ target: 'phone' });
+    expect(checks.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('PlaySharedVideo.thumbnail: failures and sharing', () => {
+  const PREVIEW = { title: 'T', channel: 'C', thumbnail: 'https://i.ytimg.com/vi/abc/hqdefault.jpg', durationSec: 5 };
+
+  it('a failed fetch is remembered about 60 s, then tried again', async () => {
+    const fetchImage = vi.fn(async () => null);
+    const b = build({ source: fakeSource({ preview: PREVIEW }), fetchImage });
+    const { jobId } = b.useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    for (let i = 0; i < 5; i += 1) expect(await b.useCase.thumbnail(jobId)).toBeNull();
+    expect(fetchImage).toHaveBeenCalledTimes(1);
+    b.advance(61_000);
+    await b.useCase.thumbnail(jobId);
+    expect(fetchImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('concurrent requests for one job share one fetch', async () => {
+    let release;
+    const fetchImage = vi.fn(() => new Promise((r) => { release = () => r({ contentType: 'image/jpeg', body: Buffer.from('x') }); }));
+    const b = build({ source: fakeSource({ preview: PREVIEW }), fetchImage });
+    const { jobId } = b.useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    const all = [b.useCase.thumbnail(jobId), b.useCase.thumbnail(jobId), b.useCase.thumbnail(jobId)];
+    await flush();
+    release();
+    const results = await Promise.all(all);
+    expect(fetchImage).toHaveBeenCalledTimes(1);
+    expect(results.every((r) => r?.contentType === 'image/jpeg')).toBe(true);
+  });
+});

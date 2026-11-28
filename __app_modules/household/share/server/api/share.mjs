@@ -88,6 +88,7 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     if (!result || result.reason === 'gone') return res.status(404).json({ state: 'gone' });
     if (result.reason === 'stale') return res.status(404).json({ state: 'gone', failure: 'stale' });
     if (result.reason === 'too_many') return res.status(429).json({ error: 'too many retries' });
+    if (result.reason === 'unplayable') return res.status(409).json({ error: 'not playable on the phone' });
     if (result.reason === 'busy') return res.status(429).json({ error: 'too many shares running' });
     if (!result.ok) return res.status(400).json({ error: 'target required' });
     // The input this share came from now answers a duplicate with the job it follows.

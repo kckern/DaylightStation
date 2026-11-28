@@ -25,6 +25,7 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
       if (id === 's0000000000ff') return { ok: false, reason: 'stale' };
       if (id === 's0000000000ee') return { ok: false, reason: 'too_many' };
       if (id === 's0000000000dd') return { ok: false, reason: 'busy' };
+      if (id === 's0000000000cc') return { ok: false, reason: 'unplayable' };
       if (id !== 's000000000001') return null;
       return { ok: true, summary: { kind: 'video', provider: 'example', jobId: 's000000000002', target: target || 'livingroom-tv', reused: false, previousJobId: id }, origin: { username: 'user_1', inputId: 'in_1' } };
     }),
@@ -105,6 +106,13 @@ describe('share routes', () => {
       const { app } = build();
       expect((await retry(app, 's0000000000ee')).status).toBe(429);
       expect((await retry(app, 's0000000000dd')).status).toBe(429);
+    });
+
+    it('409 when the share cannot play on the phone (an embed)', async () => {
+      const { app } = build();
+      const res = await retry(app, 's0000000000cc', { target: 'phone' });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'not playable on the phone' });
     });
 
     it('writes a new job back to the ledger, so a duplicate send follows the retry', async () => {

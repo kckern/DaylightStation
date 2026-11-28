@@ -86,6 +86,10 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     return Boolean(item?.mediaUrl) && item.mediaType !== 'webview' && ['video', 'hls_video'].includes(format);
   };
 
+  // Thumbnails may come from ytimg and from the configured Piped host; nowhere else.
+  let pipedImageHosts = [];
+  try { pipedImageHosts = pipedHost ? [new URL(pipedHost).hostname] : []; } catch { pipedImageHosts = []; }
+
   const handler = new PlaySharedVideo({
     jobs: new ShareJobs(),
     sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { piped, ytdlp }, logger })],
@@ -95,7 +99,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     logger,
     schedule: (fn, ms) => setTimeout(fn, ms).unref?.(),
     streamPlayable,
-    fetchImage: fetchShareImage,
+    fetchImage: (url) => fetchShareImage(url, { allowHosts: pipedImageHosts }),
   });
 
   contentRegistry.register(

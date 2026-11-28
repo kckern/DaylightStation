@@ -70,6 +70,11 @@ export class ShareContentSource {
         this.#logger.warn?.('share.stream.resolve-failed', { jobId: job.id, error: error.message });
       }
       if (!stream?.mediaUrl) return null;
+      // The phone plays a video or an HLS stream; an embed (a web page) it cannot. Screens keep it.
+      if (job.target === 'phone' && (stream.mediaType === 'webview' || !['video', 'hls_video'].includes(stream.metadata?.contentFormat || stream.mediaType))) {
+        this.#logger.info?.('share.stream.unplayable-on-phone', { jobId: job.id });
+        return null;
+      }
       const format = stream.metadata?.contentFormat || stream.mediaType || 'video';
       return new PlayableItem({
         ...base,

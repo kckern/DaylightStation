@@ -75,4 +75,18 @@ describe('ShareContentSource', () => {
       expect(await source(null).resolvePlayables('share:s000000000001')).toEqual([]);
     });
   });
+
+  describe('a job for the phone never hands out an embed', () => {
+    const embed = { title: 'E', mediaType: 'webview', mediaUrl: 'https://www.youtube.com/embed/x', metadata: { contentFormat: 'webview' } };
+    const hls = { title: 'H', mediaType: 'video', mediaUrl: 'https://cdn.example/v.m3u8', metadata: { contentFormat: 'hls_video' } };
+    const mk = (target, stream) => source(job('streaming', { streamContentId: 'stream:abc', target }), async () => stream).getItem('share:s000000000001');
+
+    it('refuses a webview stream for the phone, keeps it for a screen', async () => {
+      expect(await mk('phone', embed)).toBeNull();
+      expect((await mk('tv', embed)).mediaUrl).toBe('https://www.youtube.com/embed/x');
+    });
+    it('a video or hls_video stream still plays on the phone', async () => {
+      expect((await mk('phone', hls)).mediaUrl).toBe('https://cdn.example/v.m3u8');
+    });
+  });
 });

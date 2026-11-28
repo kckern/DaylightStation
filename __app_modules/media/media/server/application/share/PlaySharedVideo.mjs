@@ -41,6 +41,8 @@ export const PHONE_TARGET = 'phone'; // the same word as household/share's share
 
 /** A job may be retried this many times; a person may have this many jobs downloading before a retry starts another. */
 export const SHARE_MAX_RETRIES = 5;
+const THUMB_TTL_MS = 10 * 60_000;
+const THUMB_NEGATIVE_TTL_MS = 60_000;
 export const SHARE_MAX_LIVE_PER_USER = 5;
 
 /** What the unauthenticated status says for each failure code: fixed text, never the raw error (it may name hosts). */
@@ -56,7 +58,8 @@ const FAILURES = Object.freeze(['unavailable', 'fetch-failed', 'screen-unreachab
 
 export class PlaySharedVideo {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
-  #thumbs = new Map(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
+  #thumbs = new Map();
+  #thumbFlight = new Map(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
 
   constructor({
@@ -133,7 +136,7 @@ export class PlaySharedVideo {
    * stopped, the new one told to play it; `phone` wakes nothing). A failed job
    * is superseded by a new job from the stored source URL (a fresh fetch).
    *
-   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target' }|null>}
+   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target'|'too_many'|'busy'|'unplayable' }|null>}
    *   null when this handler does not know the job
    */
   async retry(jobId, { target = null } = {}) {
@@ -165,6 +168,12 @@ export class PlaySharedVideo {
       return { ok: true, origin, summary: { ...summary, reused: false, previousJobId: job.id } };
     }
 
+    // A stream may be only an embed (a web page): the phone cannot play it, so a job already
+    // streaming does not move to the phone unless its stream passes the same check.
+    if (next === PHONE_TARGET && job.state === 'streaming' && job.target !== PHONE_TARGET && !(await this.#playableOnPhone(job.streamContentId))) {
+      this.#logger.info?.('share.video.retry-unplayable', { jobId: job.id });
+      return { ok: false, reason: 'unplayable' };
+    }
     this.#jobs.noteRetry(job.id);
     const moved = next !== job.target;
     this.#jobs.retarget(job.id, next);
@@ -277,7 +286,7 @@ export class PlaySharedVideo {
     if (!job || job.state === 'failed') return null;
     return {
       id: job.id, state: job.state, title: job.title, duration: job.duration, thumbnail: job.thumbnail ?? null, channel: job.channel ?? null,
-      provider: job.provider, streamContentId: job.streamContentId,
+      provider: job.provider, streamContentId: job.streamContentId, target: job.target ?? null,
     };
   }
 
@@ -290,16 +299,20 @@ export class PlaySharedVideo {
     const job = await this.#job(jobId);
     if (!job?.thumbnail || !this.#fetchImage) return null;
     const hit = this.#thumbs.get(job.id);
-    if (hit && this.#clock() - hit.at < 10 * 60_000) return hit.value;
-    let value = null;
-    try { value = (await this.#fetchImage(job.thumbnail)) || null; } catch (error) {
-      this.#logger.warn?.('share.video.thumbnail-failed', { jobId: job.id, error: String(error.message).slice(0, 100) });
-    }
-    if (value) {
+    if (hit && this.#clock() - hit.at < (hit.value ? THUMB_TTL_MS : THUMB_NEGATIVE_TTL_MS)) return hit.value;
+    if (this.#thumbFlight.has(job.id)) return this.#thumbFlight.get(job.id);
+    const flight = (async () => {
+      let value = null;
+      try { value = (await this.#fetchImage(job.thumbnail)) || null; } catch (error) {
+        this.#logger.warn?.('share.video.thumbnail-failed', { jobId: job.id, error: String(error.message).slice(0, 100) });
+      }
+      // A failure is remembered briefly too, so a loop on one job costs one fetch a minute.
       this.#thumbs.set(job.id, { at: this.#clock(), value });
       while (this.#thumbs.size > 30) this.#thumbs.delete(this.#thumbs.keys().next().value);
-    }
-    return value;
+      return value;
+    })().finally(() => this.#thumbFlight.delete(job.id));
+    this.#thumbFlight.set(job.id, flight);
+    return flight;
   }
 
   /** The fetched video's opaque media resource, or null. */
@@ -345,12 +358,16 @@ export class PlaySharedVideo {
   async #notFetchable(job, source, error, reason) {
     // A video the service itself refuses (private, removed) would only stream to its error page.
     let contentId = reason === 'unavailable' ? null : (source?.streamContentId?.(job.sourceId) || null);
-    if (contentId && this.#jobs.get(job.id)?.target === PHONE_TARGET && this.#streamPlayable) {
-      let playable = false;
-      try { playable = await this.#streamPlayable(contentId); } catch { playable = false; }
-      if (!playable) {
-        this.#logger.info?.('share.video.stream-unplayable-on-phone', { jobId: job.id });
-        contentId = null;
+    if (contentId && this.#streamPlayable) {
+      let playable = null;
+      if (this.#jobs.get(job.id)?.target === PHONE_TARGET) playable = await this.#playableOnPhone(contentId);
+      // The job may have moved while the check ran: only a job that is on the phone NOW needs it.
+      if (this.#jobs.get(job.id)?.target === PHONE_TARGET) {
+        if (playable === null) playable = await this.#playableOnPhone(contentId);
+        if (!playable) {
+          this.#logger.info?.('share.video.stream-unplayable-on-phone', { jobId: job.id });
+          contentId = null;
+        }
       }
     }
     if (contentId) {
@@ -359,6 +376,12 @@ export class PlaySharedVideo {
       return;
     }
     this.#failed(job, error, 'fetch', reason === 'unavailable' ? 'unavailable' : 'fetch-failed');
+  }
+
+  /** Whether the phone can play this stream (no check wired: assumed it can). A throw counts as no. */
+  async #playableOnPhone(contentId) {
+    if (!this.#streamPlayable) return true;
+    try { return Boolean(await this.#streamPlayable(contentId)); } catch { return false; }
   }
 
   /** The no-progress deadline, checked while the job downloads. */

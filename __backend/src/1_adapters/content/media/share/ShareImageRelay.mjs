@@ -7,26 +7,46 @@ import { isPrivateHost } from '../youtube/YouTubeSharedVideoSource.mjs';
 
 const IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 3000;
+/** The hosts a stored thumbnail may come from; the configured Piped proxy host is added by the caller. */
+export const SHARE_IMAGE_HOSTS = Object.freeze(['i.ytimg.com', 'ytimg.com', 'img.youtube.com']);
+
+const hostAllowed = (hostname, hosts) => hosts.some((h) => hostname === h || hostname.endsWith(`.${h}`));
 
 /**
- * One image from a public https host, for the thumbnail relay: no redirects (a
- * redirect could lead inside the house), an image content type, a size cap.
- * null for anything else. Only ever called with a job's own stored URL.
+ * One image from an allow-listed public https host, for the thumbnail relay: no
+ * redirects (a redirect could lead inside the house), an image content type, and
+ * a size cap enforced while reading (a body with no Content-Length is cut off at
+ * the cap, never buffered whole). null for anything else. Only ever called with a
+ * job's own stored URL.
  * @param {string} url
+ * @param {{ allowHosts?: string[] }} [options] - hosts added to the ytimg ones
  * @returns {Promise<{ contentType: string, body: Buffer }|null>}
  */
-export async function fetchShareImage(url) {
+export async function fetchShareImage(url, { allowHosts = [] } = {}) {
   let parsed;
   try { parsed = new URL(String(url ?? '')); } catch { return null; }
-  if (parsed.protocol !== 'https:' || isPrivateHost(parsed.hostname)) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== 'https:' || isPrivateHost(host) || !hostAllowed(host, [...SHARE_IMAGE_HOSTS, ...allowHosts.map((h) => String(h).toLowerCase())])) return null;
+  let reader = null;
   try {
     const res = await fetch(parsed, { redirect: 'error', signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS), headers: { Accept: 'image/*' } });
-    if (!res?.ok) return null;
+    if (!res?.ok || !res.body?.getReader) return null;
     const contentType = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     if (!/^image\/(jpeg|png|webp|gif)$/.test(contentType)) return null;
     if (Number(res.headers.get('content-length')) > IMAGE_MAX_BYTES) return null;
-    const bytes = await res.arrayBuffer();
-    if (bytes.byteLength === 0 || bytes.byteLength > IMAGE_MAX_BYTES) return null;
-    return { contentType, body: Buffer.from(bytes) };
-  } catch { return null; }
+    reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > IMAGE_MAX_BYTES) { await reader.cancel?.().catch(() => {}); return null; }
+      chunks.push(Buffer.from(value));
+    }
+    return total === 0 ? null : { contentType, body: Buffer.concat(chunks) };
+  } catch {
+    try { await reader?.cancel?.(); } catch { /* already closed */ }
+    return null;
+  }
 }

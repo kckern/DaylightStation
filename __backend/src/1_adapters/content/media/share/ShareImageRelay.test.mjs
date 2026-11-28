@@ -1,12 +1,28 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fetchShareImage } from './ShareImageRelay.mjs';
+import { fetchShareImage, SHARE_IMAGE_HOSTS } from './ShareImageRelay.mjs';
+
+/** A response whose body is a stream of chunks, which counts what was pulled. */
+const ok = (type, chunks, headers = {}) => {
+  const pulled = { n: 0, cancelled: false };
+  const list = [...chunks];
+  return {
+    pulled,
+    ok: true,
+    status: 200,
+    headers: { get: (k) => ({ 'content-type': type, ...headers })[k.toLowerCase()] ?? null },
+    body: { getReader: () => ({
+      read: async () => (list.length ? (pulled.n += 1, { done: false, value: list.shift() }) : { done: true }),
+      cancel: async () => { pulled.cancelled = true; },
+    }) },
+  };
+};
+const MB = 1024 * 1024;
 
 describe('the thumbnail relay', () => {
-  const ok = (type, bytes, headers = {}) => ({ ok: true, status: 200, headers: { get: (k) => ({ 'content-type': type, ...headers })[k.toLowerCase()] ?? null }, arrayBuffer: async () => bytes });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('fetches a public https image, with no redirects, and returns its type and bytes', async () => {
-    const f = vi.fn(async () => ok('image/jpeg', new Uint8Array([1, 2, 3]).buffer));
+  it('fetches an image from an allowed https host, with no redirects, and returns its type and bytes', async () => {
+    const f = vi.fn(async () => ok('image/jpeg', [new Uint8Array([1, 2]), new Uint8Array([3])]));
     vi.stubGlobal('fetch', f);
     const out = await fetchShareImage('https://i.ytimg.com/vi/x/hq.jpg');
     expect(out.contentType).toBe('image/jpeg');
@@ -14,22 +30,44 @@ describe('the thumbnail relay', () => {
     expect(f.mock.calls[0][1]).toMatchObject({ redirect: 'error' });
   });
 
-  it('never fetches http, a private host, or garbage', async () => {
+  it('never fetches http, a private host, a host off the allow-list, or garbage', async () => {
     const f = vi.fn();
     vi.stubGlobal('fetch', f);
-    for (const url of ['http://i.ytimg.com/a.jpg', 'https://10.0.0.5/a.jpg', 'https://nas.local/a.jpg', 'https://localhost/a', 'not a url', null]) {
+    for (const url of ['http://i.ytimg.com/a.jpg', 'https://10.0.0.5/a.jpg', 'https://nas.local/a.jpg', 'https://localhost/a', 'https://evil.example/a.jpg', 'https://ytimg.com.evil.example/a.jpg', 'not a url', null]) {
       expect(await fetchShareImage(url)).toBeNull();
     }
     expect(f).not.toHaveBeenCalled();
+    expect(SHARE_IMAGE_HOSTS).toContain('i.ytimg.com');
   });
 
-  it('refuses a non-image answer and one over the size cap', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok('text/html', new ArrayBuffer(10))));
+  it('also takes the configured Piped proxy host (and its subdomains), nothing else added', async () => {
+    const f = vi.fn(async () => ok('image/png', [new Uint8Array([9])]));
+    vi.stubGlobal('fetch', f);
+    expect(await fetchShareImage('https://pipedproxy.example.org/a.png')).toBeNull();
+    const withPiped = (url) => fetchShareImage(url, { allowHosts: ['example.org'] });
+    expect((await withPiped('https://pipedproxy.example.org/a.png')).contentType).toBe('image/png');
+    expect((await withPiped('https://example.org/a.png')).contentType).toBe('image/png');
+    expect(await withPiped('https://notexample.org/a.png')).toBeNull();
+  });
+
+  it('refuses a non-image answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok('text/html', [new Uint8Array(10)])));
     expect(await fetchShareImage('https://i.ytimg.com/a.jpg')).toBeNull();
-    vi.stubGlobal('fetch', vi.fn(async () => ok('image/jpeg', new ArrayBuffer(3 * 1024 * 1024))));
+  });
+
+  it('stops reading at the cap when there is no Content-Length, and cancels the body', async () => {
+    const res = ok('image/jpeg', Array.from({ length: 50 }, () => new Uint8Array(512 * 1024)));
+    vi.stubGlobal('fetch', vi.fn(async () => res));
     expect(await fetchShareImage('https://i.ytimg.com/a.jpg')).toBeNull();
-    vi.stubGlobal('fetch', vi.fn(async () => ok('image/jpeg', new ArrayBuffer(10), { 'content-length': String(9 * 1024 * 1024) })));
+    expect(res.pulled.n).toBeLessThanOrEqual(5);
+    expect(res.pulled.cancelled).toBe(true);
+  });
+
+  it('refuses at once a declared length over the cap', async () => {
+    const res = ok('image/jpeg', [new Uint8Array(10)], { 'content-length': String(9 * MB) });
+    vi.stubGlobal('fetch', vi.fn(async () => res));
     expect(await fetchShareImage('https://i.ytimg.com/a.jpg')).toBeNull();
+    expect(res.pulled.n).toBe(0);
   });
 
   it('a failing fetch is null, never a throw', async () => {
