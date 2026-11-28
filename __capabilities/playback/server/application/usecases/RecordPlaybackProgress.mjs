@@ -3,6 +3,7 @@ import { normalizeSpotDeviceId, recordSpot, seedLegacySpot, retireLegacySpot } f
 import { isWatchComplete, DEFAULT_RULE } from "#shared/contracts/media/watchCompletion.mjs";
 import { observeHeartbeat } from "../../domain/services/skipInference.mjs";
 import { accumulateListened } from "../../domain/services/listenedTime.mjs";
+import { isEphemeralContentId } from "../../ephemeral-content.mjs";
 
 const TERMINAL_STATUSES = new Set(['completed', 'stopped', 'ended']);
 // Screens tracked for skip inference; unknown ids can arrive, so the map is capped.
@@ -160,7 +161,9 @@ export class RecordPlaybackProgress {
     const live = itemMetadata?.live === true;
     // An ephemeral item (a video shared from the phone, played once from temp
     // storage and swept) keeps no playhead either: there is nothing to resume.
-    const noPlayhead = live || itemMetadata?.ephemeral === true;
+    // Known by its id too: a job that failed or was lost resolves to no item at all.
+    const ephemeral = itemMetadata?.ephemeral === true || isEphemeralContentId(compoundId);
+    const noPlayhead = live || ephemeral;
 
     if (listId) {
       const namespace = await this.contentCatalog.listNamespace(listId);
@@ -331,7 +334,10 @@ export class RecordPlaybackProgress {
     }
 
     const terminal = naturalEnd === true || TERMINAL_STATUSES.has(status);
-    if (this.playLedger && spotDevice && terminal) {
+    // An ephemeral item leaves no ledger row either: the ledger is what recent and suggestions read.
+    if (ephemeral) {
+      // nothing is kept
+    } else if (this.playLedger && spotDevice && terminal) {
       // A stop/finish report ends the screen's session; it is never a start.
       try {
         await this.playLedger.end?.({ deviceId: spotDevice, at: atEpoch });
@@ -370,7 +376,7 @@ export class RecordPlaybackProgress {
       ...(live ? { live: true } : {}),
     });
 
-    if (!stale && this.playbackPublications?.progressRecorded) {
+    if (!stale && !ephemeral && this.playbackPublications?.progressRecorded) {
       try {
         this.playbackPublications.progressRecorded({
           contentId: compoundId,
@@ -387,7 +393,7 @@ export class RecordPlaybackProgress {
     }
 
     let userProgress = null;
-    if (!stale && userId && this.userVideoProgressStore) {
+    if (!stale && !ephemeral && userId && this.userVideoProgressStore) {
       // The piano store may judge the lesson sitting first (bounded by its own
       // deadline); a failure there never stops the record.
       if (practice && typeof practice === 'object' && typeof this.userVideoProgressStore.prepareCredit === 'function') {

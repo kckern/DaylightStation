@@ -46,4 +46,32 @@ describe('ShareContentSource', () => {
     const b = await source(job('streaming', { streamContentId: 'stream:abc', thumbnail: null }), async () => stream).getItem('share:s000000000001');
     expect(b.thumbnail).toBe('https://img.example/s.jpg');
   });
+
+  describe('what the phone reads', () => {
+    it('a ready job: the media route, its MIME type, format video, the state and the channel', async () => {
+      const item = await source(job('ready', { channel: 'A channel' })).getItem('share:s000000000001');
+      expect(item.mediaType).toBe('video');
+      expect(item.mediaUrl).toBe('/api/v1/share/jobs/s000000000001/media');
+      expect(item.metadata).toMatchObject({ ephemeral: true, shareState: 'ready', format: 'video', mimeType: 'video/mp4', channel: 'A channel' });
+    });
+
+    it('a streaming job: the stream\'s URL and its format, state streaming, no fixed MIME type', async () => {
+      const stream = { title: 'S', mediaType: 'video', mediaUrl: 'https://cdn.example/v.m3u8', metadata: { contentFormat: 'hls' } };
+      const item = await source(job('streaming', { streamContentId: 'stream:abc' }), async () => stream).getItem('share:s000000000001');
+      expect(item.mediaUrl).toBe('https://cdn.example/v.m3u8');
+      expect(item.metadata).toMatchObject({ ephemeral: true, shareState: 'streaming', format: 'hls', contentFormat: 'hls' });
+      expect(item.metadata.mimeType).toBeUndefined();
+    });
+
+    it('a downloading job says so (its media URL answers 404 until ready)', async () => {
+      const item = await source(job('downloading')).getItem('share:s000000000001');
+      expect(item.metadata).toMatchObject({ shareState: 'downloading', format: 'video' });
+      expect(item.metadata.mimeType).toBeUndefined();
+    });
+
+    it('a failed job is no item (the handler answers null for it: PlaySharedVideo.item)', async () => {
+      expect(await source(null).getItem('share:s000000000001')).toBeNull();
+      expect(await source(null).resolvePlayables('share:s000000000001')).toEqual([]);
+    });
+  });
 });

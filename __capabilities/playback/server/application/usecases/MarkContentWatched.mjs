@@ -28,6 +28,7 @@
  * logged and does not undo the local mark.
  */
 import { MediaProgress } from "../../../../content-catalog/server/progress.mjs";
+import { isEphemeralContentId } from "../../ephemeral-content.mjs";
 import { ValidationError } from '#domains/core/errors/index.mjs';
 
 export class MarkContentWatched {
@@ -60,6 +61,9 @@ export class MarkContentWatched {
     const colon = id.indexOf(':');
     if (colon <= 0) {
       throw new ValidationError('contentId must carry its source (<source>:<localId>)', { code: 'INVALID_CONTENT_ID', field: 'contentId' });
+    }
+    if (isEphemeralContentId(id)) {
+      throw new ValidationError('A shared video is not kept, so it has no watched state', { code: 'EPHEMERAL', field: 'contentId' });
     }
     const source = id.slice(0, colon);
     const resolved = this.contentCatalog?.resolveSource?.(source, id) || null;

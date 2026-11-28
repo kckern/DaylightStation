@@ -13,6 +13,9 @@
  *                           fallback: the source's own stream of the same video),
  *                           under the share's id
  *
+ * The phone reads it only once the status route says `ready` or `streaming` (it polls
+ * GET /jobs/<job> itself); an item asked for earlier still answers, with `shareState`.
+ *
  * The item is `ephemeral`: no playhead, completion or media-server session is
  * kept for it (RecordPlaybackProgress).
  *
@@ -52,7 +55,13 @@ export class ShareContentSource {
       thumbnail: job.thumbnail ?? null,
       resumable: false,
     };
-    const metadata = { contentFormat: 'video', ephemeral: true, provider: job.provider, shareState: job.state };
+    // `format` is what the phone sets the player up with; `mimeType` only for the fetched file
+    // (an avc1 + m4a mp4), never guessed for a stream. `shareState` says what is behind the URL.
+    const metadata = {
+      contentFormat: 'video', format: 'video', ephemeral: true, provider: job.provider, shareState: job.state,
+      ...(job.channel ? { channel: job.channel } : {}),
+      ...(job.state === 'ready' ? { mimeType: 'video/mp4' } : {}),
+    };
     if (job.state === 'streaming' && job.streamContentId) {
       let stream = null;
       try { stream = await this.#resolveItem(job.streamContentId); } catch (error) {
@@ -67,7 +76,7 @@ export class ShareContentSource {
         thumbnail: job.thumbnail || stream.thumbnail || null,
         mediaType: stream.mediaType || 'video',
         mediaUrl: stream.mediaUrl,
-        metadata: { ...metadata, contentFormat: format, streamedFrom: job.streamContentId },
+        metadata: { ...metadata, contentFormat: format, format, streamedFrom: job.streamContentId },
       });
     }
     return new PlayableItem({

@@ -25,6 +25,7 @@
 
 import { isSpotFinished, timestampEpoch, compareTimestamps } from "../../../../../__capabilities/playback/server/spot-history.mjs";
 import { isHiddenByRemoval } from "./householdMediaList.mjs";
+import { isEphemeralContentId } from "../../../../../__capabilities/playback/server/ephemeral-content.mjs";
 
 export const DEFAULT_MIN_LISTENED_MIN = 5;
 export const DEFAULT_UNPLAYED_DAYS = 90;
@@ -67,7 +68,7 @@ export function continueCandidates(records, { removed = {}, nowEpoch, unplayedDa
   const since = nowEpoch - unplayedDays * DAY_MS;
   const byId = new Map();
   for (const record of records || []) {
-    if (!record?.contentId) continue;
+    if (!record?.contentId || isEphemeralContentId(record.contentId)) continue;
     const prev = byId.get(record.contentId);
     if (!prev || compareTimestamps(record.lastPlayed, prev.lastPlayed) > 0) byId.set(record.contentId, record);
   }

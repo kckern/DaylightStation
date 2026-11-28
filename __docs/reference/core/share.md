@@ -168,6 +168,41 @@ query string); lookups are cached and de-duplicated per id.
 
 **A duplicate keeps the job.** The `share` summary is stored in the quick-input ledger beside the input (as its acknowledgement), so a phone that retries an input it already sent (the reply was lost) gets `200 { ok, inputId, duplicate: true, share: { kind, provider, jobId, target } }` and can follow the job. A record written before this existed answers a duplicate with no `share`.
 
+**A shared item is ephemeral everywhere.** `share:<job>` is played once and kept
+nowhere. The rule is `isEphemeralContentId` / `isEphemeralItem`
+(`__capabilities/playback/server/ephemeral-content.mjs`: the `share` source prefix, or
+`metadata.ephemeral`; the prefix covers a job that failed or was lost and resolves to
+no item). It holds on both sides:
+
+| Path | What it does for a `share:` id |
+|---|---|
+| `RecordPlaybackProgress` (play/log) | No playhead, no media-server session, no progress sync, no play-ledger row (start or end), no `progressRecorded` publication, no per-user video progress |
+| `PlayLedgerRecorder` | `observe` writes no row; `plays` drops any row an older build wrote |
+| `MarkContentWatched` | Refused (`ValidationError` code `EPHEMERAL`) |
+| Household recent, carry on (`nowOn` too), continue, next-episode candidates | Left out (`latestPerContent`, `continueCandidates`) |
+| Favourites | Cannot be added (`EPHEMERAL`); one found stored is not suggested |
+| Suggestions (time of day, favourites, carry on) | The ledger rows and favourites are filtered |
+
+Consequence: a share playing on a screen is not in the play-ledger "now playing"
+view; the screen's own device state is what shows it. Tested as one table in
+`__app_modules/media/media/server/application/ephemeralShare.test.mjs`.
+
+**What the phone reads, and when.** The phone polls `GET /jobs/<job>` itself (about every
+3 s) and asks for the `share:<job>` item only once `state` is `ready` or `streaming`;
+`downloading` has no playable thing yet. The item (`ShareContentSource`):
+
+| Job | Item |
+|---|---|
+| `ready` | `mediaType: 'video'`, `mediaUrl: '/api/v1/share/jobs/<job>/media'` (an mp4 with Range), `metadata.mimeType: 'video/mp4'`, `metadata.format: 'video'` |
+| `streaming` | The stream item's `mediaUrl` (a string or an object, as the catalog gives it) and its format as `metadata.format` / `contentFormat`; no `mimeType` (the format decides) |
+| `downloading` | Still an item (a screen queues it before it is ready): `shareState: 'downloading'`, the media URL answers `404` until ready. A phone that asks early gets this and should poll instead |
+| `failed`, unknown or lost | No item (`null`): the phone reads the failure from the status (`failure`, `failed`) |
+
+All carry `title`, `thumbnail`, `duration` (seconds) and `metadata.channel` from the job
+(`Shared video` only when none is known), `metadata.ephemeral: true`,
+`metadata.shareState`. Field names differ by shape, on purpose: the status says
+`durationSec`, the item says `duration`, the job keeps `duration`.
+
 A share is accepted with `200 { ok, inputId, duplicate: false, share: { kind, provider, jobId, target } }`.
 A share whose text holds no URL, a URL no handler takes, or a share older than
 10 minutes is refused for good with `422 unusable_input`, and the phone parks it.

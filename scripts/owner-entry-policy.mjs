@@ -505,6 +505,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/household/agenda/portable/planEdits.mjs': 'domain',
   '__app_modules/household/agenda/server/content.mjs': 'composition',
   '__capabilities/playback/server/spot-history.mjs': 'domain',
+  '__capabilities/playback/server/ephemeral-content.mjs': 'domain',
   '__capabilities/playback/browser/surround-host.mjs': null,
   '__capabilities/content-catalog/server/image-dimensions.mjs': 'domain',
   '__app_modules/media/media/server/composition/play-ledger.mjs': 'composition',
