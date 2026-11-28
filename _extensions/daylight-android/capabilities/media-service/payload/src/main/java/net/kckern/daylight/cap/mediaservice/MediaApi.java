@@ -90,6 +90,15 @@ interface MediaApi {
      * older than the route answers 404 (Refused).
      */
     default JSONObject carryOn(int limit) throws Exception { throw new Refused("carry-on", 404); }
+    /**
+     * POST /api/v1/media-source/check {contentId}: asks home whether a media file is readable and, if
+     * not, to repair it (ops:docs media-source-healing). {state: readable|unreadable|missing|unknown, steps}.
+     */
+    default JSONObject mediaSourceCheck(String contentId) throws Exception { throw new Refused("media-source check", 404); }
+
+    /** GET /api/v1/proxy/plex/video/:/transcode/universal/stop?session=<uuid>: ends a Plex HLS transcode session. */
+    default void stopPlexSession(String uuid) throws Exception { throw new Refused("plex session stop", 404); }
+
     /** GET /api/v1/media/household/continue/review: the older entries (no listened time) still to decide. */
     default JSONObject continueReview() throws Exception { throw new Refused("continue review", 404); }
     /**

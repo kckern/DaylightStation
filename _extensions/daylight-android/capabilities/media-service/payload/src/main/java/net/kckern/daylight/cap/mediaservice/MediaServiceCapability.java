@@ -577,6 +577,8 @@ public final class MediaServiceCapability implements Capability {
                 return new Outcome(200, Replies.ok().put("items", cut).put("reviewCount", going.reviewCount).put("offline", offline));
             }
             if ("continue-watching".equals(op)) return continueWatching(request);
+            if ("media-source-check".equals(op)) return mediaSourceCheck(request);
+            if ("plex-session-stop".equals(op)) return plexSessionStop(request);
             if ("continue-review".equals(op)) {
                 JSONObject answer = api.continueReview();
                 health.answered();
@@ -1458,6 +1460,15 @@ public final class MediaServiceCapability implements Capability {
                 r = offline;
             }
         }
+        // A metered link caps a Plex video (a cap makes the server transcode, so never on any other link).
+        if (request.optBoolean("metered")) {
+            List<Track> capped = new ArrayList<>();
+            for (Track t : r.tracks) {
+                String url = t.video ? QualityParams.rewrite(t.url, t.id, true, "daylight-" + core.deviceId()) : t.url;
+                capped.add(!t.video || url == null || url.equals(t.url) ? t : t.withHlsUrl(url));
+            }
+            r = new Resolver.Resolved(capped, r.startIndex, r.startPositionMs, r.selectionResolved);
+        }
         JSONArray tracks = new JSONArray();
         for (Track t : r.tracks) tracks.put(t.toJson());
         try {
@@ -1818,6 +1829,30 @@ public final class MediaServiceCapability implements Capability {
         watchingChanged(id, hidden);
         boolean sent = flushHides();
         return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", sent));
+    }
+
+    /**
+     * The video error ladder's call: ask home to check a file and repair it. Never an error for the
+     * ladder: a check that cannot be made is {state: "unknown"} and the ladder keeps waiting.
+     */
+    private Outcome mediaSourceCheck(JSONObject request) throws Exception {
+        String id = Json.str(request, "contentId");
+        if (!ContentId.valid(id)) return failure(400, "bad_request");
+        try {
+            JSONObject answer = api.mediaSourceCheck(id);
+            health.answered();
+            return new Outcome(200, Replies.ok().put("state", Json.first(Json.str(answer, "state"), "unknown")));
+        } catch (Exception cannot) {
+            return new Outcome(200, Replies.ok().put("state", "unknown"));
+        }
+    }
+
+    /** Ends a Plex HLS transcode session this phone started (the web does the same when a video is left). */
+    private Outcome plexSessionStop(JSONObject request) throws Exception {
+        String uuid = Json.str(request, "session");
+        if (!uuid.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) return failure(400, "bad_request");
+        try { api.stopPlexSession(uuid); } catch (Exception bestEffort) { /* the server's own timeout ends it */ }
+        return new Outcome(200, Replies.ok());
     }
 
     /** Home's last carry-on answer as video rows, for a minute (the Play tab asks on every open). */

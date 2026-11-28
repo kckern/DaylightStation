@@ -44,6 +44,12 @@ final class Track {
         this.fileVersion = fileVersion == null ? "" : fileVersion;
     }
 
+    /** This track at another stream address (a capped mint on a metered link): HLS, a video, everything else kept. */
+    Track withHlsUrl(String newUrl) {
+        Track t = new Track(id, newUrl, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm);
+        return t.video("hls_video");
+    }
+
     Track longForm(boolean longForm) {
         this.longForm = longForm;
         return this;

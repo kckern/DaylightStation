@@ -1304,4 +1304,53 @@ public class MediaServiceCapabilityTest {
         org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("c:plex:700")));
         assertFalse(t.getJSONObject(0).optBoolean("video"));
     }
+
+    // ── the error ladder's calls, the Plex session, mobile quality (Phase A5) ─────
+
+    @Test public void theBackendIsAskedToCheckAFileAndTheStateComesBack() throws Exception {
+        api.checkAnswer = "{\"state\":\"unreadable\",\"contentId\":\"plex:7284\",\"steps\":[]}";
+        JSONObject r = cap.call(new JSONObject().put("op", "media-source-check").put("contentId", "plex:7284")).body;
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("unreadable", r.getString("state"));
+        assertEquals(java.util.Arrays.asList("plex:7284"), api.checked);
+        assertEquals(400, cap.call(new JSONObject().put("op", "media-source-check").put("contentId", "not an id")).status);
+    }
+
+    @Test public void aCheckThatCannotBeMadeIsNotAnError() throws Exception {
+        api.down = true;
+        JSONObject r = cap.call(new JSONObject().put("op", "media-source-check").put("contentId", "plex:7284")).body;
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("unknown", r.getString("state"));
+    }
+
+    @Test public void aPlexTranscodeSessionIsStoppedOnlyByItsUuid() throws Exception {
+        String uuid = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
+        assertTrue(cap.call(new JSONObject().put("op", "plex-session-stop").put("session", uuid)).body.getBoolean("ok"));
+        assertEquals(java.util.Arrays.asList(uuid), api.stopped);
+        assertEquals(400, cap.call(new JSONObject().put("op", "plex-session-stop").put("session", "../x")).status);
+        assertEquals(1, api.stopped.size());
+    }
+
+    @Test public void onAMeteredLinkAVideoIsMintedCappedAndHls() throws Exception {
+        realSeason();
+        org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("video", true).put("metered", true)
+                .put("ids", new org.json.JSONArray().put("p:plex:702|plex:700")));
+        for (int i = 0; i < t.length(); i++) {
+            JSONObject track = t.getJSONObject(i);
+            assertTrue(track.getString("url"), track.getString("url").contains("/api/v1/proxy/plex/stream/" + track.getString("id").substring(5) + "?"));
+            assertTrue(track.getString("url").contains("maxResolution=720&maxVideoBitrate=4000"));
+            assertEquals("hls_video", track.getString("format"));
+            assertEquals("application/x-mpegURL", track.getString("mime"));
+        }
+        org.json.JSONArray plain = tracksOf(new JSONObject().put("op", "resolve").put("video", true)
+                .put("ids", new org.json.JSONArray().put("p:plex:702|plex:700")));
+        assertTrue(plain.getJSONObject(0).getString("url").contains("/library/parts/"));
+        assertFalse(plain.getJSONObject(0).getString("url").contains("maxResolution"));
+    }
+
+    @Test public void audioIsNeverCappedWhateverTheLink() throws Exception {
+        api.responses.put("queue plex:10", "{\"items\":[{\"contentId\":\"plex:11\",\"title\":\"A song\",\"mediaType\":\"audio\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/11\",\"duration\":200}]}");
+        org.json.JSONArray t = tracksOf(new JSONObject().put("op", "resolve").put("metered", true).put("ids", new org.json.JSONArray().put("c:plex:10")));
+        assertFalse(t.getJSONObject(0).getString("url").contains("maxResolution"));
+    }
 }

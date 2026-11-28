@@ -225,6 +225,13 @@ public class DaylightMediaService extends MediaLibraryService {
     private long handoffGeneration;
     /** Skip or hold after a playback error (H2): see PlaybackRecovery. Main thread only. */
     private final PlaybackRecovery recovery = new PlaybackRecovery();
+    /** A video's errors: repair waits, one software-decoder retry, bounded (VideoErrorLadder). */
+    private final VideoErrorLadder videoLadder = new VideoErrorLadder(SystemClock::elapsedRealtime);
+    /** The next retry prefers software decoders (set by a decoder error, cleared with the item). */
+    private volatile boolean preferSoftwareDecoders;
+    private final Runnable retryVideo = this::retryVideoNow;
+    /** The Plex transcode sessions the player opened, stopped when their video is left, ends or is released. */
+    private final PlexSession.Ledger plexSessions = new PlexSession.Ledger();
     private MediaItem heldItem;
     private final Runnable retryHeld = this::retryHeld;
 
@@ -247,6 +254,69 @@ public class DaylightMediaService extends MediaLibraryService {
     }
 
     /** The HTTP status behind an IO_BAD_HTTP_STATUS error, or -1. */
+    /** The response headers of the HTTP error behind {@code error}, or null. */
+    private static java.util.Map<String, java.util.List<String>> httpHeaders(PlaybackException error) {
+        for (Throwable t = error.getCause(); t != null; t = t.getCause()) {
+            if (t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) t).headerFields;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A video failed: wait for home to repair a refused source (the web player's "Fixing this video…"),
+     * retry a stream or decoder error once or twice, then leave the plain error with Try again. The
+     * player keeps its place through the retries.
+     */
+    private void onVideoError(MediaItem failed, PlaybackException error) {
+        int status = httpStatus(error);
+        VideoErrorLadder.Decision d = videoLadder.onError(error.errorCode, status, VideoErrorLadder.retryAfterMs(httpHeaders(error)));
+        Log.w(TAG, "video error " + error.getErrorCodeName() + (status > 0 ? " (HTTP " + status + ")" : "") + " -> " + d.action
+                + (d.check ? ", checking the file" : "") + (d.software ? ", software decoders" : ""));
+        if (d.action == VideoErrorLadder.Action.GIVE_UP) return;   // the stage shows the error and Try again
+        if (d.check) {
+            final String id = failed.mediaId;
+            io.execute(() -> {
+                try { media.mediaSourceCheck(id, 8000); } catch (Exception cannot) { /* the wait goes on */ }
+            });
+        }
+        if (d.software) preferSoftwareDecoders = true;
+        widgetUpdates.removeCallbacks(retryVideo);
+        widgetUpdates.postDelayed(retryVideo, d.delayMs);
+    }
+
+    private void retryVideoNow() {
+        MediaItem cur = player.getCurrentMediaItem();
+        if (cur == null || !NodeItems.isVideo(cur) || player.getPlayerError() == null) return;
+        Log.i(TAG, "video: preparing again at " + player.getCurrentPosition() + " ms");
+        player.prepare();
+        player.play();
+    }
+
+    /** Notes the Plex transcode session of the playlist the player resolved, for the current item. */
+    private void observePlexSession() {
+        try {
+            MediaItem item = player.getCurrentMediaItem();
+            Object manifest = player.getCurrentManifest();
+            if (item == null || item.localConfiguration == null || !(manifest instanceof androidx.media3.exoplayer.hls.HlsManifest)) return;
+            android.net.Uri own = item.localConfiguration.uri;
+            String origin = own.getScheme() + "://" + own.getAuthority();
+            androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist playlist = ((androidx.media3.exoplayer.hls.HlsManifest) manifest).mediaPlaylist;
+            String uuid = PlexSession.uuidOf(origin, playlist.baseUri);
+            if (uuid != null) plexSessions.observe(item.mediaId, uuid);
+        } catch (RuntimeException unreadable) { /* nothing is owned */ }
+    }
+
+    private void stopPlexSessions(java.util.List<String> sessions) {
+        for (String uuid : sessions) {
+            io.execute(() -> {
+                try { media.plexSessionStop(uuid, 5000); Log.i(TAG, "video: stopped a Plex transcode session"); }
+                catch (Exception bestEffort) { /* the server's own timeout ends it */ }
+            });
+        }
+    }
+
     private static int httpStatus(PlaybackException error) {
         for (Throwable t = error.getCause(); t != null; t = t.getCause()) {
             if (t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
@@ -281,7 +351,17 @@ public class DaylightMediaService extends MediaLibraryService {
         // ducks for a prompt and stops when the output goes away. The wake mode holds the
         // CPU and the network while playing with the screen off.
         androidx.media3.datasource.DataSource.Factory source = playbackSource();
-        player = new ExoPlayer.Builder(this)
+        // Software decoders first for the one retry a decoder error gets (VideoErrorLadder), else the platform's order.
+        androidx.media3.exoplayer.DefaultRenderersFactory renderers = new androidx.media3.exoplayer.DefaultRenderersFactory(this)
+                .setEnableDecoderFallback(true)
+                .setMediaCodecSelector((mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> DecoderPreference.ordered(
+                        androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder),
+                        info -> info.softwareOnly, preferSoftwareDecoders));
+        VideoHeal.publish(videoLadder);
+        PayloadMedia.meteredLink = () -> {
+            try { return KeepStore.get(this).meteredNow(); } catch (RuntimeException noStore) { return false; }
+        };
+        player = new ExoPlayer.Builder(this, renderers)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
                 .setHandleAudioBecomingNoisy(true)
@@ -331,6 +411,11 @@ public class DaylightMediaService extends MediaLibraryService {
         // sleep timer's fade; the two meet here so neither undoes the other.
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                // A new item starts the ladder over; the sessions of what was left are stopped.
+                videoLadder.reset();
+                preferSoftwareDecoders = false;
+                widgetUpdates.removeCallbacks(retryVideo);
+                stopPlexSessions(plexSessions.leaving(item == null ? "" : item.mediaId));
                 audioKind(item);
                 level(item);
                 loadChapters(item);
@@ -338,7 +423,13 @@ public class DaylightMediaService extends MediaLibraryService {
                 prefetchNext();
             }
 
+            @Override public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_ENDED) stopPlexSessions(plexSessions.all());
+                else if (state == Player.STATE_READY) observePlexSession();
+            }
+
             @Override public void onTimelineChanged(Timeline timeline, int reason) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) observePlexSession();
                 // A queue that arrived after its first track (a first tap) has a next item now.
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) prefetchNext();
             }
@@ -363,6 +454,7 @@ public class DaylightMediaService extends MediaLibraryService {
 
             @Override public void onPlayerError(PlaybackException error) {
                 MediaItem failed = player.getCurrentMediaItem();
+                if (failed != null && NodeItems.isVideo(failed)) { onVideoError(failed, error); return; }
                 if (skipDamagedKept(failed, error)) return;
                 if (failed == null || failed.localConfiguration == null
                         || !"audio".equals(failed.localConfiguration.uri.getQueryParameter("stream"))) return;
@@ -386,6 +478,7 @@ public class DaylightMediaService extends MediaLibraryService {
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
+                if (playing) videoLadder.onPlaying(); else videoLadder.onNotPlaying();
                 if (playing) {
                     // The moment sound starts, for the tap-to-sound budget (compare with the tap's own log line).
                     Log.i(TAG, "playing " + (player.getCurrentMediaItem() == null ? "" : player.getCurrentMediaItem().mediaId)
@@ -552,6 +645,7 @@ public class DaylightMediaService extends MediaLibraryService {
     /** Stop keeps the queue (spec §7): it comes back paused; only Clear removes it. */
     private void stopPlayer() {
         cancelRadioHandoff();
+        stopPlexSessions(plexSessions.all());
         player.pause();
         player.stop();
         shortcutOwner = null;
@@ -780,7 +874,7 @@ public class DaylightMediaService extends MediaLibraryService {
         net.kckern.daylight.shellkit.NowPlayingNote.update("local", "", "", false, android.os.SystemClock.elapsedRealtime());
         if (session != null) { session.release(); session = null; }
         if (player != null) { player.release(); player = null; }
-        if (io != null) { io.shutdown(); io = null; }
+        if (io != null) { stopPlexSessions(plexSessions.all()); io.shutdown(); io = null; }
         foreground = false;
         Log.i(TAG, "media service destroyed");
         super.onDestroy();

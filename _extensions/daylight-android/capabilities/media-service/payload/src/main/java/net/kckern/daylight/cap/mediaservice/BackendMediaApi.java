@@ -145,6 +145,18 @@ final class BackendMediaApi implements MediaApi {
         return get("carry-on", "/api/v1/media/household/carry-on?limit=" + Math.max(1, Math.min(100, limit)));
     }
 
+    @Override public JSONObject mediaSourceCheck(String contentId) throws Exception {
+        Http.Reply r = http.postJson(backend.url("/api/v1/media-source/check"), new JSONObject().put("contentId", ContentId.checked(contentId)).toString());
+        if (!r.ok()) throw new Refused("media-source check", r.status);
+        try { return new JSONObject(r.body); } catch (Exception notJson) { throw new Refused("media-source check", 502); }
+    }
+
+    @Override public void stopPlexSession(String uuid) throws Exception {
+        if (uuid == null || !uuid.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("session");
+        Http.Reply r = http.get(backend.url("/api/v1/proxy/plex/video/:/transcode/universal/stop?session=" + uuid));
+        if (!r.ok()) throw new Refused("plex session stop", r.status);
+    }
+
     @Override public JSONObject continueReview() throws Exception {
         return get("continue review", "/api/v1/media/household/continue/review");
     }

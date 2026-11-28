@@ -212,6 +212,9 @@ public class NowPlayingActivity extends Activity {
     private android.view.SurfaceView videoSurface;
     private android.widget.ProgressBar videoSpinner;
     private LinearLayout videoError;
+    /** The error overlay's words and its Try again; the words become "Fixing this video… · m:ss" while home repairs the source. */
+    private TextView errorWords, errorRetry;
+    private String lastHealNotice = "";
     /** The controller the surface is attached to (a surface binds to one at a time), or null. */
     private MediaController surfaceOn;
     // Fullscreen, rotation and picture-in-picture (VideoLayout and VideoLifecycle have the rules).
@@ -961,7 +964,13 @@ public class NowPlayingActivity extends Activity {
         videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
         artFrame.setRatio(video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
         videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
-        videoError.setVisibility(state == VideoStage.State.ERROR ? View.VISIBLE : View.GONE);
+        // While home repairs a refused source the overlay says so, with the time and no Try again (VideoErrorLadder).
+        String heal = VideoHeal.notice();
+        lastHealNotice = heal;
+        boolean healing = !heal.isEmpty() && video;
+        errorWords.setText(healing ? heal : "Couldn\u2019t play this video");
+        errorRetry.setVisibility(healing ? View.GONE : View.VISIBLE);
+        videoError.setVisibility(state == VideoStage.State.ERROR || healing ? View.VISIBLE : View.GONE);
         boolean gone = videoStage.hidesPoster();
         if (gone && !posterGone) {
             posterGone = true;
@@ -2264,6 +2273,7 @@ public class NowPlayingActivity extends Activity {
 
     private void tickPosition() {
         main.removeCallbacks(ticker);
+        if (!VideoHeal.notice().equals(lastHealNotice)) renderVideoStage();
         MediaController c = controller;
         if (starting != null && c != null && c.getMediaItemCount() > 0 && startedNow(c, c.getMediaMetadata())) { render(); return; }
         if (starting != null) {
@@ -3423,13 +3433,13 @@ public class NowPlayingActivity extends Activity {
         videoError.setGravity(Gravity.CENTER);
         videoError.setBackgroundColor(0xb0000000);
         videoError.setVisibility(View.GONE);
-        TextView errorWords = new TextView(this);
+        errorWords = new TextView(this);
         errorWords.setText("Couldn\u2019t play this video");
         errorWords.setTextColor(0xffffffff);
         errorWords.setGravity(Gravity.CENTER);
         errorWords.setTextSize(16);
         videoError.addView(errorWords);
-        TextView errorRetry = new TextView(this);
+        errorRetry = new TextView(this);
         errorRetry.setText("Try again");
         errorRetry.setTextColor(0xffffffff);
         errorRetry.setTypeface(errorRetry.getTypeface(), android.graphics.Typeface.BOLD);

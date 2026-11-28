@@ -1927,6 +1927,12 @@ final class KeepStore {
         } catch (RuntimeException unknown) { return new boolean[] { false, true }; }
     }
 
+    /** Whether the network the phone is on now is metered (a video is capped there, never elsewhere). */
+    boolean meteredNow() {
+        boolean[] link = network();
+        return link[0] && link[1];
+    }
+
     /** On Wi-Fi (connected, not metered): an item resumed from Continue listening is kept at once. */
     boolean onUnmeteredNetwork() {
         boolean[] n = network();

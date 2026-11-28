@@ -85,6 +85,18 @@ class FakeMediaApi implements MediaApi {
         if (hideStatus != 200) throw new Refused("continue hide", hideStatus);
         hides.add((hidden ? "+" : "-") + contentId);
     }
+    volatile String checkAnswer = "{\"state\":\"readable\"}";
+    final List<String> checked = Collections.synchronizedList(new ArrayList<String>());
+    @Override public JSONObject mediaSourceCheck(String contentId) throws Exception {
+        if (down) throw new IOException("no route to host");
+        checked.add(contentId);
+        return new JSONObject(checkAnswer);
+    }
+    final List<String> stopped = Collections.synchronizedList(new ArrayList<String>());
+    @Override public void stopPlexSession(String uuid) throws Exception {
+        if (down) throw new IOException("no route to host");
+        stopped.add(uuid);
+    }
     volatile int carryStatus;
     /** Run while a carry-on answer is being fetched (a hide that lands mid-read). */
     volatile Runnable duringCarryOn;

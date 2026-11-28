@@ -1645,6 +1645,30 @@ One screen, `BrowseActivity` (not exported), in three modes:
   with no retry route, the first "unsupported" is remembered for the run of the app and a failed share
   shows only "Share it again from the app"; a gone job reads "That share is no longer there" ("too
   old" is kept for `stale`); a retry with no screen says "Pick a screen to play it on" and opens the picker.
+- **A video's errors (the ladder, `VideoErrorLadder`)**, as the web player does
+  (`__docs/reference/player/media-source-healing.md`). The status the phone sees is the stream
+  proxy's: a 503 `source-unreadable` (with `Retry-After`) when Plex cannot read the file and home is
+  repairing it, or the proxy's own 502 (`ProxyService`, "Proxy error") when it cannot reach Plex at
+  all; Media3 reports both as `ERROR_CODE_IO_BAD_HTTP_STATUS` with the response code and headers. For
+  502, 503 and 504 the stage says **Fixing this video… · m:ss**, home is asked once to check the file
+  (`POST /api/v1/media-source/check {contentId}`, the payload's `media-source-check`; a check that
+  cannot be made is "unknown" and the wait goes on), and playback is prepared again after
+  `Retry-After` (5 s when it names none, at most 30 s), at the same place. A decoder error gets one
+  retry that prefers software decoders (`DecoderPreference`); a network error retries in 2 s; any other
+  (a 404, an unsupported format) is the plain error with Try again at once. At most 3 tries in a 90 s
+  budget, then the plain error; 30 s of stable play starts the count over, and a new item starts fresh.
+- **Plex transcode sessions are stopped.** The player notes the session uuid from the playlist it
+  resolved (`/api/v1/proxy/plex/video/:/transcode/universal/session/<uuid>/…` on this backend only,
+  `PlexSession.uuidOf`; a client id in a query string owns nothing) and, when its video is left, ends,
+  stops, or the service is destroyed, asks `GET /api/v1/proxy/plex/video/:/transcode/universal/stop?session=<uuid>`
+  (`plex-session-stop`), as the web's `plexHlsSessionCleanup.js` does.
+- **Mobile quality, only on a metered link.** On a metered network a Plex video is asked for at 720p
+  and 4000 kbps (`maxResolution`, `maxVideoBitrate`, shared/contracts/media/playbackQuality.mjs): a
+  stream mint gets the parameters, a direct file part is minted as a capped stream (HLS) instead, since
+  any cap makes the server transcode. On any other link nothing is added and the server keeps direct
+  play (`QualityParams`, from `KeepStore`'s metered signal, sent as `metered` on `resolve`). Audio is
+  never capped. Resume and progress for video are as built (a 5 s step back; the progress reporter's
+  debug guard).
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

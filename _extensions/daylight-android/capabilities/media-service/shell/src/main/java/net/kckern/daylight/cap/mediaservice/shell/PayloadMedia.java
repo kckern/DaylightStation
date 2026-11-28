@@ -17,6 +17,12 @@ import java.util.List;
  * payload's answers.
  */
 final class PayloadMedia {
+    /**
+     * Whether the phone is on a metered link now (the service sets it from KeepStore): a video is then
+     * asked for at 720p and 4000 kbps (the payload's QualityParams), and only then.
+     */
+    static volatile java.util.function.BooleanSupplier meteredLink = () -> false;
+
     /** The payload's media-service capability attaches to a port of this name. */
     static final String PORT = "media";
 
@@ -57,12 +63,23 @@ final class PayloadMedia {
         if (explicitPosition) request.put("explicitPosition", true);
         if (shuffle) request.put("shuffle", true);
         if (video) request.put("video", true);
+        if (meteredLink.getAsBoolean()) request.put("metered", true);
         return port.call(request.toString(), waitMs);
     }
 
     /** The phone's search: results grouped by kind (music, books, talks, and for the phone Movies and Shows); offline, what is kept (audio only). */
     String lookup(String query, long waitMs) throws Exception {
         return port.call(new JSONObject().put("op", "lookup").put("surface", "phone").put("query", query == null ? "" : query).toString(), waitMs);
+    }
+
+    /** Asks home to check (and repair) a media file: {ok, state: readable|unreadable|missing|unknown}. */
+    String mediaSourceCheck(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "media-source-check").put("contentId", contentId).toString(), waitMs);
+    }
+
+    /** Ends a Plex HLS transcode session this phone started. */
+    String plexSessionStop(String uuid, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "plex-session-stop").put("session", uuid).toString(), waitMs);
     }
 
     /** A track's album and artist as library pages: {parents:{album?, artist?}}. */
