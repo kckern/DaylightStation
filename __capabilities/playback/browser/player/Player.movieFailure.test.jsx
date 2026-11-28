@@ -255,3 +255,36 @@ it.each([
   expect(state.frame.remountDiagnostics.rendererOperation.targetSeconds).toBe(expected);
   expect(state.frame.remountDiagnostics.rendererOperation.autoplay).toBe(false);
 });
+
+// 2026-11-28 09:51 office: the jolt ladder gave up 6 ms before the remount's
+// stream arrived (Plex answered its decision in 13.9 s); the film then played
+// from 2:12 for minutes behind "The video stopped loading".
+describe('a held film that starts playing on its own', () => {
+  const metrics = (seconds, isPaused = false) => act(() => state.frame.onPlaybackMetrics({ seconds, isPaused, pauseIntent: isPaused ? 'user' : null }));
+
+  it('clears the held card once it plays forward, and releases the resilience hold', async () => {
+    const view = render(<Player play={queue} clear={() => {}} />);
+    await waitFor(() => expect(state.frame?.contentId).toBe('plex:1'));
+    exhausted('stall-jolt-exhausted');
+    expect(view.getByText('The video stopped loading')).toBeVisible();
+    expect(state.args.held).toBe(true);
+    metrics(132); // the late stream's seek landing is not progress
+    expect(view.queryByText('The video stopped loading')).not.toBeNull();
+    metrics(133.5);
+    expect(view.queryByText('The video stopped loading')).not.toBeNull();
+    metrics(135.2);
+    await waitFor(() => expect(view.queryByText('The video stopped loading')).toBeNull());
+    expect(state.args.held).toBe(false);
+    expect(state.frame.contentId).toBe('plex:1');
+  });
+
+  it('stays held while paused, and across a jump (a seek is not playback)', async () => {
+    const view = render(<Player play={queue} clear={() => {}} />);
+    await waitFor(() => expect(state.frame?.contentId).toBe('plex:1'));
+    exhausted('stall-jolt-exhausted');
+    metrics(10, true); metrics(20, true);
+    metrics(30); metrics(200); metrics(201);
+    expect(view.getByText('The video stopped loading')).toBeVisible();
+    expect(state.args.held).toBe(true);
+  });
+});

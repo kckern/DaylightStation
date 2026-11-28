@@ -285,6 +285,50 @@ describe('useMediaResilience — refused source', () => {
     });
   });
 
+  // 2026-11-28 09:51 office: the last rung (remount) fired at :23.7; Plex took
+  // 13.9 s to decide the new stream, and the ladder declared exhausted at
+  // :37.9 — 6 ms before the stream arrived. A remount that has not loaded
+  // anything yet is still starting, not failed.
+  describe('the last rung\'s remount is still loading', () => {
+    const playing = (el) => { el.paused = false; el.currentTime = 132; el.duration = 10474; };
+    const runOutOfRungs = async (el, args) => {
+      await act(async () => { el._fire('playing'); });
+      await advance(1000);
+      await act(async () => {
+        el.error = { code: 2, message: 'PipelineStatus::PIPELINE_ERROR_READ' };
+        el.paused = true;
+        el._fire('error');
+      });
+      await flush();
+      for (let i = 0; i < 60 && args.onReload.mock.calls.length < 2; i += 1) await advance(1000);
+      expect(args.onReload).toHaveBeenCalledTimes(2);
+      // The remounted element is waiting for its first manifest.
+      el.error = null; el.readyState = 0; el.networkState = 2;
+    };
+
+    it('waits for it instead of declaring the film exhausted', async () => {
+      api.DaylightAPI.mockResolvedValue(answer('readable'));
+      const el = makeFakeEl();
+      playing(el);
+      const args = baseArgs(el, { seconds: 132 });
+      renderHook(() => useMediaResilience(args));
+      await runOutOfRungs(el, args);
+      await advance(20_000);
+      expect(args.onExhausted).not.toHaveBeenCalled();
+    });
+
+    it('still gives up when the remount loads nothing for over 30 s', async () => {
+      api.DaylightAPI.mockResolvedValue(answer('readable'));
+      const el = makeFakeEl();
+      playing(el);
+      const args = baseArgs(el, { seconds: 132 });
+      renderHook(() => useMediaResilience(args));
+      await runOutOfRungs(el, args);
+      await advance(45_000);
+      expect(args.onExhausted).toHaveBeenCalledWith(expect.objectContaining({ reason: 'stall-jolt-exhausted' }));
+    });
+  });
+
   it('keeps waiting when the check itself fails mid-outage (backend restarting)', async () => {
     api.DaylightAPI.mockResolvedValueOnce(answer('unreadable'));
     api.DaylightAPI.mockRejectedValue(new Error('Network error: request failed'));
