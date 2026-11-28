@@ -21,7 +21,7 @@
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 import {
   createDefaultSessionControls, isEndOfQueueMode, validateSessionActionParams,
-  NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
+  NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SHARE_PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
 } from '@shared-contracts/media/sessionControls.mjs';
 import { AUTO_CONTINUE_ADDED_BY } from '@shared-contracts/media/continuation.mjs';
 
@@ -453,11 +453,12 @@ export function createScreenSessionControls({
       };
       state.notes = [note, ...state.notes].slice(0, MAX_NOTES);
     }
-    restore = { snapshot: before, noteId: note.id, generation, expiresAt: at + PUT_BACK_WINDOW_MS };
+    const putBackMs = origin?.kind === 'share' ? SHARE_PUT_BACK_WINDOW_MS : PUT_BACK_WINDOW_MS;
+    restore = { snapshot: before, noteId: note.id, generation, expiresAt: at + putBackMs };
     logger().info('note.recorded', { ownerId, kind, count: note.count, origin, contentId: before?.currentItem?.contentId ?? null });
     notify();
     // Re-publish when the Put it back window closes so remotes drop the offer.
-    setTimeout(() => notify(), PUT_BACK_WINDOW_MS + 50);
+    setTimeout(() => notify(), putBackMs + 50);
     return note;
   }
 

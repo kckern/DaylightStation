@@ -160,6 +160,20 @@ Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 
 **A title not known yet** is the service's name ("YouTube video"; "Video" for an unknown service), never "Shared video". The real title (oEmbed, or the fetch service's own) replaces it in the job status and the item as it arrives; a screen's already-published `currentItem.title` is whatever the queue resolved when it started.
 
+**Concurrency and failover** (every rule is a pure decision in `PlaySharedVideo` / `ShareJobs`):
+
+| Situation | Rule |
+|---|---|
+| A new share to a screen with another video still LOADING | Newest wins. The older job ends `failed`, `failure: 'superseded'`, `supersededBy: <newer jobId>`; its fetch is cancelled, or it is dropped from the queue before it ever fetches. No stop is sent to the screen (the newer share is loading there) and no "did not play" alert goes out |
+| The same video shared again to that screen (loading, ready or streaming) | No second fetch, no restart: `accept` answers the running job with `attached: true` (same `jobId`); the second phone follows it. Another screen, the phone target, or a failed job start afresh |
+| A share to a screen playing something else | The share takes over. The screen's note reads "Shared from <name>'s phone" and Put it back stays available 60 s (`SHARE_PUT_BACK_WINDOW_MS`; 10 s for a remote's command) |
+| Many shares at once | Fetches run at most 2 at a time across all screens (`maxConcurrentFetches`); the rest wait (`queued: true` in the status, no stall clock until they start). Per screen only the latest pending share is kept (earlier ones end `superseded` before fetching) |
+| The fetch fails | Stream instead; if the target cannot play that stream (the phone and an embed): `fetch-failed` |
+| The screen will not start, or drops off | `failure: 'screen-unreachable'`; the FETCH KEEPS RUNNING. A retry for another screen on that job picks the running fetch up (or the finished file) and plays at once: same `jobId`, `reused: true` |
+| Leaving Now playing or cancelling the sheet | Nothing is sent: a share continues; only `retry` and a newer share change a job |
+
+New status fields: `supersededBy` (jobId or null) and `queued` (boolean).
+
 **An embed cannot stream to the phone.** When the fetch fails, a screen still falls back to the source's stream (for YouTube, possibly an embed page). For target `phone` the stream must be a `video` or `hls_video` item (`streamPlayable`); an embed makes the job `failed` with `failure: fetch-failed`, so the phone offers Play on another instead of an item it cannot play. The same rule holds on retry: a job already streaming an embed on a screen cannot move to `phone` (`POST /jobs/<job>/retry {target:'phone'}` answers `409 { error: 'not playable on the phone' }` and changes nothing), and `ShareContentSource` never hands a non-`video`/`hls_video` stream to a job whose target is `phone`.
 
 **Thumbnails.** A thumbnail from a source is kept only when it is `https` and not on an
@@ -191,6 +205,7 @@ one exists.
 | `fetch-failed` | No fetcher could get it and there is no stream either (also a stalled fetch, a too-large file, a fetcher that threw) |
 | `screen-unreachable` | The target screen would not wake or start |
 | `stale` | Reserved for a share too old to act on. A stale NEW share is refused at the intake (`422`); a stale RETRY answers `404 { state: 'gone', failure: 'stale' }`. Never in a job's status |
+| `superseded` | A newer share to the same screen replaced this one while it was still loading. `supersededBy` names the newer job; the phone says "Replaced by a newer share on <screen>" (from `target`) |
 | `other` | Anything without a code (a failed job always carries one of the above in practice) |
 
 `target` is the screen id or `phone` (`null` for a job adopted after a restart). `stage` is `fetch` while downloading, `play` once ready or streaming, and for a failed job where it failed: `fetch` or `screen` (`play` is not used for failures yet: a screen that fails after taking the video is not reported back). A job adopted after a restart answers `state: ready, target: null, stage: play, failure: null`.

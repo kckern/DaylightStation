@@ -24,7 +24,7 @@ function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration:
   };
 }
 
-function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser, streamPlayable, fetchImage, displayName } = {}) {
+function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser, streamPlayable, fetchImage, displayName, maxConcurrentFetches } = {}) {
   // The fake session: what each screen was last told to play, unless a test says otherwise.
   const playing = {};
   const loadAndNote = async (device, query, opts) => { const r = await load(device, query, opts); if (r?.ok !== false) playing[device] = query.play; return r; };
@@ -34,7 +34,7 @@ function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true }))
   const jobs = new ShareJobs({ clock, newId: () => `s${String(++n).padStart(12, '0')}` });
   const scheduled = [];
   const useCase = new PlaySharedVideo({
-    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}), ...(streamPlayable ? { streamPlayable } : {}), ...(fetchImage ? { fetchImage } : {}), ...(displayName ? { displayName } : {}),
+    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}), ...(streamPlayable ? { streamPlayable } : {}), ...(fetchImage ? { fetchImage } : {}), ...(displayName ? { displayName } : {}), ...(maxConcurrentFetches ? { maxConcurrentFetches } : {}),
     presentation: (provider) => ({ provider, logo: `/logo/${provider}`, accent: null }),
     logger: quiet(), clock, stallMs,
     schedule: (fn, ms) => scheduled.push({ fn, ms }),
@@ -132,13 +132,13 @@ describe('PlaySharedVideo', () => {
     expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming' });
   });
 
-  it('on a screen that will not start: fails the job, cancels the fetch, tells the sharer', async () => {
+  it('on a screen that will not start: fails the job (the fetch is kept for a retarget), tells the sharer', async () => {
     const load = vi.fn(async () => ({ ok: false, failedStep: 'power', error: 'TV did not wake' }));
     const { useCase, source, stop, notify } = build({ load });
     const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'u' });
     await flush();
     expect(await useCase.status(jobId)).toMatchObject({ state: 'failed', failed: 'The screen did not start.' });
-    expect(source.cancel).toHaveBeenCalledWith(jobId);
+    expect(source.cancel).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledTimes(1);
   });
@@ -524,7 +524,7 @@ describe('PlaySharedVideo: review fixes', () => {
       source.fetch = vi.fn(async () => (++calls <= 2 ? { kind: 'failed', error: 'x', reason: 'unavailable' } : new Promise(() => {})));
       const { useCase } = build({ source, maxLivePerUser: 1 });
       const one = useCase.accept({ url: URL1, target: 'tv', username: 'u' });
-      const two = useCase.accept({ url: URL1, target: 'tv', username: 'u' });
+      const two = useCase.accept({ url: URL1, target: 'office', username: 'u' });
       await flush();
       expect((await useCase.retry(one.jobId, {})).ok).toBe(true);   // now one live job
       expect(await useCase.retry(two.jobId, {})).toEqual({ ok: false, reason: 'busy' });
@@ -757,5 +757,157 @@ describe('PlaySharedVideo.thumbnail: a host the relay does not take', () => {
     expect(fetchImage.mock.calls.map(([u]) => u)).toEqual([
       'https://pipedproxy.example.org/vi_webp/abc/max.webp?host=i.ytimg.com', 'https://i.ytimg.com/vi/abc/hqdefault.jpg',
     ]);
+  });
+});
+
+/** A source whose every fetch is held until the test lets it go, with its own recognise of two videos. */
+function gatedSource() {
+  const calls = [];
+  return {
+    calls,
+    recognize: vi.fn((url) => {
+      const m = /video\.example\/v\/(\w+)/.exec(url);
+      return m ? { provider: 'example', sourceId: m[1] } : null;
+    }),
+    fetch: vi.fn((sourceId, { name }) => new Promise((resolve) => { calls.push({ sourceId, name, done: (r) => resolve(r ?? { kind: 'downloaded', title: sourceId, duration: 5, media: MEDIA }) }); })),
+    stored: vi.fn(async () => null),
+    cancel: vi.fn(async () => {}),
+    streamContentId: vi.fn(() => null),
+  };
+}
+
+describe('PlaySharedVideo: concurrency and failover', () => {
+  const V1 = 'https://video.example/v/one';
+  const V2 = 'https://video.example/v/two';
+  const V3 = 'https://video.example/v/three';
+
+  it('the same video shared again to a screen still loading attaches to the running job', async () => {
+    const source = gatedSource();
+    const { useCase, load } = build({ source });
+    const a = useCase.accept({ url: V1, target: 'tv', username: 'a' });
+    const b = useCase.accept({ url: `${V1}?si=other`, target: 'tv', username: 'b' });
+    expect(b).toMatchObject({ jobId: a.jobId, target: 'tv', attached: true });
+    expect(source.fetch).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(1);
+    // Once it is playing, a third share still attaches (no restart); another screen does not.
+    source.calls[0].done();
+    await flush();
+    expect(useCase.accept({ url: V1, target: 'tv' }).attached).toBe(true);
+    expect(useCase.accept({ url: V1, target: 'office' }).attached).toBeUndefined();
+  });
+
+  it('a failed job is not attached to: the share starts afresh', async () => {
+    const source = gatedSource();
+    const { useCase } = build({ source });
+    const a = useCase.accept({ url: V1, target: 'tv' });
+    source.calls[0].done({ kind: 'failed', error: 'x', reason: 'unavailable' });
+    await flush();
+    expect(useCase.accept({ url: V1, target: 'tv' }).jobId).not.toBe(a.jobId);
+  });
+
+  it('a newer share to the same screen wins: the older loading job is superseded and its fetch cancelled', async () => {
+    const source = gatedSource();
+    const { useCase, notify, scheduled } = build({ source });
+    const a = useCase.accept({ url: V1, target: 'tv', username: 'a' });
+    const b = useCase.accept({ url: V2, target: 'tv', username: 'b' });
+    expect(source.cancel).toHaveBeenCalledWith(a.jobId);
+    expect(await useCase.status(a.jobId)).toMatchObject({ state: 'failed', failure: 'superseded', supersededBy: b.jobId, target: 'tv' });
+    expect(await useCase.status(b.jobId)).toMatchObject({ state: 'downloading', failure: null, supersededBy: null });
+    // Nothing tells the screen to stop (the newer share is loading there) and the sharer is not alerted twice.
+    expect(scheduled.find((x) => x.ms === 8000)).toBeUndefined();
+    expect(notify).not.toHaveBeenCalled();
+    // The older fetch finishing late changes nothing.
+    source.calls[0].done();
+    await flush();
+    expect((await useCase.status(a.jobId)).failure).toBe('superseded');
+  });
+
+  it('a job already playing is not superseded (the share takes over the screen, put-back covers it)', async () => {
+    const source = gatedSource();
+    const { useCase } = build({ source });
+    const a = useCase.accept({ url: V1, target: 'tv' });
+    source.calls[0].done();
+    await flush();
+    useCase.accept({ url: V2, target: 'tv' });
+    expect((await useCase.status(a.jobId)).state).toBe('ready');
+  });
+
+  it('another screen or the phone is never superseded', async () => {
+    const source = gatedSource();
+    const { useCase } = build({ source });
+    const a = useCase.accept({ url: V1, target: 'tv' });
+    const p = useCase.accept({ url: V1, target: 'phone' });
+    useCase.accept({ url: V2, target: 'office' });
+    expect((await useCase.status(a.jobId)).state).toBe('downloading');
+    expect((await useCase.status(p.jobId)).state).toBe('downloading');
+  });
+
+  it('at most two fetches at once; the rest wait and start as fetches end', async () => {
+    const source = gatedSource();
+    const { useCase } = build({ source, maxConcurrentFetches: 2 });
+    const a = useCase.accept({ url: V1, target: 'a' });
+    useCase.accept({ url: V2, target: 'b' });
+    const c = useCase.accept({ url: V3, target: 'c' });
+    expect(source.fetch).toHaveBeenCalledTimes(2);
+    expect(await useCase.status(c.jobId)).toMatchObject({ state: 'downloading', queued: true });
+    expect((await useCase.status(a.jobId)).queued).toBe(false);
+    source.calls[0].done();
+    await flush();
+    expect(source.fetch).toHaveBeenCalledTimes(3);
+    expect((await useCase.status(c.jobId)).queued).toBe(false);
+  });
+
+  it('a queued job is never stalled out while it waits', async () => {
+    const source = gatedSource();
+    const { useCase, scheduled, advance } = build({ source, maxConcurrentFetches: 1, stallMs: 30_000 });
+    useCase.accept({ url: V1, target: 'a' });
+    const q = useCase.accept({ url: V2, target: 'b' });
+    advance(120_000);
+    scheduled.filter((x) => x.ms === 10_000).forEach((x) => x.fn());
+    expect((await useCase.status(q.jobId)).state).toBe('downloading');
+  });
+
+  it('per screen only the latest pending share is kept: earlier queued ones are dropped before they fetch', async () => {
+    const source = gatedSource();
+    const { useCase } = build({ source, maxConcurrentFetches: 1 });
+    useCase.accept({ url: V1, target: 'a' });                    // running
+    const b = useCase.accept({ url: V2, target: 'tv' });         // queued
+    const c = useCase.accept({ url: V3, target: 'tv' });         // newer on the same screen
+    expect(await useCase.status(b.jobId)).toMatchObject({ state: 'failed', failure: 'superseded', supersededBy: c.jobId });
+    source.calls[0].done();
+    await flush();
+    expect(source.calls.map((x) => x.sourceId)).toEqual(['one', 'three']);
+  });
+
+  it('a screen that will not start keeps the fetch: a retarget plays at once, no second fetch', async () => {
+    const source = gatedSource();
+    const load = vi.fn(async (device) => (device === 'tv' ? { ok: false, error: 'did not wake' } : { ok: true }));
+    const { useCase } = build({ source, load });
+    const a = useCase.accept({ url: V1, target: 'tv' });
+    await flush();
+    expect(await useCase.status(a.jobId)).toMatchObject({ state: 'failed', failure: 'screen-unreachable' });
+    expect(source.cancel).not.toHaveBeenCalled();
+    source.calls[0].done();                                      // the fetch finishes while it is "failed"
+    await flush();
+    const r = await useCase.retry(a.jobId, { target: 'office' });
+    expect(r).toMatchObject({ ok: true, summary: { jobId: a.jobId, target: 'office', reused: true } });
+    expect(await useCase.status(a.jobId)).toMatchObject({ state: 'ready', target: 'office', failure: null, failed: null });
+    expect(load).toHaveBeenLastCalledWith('office', { play: `share:${a.jobId}` }, expect.any(Object));
+    expect(source.fetch).toHaveBeenCalledTimes(1);
+    expect(await useCase.media(a.jobId)).toBe(MEDIA);
+  });
+
+  it('a screen failure with the fetch still running: the retarget picks the running fetch up', async () => {
+    const source = gatedSource();
+    const load = vi.fn(async (device) => (device === 'tv' ? { ok: false, error: 'x' } : { ok: true }));
+    const { useCase } = build({ source, load });
+    const a = useCase.accept({ url: V1, target: 'tv' });
+    await flush();
+    await useCase.retry(a.jobId, { target: 'office' });
+    expect(await useCase.status(a.jobId)).toMatchObject({ state: 'downloading', target: 'office', failure: null });
+    source.calls[0].done();
+    await flush();
+    expect((await useCase.status(a.jobId)).state).toBe('ready');
+    expect(source.fetch).toHaveBeenCalledTimes(1);
   });
 });

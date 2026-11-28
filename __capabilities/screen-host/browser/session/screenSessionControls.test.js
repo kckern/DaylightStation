@@ -377,6 +377,24 @@ describe('screen notes and Put it back (RQ-STEER-21)', () => {
     expect(controls.toPublished().notes[0].putBack).toBeNull();
   });
 
+  it('a share keeps Put it back for about 60 s, a phone remote only 10 s', async () => {
+    const share = setup();
+    share.controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000001' }, origin: { kind: 'share', device: 'phone', name: 'Sam' } });
+    vi.advanceTimersByTime(30_000);
+    expect(share.controls.toPublished().notes[0].putBack).toMatchObject({ availableUntil: expect.any(String) });
+    await expect(share.controls.handleSession('put-back', {})).resolves.toEqual({ ok: true });
+
+    const late = setup();
+    late.controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000001' }, origin: { kind: 'share', device: 'phone' } });
+    vi.advanceTimersByTime(60_001);
+    await expect(late.controls.handleSession('put-back', {})).resolves.toMatchObject({ ok: false, code: 'PUT_BACK_UNAVAILABLE' });
+
+    const remote = setup();
+    remote.controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:9' }, origin: phone });
+    vi.advanceTimersByTime(30_000);
+    await expect(remote.controls.handleSession('put-back', {})).resolves.toMatchObject({ ok: false, code: 'PUT_BACK_UNAVAILABLE' });
+  });
+
   it('refuses Put it back after 10s or once a newer playback owns the screen', async () => {
     const a = setup();
     a.controls.noteRemoteCommand({ command: 'transport', params: { action: 'stop' }, origin: phone });
