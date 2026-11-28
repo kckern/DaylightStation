@@ -94,7 +94,7 @@ final class Resolver {
             if (single && id.parent != null) {
                 Queue q = queueOf(api, id.parent, false, video, backend, session);
                 JSONObject queue = q.json;
-                List<Track> siblings = q.tracks(backend, session);
+                List<Track> siblings = q.video ? inEpisodeOrder(q.tracks(backend, session), queue) : q.tracks(backend, session);
                 int at = -1;
                 for (int sibling = 0; sibling < siblings.size(); sibling++) {
                     if (siblings.get(sibling).id.equals(id.contentId)) at = sibling;
@@ -196,6 +196,29 @@ final class Resolver {
             Thread.currentThread().interrupt();
             return null;
         }
+    }
+
+    /**
+     * A season's episodes in episode order (parentIndex, then itemIndex). Home queues a season
+     * unwatched first, then watched by recency, with no start index: played from a tapped
+     * episode that would replay the early episodes after the last, and from a watched one never
+     * reach the next unwatched. Left as home sent it when any item has no episode number.
+     */
+    static List<Track> inEpisodeOrder(List<Track> tracks, JSONObject queue) {
+        int n = tracks.size();
+        if (n < 2) return tracks;
+        final long[] key = new long[n];
+        for (int i = 0; i < n; i++) {
+            JSONObject item = itemOf(queue, tracks.get(i).id);
+            if (item == null || item.optInt("itemIndex", 0) <= 0) return tracks;
+            key[i] = item.optInt("parentIndex", 0) * 100_000L + item.optInt("itemIndex", 0);
+        }
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        java.util.Arrays.sort(order, (a, b) -> Long.compare(key[a], key[b]));
+        List<Track> out = new ArrayList<>(n);
+        for (Integer i : order) out.add(tracks.get(i));
+        return out;
     }
 
     private static JSONObject itemOf(JSONObject queue, String contentId) {

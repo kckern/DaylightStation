@@ -479,6 +479,7 @@ public final class MediaServiceCapability implements Capability {
                     done++;
                 }
                 watching.clear();
+                cache.invalidatePrefix(BrowseCache.VIDEO_PREFIX);
                 return new Outcome(200, Replies.ok().put("marked", done));
             }
             if ("save-playlist".equals(op)) return savePlaylist(request);
@@ -666,7 +667,7 @@ public final class MediaServiceCapability implements Capability {
         } else if (videoKind != null && id.kind == MediaId.Kind.CONTAINER) {
             // Movies and Shows: the phone's own pages only (a car sends no kind). Video is never kept,
             // so a level that cannot be read says so; it never shows what is kept instead.
-            nodes = cache.get("v|" + videoKind + "|" + parent, clock.getAsLong(), () -> loadVideo(id, videoKind, pageSize));
+            nodes = cache.get(BrowseCache.VIDEO_PREFIX + videoKind + "|" + parent, clock.getAsLong(), () -> loadVideo(id, videoKind, pageSize));
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
         } else if (!BrowseCache.cacheable(id.kind)) {
@@ -1992,9 +1993,10 @@ public final class MediaServiceCapability implements Capability {
 
     /** The library's first level: the audio Plex libraries, then the household's list sources; offline, what is kept. */
     private Outcome library(JSONObject request) throws Exception {
-        final String surface = Json.first(Json.str(request, "surface"), "phone");
+        // A caller that names no surface gets audio only (LibraryKinds.visibleIn); the phone names itself.
+        final String surface = Json.str(request, "surface");
         try {
-            JSONObject libraries;
+            JSONObject libraries, plexLibraries = null;
             try {
                 libraries = api.audioLibraries();
                 kinds = LibraryKinds.of(libraries);
@@ -2002,14 +2004,17 @@ public final class MediaServiceCapability implements Capability {
             } catch (MediaApi.Refused older) {
                 if (older.status != 404) throw older;
                 // A home older than the audio-libraries route: the list endpoint's libraries.
-                libraries = api.libraries();
+                libraries = plexLibraries = api.libraries();
             }
             JSONArray items = Lookup.libraryRoot(libraries, api.audioSources(), kinds());
             // Movies and Shows (Phase B1): by the Plex section type, for the phone only. Home not
             // listing its libraries costs the video entries, never the audio ones.
             if (LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES)) {
-                try { items = Lookup.withVideo(items, Lookup.videoLibraries(api.libraries(), surface)); }
-                catch (Exception noVideoNow) { /* audio and lists as they are */ }
+                try { items = Lookup.withVideo(items, Lookup.videoLibraries(plexLibraries != null ? plexLibraries : api.libraries(), surface)); }
+                catch (Exception noVideoNow) {
+                    // audio and lists as they are; said once at debug so a missing Movies entry has a reason in the log
+                    if (core != null) core.shell().note("MEDIA", "library: no video libraries now: " + noVideoNow.getClass().getSimpleName());
+                }
             }
             health.answered();
             return new Outcome(200, Replies.ok().put("items", items).put("offline", false));

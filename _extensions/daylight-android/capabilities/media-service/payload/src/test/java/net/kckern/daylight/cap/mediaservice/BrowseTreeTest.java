@@ -236,7 +236,7 @@ public class BrowseTreeTest {
 
     private static final String MOVIES_PAGE = "{\"total\":3,\"items\":["
             + "{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"itemType\":\"leaf\",\"type\":\"movie\",\"year\":2011,\"duration\":6120,"
-            + "\"thumbnail\":\"/api/v1/proxy/plex/library/metadata/101/thumb/1\",\"play\":{\"contentId\":\"plex:101\"},\"playCount\":1},"
+            + "\"thumbnail\":\"/api/v1/proxy/plex/library/metadata/101/thumb/1\",\"play\":{\"contentId\":\"plex:101\"},\"watchProgress\":100,\"watchedDate\":\"2026-10-01\"},"
             + "{\"id\":\"plex:102\",\"title\":\"Another Film\",\"itemType\":\"leaf\",\"type\":\"movie\",\"duration\":5400,\"play\":{\"contentId\":\"plex:102\"}},"
             + "{\"id\":\"plex:103\",\"title\":\"A Clip With No Type\",\"itemType\":\"leaf\",\"type\":\"clip\",\"play\":{\"contentId\":\"plex:103\"}}]}";
 
@@ -260,13 +260,13 @@ public class BrowseTreeTest {
         assertFalse(level.nodes.get(1).toJson().getBoolean("watched"));
     }
 
-    @Test public void aShowIsAContainerWithItsSeasonCount() throws Exception {
+    @Test public void aShowIsAContainerWithItsEpisodeCount() throws Exception {
         JSONObject page = new JSONObject("{\"total\":1,\"items\":[{\"id\":\"plex:200\",\"title\":\"Sample Show\",\"itemType\":\"container\","
-                + "\"type\":\"show\",\"year\":2008,\"childCount\":3}]}");
+                + "\"type\":\"show\",\"year\":2008,\"childCount\":62}]}");
         MediaNode show = BrowseTree.fromVideoList(page, "plex:library/sections/4/all", "library-shows", backend).nodes.get(0);
         assertEquals("c:plex:200", show.id);
         assertTrue(show.browsable);
-        assertEquals("2008 \u00b7 3 seasons", show.subtitle);
+        assertEquals("2008 \u00b7 62 episodes", show.subtitle);
         assertEquals("show", show.toJson().getString("kind"));
     }
 
@@ -282,10 +282,28 @@ public class BrowseTreeTest {
         assertEquals(1, seasons.get(0).toJson().getInt("season"));
     }
 
+    /** The list route's real watch fields on a part-watched film and episode: a place to resume, not watched. */
+    @Test public void aPartWatchedRowHasAPlaceAndIsNotWatched() throws Exception {
+        JSONObject page = new JSONObject("{\"items\":["
+                + "{\"id\":\"plex:111\",\"title\":\"Half Film\",\"itemType\":\"leaf\",\"type\":\"movie\",\"duration\":6000,\"watchProgress\":25,\"watchSeconds\":1500,\"watchedDate\":\"2026-10-01\"},"
+                + "{\"id\":\"plex:112\",\"title\":\"Percent Film\",\"itemType\":\"leaf\",\"type\":\"movie\",\"duration\":6000,\"watchProgress\":50}]}");
+        List<MediaNode> films = BrowseTree.fromVideoList(page, "plex:library/sections/3/all", "library-movies", backend).nodes;
+        JSONObject a = films.get(0).toJson(), b = films.get(1).toJson();
+        assertFalse(a.getBoolean("watched"));
+        assertEquals(1500, a.getLong("resumeSec"));
+        assertFalse(b.getBoolean("watched"));
+        assertEquals(3000, b.getLong("resumeSec"));
+    }
+
+    @Test public void aSeasonWithNoIndexOrNumberInItsTitleHasNoSeasonFact() throws Exception {
+        JSONObject page = new JSONObject("{\"items\":[{\"id\":\"plex:305\",\"title\":\"Specials\",\"itemType\":\"container\",\"type\":\"season\",\"childCount\":4}]}");
+        assertFalse(BrowseTree.fromVideoList(page, "plex:200", "show", backend).nodes.get(0).toJson().has("season"));
+    }
+
     @Test public void aSeasonListsEpisodesThatPlayFromTheirSeason() throws Exception {
         JSONObject page = new JSONObject("{\"total\":2,\"items\":["
                 + "{\"id\":\"plex:401\",\"title\":\"First Episode\",\"itemType\":\"leaf\",\"type\":\"episode\",\"parentIndex\":1,\"itemIndex\":1,"
-                + "\"duration\":2520,\"grandparentTitle\":\"Sample Show\",\"play\":{\"contentId\":\"plex:401\"},\"playCount\":2},"
+                + "\"duration\":2520,\"grandparentTitle\":\"Sample Show\",\"play\":{\"contentId\":\"plex:401\"},\"watchProgress\":96,\"watchSeconds\":2400},"
                 + "{\"id\":\"plex:402\",\"title\":\"Second Episode\",\"itemType\":\"leaf\",\"type\":\"episode\",\"parentIndex\":1,\"itemIndex\":2,"
                 + "\"duration\":2400,\"grandparentTitle\":\"Sample Show\",\"play\":{\"contentId\":\"plex:402\"}}]}");
         List<MediaNode> eps = BrowseTree.fromVideoList(page, "plex:301", "season", backend).nodes;

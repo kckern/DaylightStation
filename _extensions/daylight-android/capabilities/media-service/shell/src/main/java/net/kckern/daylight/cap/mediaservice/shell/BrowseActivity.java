@@ -74,6 +74,8 @@ public final class BrowseActivity extends Activity {
     static final String EXTRA_NEIGHBOURS = "neighbours", EXTRA_INDEX = "index", EXTRA_PAGES_IN = "pagesIn", EXTRA_SHOWN = "shownId";
     /** A film's or an episode's page opened for Play on… (Continue watching's sheet): the screen picker is up at once. */
     static final String EXTRA_PLAY_ON = "playOn";
+    /** A video page's watch state from its row (VideoHeader.watched / resumeSec), and the result extras that carry a mark back to the level. */
+    static final String EXTRA_ROW_WATCHED = "rowWatched", EXTRA_ROW_RESUME = "rowResumeSec", EXTRA_MARKED_ID = "markedId", EXTRA_MARKED = "marked";
     private static final int REQ_DETAIL = 41;
     private static final String PREFS = "daylight.browse";
     private static final int ROW_DP = 64;
@@ -125,6 +127,11 @@ public final class BrowseActivity extends Activity {
     private JSONObject about;
     /** Home answered the about request (or could not): the header's reserved places can close. */
     private boolean aboutAnswered;
+    /** A film's or episode's watch state from the row it was opened from (the list route's fields); the page's own until home's about says otherwise. */
+    private boolean rowWatched;
+    private long rowResumeSec;
+    /** Set once the person marks this page's item: the level it came from is told on the way back. */
+    private boolean markedHere;
     private Neighbours neighbours = Neighbours.NONE;
     private GestureDetector swipe;
 
@@ -166,6 +173,8 @@ public final class BrowseActivity extends Activity {
         subtitle = nz(in.getStringExtra("subtitle"));
         art = nz(in.getStringExtra("art"));
         group = nz(in.getStringExtra("group"));
+        rowWatched = in.getBooleanExtra(EXTRA_ROW_WATCHED, false);
+        rowResumeSec = in.getLongExtra(EXTRA_ROW_RESUME, 0);
         if (mode == null) mode = parent == null ? MODE_LIBRARY : "level";
         neighbours = Neighbours.parse(in.getStringExtra(EXTRA_NEIGHBOURS), in.getIntExtra(EXTRA_INDEX, -1));
         if (getActionBar() != null) {
@@ -322,13 +331,22 @@ public final class BrowseActivity extends Activity {
 
     /** Back from a paged detail page: the list it came from is scrolled to the entry shown now. */
     @Override public void finish() {
-        if (neighbours.pages() && neighbours.current() != null) setResult(RESULT_OK, new Intent().putExtra(EXTRA_SHOWN, neighbours.current().id));
+        Intent result = null;
+        if (neighbours.pages() && neighbours.current() != null) result = new Intent().putExtra(EXTRA_SHOWN, neighbours.current().id);
+        // A film or episode marked on its page: the level it came from shows the check without asking home again.
+        if (markedHere && videoLeafPage()) {
+            if (result == null) result = new Intent();
+            result.putExtra(EXTRA_MARKED_ID, contentIdOf(parent)).putExtra(EXTRA_MARKED, rowWatched).putExtra(EXTRA_ROW_RESUME, rowResumeSec);
+        }
+        if (result != null) setResult(RESULT_OK, result);
         super.finish();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != REQ_DETAIL || result != RESULT_OK || data == null) return;
+        String markedId = data.getStringExtra(EXTRA_MARKED_ID);
+        if (markedId != null) videoMarked(java.util.Collections.singletonList(markedId), data.getBooleanExtra(EXTRA_MARKED, false), data.getLongExtra(EXTRA_ROW_RESUME, 0));
         String shown = data.getStringExtra(EXTRA_SHOWN);
         if (shown == null) return;
         for (int i = 0; i < results.getChildCount(); i++) {
@@ -372,7 +390,7 @@ public final class BrowseActivity extends Activity {
 
     /** Whether this video page is marked watched (home's about, else the words of the row it came from). */
     private boolean pageWatched() {
-        return about != null ? about.optBoolean("watched", false) : subtitle.endsWith("Watched");
+        return VideoHeader.watched(about, rowWatched || (about == null && subtitle.endsWith("Watched")));
     }
 
     /** The page's frame: header (a detail page), status, the A–Z strip and the rows. */
@@ -731,7 +749,7 @@ public final class BrowseActivity extends Activity {
     private static String cacheKeyOf(String mode, String parent) { return MODE_LIBRARY.equals(mode) ? "lib" : "lvl|" + parent; }
 
     private void showCached() {
-        String cached = prefs().getString(cacheKey(), "");
+        String cached = videoLevelKind() != null ? "" : prefs().getString(cacheKey(), "");
         if (cached.isEmpty()) {
             // Fixed-height placeholders, each the real row's height (a part page's compact row
             // or a cover row: DetailLook.slots), so the answer replaces them without the page moving.
@@ -797,7 +815,9 @@ public final class BrowseActivity extends Activity {
             boolean retry = net.kckern.daylight.shellkit.FailureWords.retryable(cause)
                     || cause == net.kckern.daylight.shellkit.FailureWords.Cause.STARTING;
             if (cause == net.kckern.daylight.shellkit.FailureWords.Cause.STARTING) whenUp(() -> load(0));
-            if (video() && rows.isEmpty()) {
+            VideoPage.State pageState = video() ? VideoPage.state(true, false, rows.size(), cause) : null;
+            if (pageState == VideoPage.State.LOADING) { status.setText(loadingWords(false, title)); return; }
+            if ((pageState == VideoPage.State.NEEDS_CONNECTION || pageState == VideoPage.State.FAILED) && rows.isEmpty()) {
                 // Video is not kept on this phone: nothing else to show, so the page says what it needs.
                 clearResults();
                 status.setText(VideoPage.words(cause));
@@ -826,7 +846,8 @@ public final class BrowseActivity extends Activity {
         JSONArray items = answer.optJSONArray("items");
         boolean offline = answer.optBoolean("offline");
         // Only home's own answer is remembered: an offline one (what is kept) never replaces it.
-        if (!offline) prefs().edit().putString(cacheKey(), items == null ? "[]" : items.toString()).apply();
+        // A video level is never kept: its marks and places are only true now, and offline it says it needs a connection.
+        if (!offline && videoLevelKind() == null) prefs().edit().putString(cacheKey(), items == null ? "[]" : items.toString()).apply();
         status.setOnClickListener(null);
         draw(items == null ? new JSONArray() : items, offline ? causeOf(answer, "") : null, false);
     }
@@ -868,7 +889,10 @@ public final class BrowseActivity extends Activity {
     // ── Movies and Shows (Phase B1) ─────────────────────────────────────────
 
     /** After Mark watched / unwatched: the rows and the page say so at once, without waiting on a list home may still hold fresh. */
-    private void videoMarked(List<String> ids, boolean finished) {
+    private void videoMarked(List<String> ids, boolean finished) { videoMarked(ids, finished, 0); }
+
+    /** {@code restoreSec}: the place a revert puts back (a mark that did not take must not cost the person their place). */
+    private void videoMarked(List<String> ids, boolean finished, long restoreSec) {
         java.util.Set<String> marked = new java.util.HashSet<>(ids);
         boolean changed = false;
         for (int i = 0; i < rows.size(); i++) {
@@ -876,17 +900,23 @@ public final class BrowseActivity extends Activity {
             if (!marked.contains(contentIdOf(r.optString("id"))) || !r.optBoolean("video")) continue;
             try {
                 r.put("watched", finished).put("subtitle", VideoHeader.rowWords(r.optString("subtitle", ""), finished));
+                if (finished) r.remove("resumeSec"); else if (restoreSec > 0) r.put("resumeSec", restoreSec);
                 changed = true;
             } catch (org.json.JSONException ignored) { }
         }
         if (changed) redrawRows();
         if (videoLeafPage() && marked.contains(contentIdOf(parent))) {
+            rowWatched = finished;
+            rowResumeSec = finished ? 0 : restoreSec;
             subtitle = VideoHeader.rowWords(subtitle, finished);
-            if (about != null) {
-                try { about.put("watched", finished); if (finished) about.remove("resumeSec"); } catch (org.json.JSONException ignored) { }
-            }
+            try {
+                // The page's own state now answers; home's about has none to say otherwise (and is not asked again: it would only overwrite this).
+                if (about == null) about = new JSONObject();
+                about.put("watched", finished);
+                if (finished) about.remove("resumeSec"); else if (restoreSec > 0) about.put("resumeSec", restoreSec);
+            } catch (org.json.JSONException ignored) { }
+            markedHere = true;
             fillHeader();
-            loadAbout();
         }
     }
 
@@ -1144,6 +1174,13 @@ public final class BrowseActivity extends Activity {
         }).onClose(this::fillHeader);
     }
 
+    /** The place the row or page for the first of {@code ids} holds, for a revert. */
+    private long rowResumeSecOf(List<String> ids) {
+        if (videoLeafPage() && ids.contains(contentIdOf(parent))) return rowResumeSec;
+        for (JSONObject r : rows) if (!ids.isEmpty() && ids.get(0).equals(contentIdOf(r.optString("id")))) return r.optLong("resumeSec", 0);
+        return 0;
+    }
+
     /** Marks {@code ids} finished (or not): the whole book, its parts up to one, or one lecture. */
     private void markFinished(List<String> ids, boolean finished, String what, boolean ask) {
         markFinished(ids, finished, what, ask, false);
@@ -1155,6 +1192,9 @@ public final class BrowseActivity extends Activity {
         Runnable run = () -> {
             action(finished ? "mark_finished" : "mark_unfinished");
             final int[] n0 = { 0 };
+            // A video's check and Mark words change at once and go back if home did not take it.
+            final long placeBefore = video() ? rowResumeSecOf(ids) : 0;
+            if (video()) videoMarked(ids, finished);
             io.execute(() -> {
                 String line;
                 try {
@@ -1168,7 +1208,7 @@ public final class BrowseActivity extends Activity {
                 main.post(() -> {
                     if (isFinishing()) return;
                     Toast.makeText(this, said, Toast.LENGTH_SHORT).show();
-                    if (video()) { if (done > 0) videoMarked(ids, finished); }
+                    if (video()) { if (done <= 0) videoMarked(ids, !finished, placeBefore); }
                     else loadProgress();
                 });
             });
@@ -1244,7 +1284,7 @@ public final class BrowseActivity extends Activity {
         if (!detail()) return;
         boolean person = MediaKind.aboutPerson(kind);
         JSONObject cont = about == null ? null : about.optJSONObject("continue");
-        MediaKind.ActionSet set = MediaKind.actions(kind, "book".equals(kind) || cont != null || (video() && VideoHeader.started(about)));
+        MediaKind.ActionSet set = MediaKind.actions(kind, "book".equals(kind) || cont != null || (video() && VideoHeader.started(about, pageWatched(), rowResumeSec)));
 
         // A person's page while home's about is on its way: the facts, the summary and the
         // Continue row keep their places (no jump when it lands, 2026-11-27).
@@ -1494,7 +1534,7 @@ public final class BrowseActivity extends Activity {
 
     /** The by-line under a page's name: an album's "Rush · 2007" (RowLine.albumBy), else the row's subtitle. */
     private String byLine() {
-        if (MediaKind.isVideo(kind)) return VideoHeader.byLine(kind, subtitle, about);
+        if (MediaKind.isVideo(kind)) return VideoHeader.byLine(kind, subtitle, about, "show".equals(kind) ? childRows() : 0);
         if ("album".equals(MediaKind.normal(kind))) return RowLine.albumBy(subtitle, about);
         if (subtitle.isEmpty() && "book".equals(kind) && about != null) return about.optString("byline", "");
         return subtitle;
@@ -1745,7 +1785,12 @@ public final class BrowseActivity extends Activity {
         final String key = "about|" + cid;
         String cached = prefs().getString(key, "");
         if (!cached.isEmpty()) {
-            try { about = new JSONObject(cached); adoptName(about); fillHeader(); redrawRows(); }
+            try {
+                about = new JSONObject(cached);
+                // An answer cached before home's about stopped guessing watch state carries a false one: the row's word stands in.
+                if (video()) { about.remove("watched"); about.remove("resumeSec"); }
+                adoptName(about); fillHeader(); redrawRows();
+            }
             catch (Exception ignored) { }
         }
         final boolean books = MediaKind.hasBooks(kind);
@@ -2072,7 +2117,8 @@ public final class BrowseActivity extends Activity {
     private void openDetail(JSONObject n, String k, String searchGroup) {
         String id = n.optString("id");
         Intent i = new Intent(this, BrowseActivity.class).putExtra("mode", "level").putExtra("parent", id).putExtra("kind", k)
-                .putExtra("title", n.optString("title")).putExtra("subtitle", n.optString("subtitle", "")).putExtra("art", n.optString("artUrl", ""));
+                .putExtra("title", n.optString("title")).putExtra("subtitle", n.optString("subtitle", "")).putExtra("art", n.optString("artUrl", ""))
+                .putExtra(EXTRA_ROW_WATCHED, n.optBoolean("watched")).putExtra(EXTRA_ROW_RESUME, n.optLong("resumeSec", 0));
         List<JSONObject> from = searchGroup != null ? searchGroups.get(searchGroup) : rows;
         String childDefault = searchGroup != null ? k : childKind(kind, id);
         // A film's or show's page does not page through its neighbours (a swipe is for books and albums).

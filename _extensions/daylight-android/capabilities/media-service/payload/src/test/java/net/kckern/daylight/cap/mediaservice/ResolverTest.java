@@ -294,4 +294,42 @@ public class ResolverTest {
         } catch (IllegalArgumentException nothingPlays) { /* expected */ }
         assertTrue("the interrupt is kept, not swallowed", Thread.interrupted());
     }
+
+    /** The real queue answer lists a season unwatched first, then watched by recency, with no startIndex (QueueService.resolveQueue). */
+    private static final String PART_WATCHED = "{\"items\":["
+            + ep(45, 5, true) + "," + ep(46, 6, false) + "," + ep(47, 7, false) + "," + ep(41, 1, true) + "," + ep(44, 4, true) + "]}";
+
+    private static String ep(int id, int n, boolean watched) {
+        return "{\"contentId\":\"plex:" + id + "\",\"title\":\"E" + n + "\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/s/" + id + "\","
+                + "\"parentIndex\":1,\"itemIndex\":" + n + ",\"duration\":1500}";
+    }
+
+    @Test public void anEpisodeQueuesItsSeasonInEpisodeOrderAndStartsAtTheTappedOne() throws Exception {
+        api.responses.put("queueUnfiltered plex:70", PART_WATCHED);
+        Resolver.Resolved r = Resolver.resolve(Arrays.asList("p:plex:46|plex:70"), -1, false, api, backend, "s", false, true);
+        assertEquals(Arrays.asList("plex:41", "plex:44", "plex:45", "plex:46", "plex:47"), ids(r));
+        assertEquals("E6 is where it starts, and E7 follows it, never the watched ones by recency", "plex:46", r.tracks.get(r.startIndex).id);
+    }
+
+    @Test public void aWatchedEpisodeStillPlaysOnThroughTheRestOfTheSeason() throws Exception {
+        api.responses.put("queueUnfiltered plex:70", PART_WATCHED);
+        Resolver.Resolved r = Resolver.resolve(Arrays.asList("p:plex:44|plex:70"), -1, false, api, backend, "s", false, true);
+        assertEquals("plex:44", r.tracks.get(r.startIndex).id);
+        assertEquals("plex:47", r.tracks.get(r.tracks.size() - 1).id);
+    }
+
+    @Test public void aQueueWithNoEpisodeNumbersIsLeftInTheBackendsOrder() throws Exception {
+        api.responses.put("queueUnfiltered plex:60", SEASON);
+        Resolver.Resolved r = Resolver.resolve(Arrays.asList("p:plex:42|plex:60"), -1, false, api, backend, "s", false, true);
+        assertEquals(Arrays.asList("plex:41", "plex:42"), ids(r));
+        assertEquals(1, r.startIndex);
+    }
+
+    @Test public void anEpisodeIsFoundThroughTheFallbackWithoutTheVideoFlag() throws Exception {
+        api.responses.put("queue plex:70", "{\"items\":[]}");
+        api.responses.put("queueUnfiltered plex:70", PART_WATCHED);
+        Resolver.Resolved r = resolve("p:plex:46|plex:70");
+        assertEquals("plex:46", r.tracks.get(r.startIndex).id);
+        assertEquals(5, r.tracks.size());
+    }
 }

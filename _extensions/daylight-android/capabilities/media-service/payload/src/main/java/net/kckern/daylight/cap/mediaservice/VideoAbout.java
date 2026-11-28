@@ -12,7 +12,8 @@ import org.json.JSONObject;
  * page never says "null" or "0". Pure.
  *
  * <p>{title, kind?, summary?, year?, durationSec?, runtime?, rating?, contentRating?, art?, show?,
- * season?, episode?, children?, watched, resumeSec?}.
+ * season?, episode?, children? (a season's episodes), seasons? (a show's), watched? and resumeSec? only when the
+ * answer has any watch state}.
  */
 final class VideoAbout {
     private VideoAbout() { }
@@ -23,7 +24,7 @@ final class VideoAbout {
 
     static JSONObject of(JSONObject info, Backend backend) throws JSONException {
         JSONObject out = new JSONObject();
-        if (info == null) return out.put("watched", false);
+        if (info == null) return out;
         JSONObject meta = info.optJSONObject("metadata");
         String title = Json.str(info, "title");
         if (!title.isEmpty()) out.put("title", title);
@@ -50,11 +51,26 @@ final class VideoAbout {
         if (season > 0 && "episode".equals(kind)) out.put("season", season);
         int episode = Math.max(info.optInt("itemIndex", 0), meta == null ? 0 : meta.optInt("itemIndex", 0));
         if (episode > 0 && "episode".equals(kind)) out.put("episode", episode);
-        int children = Math.max(info.optInt("childCount", 0), meta == null ? 0 : meta.optInt("childCount", 0));
-        if (children > 0) out.put("children", children);
-        out.put("watched", VideoRows.watched(info) || (meta != null && VideoRows.watched(meta)));
-        long place = Math.round(Math.max(info.optDouble("watchSeconds", 0), meta == null ? 0 : meta.optDouble("watchSeconds", 0)));
-        if (place > 0 && !out.getBoolean("watched")) out.put("resumeSec", place);
+        // A show's childCount is its episodes; its seasons are metadata.seasonCount (the info path only).
+        // A season's childCount is its episodes, which is right.
+        if ("show".equals(kind)) {
+            int seasons = Math.max(info.optInt("seasonCount", 0), meta == null ? 0 : meta.optInt("seasonCount", 0));
+            if (seasons > 0) out.put("seasons", seasons);
+        } else {
+            int children = Math.max(info.optInt("childCount", 0), meta == null ? 0 : meta.optInt("childCount", 0));
+            if (children > 0) out.put("children", children);
+        }
+        // Watch state only when the answer has any: the info route has none, and "unknown" must not read as
+        // "not watched" (the page takes it from the row it was opened from).
+        JSONObject merged = new JSONObject();
+        if (meta != null) for (java.util.Iterator<String> k = meta.keys(); k.hasNext(); ) { String key = k.next(); merged.put(key, meta.get(key)); }
+        for (java.util.Iterator<String> k = info.keys(); k.hasNext(); ) { String key = k.next(); if (!"metadata".equals(key)) merged.put(key, info.get(key)); }
+        if (VideoRows.saysWatching(merged)) {
+            boolean watched = VideoRows.watched(merged);
+            out.put("watched", watched);
+            long place = VideoRows.resumeSec(merged);
+            if (place > 0) out.put("resumeSec", place);
+        }
         return out;
     }
 }

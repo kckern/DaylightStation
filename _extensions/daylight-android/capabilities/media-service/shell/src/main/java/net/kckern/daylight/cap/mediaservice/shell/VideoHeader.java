@@ -13,7 +13,13 @@ final class VideoHeader {
 
     private VideoHeader() { }
 
-    static String byLine(String kind, String rowWords, JSONObject about) {
+    static String byLine(String kind, String rowWords, JSONObject about) { return byLine(kind, rowWords, about, 0); }
+
+    /**
+     * {@code loadedSeasons}: the season rows the show's page has loaded, the count when home's
+     * info has none (Plex's childCount on a show is its episodes, never its seasons).
+     */
+    static String byLine(String kind, String rowWords, JSONObject about, int loadedSeasons) {
         String fallback = withoutWatched(rowWords == null ? "" : rowWords);
         if (about == null) return fallback;
         StringBuilder out = new StringBuilder();
@@ -25,15 +31,15 @@ final class VideoHeader {
         }
         join(out, about.optString("year", ""));
         if ("show".equals(k)) {
-            int n = about.optInt("children", 0);
+            int n = about.optInt("seasons", loadedSeasons);
             if (n > 0) join(out, n + (n == 1 ? " season" : " seasons"));
         } else if ("season".equals(k)) {
             return fallback.isEmpty() ? episodes(about.optInt("children", 0)) : fallback;
         } else {
             join(out, about.optString("runtime", ""));
         }
+        // The content rating ("PG") says what it is; a bare audience score ("7.4") says nothing without its scale.
         join(out, about.optString("contentRating", ""));
-        join(out, about.optString("rating", ""));
         return out.length() == 0 ? fallback : out.toString();
     }
 
@@ -51,8 +57,25 @@ final class VideoHeader {
     }
 
     /** Whether the page says Resume: home knows a place in it and it is not marked watched. */
-    static boolean started(JSONObject about) {
-        return about != null && about.optLong("resumeSec", 0) > 0 && !about.optBoolean("watched", false);
+    static boolean started(JSONObject about) { return started(about, false, 0); }
+
+    /**
+     * The page's state from the row it was opened from ({@code rowWatched}, {@code rowResumeSec}: the list
+     * route's watch fields) until the about says otherwise: the about overrides only what it actually has
+     * (home's info route carries no watch state at all, so an about without it never means "not watched").
+     */
+    static boolean watched(JSONObject about, boolean rowWatched) {
+        return about != null && about.has("watched") ? about.optBoolean("watched", false) : rowWatched;
+    }
+
+    static long resumeSec(JSONObject about, long rowResumeSec, boolean watched) {
+        if (watched) return 0;
+        long own = about == null ? 0 : about.optLong("resumeSec", 0);
+        return own > 0 ? own : Math.max(0, rowResumeSec);
+    }
+
+    static boolean started(JSONObject about, boolean rowWatched, long rowResumeSec) {
+        return resumeSec(about, rowResumeSec, watched(about, rowWatched)) > 0;
     }
 
     /** A row's words with the Watched mark put on or taken off (after Mark watched / unwatched, before home is asked again). */

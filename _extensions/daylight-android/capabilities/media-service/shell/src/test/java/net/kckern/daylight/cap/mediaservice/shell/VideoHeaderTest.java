@@ -8,9 +8,9 @@ import org.junit.Test;
 public class VideoHeaderTest {
     private static final String DOT = " · ";
 
-    @Test public void aMoviesByLineIsYearRuntimeRatings() throws Exception {
+    @Test public void aMoviesByLineIsYearRuntimeAndContentRatingNeverABareNumber() throws Exception {
         JSONObject about = new JSONObject().put("year", "2011").put("runtime", "1 h 42 min").put("contentRating", "PG").put("rating", "7.4");
-        assertEquals("2011" + DOT + "1 h 42 min" + DOT + "PG" + DOT + "7.4", VideoHeader.byLine("movie", "row words", about));
+        assertEquals("2011" + DOT + "1 h 42 min" + DOT + "PG", VideoHeader.byLine("movie", "row words", about));
     }
 
     @Test public void anEpisodesByLineNamesItsShowAndPlace() throws Exception {
@@ -18,10 +18,29 @@ public class VideoHeaderTest {
         assertEquals("Sample Show" + DOT + "S1 E3" + DOT + "2009" + DOT + "42 min", VideoHeader.byLine("episode", "", about));
     }
 
-    @Test public void aShowsByLineCountsItsSeasons() throws Exception {
-        JSONObject about = new JSONObject().put("year", "2008").put("children", 3);
+    @Test public void aShowsByLineCountsItsSeasonsFromTheSeasonCountOrTheLoadedRows() throws Exception {
+        JSONObject about = new JSONObject().put("year", "2008").put("seasons", 3);
         assertEquals("2008" + DOT + "3 seasons", VideoHeader.byLine("show", "", about));
-        assertEquals("1 season", VideoHeader.byLine("show", "", new JSONObject().put("children", 1)));
+        assertEquals("1 season", VideoHeader.byLine("show", "", new JSONObject().put("seasons", 1)));
+        assertEquals("the loaded season rows when home gave no count", "2008" + DOT + "2 seasons",
+                VideoHeader.byLine("show", "", new JSONObject().put("year", "2008"), 2));
+    }
+
+    /** childCount on a show is its episodes: never printed as seasons. */
+    @Test public void aShowsChildrenAreNeverSaidAsSeasons() throws Exception {
+        assertEquals("2008", VideoHeader.byLine("show", "", new JSONObject().put("year", "2008").put("children", 62)));
+    }
+
+    @Test public void watchedAndAPlaceComeFromTheRowUntilTheAboutHasThem() throws Exception {
+        assertTrue(VideoHeader.watched(null, true));
+        assertTrue("an about that says nothing leaves the row's word", VideoHeader.watched(new JSONObject().put("year", "2011"), true));
+        assertFalse("an about that says so wins", VideoHeader.watched(new JSONObject().put("watched", false), true));
+        assertEquals(900, VideoHeader.resumeSec(null, 900, false));
+        assertEquals(1200, VideoHeader.resumeSec(new JSONObject().put("resumeSec", 1200), 900, false));
+        assertEquals("a watched item has no place", 0, VideoHeader.resumeSec(null, 900, true));
+        assertTrue(VideoHeader.started(null, false, 900));
+        assertFalse(VideoHeader.started(null, true, 900));
+        assertFalse(VideoHeader.started(null, false, 0));
     }
 
     @Test public void aSeasonsByLineIsItsRowWords() throws Exception {

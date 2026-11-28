@@ -140,7 +140,8 @@ final class BrowseTree {
                 if (duration > 0) f.put("durationSec", duration);
                 f.put("kind", kind).put("video", true).put("watched", VideoRows.watched(item))
                         .put("spoken", VideoRows.spoken(kind, title, item));
-                if ("season".equals(kind)) f.put("season", VideoRows.seasonNumber(item));
+                // No number is no fact: the "Season N" title rule gives 0 for a retitled season (Plex sends no itemIndex).
+                if ("season".equals(kind) && VideoRows.seasonNumber(item) > 0) f.put("season", VideoRows.seasonNumber(item));
                 if ("episode".equals(kind)) {
                     if (item.optInt("parentIndex", 0) > 0) f.put("season", item.optInt("parentIndex"));
                     if (item.optInt("itemIndex", 0) > 0) f.put("episode", item.optInt("itemIndex"));
@@ -149,8 +150,8 @@ final class BrowseTree {
                 }
                 int count = item.optInt("childCount", item.optInt("leafCount", 0));
                 if (container && count > 0) f.put("trackCount", count);
-                long place = item.optLong("watchSeconds", 0);
-                if (place > 0 && !VideoRows.watched(item)) f.put("resumeSec", place);
+                long place = VideoRows.resumeSec(item);
+                if (place > 0) f.put("resumeSec", place);
                 n.facts = f;
             } catch (JSONException impossible) {
                 continue;

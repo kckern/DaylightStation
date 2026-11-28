@@ -50,10 +50,30 @@ public class VideoRowsTest {
         assertEquals("", VideoRows.line("movie", new JSONObject()));
     }
 
-    @Test public void aShowLineIsYearThenItsSeasons() throws Exception {
-        assertEquals("2008 · 3 seasons", VideoRows.line("show", new JSONObject().put("year", 2008).put("childCount", 3)));
-        assertEquals("1 season", VideoRows.line("show", new JSONObject().put("childCount", 1)));
+    /** Plex gives a show's childCount as its EPISODES (leafCount || childCount), so a show row says episodes, never seasons. */
+    @Test public void aShowLineIsYearThenItsEpisodes() throws Exception {
+        assertEquals("2008 · 62 episodes", VideoRows.line("show", new JSONObject().put("year", 2008).put("childCount", 62)));
+        assertEquals("1 episode", VideoRows.line("show", new JSONObject().put("childCount", 1)));
         assertEquals("", VideoRows.line("show", new JSONObject()));
+    }
+
+    /** What the list route really copies onto a row: watchProgress (percent), watchSeconds, watchedDate; never watched or isWatched for Plex. */
+    @Test public void watchedFromTheRealListRowShape() throws Exception {
+        assertTrue(VideoRows.watched(new JSONObject().put("watchProgress", 95)));
+        assertTrue("90 is the backend's own line", VideoRows.watched(new JSONObject().put("watchProgress", 90)));
+        assertFalse(VideoRows.watched(new JSONObject().put("watchProgress", 40).put("playCount", 0)));
+        assertTrue("a date and no progress at all", VideoRows.watched(new JSONObject().put("watchedDate", "2026-10-01")));
+        assertFalse("a date on a part-watched item is only a hint", VideoRows.watched(new JSONObject().put("watchProgress", 40).put("watchedDate", "2026-10-01")));
+        assertFalse(VideoRows.watched(new JSONObject().put("watchedDate", JSONObject.NULL)));
+    }
+
+    @Test public void aPlaceToResumeFromSecondsOrFromThePercent() throws Exception {
+        assertEquals(1500, VideoRows.resumeSec(new JSONObject().put("watchSeconds", 1500).put("duration", 6000)));
+        assertEquals("percent of the duration when there are no seconds", 1500,
+                VideoRows.resumeSec(new JSONObject().put("watchProgress", 25).put("duration", 6000)));
+        assertEquals("a watched item has no place", 0, VideoRows.resumeSec(new JSONObject().put("watchProgress", 95).put("watchSeconds", 5700).put("duration", 6000)));
+        assertEquals("no duration, no seconds, no place", 0, VideoRows.resumeSec(new JSONObject().put("watchProgress", 25)));
+        assertEquals(0, VideoRows.resumeSec(new JSONObject()));
     }
 
     @Test public void aSeasonLineCountsItsEpisodes() throws Exception {

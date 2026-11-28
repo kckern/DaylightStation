@@ -986,26 +986,35 @@ public class MediaServiceCapabilityTest {
 
     @Test public void thePhonesLibraryListsMoviesAndShowsByTheirSectionType() throws Exception {
         videoLibraries();
-        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library")).body.getJSONArray("items");
+        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library").put("surface", "phone")).body.getJSONArray("items");
         java.util.List<String> got = new ArrayList<>();
         for (int i = 0; i < items.length(); i++) got.add(items.getJSONObject(i).getString("kind") + "=" + items.getJSONObject(i).getString("title"));
         assertEquals(java.util.Arrays.asList("library=Music", "library-movies=Films", "library-shows=Series", "lists=Playlists"), got);
         assertEquals("c:plex:library/sections/3/all", items.getJSONObject(1).getString("id"));
     }
 
-    @Test public void theCarsSurfaceNeverListsVideoLibraries() throws Exception {
+    @Test public void theCarsSurfaceAndACallerThatNamesNoneNeverListVideoLibraries() throws Exception {
         videoLibraries();
-        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library").put("surface", "car")).body.getJSONArray("items");
-        for (int i = 0; i < items.length(); i++) assertFalse(items.getJSONObject(i).getString("kind").startsWith("library-m") || items.getJSONObject(i).getString("kind").equals("library-shows"));
-        assertEquals(2, items.length());
+        for (JSONObject request : new JSONObject[] { new JSONObject().put("op", "library").put("surface", "car"), new JSONObject().put("op", "library") }) {
+            org.json.JSONArray items = cap.call(request).body.getJSONArray("items");
+            java.util.List<String> kinds = new ArrayList<>();
+            for (int i = 0; i < items.length(); i++) kinds.add(items.getJSONObject(i).getString("kind"));
+            assertEquals(java.util.Arrays.asList("library", "lists"), kinds);
+        }
+    }
+
+    @Test public void theVideoLibrariesAreAskedOnceNotTwice() throws Exception {
+        videoLibraries();
+        cap.call(new JSONObject().put("op", "library").put("surface", "phone"));
+        assertEquals(1, java.util.Collections.frequency(api.calls, "libraries"));
     }
 
     @Test public void theLibraryStillListsAudioWhenHomeCannotListVideoLibraries() throws Exception {
         videoLibraries();
         api.responses.remove("libraries");
-        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library")).body.getJSONArray("items");
+        org.json.JSONArray items = cap.call(new JSONObject().put("op", "library").put("surface", "phone")).body.getJSONArray("items");
         assertEquals(2, items.length());
-        assertFalse(cap.call(new JSONObject().put("op", "library")).body.getBoolean("offline"));
+        assertFalse(cap.call(new JSONObject().put("op", "library").put("surface", "phone")).body.getBoolean("offline"));
     }
 
     @Test public void aVideoLevelIsAskedAsVideoAndTheAudioLevelOfTheSameIdStaysAudio() throws Exception {
@@ -1155,5 +1164,42 @@ public class MediaServiceCapabilityTest {
         api.responses.put("audioLibraries", "{\"items\":[]}");
         api.responses.put("search sample 60", HUB);
         assertEquals(0, cap.call(new JSONObject().put("op", "lookup").put("query", "sample")).body.getJSONArray("groups").length());
+    }
+
+    /** The info route has no watch state: the page header must not claim "not watched" or "no place" from it. */
+    @Test public void aVideosAboutFromInfoWithNoWatchStateLeavesItOut() throws Exception {
+        api.responses.put("info plex:101", "{\"contentId\":\"plex:101\",\"id\":\"plex:101\",\"type\":\"movie\",\"title\":\"Sample Film\",\"duration\":6120,"
+                + "\"metadata\":{\"type\":\"movie\",\"summary\":\"A short plot.\",\"year\":2011}}");
+        JSONObject about = cap.call(new JSONObject().put("op", "about").put("id", "plex:101").put("video", true)).body.getJSONObject("about");
+        assertFalse(about.has("watched"));
+        assertFalse(about.has("resumeSec"));
+    }
+
+    @Test public void aMarkMakesTheVideoLevelsAskHomeAgain() throws Exception {
+        api.responses.put("list plex:library/sections/3/all 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"itemType\":\"leaf\",\"type\":\"movie\"}]}");
+        JSONObject browse = new JSONObject().put("op", "browse").put("parent", "c:plex:library/sections/3/all").put("kind", "library-movies");
+        cap.call(browse);
+        cap.call(browse);
+        assertEquals("held for a minute", 1, java.util.Collections.frequency(api.calls, "list plex:library/sections/3/all 50 0"));
+        cap.call(new JSONObject().put("op", "mark-finished").put("ids", new org.json.JSONArray().put("plex:101")).put("finished", true));
+        cap.call(browse);
+        assertEquals("a mark makes the held levels stale", 2, java.util.Collections.frequency(api.calls, "list plex:library/sections/3/all 50 0"));
+    }
+
+    @Test public void aVideoLevelIsNeverServedStaleWhenHomeIsAway() throws Exception {
+        api.responses.put("list plex:library/sections/3/all 50 0", "{\"total\":1,\"items\":[{\"id\":\"plex:101\",\"title\":\"Sample Film\",\"itemType\":\"leaf\",\"type\":\"movie\"}]}");
+        JSONObject browse = new JSONObject().put("op", "browse").put("parent", "c:plex:library/sections/3/all").put("kind", "library-movies");
+        assertEquals(200, cap.call(browse).status);
+        now += 120_000;
+        api.down = true;
+        assertEquals("an answer gone stale is not shown as if it were now", 502, cap.call(browse).status);
+    }
+
+    @Test public void anEpisodeRowsAddToQueueResolvesThroughTheUnfilteredFallback() throws Exception {
+        api.responses.put("queue plex:301", "{\"items\":[]}");
+        api.responses.put("queueUnfiltered plex:301", "{\"items\":[{\"contentId\":\"plex:401\",\"title\":\"E1\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/s/401\",\"parentIndex\":1,\"itemIndex\":1}]}");
+        JSONObject r = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("p:plex:401|plex:301"))).body;
+        assertEquals("plex:401", r.getJSONArray("tracks").getJSONObject(0).getString("id"));
+        assertTrue(r.getJSONArray("tracks").getJSONObject(0).getBoolean("video"));
     }
 }

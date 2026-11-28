@@ -66,4 +66,28 @@ public class BrowseCacheTest {
         assertTrue(BrowseCache.cacheable(MediaId.Kind.RECENT));
         assertTrue(BrowseCache.cacheable(MediaId.Kind.CONTAINER));
     }
+
+    /** A video level shows what watched means now: never an old answer standing in for a failed one. */
+    @Test public void aVideoLevelIsNeverServedStaleOnAFailure() throws Exception {
+        load("v|library-movies|c:plex:3", 0);
+        down = true;
+        try { load("v|library-movies|c:plex:3", 600_000); fail("a stale video level must not stand in"); }
+        catch (IOException expected) { assertEquals("no route to host", expected.getMessage()); }
+        down = false;
+        String first = load("recent", 0).get(0).title;
+        down = true;
+        assertEquals("audio levels still do", first, load("recent", 600_000).get(0).title);
+    }
+
+    @Test public void theVideoLevelsCanBeDroppedAfterAMarkAndTheRestStay() throws Exception {
+        down = false;
+        load("v|show|c:plex:2", 0);
+        load("recent", 0);
+        int before = loads;
+        cache.invalidatePrefix("v|");
+        load("recent", 1000);
+        assertEquals("recent was kept", before, loads);
+        load("v|show|c:plex:2", 1000);
+        assertEquals("the video level was asked again", before + 1, loads);
+    }
 }

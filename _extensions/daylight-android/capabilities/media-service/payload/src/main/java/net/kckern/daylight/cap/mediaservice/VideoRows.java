@@ -44,11 +44,43 @@ final class VideoRows {
         return episode > 0 ? "E" + episode : "";
     }
 
-    /** Watched: home's flag, else a play count above zero. */
+    /** Home's own line: a percent watched at or above this is watched (the media app's, and the list route's watchProgress). */
+    static final int WATCHED_PERCENT = 90;
+
+    /**
+     * Watched, from what a list row really carries: the household's {@code watchProgress} (a percent;
+     * 90 and up is watched) and {@code watchedDate}, with {@code isWatched}, {@code watched} and a
+     * {@code playCount} above zero for sources that set them (a Plex item has playCount 0 and no
+     * isWatched). A date is only a hint, and only when there is no percent: a part-watched item has one too.
+     */
     static boolean watched(JSONObject item) {
         if (item == null) return false;
-        if (item.optBoolean("isWatched", false)) return true;
-        return item.optInt("playCount", 0) > 0;
+        if (item.optBoolean("isWatched", false) || item.optBoolean("watched", false)) return true;
+        if (item.optInt("playCount", 0) > 0) return true;
+        if (item.has("watchProgress") && !item.isNull("watchProgress")) return item.optDouble("watchProgress", 0) >= WATCHED_PERCENT;
+        return !Json.str(item, "watchedDate").isEmpty();
+    }
+
+    /**
+     * Where to resume, in seconds, or 0: {@code watchSeconds} when the row has it, else its
+     * {@code watchProgress} percent of the duration. Nothing for a watched item or one barely begun.
+     */
+    static long resumeSec(JSONObject item) {
+        if (item == null || watched(item)) return 0;
+        long seconds = Math.round(item.optDouble("watchSeconds", 0));
+        if (seconds > 0) return seconds;
+        double percent = item.optDouble("watchProgress", 0), duration = item.optDouble("duration", 0);
+        if (percent > 0 && duration > 0 && !Double.isNaN(percent) && !Double.isNaN(duration)) return Math.round(percent * duration / 100.0);
+        return 0;
+    }
+
+    /** Whether the item says anything about watching at all (so "not known" is never drawn as "not watched"). */
+    static boolean saysWatching(JSONObject item) {
+        if (item == null) return false;
+        for (String key : new String[] { "watched", "isWatched", "playCount", "watchProgress", "watchSeconds", "watchedDate" }) {
+            if (item.has(key) && !item.isNull(key)) return true;
+        }
+        return false;
     }
 
     /** A season's number: its own index, else the number in "Season 3", else 0 (Specials). */
@@ -76,8 +108,9 @@ final class VideoRows {
                 break;
             case "show": {
                 join(out, year(item));
-                int seasons = item.optInt("childCount", 0);
-                if (seasons > 0) join(out, plural(seasons, "season", "seasons"));
+                // Plex counts a show's children as its episodes (leafCount || childCount), not its seasons.
+                int episodes = item.optInt("childCount", item.optInt("leafCount", 0));
+                if (episodes > 0) join(out, plural(episodes, "episode", "episodes"));
                 break;
             }
             case "season": {
