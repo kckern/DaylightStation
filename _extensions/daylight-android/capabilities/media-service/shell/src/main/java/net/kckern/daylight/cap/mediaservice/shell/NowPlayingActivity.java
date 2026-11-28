@@ -153,6 +153,9 @@ public class NowPlayingActivity extends Activity {
     /** An item this screen was opened to start on this phone (Starting.EXTRA_PLAY); sent once a controller connects. */
     private String playId;
     private boolean playShuffle;
+    /** With playId: it plays as video (Starting.EXTRA_VIDEO) and, when playAt is 0 or more, from that place in ms. */
+    private boolean playVideo;
+    private long playAt = -1;
     /** A screen's last answer from the picker (ScreenMemory's encoding), sent with the TARGET command. */
     private String pickedSnapshot;
     /** The status line shows the sleep timer: it is refreshed with the clock. */
@@ -459,8 +462,10 @@ public class NowPlayingActivity extends Activity {
         // Left before the controller connected (Back at once after a tap): the start still goes out.
         // A shared video that turned ready as the person left is not played behind their back.
         if (playId != null && ShareRun.isShareRequest(playId)) playId = null;
-        if (playId != null && !remote()) handOff(playId, playShuffle);
+        if (playId != null && !remote()) handOff(playId, playShuffle, playVideo, playAt);
         playId = null;
+        playVideo = false;
+        playAt = -1;
         main.removeCallbacks(ticker);
         main.removeCallbacks(reconnect);
         disconnect();
@@ -1523,6 +1528,7 @@ public class NowPlayingActivity extends Activity {
         shareAsked = false;
         // A play of the previous share still waiting for the controller must not start under this one.
         playId = ShareRun.supersede(playId);
+        if (playId == null) { playVideo = false; playAt = -1; }
         long now = SystemClock.elapsedRealtime();
         share = new ShareRun(s, now);
         if (!s.target.equals(target)) switchTo(s.target, nameOf(s.target), null);
@@ -1574,6 +1580,8 @@ public class NowPlayingActivity extends Activity {
                 refreshShareNote();
                 playId = run.mediaId();
                 playShuffle = false;
+                playVideo = false;
+                playAt = -1;
                 playPending();
                 break;
             case SCREEN_PLAYING:
@@ -1764,6 +1772,9 @@ public class NowPlayingActivity extends Activity {
         if (play && !s.mediaId.isEmpty() && !remote()) {
             playId = s.mediaId;
             playShuffle = shuffle;
+            // Continue watching's resume and Play from the start: the flag and the place come with the tap.
+            playVideo = intent.getBooleanExtra(Starting.EXTRA_VIDEO, false) && !shuffle;
+            playAt = intent.hasExtra(Starting.EXTRA_AT) ? intent.getLongExtra(Starting.EXTRA_AT, -1) : -1;
             playPending();
         }
         render();
@@ -1778,7 +1789,11 @@ public class NowPlayingActivity extends Activity {
         if (playId == null || remote() || c == null || !c.isConnected()) return;
         String id = playId;
         boolean shuffle = playShuffle;
+        boolean video = playVideo;
+        long at = playAt;
         playId = null;
+        playVideo = false;
+        playAt = -1;
         // What the player holds before this screen's own request is, by definition, the previous item.
         if (starting != null) {
             MediaItem held = c.getCurrentMediaItem();
@@ -1788,7 +1803,8 @@ public class NowPlayingActivity extends Activity {
         if (share != null) share.onPlayIssued(id);
         Log.i(TAG, "now playing: starting the tapped item here" + (shuffle ? ", shuffled" : ""));
         note("player.play-here", "shuffle", shuffle);
-        c.setMediaItem(playRequest(id, shuffle));
+        if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
+        else c.setMediaItem(playRequest(id, shuffle, video));
         c.prepare();
         c.play();
     }
@@ -1797,7 +1813,7 @@ public class NowPlayingActivity extends Activity {
      * Sends a start on a controller of its own, for a screen closed before its controller
      * connected: the tap is never dropped because the person went Back at once.
      */
-    private void handOff(String id, boolean shuffle) {
+    private void handOff(String id, boolean shuffle, boolean video, long at) {
         Log.i(TAG, "now playing closed before connecting: the start goes out anyway");
         try {
             Context app = getApplicationContext();
@@ -1806,7 +1822,8 @@ public class NowPlayingActivity extends Activity {
             f.addListener(() -> {
                 try {
                     MediaController c = f.get();
-                    c.setMediaItem(playRequest(id, shuffle));
+                    if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
+                    else c.setMediaItem(playRequest(id, shuffle, video));
                     c.prepare();
                     c.play();
                     // The commands are sent; releasing the controller does not stop the session's player.
@@ -2798,6 +2815,8 @@ public class NowPlayingActivity extends Activity {
         main.postDelayed(this::render, s.giveUpMs + 50);
         playId = mediaId;
         playShuffle = shuffle;
+        playVideo = false;
+        playAt = -1;
         playPending();
         render();
     }

@@ -81,6 +81,15 @@ interface MediaApi {
      * route answers 404 (Refused).
      */
     default JSONObject continueListening(int limit) throws Exception { throw new Refused("continue", 404); }
+    /**
+     * GET /api/v1/media/household/carry-on?limit=N: what this household left unfinished on any
+     * device, video and long audio mixed ({items:[{contentId, type, title, playhead, duration,
+     * percent, lastPlayed, thumbnail, parentTitle, parentIndex, grandparentTitle, itemIndex,
+     * parentId, finished, completedAt, reason, spots}], nowOn}); a next-episode offer has reason
+     * "next-episode". Continue watching keeps the movies and episodes (ContinueWatching). A home
+     * older than the route answers 404 (Refused).
+     */
+    default JSONObject carryOn(int limit) throws Exception { throw new Refused("carry-on", 404); }
     /** GET /api/v1/media/household/continue/review: the older entries (no listened time) still to decide. */
     default JSONObject continueReview() throws Exception { throw new Refused("continue review", 404); }
     /**

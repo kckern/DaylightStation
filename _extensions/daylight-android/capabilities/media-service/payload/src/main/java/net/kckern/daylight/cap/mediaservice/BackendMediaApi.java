@@ -141,6 +141,10 @@ final class BackendMediaApi implements MediaApi {
         return get("continue", "/api/v1/media/household/continue?limit=" + Math.max(1, Math.min(50, limit)));
     }
 
+    @Override public JSONObject carryOn(int limit) throws Exception {
+        return get("carry-on", "/api/v1/media/household/carry-on?limit=" + Math.max(1, Math.min(50, limit)));
+    }
+
     @Override public JSONObject continueReview() throws Exception {
         return get("continue review", "/api/v1/media/household/continue/review");
     }

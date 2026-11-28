@@ -478,6 +478,7 @@ public final class MediaServiceCapability implements Capability {
                     api.markWatched(cid, finished);
                     done++;
                 }
+                watching.clear();
                 return new Outcome(200, Replies.ok().put("marked", done));
             }
             if ("save-playlist".equals(op)) return savePlaylist(request);
@@ -572,6 +573,7 @@ public final class MediaServiceCapability implements Capability {
                 for (int i = 0; i < items.length() && i < limit; i++) cut.put(items.get(i));
                 return new Outcome(200, Replies.ok().put("items", cut).put("reviewCount", going.reviewCount).put("offline", offline));
             }
+            if ("continue-watching".equals(op)) return continueWatching(request);
             if ("continue-review".equals(op)) {
                 JSONObject answer = api.continueReview();
                 health.answered();
@@ -1792,8 +1794,60 @@ public final class MediaServiceCapability implements Capability {
         boolean hidden = request.optBoolean("hidden", true);
         if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", true));
         if (hidden) hides().hide(id, clock.getAsLong()); else hides().unhide(id, clock.getAsLong());
+        watching.clear();
         boolean sent = flushHides();
         return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", sent));
+    }
+
+    /** Home's last carry-on answer as video rows, for a minute (the Play tab asks on every open). */
+    static final class WatchingMemo {
+        static final long FRESH_MS = 60_000;
+        private JSONArray rows;
+        private long at;
+
+        synchronized void put(JSONArray rows, long now) { this.rows = rows; this.at = now; }
+
+        synchronized JSONArray get(long now) {
+            if (rows == null || now - at > FRESH_MS || now < at) { rows = null; return null; }
+            return rows;
+        }
+
+        synchronized void clear() { rows = null; }
+    }
+
+    private final WatchingMemo watching = new WatchingMemo();
+
+    /**
+     * Continue watching (Phase B2): the films and episodes left unfinished, from home's carry-on
+     * answer (ContinueWatching), newest first, minus what this phone hid and home has not heard.
+     * Video cannot play offline (D6), so offline, and on a 5xx, the answer is no rows with
+     * offline true (the page draws nothing); a home without the route is no rows, not offline.
+     * Anything else (a 4xx, a bug) is an error, never "nothing".
+     */
+    private Outcome continueWatching(JSONObject request) throws Exception {
+        int limit = Math.max(1, Math.min(12, request.optInt("limit", 6)));
+        flushHides();
+        JSONArray rows = watching.get(clock.getAsLong());
+        boolean offline = false;
+        if (rows == null) {
+            try {
+                rows = ContinueWatching.rows(api.carryOn(20), backend, 20);
+                health.answered();
+                watching.put(rows, clock.getAsLong());
+            } catch (MediaApi.Refused refused) {
+                if (refused.status == 404) rows = new JSONArray();
+                else if (refused.status >= 500) { health.failed(clock.getAsLong()); rows = new JSONArray(); offline = true; }
+                else throw refused;
+            } catch (java.io.IOException noHome) {
+                health.failed(clock.getAsLong());
+                rows = new JSONArray();
+                offline = true;
+            }
+        }
+        JSONArray shown = new JSONArray();
+        JSONArray visible = hides().filter(rows);
+        for (int i = 0; i < visible.length() && i < limit; i++) shown.put(visible.get(i));
+        return new Outcome(200, Replies.ok().put("items", shown).put("offline", offline));
     }
 
     /** Sends the hides home has not heard, oldest first; false when one is still waiting. */

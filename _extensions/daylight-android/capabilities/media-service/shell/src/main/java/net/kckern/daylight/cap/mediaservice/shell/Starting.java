@@ -24,6 +24,13 @@ final class Starting {
     static final String EXTRA_PLAY = "starting.play";
     /** With EXTRA_PLAY: the list is asked of home shuffled. */
     static final String EXTRA_SHUFFLE = "starting.shuffle";
+    /**
+     * With EXTRA_PLAY: the item is a film or an episode (Continue watching on the Play tab): the
+     * request carries the video flag (LibraryCallback.EXTRA_VIDEO), never a guess from the id.
+     */
+    static final String EXTRA_VIDEO = "starting.video";
+    /** With EXTRA_PLAY: start at this place, in milliseconds (0 = from the start); absent = where home says it was left. */
+    static final String EXTRA_AT = "starting.at";
     /** The tapped item is long (a book, a talk): its chapter line is reserved from the first frame. */
     static final String EXTRA_LONG = "starting.long";
     /**

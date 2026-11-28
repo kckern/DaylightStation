@@ -72,6 +72,8 @@ public final class BrowseActivity extends Activity {
     static final String TAG = "Daylight-Media";
     static final String MODE_SEARCH = "search", MODE_LIBRARY = "library";
     static final String EXTRA_NEIGHBOURS = "neighbours", EXTRA_INDEX = "index", EXTRA_PAGES_IN = "pagesIn", EXTRA_SHOWN = "shownId";
+    /** A film's or an episode's page opened for Play on… (Continue watching's sheet): the screen picker is up at once. */
+    static final String EXTRA_PLAY_ON = "playOn";
     private static final int REQ_DETAIL = 41;
     private static final String PREFS = "daylight.browse";
     private static final int ROW_DP = 64;
@@ -215,6 +217,10 @@ public final class BrowseActivity extends Activity {
             if (q.isEmpty()) showRecent(); else runSearch(q);
         } else {
             startLevel();
+            if (saved == null && in.getBooleanExtra(EXTRA_PLAY_ON, false) && videoLeafPage()) {
+                in.removeExtra(EXTRA_PLAY_ON);
+                main.post(() -> { if (!isFinishing()) playOn(self(), title, subtitle, art); });
+            }
             String pagesIn = in.getStringExtra(EXTRA_PAGES_IN);
             if (!neighbours.pages() && pagesIn != null && detail()) loadNeighboursFrom(pagesIn);
         }

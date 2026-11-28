@@ -1565,6 +1565,27 @@ One screen, `BrowseActivity` (not exported), in three modes:
   list sources (Plex's audio playlists as **Playlists**, programs, watchlists, custom
   lists). Offline: what is kept, "Offline · showing what's on this phone" (or "Home
   isn't answering · …").
+- **Continue watching** (Play tab, under Continue listening): the films and episodes this
+  household started and did not finish, from `GET /api/v1/media/household/carry-on` (the
+  payload's `continue-watching`; `/household/continue` is long audio only). Carry-on mixes
+  long-audio rows (they carry a `playContentId` and a part) and next-episode offers
+  (`reason: next-episode`, no place, ordered by when the episode before it was finished):
+  only `type` movie or episode is kept, finished rows (`finished`, `completedAt`) are
+  dropped, newest first (the latest spot's `lastPlayed`, else the row's). Each row is flat:
+  a cover (an episode's 16:9 still, a film's poster), the title (a film's, or an episode's
+  show), "S1 E3 · 42 min left" ("S1 E4 · Up next" for an offer, with no bar) and a thin bar
+  from `playhead/duration` (or `percent`). A tap resumes at the place home holds, as video
+  (the explicit `video` flag, the Starting frame with the row's title and cover); an episode
+  plays inside its season when home names it. Press and hold, or TalkBack's "More options":
+  **Play from the start** · **Play on…** (the film's or episode's page with the screen picker
+  up) · **Mark watched** (`POST /api/v1/media/household/watched`; the row leaves at once and
+  comes back with a note if home did not take it) · **Remove from list** (the household's
+  removed list, `continue-hide`, with Undo for 6 s; the phone keeps a hide home has not heard
+  and the row stays gone). The rules differ from Continue listening on purpose: no listened
+  time and no 20-minute minimum; video never appears in Continue listening and audio never
+  here. Offline the section is not drawn at all (a video is not kept on the phone), and a
+  home older than the route draws none: never an empty heading and never an error line on
+  the Play tab.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the
@@ -1849,6 +1870,7 @@ reports its item again (`onStartCommand`), and the bar comes back.
 | `continue` `{limit}` | Continue listening (one row per book: `contentId` the book, `id` the play node of `playContentId`, `partIndex`/`partCount`, `remainingSec`, `legacy`) and `reviewCount`, without the phone's unsent hides | `GET /api/v1/media/household/continue` (an older home: `GET /api/v1/media/household/recent`) |
 | `continue-review` | The older entries (no listened time) to keep or clear | `GET /api/v1/media/household/continue/review` |
 | `continue-decide` `{contentId, decision: keep\|clear}` or `{all: true, decision: clear}` | One decision, or Clear all | `POST /api/v1/media/household/continue/review` |
+| `continue-watching` `{limit}` | Continue watching: the films and episodes of home's carry-on answer, newest first, as `{items:[{id, contentId, kind, video, title, subtitle, label?, episodeTitle?, left, leftSec, progress, playhead, duration, upNext, art?, spoken}], offline}`; no rows with `offline: true` when home is away (a transport failure or a 5xx), no rows and `offline: false` from a home without the route (404); answered from memory for a minute, and a hide or a mark makes the memory stale | `GET /api/v1/media/household/carry-on?limit=20` |
 | `continue-hide` `{contentId, hidden}` | `{hidden, sent}` | `POST`/`DELETE /api/v1/media/household/continue/hide` |
 | `book-finished` `{contentId, finished}` | `{marked, book, parts}` | `GET /api/v1/info`, `GET /api/v1/list`, `POST …/watched`, the hide |
 

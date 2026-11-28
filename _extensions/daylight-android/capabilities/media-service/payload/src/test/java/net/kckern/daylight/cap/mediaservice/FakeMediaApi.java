@@ -85,6 +85,11 @@ class FakeMediaApi implements MediaApi {
         if (hideStatus != 200) throw new Refused("continue hide", hideStatus);
         hides.add((hidden ? "+" : "-") + contentId);
     }
+    volatile int carryStatus;
+    @Override public JSONObject carryOn(int limit) throws Exception {
+        if (carryStatus > 0) { calls.add("carryOn " + limit); throw new Refused("carry-on", carryStatus); }
+        return answer("carry-on", "carryOn " + limit);
+    }
     volatile int continueStatus;
     volatile boolean continueBoom;
     @Override public JSONObject continueListening(int limit) throws Exception {
