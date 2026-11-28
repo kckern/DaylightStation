@@ -199,6 +199,12 @@ export function useScreenCommands(wsConfig, actionBus, screenId, controls = null
         bus.emit('media:seek-rel', withOrigin({ value, commandId }));
         return;
       }
+      // Playback speed: the playback owner applies it and acks by its outcome
+      // (refused for a live stream or an embed).
+      if (action === 'rate') {
+        bus.emit('media:set-rate', withOrigin({ value, commandId }));
+        return;
+      }
       // play | pause | stop | skipNext | skipPrev
       bus.emit('media:playback', withOrigin({
         command: action, commandId, ...(action === 'retry' ? { target: value } : {}),

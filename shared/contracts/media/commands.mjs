@@ -20,7 +20,18 @@ export const TRANSPORT_ACTIONS = Object.freeze([
   'goLive',
   // Retry a held renderer using the current owner's visit and action budget.
   'retry',
+  // Set the playback speed (`value`: isPlaybackRate). Refused for a live stream
+  // or an embed (RATE_UNSUPPORTED); published as snapshot.config.playbackRate.
+  'rate',
 ]);
+
+/** Playback speeds a remote may set: 0.5 to 2.0 in 0.05 steps. */
+export const PLAYBACK_RATE_MIN = 0.5;
+export const PLAYBACK_RATE_MAX = 2;
+export const PLAYBACK_RATE_STEP = 0.05;
+export const isPlaybackRate = (v) => typeof v === 'number' && Number.isFinite(v)
+  && v >= PLAYBACK_RATE_MIN - 1e-9 && v <= PLAYBACK_RATE_MAX + 1e-9
+  && Math.abs(v / PLAYBACK_RATE_STEP - Math.round(v / PLAYBACK_RATE_STEP)) < 1e-6;
 
 export const QUEUE_OPS = Object.freeze([
   'play-now', 'play-next', 'add-up-next', 'add',

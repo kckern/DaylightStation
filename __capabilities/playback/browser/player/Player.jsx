@@ -44,6 +44,7 @@ import { getTrackOwner, hasTrackOwners, subscribeTrackOwners } from './lib/track
 import { trackEngineFor } from './lib/engineTracks.js';
 import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection, sidecarFor } from './lib/playerTracks.js';
 import { subtitleDelivery } from '@shared-contracts/media/subtitles.mjs';
+import { isPlaybackRate } from '@shared-contracts/media/commands.mjs';
 import { SubtitleOverlay } from './components/SubtitleOverlay.jsx';
 import { usePlayerConfig } from './hooks/usePlayerConfig.js';
 import { useQualityLadder } from './hooks/useQualityLadder.js';
@@ -2756,7 +2757,8 @@ const Player = forwardRef(function Player(props, ref) {
     setVolume: setOwnerVolume,
     setPlaybackRate: setOwnerPlaybackRate,
     getVolume: () => sessionVolume,
-    getPlaybackRate: () => sessionPlaybackRate,
+    // What the element actually plays at (session > item > queue > 1).
+    getPlaybackRate: () => effectivePlaybackRate,
     getMediaElement: _getMediaElFallback,
     // What the installed intro holds this title's play request for, or null.
     getRequestHold: readRequestHold,
@@ -2898,7 +2900,7 @@ const Player = forwardRef(function Player(props, ref) {
         fromContentId: effectiveMeta?.contentId ?? effectiveMeta?.assetId ?? null,
       }, { level: 'info' });
     },
-  }), [recoveryIdentity, externalRecoveryIdentity, acceptRecoveryIntent, beginRecoveryVisit, isQueue, isShuffle, shuffleOn, repeatMode, advance, singleAdvance, rawJumpTo, sessionVolume, sessionPlaybackRate, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.assetId, effectiveMeta?.contentId, resilienceControllerRef, withTransport, queueSnapshot, playerInstanceId, queueShader, issueOwnerRevision, adoptQueueSnapshot, applyQueueSnapshot, setTargetTimeSeconds, setShader, setShaderUserCycled, inspectRendererBoundaryRequest, beginRendererBoundary, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, currentTrackState, forceSinglePlayerRemount, adoptSessionSnapshot, retryHeldPlayback, onDeck, playQueue]);
+  }), [recoveryIdentity, externalRecoveryIdentity, acceptRecoveryIntent, beginRecoveryVisit, isQueue, isShuffle, shuffleOn, repeatMode, advance, singleAdvance, rawJumpTo, sessionVolume, sessionPlaybackRate, effectivePlaybackRate, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.assetId, effectiveMeta?.contentId, resilienceControllerRef, withTransport, queueSnapshot, playerInstanceId, queueShader, issueOwnerRevision, adoptQueueSnapshot, applyQueueSnapshot, setTargetTimeSeconds, setShader, setShaderUserCycled, inspectRendererBoundaryRequest, beginRendererBoundary, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, currentTrackState, forceSinglePlayerRemount, adoptSessionSnapshot, retryHeldPlayback, onDeck, playQueue]);
 
   useEffect(() => () => {
     clearRemountTimer();
@@ -2961,6 +2963,27 @@ const Player = forwardRef(function Player(props, ref) {
           commandId: payload.commandId, code: result.code, error: 'This playback has no live edge to return to',
         });
       }
+      return;
+    }
+    if (op === 'set-rate') {
+      // A remote's speed (transport `rate`). The rate is the owner's session
+      // rate (kept per show/collection, else per queue or item), so a recovery
+      // remount of the same item keeps it. Acked by its outcome.
+      const fail = (code, error) => getActionBus().emit('command-handler-error', { commandId: payload.commandId, code, error });
+      if (!isPlaybackRate(payload.value)) return fail('INVALID_RATE', 'Playback speed must be from 0.5 to 2 in steps of 0.05');
+      const format = effectiveMeta?.format ?? activeSource?.format;
+      const mediaType = effectiveMeta?.mediaType ?? activeSource?.mediaType;
+      if (effectiveMeta?.isLive === true || activeSource?.isLive === true) {
+        playbackLog('remote-rate-refused', { reason: 'live', value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', 'Playback speed cannot change on a live stream');
+      }
+      if (format === 'webview' || mediaType === 'webview') {
+        playbackLog('remote-rate-refused', { reason: 'embed', value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', 'Playback speed cannot change on an embedded page');
+      }
+      setOwnerPlaybackRate(payload.value);
+      playbackLog('remote-rate-applied', { value: payload.value, contentId: effectiveMeta?.contentId ?? activeSource?.contentId ?? null }, { level: 'info' });
+      getActionBus().emit('media:session-control-applied', { commandId: payload.commandId });
       return;
     }
     if (op === 'skip-prev') {
@@ -3086,7 +3109,7 @@ const Player = forwardRef(function Player(props, ref) {
     }
 
     pushOnDeck(item, { displaceToQueue: !!onDeckCfg?.displace_to_queue });
-  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
+  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.format, effectiveMeta?.mediaType, effectiveMeta?.contentId, activeSource?.format, activeSource?.mediaType, activeSource?.contentId, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
 
   // Register once in mount order while the ref supplies the latest stateful
   // callback. Re-registering on every queue change would let a background

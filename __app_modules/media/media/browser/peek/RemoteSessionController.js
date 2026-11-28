@@ -387,6 +387,9 @@ export function createRemoteSessionController({
         logCommand('setVolume', clamped);
         return send('PUT', `${base}/volume`, { level: clamped }, 'setVolume');
       },
+      // Playback speed: transport `rate` (0.5..2 in 0.05 steps). The screen
+      // refuses a live stream or an embed with RATE_UNSUPPORTED.
+      setPlaybackRate: (rate) => transportPost('rate', rate),
     },
 
     // Screen session controls (P1, tech doc §4.9). Additive: published state
@@ -429,14 +432,20 @@ export function createRemoteSessionController({
 
     get capabilities() {
       const item = snapshot()?.currentItem;
-      const speed = { available: false, reason: `Playback speed is not supported by ${deviceId}` };
-      if (!item) return { seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed };
+      if (!item) {
+        return { seekable: false, live: false, reason: 'Nothing is playing', acked: true,
+          speed: { available: false, reason: 'Nothing is playing' } };
+      }
       if (item.isLive === true) {
         return {
           seekable: false, live: true,
-          reason: 'Live playback has no seekable position', acked: true, speed,
+          reason: 'Live playback has no seekable position', acked: true,
+          speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
         };
       }
+      const speed = item.format === 'webview'
+        ? { available: false, reason: 'Playback speed cannot change on an embedded page' }
+        : { available: true, reason: null };
       if (!Number.isFinite(item.duration) || item.duration <= 0) {
         return {
           seekable: false, live: false,

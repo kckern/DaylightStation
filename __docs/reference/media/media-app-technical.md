@@ -1309,10 +1309,23 @@ Drives transport on the remote session.
 
 **Request body:**
 ```json
-{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive",
+{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive" | "rate",
   "value": <number, optional>,
   "commandId": "<uuid>" }
 ```
+
+`rate` sets the playback speed: `value` is required, from 0.5 to 2 in steps of
+0.05 (`isPlaybackRate` in `shared/contracts/media/commands.mjs`); anything else
+is a 400. Example: `{ "action": "rate", "value": 1.5, "commandId": "<uuid>" }`.
+The screen applies it to its Player's session rate (`Player` `set-rate` op),
+which is kept per show or collection, else per queue item: a recovery remount
+of the same item keeps it, and a new item starts at its own rate. The ack comes
+from the outcome: a live stream or an embedded page answers `502`
+`RATE_UNSUPPORTED` ("Playback speed cannot change on a live stream" / "... on
+an embedded page"), no Player answers `PLAYBACK_OWNER_UNAVAILABLE`. The applied
+rate is published as `snapshot.config.playbackRate` (§9.2). The Media app's
+Remote offers Speed when `capabilities.speed.available` (an on-demand item that
+is not live or an embed).
 
 `goLive` (STEER.4a/AC3) takes no `value`: the screen moves its media element to
 its live edge (the furthest of the end of the last seekable range, the last
@@ -1980,8 +1993,8 @@ shape consumed by `useScreenCommands`):
 
 #### 6.2.1 `command: "transport"`
 ```json
-{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive",
-  "value": <number>,
+{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive" | "rate",
+  "value": <number>,     /* seekAbs/seekRel seconds; rate: 0.5..2 in 0.05 steps */
   "intent": "move",     /* optional: this stop takes playback to another screen */
   "keepMusic": true     /* optional boolean, `stop` only: the sender's explicit answer to
                            "Keep the music playing?" for a slideshow with music behind it */ }
@@ -2534,7 +2547,7 @@ Central portable type.
     "repeat": "off" | "one" | "all",
     "shader": "<string>" | null,
     "volume": <0..10002 int>,
-    "playbackRate": <float, default 1.0>
+    "playbackRate": <float, default 1.0>   /* the rate the media element plays at */
   },
   "meta": {
     "updatedAt": "<ISO-8601>",
@@ -2574,6 +2587,11 @@ their faces. Absent means nobody declared.
 - The relay passes `snapshot` through untouched; a field outside the snapshot
   would be dropped (`ClientIngressService`), and browser `currentItem` keeps
   only six fields — which is why `audience` lives here.
+
+**`config.playbackRate`** is the rate the screen's media element actually
+plays at (the Player's effective rate: a remote's `rate`, else the item's or
+queue's own, else 1). A remote shows it as the current speed and sets it with
+transport `rate` (§4.3).
 
 **A shared video still being fetched.** While a screen's intro holds a
 `share:<job>` title's play request (the video is still downloading; see

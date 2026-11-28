@@ -449,6 +449,19 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
     }
   }, []);
 
+  // A remote's playback speed (transport `rate`): the Player applies it and
+  // acks by its outcome (refused for a live stream or an embed).
+  const handleMediaSetRate = useCallback((payload) => {
+    if (!getPlayerQueueOpRegistry().dispatch({ op: 'set-rate', value: payload?.value, commandId: payload?.commandId })) {
+      logger().warn('media.set-rate.no-owner', { value: payload?.value ?? null });
+      getActionBus().emit('command-handler-error', {
+        commandId: payload?.commandId,
+        code: 'PLAYBACK_OWNER_UNAVAILABLE',
+        error: 'No playback owner is available to change the speed',
+      });
+    }
+  }, []);
+
   const handleMediaSeekAbs = useCallback((payload) => handleMediaSeek('seek-abs', payload), [handleMediaSeek]);
   const handleMediaSeekRel = useCallback((payload) => handleMediaSeek('seek-rel', payload), [handleMediaSeek]);
 
@@ -835,6 +848,7 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
   useScreenAction('media:seek-abs', handleMediaSeekAbs);
   useScreenAction('media:seek-rel', handleMediaSeekRel);
   useScreenAction('media:go-live', handleMediaGoLive);
+  useScreenAction('media:set-rate', handleMediaSetRate);
   useScreenAction('media:playback', handleMediaPlayback);
   useScreenAction('media:rate', handleMediaRate);
   useScreenAction('display:volume', handleVolume);

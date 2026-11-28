@@ -128,6 +128,20 @@ describe('command origin passthrough', () => {
     expect(sessionService.transport).not.toHaveBeenCalled();
   });
 
+  it('a rate sets the playback speed: 0.5..2 in 0.05 steps, anything else is a 400', async () => {
+    const sessionService = service();
+    const app = appWith({ sessionService });
+    const good = await request(app).post('/api/v1/device/tv-a/session/transport').send({ action: 'rate', value: 1.5, commandId: 'c1' });
+    expect(good.status).toBe(200);
+    expect(sessionService.transport).toHaveBeenCalledWith('tv-a', expect.objectContaining({ action: 'rate', value: 1.5, commandId: 'c1' }));
+    sessionService.transport.mockClear();
+    for (const value of [undefined, 3, 1.01, '1.5']) {
+      const bad = await request(app).post('/api/v1/device/tv-a/session/transport').send({ action: 'rate', value, commandId: 'c2' });
+      expect(bad.status).toBe(400);
+    }
+    expect(sessionService.transport).not.toHaveBeenCalled();
+  });
+
   it('falls back to the asking fleet device when no body origin is given', async () => {
     const sessionService = service();
     await request(appWith({ sessionService, deviceHeader: 'fleet:office-tv' }))
