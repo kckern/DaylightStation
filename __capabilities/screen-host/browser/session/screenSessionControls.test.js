@@ -331,6 +331,17 @@ describe('screen notes and Put it back (RQ-STEER-21)', () => {
     expect(labels).toEqual(['Moved by Office TV', 'Replaced by Bedtime']);
   });
 
+  it('a share from a phone is labelled as one, never "Replaced by Automation"', () => {
+    const { controls } = setup();
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000001' }, origin: { kind: 'share', device: 'phone', name: 'Sam' } });
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000002' }, origin: { kind: 'share', device: 'phone' } });
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000003' }, origin: { kind: 'share', device: 'phone', name: '4778f429-df3d-4e73-a483-c87db3335d15' } });
+    const notes = controls.toPublished().notes;
+    expect(notes.map((n) => n.label)).toEqual(['Shared from a phone', 'Shared from a phone', "Shared from Sam's phone"]);
+    expect(JSON.stringify(notes)).not.toMatch(/Automation|Replaced/);
+    expect(validateSessionControls(controls.toPublished()).valid).toBe(true);
+  });
+
   it('never names an origin by a machine id: a browser with no real name is "another device"', () => {
     const { controls } = setup();
     const uuid = '4778f429-df3d-4e73-a483-c87db3335d15';

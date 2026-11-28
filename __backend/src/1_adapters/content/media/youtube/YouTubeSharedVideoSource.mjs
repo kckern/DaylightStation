@@ -64,6 +64,19 @@ const seconds = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round
 /** The still every YouTube video has, from its id alone (no network call). */
 export const ytimgThumbnail = (videoId) => `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
+/**
+ * The thumbnail a job stores: a source's own only when it is already YouTube's (ytimg),
+ * since the relay serves only those hosts; a Piped proxy URL (its own host, maybe webp)
+ * becomes the id's ytimg still instead.
+ */
+export function storedThumbnail(raw, videoId) {
+  const kept = safeThumbnail(raw, videoId);
+  try {
+    const host = new URL(kept).hostname;
+    return host === 'ytimg.com' || host.endsWith('.ytimg.com') || host === 'img.youtube.com' ? kept : ytimgThumbnail(videoId);
+  } catch { return ytimgThumbnail(videoId); }
+}
+
 /** A host the phone cannot reach from outside the house: loopback, private ranges, `.local`, a bare name, an IPv6 literal. */
 export function isPrivateHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
@@ -221,7 +234,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     try {
       const got = await this.#oembed.get(id.value, { timeoutMs: Math.min(1500, Math.ceil(left)), signal: ctx.signal });
       if (!got?.title) return null;
-      return { title: clean(got.title), channel: clean(got.author), thumbnail: safeThumbnail(got.thumbnail, id.value), durationSec: null };
+      return { title: clean(got.title), channel: clean(got.author), thumbnail: storedThumbnail(got.thumbnail, id.value), durationSec: null };
     } catch (error) {
       this.#logger.debug?.('share.preview.oembed-failed', { videoId: id.value, error: error.message });
       return null;
@@ -256,7 +269,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
         if (meta?.title) {
           return {
             title: clean(meta.title), channel: clean(meta.uploader),
-            thumbnail: safeThumbnail(meta.thumbnailUrl, id.value), durationSec: seconds(meta.duration),
+            thumbnail: storedThumbnail(meta.thumbnailUrl, id.value), durationSec: seconds(meta.duration),
           };
         }
       } catch (error) {
@@ -266,7 +279,7 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     const info = await this.#describeWithYtdlp(id, ctx);
     if (info === BUSY) return BUSY;
     if (info?.title) {
-      return { title: clean(info.title), channel: clean(info.channel), thumbnail: safeThumbnail(info.thumbnail, id.value), durationSec: seconds(info.duration) };
+      return { title: clean(info.title), channel: clean(info.channel), thumbnail: storedThumbnail(info.thumbnail, id.value), durationSec: seconds(info.duration) };
     }
     return null;
   }

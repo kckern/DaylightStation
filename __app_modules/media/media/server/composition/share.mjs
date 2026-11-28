@@ -100,6 +100,10 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     logger,
     schedule: (fn, ms) => setTimeout(fn, ms).unref?.(),
     streamPlayable,
+    displayName: (username) => {
+      const profile = configService.getUserProfile?.(username);
+      return profile?.display_name || profile?.name || null;
+    },
     fetchImage: (url) => fetchShareImage(url, { allowHosts: pipedImageHosts }),
   });
 

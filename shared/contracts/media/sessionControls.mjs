@@ -73,7 +73,7 @@ export function validateSessionActionParams(params) {
 function validateOriginLike(origin, prefix, errors) {
   if (origin === null || origin === undefined) return;
   if (!isObj(origin)) { errors.push(`${prefix}: must be object or null`); return; }
-  if (!['device', 'routine', 'unknown'].includes(origin.kind)) errors.push(`${prefix}.kind: must be device|routine|unknown`);
+  if (!['device', 'routine', 'share', 'unknown'].includes(origin.kind)) errors.push(`${prefix}.kind: must be device|routine|share|unknown`);
 }
 
 function validatePosition(value, prefix, errors) {

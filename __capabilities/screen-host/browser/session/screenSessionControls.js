@@ -76,6 +76,15 @@ export function originLabel(origin) {
   return UNNAMED_ORIGIN;
 }
 
+/** The note for something a person shared from a phone: their name when known (never an id or "Automation"). */
+export function noteLabel(verb, origin) {
+  if (origin?.kind === 'share') {
+    const name = typeof origin.name === 'string' ? origin.name.trim() : '';
+    return name && !isMachineLabel(name) ? `Shared from ${name}'s phone` : 'Shared from a phone';
+  }
+  return `${verb} by ${originLabel(origin)}`;
+}
+
 const originKey = (origin) => `${origin?.kind ?? 'unknown'}:${origin?.id ?? origin?.name ?? ''}`;
 
 function currentEntry(snapshot) {
@@ -440,7 +449,7 @@ export function createScreenSessionControls({
       note = {
         id: `note-${at.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         kind, origin, originKey: originKey(origin), count: 1, at: iso(at),
-        label: `${NOTE_VERBS[kind]} by ${originLabel(origin)}`,
+        label: noteLabel(NOTE_VERBS[kind], origin),
       };
       state.notes = [note, ...state.notes].slice(0, MAX_NOTES);
     }

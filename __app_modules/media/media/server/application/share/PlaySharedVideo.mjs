@@ -25,6 +25,7 @@
  *   presentation(provider) -> { provider, logo, accent } for the scene, or null
  *   schedule(fn, ms) -> run fn once after ms (the composition's timer)
  *   streamPlayable(contentId) -> Promise<boolean>   (optional) can the PHONE play this stream? an embed cannot
+ *   displayName(username) -> string|null   (optional) the sharer's name for the screen's "Shared from ..." note
  *   fetchImage(url) -> Promise<{ contentType, body }|null>   (optional) relay of a job's own thumbnail
  *
  * Reference: __docs/reference/core/share.md
@@ -59,14 +60,15 @@ const FAILURES = Object.freeze(['unavailable', 'fetch-failed', 'screen-unreachab
 export class PlaySharedVideo {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
   #thumbs = new Map();
-  #thumbFlight = new Map(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
+  #thumbFlight = new Map();
+  #displayName; #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
 
   constructor({
     jobs, sources = [], screens, notify = async () => {}, presentation = () => null,
     logger = console, maxHeight = 1080, failureHoldMs = SHARE_FAILURE_HOLD_MS, stallMs = SHARE_STALL_MS,
     schedule, clock = Date.now, maxRetries = SHARE_MAX_RETRIES, maxLivePerUser = SHARE_MAX_LIVE_PER_USER,
-    streamPlayable = null, fetchImage = null,
+    streamPlayable = null, fetchImage = null, displayName = () => null,
   }) {
     if (!jobs || !screens?.load || typeof schedule !== 'function') {
       throw new Error('PlaySharedVideo requires jobs, screens and schedule');
@@ -87,6 +89,7 @@ export class PlaySharedVideo {
     this.#maxLive = maxLivePerUser;
     this.#streamPlayable = streamPlayable;
     this.#fetchImage = fetchImage;
+    this.#displayName = displayName;
   }
 
   get kind() { return 'video'; }
@@ -191,6 +194,16 @@ export class PlaySharedVideo {
    * `force` is for a screen just told to play this share that turned out to be no
    * longer wanted (its session may not report it yet).
    */
+  /**
+   * Who started this load, for the screen's own note: a share from a phone, never an
+   * "Automation" (what a load nobody names becomes). The sharer's name, when known.
+   */
+  #originOf(job) {
+    let name = null;
+    try { name = job.username ? this.#displayName(job.username) : null; } catch { name = null; }
+    return { kind: 'share', device: 'phone', ...(typeof name === 'string' && name.trim() ? { name: name.trim().slice(0, 80) } : {}) };
+  }
+
   #stopScreen(jobId, target, { force = false } = {}) {
     const stop = () => Promise.resolve(this.#screens.stop?.(target)).catch((e) => {
       this.#logger.warn?.('share.video.stop-failed', { jobId, error: e.message });
@@ -303,8 +316,19 @@ export class PlaySharedVideo {
     if (this.#thumbFlight.has(job.id)) return this.#thumbFlight.get(job.id);
     const flight = (async () => {
       let value = null;
-      try { value = (await this.#fetchImage(job.thumbnail)) || null; } catch (error) {
-        this.#logger.warn?.('share.video.thumbnail-failed', { jobId: job.id, error: String(error.message).slice(0, 100) });
+      const tryFetch = async (url) => {
+        try { return (await this.#fetchImage(url)) || null; } catch (error) {
+          this.#logger.warn?.('share.video.thumbnail-failed', { jobId: job.id, error: String(error.message).slice(0, 100) });
+          return null;
+        }
+      };
+      value = await tryFetch(job.thumbnail);
+      if (!value) {
+        // The stored thumbnail's host is not one the relay takes (a Piped proxy), or it failed:
+        // the source's own deterministic still stands in.
+        let still = null;
+        try { still = this.#sourceOf.get(job.id)?.fallbackThumbnail?.(job.sourceId) ?? null; } catch { still = null; }
+        if (still && still !== job.thumbnail) value = await tryFetch(still);
       }
       // A failure is remembered briefly too, so a loop on one job costs one fetch a minute.
       this.#thumbs.set(job.id, { at: this.#clock(), value });
@@ -410,7 +434,7 @@ export class PlaySharedVideo {
       return !now || now.generation !== generation || now.target !== target;
     };
     try {
-      const result = await this.#screens.load(target, { play: `share:${job.id}` });
+      const result = await this.#screens.load(target, { play: `share:${job.id}` }, { origin: this.#originOf(job) });
       if (stale()) {
         // The job is on another target now: this one's answer changes nothing. A screen
         // that did start is let go (it was only just told to play this share).

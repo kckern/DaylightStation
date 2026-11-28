@@ -37,7 +37,7 @@ describe('ShareContentSource', () => {
     expect(item.thumbnail).toBe('/api/v1/share/jobs/s000000000001/thumbnail');
     expect(item.duration).toBe(212);
     const bare = await source(job('downloading', { title: null, duration: null })).getItem('share:s000000000001');
-    expect(bare.title).toBe('Shared video');
+    expect(bare.title).toBe('Video');
   });
 
   it('a streaming share keeps the job\'s thumbnail over the stream\'s', async () => {
@@ -87,6 +87,18 @@ describe('ShareContentSource', () => {
     });
     it('a video or hls_video stream still plays on the phone', async () => {
       expect((await mk('phone', hls)).mediaUrl).toBe('https://cdn.example/v.m3u8');
+    });
+  });
+
+  describe('a title that is not known yet', () => {
+    it('is the service\'s name, never "Shared video"', async () => {
+      const item = await source(job('downloading', { title: null, provider: 'youtube' })).getItem('share:s000000000001');
+      expect(item.title).toBe('YouTube video');
+      expect((await source(job('downloading', { title: null, provider: 'other' })).getItem('share:s000000000001')).title).toBe('Video');
+    });
+    it('is the real title as soon as the job has it', async () => {
+      const item = await source(job('ready', { title: 'The real title', provider: 'youtube' })).getItem('share:s000000000001');
+      expect(item.title).toBe('The real title');
     });
   });
 });

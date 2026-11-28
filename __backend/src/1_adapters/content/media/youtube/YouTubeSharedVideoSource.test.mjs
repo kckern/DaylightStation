@@ -73,7 +73,8 @@ describe('YouTubeSharedVideoSource', () => {
 describe('YouTubeSharedVideoSource.preview', () => {
   const ID = 'dQw4w9WgXcQ';
   const META = { title: 'A title', uploader: 'A channel', thumbnailUrl: 'https://img.example/t.jpg', duration: 212 };
-  const PREVIEW = { title: 'A title', channel: 'A channel', thumbnail: 'https://img.example/t.jpg', durationSec: 212 };
+  // A source's own non-YouTube thumbnail (a Piped proxy) is stored as the id's ytimg still.
+  const PREVIEW = { title: 'A title', channel: 'A channel', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', durationSec: 212 };
   const make = ({ piped, ytdlp, now = () => 1_000, budgetMs = 3000 } = {}) => new YouTubeSharedVideoSource({
     fetcher: { fetch: vi.fn() },
     metadata: { piped, ytdlp },
@@ -93,7 +94,7 @@ describe('YouTubeSharedVideoSource.preview', () => {
   it('falls back to yt-dlp when Piped has nothing or throws', async () => {
     const ytdlp = { describe: vi.fn(async () => ({ title: 'T2', channel: 'C2', duration: 9, thumbnail: 'https://img.example/2.jpg' })) };
     for (const piped of [{ getVideoMeta: async () => null }, { getVideoMeta: async () => { throw new Error('down'); } }, null]) {
-      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: 'C2', thumbnail: 'https://img.example/2.jpg', durationSec: 9 });
+      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: 'C2', thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', durationSec: 9 });
     }
     expect(ytdlp.describe).toHaveBeenCalledWith('https://www.youtube.com/watch?v=dQw4w9WgXcQ', expect.objectContaining({ timeoutMs: expect.any(Number), signal: expect.any(AbortSignal) }));
   });

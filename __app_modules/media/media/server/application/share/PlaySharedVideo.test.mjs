@@ -24,17 +24,17 @@ function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration:
   };
 }
 
-function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser, streamPlayable, fetchImage } = {}) {
+function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true })), stop = vi.fn(async () => {}), notify = vi.fn(async () => {}), stallMs = 150_000, current = null, maxLivePerUser, streamPlayable, fetchImage, displayName } = {}) {
   // The fake session: what each screen was last told to play, unless a test says otherwise.
   const playing = {};
-  const loadAndNote = async (device, query) => { const r = await load(device, query); if (r?.ok !== false) playing[device] = query.play; return r; };
+  const loadAndNote = async (device, query, opts) => { const r = await load(device, query, opts); if (r?.ok !== false) playing[device] = query.play; return r; };
   let n = 0;
   let now = 1_000_000;
   const clock = () => now;
   const jobs = new ShareJobs({ clock, newId: () => `s${String(++n).padStart(12, '0')}` });
   const scheduled = [];
   const useCase = new PlaySharedVideo({
-    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}), ...(streamPlayable ? { streamPlayable } : {}), ...(fetchImage ? { fetchImage } : {}),
+    jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn(async (device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}), ...(streamPlayable ? { streamPlayable } : {}), ...(fetchImage ? { fetchImage } : {}), ...(displayName ? { displayName } : {}),
     presentation: (provider) => ({ provider, logo: `/logo/${provider}`, accent: null }),
     logger: quiet(), clock, stallMs,
     schedule: (fn, ms) => scheduled.push({ fn, ms }),
@@ -70,7 +70,7 @@ describe('PlaySharedVideo', () => {
     const { useCase, source, load } = build();
     const out = useCase.accept({ url: 'https://video.example/v/1', target: 'livingroom-tv', username: 'u' });
     expect(out).toEqual({ kind: 'video', provider: 'example', jobId: 's000000000001', target: 'livingroom-tv' });
-    expect(load).toHaveBeenCalledWith('livingroom-tv', { play: 'share:s000000000001' });
+    expect(load).toHaveBeenCalledWith('livingroom-tv', { play: 'share:s000000000001' }, { origin: { kind: 'share', device: 'phone' } });
     expect(source.fetch).toHaveBeenCalledWith('abc', expect.objectContaining({ name: 's000000000001' }));
     await flush();
     expect(await useCase.status(out.jobId)).toMatchObject({ state: 'downloading', progress: 0.6, provenance: { provider: 'example' } });
@@ -324,7 +324,7 @@ describe('PlaySharedVideo: phone target, failure codes, retry', () => {
       expect(source.fetch).toHaveBeenCalledTimes(1);
       await flush();
       expect(stop).toHaveBeenCalledWith('tv');
-      expect(load).toHaveBeenLastCalledWith('office', { play: `share:${jobId}` });
+      expect(load).toHaveBeenLastCalledWith('office', { play: `share:${jobId}` }, expect.objectContaining({ origin: expect.objectContaining({ kind: 'share' }) }));
       expect((await useCase.status(jobId)).target).toBe('office');
     });
 
@@ -727,5 +727,35 @@ describe('PlaySharedVideo.thumbnail: failures and sharing', () => {
     const results = await Promise.all(all);
     expect(fetchImage).toHaveBeenCalledTimes(1);
     expect(results.every((r) => r?.contentType === 'image/jpeg')).toBe(true);
+  });
+});
+
+describe('PlaySharedVideo: who started the load', () => {
+  it('a share from a named person is a share origin carrying the name, never a routine', async () => {
+    const { useCase, load } = build({ displayName: (u) => (u === 'user_1' ? 'Sam' : null) });
+    useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'user_1' });
+    expect(load).toHaveBeenCalledWith('tv', { play: expect.stringMatching(/^share:s/) }, { origin: { kind: 'share', device: 'phone', name: 'Sam' } });
+  });
+
+  it('with no name known it is still a share from a phone; a retarget load carries it too', async () => {
+    const { useCase, load } = build({ displayName: () => { throw new Error('no profile'); } });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'x' });
+    await useCase.retry(jobId, { target: 'office' });
+    expect(load).toHaveBeenLastCalledWith('office', { play: `share:${jobId}` }, { origin: { kind: 'share', device: 'phone' } });
+  });
+});
+
+describe('PlaySharedVideo.thumbnail: a host the relay does not take', () => {
+  it('serves the source\'s own still instead', async () => {
+    const source = fakeSource({ preview: { title: 'T', thumbnail: 'https://pipedproxy.example.org/vi_webp/abc/max.webp?host=i.ytimg.com' } });
+    source.fallbackThumbnail = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+    const fetchImage = vi.fn(async (url) => (url.startsWith('https://i.ytimg.com/') ? { contentType: 'image/jpeg', body: Buffer.from('still') } : null));
+    const { useCase } = build({ source, fetchImage });
+    const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    await flush();
+    expect(await useCase.thumbnail(jobId)).toEqual({ contentType: 'image/jpeg', body: Buffer.from('still') });
+    expect(fetchImage.mock.calls.map(([u]) => u)).toEqual([
+      'https://pipedproxy.example.org/vi_webp/abc/max.webp?host=i.ytimg.com', 'https://i.ytimg.com/vi/abc/hqdefault.jpg',
+    ]);
   });
 });
