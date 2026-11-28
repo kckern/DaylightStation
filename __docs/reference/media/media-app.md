@@ -198,7 +198,10 @@ its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
   line". Automations still play. Anyone can turn it off.
 - **Notes and Put it back.** When a device pauses, stops, replaces or moves a
   screen's playback, that screen shows "Paused by <device>" (repeats grouped,
-  volume never noted), and every device's Remote for that screen lists the
+  volume never noted). `<device>` is a real name or a configured device id
+  read as a name ("Office TV"); a browser nobody has named, a made-up
+  "Browser 4778f429" or any hash reads "another device" — an id never
+  reaches a screen. The screen shows no repeat count; every device's Remote for that screen lists the
   same notes — so a speaker that can't show a note is still covered. For
   10 s, **Put it back** restores the item, its spot and its queue, from the
   screen or from any Remote.
