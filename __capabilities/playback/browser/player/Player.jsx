@@ -106,6 +106,11 @@ const prepareRendererBoundaryOperation = (request = {}) => {
 const SHADER_ALIASES = { dark: 'blackout', minimal: 'focused', regular: 'default', screensaver: 'focused' };
 const PLAYBACK_START_QUEUE_OPS = ['play-now', 'play-next'];
 
+// A held film that plays this many seconds forward on its own clears its hold;
+// a larger jump between samples is a seek landing, not playback.
+const HELD_PROGRESS_CLEAR_SEC = 3;
+const HELD_PROGRESS_JUMP_SEC = 30;
+
 async function resolveQueueCommand(contentId, { clearRest, quality, signal }) {
   if (clearRest) {
     try {
@@ -1850,6 +1855,25 @@ const Player = forwardRef(function Player(props, ref) {
   useEffect(() => {
     if (heldFailure && heldFailure.target.visitId !== recoveryIdentity.getTarget().visitId) setHeldFailure(null);
   }, [heldFailure, recoveryIdentity, recoveryIdentity.getTarget()]);
+  // A held film that plays on its own is no longer held. 2026-11-28 09:51
+  // office: the jolt ladder gave up 6 ms before its remount's stream arrived
+  // (Plex took 13.9 s to decide); the film then played for minutes behind
+  // "The video stopped loading". Only continuous forward playback counts: a
+  // pause, a step back or a jump (a seek landing) restarts the measure.
+  const heldProgressRef = useRef(null);
+  useEffect(() => {
+    if (!heldFailure) { heldProgressRef.current = null; return; }
+    const seconds = Number(playbackMetrics.seconds);
+    if (!Number.isFinite(seconds) || playbackMetrics.isPaused) { heldProgressRef.current = null; return; }
+    const base = heldProgressRef.current;
+    if (base == null || seconds < base || seconds - base > HELD_PROGRESS_JUMP_SEC) { heldProgressRef.current = seconds; return; }
+    if (seconds - base < HELD_PROGRESS_CLEAR_SEC) return;
+    playbackLog('held-cleared-by-playback', { reason: heldFailure.reason ?? null, from: base, at: seconds }, { level: 'info' });
+    heldProgressRef.current = null;
+    lastProblemRef.current = null;
+    setHeldFailure(null);
+    setRefusalHeldGuid(null);
+  }, [heldFailure, playbackMetrics.seconds, playbackMetrics.isPaused]);
   // A phone steering this screen must be able to see it is PARKED on a refused
   // video (the `waiting` problem kind Media already labels), not just silent.
   const publishHeldProblem = useCallback((reason) => {
