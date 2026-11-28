@@ -572,8 +572,9 @@ queue-add event's `kind` follows the same rule. What it changes:
   The window shows only the picture, with a Play/Pause action (its label and icon follow the
   state) that broadcasts to a non-exported runtime receiver this screen registers in `onStart` and
   drops in `onStop` (so no service has to start in time, and two quick presses never reach Media3's
-  double-tap skip; before Android 13 a runtime receiver cannot be marked not exported, the action
-  only pauses or plays); tapping the window returns to Now playing; closing it (the activity stops
+  double-tap skip). Before Android 13 a runtime receiver cannot be marked not exported, so the
+  window's action carries a token only this process knows (`PipToken`) and a broadcast without it is
+  ignored; from Android 13 the receiver is registered not exported; tapping the window returns to Now playing; closing it (the activity stops
   while in the window and was never resumed) pauses the video. Android 12's auto-enter is armed
   only while `PipParams.autoEnterArmed` holds (setting `pip`, a video playing, the cover stage up,
   no D-pad) and fresh params are sent whenever that changes, so a stopped video, music or a screen
@@ -1628,6 +1629,22 @@ One screen, `BrowseActivity` (not exported), in three modes:
 - A direct HEVC stream with no transcode fallback is a device test item (an HEVC 1920x826 20 Mbps
   film failed on an emulator's decoder with `MediaCodecVideoRenderer error, format_supported=YES`);
   not a phone bug.
+- **Android Auto and video (D3).** A car is never given a video: a request for a queue holding one is
+  refused (`CarPolicy.REFUSED`), and a video already playing when a car connects is paused at connect
+  and the car's play, pause and seek commands are not taken while it is current
+  (`CarPolicy.pausesOnConnect`, `refusesCommand`). Only HLS (`hls_video`) and plain `video` are played;
+  Plex's `dash_video` is not.
+- **Sharing to This phone needs a connection now.** A send to This phone is never queued (offline, a
+  timeout or any non-200 answers `needs_connection`, "This phone needs a connection to play it"): sent
+  later, the server would fetch for a phone with no Now playing attached and the job would be orphaned.
+  A send to a screen that does not answer in 15 s is `unclear` (saved, "checking it went through"),
+  not `queued`. The sheet offers This phone only when a live `/targets` answer says `phone: true`
+  (an older server refuses it after the tap); a cached or offline list keeps it. The device file's
+  own "share" line is the "Default screen". Thumbnails are https only. The share's picture is a
+  backend path (`/api/v1/share/jobs/<id>/thumbnail`), loaded like any backend art. Against a server
+  with no retry route, the first "unsupported" is remembered for the run of the app and a failed share
+  shows only "Share it again from the app"; a gone job reads "That share is no longer there" ("too
+  old" is kept for `stale`); a retry with no screen says "Pick a screen to play it on" and opens the picker.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

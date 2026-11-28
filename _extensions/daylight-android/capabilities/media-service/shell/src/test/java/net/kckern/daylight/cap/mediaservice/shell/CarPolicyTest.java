@@ -24,4 +24,18 @@ public class CarPolicyTest {
         assertTrue(CarPolicy.accepts(false, Collections.singletonList(track(true))));
         assertTrue(CarPolicy.accepts(true, Collections.<TrackAnswer.Track>emptyList()));
     }
+
+    /** A video already playing when a car connects: paused, and the car's transport is refused while it is current. */
+    @Test public void aCarConnectingToAVideoPausesItAndTakesNoTransport() {
+        assertTrue(CarPolicy.pausesOnConnect(true, true));
+        assertFalse("another controller is not a car", CarPolicy.pausesOnConnect(false, true));
+        assertFalse("music is the car's own", CarPolicy.pausesOnConnect(true, false));
+        for (int command : new int[] { androidx.media3.common.Player.COMMAND_PLAY_PAUSE, androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT,
+                androidx.media3.common.Player.COMMAND_SEEK_FORWARD, androidx.media3.common.Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM }) {
+            assertTrue(CarPolicy.refusesCommand(true, true, command));
+            assertFalse(CarPolicy.refusesCommand(true, false, command));
+            assertFalse(CarPolicy.refusesCommand(false, true, command));
+        }
+        assertFalse("reading what plays is not a command it is refused", CarPolicy.refusesCommand(true, true, androidx.media3.common.Player.COMMAND_GET_CURRENT_MEDIA_ITEM));
+    }
 }

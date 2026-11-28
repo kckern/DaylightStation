@@ -183,7 +183,7 @@ public class ShareActivity extends Activity {
     static List<Target> fallbackList() {
         List<Target> out = new ArrayList<>();
         out.add(new Target("phone", "This phone", Group.PHONE, "", false));
-        out.add(new Target("share", "Share", Group.AVAILABLE, "", true));
+        out.add(new Target("share", "Default screen", Group.AVAILABLE, "", true));
         return out;
     }
 
@@ -200,7 +200,10 @@ public class ShareActivity extends Activity {
 
     /** The primary action's words: where it plays. */
     static String playLabel(Target t) {
-        return t.group == Group.PHONE ? "Play on this phone" : "Play on " + t.label;
+        if (t.group == Group.PHONE) return "Play on this phone";
+        // The device file's own "share" line is the household's default screen, not a screen named Share.
+        if ("share".equals(t.id)) return "Play on the default screen";
+        return "Play on " + t.label;
     }
 
     /** 754 as "12:34", 3723 as "1:02:03"; "" for no length. */
@@ -221,6 +224,7 @@ public class ShareActivity extends Activity {
     static String failureWords(String reason) {
         if ("stale".equals(reason)) return "That link is too old to play";
         if ("no_video".equals(reason) || "unusable".equals(reason)) return "That isn’t a video link";
+        if ("needs_connection".equals(reason)) return "This phone needs a connection to play it";
         if ("phone_unsupported".equals(reason)) return "This phone isn’t supported by the server yet";
         return "Couldn’t send that. Try again.";
     }
@@ -531,7 +535,7 @@ public class ShareActivity extends Activity {
             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(check, new LinearLayout.LayoutParams(CaptureUi.dp(this, 24), CaptureUi.dp(this, 24)));
         }
-        row.setContentDescription(on ? target.label + ", selected" : "Play on " + target.label);
+        row.setContentDescription(on ? target.label + ", selected" : playLabel(target));
         row.setClickable(!sending);
         row.setEnabled(!sending);
         row.setOnClickListener(v -> { if (state.choose(target.id)) render(); });

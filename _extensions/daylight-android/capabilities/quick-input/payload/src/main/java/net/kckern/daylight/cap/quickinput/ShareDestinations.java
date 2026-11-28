@@ -230,9 +230,23 @@ final class ShareDestinations {
      */
     static Result merge(List<Target> targets, String defaultTarget, List<Screen> live, Cache cache, String last,
                         long nowMs, Dest fallback) {
+        return merge(targets, defaultTarget, live, cache, last, nowMs, fallback, true);
+    }
+
+    /** What the device file's own "Share" line is called: it is the household's default screen, not a screen named Share. */
+    static final String FALLBACK_LABEL = "Default screen";
+
+    /**
+     * @param phoneOffered whether a LIVE answer from the backend says it can play on a phone (its
+     *     {@code phone: true}); false leaves This phone out of a live list (an older server refuses it
+     *     after the tap). A cached or offline list keeps This phone either way, as it always did.
+     */
+    static Result merge(List<Target> targets, String defaultTarget, List<Screen> live, Cache cache, String last,
+                        long nowMs, Dest fallback, boolean phoneOffered) {
         Dest phone = new Dest(PHONE_ID, PHONE_ID, PHONE_LABEL, "", Group.PHONE, false);
         List<Dest> items = new ArrayList<>();
-        items.add(phone);
+        boolean liveAnswer = targets != null;
+        if (!liveAnswer || phoneOffered) items.add(phone);
         String source;
         if (targets != null) {
             source = "live";
@@ -264,8 +278,12 @@ final class ShareDestinations {
                     ? cache.defaultId.substring(ID_PREFIX.length()) : null;
         } else {
             source = "fallback";
-            if (fallback != null) items.add(fallback);
+            if (fallback != null) {
+                String said = fallback.label.trim();
+                items.add(said.isEmpty() || said.equalsIgnoreCase("share") ? new Dest(fallback.id, fallback.target, FALLBACK_LABEL, fallback.type, fallback.group, false) : fallback);
+            }
         }
+        if (items.isEmpty()) items.add(phone);   // a live list with nothing else still has something to pick
         String defaultId = defaultTarget == null ? null : destinationId(defaultTarget);
         return new Result(preselect(items, defaultId, last), source, "live".equals(source) && defaultId != null ? defaultId
                 : "cache".equals(source) && defaultId != null ? defaultId : "");

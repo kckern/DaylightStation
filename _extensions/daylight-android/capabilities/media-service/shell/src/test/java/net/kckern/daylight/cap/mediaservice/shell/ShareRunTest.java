@@ -71,11 +71,11 @@ public class ShareRunTest {
         assertTrue(run.failed());
     }
 
-    @Test public void aGoneJobFailsAsTooOldWithNoActions() throws Exception {
+    @Test public void aGoneJobFailsAsNoLongerThereWithNoActions() throws Exception {
         ShareRun run = new ShareRun(phone(), 0);
         ShareRun.Step s = run.onReply(new JSONObject().put("ok", true).put("result", "gone"), 1_000);
         assertEquals(ShareRun.Act.FAILED, s.act);
-        assertEquals("That share was too old", run.failureWords(""));
+        assertEquals("That share is no longer there", run.failureWords(""));
         assertEquals(ShareWords.Actions.NONE, run.actions());
     }
 

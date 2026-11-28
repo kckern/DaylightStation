@@ -1363,6 +1363,8 @@ public class NowPlayingActivity extends Activity {
     private final android.content.BroadcastReceiver pipReceiver = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent == null || !ACTION_PIP.equals(intent.getAction())) return;
+            // Before Android 13 this receiver is exported: only the window's own action (it carries this process's token) counts.
+            if (!PipToken.accepts(PipToken.current(), intent.getStringExtra(PipToken.EXTRA))) return;
             MediaController c = controller;
             if (c == null || !c.isConnected()) return;
             try {
@@ -1405,7 +1407,8 @@ public class NowPlayingActivity extends Activity {
         try {
             // A broadcast to this screen's own receiver (alive while it is in the window): no service to start in time.
             android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 41,
-                    new Intent(ACTION_PIP).setPackage(getPackageName()), android.app.PendingIntent.FLAG_IMMUTABLE);
+                    new Intent(ACTION_PIP).setPackage(getPackageName()).putExtra(PipToken.EXTRA, PipToken.current()),
+                    android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
             String label = PipParams.actionLabel(playing);
             actions.add(new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,
                     playing ? R.drawable.daylight_np_pause : R.drawable.daylight_np_play), label, label, pi));
@@ -1640,7 +1643,7 @@ public class NowPlayingActivity extends Activity {
         } else if (actions == ShareWords.Actions.CHECK_AGAIN) {
             startList.addView(startRow(0, "Check again", s.title, "share.check", this::checkShareAgain, s.art));
         } else {
-            startList.addView(startHeading("Share it again from the other app"));
+            startList.addView(startHeading(ShareWords.SHARE_AGAIN));
         }
     }
 
@@ -1698,9 +1701,13 @@ public class NowPlayingActivity extends Activity {
             return;
         }
         shareMoveName = "";
-        boolean stale = "gone".equals(result) || "unsupported".equals(result);
-        showShareFailure(ShareWords.retryProblem(result), stale ? ShareWords.Actions.NONE : ShareWords.Actions.RETRY_OR_MOVE);
+        boolean stale = "gone".equals(result);
+        if ("unsupported".equals(result)) ShareWords.noteRetryUnsupported();
+        // No retry route (this server): just the frame and where to go from here; never actions that answer "Can't retry from here".
+        String words = "unsupported".equals(result) ? ShareWords.SHARE_AGAIN : ShareWords.retryProblem(result);
+        showShareFailure(words, stale || !ShareWords.retrySupported() ? ShareWords.Actions.NONE : ShareWords.Actions.RETRY_OR_MOVE);
         render();
+        if (ShareWords.retryOpensPicker(result)) openTargets();
     }
 
     /** Leaving: stop asking and take the bar's "Starting…" away. The share goes on where it is, and is not cancelled. */

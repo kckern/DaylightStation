@@ -252,8 +252,7 @@ public class ShareClientTest {
     @Test public void aNotFoundThatIsTheIntakesOwnIsRetriedLater() throws Exception {
         status = 404;
         body = "{\"ok\":false,\"error\":\"unknown_user\"}";
-        assertEquals("queued", client.send(PHONE, VIDEO, ID).getString("state"));
-        assertEquals("a screen's 404 is the same", "queued", client.send(SCREEN, VIDEO, ID).getString("state"));
+        assertEquals("a screen's 404 is retried later", "queued", client.send(SCREEN, VIDEO, ID).getString("state"));
     }
 
     @Test public void everyOtherTroubleQueuesTheShareAndNeverThrows() throws Exception {
@@ -280,12 +279,61 @@ public class ShareClientTest {
         assertEquals("queued", client.send(SCREEN, VIDEO, ID).getString("state"));
     }
 
-    @Test public void aSendThatHangsQueuesAtItsBudget() throws Exception {
+    /** A hung send may already be playing: it is saved but not claimed as queued ("Saved · checking it went through"). */
+    @Test public void aSendThatHangsIsUnclearAtItsBudgetAndNeverFailsForGood() throws Exception {
         body = receipt(false, SHARE);
         delayMs = 3000;
         long t0 = System.nanoTime();
-        assertEquals("queued", client.send(SCREEN, VIDEO, ID).getString("state"));
+        JSONObject a = client.send(SCREEN, VIDEO, ID);
+        assertEquals("unclear", a.getString("state"));
+        assertTrue(a.getBoolean("ok"));
         assertTrue((System.nanoTime() - t0) / 1_000_000 < 1500);
+    }
+
+    /** This phone cannot be queued for later: when the server sends it, no Now playing is there to play it and the job is orphaned. */
+    @Test public void thePhoneIsNeverQueuedItNeedsAConnection() throws Exception {
+        for (int s : new int[] { 400, 403, 500, 502, 503 }) {
+            status = s;
+            body = "{\"ok\":false,\"error\":\"processing_failed\"}";
+            assertNeedsConnection(client.send(PHONE, VIDEO, ID));
+        }
+        status = 404;
+        body = "{\"ok\":false,\"error\":\"unknown_user\"}";
+        assertNeedsConnection(client.send(PHONE, VIDEO, ID));
+        status = 200;
+        body = "<html>sign in</html>";
+        assertNeedsConnection(client.send(PHONE, VIDEO, ID));
+        for (IOException e : new IOException[] { new IOException("no route"), new SocketTimeoutException("slow"), new Http.NotSentException(new IOException("down")) }) {
+            failure = e;
+            assertNeedsConnection(client.send(PHONE, VIDEO, ID));
+        }
+        failure = null;
+        body = receipt(false, SHARE);
+        delayMs = 3000;
+        assertNeedsConnection(client.send(PHONE, VIDEO, ID));
+    }
+
+    private static void assertNeedsConnection(JSONObject a) throws Exception {
+        assertFalse(a.getBoolean("ok"));
+        assertEquals("failed", a.getString("state"));
+        assertEquals("needs_connection", a.getString("reason"));
+    }
+
+    @Test public void aPhoneSendWithNoSiteSetNeedsAConnectionToo() throws Exception {
+        CoreRuntime other = TestCore.create(tmp.newFolder());
+        Backend noUser = Backend.from(other);
+        other.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        ShareClient unset = new ShareClient(noUser, http, () -> now, tmp.newFolder(), 300, 300);
+        assertNeedsConnection(unset.send(PHONE, VIDEO, ID));
+        assertEquals(0, posts);
+    }
+
+    /** The thumbnail is read by an image loader: only https. */
+    @Test public void aPreviewThumbnailOnPlainHttpIsDropped() throws Exception {
+        body = "{\"kind\":\"video\",\"title\":\"A talk\",\"thumbnail\":\"http://img.example/t.jpg\"}";
+        JSONObject p = client.preview(VIDEO).getJSONObject("preview");
+        assertFalse(p.has("thumbnail"));
+        assertEquals("A talk", p.getString("title"));
     }
 
     @Test public void anInstallThatCannotSendQueuesAndSendsNothing() throws Exception {

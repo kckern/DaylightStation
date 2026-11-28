@@ -38,7 +38,7 @@ public class QuickInputCapabilityTest {
     /** The body the backend answers with; null for the usual one of the status. */
     private volatile String answer;
     private volatile boolean linkUp = true;
-    private volatile String shareTargetsBody = "{\"defaultTarget\":\"screen-a\",\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"},{\"id\":\"screen-b\",\"label\":\"Screen B\"}]}";
+    private volatile String shareTargetsBody = "{\"defaultTarget\":\"screen-a\",\"phone\":true,\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"},{\"id\":\"screen-b\",\"label\":\"Screen B\"}]}";
     private volatile int previewStatus = 200;
     private volatile String previewBody = "{\"kind\":\"video\",\"provider\":\"youtube\",\"title\":\"A talk\",\"channel\":\"A channel\",\"thumbnail\":\"https://img.example/t.jpg\",\"durationSec\":754}";
     private long now = 10_000;

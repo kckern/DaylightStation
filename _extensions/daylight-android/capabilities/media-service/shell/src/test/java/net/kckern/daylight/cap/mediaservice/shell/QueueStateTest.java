@@ -19,7 +19,7 @@ public class QueueStateTest {
     };
 
     private static QueueModel<String> model(QueueModelTest.Player p) {
-        QueueModel<String> q = new QueueModel<>(s -> s, s -> s.startsWith("book"), new Random(3));
+        QueueModel<String> q = new QueueModel<>(s -> s, s -> s.startsWith("book"), s -> false, new Random(3));
         q.attach(p);
         return q;
     }

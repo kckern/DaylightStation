@@ -35,12 +35,6 @@ final class Crossfade {
         /** A film, an episode or a clip: never faded into or out of. */
         final boolean video;
 
-    /** @deprecated assumes the side is not a video; pass the flag. */
-    @Deprecated
-        Side(boolean longForm, long durationMs, String album, String artist) {
-            this(longForm, durationMs, album, artist, false);
-        }
-
         Side(boolean longForm, long durationMs, String album, String artist, boolean video) {
             this.video = video;
             this.longForm = longForm;

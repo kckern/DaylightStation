@@ -81,6 +81,13 @@ public class ShareActivityTest {
         assertEquals("Play on this phone", ShareActivity.playLabel(new ShareActivity.Target("phone", "This phone", ShareActivity.Group.PHONE, "", false)));
     }
 
+    /** The device file's default share line is the default screen: never "Play on Share". */
+    @Test public void theDefaultScreenIsNotCalledShare() {
+        assertEquals("Play on the default screen", ShareActivity.playLabel(new ShareActivity.Target("share", "Default screen", ShareActivity.Group.AVAILABLE, "", true)));
+        assertEquals("Play on the default screen", ShareActivity.playLabel(new ShareActivity.Target("share", "Share", ShareActivity.Group.AVAILABLE, "", true)));
+        assertEquals("Default screen", ShareActivity.fallbackList().get(1).label);
+    }
+
     @Test public void aLengthReadsAsAClock() {
         assertEquals("0:09", ShareActivity.duration(9));
         assertEquals("12:34", ShareActivity.duration(754));
@@ -94,6 +101,7 @@ public class ShareActivityTest {
         assertEquals("That isn\u2019t a video link", ShareActivity.failureWords("no_video"));
         assertEquals("That isn\u2019t a video link", ShareActivity.failureWords("unusable"));
         assertEquals("This phone isn\u2019t supported by the server yet", ShareActivity.failureWords("phone_unsupported"));
+        assertEquals("This phone needs a connection to play it", ShareActivity.failureWords("needs_connection"));
         assertEquals("Couldn\u2019t send that. Try again.", ShareActivity.failureWords("surprise"));
         assertFalse(ShareActivity.failureWords("stale").contains("Daylight"));
     }

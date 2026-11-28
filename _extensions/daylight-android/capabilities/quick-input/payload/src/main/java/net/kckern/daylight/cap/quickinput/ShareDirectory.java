@@ -82,6 +82,7 @@ final class ShareDirectory {
         String last = saved.optString("last", null);
         List<Target> targets = null;
         String defaultTarget = null;
+        boolean phoneOffered = false;
         try {
             final String targetsUrl = url.apply("/api/v1/share/targets");
             Http.Reply r = within(targetsMs, () -> http.get(targetsUrl));
@@ -94,12 +95,14 @@ final class ShareDirectory {
                     if (t != null) targets.add(new Target(t.optString("id"), t.optString("label")));
                 }
                 defaultTarget = body.optString("defaultTarget", "");
+                // The server says whether it can play on a phone (older ones say nothing, and refuse after the tap).
+                phoneOffered = body.optBoolean("phone", false);
             }
         } catch (Exception offline) {
             targets = null;
         }
         List<Screen> live = targets == null ? null : liveScreens(targets);
-        Result result = ShareDestinations.merge(targets, defaultTarget, live, cache, last, now, fallback.get());
+        Result result = ShareDestinations.merge(targets, defaultTarget, live, cache, last, now, fallback.get(), phoneOffered);
         if (targets != null) saveCache(result.toCache(now));
         return result;
     }

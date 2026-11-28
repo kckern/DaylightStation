@@ -525,7 +525,7 @@ public class QueueModelTest {
             saved.add(q.savedEntry(e.uid, e.item, e.region, e.was, e.next, e.order, e.group, e.groupLabel));
         }
         Player fresh = new Player();
-        QueueModel<String> back = new QueueModel<>(s -> s, s -> s.startsWith("book"), new Random(1));
+        QueueModel<String> back = new QueueModel<>(s -> s, s -> s.startsWith("book"), s -> false, new Random(1));
         back.attach(fresh);
         back.restore(saved, q.nowIndex(), 42_000, "a", "c:a", false, false, Repeat.ALL, album("a", 3));
         assertEquals(q.items(), fresh.items);

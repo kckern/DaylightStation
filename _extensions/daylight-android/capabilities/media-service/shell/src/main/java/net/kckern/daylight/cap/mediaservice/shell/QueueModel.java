@@ -103,12 +103,6 @@ final class QueueModel<T> {
     /** A Clear never brings radio back (§6): set by Clear all, reset by a new source. */
     private boolean radioBlocked;
 
-    /** @deprecated assumes no item is a video; pass videoOf. */
-    @Deprecated
-    QueueModel(Function<T, String> idOf, Predicate<T> longOf, Random random) {
-        this(idOf, longOf, item -> false, random);
-    }
-
     /**
      * {@code videoOf}: an item that shows a picture (the third kind). A video source keeps its
      * order like a book (no shuffle, repeat or radio), yet is never a book row; the kind is the

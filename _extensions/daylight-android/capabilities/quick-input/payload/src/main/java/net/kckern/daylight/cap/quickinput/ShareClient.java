@@ -97,7 +97,9 @@ final class ShareClient {
             String link = firstUrl(text);
             if (link == null) return none;
             final String url = backend.url("/api/v1/share/preview?url=" + URLEncoder.encode(link, "UTF-8"));
-            Http.Reply reply = within(previewMs, () -> http.get(url));
+            Http.Reply reply;
+            try { reply = within(previewMs, () -> http.get(url)); }
+            catch (java.util.concurrent.TimeoutException slow) { return none; }
             if (reply == null || reply.status != 200) return none;
             JSONObject body = IntakeJson.parse(reply.body);
             JSONObject out = new JSONObject();
@@ -120,24 +122,41 @@ final class ShareClient {
         String s = ((String) v).trim();
         if (s.isEmpty()) return;
         // The thumbnail is read by an image loader: only a web address.
-        if ("thumbnail".equals(key) && !s.regionMatches(true, 0, "https://", 0, 8) && !s.regionMatches(true, 0, "http://", 0, 7)) return;
+        if ("thumbnail".equals(key) && !s.regionMatches(true, 0, "https://", 0, 8)) return;
         to.put(key, s.length() > max ? s.substring(0, max) : s);
     }
 
     // ── send ──────────────────────────────────────────────────────────────────
 
     /**
-     * Sends one share. {@code {ok:true,state:'sent',duplicate,share}}, {@code {ok:true,state:'queued'}},
+     * Sends one share. {@code {ok:true,state:'sent',duplicate,share}}, {@code {ok:true,state:'queued'}}, {@code {ok:true,state:'unclear'}} (the call timed out: it may already be playing),
      * {@code {ok:false,state:'refused',reason:'stale'|'no_video'|'unusable'}} or
-     * {@code {ok:false,state:'failed',reason:'phone_unsupported'}}. Never throws.
+     * {@code {ok:false,state:'failed',reason:'phone_unsupported'|'needs_connection'}} (This phone is never queued). Never throws.
      */
     JSONObject send(final Destinations.Destination dest, final String text, final String inputId) {
+        JSONObject answer = sendOnce(dest, text, inputId);
+        // This phone is never queued: sent later, the server would fetch for a phone with no Now playing
+        // attached and the job would sit orphaned. It needs the connection now.
+        if (isPhone(dest) && answer != null && answer.optBoolean("ok") && ("queued".equals(answer.optString("state")) || "unclear".equals(answer.optString("state")))) {
+            try { return new JSONObject().put("ok", false).put("state", "failed").put("reason", "needs_connection"); }
+            catch (JSONException impossible) { return answer; }
+        }
+        return answer;
+    }
+
+    private static boolean isPhone(Destinations.Destination dest) {
+        return dest != null && (ShareDestinations.PHONE_ID.equals(dest.id) || (dest.route != null && dest.route.endsWith("/to/phone/text")));
+    }
+
+    private JSONObject sendOnce(final Destinations.Destination dest, final String text, final String inputId) {
         try {
             if (dest == null || text == null || text.trim().isEmpty() || inputId == null || !InputInbox.ID.matcher(inputId).matches()) {
                 return Replies.err("bad_request");
             }
             if (InputUploader.blocked(backend) != null) return queued();
-            Http.Reply reply = within(sendMs, () -> post(dest, text, inputId));
+            Http.Reply reply;
+            try { reply = within(sendMs, () -> post(dest, text, inputId)); }
+            catch (java.util.concurrent.TimeoutException slow) { return unclear(); }
             if (reply == null) return queued();
             return answer(reply, dest, text, inputId);
         } catch (Exception anything) {
@@ -220,6 +239,11 @@ final class ShareClient {
         return Replies.ok().put("state", "queued");
     }
 
+    /** The send did not answer in its budget: it may already be playing, so it is saved but not said to be queued. */
+    private static JSONObject unclear() throws JSONException {
+        return Replies.ok().put("state", "unclear");
+    }
+
     /** Runs the call on its own thread and gives up at the budget (the call may still finish; its answer is dropped). */
     private static <T> T within(long ms, Callable<T> call) throws Exception {
         Future<T> f = POOL.submit(call);
@@ -227,7 +251,7 @@ final class ShareClient {
             return f.get(ms, TimeUnit.MILLISECONDS);
         } catch (java.util.concurrent.TimeoutException slow) {
             f.cancel(true);
-            return null;
+            throw slow;
         } catch (java.util.concurrent.ExecutionException failed) {
             return null;
         } catch (InterruptedException interrupted) {

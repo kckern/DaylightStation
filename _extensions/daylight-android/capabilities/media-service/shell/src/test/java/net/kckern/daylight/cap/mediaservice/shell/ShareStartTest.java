@@ -35,10 +35,11 @@ public class ShareStartTest {
         }
     }
 
-    @Test public void onlyAWebCoverIsKept() {
+    @Test public void onlyAnHttpsCoverIsKept() {
         assertEquals("", ShareStart.of("s0123456789ab", "phone", "t", "javascript:alert(1)", "", 0).art);
         assertEquals("", ShareStart.of("s0123456789ab", "phone", "t", "file:///x", "", 0).art);
-        assertEquals("http://x.example/a.jpg", ShareStart.of("s0123456789ab", "phone", "t", "http://x.example/a.jpg", "", 0).art);
+        assertEquals("plain http is not loaded", "", ShareStart.of("s0123456789ab", "phone", "t", "http://x.example/a.jpg", "", 0).art);
+        assertEquals("https://x.example/a.jpg", ShareStart.of("s0123456789ab", "phone", "t", "https://x.example/a.jpg", "", 0).art);
     }
 
     @Test public void longTextAndOddDurationsAreCut() {

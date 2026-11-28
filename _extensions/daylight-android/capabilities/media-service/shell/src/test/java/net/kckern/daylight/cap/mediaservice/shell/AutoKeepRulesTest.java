@@ -25,12 +25,12 @@ public class AutoKeepRulesTest {
     }
 
     @Test public void aBookOrATalkCountsAndMusicNever() {
-        assertTrue("a book part of 40 min", AutoKeepRules.eligible("", 40 * MIN));
-        assertTrue("a talk from a list, 15 min", AutoKeepRules.eligible("talks", 15 * MIN));
-        assertFalse("a 4-minute song", AutoKeepRules.eligible("", 4 * MIN));
-        assertFalse("a song on a household list", AutoKeepRules.eligible("fhe", 4 * MIN));
-        assertFalse("a 12-minute track not from a list is not a book", AutoKeepRules.eligible("", 12 * MIN));
-        assertFalse("duration not known yet", AutoKeepRules.eligible("talks", 0));
+        assertTrue("a book part of 40 min", AutoKeepRules.eligible(false, "", 40 * MIN));
+        assertTrue("a talk from a list, 15 min", AutoKeepRules.eligible(false, "talks", 15 * MIN));
+        assertFalse("a 4-minute song", AutoKeepRules.eligible(false, "", 4 * MIN));
+        assertFalse("a song on a household list", AutoKeepRules.eligible(false, "fhe", 4 * MIN));
+        assertFalse("a 12-minute track not from a list is not a book", AutoKeepRules.eligible(false, "", 12 * MIN));
+        assertFalse("duration not known yet", AutoKeepRules.eligible(false, "talks", 0));
         assertTrue(AutoKeepRules.series("talks"));
         assertFalse(AutoKeepRules.series(""));
     }

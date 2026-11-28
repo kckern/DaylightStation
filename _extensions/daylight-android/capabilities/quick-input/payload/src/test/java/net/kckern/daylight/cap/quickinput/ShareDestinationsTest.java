@@ -269,4 +269,32 @@ public class ShareDestinationsTest {
         assertEquals("share-screen-a", t.getJSONObject(1).getString("id"));
         assertEquals("B", t.getJSONObject(0).getString("label"));
     }
+
+    /** The server says in /targets whether it can play on a phone; a live answer without that leaves This phone out. */
+    @Test public void aLiveAnswerThatDoesNotOfferThePhoneLeavesItOut() {
+        Result r = ShareDestinations.merge(targets("screen-a", "Screen A"), "screen-a", Arrays.asList(on("screen-a", "A")), null, null, NOW, FALLBACK, false);
+        assertEquals(Arrays.asList("share-screen-a"), ids(r));
+        assertEquals("share-screen-a", r.preselected().id);
+        Result with = ShareDestinations.merge(targets("screen-a", "Screen A"), "screen-a", Arrays.asList(on("screen-a", "A")), null, null, NOW, FALLBACK, true);
+        assertEquals(Arrays.asList("phone", "share-screen-a"), ids(with));
+    }
+
+    @Test public void aCachedOrOfflineListKeepsThePhoneWhateverTheFlag() {
+        Cache c = new Cache(NOW, Arrays.asList(new Dest("share-screen-a", "screen-a", "Screen A", "", Group.AVAILABLE, false)));
+        assertEquals(Arrays.asList("phone", "share-screen-a"), ids(ShareDestinations.merge(null, null, null, c, null, NOW, FALLBACK, false)));
+        assertEquals("phone", ids(ShareDestinations.merge(null, null, null, null, null, NOW, FALLBACK, false)).get(0));
+    }
+
+    @Test public void aLiveAnswerWithNoTargetsAndNoPhoneStillHasSomethingToPick() {
+        Result r = ShareDestinations.merge(targets(), null, null, null, null, NOW, FALLBACK, false);
+        assertFalse(r.items.isEmpty());
+        assertNotNull(r.preselected());
+    }
+
+    /** The device file's "Share" line would read "Play on Share": it is the default screen. */
+    @Test public void theStaticFallbackIsCalledTheDefaultScreen() {
+        Result r = ShareDestinations.merge(null, null, null, null, null, NOW, FALLBACK);
+        assertEquals("Default screen", r.items.get(1).label);
+        assertEquals("share", r.items.get(1).id);
+    }
 }

@@ -1952,12 +1952,6 @@ final class KeepStore {
      * Called again as a series moves on, it moves the window; with nothing to change it
      * changes nothing. Never touches a manual keep. No notification of its own.
      */
-    /** @deprecated assumes the item is not a video; say so with the video overload. */
-    @Deprecated
-    void autoKeep(String trackId, String listId, long heardMs, String trigger, String title, String art) {
-        autoKeep(false, trackId, listId, heardMs, trigger, title, art);
-    }
-
     /** As above; a video ({@code video}) is never kept, whatever its length or list. */
     void autoKeep(boolean video, String trackId, String listId, long heardMs, String trigger, String title, String art) {
         if (!KeepRules.mayKeep(trackId, video)) {

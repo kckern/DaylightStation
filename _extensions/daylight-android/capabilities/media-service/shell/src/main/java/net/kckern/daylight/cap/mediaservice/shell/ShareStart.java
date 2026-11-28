@@ -58,7 +58,7 @@ final class ShareStart {
 
     static String cover(String url) {
         String u = clean(url, 2000);
-        return u.startsWith("https://") || u.startsWith("http://") ? u : "";
+        return u.startsWith("https://") ? u : "";
     }
 
     private static String clean(String s, int max) {

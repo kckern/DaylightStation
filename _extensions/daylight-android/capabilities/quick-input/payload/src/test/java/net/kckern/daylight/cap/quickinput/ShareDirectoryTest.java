@@ -30,7 +30,7 @@ public class ShareDirectoryTest {
     private final List<String> mediaCalls = Collections.synchronizedList(new ArrayList<String>());
     private boolean backendDown;
     private int targetsStatus = 200;
-    private String targetsBody = "{\"defaultTarget\":\"screen-a\",\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"},{\"id\":\"screen-b\",\"label\":\"Screen B\"}]}";
+    private String targetsBody = "{\"defaultTarget\":\"screen-a\",\"phone\":true,\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"},{\"id\":\"screen-b\",\"label\":\"Screen B\"}]}";
     private boolean mediaReady = true;
     private String screensAnswer = "{\"ok\":true,\"items\":[{\"id\":\"screen-a\",\"name\":\"A\",\"type\":\"shield-tv\"},{\"id\":\"screen-b\",\"name\":\"B\",\"type\":\"shield-tv\"},{\"id\":\"screen-x\",\"name\":\"X\",\"type\":\"\"}]}";
     private final Map<String, String> sessions = new HashMap<>();
@@ -251,5 +251,18 @@ public class ShareDirectoryTest {
 
     private byte[] read() {
         try { return java.nio.file.Files.readAllBytes(state.toPath()); } catch (IOException e) { return new byte[0]; }
+    }
+
+    @Test public void aServerThatDoesNotSayItCanPlayOnAPhoneIsNotOfferedThePhone() {
+        targetsBody = "{\"defaultTarget\":\"screen-a\",\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"}]}";
+        assertEquals(Arrays.asList("share-screen-a"), ids(directory().load()));
+    }
+
+    @Test public void thePhoneIsKeptOfflineEvenWhenTheLastLiveAnswerHadThePhone() {
+        directory().load();
+        backendDown = true;
+        Result r = directory().load();
+        assertEquals("cache", r.source);
+        assertEquals("phone", r.items.get(0).id);
     }
 }

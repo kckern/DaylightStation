@@ -46,7 +46,9 @@ public class ShareWordsTest {
         assertEquals("a share that is too old cannot be retried", ShareWords.Actions.NONE, ShareWords.actions("stale"));
         assertEquals(ShareWords.Actions.CHECK_AGAIN, ShareWords.actions(ShareWords.UNREACHABLE));
         assertEquals(ShareWords.Actions.CHECK_AGAIN, ShareWords.actions(ShareWords.SLOW));
-        assertEquals("a gone job reads as too old", "stale", ShareWords.codeOf(ShareJobState.start().next(gone(), 1)));
+        assertEquals("a gone job is no longer there, not too old", "gone", ShareWords.codeOf(ShareJobState.start().next(gone(), 1)));
+        assertEquals(ShareWords.Actions.NONE, ShareWords.actions("gone"));
+        assertEquals("That share is no longer there", ShareWords.failure("gone", ""));
     }
 
     private static JSONObject gone() throws Exception { return new JSONObject().put("ok", true).put("result", "gone"); }
@@ -57,10 +59,30 @@ public class ShareWordsTest {
 
     @Test public void theRetryAnswersHaveWords() {
         assertEquals("Can't retry from here", ShareWords.retryProblem("unsupported"));
-        assertEquals("That share was too old", ShareWords.retryProblem("gone"));
+        assertEquals("That share is no longer there", ShareWords.retryProblem("gone"));
         assertEquals("Too many tries, wait a minute", ShareWords.retryProblem("busy"));
-        assertEquals("That screen isn't set up for sharing", ShareWords.retryProblem("refused"));
+        assertEquals("a retry with no screen asks for one", "Pick a screen to play it on", ShareWords.retryProblem("refused"));
         assertEquals("Couldn't try again", ShareWords.retryProblem("error"));
         assertEquals("Can't reach home", ShareWords.retryProblem("unreachable"));
+    }
+
+    /** Against a server with no retry route, the first "unsupported" is remembered: no Try again or Play on another is offered again. */
+    @Test public void onceRetryIsUnsupportedNoRetryIsOffered() {
+        ShareWords.resetRetryForTests();
+        assertTrue(ShareWords.retrySupported());
+        assertEquals(ShareWords.Actions.RETRY_OR_MOVE, ShareWords.actions("fetch-failed"));
+        ShareWords.noteRetryUnsupported();
+        assertFalse(ShareWords.retrySupported());
+        assertEquals(ShareWords.Actions.NONE, ShareWords.actions("fetch-failed"));
+        assertEquals(ShareWords.Actions.NONE, ShareWords.actions("screen-unreachable"));
+        assertEquals("checking again is not a retry", ShareWords.Actions.CHECK_AGAIN, ShareWords.actions(ShareWords.UNREACHABLE));
+        assertEquals("Share it again from the app", ShareWords.SHARE_AGAIN);
+        ShareWords.resetRetryForTests();
+    }
+
+    @Test public void onlyARefusedRetryOpensThePicker() {
+        assertTrue(ShareWords.retryOpensPicker("refused"));
+        assertFalse(ShareWords.retryOpensPicker("busy"));
+        assertFalse(ShareWords.retryOpensPicker("unsupported"));
     }
 }

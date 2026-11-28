@@ -20,7 +20,7 @@ import static org.junit.Assert.assertTrue;
 /** The queue screen's sections (spec §4). */
 public class QueueRowsTest {
     private final QueueModelTest.Player player = new QueueModelTest.Player();
-    private final QueueModel<String> q = new QueueModel<>(s -> s, s -> s.startsWith("book"), new Random(1));
+    private final QueueModel<String> q = new QueueModel<>(s -> s, s -> s.startsWith("book"), s -> false, new Random(1));
     { q.attach(player); }
 
     private static List<String> album(String n, int count) {

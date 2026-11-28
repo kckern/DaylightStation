@@ -38,12 +38,6 @@ final class LongFormPolicy implements Player.Listener {
     /** The speed this policy set last: its own change, heard back later, is not a choice. */
     private float applied = 1f;
 
-    /** @deprecated assumes nothing is a video; pass the video supplier. */
-    @Deprecated
-    LongFormPolicy(Player player, BooleanSupplier longForm, Supplier<String> speedKey, SharedPreferences prefs, LongSupplier clock) {
-        this(player, longForm, () -> false, speedKey, prefs, clock);
-    }
-
     LongFormPolicy(Player player, BooleanSupplier longForm, BooleanSupplier video, Supplier<String> speedKey, SharedPreferences prefs, LongSupplier clock) {
         this.player = player;
         this.longForm = longForm;

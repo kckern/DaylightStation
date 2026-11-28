@@ -101,6 +101,10 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         if (command == androidx.media3.common.Player.COMMAND_PLAY_PAUSE
                 || command == androidx.media3.common.Player.COMMAND_STOP
                 || command == androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS) cancelHandoff.run();
+        // D3: a video is current and this is a car: its play, pause and seeks are not taken.
+        if (CarPolicy.refusesCommand(isCar(controller), NodeItems.isVideo(session.getPlayer().getCurrentMediaItem()), command)) {
+            return SessionResult.RESULT_ERROR_NOT_SUPPORTED;
+        }
         return MediaLibrarySession.Callback.super.onPlayerCommandRequest(session, controller, command);
     }
 
@@ -135,6 +139,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             // digest: what the owner adds to media.controllerPins to allow a car.
             Log.w(TAG, decision.logLine(String.valueOf(controller.getPackageName())));
             return MediaSession.ConnectionResult.reject();
+        }
+        // D3: a video already playing is not for a car: paused at connect, and its transport refused below.
+        if (CarPolicy.pausesOnConnect(isCar(controller), NodeItems.isVideo(session.getPlayer().getCurrentMediaItem()))) {
+            session.getPlayer().pause();
+            Log.i(TAG, "a car connected while a video plays: paused");
         }
         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands())

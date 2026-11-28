@@ -30,10 +30,6 @@ final class AutoKeepRules {
      * music: a list item must also be talk-length, and an item not from a list must be a
      * book's length. A duration not known yet (0) does not count.
      */
-    /** @deprecated assumes the item is not a video; say so with the video overload. */
-    @Deprecated
-    static boolean eligible(String listId, long durationMs) { return eligible(false, listId, durationMs); }
-
     /** As below, and a shared video ({@code share:}) is never eligible, however long. */
     static boolean eligible(String mediaId, boolean video, String listId, long durationMs) {
         return !Ephemeral.isShare(mediaId) && eligible(video, listId, durationMs);

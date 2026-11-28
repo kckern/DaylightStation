@@ -70,10 +70,28 @@ final class Track {
     static String mimeOf(String format, String url) {
         String known = mimeOf(format);
         if (known != null || url == null) return known;
+        if (isPlaylist(path(url))) return "application/x-mpegURL";
+        // A proxied stream (/api/v1/proxy/stream?src=<address>) names the real address in its src parameter.
+        int q = url.indexOf('?');
+        if (q >= 0) {
+            for (String pair : url.substring(q + 1).split("&")) {
+                if (!pair.startsWith("src=")) continue;
+                try {
+                    String src = java.net.URLDecoder.decode(pair.substring(4), "UTF-8");
+                    if (isPlaylist(path(src))) return "application/x-mpegURL";
+                } catch (java.io.UnsupportedEncodingException | IllegalArgumentException undecodable) { /* not a playlist */ }
+            }
+        }
+        return null;
+    }
+
+    private static String path(String url) {
         int cut = url.length();
         for (char stop : new char[] { '?', '#' }) { int i = url.indexOf(stop); if (i >= 0 && i < cut) cut = i; }
-        return url.substring(0, cut).toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8") ? "application/x-mpegURL" : null;
+        return url.substring(0, cut);
     }
+
+    private static boolean isPlaylist(String path) { return path.toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8"); }
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject().put("id", id).put("url", url).put("title", title).put("durationMs", durationMs);

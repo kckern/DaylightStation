@@ -339,4 +339,16 @@ public class BrowseTreeTest {
         assertEquals(51, page.size());
         assertEquals("m:50|plex:library/sections/3/all", page.get(50).id);
     }
+
+    /** A playing share's picture comes through a backend path (the thumbnail route), so notification, lock screen and mini player can load it. */
+    @Test public void aSharesThumbnailPathOnTheBackendIsAnHttpsCover() throws Exception {
+        assertEquals("https://kiosk.example/api/v1/share/jobs/s0123456789ab/thumbnail", BrowseTree.art(backend, "/api/v1/share/jobs/s0123456789ab/thumbnail"));
+        assertNull("a link to another host is not the backend's", BrowseTree.art(backend, "https://img.example/t.jpg"));
+        JSONObject item = new JSONObject("{\"contentId\":\"share:s0123456789ab\",\"title\":\"A shared video\",\"mediaType\":\"video\","
+                + "\"format\":\"video\",\"mediaUrl\":\"/api/v1/share/jobs/s0123456789ab/media\",\"thumbnail\":\"/api/v1/share/jobs/s0123456789ab/thumbnail\"}");
+        Track t = QueueMapper.fromItem(item, backend, "s");
+        assertNotNull(t);
+        assertEquals("https://kiosk.example/api/v1/share/jobs/s0123456789ab/thumbnail", t.artUrl);
+        assertTrue(t.toJson().getString("artUrl").endsWith("/thumbnail"));
+    }
 }

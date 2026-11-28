@@ -66,4 +66,12 @@ public class ShareAnswersTest {
         assertEquals(ShareAnswers.Kind.SENT, a.kind);
         assertNull(a.jobId);
     }
+
+    /** A send that timed out may already be playing: not "queued", the checking line is used. */
+    @Test public void anUnclearSendIsUnknownSoTheDraftIsCheckedNotClaimedQueued() {
+        assertEquals(ShareAnswers.Kind.UNKNOWN, ShareAnswers.send("{\"ok\":true,\"state\":\"unclear\"}").kind);
+        ShareAnswers.Send needs = ShareAnswers.send("{\"ok\":false,\"state\":\"failed\",\"reason\":\"needs_connection\"}");
+        assertEquals(ShareAnswers.Kind.FAILED, needs.kind);
+        assertEquals("needs_connection", needs.reason);
+    }
 }
