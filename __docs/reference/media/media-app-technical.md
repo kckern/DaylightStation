@@ -1050,7 +1050,13 @@ Events `house.started-by-loaded|failed`.
 **Exists.** Each screen's plays, newest first, with picture, title and time
 played (RQ-FIND-17, FIND.11a). Every start is a row, so shuffled and "keep
 similar things playing" runs are included. Service:
-`ScreenPlaybackService.playedEarlier`.
+`ScreenPlaybackService.playedEarlier`. Titles come from the catalog at read
+time (`describeMany`), so a row written with a poor title heals on the next
+read. A surround clip plays as `<ratingKey>#<n>` (`surroundSegments.mjs`); the
+Plex adapter describes such an id by its recording (`PlexAdapter.getItem`).
+Before 2026-11-27 it fell into the container branch, the `#` cut the request,
+and the title became the raw id ("349220#11"), which the ledger stored. The
+client never shows an id as a title either (`householdModel.readableTitle`).
 
 `GET /screens/:id/played-earlier?limit=50 (≤200)&before=<ISO>` →
 

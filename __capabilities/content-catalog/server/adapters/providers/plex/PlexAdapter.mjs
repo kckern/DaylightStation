@@ -537,6 +537,13 @@ export class PlexAdapter {
       // Strip source prefix if present
       const localId = id.replace(/^plex:/, '');
 
+      // A surround clip is its recording's rating key plus the queue's `#n`
+      // (`349220#11`, surroundSegments.mjs). Describe it by its recording: as a
+      // container path the `#` cut the request short and the title fell back
+      // to the raw id, which the play ledger then stored and showed.
+      const clip = /^(\d+)#\d+$/.exec(localId);
+      if (clip) return this.getItem(clip[1], opts);
+
       // If ID is a numeric rating key, fetch metadata directly
       if (/^\d+$/.test(localId)) {
         const data = await this.client.getMetadata(localId);

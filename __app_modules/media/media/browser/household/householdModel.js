@@ -146,6 +146,26 @@ export function toItem(entry) {
   return item;
 }
 
+const KIND_WORD = { track: 'track', episode: 'episode', movie: 'film', chapter: 'chapter', audiobook: 'book', video: 'video' };
+
+/**
+ * A history row's title as a person reads it, never an id. A row whose title
+ * is missing, or is only its own id ("349220#11", "plex:6944#21": an older
+ * ledger row for a surround clip), reads as its show or album, else
+ * "Untitled <kind>", else "Untitled".
+ */
+export function readableTitle(row) {
+  const raw = typeof row?.title === 'string' ? row.title.trim() : '';
+  const id = typeof row?.contentId === 'string' ? row.contentId : '';
+  const local = id.includes(':') ? id.slice(id.indexOf(':') + 1) : id;
+  const isId = !raw || raw === id || raw === local || /^(\w+:)?\d+#\d+$/.test(raw);
+  if (!isId) return raw;
+  const parent = [row?.parentTitle, row?.grandparentTitle].find((t) => typeof t === 'string' && t.trim());
+  if (parent) return parent.trim();
+  const kind = KIND_WORD[row?.type];
+  return kind ? `Untitled ${kind}` : 'Untitled';
+}
+
 /** The screen an entry last played on, by name. */
 export function whereLine(entry, nameFor) {
   const playedOn = entry?.playedOn;

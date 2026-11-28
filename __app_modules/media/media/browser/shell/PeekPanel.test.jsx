@@ -95,13 +95,23 @@ beforeEach(() => {
 });
 
 describe('PeekPanel shared target controls', () => {
-  it('keeps the persisted local aim while steering the Office screen', () => {
+  it('keeps the persisted local aim while steering the Office screen; the state reads as a word (the screen is named in the header)', () => {
     localStorage.setItem('media-app.cast-target', JSON.stringify({
       mode: 'transfer', targetIds: [], activityAt: Date.now(), exemptionStartedAt: null,
     }));
     renderPeekPanel();
     expect(screen.getByTestId('aim-label')).toHaveTextContent('Playing on This device');
     expect(screen.getByTestId('aim-label')).not.toHaveTextContent('Office TV');
+    expect(screen.getByTestId('peek-panel').querySelector('.peek-status')).toHaveTextContent(/^Playing$/);
+  });
+
+  it('an aim at the steered screen itself is not repeated under the hero (peek UX 2026-11-27)', () => {
+    localStorage.setItem('media-app.cast-target', JSON.stringify({
+      mode: 'transfer', targetIds: ['tv-1'], activityAt: Date.now(), exemptionStartedAt: null,
+    }));
+    renderPeekPanel();
+    expect(screen.queryByTestId('aim-label')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('media-app.cast-target')).targetIds).toEqual(['tv-1']);
   });
 
   it('HOUSE.5a/AC2: shows who started what plays in the controls header, and nothing when nothing plays', () => {
