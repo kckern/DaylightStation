@@ -44,6 +44,10 @@ export class FilesystemFeedbackRepository extends IFeedbackRepository {
     if (item.audio) deleteFile(path.join(this.#mediaDir, item.audio));
     return deleteYaml(feedbackItemPath(this.#itemsRoot, item.app, item.id).replace(/\.yml$/, ''));
   }
+  // A file, not a directory, at the items root: listApps() lists directories
+  // only, so the guard never shows up as an app in the inbox.
+  loadGuard() { return loadYaml(path.join(this.#itemsRoot, 'guard')) || {}; }
+  saveGuard(state) { saveYaml(path.join(this.#itemsRoot, 'guard.yml'), state); }
   findAudioResource(app, id) {
     const item = this.load(app, id);
     if (!item?.audio) return null;

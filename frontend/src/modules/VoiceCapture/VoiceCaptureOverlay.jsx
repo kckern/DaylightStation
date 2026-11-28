@@ -19,6 +19,7 @@ export function VoiceCaptureOverlay({
   open, title = 'Voice note', prompt = '',
   phase = 'idle', durationMs = 0, levelRef,
   transcript = '', transcriptStatus = null, error = null,
+  recordDisabled = false, canRedo = true,
   onRecordToggle, onKeep, onRedo, onClose,
 }) {
   useEffect(() => {
@@ -50,6 +51,7 @@ export function VoiceCaptureOverlay({
               type="button"
               className={`voice-capture-overlay__record${isRecording ? ' is-recording' : ''}`}
               onClick={onRecordToggle}
+              disabled={recordDisabled && !isRecording}
             >
               <span className="voice-capture-overlay__dot" />
               <span className="voice-capture-overlay__record-label">
@@ -79,7 +81,7 @@ export function VoiceCaptureOverlay({
             {error && <p className="voice-capture-overlay__error">{error}</p>}
             <div className="voice-capture-overlay__actions">
               <button type="button" className="voice-capture-overlay__keep" onClick={onKeep}>Keep</button>
-              <button type="button" className="voice-capture-overlay__redo" onClick={onRedo}>Redo</button>
+              {canRedo && <button type="button" className="voice-capture-overlay__redo" onClick={onRedo}>Redo</button>}
             </div>
           </div>
         )}

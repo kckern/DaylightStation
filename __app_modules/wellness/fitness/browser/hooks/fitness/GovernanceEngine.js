@@ -3903,7 +3903,7 @@ export class GovernanceEngine {
       ? Math.max(0, holdMs - (now - Math.min(...holding.map((id) => challenge.zoneHold[id]))))
       : null;
 
-    const requiredCount = this._normalizeChallengeRequiredCount(challenge.rule, totalCount, activeParticipants);
+    const requiredCount = this._challengeRequiredCount(challenge, totalCount, activeParticipants);
     const cls = this._classifyParticipants(activeParticipants);
     // Owner ruling (2026-10-29): guests and exempt riders are never punished,
     // but they DO count toward winning. A guest alone in the zone satisfies the
@@ -3969,7 +3969,7 @@ export class GovernanceEngine {
       const rank = this._getZoneRank(userZoneMap?.[id]);
       return Number.isFinite(rank) && rank >= requiredRank;
     });
-    const requiredCount = this._normalizeChallengeRequiredCount(challenge.rule, totalCount, activeParticipants);
+    const requiredCount = this._challengeRequiredCount(challenge, totalCount, activeParticipants);
     if (inZone.length < requiredCount) return null;
     const setting = Number(this.config?.challenge_already_met_hold_seconds ?? 10);
     return Number.isFinite(setting) && setting > 0 ? setting : 10;
@@ -4044,6 +4044,21 @@ export class GovernanceEngine {
       }
     }
     return effectiveCount;
+  }
+
+  /**
+   * The count a running zone challenge needs. The bar is fixed when the
+   * challenge starts (challenge.requiredCount, the number the toast shows): a
+   * rider who joins or becomes a subject mid-challenge never raises it. It can
+   * still fall when riders leave, so the challenge stays winnable.
+   * Field case 2026-11-27: "some warm" started at 1 of 3; a fourth strap came
+   * online during the floor pause, the live count became 2, and one rider in
+   * Warm no longer cleared a challenge that said 1.
+   */
+  _challengeRequiredCount(challenge, totalCount, activeParticipants = []) {
+    const live = this._normalizeChallengeRequiredCount(challenge?.rule, totalCount, activeParticipants);
+    const frozen = Number(challenge?.requiredCount);
+    return Number.isFinite(frozen) && frozen > 0 ? Math.min(live, frozen) : live;
   }
 
   _normalizeChallengeRequiredCount(rule, totalCount, activeParticipants = []) {

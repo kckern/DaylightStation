@@ -30,7 +30,9 @@ function requireDataDir() {
 // Supervision is opt-in. With neither enabled configuration nor persisted
 // authority, createSupervisionRuntime returns its disabled router without writes.
 // Agenda is disabled without its colocated config; its loader/runtime tests cover that default.
-const OPTIONAL_CONFIGS = new Set(['state-gates', 'libby', 'supervision', 'agenda']);
+// Feedback review runs on code defaults (FeedbackReview.mjs DEFAULT_REVIEW_POLICY)
+// until a household writes feedback/config.yml to tune it.
+const OPTIONAL_CONFIGS = new Set(['state-gates', 'libby', 'supervision', 'agenda', 'feedback']);
 
 it('every registered app config exists on disk at its registered path', () => {
   const dataDir = requireDataDir();
