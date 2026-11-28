@@ -34,7 +34,7 @@ import { getPlayerSessionRegistry } from "../../../../__capabilities/playback/br
 import { ScreenSceneProvider } from "../../../../__capabilities/screen-host/browser/providers.mjs";
 import { ScreenAmbientProvider } from "../../../../__capabilities/screen-host/browser/ambient.mjs";
 import { SurroundSettingContext } from "../../../../__capabilities/playback/browser/surround-surround-setting-context.mjs";
-import { PlaybackSurfaceProvider, inputFromScreenType, keyLabelsFromKeymap } from "../../../../__capabilities/playback/browser/public.mjs";
+import { PlaybackSurfaceProvider, inputFromScreenType, keyLabelsFromKeymap, levelingFromScreenConfig } from "../../../../__capabilities/playback/browser/public.mjs";
 import { MenuNavigationProvider } from "../../../../__capabilities/screen-host/browser/menu-context.mjs";
 import { useMenuNavigationContext } from "../../../../__capabilities/screen-host/browser/menu-navigation.mjs";
 import { parseAutoplayParams, autoplayToAction, AUTOPLAY_ACTIONS } from '../../lib/parseAutoplayParams.js';
@@ -556,8 +556,9 @@ export function ScreenRenderer({ screenId: propScreenId }) {
             <MenuNavigationProvider>
               <ScreenSceneProvider>
               {/* How this screen is operated, for the Player's held card
-                  (touch / remote / numpad; undeclared = no input). */}
-              <PlaybackSurfaceProvider input={inputFromScreenType(config.input?.type)} keys={screenKeys}>
+                  (touch / remote / numpad; undeclared = no input), and whether
+                  its Player levels loudness (`audio.leveling`, default off). */}
+              <PlaybackSurfaceProvider input={inputFromScreenType(config.input?.type)} keys={screenKeys} leveling={levelingFromScreenConfig(config)}>
               <ScreenOverlayProvider inputType={config.input?.type}>
                 <SessionSourceProvider source={sessionSource}>
                 <PipManager config={config.pip}>

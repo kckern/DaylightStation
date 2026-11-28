@@ -16,7 +16,7 @@ import { createContext, createElement, useContext, useMemo } from 'react';
  * Screens declare it in their config (`input.type`); apps provide it.
  */
 export const PLAYBACK_INPUTS = ['touch', 'pointer', 'remote', 'numpad', 'none'];
-const DEFAULT_SURFACE = Object.freeze({ input: 'pointer' });
+const DEFAULT_SURFACE = Object.freeze({ input: 'pointer', leveling: false });
 
 const PlaybackSurfaceContext = createContext(DEFAULT_SURFACE);
 
@@ -27,6 +27,11 @@ export function inputFromScreenType(type) {
   if (t === 'remote' || t === 'gamepad' || t === 'keyboard') return 'remote';
   if (t === 'numpad') return 'numpad';
   return 'none';
+}
+
+/** A screen config's loudness leveling (`audio.leveling: true`); anything else is off. */
+export function levelingFromScreenConfig(config) {
+  return config?.audio?.leveling === true;
 }
 
 /**
@@ -46,10 +51,14 @@ export function keyLabelsFromKeymap(keymap) {
   return Object.keys(keys).length ? keys : null;
 }
 
-export function PlaybackSurfaceProvider({ input, keys = null, children }) {
+/**
+ * `leveling`: the screen levels loudness (screen config `audio.leveling: true`,
+ * lib/audioLeveling.js). Off by default and for every app.
+ */
+export function PlaybackSurfaceProvider({ input, keys = null, leveling = false, children }) {
   const value = useMemo(
-    () => ({ input: PLAYBACK_INPUTS.includes(input) ? input : DEFAULT_SURFACE.input, ...(keys ? { keys } : {}) }),
-    [input, keys],
+    () => ({ input: PLAYBACK_INPUTS.includes(input) ? input : DEFAULT_SURFACE.input, leveling: leveling === true, ...(keys ? { keys } : {}) }),
+    [input, keys, leveling],
   );
   return createElement(PlaybackSurfaceContext.Provider, { value }, children);
 }

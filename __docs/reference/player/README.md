@@ -18,6 +18,10 @@ Explicit limits and MediaApp controls are documented in
 [Playback quality overrides](./playback-quality.md), including URL parameters,
 current-item replacement and the stall remediation ladder.
 
+Screens that level loudness (`audio.leveling: true` in the screen config: a
+quiet film lifted toward a loud clip through Web Audio makeup gain and a gentle
+compressor) are described in [Loudness leveling](./audio-leveling.md).
+
 How a chosen subtitle reaches the screen (text subtitles drawn by the Player
 as a sidecar WebVTT, image subtitles burned by Plex) is in
 [Subtitles: sidecar vs burn](./subtitles.md).

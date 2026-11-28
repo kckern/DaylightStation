@@ -1352,6 +1352,14 @@ export class PlexAdapter {
     // A qualified original MP4 goes straight to native video; an HLS
     // descriptor must never receive a raw-file redirect after loading.
     const partKey = item.Media?.[0]?.Part?.[0]?.key;
+    // The programme loudness (LUFS) Plex measured on the playing audio stream, when it
+    // analysed one: a screen that levels loudness uses it instead of measuring.
+    {
+      const audioStreams = (item.Media?.[0]?.Part?.[0]?.Stream ?? []).filter((st) => Number(st?.streamType) === 2);
+      const playing = audioStreams.find((st) => st.selected) ?? audioStreams[0];
+      const loudness = Number(playing?.loudness);
+      if (playing?.loudness != null && Number.isFinite(loudness) && loudness < 0) metadata.loudness = loudness;
+    }
     if (isVideo && this.#audioPart(item)) {
       metadata.audioRendition = {
         mediaUrl: `/api/v1/proxy/audio/${this.source}/${item.ratingKey}?stream=audio`,
