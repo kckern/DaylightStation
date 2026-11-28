@@ -680,8 +680,22 @@ describe('LocalSessionController — capabilities', () => {
       live: true,
       reason: 'Live playback has no seekable position',
       acked: false,
-      speed: { available: true, reason: null },
+      speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
     });
+  });
+
+  // Same verdict as a screen (Player set-rate, RemoteSessionController): only
+  // a native video or audio renderer applies a rate.
+  it('offers speed only for an item a native video or audio renderer plays', () => {
+    const c = makeController();
+    for (const format of ['readalong', 'singalong', 'image', 'composite', 'app', 'game', 'readable_paged', 'readable_flow', 'webview']) {
+      c.store.dispatch({ type: 'LOAD_ITEM', item: { contentId: `x:${format}`, format, duration: 100 } });
+      expect(c.capabilities.speed).toEqual({ available: false, reason: "Playback speed can't change for this item" });
+    }
+    for (const format of ['video', 'hls_video', 'dash_video', 'audio']) {
+      c.store.dispatch({ type: 'LOAD_ITEM', item: { contentId: `x:${format}`, format, duration: 100 } });
+      expect(c.capabilities.speed).toEqual({ available: true, reason: null });
+    }
   });
 });
 
