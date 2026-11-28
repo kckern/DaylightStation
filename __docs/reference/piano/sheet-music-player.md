@@ -1994,7 +1994,11 @@ piece, a result, the "who is practising" row. A hold ring says the hold is count
   still held when the menu closes stays out of the music until it is released.
 - **The two edge keys never reach a take**, at its start or in it: they are claimed always.
 - **Closing it gives every key back to the music.** Resume continues the same take; it never starts
-  a new one. The hold again also closes it.
+  a new one.
+- **The hold again closes Sheet Music** (the same as Leave), and the ring says so: `HOLD TO CLOSE
+  SHEET MUSIC` (`officeMenu.js` `menuHold`, logged `office-sheet-music.menu-hold-leave`). It used to
+  close only the menu, under a ring reading `HOLD TO CLOSE`, so a player trying to get out landed back
+  in the same drill each time. Close / Resume stays on C4.
 - **In a piece it carries the passage map**: the coach rail's coins at full length, the current
   passage ringed, the picker that Previous and Next move along (they name the passage they open:
   `Previous · E`). Learn draws it into the menu's map row (`KeyboardOnlyContext` `menuMapTarget`, a
