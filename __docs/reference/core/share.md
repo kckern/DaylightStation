@@ -172,7 +172,7 @@ Names differ by shape, on purpose: the job keeps `duration`, `status()` says
 | The screen will not start, or drops off | `failure: 'screen-unreachable'`; the FETCH KEEPS RUNNING. A retry for another screen on that job picks the running fetch up (or the finished file) and plays at once: same `jobId`, `reused: true` |
 | Leaving Now playing or cancelling the sheet | Nothing is sent: a share continues; only `retry` and a newer share change a job |
 
-New status fields: `supersededBy` (jobId or null) and `queued` (boolean).
+New status fields: `supersededBy` (jobId or null), `queued` (boolean) and `sharedBy` (the sharer's display name, or null; the screen's intro shows it as "Shared from <name>'s phone").
 
 **An embed cannot stream to the phone.** When the fetch fails, a screen still falls back to the source's stream (for YouTube, possibly an embed page). For target `phone` the stream must be a `video` or `hls_video` item (`streamPlayable`); an embed makes the job `failed` with `failure: fetch-failed`, so the phone offers Play on another instead of an item it cannot play. The same rule holds on retry: a job already streaming an embed on a screen cannot move to `phone` (`POST /jobs/<job>/retry {target:'phone'}` answers `409 { error: 'not playable on the phone' }` and changes nothing), and `ShareContentSource` never hands a non-`video`/`hls_video` stream to a job whose target is `phone`.
 

@@ -119,6 +119,18 @@ on a filtered title it follows the scene instead of covering it.
 
 `?provenance=0` on the page URL turns it off for that load.
 
+### A shared video acknowledges what is loading
+
+For a video shared from the phone (`share:<job>`) the scene stays exactly as above (the logo
+and the lines that follow the real fetch are the hero) and a secondary block sits at the bottom
+(`ShareAcknowledgement`, `browser/share/`): the thumbnail (the backend's own relay,
+`/api/v1/share/jobs/<job>/thumbnail`, never a third-party URL), the title (two lines at most,
+ellipsized), the channel, and "Shared from <name>'s phone" (the sharer's display name from the
+job status's `sharedBy`; "Shared from a phone" when unknown). Smaller and dimmer than the logo,
+each part fades in when known, a late title appears when it arrives, nothing is drawn for
+what is not known (never "Shared video", never an id or URL), and the block fades out as the
+scene docks. It is not drawn for a failed share. It never delays the scene.
+
 ## Choosing the service
 
 The rules live in `provenance.yml` (`domain/provenance/rules.mjs` reads them). Before

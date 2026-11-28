@@ -911,3 +911,17 @@ describe('PlaySharedVideo: concurrency and failover', () => {
     expect(source.fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PlaySharedVideo: who shared, for the screen\'s acknowledgement', () => {
+  it('the status carries the sharer\'s display name, or null', async () => {
+    const named = build({ displayName: (u) => (u === 'user_1' ? 'Sam' : null) });
+    const a = named.useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'user_1' });
+    expect((await named.useCase.status(a.jobId)).sharedBy).toBe('Sam');
+    const anon = build({ displayName: () => null });
+    const b = anon.useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'x' });
+    expect((await anon.useCase.status(b.jobId)).sharedBy).toBeNull();
+    const none = build();
+    const c = none.useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+    expect((await none.useCase.status(c.jobId)).sharedBy).toBeNull();
+  });
+});

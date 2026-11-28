@@ -268,9 +268,15 @@ export class PlaySharedVideo {
    * "Automation" (what a load nobody names becomes). The sharer's name, when known.
    */
   #originOf(job) {
+    const name = this.#sharerName(job);
+    return { kind: 'share', device: 'phone', ...(name ? { name } : {}) };
+  }
+
+  /** The sharer's display name from the household profile (never an id), or null. */
+  #sharerName(job) {
     let name = null;
     try { name = job.username ? this.#displayName(job.username) : null; } catch { name = null; }
-    return { kind: 'share', device: 'phone', ...(typeof name === 'string' && name.trim() ? { name: name.trim().slice(0, 80) } : {}) };
+    return typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : null;
   }
 
   #stopScreen(jobId, target, { force = false } = {}) {
@@ -358,6 +364,7 @@ export class PlaySharedVideo {
       failure: job.state === 'failed' ? (FAILURES.includes(job.failure) ? job.failure : 'other') : null,
       target: job.target ?? null,
       supersededBy: job.supersededBy ?? null,
+      sharedBy: this.#sharerName(job),
       queued: this.#queued.has(job.id),
       stage: job.state === 'failed' ? (job.failedStage || 'fetch') : (job.state === 'downloading' ? 'fetch' : 'play'),
       provenance: this.#presentation(job.provider),
