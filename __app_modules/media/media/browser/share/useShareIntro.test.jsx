@@ -34,6 +34,13 @@ describe('useShareIntro', () => {
     await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 3000 });
   });
 
+  it('says what it is holding for: the job, its state and its progress (the screen publishes it)', async () => {
+    answers.push(job('downloading', 0.4));
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
+    expect(result.current.hold).toEqual({ kind: 'share', jobId: 's000000000001', state: 'pending', progress: 0 });
+    await waitFor(() => expect(result.current.hold).toEqual({ kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.4 }));
+  });
+
   it('stays held on a failed job (the backend stops the screen)', async () => {
     answers.push(job('failed', 0.2));
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));

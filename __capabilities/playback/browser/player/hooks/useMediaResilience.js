@@ -100,6 +100,10 @@ export function useMediaResilience({
   // The browser refused autoplay and is waiting for a tap: nothing is wrong with
   // the stream, so the deadline holds and no recovery attempt is spent.
   autoplayBlocked = false,
+  // The installed intro holds the title's play request (a shared video still
+  // being fetched): nothing was asked to play yet, so no startup deadline runs
+  // and no recovery is spent; a reload would only restart the intro.
+  requestHeld = false,
   // Identity changes when a renderer registers/deregisters its media element.
   // The transcode-warmup effect below bails when no element exists yet; since the
   // 2026-07-21 leak fix made `getMediaEl` identity-stable, this is what re-runs it
@@ -337,7 +341,7 @@ export function useMediaResilience({
     // Owner deadlines advance even with no native node. Unknown media cannot earn health credit.
     const eligible = gap !== null && gap >= 0 && gap <= 2000 && health.visible
       && userIntent !== USER_INTENT.paused && !(userIntent === USER_INTENT.seeking && isPaused)
-      && !autoplayBlocked && !sourceUnavailable;
+      && !autoplayBlocked && !sourceUnavailable && !requestHeld;
     const healthy = eligible && health.fresh && health.phase === 'playing' && health.clockAdvancing === true
       && health.presentationAdvancing !== false && externalStalled !== true && !isSeeking;
     const active = activeActionRef.current;
@@ -350,7 +354,7 @@ export function useMediaResilience({
       joltStepRef.current = 0;
       exhaustedNotifiedRef.current = false;
     }
-  }, [health, playbackSessionKey, recoveryIdentity, externalStalled, userIntent, sourceUnavailable, autoplayBlocked, isPaused, isSeeking]);
+  }, [health, playbackSessionKey, recoveryIdentity, externalStalled, userIntent, sourceUnavailable, autoplayBlocked, requestHeld, isPaused, isSeeking]);
   useEffect(() => {
     if (!recoveryIdentity) return;
     return recoveryIdentity.subscribe(target => {
@@ -627,6 +631,12 @@ export function useMediaResilience({
       return;
     }
 
+    if (requestHeld) {
+      clearTimeout(startupDeadlineRef.current);
+      startupDeadlineRef.current = null;
+      return;
+    }
+
     if (userIntent === USER_INTENT.paused) {
       // A viewer's pause stands: a deadline armed before it (e.g. by a
       // recovery already in flight) must not fire another reload (review B1).
@@ -716,7 +726,7 @@ export function useMediaResilience({
         startupDeadlineRef.current = setTimeout(onDeadline, hardRecoverLoadingGraceMs);
       }
     }
-  }, [status, playbackHealth.progressToken, playbackHealth.lastProgressSeconds, userIntent, actions, triggerRecovery, hardRecoverLoadingGraceMs, playbackSessionKey, disabled, held, hasMediaMeta, recoveryNonce, sourceUnavailable, autoplayBlocked, sourceAvailability.healable, sourceAvailability.checkNow, recoverAndRearm]);
+  }, [status, playbackHealth.progressToken, playbackHealth.lastProgressSeconds, userIntent, actions, triggerRecovery, hardRecoverLoadingGraceMs, playbackSessionKey, disabled, held, hasMediaMeta, recoveryNonce, sourceUnavailable, autoplayBlocked, requestHeld, sourceAvailability.healable, sourceAvailability.checkNow, recoverAndRearm]);
 
   // Clean up timers on unmount or waitKey change
   useEffect(() => {

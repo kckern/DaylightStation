@@ -1919,6 +1919,26 @@ const Player = forwardRef(function Player(props, ref) {
     }
   }, [isQueue, hasNextQueueItem, advance, clear, playQueue, onResilienceEvent, effectiveMeta, currentMediaGuid, holdRefusals, publishHeldProblem, finiteVideo, recoveryIdentity]);
 
+  // The installed intro holding this title's play request (a shared video
+  // still being fetched: SinglePlayer onRequestHold). The session bridge reads
+  // it through getRequestHold, and no startup deadline runs while it holds:
+  // nothing was asked to play yet, so a reload would only restart the intro.
+  const requestHoldRef = useRef(null);
+  const [requestHeld, setRequestHeld] = useState(false);
+  const handleRequestHold = useCallback((hold) => {
+    const prev = requestHoldRef.current;
+    const next = hold && typeof hold === 'object' ? { ...hold } : null;
+    requestHoldRef.current = next;
+    setRequestHeld(Boolean(next));
+    if (Boolean(prev) !== Boolean(next)) {
+      playbackLog(next ? 'request-hold.start' : 'request-hold.end', {
+        contentId: next?.contentId ?? prev?.contentId ?? null,
+        kind: next?.kind ?? prev?.kind ?? null,
+        state: next?.state ?? prev?.state ?? null,
+      }, { level: 'info' });
+    }
+  }, []);
+
   // Self-contained formats (titlecard, etc.) have no media element —
   // suppress the resilience overlay which would never exit startup.
   const isSelfContainedFormat = effectiveMeta?.format === 'titlecard';
@@ -1956,6 +1976,7 @@ const Player = forwardRef(function Player(props, ref) {
     externalStalled: effectiveMeta ? playbackMetrics.stalled : null,
     // Self-contained formats (titlecard) have no media element — disable resilience monitoring
     held: heldForCurrentVisit,
+    requestHeld,
     disabled: isSelfContainedFormat
   });
 
@@ -2727,6 +2748,8 @@ const Player = forwardRef(function Player(props, ref) {
     getVolume: () => sessionVolume,
     getPlaybackRate: () => sessionPlaybackRate,
     getMediaElement: _getMediaElFallback,
+    // What the installed intro holds this title's play request for, or null.
+    getRequestHold: () => (requestHoldRef.current ? { ...requestHoldRef.current } : null),
     getMountedContentId: () => {
       const el = _getMediaElFallback();
       if (!el || typeof el !== 'object') return null;
@@ -3140,6 +3163,7 @@ const Player = forwardRef(function Player(props, ref) {
     onRegisterMediaAccess: rendererRegistration.onRegisterMediaAccess,
     onRegisterResilienceBridge: handleRegisterResilienceBridge,
     onRequestRecovery: handleRequestRecovery,
+    onRequestHold: handleRequestHold,
     onTerminalCandidate,
     onStallEvidence: qualityLadder.onStallEvidence,
     recoveryHeld: heldForCurrentVisit,

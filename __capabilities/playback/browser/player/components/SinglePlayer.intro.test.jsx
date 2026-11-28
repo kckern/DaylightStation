@@ -24,7 +24,7 @@ vi.mock('../../presentation.mjs', async (importOriginal) => ({
   useVideoIntro: (args) => {
     introState.calls.push(args);
     if (!args?.media) return null;
-    return { status: introState.status, minHoldMs: 6000, startSec: introState.startSec, resumeOk: introState.resumeOk, holdRequest: introState.holdRequest, abandon: introState.abandon, render: (stage) => <Scene stage={stage} /> };
+    return { status: introState.status, hold: introState.hold, minHoldMs: 6000, startSec: introState.startSec, resumeOk: introState.resumeOk, holdRequest: introState.holdRequest, abandon: introState.abandon, render: (stage) => <Scene stage={stage} /> };
   },
 }));
 
@@ -52,7 +52,7 @@ describe('SinglePlayer intro from the play request', () => {
   let info;
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(introState, { status: 'ready', startSec: 0, resumeOk: false, holdRequest: false, abandon: false, calls: [] });
+    Object.assign(introState, { status: 'ready', startSec: 0, resumeOk: false, holdRequest: false, abandon: false, hold: undefined, calls: [] });
     sceneMounts.count = 0;
     video.host = null;
     info = deferred();
@@ -168,6 +168,33 @@ describe('SinglePlayer intro from the play request', () => {
     view.rerender(<SinglePlayer contentId="share:s000000000001" clear={vi.fn()} advance={vi.fn()} />);
     expect(fetchMediaInfo).toHaveBeenCalledTimes(1);
     expect(fetchMediaInfo.mock.calls[0][0].contentId).toBe('share:s000000000001');
+  });
+
+  it('tells the Player what the intro holds the request for, and that it let go', () => {
+    introState.holdRequest = true;
+    introState.hold = { kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.25 };
+    const onRequestHold = vi.fn();
+    const view = render(<SinglePlayer contentId="share:s000000000001" clear={vi.fn()} advance={vi.fn()} onRequestHold={onRequestHold} />);
+    expect(onRequestHold).toHaveBeenLastCalledWith({ contentId: 'share:s000000000001', kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.25 });
+    introState.holdRequest = false;
+    introState.hold = { kind: 'share', jobId: 's000000000001', state: 'ready', progress: 1 };
+    view.rerender(<SinglePlayer contentId="share:s000000000001" clear={vi.fn()} advance={vi.fn()} onRequestHold={onRequestHold} />);
+    expect(onRequestHold).toHaveBeenLastCalledWith(null);
+  });
+
+  it('a held request ends with the item: unmounting says it let go', () => {
+    introState.holdRequest = true;
+    introState.hold = { kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0 };
+    const onRequestHold = vi.fn();
+    const view = render(<SinglePlayer contentId="share:s000000000001" clear={vi.fn()} advance={vi.fn()} onRequestHold={onRequestHold} />);
+    view.unmount();
+    expect(onRequestHold).toHaveBeenLastCalledWith(null);
+  });
+
+  it('a title with no held request never reports a hold', () => {
+    const onRequestHold = vi.fn();
+    play({ onRequestHold });
+    expect(onRequestHold.mock.calls.every(([hold]) => hold === null)).toBe(true);
   });
 
   it('advances past a title its intro abandons, once', () => {

@@ -94,6 +94,19 @@ export class ShareContentSource {
     });
   }
 
+  /**
+   * The playback timeline origins (`/play.contentTimeline`). A shared video is
+   * the whole video from its first second, both as the fetched file and as the
+   * source's own stream, so the renderer's clock IS the content clock. Without
+   * this the job's duration (a known end) with unknown origins reads as
+   * "unverified": the screen published position 0 for the whole share and its
+   * natural end could not complete (__docs/reference/player/playback-quality.md).
+   */
+  describePlayback(item) {
+    if (!['video', 'hls_video', 'dash_video'].includes(item?.mediaType)) return {};
+    return { contentTimeline: { rendererStartSeconds: 0, contentStartSeconds: 0 } };
+  }
+
   async resolvePlayables(id) {
     const item = await this.getItem(id);
     return item ? [item] : [];

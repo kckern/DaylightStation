@@ -141,7 +141,11 @@ export function useShareIntro({ media }) {
     [logo, progress, failed],
   );
   const status = logo ? 'ready' : (gone ? 'none' : 'pending');
+  // What the request is held for, as the screen publishes it while held
+  // (snapshot `currentItem.share`, media-app-technical §9.2).
+  const jobState = gone ? 'gone' : (job?.state ?? 'pending');
+  const hold = useMemo(() => (jobId ? { kind: 'share', jobId, state: jobState, progress } : null), [jobId, jobState, progress]);
   return useMemo(() => (jobId
-    ? { status, minHoldMs: SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon }
-    : null), [jobId, status, render, holdRequest, abandon]);
+    ? { status, minHoldMs: SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold }
+    : null), [jobId, status, render, holdRequest, abandon, hold]);
 }

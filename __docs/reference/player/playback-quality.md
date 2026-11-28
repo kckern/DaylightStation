@@ -310,7 +310,8 @@ Catalog movie duration is preserved in `/play.contentTimeline.expectedEndSeconds
 with `provenance: catalog`, separately from observed renderer `duration`.
 The provider's presentation descriptor supplies verified renderer and content
 origins. The current Plex descriptor supplies zero origins for originals,
-full-timeline DASH, and zero-offset HLS. A resume offset in a stream URL does
+full-timeline DASH, and zero-offset HLS; the `share:` source supplies zero
+origins for a shared video (the whole video, fetched or streamed). A resume offset in a stream URL does
 not establish a relative timeline. A verified relative renderer maps its time
 as `nativeSeconds - rendererStartSeconds + contentStartSeconds`; these origins
 belong to its renderer generation.

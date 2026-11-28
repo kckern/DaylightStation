@@ -2575,6 +2575,25 @@ their faces. Absent means nobody declared.
   would be dropped (`ClientIngressService`), and browser `currentItem` keeps
   only six fields — which is why `audience` lives here.
 
+**A shared video still being fetched.** While a screen's intro holds a
+`share:<job>` title's play request (the video is still downloading; see
+`__docs/reference/core/share.md`), the screen publishes `state: "loading"`,
+`position: 0` and an optional `currentItem.share`:
+
+```json
+"share": { "jobId": "<job>", "state": "pending" | "downloading" | "failed" | "gone" | "<job state>", "progress": <0..1> }
+```
+
+The hold, not the media element, decides this: a Player reused from the
+previous item can still expose that item's node, and it must not speak for the
+held title. `currentItem.share` is absent once the hold lifts; from then on
+`state` and `position` are the element's own (the share's play response
+describes zero timeline origins, so native time is content time). Optional and
+validated only when present (`validatePlayableItem`), so older readers ignore
+it. Source: `Player.getRequestHold()`, fed by `SinglePlayer` `onRequestHold`
+from the intro's `hold`; read in `playerSessionBridge.js`. A held request also
+arms no startup deadline (`useMediaResilience` `requestHeld`).
+
 Queue items added by "keep similar things playing" carry
 `addedBy: "auto-continue"` and the batch's `itemActionId`.
 

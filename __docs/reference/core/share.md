@@ -233,6 +233,20 @@ fetch runs on the phone's Now playing; the screen watch uses 3 s) and asks for t
 | `downloading` | Still an item (a screen queues it before it is ready): `shareState: 'downloading'`, the media URL answers `404` until ready. A phone that asks early gets this and should poll instead |
 | `failed`, unknown or lost | No item (`null`): the phone reads the failure from the status (`failure`, `failed`) |
 
+Every video item describes a zero-origin playback timeline
+(`ShareContentSource.describePlayback` → `/play.contentTimeline`
+`rendererStartSeconds: 0, contentStartSeconds: 0`): a share is the whole video
+from its first second, fetched or streamed. Without it the job's duration (a
+known end) with unknown origins reads as unverified, so a screen published
+position 0 for the whole share and the end could not complete
+(`__docs/reference/player/playback-quality.md`).
+
+**What a screen reports while held.** `state: 'loading'`, `position: 0` and
+`currentItem.share: { jobId, state, progress }` until the hold lifts; then the
+element's own state and time (`__docs/reference/media/media-app-technical.md`
+§9.2). No startup deadline runs during the hold, so a slow fetch never remounts
+the Player and restarts the scene.
+
 All carry `title`, `thumbnail`, `duration` (seconds) and `metadata.channel` from the job
 (`Shared video` only when none is known), `metadata.ephemeral: true`,
 `metadata.shareState`. Field names differ by shape, on purpose: the status says
@@ -267,7 +281,7 @@ table in `4_api/v1/routers/api.mjs`.
 | Composition | `media/media/server/composition/share.mjs`, `household/share/server/composition/share.mjs` | Wiring. The only place that names the YouTube source and the fetchers |
 | Browser | `media/media/browser/share/useShareIntro.jsx` | The intro for `share:` ids: polls the job (700 ms), holds the play request, abandons a failed or lost share |
 | Browser | `media/media/browser/provenance/ProvenanceHandoff.jsx` | `progress` and `failed` props |
-| Player | `__capabilities/playback/browser/player/components/SinglePlayer.jsx` | `intro.holdRequest` (no play-info fetch while held), `intro.abandon` (advance past the title) |
+| Player | `__capabilities/playback/browser/player/components/SinglePlayer.jsx` | `intro.holdRequest` (no play-info fetch while held), `intro.abandon` (advance past the title), `intro.hold` reported through `onRequestHold` (Player `getRequestHold`, read by `playerSessionBridge.js`) |
 | Service | `_extensions/ytdlp-fetch/` | The fetch service and its image |
 
 Only the adapters know which service a link is from. The share router, the use
