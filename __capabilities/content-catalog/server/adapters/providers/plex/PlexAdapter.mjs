@@ -2711,6 +2711,19 @@ export class PlexAdapter {
         const topLevelTypes = Array.isArray(query.tier1AllowedTypes) && query.tier1AllowedTypes.length > 0
           ? query.tier1AllowedTypes
           : TIER1_DEFAULT_TYPES;
+        // Collections arrive from the hub as tags; resolve them to the
+        // collection itself (one lookup per tag) unless the caller's surface
+        // excludes collections. A mediaType filter already drops them above.
+        if (topLevelTypes.includes('collection') && !query.mediaType) {
+          let tags = allResults.flatMap(r => r.collectionTags || []);
+          if (rawLibraryId) {
+            const allowedIds = new Set(libraryIds);
+            tags = tags.filter(t => allowedIds.has(String(t.librarySectionID)));
+          }
+          const known = new Set(items.map(i => String(i.ratingKey)));
+          const resolved = await this._resolveCollectionTags(tags);
+          items = [...resolved.filter(c => !known.has(String(c.ratingKey))), ...items];
+        }
         const filtered = items.filter(item => topLevelTypes.includes(item.type));
         const converted = filtered.map(item => {
           if (item.type === 'track') return this._hubResultToTrackItem(item);
@@ -2926,6 +2939,68 @@ export class PlexAdapter {
       });
       return [];
     }
+  }
+
+  /**
+   * Resolve the collection tags /hubs/search returns (Collections hub
+   * `Directory` entries: tag name + tag index, no ratingKey) into hub-shaped
+   * collection results. One `?title=` lookup in the tag's own section per
+   * tag, one at a time (Plex serializes requests; never walk the library),
+   * matched on the collection's `index` == tag id. A tag whose collection
+   * cannot be found is dropped, never invented.
+   * @param {Array<{id: string, tag: string, librarySectionID: number|string, librarySectionTitle: string|null}>} tags
+   * @returns {Promise<Array<Object>>} hub-result-shaped items of type 'collection'
+   * @private
+   */
+  async _resolveCollectionTags(tags) {
+    const MAX_COLLECTION_TAGS = 5;
+    const seen = new Set();
+    const unique = [];
+    for (const t of tags || []) {
+      const key = `${t.librarySectionID}:${t.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(t);
+    }
+    const out = [];
+    for (const t of unique.slice(0, MAX_COLLECTION_TAGS)) {
+      try {
+        const data = await this.client.getContainer(
+          `/library/sections/${encodeURIComponent(t.librarySectionID)}/collections?title=${encodeURIComponent(t.tag)}`
+        );
+        const candidates = data?.MediaContainer?.Metadata || [];
+        const match = candidates.find(c => c.index != null && String(c.index) === String(t.id))
+          || candidates.find(c => c.title?.toLowerCase() === t.tag.toLowerCase());
+        if (!match?.ratingKey) {
+          this.logger.warn?.('plex.search.collection-tag.unresolved', {
+            tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, candidates: candidates.length,
+          });
+          continue;
+        }
+        out.push({
+          ratingKey: match.ratingKey,
+          id: match.ratingKey,
+          title: match.title,
+          type: 'collection',
+          thumb: match.thumb || null,
+          composite: match.composite || null,
+          childCount: match.childCount || null,
+          leafCount: null,
+          librarySectionTitle: t.librarySectionTitle,
+          librarySectionID: t.librarySectionID,
+        });
+      } catch (err) {
+        this.logger.warn?.('plex.search.collection-tag.lookup-failed', {
+          tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, error: err.message,
+        });
+      }
+    }
+    if (unique.length > 0) {
+      this.logger.debug?.('plex.search.collection-tags', {
+        tags: unique.length, looked: Math.min(unique.length, MAX_COLLECTION_TAGS), resolved: out.length,
+      });
+    }
+    return out;
   }
 
   /**

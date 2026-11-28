@@ -266,7 +266,7 @@ export class PlexClient {
    * @param {Object} [options] - Search options
    * @param {string} [options.libraryId] - Filter by library section ID
    * @param {number} [options.limit] - Max results per hub (default: 10)
-   * @returns {Promise<{results: Array}>} Flattened search results
+   * @returns {Promise<{results: Array, collectionTags: Array}>} Flattened search results, plus the Collections hub's tag entries (unresolved)
    */
   async hubSearch(query, options = {}) {
     const { libraryId, limit = 10 } = options;
@@ -281,7 +281,24 @@ export class PlexClient {
 
     // Flatten results from all hubs
     const results = [];
+    // The Collections hub answers in `Directory`, not `Metadata`: one collection
+    // TAG per match (type "tag", tagType 2, id = the tag index), without the
+    // collection's ratingKey. Hand them back separately for the adapter to
+    // resolve; reading only `Metadata` dropped every collection from search.
+    const collectionTags = [];
     for (const hub of container.Hub || []) {
+      for (const dir of hub.Directory || []) {
+        const isCollectionTag = Number(dir.tagType) === 2
+          || (hub.type === 'collection' && dir.type === 'tag');
+        if (!isCollectionTag || !dir.tag || dir.id == null || dir.librarySectionID == null) continue;
+        collectionTags.push({
+          id: String(dir.id),
+          tag: dir.tag,
+          count: dir.count ?? null,
+          librarySectionID: dir.librarySectionID,
+          librarySectionTitle: dir.librarySectionTitle || null,
+        });
+      }
       for (const item of hub.Metadata || []) {
         results.push({
           ratingKey: item.ratingKey,
@@ -306,7 +323,7 @@ export class PlexClient {
       }
     }
 
-    return { results };
+    return { results, collectionTags };
   }
 }
 

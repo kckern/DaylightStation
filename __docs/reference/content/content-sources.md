@@ -108,7 +108,7 @@ Tiers let the frontend get fast results first and defer expensive work until the
 
 | Driver | Tier 1 | Tier 2 | Difference |
 |--------|--------|--------|------------|
-| **plex** | `hubSearch()` only → filter to show/movie/artist/album/collection → return without hydration (~300ms) | Full: hubSearch + `_searchPlaylists` + `_searchCollections` + `getItem()` per result (~8-18s) | 30-80x fewer API calls |
+| **plex** | `hubSearch()` + `_searchPlaylists`, plus one `/library/sections/<id>/collections?title=` lookup per matched collection tag (see below) → filter to show/movie/artist/album/collection/track/episode → return without hydration (~300ms) | Full: hubSearch + `_searchPlaylists` + `_searchCollections` + `getItem()` per result (~8-18s) | 30-80x fewer API calls |
 | **immich** | Same as tier 2 | Asset search + cached people/tags/albums lists (~10-60ms) | No difference — already fast |
 | **audiobookshelf** | Same as tier 2 | Local index of each library (built at boot, 1 h TTL; ~5-20ms) | No difference — already fast |
 | **filesystem** | Same as tier 2 | Local file scan (~<50ms) | No difference — local I/O |
@@ -166,7 +166,8 @@ Connects to a Plex media server via its API.
 - **Capabilities**: `playable`, `listable`, `queueable`, `searchable`, `displayable`
 - **Multi-instance**: Yes — one instance per Plex server
 - **Config**: host, port, token, libraries
-- **Search tiers**: Yes — tier 1 uses `hubSearch()` only (single API call, ~300ms), tier 2 adds playlist search, collection search per library section, and per-result `getItem()` hydration (30-80 API calls, 8-18s)
+- **Collections in search**: Plex's `/hubs/search` puts a matching collection in the Collections hub's `Directory` array as a collection **tag** (`type: tag`, `tagType: 2`, `id` = the tag index), not in `Metadata`, and without the collection's `ratingKey`. `PlexClient.hubSearch()` returns these as `collectionTags`; tier 1 resolves each (at most 5, one at a time) with a `?title=` lookup in the tag's own section, matched on the collection's `index` == tag id. Unresolvable tags are dropped (`plex.search.collection-tag.unresolved`). Tier 2 still lists collections per section via `_searchCollections`.
+- **Search tiers**: Yes — tier 1 uses `hubSearch()` (one call, plus playlists and the collection-tag lookups above, ~300ms), tier 2 adds playlist search, collection search per library section, and per-result `getItem()` hydration (30-80 API calls, 8-18s)
 
 ### immich
 
