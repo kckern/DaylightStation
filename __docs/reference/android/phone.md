@@ -1767,6 +1767,13 @@ One screen, `BrowseActivity` (not exported), in three modes:
   later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
   `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
   backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **The playlist item frame (shell 264, display only).** `ItemStartingFrame` is driven by what the player reports (a screen's
+  snapshot or this phone's controller): the current item `share:pl-<id>:<i>`, whether it plays, its position. It shows
+  while the item is not playing yet and drops when the position advances past 1.5 s while playing; a different item
+  starts a new frame, a landed item's frame does not return on a pause. While it shows it asks the playlist status op (with
+  the item as `held`) about once a second, one question at a time, and reads the item's job: "Getting the video · 40%" with
+  the bar, or "Starting on <screen>…" for a quickstart, then "3 of 24 · <playlist>". It never sends a command (no play, no
+  seek, nothing to a screen), unlike `beginShare`.
 - **Playlists on screens and on this phone (shell 263).** On This phone a playlist plays through the generic container
   path, no new resolver: the play request `p:share:pl-<id>` makes the play route answer the playlist's first item, so
   `Resolver` queues the whole container from `GET /api/v1/queue/share:pl-<id>` (every item `share:pl-<id>:<i>`, video,

@@ -2416,8 +2416,43 @@ public class NowPlayingActivity extends Activity {
         enable(b, enabled);
     }
 
+    /** The display-only frame for a playlist item that is not playing yet (ItemStartingFrame): it only reads, never sends. */
+    private final ItemStartingFrame itemFrame = new ItemStartingFrame();
+    private boolean itemAsked;
+    private long itemAskedAt;
+
+    private void updateItemFrame(MediaController c) {
+        if (c == null || c.getMediaItemCount() == 0 || c.getCurrentMediaItem() == null) { itemFrame.onPlayer(null, false, false, 0); return; }
+        boolean was = itemFrame.active();
+        boolean active = itemFrame.onPlayer(ItemStartingFrame.contentIdOf(c.getCurrentMediaItem().mediaId), c.isPlaying(),
+                c.getPlaybackState() == Player.STATE_BUFFERING, Math.max(0, c.getCurrentPosition()));
+        if (!active) { itemAsked = false; return; }
+        long now = SystemClock.elapsedRealtime();
+        // Ask for the item's job about once a second, one question at a time; nothing is sent to the player or the screen.
+        if (!itemAsked && io != null && now - itemAskedAt >= 1000) {
+            itemAsked = true;
+            itemAskedAt = now;
+            final String playlist = itemFrame.pollPlaylist(), held = itemFrame.heldContentId();
+            io.execute(() -> {
+                JSONObject reply = null;
+                try { reply = new JSONObject(media.shareStatus(playlist, held, 6000)); } catch (Exception unreachable) { /* the frame keeps its words */ }
+                final JSONObject answer = reply;
+                main.post(() -> { itemAsked = false; if (held.equals(itemFrame.heldContentId())) itemFrame.onReply(answer, SystemClock.elapsedRealtime()); });
+            });
+        }
+        String words = itemFrame.words(remote() ? targetName : "this phone");
+        if (!words.isEmpty()) {
+            status.setText(words);
+            status.setContentDescription(words);
+            status.setVisibility(View.VISIBLE);
+        }
+        wave.setFraction(itemFrame.fraction(), "");
+        if (!was) note("player.item-starting", "held", itemFrame.heldContentId());
+    }
+
     private void tickPosition() {
         main.removeCallbacks(ticker);
+        updateItemFrame(controller);
         if (!FullscreenPill.withoutClock(VideoHeal.notice()).equals(lastHealNotice)) renderVideoStage();
         MediaController c = controller;
         // Landing is the render's job, on the next frame: only when it would land (a share still waiting on its landing
