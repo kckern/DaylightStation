@@ -389,14 +389,12 @@ Gone: `Learn <letter>`, the bars caption under the coin, the step strip's coin a
 say it), and the `SHEET MUSIC` bar while drilling. **Nothing moves between states**: every rail and
 zone keeps its height and width in ready, counting, running, paused, listening and result (checked box
 by box in real Chromium: `LearnDrillScreen.journey.test.jsx` "two rails", and the office flow's "two
-rails on the office canvas"). **The keyboard row** is drawn only for a learner whose keys are lit on
-every take, or after a wrong note, by their own entry (`sheetmusic.learners.<id>.keyboardHints: always`
-or `after-wrong`, `ExerciseRun keyboard`): a ruling of this change, since that assist is the keyboard,
-and the score's share is lower (about 72% on the tablet) for those learners alone. Without an entry the
-default after-wrong key hint went with the row (the office never had it). **The office screen draws
-the keyboard row for every learner** (2026-11-25, at the owner's request; `LearnLab` `keyboard` when
-`KeyboardOnlyContext` is present): a mirror of the keys under the player's hands, lit for the owed note only
-when the learner has key hints. The score's share there is about 70% of the 1280×720 canvas.
+rails on the office canvas"). **The keyboard row is drawn for every learner** (owner, 2026-11-28; it
+had been off without a learner entry since 2026-11-24): dark while the take goes well, and **on a miss
+the wrong key shows red and the owed key(s) pulse** (`PianoKeyboard` `pulseTarget`, an opacity pulse;
+`ExerciseRun` sets it under the default `after-wrong` policy while the miss stands). Only
+`keyboardHints: never` removes the row; the pitch-free rhythm step draws none (the office always draws it).
+The score's share is about 72% on the tablet. The score's share there is about 70% of the 1280×720 canvas.
 
 - **Steps per lap.** The progress row shows only the steps of the lap the step
   being played belongs to: on the Bronze/Silver lap the hands, together and the
@@ -2366,11 +2364,11 @@ Each entry is that one learner's; a key off the roster (or a catch-all like `*`)
 `piece` and `collection` also decide the home strip's piece card, and a track keeps other
 children's tries out of their cards: see [Which piece](home-desk.md#which-piece).
 
-- **`keyboardHints`** brings the drill keyboard back (two rails, 2026-11-24: without an entry
-  the drill draws no keyboard, and the score gets that row). **`always`** lights the next key
+- **`keyboardHints`** sets how the drill keyboard (drawn for every learner) lights. **`always`** lights the next key
   before any mistake, on every step including the Silver check, and at full strength
   (`ExerciseRun fullKeyboardHints`, so the keyboard drops its readers' `target-dim` half shade);
-  **`after-wrong`** lights it after a wrong note, nothing on the check, half shade; **`never`**
+  **`after-wrong`** (the default) lights it after a wrong note, pulsing beside the wrong key in red,
+  nothing on the check; **`never`**
   keeps the keyboard off. The pitch-free rhythm step stays dark.
 - **`wrongNoteGhosts: true`** draws a wrong key on the staff as a see-through red copy of the
   owed notehead at the pitch played (`Exercises/scoreWrongGhost.js`, painted by

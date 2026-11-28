@@ -39,13 +39,18 @@ export function createClickScheduler({
   let beatsPerBar = 0;
   let beatIndex = 0;
   let gain = 0.18;
+  // Clicks handed to the audio clock but not yet sounded: stop() cancels them, so a
+  // take that ends (or a retry) never hears the old grid's next click.
+  let pending = [];
 
   const tick = () => {
     const ac = getCtx();
     if (!ac) return;
     const horizon = ac.currentTime + lookaheadS;
+    pending = pending.filter((entry) => entry.at > ac.currentTime);
     while (nextBeat < horizon) {
-      scheduleBlip(ac, nextBeat, { accent: beatsPerBar > 0 && beatIndex === 0, gain });
+      const handle = scheduleBlip(ac, nextBeat, { accent: beatsPerBar > 0 && beatIndex === 0, gain });
+      if (handle && typeof handle.cancel === 'function') pending.push({ at: nextBeat, handle });
       nextBeat += periodS;
       if (beatsPerBar > 0) beatIndex = (beatIndex + 1) % beatsPerBar;
     }
@@ -98,7 +103,12 @@ export function createClickScheduler({
       const now = getCtx()?.currentTime;
       if (now != null && nextBeat < now) nextBeat = now;
     },
-    stop() { if (timer != null) { clearInterval(timer); timer = null; } },
+    stop() {
+      if (timer != null) { clearInterval(timer); timer = null; }
+      const at = getCtx()?.currentTime ?? -Infinity;
+      for (const entry of pending) if (entry.at > at) entry.handle.cancel();
+      pending = [];
+    },
   };
 }
 

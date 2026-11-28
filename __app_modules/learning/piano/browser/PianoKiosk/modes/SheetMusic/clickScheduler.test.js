@@ -136,6 +136,21 @@ describe('createClickScheduler', () => {
     expect(blips.length).toBe(1);
   });
 
+  it('stop also silences clicks already queued ahead (a retry never hears the old take\'s beat)', () => {
+    const ac = fakeCtx();
+    const queued = [];
+    const s = createClickScheduler({
+      getCtx: () => ac,
+      lookaheadS: 1.2,
+      scheduleBlip: (_a, t) => { const h = { t, cancelled: false, cancel() { h.cancelled = true; } }; queued.push(h); return h; },
+    });
+    s.start(120); // beats at 0.08, 0.58, 1.08 inside the 1.2 s lookahead
+    expect(queued.length).toBe(3);
+    ac.currentTime = 0.3; // the first click has sounded, two are still queued
+    s.stop();
+    expect(queued.map((h) => h.cancelled)).toEqual([false, true, true]);
+  });
+
   describe('anchored grid (start(bpm, { anchorEpochMs, leadMs }))', () => {
     // Epoch 1_000_000 ms ↔ audio clock 10 s. performance.timeOrigin 999_000, so
     // performanceTime 1000 ms is epoch 1_000_000.

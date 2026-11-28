@@ -45,9 +45,9 @@ describe('LearnLab', () => {
     expect(memory.size).toBe(0);
   });
 
-  it('draws the keyboard row only for a learner whose config asks for key hints (always or after-wrong), never by default', () => {
+  it('draws the keyboard row for every learner by default (a miss shows on it), and none for `never`', () => {
     const { rerender } = render(<LearnLab {...base} />);
-    expect(exercise.props.keyboard).toBe(false);
+    expect(exercise.props.keyboard).toBe(true);
     rerender(<LearnLab {...base} assist={{ keyboardHints: 'always' }} />);
     expect(exercise.props.keyboard).toBe(true);
     rerender(<LearnLab {...base} assist={{ keyboardHints: 'after-wrong' }} />);

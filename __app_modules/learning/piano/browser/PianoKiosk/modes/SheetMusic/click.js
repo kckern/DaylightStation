@@ -27,7 +27,10 @@ export function scheduleBlipAt(ac, t, { accent = false, gain = 0.18 } = {}) {
     osc.connect(gainNode).connect(ac.destination);
     osc.start(t);
     osc.stop(t + (accent ? 0.06 : 0.045));
+    // A handle to silence it before it sounds (clickScheduler.stop on a take's end).
+    return { cancel() { try { gainNode.gain.cancelScheduledValues(0); gainNode.gain.value = 0; osc.disconnect(); } catch { /* already gone */ } } };
   } catch { /* audio device gone — ignore */ }
+  return null;
 }
 
 /** Emit a short ~1kHz tick with a ~40ms decay envelope. Silent no-op if no WebAudio. */

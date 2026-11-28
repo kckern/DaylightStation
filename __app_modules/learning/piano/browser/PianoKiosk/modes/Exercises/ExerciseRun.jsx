@@ -2255,6 +2255,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
         <footer className="piano-exercise-run__keys">
           <PianoKeyboard
             activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={!fullKeyboardHints}
+            pulseTarget={!demo.active && keyboardHintPolicy === 'after-wrong' && lastWrong !== null}
             {...resolveBoardRange(keyboardConfig)}
           />
         </footer>
