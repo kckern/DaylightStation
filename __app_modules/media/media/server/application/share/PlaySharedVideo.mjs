@@ -78,13 +78,43 @@ export class PlaySharedVideo {
   accept({ url, target, username = null }) {
     const found = this.#recognize(url);
     if (!found) throw new Error('not a video link any source recognises');
-    const job = this.#jobs.create({ provider: found.provider, sourceId: found.sourceId, target, username });
+    const job = this.#jobs.create({ provider: found.provider, sourceId: found.sourceId, target, username, sourceUrl: url });
     this.#sourceOf.set(job.id, found.source);
     this.#logger.info?.('share.video.accepted', { jobId: job.id, provider: found.provider, sourceId: found.sourceId, target });
     void this.#fetch(job, found.source);
+    void this.#describe(job, found.source);
     void this.#load(job, found.source);
     this.#watch(job.id);
     return { kind: 'video', provider: found.provider, jobId: job.id, target };
+  }
+
+  /**
+   * What a link is, for the share sheet, without starting anything.
+   * @returns {Promise<{ kind: 'video', provider: string, title, channel, thumbnail, durationSec }|null>} null when no source takes the link
+   */
+  async preview(url) {
+    const found = this.#recognize(url);
+    if (!found) return null;
+    const p = await this.#safePreview(found.source, found.sourceId);
+    return {
+      kind: 'video', provider: found.provider,
+      title: p?.title ?? null, channel: p?.channel ?? null, thumbnail: p?.thumbnail ?? null, durationSec: p?.durationSec ?? null,
+    };
+  }
+
+  async #safePreview(source, sourceId) {
+    try { return (await source.preview?.(sourceId)) || null; } catch (error) {
+      this.#logger.warn?.('share.video.preview-failed', { sourceId, error: error.message });
+      return null;
+    }
+  }
+
+  /** The job's title, thumbnail and length from the source, in parallel with the fetch. Never blocks or fails it. */
+  async #describe(job, source) {
+    const p = await this.#safePreview(source, job.sourceId);
+    if (!p) return;
+    this.#jobs.preview(job.id, p);
+    this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!p.thumbnail });
   }
 
   /** The job, adopted again from a source after a restart when one still holds its video. */
@@ -115,6 +145,9 @@ export class PlaySharedVideo {
       state: job.state,
       progress: job.progress,
       title: job.title,
+      channel: job.channel ?? null,
+      thumbnail: job.thumbnail ?? null,
+      durationSec: job.duration ?? null,
       failed: job.state === 'failed' ? job.error : null,
       provenance: this.#presentation(job.provider),
     };
@@ -125,7 +158,7 @@ export class PlaySharedVideo {
     const job = await this.#job(jobId);
     if (!job || job.state === 'failed') return null;
     return {
-      id: job.id, state: job.state, title: job.title, duration: job.duration,
+      id: job.id, state: job.state, title: job.title, duration: job.duration, thumbnail: job.thumbnail ?? null, channel: job.channel ?? null,
       provider: job.provider, streamContentId: job.streamContentId,
     };
   }

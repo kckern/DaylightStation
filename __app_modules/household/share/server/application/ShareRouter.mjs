@@ -60,6 +60,21 @@ export class ShareRouter {
     return { routed: true, summary };
   }
 
+  /**
+   * What a URL would be, for the share sheet: the first handler that takes it
+   * describes it (handler.preview(url)); nothing is fetched or started.
+   * @returns {Promise<object|null>} null when no handler takes the URL
+   */
+  async preview(url) {
+    const handler = this.#handlers.find((h) => h.matches(url));
+    if (!handler) return null;
+    let described = null;
+    try { described = await handler.preview?.(url); } catch (error) {
+      this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: error.message });
+    }
+    return described || { kind: handler.kind };
+  }
+
   async status(jobId) {
     for (const h of this.#handlers) {
       const s = await h.status?.(jobId);

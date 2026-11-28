@@ -12,6 +12,8 @@
  *
  * Reference: __docs/reference/core/share.md
  */
+import { HttpClient } from '#system/services/HttpClient.mjs';
+import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.mjs';
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
@@ -64,9 +66,16 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     return { provider, logo: `/api/v1/provenance/logo/${provider}`, accent };
   };
 
+  // The preview ladder: Piped (when configured), then a yt-dlp probe.
+  const pipedHost = configService.resolveServiceUrl?.('piped') || null;
+  const piped = pipedHost
+    ? new YouTubeAdapter({ host: pipedHost, httpClient: new HttpClient({ logger }), logger: logger.child?.({ module: 'share-preview' }) || logger })
+    : null;
+  const ytdlp = new YtDlpAdapter({ logger });
+
   const handler = new PlaySharedVideo({
     jobs: new ShareJobs(),
-    sources: [new YouTubeSharedVideoSource({ fetcher })],
+    sources: [new YouTubeSharedVideoSource({ fetcher, metadata: { piped, ytdlp }, logger })],
     screens,
     notify,
     presentation,

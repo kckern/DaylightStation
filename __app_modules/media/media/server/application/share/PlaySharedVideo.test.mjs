@@ -6,7 +6,7 @@ const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const MEDIA = { size: 10, mimeType: 'video/mp4', open: () => null };
 
-function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration: 30, media: MEDIA }, ticks = [0.2, 0.6], stream = 'stream:abc', stored = null } = {}) {
+function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration: 30, media: MEDIA }, ticks = [0.2, 0.6], stream = 'stream:abc', stored = null, preview = undefined } = {}) {
   let release;
   const gate = new Promise((r) => { release = r; });
   return {
@@ -20,6 +20,7 @@ function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration:
     stored: vi.fn(async () => stored),
     cancel: vi.fn(async () => {}),
     streamContentId: vi.fn(() => stream),
+    ...(preview === undefined ? {} : { preview: vi.fn(typeof preview === 'function' ? preview : async () => preview) }),
   };
 }
 
@@ -147,5 +148,89 @@ describe('PlaySharedVideo', () => {
 
   it('answers null for a job nobody holds', async () => {
     expect(await build().useCase.status('s999999999999')).toBeNull();
+  });
+
+  describe('preview', () => {
+    const PREVIEW = { title: 'Early title', channel: 'A channel', thumbnail: 'https://img.example/t.jpg', durationSec: 212 };
+
+    it('status carries the preview from accept, with the fetch already running', async () => {
+      const source = fakeSource({ preview: PREVIEW });
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1?si=x', target: 'tv' });
+      expect(source.fetch).toHaveBeenCalled();
+      await flush();
+      expect(source.preview).toHaveBeenCalledWith('abc');
+      expect(await useCase.status(jobId)).toMatchObject({ state: 'downloading', title: 'Early title', channel: 'A channel', thumbnail: PREVIEW.thumbnail, durationSec: 212 });
+      expect(await useCase.item(jobId)).toMatchObject({ title: 'Early title', thumbnail: PREVIEW.thumbnail, duration: 212 });
+    });
+
+    it('stores the original source URL on the job for a retry', async () => {
+      const { useCase, jobs } = build({ source: fakeSource({ preview: PREVIEW }) });
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1?si=x', target: 'tv' });
+      expect(jobs.get(jobId).sourceUrl).toBe('https://video.example/v/1?si=x');
+    });
+
+    it('the fetch service title wins when it arrives, and a null one keeps the preview', async () => {
+      const source = fakeSource({ preview: PREVIEW });
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      await flush();
+      source.release();
+      await flush();
+      expect(await useCase.status(jobId)).toMatchObject({ state: 'ready', title: 'A video', durationSec: 30, thumbnail: PREVIEW.thumbnail });
+
+      const s2 = fakeSource({ preview: PREVIEW, result: { kind: 'downloaded', title: null, duration: null, media: MEDIA } });
+      const b2 = build({ source: s2 });
+      const out = b2.useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      await flush();
+      s2.release();
+      await flush();
+      expect(await b2.useCase.status(out.jobId)).toMatchObject({ state: 'ready', title: 'Early title', durationSec: 212 });
+    });
+
+    it('a late preview never overwrites what the fetch already said', async () => {
+      let resolve;
+      const source = fakeSource({ preview: () => new Promise((r) => { resolve = r; }) });
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      source.release();
+      await flush();
+      resolve(PREVIEW);
+      await flush();
+      expect(await useCase.status(jobId)).toMatchObject({ title: 'A video', durationSec: 30, channel: 'A channel' });
+    });
+
+    it('a failing or null preview leaves a working share', async () => {
+      for (const preview of [null, async () => { throw new Error('boom'); }]) {
+        const source = fakeSource({ preview });
+        const { useCase } = build({ source });
+        const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+        await flush();
+        expect(await useCase.status(jobId)).toMatchObject({ state: 'downloading', title: null, thumbnail: null, channel: null, durationSec: null });
+        source.release();
+        await flush();
+        expect(await useCase.status(jobId)).toMatchObject({ state: 'ready', title: 'A video' });
+      }
+    });
+
+    it('a source without preview works as before', async () => {
+      const { useCase } = build();
+      const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
+      await flush();
+      expect(await useCase.status(jobId)).toMatchObject({ title: null, thumbnail: null });
+    });
+
+    it('preview(url): the handler\'s preview, never starting a fetch; null when not its link', async () => {
+      const source = fakeSource({ preview: PREVIEW });
+      const { useCase } = build({ source });
+      expect(await useCase.preview('https://video.example/v/1')).toEqual({ kind: 'video', provider: 'example', ...PREVIEW });
+      expect(await useCase.preview('https://other.example/')).toBeNull();
+      expect(source.fetch).not.toHaveBeenCalled();
+    });
+
+    it('preview(url) of a link it takes but cannot describe is the bare provider with null fields', async () => {
+      const { useCase } = build({ source: fakeSource({ preview: null }) });
+      expect(await useCase.preview('https://video.example/v/1')).toEqual({ kind: 'video', provider: 'example', title: null, channel: null, thumbnail: null, durationSec: null });
+    });
   });
 });

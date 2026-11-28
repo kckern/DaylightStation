@@ -49,6 +49,7 @@ export class ShareContentSource {
       title: job.title || 'Shared video',
       type: 'video',
       duration: job.duration ?? null,
+      thumbnail: job.thumbnail ?? null,
       resumable: false,
     };
     const metadata = { contentFormat: 'video', ephemeral: true, provider: job.provider, shareState: job.state };
@@ -62,7 +63,8 @@ export class ShareContentSource {
       return new PlayableItem({
         ...base,
         title: job.title || stream.title || base.title,
-        duration: stream.duration ?? base.duration,
+        duration: base.duration ?? stream.duration ?? null,
+        thumbnail: job.thumbnail || stream.thumbnail || null,
         mediaType: stream.mediaType || 'video',
         mediaUrl: stream.mediaUrl,
         metadata: { ...metadata, contentFormat: format, streamedFrom: job.streamContentId },

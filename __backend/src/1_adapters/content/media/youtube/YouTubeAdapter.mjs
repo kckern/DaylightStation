@@ -37,6 +37,29 @@ export class YouTubeAdapter {
    * @returns {Promise<Object|null>} Stream info or null on failure
    */
   async getStreamInfo(videoId, { quality = '360p' } = {}) {
+    const data = await this.#streamData(videoId);
+    return data ? this.#selectStreams(data, quality) : null;
+  }
+
+  /**
+   * Title, channel, thumbnail and length of a video, from the same Piped
+   * lookup (and cache) as getStreamInfo, but without needing a playable
+   * stream: a share preview only describes the video.
+   * @returns {Promise<{title: string|null, uploader: string|null, thumbnailUrl: string|null, duration: number|null}|null>}
+   */
+  async getVideoMeta(videoId) {
+    const data = await this.#streamData(videoId);
+    if (!data) return null;
+    return {
+      title: data.title || null,
+      uploader: data.uploader || null,
+      thumbnailUrl: data.thumbnailUrl || null,
+      duration: data.duration || null,
+    };
+  }
+
+  /** The raw Piped `/streams/<id>` answer (cached, behind the circuit breaker), or null. */
+  async #streamData(videoId) {
     if (!videoId) return null;
 
     // Circuit breaker: skip Piped if it's been failing
@@ -48,7 +71,7 @@ export class YouTubeAdapter {
     // Check cache
     const cacheKey = `stream:${videoId}`;
     const cached = this.#getFromCache(cacheKey);
-    if (cached) return this.#selectStreams(cached, quality);
+    if (cached) return cached;
 
     try {
       const res = await this.#httpClient.get(
@@ -59,7 +82,7 @@ export class YouTubeAdapter {
       const data = res.data;
       this.#consecutiveFailures = 0;
       this.#putInCache(cacheKey, data);
-      return this.#selectStreams(data, quality);
+      return data;
     } catch (err) {
       this.#consecutiveFailures++;
       this.#logger.warn?.('youtube.adapter.piped.failed', {

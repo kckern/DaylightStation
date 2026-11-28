@@ -4,6 +4,7 @@
  *   POST /text                 a share (the shared text, as a quick input of kind text) for the default target
  *   POST /to/:target/text      the same, for one configured target (one route per target)
  *   GET  /targets              { defaultTarget, targets: [{ id, label }] }
+ *   GET  /preview?url=         what a URL is (title, channel, thumbnail, length), fetching nothing
  *   GET  /jobs/:id             what a started share is doing (the screen's intro polls this)
  *   GET  /jobs/:id/media       the fetched video (Range supported); 404 until it is fetched
  *
@@ -34,6 +35,24 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, logg
     res.set('Cache-Control', 'no-store');
     res.json({ defaultTarget: policy.defaultTarget, targets: policy.targets });
   });
+
+  router.get('/preview', asyncHandler(async (req, res) => {
+    const raw = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    let url = null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') url = parsed.toString();
+    } catch { /* malformed: 400 below */ }
+    if (!url) return res.status(400).json({ error: 'bad url' });
+    res.set('Cache-Control', 'no-store');
+    const preview = await shareRouter.preview(url);
+    if (!preview) {
+      // The host only: the rest of a link can say who or what it is about.
+      logger.info?.('share.preview.unrouted', { host: new URL(url).hostname });
+      return res.status(404).json({ error: 'no_handler' });
+    }
+    return res.json(preview);
+  }));
 
   const jobId = (req) => {
     const id = String(req.params.id);

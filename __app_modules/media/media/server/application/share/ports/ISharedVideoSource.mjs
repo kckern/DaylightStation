@@ -32,6 +32,16 @@ export class ISharedVideoSource {
   async fetch(sourceId, options) { throw new Error('ISharedVideoSource.fetch must be implemented'); }
 
   /**
+   * What the video is, without fetching it: for the share sheet's preview and the
+   * job's title before the download ends. null when it cannot be found out in a
+   * few seconds (never throws, never fails a share).
+   * @param {string} sourceId - As `recognize` returned it
+   * @returns {Promise<{ title: string|null, channel: string|null, thumbnail: string|null, durationSec: number|null }|null>}
+   */
+  // eslint-disable-next-line no-unused-vars
+  async preview(sourceId) { return null; }
+
+  /**
    * A video this source already holds under `name` (fetched before a restart of
    * the app), or null.
    * @returns {Promise<{ provider: string, title: string|null, duration: number|null, media: object }|null>}

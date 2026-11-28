@@ -20,6 +20,7 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     matches: (url) => url.startsWith('https://video.example/'),
     accept: vi.fn(({ target }) => ({ kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
+    preview: vi.fn(async () => ({ kind: 'video', provider: 'example', title: 'T', channel: 'C', thumbnail: 'https://img.example/t.jpg', durationSec: 5 })),
     media: async (id) => (id === 's000000000001' ? {
       size: 10, mimeType: 'video/mp4',
       open: (range) => Readable.from([Buffer.from('0123456789'.slice(range ? range.start : 0, range ? range.end + 1 : 10))]),
@@ -118,5 +119,30 @@ describe('share routes', () => {
     expect(part.status).toBe(206);
     expect(part.headers['content-range']).toBe('bytes 2-4/10');
     expect((await request(app).get('/api/v1/share/jobs/s999999999999/media')).status).toBe(404);
+  });
+
+  describe('GET /preview', () => {
+    it('answers the preview of a URL a handler takes, and fetches nothing', async () => {
+      const { app, handler } = build();
+      const res = await request(app).get('/api/v1/share/preview').query({ url: 'https://video.example/v/1?si=x' });
+      expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body).toEqual({ kind: 'video', provider: 'example', title: 'T', channel: 'C', thumbnail: 'https://img.example/t.jpg', durationSec: 5 });
+      expect(handler.accept).not.toHaveBeenCalled();
+    });
+
+    it('404 no_handler for a URL nothing takes', async () => {
+      const { app, handler } = build();
+      const res = await request(app).get('/api/v1/share/preview').query({ url: 'https://other.example/x' });
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: 'no_handler' });
+      expect(handler.preview).not.toHaveBeenCalled();
+    });
+
+    it.each([[undefined], [''], ['not a url'], ['javascript:alert(1)'], ['ftp://video.example/x']])('400 for %s', async (url) => {
+      const { app } = build();
+      const res = await request(app).get('/api/v1/share/preview').query(url === undefined ? {} : { url });
+      expect(res.status).toBe(400);
+    });
   });
 });

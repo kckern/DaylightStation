@@ -69,3 +69,77 @@ describe('YouTubeSharedVideoSource', () => {
     expect(source.streamContentId('bad')).toBeNull();
   });
 });
+
+describe('YouTubeSharedVideoSource.preview', () => {
+  const ID = 'dQw4w9WgXcQ';
+  const META = { title: 'A title', uploader: 'A channel', thumbnailUrl: 'https://img.example/t.jpg', duration: 212 };
+  const PREVIEW = { title: 'A title', channel: 'A channel', thumbnail: 'https://img.example/t.jpg', durationSec: 212 };
+  const make = ({ piped, ytdlp, now = () => 1_000, budgetMs = 3000 } = {}) => new YouTubeSharedVideoSource({
+    fetcher: { fetch: vi.fn() },
+    metadata: { piped, ytdlp },
+    clock: now,
+    previewBudgetMs: budgetMs,
+    logger: { info() {}, warn() {}, debug() {} },
+  });
+
+  it('answers from Piped first and never asks yt-dlp then', async () => {
+    const piped = { getVideoMeta: vi.fn(async () => META) };
+    const ytdlp = { probe: vi.fn() };
+    expect(await make({ piped, ytdlp }).preview(ID)).toEqual(PREVIEW);
+    expect(piped.getVideoMeta).toHaveBeenCalledWith(ID);
+    expect(ytdlp.probe).not.toHaveBeenCalled();
+  });
+
+  it('falls back to yt-dlp when Piped has nothing or throws', async () => {
+    const ytdlp = { probe: vi.fn(async () => ({ title: 'T2', duration: 9, thumbnail: 'https://img.example/2.jpg', url: 'x' })) };
+    for (const piped of [{ getVideoMeta: async () => null }, { getVideoMeta: async () => { throw new Error('down'); } }, null]) {
+      expect(await make({ piped, ytdlp }).preview(ID)).toEqual({ title: 'T2', channel: null, thumbnail: 'https://img.example/2.jpg', durationSec: 9 });
+    }
+    expect(ytdlp.probe).toHaveBeenCalledWith('https://www.youtube.com/watch?v=dQw4w9WgXcQ', expect.objectContaining({ timeoutMs: expect.any(Number) }));
+  });
+
+  it('is null when every rung fails, and a bad id costs nothing', async () => {
+    const piped = { getVideoMeta: vi.fn(async () => null) };
+    const ytdlp = { probe: vi.fn(async () => { throw new Error('nope'); }) };
+    expect(await make({ piped, ytdlp }).preview(ID)).toBeNull();
+    expect(await make({ piped, ytdlp }).preview('bad id')).toBeNull();
+    expect(await make({}).preview(ID)).toBeNull();
+  });
+
+  it('gives up after the budget, whatever is still running', async () => {
+    vi.useFakeTimers();
+    try {
+      const piped = { getVideoMeta: () => new Promise(() => {}) };
+      const ytdlp = { probe: () => new Promise(() => {}) };
+      const pending = make({ piped, ytdlp }).preview(ID);
+      await vi.advanceTimersByTimeAsync(3001);
+      expect(await pending).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('caches a found preview for 10 minutes (injected clock), not a failure', async () => {
+    let t = 1_000;
+    const piped = { getVideoMeta: vi.fn(async () => META) };
+    const source = make({ piped, now: () => t });
+    await source.preview(ID);
+    t += 9 * 60_000;
+    await source.preview(ID);
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(1);
+    t += 2 * 60_000;
+    await source.preview(ID);
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(2);
+
+    const failing = { getVideoMeta: vi.fn(async () => null) };
+    const other = make({ piped: failing, now: () => t });
+    await other.preview(ID);
+    await other.preview(ID);
+    expect(failing.getVideoMeta).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one lookup between concurrent callers', async () => {
+    const piped = { getVideoMeta: vi.fn(async () => META) };
+    const source = make({ piped });
+    await Promise.all([source.preview(ID), source.preview(ID)]);
+    expect(piped.getVideoMeta).toHaveBeenCalledTimes(1);
+  });
+});

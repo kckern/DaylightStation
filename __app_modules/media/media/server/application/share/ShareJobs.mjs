@@ -32,14 +32,14 @@ export class ShareJobs {
   }
 
   /** @returns {object} the new job (a copy) */
-  create({ provider, sourceId, target, username = null }) {
+  create({ provider, sourceId, target, username = null, sourceUrl = null }) {
     const id = this.#newId();
     if (!SHARE_JOB_ID.test(id)) throw new Error('bad share job id');
     const now = this.#clock();
     const job = {
-      id, provider, sourceId, target, username,
+      id, provider, sourceId, sourceUrl, target, username,
       state: 'downloading', progress: 0, progressAt: now,
-      title: null, duration: null, media: null, streamContentId: null, error: null,
+      title: null, duration: null, thumbnail: null, channel: null, media: null, streamContentId: null, error: null,
       createdAt: now, updatedAt: now,
     };
     this.#jobs.set(id, job);
@@ -52,8 +52,8 @@ export class ShareJobs {
     if (!SHARE_JOB_ID.test(String(id)) || this.#jobs.has(id)) return this.get(id);
     const now = this.#clock();
     this.#jobs.set(id, {
-      id, provider, sourceId: null, target: null, username: null,
-      state: 'ready', progress: 1, progressAt: now, title, duration, media, streamContentId: null, error: null,
+      id, provider, sourceId: null, sourceUrl: null, target: null, username: null,
+      state: 'ready', progress: 1, progressAt: now, title, duration, thumbnail: null, channel: null, media, streamContentId: null, error: null,
       createdAt: now, updatedAt: now, adopted: true,
     });
     this.#trim();
@@ -76,10 +76,30 @@ export class ShareJobs {
     job.updatedAt = job.progressAt;
   }
 
+  /**
+   * What the source says the video is (title, channel, thumbnail, length), known
+   * before the fetch ends. It only fills what is still empty: the fetch's own
+   * title and length win, whichever came first.
+   */
+  preview(id, { title = null, channel = null, thumbnail = null, durationSec = null } = {}) {
+    const job = this.#jobs.get(id);
+    if (!job) return;
+    if (job.title == null && title) job.title = title;
+    if (job.channel == null && channel) job.channel = channel;
+    if (job.thumbnail == null && thumbnail) job.thumbnail = thumbnail;
+    if (job.duration == null && durationSec) job.duration = durationSec;
+    job.updatedAt = this.#clock();
+  }
+
+  /** The fetch's title and length win over the preview's; a missing one keeps the preview's. */
   ready(id, { media, title = null, duration = null }) {
     const job = this.#jobs.get(id);
     if (!job || job.state !== 'downloading') return;
-    Object.assign(job, { state: 'ready', progress: 1, media, title, duration, updatedAt: this.#clock() });
+    Object.assign(job, {
+      state: 'ready', progress: 1, media,
+      title: title ?? job.title, duration: duration ?? job.duration,
+      updatedAt: this.#clock(),
+    });
   }
 
   /** It could not be fetched; it plays from a stream instead. */
