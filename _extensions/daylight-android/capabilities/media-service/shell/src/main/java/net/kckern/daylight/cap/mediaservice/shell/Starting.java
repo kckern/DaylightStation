@@ -195,7 +195,13 @@ final class Starting {
     boolean suppresses(String id) {
         String want = tappedId();
         if (want.isEmpty() || id == null) return true;
-        for (String part : id.split("\\|")) if (want.equals(bareId(part))) return false;
+        // A shared playlist starts as the playlist ("share:pl-<id>") and lands as one of its items ("share:pl-<id>:<i>").
+        boolean playlist = want.matches("share:pl-[0-9a-f]{8}");
+        for (String part : id.split("\\|")) {
+            String bare = bareId(part);
+            if (want.equals(bare)) return false;
+            if (playlist && bare.startsWith(want + ":") && bare.substring(want.length() + 1).matches("[0-9]{1,4}")) return false;
+        }
         return true;
     }
 

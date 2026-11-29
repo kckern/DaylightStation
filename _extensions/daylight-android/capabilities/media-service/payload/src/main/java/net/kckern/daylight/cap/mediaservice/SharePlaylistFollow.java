@@ -18,6 +18,8 @@ final class SharePlaylistFollow {
 
     static final Pattern ID = Pattern.compile("pl-[0-9a-f]{8}");
     private static final Pattern ITEM = Pattern.compile("share:(pl-[0-9a-f]{8}):([0-9]{1,4})");
+    /** The held item as either side names it: the screen's content id, or the phone's item frame without the prefix. */
+    private static final Pattern HELD = Pattern.compile("(?:share:)?(pl-[0-9a-f]{8}):([0-9]{1,4})");
 
     /** The playlist id in {@code raw} ("pl-1a2b3c4d" or "share:pl-1a2b3c4d"), or "" when it is not one. */
     static String idOf(String raw) {
@@ -39,7 +41,7 @@ final class SharePlaylistFollow {
     /** The item index a content id like "share:pl-1a2b3c4d:3" names for this playlist, else -1. */
     static int indexOf(String held, String playlistId) {
         if (held == null) return -1;
-        Matcher m = ITEM.matcher(held);
+        Matcher m = HELD.matcher(held);
         if (!m.matches() || !m.group(1).equals(playlistId)) return -1;
         return Integer.parseInt(m.group(2));
     }

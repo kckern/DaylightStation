@@ -192,6 +192,16 @@ public class StartingTest {
 
     // ── a share's start ──────────────────────────────────────────────────────────
 
+    @Test public void aPlaylistShareLandsOnAnyOfItsItems() {
+        // The start is the playlist; the screen holds an item of it. Exact match only, it never landed (48 s, live).
+        Starting s = Starting.share("office-tv", 5_000, "p:share:pl-0a1b2c3d", "A list", "", "");
+        assertFalse(s.suppresses("share:pl-0a1b2c3d:0"));
+        assertFalse(s.suppresses("share:pl-0a1b2c3d:12"));
+        assertTrue("another playlist's item", s.suppresses("share:pl-ffffffff:0"));
+        assertTrue("a prefix that is not an item", s.suppresses("share:pl-0a1b2c3d0"));
+        assertTrue(s.landed("share:pl-0a1b2c3d:0", "", false, false, false, false));
+    }
+
     @Test public void aShareStartCarriesTheVideoAndItsLiveLine() {
         Starting s = Starting.share("local", 5_000, "p:share:s0123456789ab", "A clip", "A channel", "https://x.example/t.jpg");
         assertTrue(s.isShare());

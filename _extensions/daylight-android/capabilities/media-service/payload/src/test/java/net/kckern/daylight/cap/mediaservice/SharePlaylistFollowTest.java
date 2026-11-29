@@ -26,6 +26,8 @@ public class SharePlaylistFollowTest {
     @Test public void theCurrentItemIsTheOneTheScreenHolds() throws Exception {
         assertEquals(2, SharePlaylistFollow.current(items(), "pl-1a2b3c4d", "share:pl-1a2b3c4d:2"));
         assertEquals(1, SharePlaylistFollow.current(items(), "pl-1a2b3c4d", "share:pl-1a2b3c4d:1"));
+        // The phone's item frame names it without the prefix ("pl-<id>:<i>"): after Next it must follow item 2, not item 0.
+        assertEquals(2, SharePlaylistFollow.current(items(), "pl-1a2b3c4d", "pl-1a2b3c4d:2"));
     }
 
     @Test public void withNothingHeldItIsTheFirstWithAJob() throws Exception {
