@@ -1,8 +1,10 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/health-coach/DailyDashboard.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { DailyDashboard } from "../../../../../__app_modules/wellness/health/server/application/agents/health-coach/assignments/DailyDashboard.mjs";
+import { canonicalCoachingResult } from "../../../../../__app_modules/wellness/health/server/application/agents/health-coach/assignments/budgetContext.mjs";
 import { WorkingMemoryState } from "../../../../../__capabilities/agent-runtime/server/application/framework/WorkingMemory.mjs";
 
 describe('DailyDashboard', () => {
@@ -27,8 +29,9 @@ describe('DailyDashboard', () => {
   beforeEach(() => {
     mockTools = [
       { name: 'get_weight_trend', execute: async () => ({ current: { lbs: 182.3 }, trend: { sevenDay: -1.2 }, history: [] }) },
-      { name: 'get_today_nutrition', execute: async () => ({ logged: true, calories: 2100, protein: 140 }) },
-      { name: 'get_nutrition_history', execute: async () => ({ days: [], averages: { calories: 2050, protein: 135 } }) },
+      // Nutrition is read from the health budget (get_day_budget / get_budget_range).
+      { name: 'get_day_budget', execute: async () => ({ logged: true, calories: 2100, protein: 140 }) },
+      { name: 'get_budget_range', execute: async () => ({ days: [], averages: { calories: 2050, protein: 135 } }) },
       { name: 'get_recent_workouts', execute: async () => ({ workouts: [{ date: '2026-02-13', title: 'Chest & Back' }], totalThisWeek: 3 }) },
       { name: 'get_fitness_content', execute: async () => ({ show: { id: 'plex:12345' }, episodes: [{ id: 'plex:101', title: 'Chest & Back', duration: 60 }] }) },
       { name: 'get_program_state', execute: async () => ({ program: { id: 'p90x', current_day: 23, status: 'active', content_source: 'plex:12345' } }) },
@@ -57,6 +60,8 @@ describe('DailyDashboard', () => {
 
       assert.ok(result.weight, 'Should have weight data');
       assert.ok(result.nutrition, 'Should have nutrition data');
+      assert.strictEqual(result.nutrition.calories, 2100);
+      assert.strictEqual(result.nutritionHistory.averages.calories, 2050);
       assert.ok(result.workouts, 'Should have workout data');
       assert.ok(result.content, 'Should have fitness content');
       assert.ok(result.programState, 'Should have program state');
@@ -111,11 +116,20 @@ describe('DailyDashboard', () => {
     it('should accept valid dashboard output', async () => {
       const assignment = new DailyDashboard();
       const raw = { output: JSON.stringify(validDashboard), toolCalls: [] };
-      const gathered = { content: { episodes: [{ id: 'plex:101' }, { id: 'plex:102' }] } };
+      const gathered = { content: { episodes: [{ id: 'plex:101', title: 'Chest & Back' }, { id: 'plex:102', title: 'Yoga' }] } };
 
       const result = await assignment.validate(raw, gathered, { warn: () => {} });
       assert.ok(result, 'Should return validated data');
-      assert.strictEqual(result.coach.briefing, validDashboard.coach.briefing);
+      // Curated recommendations pass through; coach prose is replaced by the
+      // canonical budget facts (it may carry nutrition claims), and the CTA
+      // names the selected content from the gathered catalog.
+      assert.strictEqual(result.curated.up_next.primary.content_id, 'plex:101');
+      assert.notStrictEqual(result.coach.briefing, validDashboard.coach.briefing);
+      const canonical = canonicalCoachingResult(null, gathered, 'post-report').text
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+      assert.strictEqual(result.coach.briefing, canonical);
+      assert.deepStrictEqual(result.coach.cta, [{ type: 'nudge', message: 'Selected fitness content: Chest & Back.' }]);
+      assert.deepStrictEqual(result.coach.prompts, []);
     });
 
     it('should throw on invalid schema', async () => {
@@ -133,6 +147,7 @@ describe('DailyDashboard', () => {
     it('should execute end-to-end with mocked dependencies', async () => {
       const assignment = new DailyDashboard();
       let dashboardWritten = false;
+      let runtimeRequest;
 
       // Override write_dashboard to track
       const writeTool = mockTools.find(t => t.name === 'write_dashboard');
@@ -143,7 +158,7 @@ describe('DailyDashboard', () => {
 
       const result = await assignment.execute({
         agentRuntime: {
-          execute: async () => ({ output: JSON.stringify(validDashboard), toolCalls: [] }),
+          execute: async (request) => { runtimeRequest = request; return { output: JSON.stringify(validDashboard), toolCalls: [] }; },
         },
         workingMemory: {
           load: async () => new WorkingMemoryState(),
@@ -161,8 +176,12 @@ describe('DailyDashboard', () => {
       // Note: dashboardWritten will be false because act() doesn't call write_dashboard tool directly.
       // The HealthCoachAgent orchestrator handles persistence after execute() returns.
       // We verify the validated result is returned correctly instead.
-      assert.strictEqual(result.coach.briefing, validDashboard.coach.briefing);
+      assert.strictEqual(typeof result.coach.briefing, 'string');
+      assert.ok(result.coach.briefing.length > 0);
       assert.strictEqual(result.curated.up_next.primary.content_id, 'plex:101');
+      // Automated reasoning runs with no tools and no SDK memory.
+      assert.deepStrictEqual(runtimeRequest.tools, []);
+      assert.strictEqual(runtimeRequest.memory, false);
     });
   });
 });

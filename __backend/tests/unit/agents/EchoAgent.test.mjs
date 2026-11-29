@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/EchoAgent.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { EchoAgent } from "../../../../__capabilities/agent-runtime/server/application/echo/EchoAgent.mjs";
 import { BaseAgent } from "../../../../__capabilities/agent-runtime/server/application/framework/BaseAgent.mjs";

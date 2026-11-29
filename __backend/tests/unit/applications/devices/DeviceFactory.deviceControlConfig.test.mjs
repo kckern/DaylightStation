@@ -1,13 +1,15 @@
+// @vitest-environment node
 // __backend/tests/unit/applications/devices/DeviceFactory.deviceControlConfig.test.mjs
 //
 // Verifies DeviceFactory forwards powerOnWaitOptions (device-level) and
 // powerOnRetries (per-display) from device config into HomeAssistantDeviceAdapter.
 // Regression guard for wake-and-load power-verify timeout bug (2026-04-23).
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { DeviceFactory } from '../../../../src/3_applications/devices/services/DeviceFactory.mjs';
-import { ConfigDeviceBlueprintFactory } from '../../../../src/1_adapters/devices/ConfigDeviceBlueprintFactory.mjs';
+import { ConfigDeviceBlueprintFactory } from '../../../../src/5_composition/modules/ConfigDeviceBlueprintFactory.mjs';
+import { HomeAssistantDeviceAdapter } from '../../../../src/1_adapters/devices/HomeAssistantDeviceAdapter.mjs';
 
 describe('DeviceFactory.#buildDeviceControl config plumbing', () => {
   let fakeGateway;
@@ -25,6 +27,10 @@ describe('DeviceFactory.#buildDeviceControl config plumbing', () => {
       wsBus: null,
       remoteExec: null,
       daylightHost: 'https://example.test',
+      // The concrete adapter is injected the way bootstrap.mjs wires it.
+      factories: {
+        deviceControl: (adapterConfig, deps) => new HomeAssistantDeviceAdapter(adapterConfig, deps),
+      },
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
     });
     factory = new DeviceFactory({

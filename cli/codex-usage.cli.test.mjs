@@ -1,3 +1,4 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import test from 'node:test';
+import { test } from 'vitest';
 import { evaluateWeekly, runCli } from './codex-usage.cli.mjs';
 
 const future = '2030-01-08T00:00:00.000Z';

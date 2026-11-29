@@ -1,4 +1,5 @@
-import test from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { applyMove, coordToIndex, createGame, indexToCoord, legalMoves, replayGame } from "./engine.mjs";
 import { chooseMove } from "./opponent.mjs";

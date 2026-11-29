@@ -1,10 +1,11 @@
+// @vitest-environment node
 /**
  * The memo route against the real voice path: router, service, SubmitVoiceMemo,
  * ProcessVoiceEntry, ProcessTextEntry and the YAML journal repository. Only the
  * edges are fakes: the messaging gateway (Telegram + transcription), the AI
  * gateway and the data service. Nothing here opens a connection off this host.
  */
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import express from 'express';
 import request from 'supertest';

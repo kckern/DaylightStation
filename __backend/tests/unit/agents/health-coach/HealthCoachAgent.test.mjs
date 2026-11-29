@@ -1,8 +1,10 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/health-coach/HealthCoachAgent.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { HealthCoachAgent } from "../../../../../__app_modules/wellness/health/server/application/agents/health-coach/HealthCoachAgent.mjs";
+import { DataServiceHealthCoachWorkspaceRepository } from "../../../../../__app_modules/wellness/health/server/adapters/agents/health-coach/DataServiceHealthCoachWorkspaceRepository.mjs";
 import { WorkingMemoryState } from "../../../../../__capabilities/agent-runtime/server/application/framework/WorkingMemory.mjs";
 
 describe('HealthCoachAgent', () => {
@@ -10,8 +12,10 @@ describe('HealthCoachAgent', () => {
   let mockWorkingMemory;
   let mockLogger;
   let mockDeps;
+  let atomicWrites;
 
   beforeEach(() => {
+    atomicWrites = [];
     mockRuntime = {
       execute: async () => ({ output: 'response', toolCalls: [] }),
     };
@@ -40,12 +44,19 @@ describe('HealthCoachAgent', () => {
       fitnessPlayableService: {
         getPlayableEpisodes: async () => ({ items: [], containerItem: {} }),
       },
-      dataService: {
-        user: {
-          read: () => null,
-          write: () => true,
+      // The agent reads and writes its workspace through the repository port;
+      // the real DataService-backed repository is composed as in
+      // health/server/composition/coaching.mjs.
+      workspaceRepository: new DataServiceHealthCoachWorkspaceRepository({
+        dataService: {
+          user: {
+            read: () => null,
+            write: () => true,
+            readStrictEntry: () => null,
+            writeAtomic: async (path, data, userId) => { atomicWrites.push({ path, data, userId }); return true; },
+          },
         },
-      },
+      }),
       configService: {
         getHeadOfHousehold: () => 'user_1',
       },
@@ -164,6 +175,11 @@ describe('HealthCoachAgent', () => {
       await agent.runAssignment('daily-dashboard', { userId: 'user_1' });
 
       assert.strictEqual(capturedUserId, 'user_1');
+      // ...and the validated dashboard is persisted for that same user.
+      assert.strictEqual(atomicWrites.length, 1);
+      assert.match(atomicWrites[0].path, /^health-dashboard\/\d{4}-\d{2}-\d{2}$/);
+      assert.strictEqual(atomicWrites[0].userId, 'user_1');
+      assert.strictEqual(atomicWrites[0].data.curated.up_next.primary.content_id, 'plex:1');
     });
   });
 });

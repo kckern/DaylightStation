@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { evaluateRecapReadiness, SESSION_RESUME_MERGE_WINDOW_MS } from "./sessionConsolidationPolicy.mjs";
 

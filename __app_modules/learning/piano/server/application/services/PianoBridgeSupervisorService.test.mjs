@@ -1,5 +1,6 @@
+// @vitest-environment node
 // __backend/src/3_applications/devices/services/PianoBridgeSupervisorService.test.mjs
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { PianoBridgeSupervisorService } from "./PianoBridgeSupervisorService.mjs";
 import { composePianoBridgePush } from "../../domain/bridge/pianoBridgePush.mjs";

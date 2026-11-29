@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+// @vitest-environment node
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { AliasMap } from '../../../../../src/2_domains/common/AliasMap.mjs';
 import { vocabularyPrompt } from "../../../../../../__app_modules/household/concierge/server/application/prompts/system.mjs";

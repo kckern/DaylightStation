@@ -1,3 +1,4 @@
+// @vitest-environment node
 // __backend/tests/unit/domains/content/QueueService.shortAudioWatched.test.mjs
 //
 // Regression guard for office-program poetry repeat bug (2026-04-23):
@@ -5,7 +6,7 @@
 // fires) were perpetually flagged as "in progress" by the 90%-completion
 // rule. Fix: items shorter than 60s are considered watched at 70%+.
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { QueueService } from "../../../../../__capabilities/content-catalog/server/domain/services/QueueService.mjs";
 

@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { RUBIKS_CUBE_COURSE, RUBIKS_CUBE_REVISION, activities, publicActivity } from "./courseCatalog.mjs";
 
 test('the YAML catalogue hydrates staged practice and hides answer material', () => {

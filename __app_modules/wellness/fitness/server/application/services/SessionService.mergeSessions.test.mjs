@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Regression test for SessionService.mergeSessions timestamp handling.
 //
 // Bug guarded: mergeSessions updated only the numeric startTime/durationMs, not
@@ -5,7 +6,7 @@
 // re-derives startTime/endTime from those strings on the next load, the merge
 // silently reverted on reload — and CHAINED merges (>2 fragments) corrupted the
 // span, each later fragment re-reading the target's stale original start.
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { SessionService } from "./SessionService.mjs";
 

@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/health-coach/dashboard-schema.test.mjs
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import Ajv from 'ajv';
 import { dashboardSchema } from "../../../../../__app_modules/wellness/health/server/application/agents/health-coach/schemas/dashboard.mjs";

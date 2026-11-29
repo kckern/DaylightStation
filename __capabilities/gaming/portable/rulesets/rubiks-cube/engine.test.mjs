@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { applyMove, applySequence, createCube, inverseMove, isSolved, normalizeMove, scramble } from "./engine.mjs";
 
 test('a turn followed by its inverse restores the cube', () => {

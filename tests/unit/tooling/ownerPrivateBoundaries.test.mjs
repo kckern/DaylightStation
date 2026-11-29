@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'owner-boundaries-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
   let source = readFileSync(new URL('../../../scripts/audit-owner-boundaries.mjs', import.meta.url), 'utf8');
   for (const dependency of ['@babel/parser', '@babel/traverse']) {

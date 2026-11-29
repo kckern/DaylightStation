@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/framework/ToolFactory.test.mjs
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { ToolFactory } from "../../../../../__capabilities/agent-runtime/server/application/framework/ToolFactory.mjs";
 import { createTool } from "../../../../../__capabilities/agent-runtime/server/application/ports/ITool.mjs";

@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/framework/BaseAgent.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { BaseAgent } from "../../../../../__capabilities/agent-runtime/server/application/framework/BaseAgent.mjs";
 import { ToolFactory } from "../../../../../__capabilities/agent-runtime/server/application/framework/ToolFactory.mjs";

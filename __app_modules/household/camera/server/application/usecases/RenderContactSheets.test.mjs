@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { renderContactSheets } from "./RenderContactSheets.mjs";
 
 test('renders through the contact-sheet artifact port and returns its public name', async () => {

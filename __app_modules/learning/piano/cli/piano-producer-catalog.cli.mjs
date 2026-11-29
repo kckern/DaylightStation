@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import YAML from 'yaml';
 import { buildManifest } from "../server/public.mjs";
+import { DirectoryLoopManifestSource } from "../server/adapters/DirectoryLoopManifestSource.mjs";
 import {
   resolvePrefabSong, resolvePrefabStack,
 } from "../browser/producer.mjs";
@@ -77,7 +78,7 @@ export async function certifyProducerCatalog({
   }
 
   const started = performance.now();
-  const manifest = buildManifest(root);
+  const manifest = buildManifest(new DirectoryLoopManifestSource(root));
   const buildMs = performance.now() - started;
   const byPath = new Map();
   const counts = {};

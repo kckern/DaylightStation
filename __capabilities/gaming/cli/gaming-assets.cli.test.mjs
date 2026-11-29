@@ -1,6 +1,7 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -49,8 +50,13 @@ async function fixture() {
   return { root, image, source: 'sprites/Cute_Fantasy/NPCs/Hero.png' };
 }
 
+// These two render animation QA (GIF + composite PNG) and take 20-40 s on a
+// loaded host. node:test, which these ran under, has no default timeout; the
+// suite-wide 20 s vitest ceiling is too tight for real rendering work.
+const RENDER_TIMEOUT_MS = 180_000;
+
 describe('gaming asset audit tooling', () => {
-  it('audits and renders anchored four-way control animation instead of accepting a first-frame sprite', async () => {
+  it('audits and renders anchored four-way control animation instead of accepting a first-frame sprite', { timeout: RENDER_TIMEOUT_MS }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'gaming-animation-qa-'));
     const assetDir = path.join(root, 'assets', 'default', 'actors', 'player'); await mkdir(assetDir, { recursive: true });
     const canvas = createCanvas(32, 16); const ctx = canvas.getContext('2d');
@@ -158,7 +164,7 @@ describe('gaming asset audit tooling', () => {
     assert.ok(splitQa.errors.some((error) => error.includes('continuous alpha across internal cell seams')));
   });
 
-  it('validates registered animation layers and renders synchronized composite QA', async () => {
+  it('validates registered animation layers and renders synchronized composite QA', { timeout: RENDER_TIMEOUT_MS }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'gaming-layered-animation-'));
     const assetDir = path.join(root, 'assets', 'default', 'actors', 'player'); await mkdir(assetDir, { recursive: true });
     const makePng = async (source, color, bounds, columns = [0, 1]) => {

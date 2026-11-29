@@ -1,12 +1,13 @@
+// @vitest-environment node
 // __backend/tests/unit/domains/content/QueueService.recencyOrdering.test.mjs
 //
 // End-to-end guard for the Bluey repeat bug (2026-07-14): when every episode in
 // a queue is already watched, resolveQueue must de-prioritize the most-recently
 // -played episodes instead of restarting at source order / replaying at random.
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
-import { QueueService } from "../../../../../__capabilities/content-catalog/server/domain/services/QueueService.mjs";
+import { QueueService } from "../../../../../__capabilities/playback/server/application/services/QueueService.mjs";
 
 // Fake IMediaProgressMemory returning canned progress for a single source.
 function fakeMemory(progressByContentId) {
@@ -22,9 +23,9 @@ function fakeMemory(progressByContentId) {
     isWatched: () => (p.playCount ?? 0) > 0
   }));
   return {
-    async getAllFromAllLibraries() { return entries; },
-    async getAll() { return entries; },
-    async get(id) { return entries.find(e => e.contentId === id) ?? null; }
+    async listSourceProgress() { return entries; },
+    async listProgress() { return entries; },
+    async findProgress(id) { return entries.find(e => e.contentId === id) ?? null; }
   };
 }
 
@@ -71,7 +72,7 @@ describe('QueueService.resolveQueue — recency ordering when all watched', () =
         lastPlayed: `2026-07-${String(i).padStart(2, '0')} 12:00:00` // plex:10 newest
       };
     }
-    const qs = new QueueService({ mediaProgressMemory: fakeMemory(progress) });
+    const qs = new QueueService({ mediaProgressMemory: fakeMemory(progress), random: Math.random });
     for (let trial = 0; trial < 40; trial++) {
       const out = await qs.resolveQueue(items, 'plex', { shuffle: true });
       assert.strictEqual(out.length, 10);

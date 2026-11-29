@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { INITIAL_FEN, applyMove, describePosition, legalMoves } from "./engine.mjs";
 import { DIFFICULTIES, chooseMove, evaluatePosition, playOpponentMove } from "./opponent.mjs";
 

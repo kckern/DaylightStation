@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import {
   barlineFeatures, heuristicBoundaryP, partitionSegments, compactFeatures, FEATURE_KEYS,
   pieceContext, boundaryProbabilities, LENGTH_WEIGHT, recordsFromRows, boundaryAgreement, splitAgreement,

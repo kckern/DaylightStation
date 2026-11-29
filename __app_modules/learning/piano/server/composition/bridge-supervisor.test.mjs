@@ -1,4 +1,5 @@
-import { test, afterEach } from 'node:test';
+// @vitest-environment node
+import { test, afterEach } from 'vitest';
 import assert from 'node:assert/strict';
 import { createPianoBridgeSupervisor, linkRepairTimings, _resetForTests } from "./bridge-supervisor.mjs";
 

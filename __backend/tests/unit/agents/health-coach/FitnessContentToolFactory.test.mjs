@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/health-coach/FitnessContentToolFactory.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { FitnessContentToolFactory } from "../../../../../__app_modules/wellness/health/server/application/agents/health-coach/tools/FitnessContentToolFactory.mjs";
 

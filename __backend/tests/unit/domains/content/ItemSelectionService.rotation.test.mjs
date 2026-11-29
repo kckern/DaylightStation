@@ -1,10 +1,11 @@
+// @vitest-environment node
 // __backend/tests/unit/domains/content/ItemSelectionService.rotation.test.mjs
 //
 // New `rotation` strategy: pick a random unwatched item from the pool.
 // Fits the office-program poetry slot — shuffle through unread poems,
 // don't repeat until the cycle exhausts.
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { ItemSelectionService } from "../../../../../__capabilities/content-catalog/server/domain/services/ItemSelectionService.mjs";
 

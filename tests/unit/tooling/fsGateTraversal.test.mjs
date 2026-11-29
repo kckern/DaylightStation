@@ -1,4 +1,5 @@
-import {test} from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,symlinkSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -7,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 const repo=fileURLToPath(new URL('../../../',import.meta.url));
 for(const forbidden of [false,true])test(`filesystem CLI ignores dependency links while ${forbidden?'rejecting':'scanning'} actual owned source`,t=>{
- const root=mkdtempSync(join(tmpdir(),'fs-gate-walk-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const root=mkdtempSync(join(tmpdir(),'fs-gate-walk-'));t.onTestFinished(()=>rmSync(root,{recursive:true,force:true}));
  const put=(name,source)=>{const file=join(root,name);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,source);};
  for(const name of ['audit-direct-fs-imports.mjs','audit-server-layout.mjs','owner-entry-policy.mjs'])put('scripts/'+name,readFileSync(join(repo,'scripts',name),'utf8'));
  symlinkSync(join(repo,'node_modules'),join(root,'node_modules'));

@@ -1,9 +1,10 @@
+// @vitest-environment node
 // __backend/tests/unit/applications/devices/WakeAndLoadService.powerDegradation.test.mjs
 //
 // Regression guard: WakeAndLoadService must distinguish script-dispatch
 // failure (fatal) from verify timeout (non-fatal, fall through to verify step).
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { WakeAndLoadService } from '../../../../src/3_applications/devices/services/WakeAndLoadService.mjs';
 
@@ -40,6 +41,8 @@ function makeDevice(overrides) {
 // an event bus; a scheduled callback is simply dropped.
 let dispatchSeq = 0;
 const runtime = {
+  // An office-program queue needs no camera; the installed policy is a dependency.
+  contentRequiresCamera: () => false,
   clock: { now: () => 0 },
   createDispatchId: () => `power-degradation-${++dispatchSeq}`,
   scheduler: {

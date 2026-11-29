@@ -1,6 +1,7 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import {
   PIECE_CODES, pieceAssetFilename, pieceAssetId, parsePieceCode,
   resolvePieceAsset, resolvePieceTheme, toPieceCode,
@@ -46,7 +47,7 @@ describe('chess piece assets', () => {
     assert.equal(Object.keys(resolvePieceTheme()).length, 12);
   });
 
-  it('names files that exist in the media tree', { skip: !ART_DIR || !existsSync(ART_DIR) ? 'private media tree not mounted' : false }, () => {
+  it.skipIf(!ART_DIR || !existsSync(ART_DIR))('names files that exist in the media tree (needs the private media tree mounted)', () => {
     for (const code of PIECE_CODES) {
       for (const background of ['none', 'light', 'dark']) {
         for (const rotated of [false, true]) {

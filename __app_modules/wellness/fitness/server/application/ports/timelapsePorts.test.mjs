@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { IRecapSnapshotStore } from "./IRecapSnapshotStore.mjs";
 import { ITimelapseArtifactStore } from "./ITimelapseArtifactStore.mjs";

@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { composePianoBridgePush } from "./pianoBridgePush.mjs";
 import { findPushTextDefects } from "../../../../../../__backend/src/2_domains/notification/push/pushText.mjs";

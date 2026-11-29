@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/framework/OutputValidator.test.mjs
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { OutputValidator } from "../../../../../__capabilities/agent-runtime/server/application/framework/OutputValidator.mjs";
 

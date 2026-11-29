@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const put = (root, file, source) => {
 const cli = (repo, script, ...args) => spawnSync(process.execPath, [join(project, 'scripts', script), ...args], { cwd: repo, encoding: 'utf8' });
 function repository(t) {
   const repo = mkdtempSync(join(tmpdir(), 'destination-audits-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.onTestFinished(() => rmSync(repo, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: repo });
   mkdirSync(join(repo, '__backend/src'), { recursive: true });
   mkdirSync(join(repo, 'shared'));

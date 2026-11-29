@@ -1,8 +1,10 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/health-coach/DashboardToolFactory.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { DashboardToolFactory } from "../../../../../__app_modules/wellness/health/server/application/agents/health-coach/tools/DashboardToolFactory.mjs";
+import { DataServiceHealthCoachWorkspaceRepository } from "../../../../../__app_modules/wellness/health/server/adapters/agents/health-coach/DataServiceHealthCoachWorkspaceRepository.mjs";
 
 describe('DashboardToolFactory', () => {
   let factory;
@@ -19,6 +21,8 @@ describe('DashboardToolFactory', () => {
           return null;
         },
         write: () => true,
+        writeAtomic: async () => true,
+        readStrictEntry: () => null,
       },
     };
 
@@ -27,7 +31,11 @@ describe('DashboardToolFactory', () => {
       saveCoachingData: async () => {},
     };
 
-    factory = new DashboardToolFactory({ dataService: mockDataService, healthStore: mockHealthStore });
+    // The factory reads and writes through the workspace repository port; the
+    // real DataService-backed repository is composed here (as in
+    // health/server/composition/coaching.mjs) so the paths it writes are real.
+    const workspaceRepository = new DataServiceHealthCoachWorkspaceRepository({ dataService: mockDataService });
+    factory = new DashboardToolFactory({ workspaceRepository, healthStore: mockHealthStore, logger: { warn() {} } });
   });
 
   describe('createTools', () => {
@@ -45,7 +53,7 @@ describe('DashboardToolFactory', () => {
   describe('write_dashboard', () => {
     it('should write dashboard data via DataService', async () => {
       let writtenPath, writtenData, writtenUser;
-      mockDataService.user.write = (path, data, userId) => {
+      mockDataService.user.writeAtomic = async (path, data, userId) => {
         writtenPath = path;
         writtenData = data;
         writtenUser = userId;
@@ -59,7 +67,8 @@ describe('DashboardToolFactory', () => {
       const result = await tool.execute({ userId: 'user_1', date: '2026-02-14', dashboard });
 
       assert.ok(result.success);
-      assert.ok(writtenPath.includes('health-dashboard/2026-02-14'));
+      assert.strictEqual(result.path, 'health-dashboard/2026-02-14');
+      assert.strictEqual(writtenPath, 'health-dashboard/2026-02-14');
       assert.strictEqual(writtenUser, 'user_1');
       assert.strictEqual(writtenData.generated_at, '2026-02-14T04:00:00Z');
     });
@@ -102,6 +111,8 @@ describe('DashboardToolFactory', () => {
       });
 
       assert.ok(result.success);
+      assert.strictEqual(savedData['2026-02-14'].length, 1);
+      assert.strictEqual(savedData['2026-02-14'][0].text, 'Consistent workout pattern this week');
     });
   });
 });

@@ -1,10 +1,11 @@
+// @vitest-environment node
 // __backend/tests/unit/domains/content/recencyOrder.test.mjs
 //
 // Guards the recency-aware ordering of a queue's watched pool (2026-07-14
 // Bluey repeat bug): once every episode is watched the partition collapses to
 // one bucket, and without recency the queue replays recently-seen episodes.
 
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { orderWatchedByRecency } from "../../../../../__capabilities/content-catalog/server/domain/utils/recencyOrder.mjs";
 
