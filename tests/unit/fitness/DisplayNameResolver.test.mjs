@@ -116,9 +116,12 @@ describe('shouldPreferGroupLabels', () => {
     expect(shouldPreferGroupLabels(devices)).toBe(true);
   });
 
-  test('counts present HR devices regardless of heartRate value', () => {
-    // Code intentionally does NOT require heartRate > 0 — presence (type + not inactive)
-    // is enough to trigger group labels, matching card visibility logic.
+  test('does NOT require heartRate > 0 — presence alone counts', () => {
+    // 1df112641 ("align preferGroupLabels trigger with card visibility")
+    // deliberately dropped the heartRate > 0 requirement: the group-label
+    // trigger must match card-appearance, or names lag behind visible cards.
+    // A device counts as present once it's `type: 'heart_rate'` and not
+    // `inactiveSince`, regardless of its current reading.
     const devices = [
       createDevice({ deviceId: '1', heartRate: 120 }),
       createDevice({ deviceId: '2', heartRate: null }),
@@ -157,6 +160,9 @@ describe('countActiveHrDevices', () => {
   });
 
   test('counts present HR devices (type + not inactive)', () => {
+    // Same "presence, not heartRate > 0" criteria as shouldPreferGroupLabels
+    // (1df112641) — a heart_rate device with heartRate: 0 still counts as
+    // present; only inactiveSince and a non-heart_rate type exclude it.
     const devices = [
       createDevice({ deviceId: '1', heartRate: 120 }),
       createDevice({ deviceId: '2', heartRate: 130 }),

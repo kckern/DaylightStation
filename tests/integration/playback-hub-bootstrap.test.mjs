@@ -212,7 +212,7 @@ describe('playback-hub bootstrap integration', () => {
   let yamlPath;
   /** @type {import('express').Express} */
   let app;
-  /** @type {import('../../__backend/src/3_applications/playback-hub/PlaybackHubContainer.mjs').PlaybackHubContainer} */
+  /** @type {import('../../__app_modules/media/media/server/application/playback-hub/PlaybackHubContainer.mjs').PlaybackHubContainer} */
   let container;
   /** @type {{broadcasts: Array<{topic:string,payload:object}>}} */
   let eventBus;
