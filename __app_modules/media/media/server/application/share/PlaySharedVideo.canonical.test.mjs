@@ -79,7 +79,8 @@ describe('a share plays the video\'s own content id', () => {
     expect(out).toMatchObject({ kind: 'video', provider: 'example', jobId: 's000000000001', canonicalContentId: 'example:abc' });
     await flush();
     expect(load).toHaveBeenCalledWith('office', { play: 'example:abc' }, { origin: { kind: 'share', device: 'phone' }, share: { jobId: 's000000000001' } });
-    expect(await useCase.status(out.jobId)).toMatchObject({ canonicalContentId: 'example:abc', state: 'downloading' });
+    // No length known here: it may already be streaming first (quickstart); the id is what this test is about.
+    expect(await useCase.status(out.jobId)).toMatchObject({ canonicalContentId: 'example:abc' });
   });
 
   it('the same id names the fetched file once it is there, and nothing before', async () => {

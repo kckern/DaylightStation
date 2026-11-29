@@ -20,7 +20,9 @@ function fakeSource({ result = { kind: 'downloaded', title: 'A video', duration:
     stored: vi.fn(async () => stored),
     cancel: vi.fn(async () => {}),
     streamContentId: vi.fn(() => stream),
-    ...(preview === undefined ? {} : { preview: vi.fn(typeof preview === 'function' ? preview : async () => preview) }),
+    // No preview given: a SHORT video (a known length under the quickstart threshold), so a test about something
+    // else keeps download-first. A video of unknown length streams first now (#maybeQuickstart).
+    preview: vi.fn(preview === undefined ? async () => ({ title: null, durationSec: 60 }) : (typeof preview === 'function' ? preview : async () => preview)),
   };
 }
 
@@ -210,10 +212,13 @@ describe('PlaySharedVideo', () => {
         const { useCase } = build({ source });
         const { jobId } = useCase.accept({ url: 'https://video.example/v/1', target: 'tv' });
         await flush();
-        expect(await useCase.status(jobId)).toMatchObject({ state: 'downloading', title: null, thumbnail: null, channel: null, durationSec: null });
+        // No length known: it streams first (quickstart) while the fetch runs; the details stay empty.
+        const early = await useCase.status(jobId);
+        expect(early).toMatchObject({ title: null, thumbnail: null, channel: null, durationSec: null });
+        expect(['downloading', 'streaming']).toContain(early.state);
         source.release();
         await flush();
-        expect(await useCase.status(jobId)).toMatchObject({ state: 'ready', title: 'A video' });
+        expect(await useCase.status(jobId)).toMatchObject({ title: 'A video', fileReady: true });
       }
     });
 
@@ -1157,14 +1162,14 @@ describe('PlaySharedVideo: quickstart (a long video streams at once while the fi
     expect(await useCase.media(jobId)).toBe(MEDIA);
   });
 
-  it('short, or of unknown length: download first, as before', async () => {
+  it('short: download first; unknown length: streams first (a timed-out lookup must not wait for the whole download)', async () => {
     const source = src();
     const { useCase } = build({ source });
     const s = useCase.accept({ url: SHORT, target: 'tv' });
     const unknown = useCase.accept({ url: 'https://video.example/v/mystery', target: 'office' });
     await flush();
     expect(await useCase.status(s.jobId)).toMatchObject({ state: 'downloading', quickstart: false });
-    expect(await useCase.status(unknown.jobId)).toMatchObject({ state: 'downloading', quickstart: false });
+    expect(await useCase.status(unknown.jobId)).toMatchObject({ state: 'streaming', quickstart: true });
   });
 
   it('the threshold is configurable', async () => {
@@ -1276,36 +1281,41 @@ describe('PlaySharedVideo: quickstart review fixes', () => {
     expect((await useCase.status(tv.jobId)).state).toBe('streaming');
   });
 
-  describe('a length that arrives late', () => {
-    it('re-asks the source and starts the quickstart when the length lands', async () => {
-      const lengths = [null, null, 6980];
+  describe('a length that is not known (the metadata lookup timed out)', () => {
+    it('streams first at once rather than wait for the whole download (live 2026-11-28: a 40-minute video waited 62 s)', async () => {
       const source = src();
-      source.preview = vi.fn(async () => ({ title: 'T', durationSec: lengths.length ? lengths.shift() : 6980 }));
-      const { useCase, scheduled } = build({ source });
+      source.preview = vi.fn(async () => null);
+      const { useCase } = build({ source });
       const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
       await flush();
-      expect((await useCase.status(jobId)).quickstart).toBe(false);
-      const ran = new Set();
-      for (let round = 0; round < 3; round += 1) {
-        for (const r of scheduled.filter((x) => (x.ms === 1500 || x.ms === 5000) && !ran.has(x))) { ran.add(r); r.fn(); await flush(); }
-      }
-      expect(ran.size).toBeGreaterThan(0);
       expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming', quickstart: true });
     });
 
-    it('stops asking once the job is no longer downloading', async () => {
+    it('keeps asking for the title and length while it streams, and stops once the job is over', async () => {
+      const answers = [null, { title: 'The title', durationSec: 2400 }];
       const source = src();
-      source.preview = vi.fn(async () => ({ title: 'T', durationSec: null }));
+      source.preview = vi.fn(async () => (answers.length ? answers.shift() : { title: 'The title', durationSec: 2400 }));
       const { useCase, scheduled } = build({ source });
       const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
       await flush();
+      expect((await useCase.status(jobId)).state).toBe('streaming');
+      for (const r of scheduled.filter((x) => x.ms === 1500)) { r.fn(); await flush(); }
+      expect((await useCase.status(jobId)).title).toBe('The title');
       source.calls[0].done();
       await flush();
       const before = source.preview.mock.calls.length;
-      scheduled.filter((x) => x.ms === 1500 || x.ms === 5000).forEach((x) => x.fn());
+      scheduled.filter((x) => x.ms === 5000).forEach((x) => x.fn());
       await flush();
       expect(source.preview.mock.calls.length).toBe(before);
-      expect((await useCase.status(jobId)).state).toBe('ready');
+    });
+
+    it('a video KNOWN to be short still downloads first', async () => {
+      const source = src();
+      source.preview = vi.fn(async () => ({ title: 'Short', durationSec: 120 }));
+      const { useCase } = build({ source });
+      const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
+      await flush();
+      expect(await useCase.status(jobId)).toMatchObject({ state: 'downloading', quickstart: false });
     });
   });
 

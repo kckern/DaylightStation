@@ -260,7 +260,7 @@ A 2 hour video took minutes to fetch while the screen sat in the intro. A video 
 - A quickstart needs a stream a player can play (video or HLS) on EVERY target; an embed page never starts one (it remains the failover's last resort).
 - The length may land after the title (the preview answers first): the handler asks the source again at 1.5 s and 5 s and starts the quickstart then.
 - A newer share to the screen also ends a quickstart job still fetching (`superseded`, its fetch cancelled), and the background fetch is cancelled when the screen's session shows something other than this share AFTER it was seen showing this share (while the screen wakes it still shows what was there before). A quickstart job whose file is ready can move to the phone without the stream check.
-- Short videos, and videos of unknown length, keep download-first. With no stream to start from, or (for `phone`) one the phone cannot play, the job also stays download-first.
+- Videos KNOWN to be short keep download-first. A video of unknown length (the metadata lookup timed out or gave no length) streams first: waiting for its whole download stalled a 40-minute video for 62 s. Its title and length are asked again while it streams. With no stream to start from, or (for `phone`) one the phone cannot play, the job also stays download-first.
 - Slots: a quickstart fetch counts against `maxConcurrentFetches` but never holds a short share back: while one runs, a short share may take ONE slot beyond the cap, and a waiting short share starts before a waiting quickstart fetch.
 
 Status gains `quickstart` and `fileReady` (booleans).

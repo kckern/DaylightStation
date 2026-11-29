@@ -886,9 +886,11 @@ export class PlaySharedVideo {
   async #describe(job, source) {
     const p = await this.#safePreview(source, job.sourceId);
     const still = this.#stillOf(source, job.sourceId);
-    if (!p && !still) return;
-    this.#jobs.preview(job.id, { ...(p || {}), thumbnail: p?.thumbnail ?? still });
-    this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!(p?.thumbnail || still) });
+    if (p || still) {
+      this.#jobs.preview(job.id, { ...(p || {}), thumbnail: p?.thumbnail ?? still });
+      this.#logger.debug?.('share.video.previewed', { jobId: job.id, hasThumbnail: !!(p?.thumbnail || still) });
+    }
+    // Even with no answer at all: a video of unknown length streams first (#maybeQuickstart).
     await this.#maybeQuickstart(job.id, source, p?.durationSec ?? null);
     // The length may land after the first answer (the source gives the title first): ask again twice.
     if (!(p?.durationSec > 0)) this.#reaskLength(job.id, source, 1500, 5000);
@@ -900,7 +902,8 @@ export class PlaySharedVideo {
     if (delay === undefined) return;
     this.#schedule(async () => {
       const job = this.#jobs.get(jobId);
-      if (!job || job.state !== 'downloading') return;
+      // A job that went on streaming (unknown length) still wants its title and length for the screen and the phone.
+      if (!job || !['downloading', 'streaming'].includes(job.state)) return;
       const p = await this.#safePreview(source, job.sourceId);
       if (p) this.#jobs.preview(jobId, p);
       if (p?.durationSec > 0) { await this.#maybeQuickstart(jobId, source, p.durationSec); return; }
@@ -909,12 +912,16 @@ export class PlaySharedVideo {
   }
 
   /**
-   * A long video (its source's own length at or over `quickstartMinSec`) starts from the stream
-   * NOW, so the screen plays within seconds, while the fetch goes on in the background. A short
-   * one, or one of unknown length, keeps download-first. The phone only takes a stream it can play.
+   * A video starts from the stream NOW, so the screen plays within seconds, while the fetch goes on
+   * in the background, unless it is KNOWN to be short (its source's own length under
+   * `quickstartMinSec`): only then is download-first quicker than a stream and a swap. A video of
+   * unknown length streams first: a metadata lookup that times out (it did, 2026-11-28, for a
+   * 40-minute video) must not leave the screen waiting for the whole download. The phone only takes
+   * a stream it can play.
    */
   async #maybeQuickstart(jobId, source, durationSec) {
-    if (!Number.isFinite(durationSec) || durationSec < this.#quickstartMinSec) return;
+    const known = Number.isFinite(durationSec) && durationSec > 0;
+    if (known && durationSec < this.#quickstartMinSec) return;
     const job = this.#jobs.get(jobId);
     if (!job || job.state !== 'downloading') return;
     const contentId = source?.streamContentId?.(job.sourceId) || null;
@@ -925,7 +932,7 @@ export class PlaySharedVideo {
     if (this.#jobs.get(jobId)?.state !== 'downloading') return;   // it moved while the check ran
     if (!this.#jobs.quickstart(jobId, contentId)) return;
     this.#quickFetching.add(jobId);
-    this.#logger.info?.('share.video.quickstart', { jobId, durationSec: Math.round(durationSec) });
+    this.#logger.info?.('share.video.quickstart', { jobId, durationSec: known ? Math.round(durationSec) : null, lengthKnown: known });
   }
 
   /** The job, adopted again from a source after a restart when one still holds its video. */

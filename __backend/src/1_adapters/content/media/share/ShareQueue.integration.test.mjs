@@ -81,7 +81,9 @@ describe('a shared playlist through the real queue path', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(fetches.map((f) => f.url.match(/v=([\w-]{11})/)[1])).toEqual(['e955aUTel8U', 'sPifhye2gQo', 'bM7B8vyS1tg', 'TG0VsM7eqbc']);
     const status = handler.playlistStatus(out.playlistId);
-    expect(status.items.map((i) => i.state)).toEqual(['failed', 'failed', 'failed', 'downloading', 'downloading', 'downloading']);
+    // Given up behind; the window's items are loading (an item of unknown length may already stream first).
+    expect(status.items.slice(0, 3).map((i) => i.state)).toEqual(['failed', 'failed', 'failed']);
+    for (const i of status.items.slice(3)) expect(['downloading', 'streaming']).toContain(i.state);
     expect(cancelled.length).toBe(3);       // items 0, 1 and 2 were given up
   });
 
