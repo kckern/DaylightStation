@@ -228,9 +228,9 @@ describe('checkSvg: stays linear on hostile inputs at the size cap', () => {
     'balanced nesting 40k': (k) => `<svg ${NS}>${'<g>'.repeat(n(30000, k))}${'</g>'.repeat(n(30000, k))}</svg>`,
     'entities in text': (k) => `<svg ${NS}><text>${fill('&amp;', k)}</text></svg>`,
   };
-  const bestOf3 = (text) => {
+  const bestOf5 = (text) => {
     let best = Infinity;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
       checkSvg(text);
       best = Math.min(best, performance.now() - t0);
@@ -239,10 +239,18 @@ describe('checkSvg: stays linear on hostile inputs at the size cap', () => {
   };
   for (const [name, build] of Object.entries(hostile)) {
     it(name, () => {
-      const quarter = bestOf3(build(0.25));
-      const full = bestOf3(build(1));
       // A 1 ms floor on the small run keeps timer noise from inventing a ratio.
-      assert.ok(full < 8 * Math.max(quarter, 1), `${name}: ${full.toFixed(1)} ms at the cap vs ${quarter.toFixed(1)} ms at a quarter`);
+      const measure = () => {
+        const quarter = bestOf5(build(0.25));
+        const full = bestOf5(build(1));
+        return { quarter, full, linear: full < 8 * Math.max(quarter, 1) };
+      };
+      // Measured once more before failing: in the loaded nightly sweep a 1.9 ms parse read 10 ms on all
+      // three tries (2026-11-29). Noise rarely repeats; a real non-linear cost fails both times.
+      let m = measure();
+      if (!m.linear) m = measure();
+      const { quarter, full } = m;
+      assert.ok(m.linear, `${name}: ${full.toFixed(1)} ms at the cap vs ${quarter.toFixed(1)} ms at a quarter`);
       // A hang still fails outright.
       assert.ok(full < 2000, `${name} took ${full.toFixed(1)} ms`);
     });
