@@ -156,6 +156,12 @@ same version keeps running the old payload.
 **Web games are not used here.** The web arcade in the app's WebView ran Sonic at 11 fps with
 its CRT shader and 27 fps without (frame counter over DevTools); RetroArch holds 60.
 
+**Landscape only.** `screen_orientation = "1"` in RetroArch's config (copy in the media
+mount's `emulation/_retroarch-android/tablet-final/`): RetroArch asks Android for landscape
+(`setRequestedOrientation(0)`), so a game never runs upright with the "rotate device" overlay
+card, however the tablet is held. The tablet's natural orientation is portrait (rotation 0);
+the Daylight app itself still follows auto-rotate.
+
 **Controllers.** RetroArch's own profile folder is private, so it reads libretro's Android
 profiles from `/sdcard/RetroArch/autoconfig/android/`
 (`joypad_autoconfig_dir = "/storage/emulated/0/RetroArch/autoconfig"`). The paired 8BitDo
