@@ -264,7 +264,10 @@ export class MarketService {
         if (pol.outcome === 'refuse') throw new MarketError('POLICY_REFUSED', refusalMessage(pol), { person });
         if (this.available(person, g.product) <= 0 && !g.covers[person]) throw new MarketError('NO_TIME', `${person} has no time left`, { person });
       }
-      g.participants.push({ person, playedMs: 0, settledMinutes: 0, joinedAt: new Date(this.#now()).toISOString() });
+      // The meter reports one cumulative figure for the whole sitting: a player
+      // who joins now starts counting from the sitting's play so far.
+      const sittingMs = Math.max(0, ...g.participants.map((p) => (p.playedMs || 0) + (p.offsetMs || 0)));
+      g.participants.push({ person, playedMs: 0, settledMinutes: 0, offsetMs: sittingMs, joinedAt: new Date(this.#now()).toISOString() });
       await this.#store().updateState(GRANTS, (s) => ({ ...s, [g.id]: g }));
       this.#events?.publish?.('economy.grant.joined', { id: g.id, person });
       return { grant: g, ...this.grantStatus(g) };
@@ -318,7 +321,7 @@ export class MarketService {
       if (!g) throw new MarketError('NO_GRANT', `no grant ${grantId}`);
       if (g.state !== 'open') return { action: 'closed', ...this.grantStatus(g) };
       const gap = nowMs - Date.parse(g.lastObservedAt);
-      g.participants = g.participants.map((p) => advancePlay(p, { observedPlayingMs, deltaMs: deltaMs || gap, status, blindGraceMs: cfg.metered.blind_grace_ms }));
+      g.participants = g.participants.map((p) => advancePlay(p, { observedPlayingMs: observedPlayingMs == null ? null : Math.max(0, observedPlayingMs - (p.offsetMs || 0)), deltaMs: deltaMs || gap, status, blindGraceMs: cfg.metered.blind_grace_ms }));
       g.lastObservedAt = new Date(nowMs).toISOString();
       if (!g.unlimited) await this.#settleGrant(g, { final: false });
       await this.#store().updateState(GRANTS, (s) => ({ ...s, [g.id]: g }));
@@ -399,7 +402,7 @@ export class MarketService {
       const g = this.grant(grantId);
       if (!g) throw new MarketError('NO_GRANT', `no grant ${grantId}`);
       if (g.state !== 'open') return { grant: g, ...this.grantStatus(g) };
-      if (observedPlayingMs != null) g.participants = g.participants.map((p) => advancePlay(p, { observedPlayingMs }));
+      if (observedPlayingMs != null) g.participants = g.participants.map((p) => advancePlay(p, { observedPlayingMs: Math.max(0, observedPlayingMs - (p.offsetMs || 0)) }));
       if (stopFailed && cfg.metered.stop_failure.keep_open) {
         g.stopFailedAt = new Date(this.#now()).toISOString();
         await this.#store().updateState(GRANTS, (s) => ({ ...s, [g.id]: g }));

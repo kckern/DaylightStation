@@ -112,6 +112,18 @@ describe('MarketService grants', () => {
     expect(m.market.available('k1', 'game-time')).toBe(12);
     expect(m.market.available('k2', 'game-time')).toBe(6);
   });
+  it('a player who joins mid-game is billed only from when they joined', async () => {
+    const m = await withTime(20);
+    await m.fund('k2', 'silver', 10);
+    const q = await m.market.quote('k2', 'block', 'silver');
+    await m.market.purchase({ person: 'k2', quote: q, intentId: 'k2j', authorizedBy: { ...auth, person: 'k2' } });
+    const { grant } = await m.market.openGrant({ product: 'game-time', device: 'tv', consumer: 'arcade', participants: ['k1'] });
+    await m.market.reportUsage(grant.id, { observedPlayingMs: 8 * 60000 });
+    await m.market.joinGrant(grant.id, 'k2');
+    await m.market.reportUsage(grant.id, { observedPlayingMs: 11 * 60000 });
+    expect(m.market.available('k1', 'game-time')).toBe(9);
+    expect(m.market.available('k2', 'game-time')).toBe(7);
+  });
   it('unlimited (family) grants never settle; orphan grants are reaped', async () => {
     const m = makeMarket();
     const { grant } = await m.market.openGrant({ product: 'game-time', device: 'tv', consumer: 'arcade', participants: ['parent'], unlimited: true });
