@@ -160,61 +160,33 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
 
     await page.goto(`${TEST_URL}?value=${encodeURIComponent(item.id)}`);
     await ComboboxActions.open(page);
-    await page.waitForTimeout(1000); // Wait for sibling load
 
-    expect(siblingsRequests.length).toBeGreaterThan(0);
+    await expect.poll(() => siblingsRequests.length, {
+      message: 'opening with a committed value must request its sibling window',
+      timeout: 15000,
+    }).toBeGreaterThan(0);
   });
 
   test('clicking container drills into it', async ({ page }) => {
+    // Deterministic: drill a known container instead of hoping one of the
+    // first "Office" results happens to be one (env-dependent ordering).
+    const { term, container } = await huntSearchableContainer(page);
+
     await page.goto(TEST_URL);
     await ComboboxActions.open(page);
-    await ComboboxActions.search(page, 'Office');
+    await ComboboxActions.search(page, term);
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
     const options = ComboboxLocators.options(page);
-    const count = await options.count();
-    expect(count, 'Search should return results').toBeGreaterThan(0);
+    expect(await options.count(), 'Search should return results').toBeGreaterThan(0);
 
-    // Try clicking items until we find one that drills down (shows back button)
-    let drilledIn = false;
-    for (let i = 0; i < Math.min(count, 5); i++) {
-      const option = options.nth(i);
+    const row = page.locator(`[data-combobox-option][data-value="${container.id}"]`).first();
+    await expect(row, `search "${term}" must list container ${container.id}`).toBeVisible({ timeout: 15000 });
+    await row.click();
 
-      // Click the option
-      await option.click();
-      await page.waitForTimeout(500);
-
-      // Check if we drilled in (back button visible) or selected (dropdown closed)
-      const backButton = ComboboxLocators.backButton(page);
-      const droppedDown = await backButton.isVisible().catch(() => false);
-
-      if (droppedDown) {
-        drilledIn = true;
-        console.log(`Drilled into item at index ${i}`);
-
-        // Verify breadcrumbs are functional
-        await expect(backButton).toBeVisible();
-
-        // Log API calls for debugging
-        const listCalls = harness.getApiCalls(/api\/v1\/list\//);
-        console.log(`List API calls during drill-down: ${listCalls.length}`);
-        break;
-      } else {
-        // Dropdown closed - this was a leaf selection
-        // Reopen to try next item
-        const dropdown = ComboboxLocators.dropdown(page);
-        if (!await dropdown.isVisible().catch(() => false)) {
-          await ComboboxActions.open(page);
-          await ComboboxActions.search(page, 'Office');
-          await ComboboxActions.waitForStreamComplete(page, 30000);
-        }
-      }
-    }
-
-    if (!drilledIn) {
-      // All items tested were leaves - this is acceptable, just log it
-      console.log('Note: No containers found in search results - all items were leaves');
-    }
+    // Drilled in (not committed): breadcrumb back button, dropdown still open
+    await expect(backButtonIn(page), `clicking container ${container.id} did not drill in`).toBeVisible({ timeout: 15000 });
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 
   test('back button returns to previous level', async ({ page }) => {
@@ -238,9 +210,8 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
     // Click back — at depth 1 the unified combobox exits browse back to the
     // search results level; the dropdown stays open.
     await backButton.click();
-    await page.waitForTimeout(500);
-    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
     await expect(backButton).not.toBeVisible();
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 
   test('breadcrumbs display navigation path', async ({ page }) => {
@@ -269,83 +240,72 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
   });
 
   test('deep navigation maintains breadcrumb trail', async ({ page }) => {
+    // Start from a known container so at least one level is always drilled
+    // (the old loop passed vacuously when the first result was a leaf).
+    const { term, container } = await huntSearchableContainer(page);
+
     await page.goto(TEST_URL);
     await ComboboxActions.open(page);
-    await ComboboxActions.search(page, 'Office');
+    await ComboboxActions.search(page, term);
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
-    let drillCount = 0;
+    const crumbs = page.locator(`${DROPDOWN_SELECTOR} [data-testid^="combobox-crumb-"]`);
+    const row = page.locator(`[data-combobox-option][data-value="${container.id}"]`).first();
+    await expect(row, `search "${term}" must list container ${container.id}`).toBeVisible({ timeout: 15000 });
+    await row.click();
+    await expect(backButtonIn(page)).toBeVisible({ timeout: 15000 });
+    await expect(crumbs).toHaveCount(1, { timeout: 15000 });
+
+    let drillCount = 1;
     const maxDrills = 3;
 
     while (drillCount < maxDrills) {
-      const options = ComboboxLocators.options(page);
-      const count = await options.count();
+      // Let the current level's listing arrive (rows or the empty-container note)
+      await expect.poll(async () =>
+        (await ComboboxLocators.options(page).count()) > 0
+        || (await ComboboxLocators.emptyState(page).first().isVisible()),
+      { message: `level ${drillCount} listing never loaded`, timeout: 15000 }).toBe(true);
 
-      if (count === 0) break;
+      // Only containers drill; a level of leaves is as deep as this goes.
+      const nextContainer = page.locator(`${DROPDOWN_SELECTOR} [data-combobox-option][data-container="true"]`).first();
+      if (await nextContainer.count() === 0) break;
 
-      // Click first option
-      await options.first().click();
-      await page.waitForTimeout(500);
-
-      const backButton = ComboboxLocators.backButton(page);
-      const didDrillIn = await backButton.isVisible().catch(() => false);
-
-      if (!didDrillIn) break; // Hit a leaf
-
+      await nextContainer.click();
+      await expect(crumbs, `drilling to level ${drillCount + 1} did not extend the breadcrumb trail`)
+        .toHaveCount(drillCount + 1, { timeout: 15000 });
       drillCount++;
     }
 
-    console.log(`Drilled ${drillCount} levels deep`);
-
-    // Navigate back through all levels
+    // Navigate back through all levels; each Back drops one crumb
     for (let i = 0; i < drillCount; i++) {
-      await ComboboxActions.goBack(page);
-      await page.waitForTimeout(300);
+      await backButtonIn(page).click();
+      await expect(crumbs).toHaveCount(drillCount - i - 1, { timeout: 15000 });
     }
 
-    // Should be back at search results or root
-    // Verify we returned to initial state (no back button visible means we're at root/search)
-    if (drillCount > 0) {
-      const backButton = ComboboxLocators.backButton(page);
-      const backVisible = await backButton.isVisible().catch(() => false);
-      expect(backVisible).toBe(false);
-    }
+    // Back at search results: no back button, dropdown still open
+    await expect(backButtonIn(page)).not.toBeVisible();
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 
-  test('clicking parent title navigates to parent', async ({ page }) => {
+  // The unified ContentCombobox renders the parent as plain subtitle text
+  // (combobox-subtitle-<id>); there is no clickable-parent navigation to test.
+  // The old body nested every assertion inside "if a clickable parent exists"
+  // and so always passed without asserting anything.
+  test.fixme('clicking parent title navigates to parent', async ({ page }) => {
     await page.goto(TEST_URL);
     await ComboboxActions.open(page);
     await ComboboxActions.search(page, 'Pilot'); // Search for an episode
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
     const options = ComboboxLocators.options(page);
-    const count = await options.count();
+    expect(await options.count(), 'Search "Pilot" returned no results').toBeGreaterThan(0);
 
-    if (count > 0) {
-      const firstOption = options.first();
-      const parentText = ComboboxLocators.optionParent(firstOption);
+    const parentText = ComboboxLocators.optionParent(options.first());
+    await expect(parentText, 'first result shows no parent title').toBeVisible();
+    await parentText.click();
 
-      const hasParent = await parentText.isVisible().catch(() => false);
-
-      if (hasParent) {
-        const parentContent = await parentText.textContent();
-        console.log(`Found parent: ${parentContent}`);
-
-        // Check if parent is clickable (underlined)
-        const isClickable = await parentText.evaluate(el =>
-          window.getComputedStyle(el).textDecoration.includes('underline')
-        ).catch(() => false);
-
-        if (isClickable) {
-          await parentText.click();
-          await page.waitForTimeout(500);
-
-          // Should have navigated
-          const backButton = ComboboxLocators.backButton(page);
-          await expect(backButton).toBeVisible();
-        }
-      }
-    }
+    // Should have navigated into the parent
+    await expect(backButtonIn(page)).toBeVisible({ timeout: 15000 });
   });
 
   test('with selectContainers, a chevron browses in while row-click commits the container id', async ({ page }) => {
@@ -361,7 +321,6 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
 
     // The chevron drills into the container (breadcrumb back button appears).
     await chevron.click();
-    await page.waitForTimeout(500);
     await expect(ComboboxLocators.backButton(page)).toBeVisible();
 
     // Reset; row-click (on the row that has a chevron) commits the container id.
@@ -370,7 +329,6 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
     await ComboboxActions.search(page, 'Office');
     await ComboboxActions.waitForStreamComplete(page, 30000);
     await page.locator('[data-combobox-option]:has([data-testid^="browse-into-"])').first().click();
-    await page.waitForTimeout(300);
     await expect(page.getByTestId('current-value')).toContainText(id);
   });
 
@@ -402,26 +360,33 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
     const chevron = page.getByTestId(`browse-into-${fixture.drillId}`);
     await expect(chevron, `sibling window must contain drill target ${fixture.drillId}`).toBeVisible({ timeout: 15000 });
     await chevron.scrollIntoViewIfNeeded();
+    // deliberate: scroll-triggered sibling page-loads from this positioning
+    // have no completion signal; they are pre-drill state and must land
+    // before drilledAt is stamped.
     await page.waitForTimeout(1000);
 
     // Drill into the container.
     const drilledAt = Date.now();
     await chevron.click();
     await expect(ComboboxLocators.options(page).first()).toBeVisible({ timeout: 30000 });
-    await page.waitForTimeout(800); // drilled listing settles
 
     // The drilled listing must overflow the viewport, or scrolling could not
-    // fire events and this test would pass vacuously.
-    const overflow = await page.evaluate(({ dropdownSel, viewportSel }) => {
+    // fire events and this test would pass vacuously. Polled: the listing
+    // grows to its full height as it settles.
+    await expect.poll(() => page.evaluate(({ dropdownSel, viewportSel }) => {
       const dropdown = document.querySelector(dropdownSel);
       const viewport = dropdown?.querySelector(viewportSel);
       return viewport ? viewport.scrollHeight - viewport.clientHeight : -1;
-    }, { dropdownSel: DROPDOWN_SELECTOR, viewportSel: VIEWPORT_SELECTOR });
-    expect(overflow, 'drilled listing must overflow the dropdown viewport (fixture geometry)').toBeGreaterThan(50);
+    }, { dropdownSel: DROPDOWN_SELECTOR, viewportSel: VIEWPORT_SELECTOR }), {
+      message: 'drilled listing must overflow the dropdown viewport (fixture geometry)',
+      timeout: 10000,
+    }).toBeGreaterThan(50);
 
     // Scroll to the bottom and top of the DRILLED listing. Stale sibling
     // pagination from the committed value's window must NOT trigger
     // loadMoreSiblings — those pages belong to a different listing.
+    // deliberate: negative check — give a wrongly triggered loadMoreSiblings
+    // time to fire after each scroll.
     await scrollDropdownViewport(page, 'bottom');
     await page.waitForTimeout(600);
     await scrollDropdownViewport(page, 'top');
@@ -458,6 +423,7 @@ test.describe('ContentSearchCombobox - Browse Mode', () => {
 
     // Settle with NO user scroll. The programmatic scrollIntoView on open must
     // not be mistaken for user intent — no page-loads may fire from it.
+    // deliberate: negative check window.
     await page.waitForTimeout(1500);
 
     const offsetRequests = siblingsRequests.filter((r) => /[?&]offset=/.test(r.url));

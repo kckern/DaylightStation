@@ -51,8 +51,8 @@ test.describe('Weekly Review UX', () => {
 
     // Default landing: TOC grid.
     await expect(page.locator('.weekly-review-grid')).toBeVisible();
-    // Tiny settle: preflight just cleared and the React tree just re-rendered.
-    // Without this, the first keypress can race the keydown listener re-attach.
+    // deliberate: tiny settle; preflight just cleared and the React tree just re-rendered.
+    // Without this, the first keypress can race the keydown listener re-attach (no DOM signal).
     await page.waitForTimeout(100);
 
     // Bootstrap focuses the last day. ArrowLeft moves selection to the previous day (still TOC view).
@@ -101,7 +101,7 @@ test.describe('Weekly Review UX', () => {
     await page.goto(`${APP_URL}/app/weekly-review`);
     await expect(page.locator('.weekly-review-preflight-overlay')).toBeHidden({ timeout: 12000 });
     await expect(page.locator('.weekly-review-grid')).toBeVisible();
-    // Settle after preflight clears so the keydown listener is reattached on the latest view.
+    // deliberate: settle after preflight clears so the keydown listener is reattached (no DOM signal).
     await page.waitForTimeout(100);
 
     // Move selection to the previous day, then Enter to open day-detail.
@@ -110,7 +110,7 @@ test.describe('Weekly Review UX', () => {
     await expect(page.locator('.day-detail')).toBeVisible({ timeout: 5000 });
 
     const photoCount = await page.locator('.day-detail-photo').count();
-    test.skip(photoCount === 0, 'Day in this slot has no photos to fullscreen');
+    expect(photoCount, 'The day opened (second-to-last of the week) has no photos to fullscreen').toBeGreaterThan(0);
 
     await page.keyboard.press('ArrowUp');
     await expect(page.locator('.weekly-review-fullscreen-image')).toBeVisible();
@@ -134,6 +134,7 @@ test.describe('Weekly Review UX', () => {
     await page.goto(`${APP_URL}/app/weekly-review`);
     await expect(page.locator('.weekly-review-preflight-overlay')).toBeHidden({ timeout: 12000 });
     await expect(page.locator('.weekly-review-grid')).toBeVisible();
+    // deliberate: keydown listener re-attach after preflight clears has no DOM signal.
     await page.waitForTimeout(100);
 
     // Two rapid Enters: first opens a day, second reverts and opens stopConfirm.
@@ -154,13 +155,14 @@ test.describe('Weekly Review UX', () => {
     await page.goto(`${APP_URL}/app/weekly-review`);
     await expect(page.locator('.weekly-review-preflight-overlay')).toBeHidden({ timeout: 12000 });
     await expect(page.locator('.weekly-review-grid')).toBeVisible();
+    // deliberate: keydown listener re-attach after preflight clears has no DOM signal.
     await page.waitForTimeout(100);
 
     // Open a day first.
     await page.keyboard.press('Enter');
     await expect(page.locator('.day-detail')).toBeVisible({ timeout: 5000 });
 
-    // Pause longer than the double-Enter window, then double-tap to exit.
+    // deliberate: pause longer than the 500ms double-Enter window, then double-tap to exit.
     await page.waitForTimeout(700);
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
@@ -179,17 +181,18 @@ test.describe('Weekly Review UX', () => {
     await page.goto(`${APP_URL}/app/weekly-review`);
     await expect(page.locator('.weekly-review-preflight-overlay')).toBeHidden({ timeout: 12000 });
     await expect(page.locator('.weekly-review-grid')).toBeVisible();
+    // deliberate: keydown listener re-attach after preflight clears has no DOM signal.
     await page.waitForTimeout(100);
 
     // First Enter: TOC → day.
     await page.keyboard.press('Enter');
     await expect(page.locator('.day-detail')).toBeVisible({ timeout: 5000 });
 
-    // Wait past the double-Enter window, then a second Enter — should NOT trigger the exit prompt.
+    // deliberate: wait past the 500ms double-Enter window, then a second Enter — should NOT trigger the exit prompt.
     await page.waitForTimeout(700);
     await page.keyboard.press('Enter');
 
-    // No stopConfirm should appear within a reasonable window.
+    // deliberate: negative check; no stopConfirm should appear within this window.
     await page.waitForTimeout(200);
     await expect(page.locator('.weekly-review-confirm-overlay')).toBeHidden();
   });

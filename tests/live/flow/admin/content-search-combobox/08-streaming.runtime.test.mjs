@@ -37,18 +37,17 @@ test.describe('ContentSearchCombobox - Streaming Search', () => {
 
     // Start first search
     await ComboboxLocators.input(page).fill('dracula');
+    // deliberate: typing cadence — change the query 100ms later, inside the debounce window
     await page.waitForTimeout(100);
 
     // Quickly change to different search
     await ComboboxLocators.input(page).fill('office');
 
-    // Wait for results
-    await ComboboxActions.waitForLoad(page);
-
-    // The search completed without errors
-    const options = await ComboboxLocators.options(page);
-    const count = await options.count();
-    expect(count).toBeGreaterThanOrEqual(0);
+    // Wait for the second search to produce results or its empty state
+    // (the loader is already hidden before the debounce fires, so waiting on
+    // it alone returned immediately).
+    await ComboboxActions.waitForStreamComplete(page, 30000);
+    await expect(ComboboxLocators.input(page)).toHaveValue('office');
   });
 
   test('handles rapid typing without duplicate results', async ({ page }) => {
@@ -56,35 +55,30 @@ test.describe('ContentSearchCombobox - Streaming Search', () => {
 
     // Type rapidly
     const input = ComboboxLocators.input(page);
-    await input.fill('o');
-    await page.waitForTimeout(30);
-    await input.fill('of');
-    await page.waitForTimeout(30);
-    await input.fill('off');
-    await page.waitForTimeout(30);
-    await input.fill('offi');
-    await page.waitForTimeout(30);
-    await input.fill('offic');
-    await page.waitForTimeout(30);
+    // deliberate: 30ms typing cadence between keystrokes, well inside the debounce window
+    for (const text of ['o', 'of', 'off', 'offi', 'offic']) {
+      await input.fill(text);
+      await page.waitForTimeout(30);
+    }
     await input.fill('office');
 
-    // Wait for search to complete
-    await ComboboxActions.waitForLoad(page);
+    // Wait for search to produce results (the loader is already hidden before
+    // the debounce fires, so waiting on it alone returned immediately).
+    await ComboboxActions.waitForStreamComplete(page, 30000);
 
     // Get all result IDs
-    const options = await ComboboxLocators.options(page);
+    const options = ComboboxLocators.options(page);
     const count = await options.count();
+    expect(count, 'search "office" returned no results to check for duplicates').toBeGreaterThan(0);
 
-    if (count > 0) {
-      const ids = [];
-      for (let i = 0; i < count; i++) {
-        const id = await options.nth(i).getAttribute('value');
-        ids.push(id);
-      }
-
-      // No duplicates
-      const uniqueIds = [...new Set(ids)];
-      expect(uniqueIds.length).toBe(ids.length);
+    const ids = [];
+    for (let i = 0; i < count; i++) {
+      // data-value carries the item id (ContentCombobox renders it on every option)
+      ids.push(await options.nth(i).getAttribute('data-value'));
     }
+
+    // No duplicates
+    const uniqueIds = [...new Set(ids)];
+    expect(uniqueIds.length).toBe(ids.length);
   });
 });

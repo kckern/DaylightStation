@@ -39,12 +39,11 @@ test.describe('Talk playback: ldsgc202510/12', () => {
     await sharedPage.goto(TV_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
     // Wait for audio element to appear (readalong content uses <audio>, not <video>)
-    let media = null;
-    for (let i = 0; i < 20; i++) {
-      media = await sharedPage.$('audio[src], video[src]');
-      if (media) break;
-      await sharedPage.waitForTimeout(1000);
-    }
+    await expect(
+      sharedPage.locator('audio[src], video[src]').first(),
+      'Audio/video element with src should appear'
+    ).toBeAttached({ timeout: 20000 });
+    const media = await sharedPage.$('audio[src], video[src]');
 
     console.log(`API calls made: ${apiCalls.length}`);
     for (const call of apiCalls) console.log(`  ${call}`);
@@ -54,7 +53,10 @@ test.describe('Talk playback: ldsgc202510/12', () => {
   });
 
   test('media is playing', async () => {
-    await sharedPage.waitForTimeout(3000);
+    await expect.poll(() => sharedPage.evaluate(() => {
+      const el = document.querySelector('audio[src], video[src]');
+      return !!el && el.readyState > 0 && !el.paused;
+    }), { timeout: 15000, message: 'Media should load data and start playing' }).toBe(true);
 
     const mediaState = await sharedPage.evaluate(() => {
       const el = document.querySelector('audio[src], video[src]');
@@ -100,6 +102,7 @@ test.describe('Talk playback: ldsgc202510/12', () => {
     });
     expect(time1, 'Media should exist').not.toBeNull();
 
+    // deliberate: measured 5s sample window for playhead rate
     await sharedPage.waitForTimeout(5000);
 
     const time2 = await sharedPage.evaluate(() => {

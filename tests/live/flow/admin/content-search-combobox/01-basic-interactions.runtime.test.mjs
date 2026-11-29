@@ -54,7 +54,6 @@ test.describe('ContentSearchCombobox - Basic Interactions', () => {
 
     const input = ComboboxLocators.input(page);
     await input.focus();
-    await page.waitForTimeout(100);
 
     const dropdown = ComboboxLocators.dropdown(page);
     await expect(dropdown).toBeVisible();
@@ -68,7 +67,6 @@ test.describe('ContentSearchCombobox - Basic Interactions', () => {
 
     // Click outside
     await page.locator('body').click({ position: { x: 10, y: 10 } });
-    await page.waitForTimeout(200);
 
     await expect(ComboboxLocators.dropdown(page)).not.toBeVisible();
   });
@@ -148,7 +146,10 @@ test.describe('ContentSearchCombobox - Basic Interactions', () => {
     await ComboboxActions.gotoReady(page, TEST_URL);
     const input = ComboboxLocators.input(page);
     await input.fill('christmas');
-    await page.waitForTimeout(1500);
+    // Let the search actually produce results before closing, so the reopen
+    // check is about stale results and not an in-flight request.
+    await ComboboxActions.waitForStreamComplete(page, 30000);
+    await expect(ComboboxLocators.options(page).first()).toBeVisible();
     await page.keyboard.press('Escape');
     await input.click();                               // reopen
     await expect(page.getByText('Type to search...')).toBeVisible();
@@ -160,7 +161,8 @@ test.describe('ContentSearchCombobox - Basic Interactions', () => {
     await input.click();
     await input.fill('christmas');
     await page.keyboard.press('Escape');      // close BEFORE the 300ms debounce fires
-    await page.waitForTimeout(700);            // let any leaked timer fire + stream
+    // deliberate: negative check — give a leaked 300ms debounce timer time to fire + stream
+    await page.waitForTimeout(700);
     await input.click();                       // reopen
     await expect(page.getByText('Type to search...')).toBeVisible();
   });

@@ -15,7 +15,8 @@ import { loadDynamicFixtures } from '#fixtures/combobox/dynamicFixtureLoader.mjs
 
 const TEST_URL = '/admin/test/combobox';
 
-// Search terms pool for stress testing
+// Search terms pool for the alternation stress test (deliberately includes
+// short/odd terms; the result-dependent tests draw from live fixture terms)
 const SEARCH_TERMS = [
   'the', 'a', 'an', 'Office', 'Parks', 'show', 'movie', 'music', 'photo',
   'video', 'test', 'file', 'song', '2025', '2026', 'season', 'episode',
@@ -34,12 +35,14 @@ function weightedNavSequence(length) {
   return Array.from({ length }, () => keys[Math.floor(Math.random() * keys.length)]);
 }
 
-// Helper to get selected index
+// Helper to get the keyboard-highlighted index. The unified combobox owns its
+// highlight (Mantine keyboard nav is off) and marks the row data-highlighted;
+// Mantine's data-combobox-selected is never set, so reading it always gave -1.
 async function getSelectedIndex(page) {
   const options = ComboboxLocators.options(page);
   const count = await options.count();
   for (let i = 0; i < count; i++) {
-    const isSelected = await options.nth(i).getAttribute('data-combobox-selected');
+    const isSelected = await options.nth(i).getAttribute('data-highlighted');
     if (isSelected === 'true') return i;
   }
   return -1;
@@ -51,18 +54,51 @@ async function isDrilledIn(page) {
   return await backButton.isVisible().catch(() => false);
 }
 
+// Breadcrumb depth of the open dropdown (0 = not drilled)
+const crumbs = (page) => ComboboxLocators.dropdown(page).locator('[data-testid^="combobox-crumb-"]');
+
 // Fixtures loaded once
 let fixtures;
 
+// A random live fixture term: a word taken from a real title, so a search
+// for it is known to have something to find.
+function randomFixtureTerm() {
+  return fixtures.searchTerms[Math.floor(Math.random() * fixtures.searchTerms.length)];
+}
+
+// Wait until a search's results reach `min` rows (the stream adds adapters'
+// results over time, so the first non-empty render can be short).
+async function expectResultCount(page, term, min) {
+  await expect.poll(() => ComboboxLocators.options(page).count(), {
+    message: `search "${term}" must return at least ${min} result(s)`,
+    timeout: 30000,
+  }).toBeGreaterThanOrEqual(min);
+  return ComboboxLocators.options(page).count();
+}
+
+// Wait until the current level's listing has arrived: rows or the empty note
+async function waitForListing(page, label) {
+  await expect.poll(async () =>
+    (await ComboboxLocators.options(page).count()) > 0
+    || (await ComboboxLocators.emptyState(page).first().isVisible()),
+  { message: `${label}: listing never loaded`, timeout: 15000 }).toBe(true);
+}
+
 test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
   let harness;
+  let pageErrors;
 
   test.beforeAll(async () => {
     fixtures = await loadDynamicFixtures();
     console.log(`Stress test fixtures: ${fixtures.searchTerms.length} terms, ${fixtures.containers.length} containers`);
+    if (!fixtures.searchTerms.length) {
+      throw new Error('loadDynamicFixtures found no search terms (searching "the" in plex/files/immich returned no titles)');
+    }
   });
 
   test.beforeEach(async ({ page }) => {
+    pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
     harness = new ComboboxTestHarness(page);
     await harness.setup();
     await page.goto(TEST_URL);
@@ -79,7 +115,7 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
   // Generate 10 random navigation tests
   for (let iteration = 1; iteration <= 10; iteration++) {
     test(`random navigation iteration ${iteration}`, async ({ page }) => {
-      const searchTerm = SEARCH_TERMS[Math.floor(Math.random() * SEARCH_TERMS.length)];
+      const searchTerm = randomFixtureTerm();
       const navSequence = randomNavSequence(10 + Math.floor(Math.random() * 20));
 
       console.log(`[Iteration ${iteration}] Search: "${searchTerm}", Nav: ${navSequence.length} keys`);
@@ -88,25 +124,14 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
       await ComboboxLocators.input(page).fill(searchTerm);
       await ComboboxActions.waitForStreamComplete(page, 30000);
 
-      const options = ComboboxLocators.options(page);
-      const count = await options.count();
-
-      if (count === 0) {
-        console.log(`  No results for "${searchTerm}" - skipping`);
-        return;
-      }
+      const count = await expectResultCount(page, searchTerm, 1);
 
       console.log(`  ${count} results, executing ${navSequence.length} navigation keys`);
 
-      let errors = [];
       for (let i = 0; i < navSequence.length; i++) {
-        const key = navSequence[i];
-        try {
-          await page.keyboard.press(key);
-          await page.waitForTimeout(50); // Small delay between keys
-        } catch (e) {
-          errors.push(`Key ${i} (${key}): ${e.message}`);
-        }
+        await page.keyboard.press(navSequence[i]);
+        // deliberate: key cadence of the stress run (human-ish typing speed)
+        await page.waitForTimeout(50);
       }
 
       // Verify we're still in a valid state
@@ -117,19 +142,16 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
 
       console.log(`  Final state: dropdown=${isOpen ? 'open' : 'closed'}, selected=${selectedIdx}, drilled=${drilled}`);
 
-      if (errors.length > 0) {
-        console.error(`  Errors: ${errors.join(', ')}`);
-      }
-
-      // Test passes if no crash occurred
-      expect(errors.length).toBe(0);
+      // No crash: no uncaught page errors and the combobox is still rendered
+      expect(pageErrors, 'uncaught page errors during random navigation').toEqual([]);
+      await expect(ComboboxLocators.input(page)).toBeVisible();
     });
   }
 
   // Generate 10 weighted navigation tests (more realistic patterns)
   for (let iteration = 1; iteration <= 10; iteration++) {
     test(`weighted navigation iteration ${iteration}`, async ({ page }) => {
-      const searchTerm = SEARCH_TERMS[Math.floor(Math.random() * SEARCH_TERMS.length)];
+      const searchTerm = randomFixtureTerm();
       const navSequence = weightedNavSequence(15 + Math.floor(Math.random() * 15));
 
       console.log(`[Weighted ${iteration}] Search: "${searchTerm}", Nav: ${navSequence.length} keys`);
@@ -138,23 +160,19 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
       await ComboboxLocators.input(page).fill(searchTerm);
       await ComboboxActions.waitForStreamComplete(page, 30000);
 
-      const options = ComboboxLocators.options(page);
-      const count = await options.count();
-
-      if (count === 0) {
-        console.log(`  No results - skipping`);
-        return;
-      }
+      await expectResultCount(page, searchTerm, 1);
 
       // Execute sequence
       for (const key of navSequence) {
         await page.keyboard.press(key);
+        // deliberate: key cadence of the stress run
         await page.waitForTimeout(30);
       }
 
-      // Verify valid state
-      const selectedIdx = await getSelectedIndex(page);
-      expect(selectedIdx).toBeGreaterThanOrEqual(-1);
+      // Verify valid state: no crash, combobox still rendered. (Left/Right may
+      // drill or go up, so the highlight position is not predictable here.)
+      expect(pageErrors, 'uncaught page errors during weighted navigation').toEqual([]);
+      await expect(ComboboxLocators.input(page)).toBeVisible();
     });
   }
 
@@ -167,21 +185,20 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
       await ComboboxActions.search(page, 'the');
       await ComboboxActions.waitForStreamComplete(page, 30000);
 
-      const options = ComboboxLocators.options(page);
-      const count = await options.count();
-
-      if (count === 0) return;
+      await expectResultCount(page, 'the', 1);
 
       // Random depth to drill
       const targetDepth = 1 + Math.floor(Math.random() * 3);
       let actualDepth = 0;
+      const dropdown = ComboboxLocators.dropdown(page);
 
       // Drill down
       for (let d = 0; d < targetDepth; d++) {
+        if (d > 0) await waitForListing(page, `depth ${d}`);
         const currentOptions = ComboboxLocators.options(page);
         const currentCount = await currentOptions.count();
 
-        if (currentCount === 0) break;
+        if (currentCount === 0) break; // empty container: as deep as this goes
 
         // Navigate to random position
         const targetPos = Math.floor(Math.random() * Math.min(currentCount, 5));
@@ -189,33 +206,34 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
           await page.keyboard.press('ArrowDown');
         }
 
-        // Try to drill with Enter
+        // Enter on the highlighted row: a container drills one level deeper,
+        // a leaf commits and closes the dropdown. Nothing else is valid.
         await page.keyboard.press('Enter');
-        await page.waitForTimeout(500);
+        await expect.poll(async () =>
+          (await crumbs(page).count()) === actualDepth + 1 || !(await dropdown.isVisible()),
+        { message: `Enter at depth ${actualDepth} neither drilled in nor committed a leaf`, timeout: 15000 }).toBe(true);
 
-        if (await isDrilledIn(page)) {
-          actualDepth++;
-          console.log(`  Drilled to depth ${actualDepth}`);
-        } else {
-          // Might have selected a leaf
-          const dropdown = ComboboxLocators.dropdown(page);
-          if (!(await dropdown.isVisible().catch(() => false))) {
-            console.log(`  Selected leaf at depth ${actualDepth}`);
-            return; // Test complete
-          }
-          break;
+        if (!(await dropdown.isVisible())) {
+          // Selected a leaf: the value must have been committed
+          console.log(`  Selected leaf at depth ${actualDepth}`);
+          await expect(page.getByTestId('current-value')).not.toHaveText('(empty)');
+          return; // Test complete
         }
+        actualDepth++;
+        console.log(`  Drilled to depth ${actualDepth}`);
       }
 
-      // Go back up with ArrowLeft or back button
+      // Go back up with ArrowLeft; each press drops one breadcrumb
       console.log(`  At depth ${actualDepth}, going back`);
       for (let d = 0; d < actualDepth; d++) {
         await page.keyboard.press('ArrowLeft');
-        await page.waitForTimeout(300);
+        await expect(crumbs(page), `ArrowLeft at depth ${actualDepth - d} did not go up a level`)
+          .toHaveCount(actualDepth - d - 1, { timeout: 15000 });
       }
 
-      const finalDrilled = await isDrilledIn(page);
-      console.log(`  After backing out: drilled=${finalDrilled}`);
+      // Backed all the way out: not drilled, dropdown still open
+      await expect(ComboboxLocators.backButton(page)).not.toBeVisible();
+      await expect(dropdown).toBeVisible();
     });
   }
 
@@ -229,10 +247,7 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
       await ComboboxActions.search(page, 'the');
       await ComboboxActions.waitForStreamComplete(page, 30000);
 
-      const options = ComboboxLocators.options(page);
-      const count = await options.count();
-
-      if (count === 0) return;
+      await expectResultCount(page, 'the', 1);
 
       // Rapid fire keys
       const input = ComboboxLocators.input(page);
@@ -244,20 +259,20 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
         // No wait - as fast as possible
       }
 
-      // Small settle time
-      await page.waitForTimeout(100);
-
-      const selectedIdx = await getSelectedIndex(page);
-      console.log(`  After ${keyCount} rapid keys: selected=${selectedIdx}`);
-
-      expect(selectedIdx).toBeGreaterThanOrEqual(-1);
+      // Up/Down wrap within the list, so after any burst some row is highlighted
+      await expect.poll(() => getSelectedIndex(page), {
+        message: `no row highlighted after ${keyCount} rapid arrow keys`,
+        timeout: 5000,
+      }).toBeGreaterThanOrEqual(0);
+      console.log(`  After ${keyCount} rapid keys: selected=${await getSelectedIndex(page)}`);
+      expect(pageErrors, 'uncaught page errors during rapid keys').toEqual([]);
     });
   }
 
   // Generate 10 full journey tests (search -> navigate -> select)
   for (let iteration = 1; iteration <= 10; iteration++) {
     test(`full journey iteration ${iteration}`, async ({ page }) => {
-      const searchTerm = SEARCH_TERMS[Math.floor(Math.random() * SEARCH_TERMS.length)];
+      const searchTerm = randomFixtureTerm();
       console.log(`[Journey ${iteration}] Full user journey with "${searchTerm}"`);
 
       // 1. Open and search
@@ -265,50 +280,53 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
       await ComboboxLocators.input(page).fill(searchTerm);
       await ComboboxActions.waitForStreamComplete(page, 30000);
 
-      const options = ComboboxLocators.options(page);
-      const count = await options.count();
+      const count = await expectResultCount(page, searchTerm, 1);
 
-      if (count === 0) {
-        console.log('  No results - journey aborted');
-        return;
-      }
-
-      // 2. Navigate to random position
-      const navCount = Math.min(count - 1, Math.floor(Math.random() * 10));
+      // 2. Navigate to random position (at least one press: only a
+      // user-navigated highlight counts as a pick for Enter)
+      const navCount = 1 + Math.floor(Math.random() * Math.min(count, 10));
       for (let i = 0; i < navCount; i++) {
         await page.keyboard.press('ArrowDown');
       }
 
-      const selectedIdx = await getSelectedIndex(page);
-      console.log(`  Navigated to index ${selectedIdx}`);
+      await expect.poll(() => getSelectedIndex(page), {
+        message: `no row highlighted after ${navCount} ArrowDown`,
+        timeout: 5000,
+      }).toBeGreaterThanOrEqual(0);
+      console.log(`  Navigated to index ${await getSelectedIndex(page)}`);
 
-      // 3. Try selection or drill
+      // 3. Enter on the picked row: a leaf commits and closes, a container drills
       await page.keyboard.press('Enter');
-      await page.waitForTimeout(500);
-
       const dropdown = ComboboxLocators.dropdown(page);
-      const isOpen = await dropdown.isVisible().catch(() => false);
-      const drilled = await isDrilledIn(page);
+      await expect.poll(async () => (await crumbs(page).count()) === 1 || !(await dropdown.isVisible()), {
+        message: 'Enter on a highlighted result neither selected it nor drilled in',
+        timeout: 15000,
+      }).toBe(true);
 
-      if (!isOpen) {
+      if (!(await dropdown.isVisible())) {
         // Selected a leaf
-        const value = await page.locator('[data-testid="current-value"]').textContent();
+        const value = await page.getByTestId('current-value').textContent();
         console.log(`  Selected leaf: ${value.substring(0, 50)}`);
-      } else if (drilled) {
+        await expect(page.getByTestId('current-value')).not.toHaveText('(empty)');
+      } else {
         // Drilled into container
+        await waitForListing(page, 'drilled container');
         const childCount = await ComboboxLocators.options(page).count();
         console.log(`  Drilled in - ${childCount} children`);
 
-        // Navigate children and select
+        // Navigate children and select: commits a leaf or drills one deeper
         if (childCount > 0) {
           await page.keyboard.press('ArrowDown');
           await page.keyboard.press('Enter');
-          await page.waitForTimeout(300);
+          await expect.poll(async () => (await crumbs(page).count()) === 2 || !(await dropdown.isVisible()), {
+            message: 'Enter on a highlighted child neither selected it nor drilled in',
+            timeout: 15000,
+          }).toBe(true);
         }
       }
 
-      // Journey complete - verify no crash
-      expect(true).toBe(true);
+      // Journey complete - no crash along the way
+      expect(pageErrors, 'uncaught page errors during the journey').toEqual([]);
     });
   }
 
@@ -333,10 +351,11 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
       await page.keyboard.press('ArrowLeft');
       await page.keyboard.press('Enter');
 
-      // Should not crash
+      // Should not crash; Enter (literal commit) or Escape closes the dropdown
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(200);
+      await expect(ComboboxLocators.dropdown(page), `dropdown still open after "${query}" + Escape`).toBeHidden();
     }
+    expect(pageErrors, 'uncaught page errors during empty-results navigation').toEqual([]);
   });
 
   test('stress: alternating search and navigate', async ({ page }) => {
@@ -360,8 +379,9 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
 
       // Close
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(100);
+      await expect(ComboboxLocators.dropdown(page), 'Escape did not close the dropdown').toBeHidden();
     }
+    expect(pageErrors, 'uncaught page errors during search/navigate alternation').toEqual([]);
   });
 
   test('stress: Home and End keys (if supported)', async ({ page }) => {
@@ -369,10 +389,7 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
     await ComboboxActions.search(page, 'the');
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
-    const options = ComboboxLocators.options(page);
-    const count = await options.count();
-
-    if (count < 5) return;
+    await expectResultCount(page, 'the', 5);
 
     // Try Home key
     await page.keyboard.press('Home');
@@ -384,9 +401,9 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
     const afterEnd = await getSelectedIndex(page);
     console.log(`After End: index ${afterEnd}`);
 
-    // These may or may not be implemented - just verify no crash
-    expect(afterHome).toBeGreaterThanOrEqual(-1);
-    expect(afterEnd).toBeGreaterThanOrEqual(-1);
+    // These may or may not be implemented - verify no crash and the list stays open
+    expect(pageErrors, 'uncaught page errors after Home/End').toEqual([]);
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 
   test('stress: PageUp and PageDown keys (if supported)', async ({ page }) => {
@@ -394,16 +411,17 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
     await ComboboxActions.search(page, 'the');
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
-    const options = ComboboxLocators.options(page);
-    const count = await options.count();
-
-    if (count < 10) return;
+    await expectResultCount(page, 'the', 10);
 
     // Navigate to middle
     for (let i = 0; i < 5; i++) {
       await page.keyboard.press('ArrowDown');
     }
 
+    await expect.poll(() => getSelectedIndex(page), {
+      message: 'five ArrowDown presses must highlight a row',
+      timeout: 5000,
+    }).toBeGreaterThanOrEqual(0);
     const middleIdx = await getSelectedIndex(page);
 
     // Try PageDown
@@ -416,7 +434,8 @@ test.describe('ContentSearchCombobox - Keyboard Stress Tests', () => {
     const afterPageUp = await getSelectedIndex(page);
     console.log(`After PageUp: ${afterPageDown} -> ${afterPageUp}`);
 
-    expect(afterPageDown).toBeGreaterThanOrEqual(-1);
-    expect(afterPageUp).toBeGreaterThanOrEqual(-1);
+    // May or may not be implemented - verify no crash and the list stays open
+    expect(pageErrors, 'uncaught page errors after PageUp/PageDown').toEqual([]);
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 });

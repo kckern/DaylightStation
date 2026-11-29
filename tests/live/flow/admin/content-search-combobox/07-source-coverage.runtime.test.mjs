@@ -57,27 +57,37 @@ test.describe('ContentSearchCombobox - Source Coverage', () => {
         await expect(dropdown).toBeVisible();
 
         await ComboboxActions.pressKey(page, 'Escape');
-        await page.waitForTimeout(100);
+        await expect(dropdown).not.toBeVisible();
       }
     }
   });
 
   // Test drilling into real containers
   test('can drill into discovered containers', async ({ page }) => {
-    for (const container of fixtures.containers.slice(0, 3)) {
+    // Unified combobox loads the sibling window via /api/v1/siblings/ on open
+    // (the harness does not record those, so watch the requests directly).
+    let siblingsRequests = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/api/v1/siblings/')) siblingsRequests.push(req.url());
+    });
+
+    const containers = fixtures.containers.slice(0, 3);
+    expect(containers.length, 'dynamic fixtures discovered no containers').toBeGreaterThan(0);
+
+    for (const container of containers) {
       console.log(`Testing container: ${container.title} (${container.id})`);
+      siblingsRequests = [];
 
       // Initialize with container ID
       await page.goto(`${TEST_URL}?value=${encodeURIComponent(container.id)}`);
 
       await ComboboxActions.open(page);
-      await page.waitForTimeout(1000); // Wait for sibling load
 
       // Should have loaded siblings
-      const apiCheck = harness.assertApiCalled(/api\/v1\/list\//);
-      if (apiCheck.passed) {
-        console.log(`  Loaded siblings for ${container.title}`);
-      }
+      await expect.poll(() => siblingsRequests.length, {
+        message: `opening with ${container.id} must request its sibling window`,
+        timeout: 15000,
+      }).toBeGreaterThan(0);
 
       harness.reset();
     }
@@ -136,48 +146,68 @@ test.describe('ContentSearchCombobox - Source Coverage', () => {
     const count = await options.count();
     expect(count, 'Search should return results').toBeGreaterThan(0);
 
+    const backButton = ComboboxLocators.backButton(page);
+    const dropdown = ComboboxLocators.dropdown(page);
+    // After a click: either drilled in (back button) or selected a leaf (dropdown closed)
+    const settledAfterClick = async (what) => {
+      await expect.poll(async () =>
+        (await backButton.isVisible()) || !(await dropdown.isVisible()),
+      { message: `clicking ${what} neither drilled in nor selected`, timeout: 15000 }).toBe(true);
+    };
+
+    let foundPlex = false;
     for (let i = 0; i < count; i++) {
       const option = options.nth(i);
       const badge = ComboboxLocators.optionBadge(option).first();
-      const badgeText = await badge.textContent().catch(() => '');
+      const badgeText = (await badge.textContent({ timeout: 1000 }).catch(() => '')) || '';
 
       if (badgeText.toLowerCase() === 'plex') {
+        foundPlex = true;
         await option.click();
-        await page.waitForTimeout(500);
+        await settledAfterClick('a Plex result');
 
-        const backButton = ComboboxLocators.backButton(page);
-        if (await backButton.isVisible().catch(() => false)) {
+        if (await backButton.isVisible()) {
           console.log('Drilled into Plex container');
 
-          // Drill one more level (season -> episodes)
+          // Let the drilled level's listing arrive (rows or the empty-container note)
           const innerOptions = ComboboxLocators.options(page);
+          await expect.poll(async () =>
+            (await innerOptions.count()) > 0
+            || (await ComboboxLocators.emptyState(page).first().isVisible()),
+          { message: 'drilled Plex level never loaded', timeout: 15000 }).toBe(true);
+
+          // Drill one more level (season -> episodes)
           if (await innerOptions.count() > 0) {
             await innerOptions.first().click();
-            await page.waitForTimeout(500);
+            await settledAfterClick('the first child of the Plex container');
           }
         }
         break;
       }
     }
+    expect(foundPlex, 'search "Office" returned no Plex-badged result to browse').toBe(true);
   });
 
   test('browsing folder hierarchy works', async ({ page }) => {
     // Start with a folder path
+    // The harness does not record /api/v1/siblings/, so watch requests directly.
+    const siblingsRequests = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/api/v1/siblings/media/')) siblingsRequests.push(req.url());
+    });
+
     await page.goto(`${TEST_URL}?value=media:workouts/hiit.mp4`);
 
     await ComboboxActions.open(page);
-    await page.waitForTimeout(1000); // Wait for sibling load
 
     // Should load siblings from parent folder
-    const apiCheck = harness.assertApiCalled(/api\/v1\/list\/media/);
+    await expect.poll(() => siblingsRequests.length, {
+      message: 'opening with a media: value must request its folder siblings',
+      timeout: 15000,
+    }).toBeGreaterThan(0);
 
-    if (apiCheck.passed) {
-      console.log('Loaded folder siblings');
-
-      // Should show breadcrumb
-      const backButton = ComboboxLocators.backButton(page);
-      const hasBreadcrumbs = await backButton.isVisible().catch(() => false);
-      console.log(`Has breadcrumbs: ${hasBreadcrumbs}`);
-    }
+    const backButton = ComboboxLocators.backButton(page);
+    const hasBreadcrumbs = await backButton.isVisible();
+    console.log(`Has breadcrumbs: ${hasBreadcrumbs}`);
   });
 });

@@ -5,32 +5,77 @@
  * 1. Admin lists page loads with items
  * 2. Content info (title, thumbnail, badge) renders in input column on init
  * 3. Content is not just showing raw plex:ID format
+ *
+ * The page under test is a live household menu. Picking a result in a row's
+ * combobox autosaves the row, so every write to the admin lists API is
+ * intercepted (answered 200) and never reaches the backend; reads stay real.
  */
 
 import { test, expect } from '@playwright/test';
 import { BACKEND_URL } from '#fixtures/runtime/urls.mjs';
 
 const BASE_URL = BACKEND_URL;
+const LIST_URL = `${BASE_URL}/admin/content/lists/menus/ambient`;
+const OPTION = '.mantine-Combobox-option';
+
+/** Breadcrumb trail of the open dropdown (unified ContentCombobox). */
+const crumbsIn = (dropdown) => dropdown.locator('[data-testid^="combobox-crumb-"]');
+
+/** data-value of the keyboard-highlighted row, or null when none. */
+async function highlightedValue(dropdown) {
+  const hl = dropdown.locator(`${OPTION}[data-highlighted="true"]`);
+  if (await hl.count() === 0) return null;
+  return hl.first().getAttribute('data-value');
+}
+
+/** Press a key and wait for the highlight to move off `prev`. */
+async function pressAndWaitForMove(page, dropdown, key) {
+  const prev = await highlightedValue(dropdown);
+  await page.keyboard.press(key);
+  await expect.poll(() => highlightedValue(dropdown), {
+    message: `${key} did not move the highlight`,
+    timeout: 3000,
+  }).not.toBe(prev);
+  return highlightedValue(dropdown);
+}
+
+async function gotoList(page) {
+  await page.goto(LIST_URL, { waitUntil: 'networkidle', timeout: 30000 });
+  await page.waitForSelector('.item-row', { timeout: 10000 });
+}
+
+/** Open the first row's combobox and wait for its sibling items. */
+async function openFirstRowPicker(page) {
+  const contentDisplay = page.locator('.item-row').first().locator('.col-input .content-display');
+  await expect(contentDisplay).toBeVisible({ timeout: 15000 });
+  await contentDisplay.click();
+
+  const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
+  await expect(dropdown).toBeVisible({ timeout: 5000 });
+  await expect.poll(() => dropdown.locator(OPTION).count(), {
+    message: 'sibling items never loaded in the dropdown',
+    timeout: 15000,
+  }).toBeGreaterThan(0);
+  return { dropdown, contentDisplay };
+}
 
 test.describe('Admin Lists Content Display', () => {
 
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/v1/admin/content/**', (route) => {
+      if (route.request().method() === 'GET') return route.continue();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    });
+  });
+
   test('Content info renders in input column on init', async ({ page }) => {
     // Navigate to the admin lists page for ambient menu
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    // Wait for the list items to load
-    await page.waitForSelector('.item-row', { timeout: 10000 });
+    await gotoList(page);
 
     // Count the rows
     const rowCount = await page.locator('.item-row').count();
     console.log(`Found ${rowCount} list items`);
     expect(rowCount).toBeGreaterThan(0);
-
-    // Wait for content info to load (give API calls time to complete)
-    await page.waitForTimeout(2000);
 
     // Check the first row's input column for rich content display
     const firstRow = page.locator('.item-row').first();
@@ -39,6 +84,9 @@ test.describe('Admin Lists Content Display', () => {
     // Look for content-display class (indicates rich display mode)
     const contentDisplay = inputCol.locator('.content-display');
     await expect(contentDisplay).toBeVisible({ timeout: 5000 });
+
+    // Content info resolves asynchronously; the source badge appears once it has
+    await expect(contentDisplay, 'first row never resolved to a PLEX content card').toContainText('PLEX', { timeout: 15000 });
 
     // Check for Avatar (thumbnail)
     const avatar = contentDisplay.locator('.mantine-Avatar-root');
@@ -54,9 +102,6 @@ test.describe('Admin Lists Content Display', () => {
     const displayText = await contentDisplay.textContent();
     console.log(`Display text: ${displayText}`);
 
-    // The text should contain "PLEX" badge but NOT be just a raw ID format
-    expect(displayText).toContain('PLEX');
-
     // Check that display is NOT just showing raw plex:ID format
     // It should have actual title text, not just numbers
     const isRawId = /^plex:\d+$/.test(displayText?.trim() || '');
@@ -69,101 +114,74 @@ test.describe('Admin Lists Content Display', () => {
   });
 
   test('Multiple rows all load content info', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
+    await gotoList(page);
 
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-
-    // Wait for content info to load
-    await page.waitForTimeout(3000);
-
-    // Check all rows have content displays (not loading spinners)
+    // Check rows have content displays (not loading spinners)
     const rows = page.locator('.item-row');
     const rowCount = await rows.count();
+    const sampled = Math.min(rowCount, 5);
+    expect(sampled, 'list has no rows').toBeGreaterThan(0);
 
-    let loadedCount = 0;
-    let loadingCount = 0;
-
-    for (let i = 0; i < Math.min(rowCount, 5); i++) {
-      const row = rows.nth(i);
-      const inputCol = row.locator('.col-input');
-
-      // Check if it has content-display with avatar/badge (loaded)
-      const hasContentDisplay = await inputCol.locator('.content-display .mantine-Avatar-root, .content-display .mantine-Badge-root').count() > 0;
-
-      // Check if it has a loader (still loading)
-      const hasLoader = await inputCol.locator('.mantine-Loader-root').count() > 0;
-
-      if (hasContentDisplay && !hasLoader) {
-        loadedCount++;
-      } else if (hasLoader) {
-        loadingCount++;
+    const loadedRatio = async () => {
+      let loadedCount = 0;
+      for (let i = 0; i < sampled; i++) {
+        const inputCol = rows.nth(i).locator('.col-input');
+        // Has content-display with avatar/badge (loaded) and no loader (still loading)
+        const hasContentDisplay = await inputCol.locator('.content-display .mantine-Avatar-root, .content-display .mantine-Badge-root').count() > 0;
+        const hasLoader = await inputCol.locator('.mantine-Loader-root').count() > 0;
+        if (hasContentDisplay && !hasLoader) loadedCount++;
       }
+      return loadedCount / sampled;
+    };
 
-      const label = await row.locator('.col-label').textContent();
-      console.log(`Row ${i + 1} (${label?.trim()}): loaded=${hasContentDisplay}, loading=${hasLoader}`);
+    // At least 80% should load
+    await expect.poll(loadedRatio, {
+      message: 'fewer than 80% of the first rows loaded their content info',
+      timeout: 15000,
+    }).toBeGreaterThanOrEqual(0.8);
+
+    for (let i = 0; i < sampled; i++) {
+      const label = await rows.nth(i).locator('.col-label').textContent();
+      console.log(`Row ${i + 1} (${label?.trim()}) loaded`);
     }
-
-    console.log(`Loaded: ${loadedCount}/${rowCount}, Still loading: ${loadingCount}`);
-
-    // At least 80% should be loaded after 3 seconds
-    const loadedRatio = loadedCount / Math.min(rowCount, 5);
-    expect(loadedRatio).toBeGreaterThanOrEqual(0.8);
 
     console.log('✓ Multiple rows successfully loaded content info');
   });
 
   test('Content display shows actual titles not IDs', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(3000);
+    await gotoList(page);
 
     const rows = page.locator('.item-row');
     const rowCount = await rows.count();
+    const sampled = Math.min(rowCount, 5);
+    expect(sampled, 'list has no rows').toBeGreaterThan(0);
 
-    let titlesFound = 0;
-    let idsFound = 0;
-
-    for (let i = 0; i < Math.min(rowCount, 5); i++) {
-      const row = rows.nth(i);
-      const inputCol = row.locator('.col-input');
-      const text = await inputCol.textContent();
-
-      // Check if text is just a number (raw ID) or has actual title
-      const isJustId = /^\d+$/.test(text?.replace(/PLEX|plex/gi, '').trim() || '');
-
-      if (isJustId) {
-        idsFound++;
-        console.log(`Row ${i + 1}: Shows raw ID - "${text}"`);
-      } else {
-        titlesFound++;
-        console.log(`Row ${i + 1}: Shows title - "${text?.substring(0, 50)}..."`);
+    const countRawIds = async () => {
+      let idsFound = 0;
+      for (let i = 0; i < sampled; i++) {
+        const text = await rows.nth(i).locator('.col-input').textContent();
+        // Check if text is just a number (raw ID) or has actual title
+        if (/^\d+$/.test(text?.replace(/PLEX|plex/gi, '').trim() || '')) idsFound++;
       }
+      return idsFound;
+    };
+
+    // All items should show titles, not raw IDs (titles resolve asynchronously)
+    await expect.poll(countRawIds, {
+      message: 'some rows still show a raw ID instead of a title',
+      timeout: 15000,
+    }).toBe(0);
+
+    for (let i = 0; i < sampled; i++) {
+      const text = await rows.nth(i).locator('.col-input').textContent();
+      console.log(`Row ${i + 1}: Shows title - "${text?.substring(0, 50)}..."`);
     }
-
-    console.log(`Titles: ${titlesFound}, Raw IDs: ${idsFound}`);
-
-    // All items should show titles, not raw IDs
-    expect(titlesFound).toBeGreaterThan(0);
-    expect(idsFound).toBe(0);
 
     console.log('✓ Content displays show actual titles, not raw IDs');
   });
 
   test('Clicking content field loads parent siblings in dropdown', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
+    await gotoList(page);
 
     // Find a row with loaded content display
     const firstRow = page.locator('.item-row').first();
@@ -181,196 +199,92 @@ test.describe('Admin Lists Content Display', () => {
     const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
     await expect(dropdown).toBeVisible({ timeout: 5000 });
 
-    // Wait for siblings to load (should see options, not just "Loading...")
-    await page.waitForTimeout(4000);
-
-    // Check for dropdown options (sibling items)
-    const options = dropdown.locator('.mantine-Combobox-option');
-    const optionCount = await options.count();
-    console.log(`Dropdown options count: ${optionCount}`);
-
     // Should have at least one sibling item loaded (not just empty state)
-    // If no siblings loaded, it would show "Type to search content" message
-    const emptyMessage = dropdown.locator('.mantine-Combobox-empty');
-    const hasEmptyMessage = await emptyMessage.count() > 0;
-    const emptyText = hasEmptyMessage ? await emptyMessage.textContent() : '';
-    console.log(`Empty message: "${emptyText}"`);
+    const options = dropdown.locator(OPTION);
+    await expect.poll(() => options.count(), {
+      message: 'no sibling items loaded in the dropdown',
+      timeout: 15000,
+    }).toBeGreaterThan(0);
+    console.log(`Dropdown options count: ${await options.count()}`);
 
-    // Either we have options, or the empty message should NOT be "Type to search content"
-    // (meaning siblings are loading or loaded)
-    if (optionCount === 0 && emptyText === 'Type to search content') {
-      // This means siblings didn't load - fail the test
-      expect(optionCount).toBeGreaterThan(0);
-    }
+    // The options carry content
+    const firstOption = options.first();
+    const optionText = await firstOption.textContent();
+    console.log(`First option text: ${optionText?.substring(0, 50)}...`);
+    expect(optionText?.length).toBeGreaterThan(0);
 
-    // If we have options, verify they have content
-    if (optionCount > 0) {
-      const firstOption = options.first();
-      const optionText = await firstOption.textContent();
-      console.log(`First option text: ${optionText?.substring(0, 50)}...`);
-      expect(optionText?.length).toBeGreaterThan(0);
-
-      // Verify the current item is highlighted (has special styling)
-      // Look for the option with blue background or border-left styling
-      const highlightedOption = dropdown.locator('.mantine-Combobox-option[style*="blue"], .mantine-Combobox-option[style*="border-left"]');
-      const hasHighlight = await highlightedOption.count() > 0;
-      console.log(`Has highlighted current item: ${hasHighlight}`);
-
-      // The highlighted option should contain the current title
-      if (hasHighlight) {
-        const highlightedText = await highlightedOption.first().textContent();
-        console.log(`Highlighted option text: ${highlightedText?.substring(0, 50)}...`);
-      }
-    }
-
-    // Close dropdown by clicking elsewhere
+    // Close dropdown
     await page.keyboard.press('Escape');
 
     console.log('✓ Parent siblings load in dropdown on first click');
   });
 
   test('Keyboard navigation: up/down arrows move selection', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
+    await gotoList(page);
 
     // Find a row with content and click to open dropdown
-    const firstRow = page.locator('.item-row').first();
-    const contentDisplay = firstRow.locator('.col-input .content-display');
-    await contentDisplay.click();
+    const { dropdown } = await openFirstRowPicker(page);
 
-    const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
-    await expect(dropdown).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(2000);
+    const initialHighlight = await highlightedValue(dropdown);
+    console.log(`Initial highlighted: ${initialHighlight}`);
 
-    // Get initial highlighted item - using data-highlighted attribute
-    const getHighlightedText = async () => {
-      // Try data-highlighted first (our custom attribute)
-      const highlighted = dropdown.locator('.mantine-Combobox-option[data-highlighted="true"]');
-      if (await highlighted.count() > 0) {
-        return await highlighted.first().textContent();
-      }
-      // Fallback to class or style checks
-      const byClass = dropdown.locator('.mantine-Combobox-option.highlighted');
-      if (await byClass.count() > 0) {
-        return await byClass.first().textContent();
-      }
-      return null;
-    };
-
-    const initialHighlight = await getHighlightedText();
-    console.log(`Initial highlighted: ${initialHighlight?.substring(0, 30)}...`);
-
-    // Navigate up first to ensure we're not at the top
-    await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(100);
-    await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(100);
-    await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(100);
-
-    const afterUp3 = await getHighlightedText();
-    console.log(`After 3 ArrowUp: ${afterUp3?.substring(0, 30)}...`);
+    // Navigate up first to ensure we're not at the top; each press moves the highlight
+    await pressAndWaitForMove(page, dropdown, 'ArrowUp');
+    await pressAndWaitForMove(page, dropdown, 'ArrowUp');
+    const afterUp3 = await pressAndWaitForMove(page, dropdown, 'ArrowUp');
+    console.log(`After 3 ArrowUp: ${afterUp3}`);
 
     // Now press down arrow - should move down
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(100);
-    const afterDown = await getHighlightedText();
-    console.log(`After ArrowDown: ${afterDown?.substring(0, 30)}...`);
+    const afterDown = await pressAndWaitForMove(page, dropdown, 'ArrowDown');
+    console.log(`After ArrowDown: ${afterDown}`);
 
     // Press down again
-    await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(100);
-    const afterDown2 = await getHighlightedText();
-    console.log(`After 2nd ArrowDown: ${afterDown2?.substring(0, 30)}...`);
-
-    // Verify navigation happened - at least one should be different
-    const navigationWorked = afterUp3 !== afterDown || afterDown !== afterDown2;
-    console.log(`Navigation worked: ${navigationWorked}`);
-    expect(navigationWorked).toBe(true);
+    const afterDown2 = await pressAndWaitForMove(page, dropdown, 'ArrowDown');
+    console.log(`After 2nd ArrowDown: ${afterDown2}`);
 
     await page.keyboard.press('Escape');
     console.log('✓ Up/down arrow navigation works');
   });
 
   test('Keyboard navigation: right arrow drills into container', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
+    await gotoList(page);
 
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
+    // Open the first row's picker (its sibling window)
+    const { dropdown } = await openFirstRowPicker(page);
 
-    // Find a row with a container item (artist/album/show)
-    const rows = page.locator('.item-row');
-    const rowCount = await rows.count();
-
-    // Click on a row that has a container type
-    const firstRow = rows.first();
-    const contentDisplay = firstRow.locator('.col-input .content-display');
-    await contentDisplay.click();
-
-    const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
-    await expect(dropdown).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(2000);
-
-    // Find a container item (one with chevron)
-    const containerOptions = dropdown.locator('.mantine-Combobox-option:has(.mantine-ActionIcon)');
+    // Find a container item
+    const containerOptions = dropdown.locator(`${OPTION}[data-container="true"]`);
     const containerCount = await containerOptions.count();
     console.log(`Found ${containerCount} container items`);
+    expect(containerCount, "the first row's siblings include no container to drill into").toBeGreaterThan(0);
 
-    if (containerCount > 0) {
-      // Navigate to a container item
-      const options = dropdown.locator('.mantine-Combobox-option');
-      const optionCount = await options.count();
-
-      // Find index of first container
-      for (let i = 0; i < Math.min(optionCount, 10); i++) {
-        const opt = options.nth(i);
-        const hasChevron = await opt.locator('.mantine-ActionIcon').count() > 0;
-        if (hasChevron) {
-          // Navigate to this option
-          for (let j = 0; j < i; j++) {
-            await page.keyboard.press('ArrowDown');
-            await page.waitForTimeout(50);
-          }
-          break;
-        }
+    // Arrow down until a container is highlighted
+    const optionCount = await dropdown.locator(OPTION).count();
+    let onContainer = false;
+    for (let k = 0; k <= optionCount; k++) {
+      const hl = dropdown.locator(`${OPTION}[data-highlighted="true"]`);
+      if (await hl.count() > 0 && (await hl.first().getAttribute('data-container')) === 'true') {
+        onContainer = true;
+        break;
       }
+      await pressAndWaitForMove(page, dropdown, 'ArrowDown');
+    }
+    expect(onContainer, 'ArrowDown never reached a container row').toBe(true);
 
-      // Check for breadcrumb before drill-down
-      const breadcrumbBefore = await dropdown.locator('text=↑↓ navigate').count() > 0;
-      console.log(`Has navigation hint: ${breadcrumbBefore}`);
+    const depthBefore = await crumbsIn(dropdown).count();
 
-      // Press right arrow to drill down
-      await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(2000);
+    // Press right arrow to drill down: one breadcrumb deeper
+    await page.keyboard.press('ArrowRight');
+    await expect(crumbsIn(dropdown), 'ArrowRight on a container did not drill in').toHaveCount(depthBefore + 1, { timeout: 15000 });
+    console.log(`Items after drill-down: ${await dropdown.locator(OPTION).count()}`);
 
-      // Should now have breadcrumb showing path
-      const breadcrumb = dropdown.locator('[class*="IconHome"]');
-      const hasBreadcrumb = await breadcrumb.count() > 0;
-      console.log(`Has breadcrumb after drill-down: ${hasBreadcrumb}`);
-
-      if (hasBreadcrumb) {
-        // Verify we're in a new context (new items loaded)
-        const newOptions = dropdown.locator('.mantine-Combobox-option');
-        const newCount = await newOptions.count();
-        console.log(`Items after drill-down: ${newCount}`);
-
-        // Press left arrow to go back
-        await page.keyboard.press('ArrowLeft');
-        await page.waitForTimeout(2000);
-
-        // Should be back to original view
-        const afterBack = dropdown.locator('.mantine-Combobox-option');
-        const afterBackCount = await afterBack.count();
-        console.log(`Items after going back: ${afterBackCount}`);
-      }
+    // Press left arrow to go back: to the original level, or (from a
+    // single-crumb level) closing the picker
+    await page.keyboard.press('ArrowLeft');
+    if (depthBefore >= 1) {
+      await expect(crumbsIn(dropdown), 'ArrowLeft did not return to the previous level').toHaveCount(depthBefore, { timeout: 15000 });
+    } else {
+      await expect(dropdown, 'ArrowLeft from the only level did not close the picker').toBeHidden({ timeout: 15000 });
     }
 
     await page.keyboard.press('Escape');
@@ -378,13 +292,7 @@ test.describe('Admin Lists Content Display', () => {
   });
 
   test('Keyboard navigation: left arrow loads parent from root level', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
+    await gotoList(page);
 
     // Find a row with content (preferably an album or track that has a parent)
     const rows = page.locator('.item-row');
@@ -414,191 +322,139 @@ test.describe('Admin Lists Content Display', () => {
 
     const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
     await expect(dropdown).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(2000);
 
     // Get initial items count and first item title
-    const initialOptions = dropdown.locator('.mantine-Combobox-option');
+    const initialOptions = dropdown.locator(OPTION);
+    await expect.poll(() => initialOptions.count(), {
+      message: 'sibling items never loaded in the dropdown',
+      timeout: 15000,
+    }).toBeGreaterThan(0);
     const initialCount = await initialOptions.count();
-    const initialFirstText = initialCount > 0 ? await initialOptions.first().textContent() : '';
+    const initialFirstText = await initialOptions.first().textContent();
     console.log(`Initial view: ${initialCount} items, first: ${initialFirstText.substring(0, 30)}...`);
 
-    // Verify we're at root level (no breadcrumb/home icon)
-    const homeIconBefore = await dropdown.locator('[class*="IconHome"]').count();
-    console.log(`At root level (no home icon): ${homeIconBefore === 0}`);
+    const depthBefore = await crumbsIn(dropdown).count();
+    console.log(`Breadcrumb depth before ArrowLeft: ${depthBefore}`);
 
-    // Press left arrow - should load parent context
+    // Press left arrow - goes up one level (parent context), or, when the
+    // sibling window is already the top level, closes the picker
     await page.keyboard.press('ArrowLeft');
-    await page.waitForTimeout(2000);
-
-    // Check what changed - either we went up a level or we're already at top
-    const afterLeftOptions = dropdown.locator('.mantine-Combobox-option');
-    const afterLeftCount = await afterLeftOptions.count();
-    const afterLeftFirstText = afterLeftCount > 0 ? await afterLeftOptions.first().textContent() : '';
-    console.log(`After left arrow: ${afterLeftCount} items, first: ${afterLeftFirstText.substring(0, 30)}...`);
-
-    // The items should be different if we successfully went up a level
-    // (different parent = different siblings)
-    const itemsChanged = initialFirstText !== afterLeftFirstText || initialCount !== afterLeftCount;
-    console.log(`Items changed after left arrow: ${itemsChanged}`);
-
-    // If we went up, we should see the current item's parent among the new items
-    // or we're at the library level now
+    if (depthBefore > 1) {
+      await expect(crumbsIn(dropdown), 'ArrowLeft did not load the parent level').toHaveCount(depthBefore - 1, { timeout: 15000 });
+      const afterLeftOptions = dropdown.locator(OPTION);
+      await expect.poll(() => afterLeftOptions.count(), { message: 'parent level listed no items', timeout: 15000 }).toBeGreaterThan(0);
+      console.log(`After left arrow: ${await afterLeftOptions.count()} items`);
+    } else {
+      await expect(dropdown, 'ArrowLeft at the top level did not close the picker').toBeHidden({ timeout: 15000 });
+    }
 
     await page.keyboard.press('Escape');
     console.log('✓ Left arrow loads parent from root level');
   });
 
   test('Click chevron button drills into container', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
+    await gotoList(page);
 
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
+    const { dropdown } = await openFirstRowPicker(page);
 
-    const firstRow = page.locator('.item-row').first();
-    const contentDisplay = firstRow.locator('.col-input .content-display');
-    await contentDisplay.click();
+    // Find and click a chevron button (the "Browse into …" drill button on a container row)
+    const chevronButton = dropdown.locator('[data-testid^="browse-into-"]').first();
+    await expect(chevronButton, "the first row's siblings include no container with a drill button").toBeVisible({ timeout: 5000 });
 
-    const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
-    await expect(dropdown).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(2000);
+    const depthBefore = await crumbsIn(dropdown).count();
+    console.log(`Drilling into: ${await chevronButton.getAttribute('aria-label')}`);
 
-    // Find and click a chevron button
-    const chevronButton = dropdown.locator('.mantine-ActionIcon').first();
-    const hasChevron = await chevronButton.count() > 0;
+    await chevronButton.click();
 
-    if (hasChevron) {
-      const parentText = await chevronButton.locator('..').locator('..').textContent();
-      console.log(`Drilling into: ${parentText?.substring(0, 40)}...`);
+    // Should show one more breadcrumb
+    await expect(crumbsIn(dropdown), 'chevron click did not drill in').toHaveCount(depthBefore + 1, { timeout: 15000 });
 
-      await chevronButton.click();
-      await page.waitForTimeout(2000);
-
-      // Should show breadcrumb with home icon
-      const homeIcon = dropdown.locator('[class*="IconHome"]');
-      const hasBreadcrumb = await homeIcon.count() > 0;
-      console.log(`Breadcrumb appeared: ${hasBreadcrumb}`);
-      expect(hasBreadcrumb).toBe(true);
-
-      // Click home to go back to start
-      await homeIcon.click();
-      await page.waitForTimeout(2000);
-
-      // Breadcrumb should be gone
-      const homeIconAfter = dropdown.locator('[class*="IconHome"]');
-      const breadcrumbGone = await homeIconAfter.count() === 0;
-      console.log(`Breadcrumb gone after home click: ${breadcrumbGone}`);
+    // Click the first crumb to go back to the top of the trail
+    if (depthBefore + 1 >= 2) {
+      await dropdown.getByTestId('combobox-crumb-0').click();
+      await expect(crumbsIn(dropdown), 'first breadcrumb did not jump to the top level').toHaveCount(1, { timeout: 15000 });
     }
 
     await page.keyboard.press('Escape');
-    console.log('✓ Chevron click drill-down and home button works');
+    console.log('✓ Chevron click drill-down and breadcrumb navigation works');
   });
 
   test('Enter key selects highlighted item', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
+    await gotoList(page);
 
     const firstRow = page.locator('.item-row').first();
     const contentDisplay = firstRow.locator('.col-input .content-display');
+    await expect(contentDisplay).toBeVisible({ timeout: 15000 });
 
     // Get original content
     const originalText = await contentDisplay.textContent();
     console.log(`Original: ${originalText?.substring(0, 40)}...`);
 
-    await contentDisplay.click();
-
-    const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
-    await expect(dropdown).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(2000);
+    const { dropdown } = await openFirstRowPicker(page);
 
     // Navigate down to a different item
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await page.waitForTimeout(100);
 
-    // Get the highlighted item text before selecting
-    const highlighted = dropdown.locator('.mantine-Combobox-option[style*="dark-5"]');
-    let expectedText = '';
-    if (await highlighted.count() > 0) {
-      expectedText = await highlighted.first().textContent() || '';
-      console.log(`Will select: ${expectedText.substring(0, 40)}...`);
-    }
+    // Get the highlighted item before selecting
+    await expect.poll(() => highlightedValue(dropdown), {
+      message: 'no row highlighted after two ArrowDown',
+      timeout: 3000,
+    }).not.toBeNull();
+    console.log(`Will select: ${await highlightedValue(dropdown)}`);
 
     // Press Enter to select
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(1000);
 
     // Dropdown should close
-    const dropdownVisible = await dropdown.isVisible().catch(() => false);
-    console.log(`Dropdown closed: ${!dropdownVisible}`);
+    await expect(dropdown, 'Enter on a highlighted item did not close the dropdown').toBeHidden({ timeout: 5000 });
 
-    // Content should have changed (or at least dropdown closed)
-    const newText = await contentDisplay.textContent();
+    const newText = await page.locator('.item-row').first().locator('.col-input').textContent();
     console.log(`After selection: ${newText?.substring(0, 40)}...`);
 
     console.log('✓ Enter key selects item and closes dropdown');
   });
 
   test('Search filters current browse context', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
+    await gotoList(page);
 
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(2000);
-
-    const firstRow = page.locator('.item-row').first();
-    const contentDisplay = firstRow.locator('.col-input .content-display');
-    await contentDisplay.click();
-
-    const dropdown = page.locator('.mantine-Combobox-dropdown:visible');
-    await expect(dropdown).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(2000);
+    const { dropdown } = await openFirstRowPicker(page);
 
     // Count initial items
-    const initialOptions = dropdown.locator('.mantine-Combobox-option');
-    const initialCount = await initialOptions.count();
+    const initialCount = await dropdown.locator(OPTION).count();
     console.log(`Initial items: ${initialCount}`);
 
-    // Type a search query
-    const input = page.locator('.mantine-InputBase-input:visible');
+    // Type a search query (only the row being edited mounts the text input)
+    const input = page.locator('.item-row .col-input').getByRole('textbox', { name: 'Search content...' });
+    await expect(input).toBeVisible();
+    const searchRequest = page.waitForRequest(
+      (req) => req.url().includes('/api/v1/content/query/search'),
+      { timeout: 15000 }
+    );
     await input.fill('music');
-    await page.waitForTimeout(1500);
+    await searchRequest;
 
-    // Count filtered items (search results)
-    const filteredOptions = dropdown.locator('.mantine-Combobox-option');
-    const filteredCount = await filteredOptions.count();
+    // Search results settle when the skeleton rows are gone
+    await expect(dropdown.getByTestId('combobox-loading')).toHaveCount(0, { timeout: 30000 });
+    const filteredCount = await dropdown.locator(OPTION).count();
     console.log(`After search 'music': ${filteredCount} items`);
 
     // Clear search
     await input.fill('');
-    await page.waitForTimeout(500);
 
-    // Items should return (siblings reload or search clears)
-    const afterClear = dropdown.locator('.mantine-Combobox-option');
-    const afterClearCount = await afterClear.count();
-    console.log(`After clearing search: ${afterClearCount} items`);
+    // The list settles again (items, or an empty-state note)
+    await expect.poll(async () =>
+      (await dropdown.locator(OPTION).count()) > 0
+      || (await dropdown.locator('.mantine-Combobox-empty').count()) > 0,
+    { message: 'dropdown never settled after clearing the search', timeout: 15000 }).toBe(true);
+    console.log(`After clearing search: ${await dropdown.locator(OPTION).count()} items`);
 
     await page.keyboard.press('Escape');
     console.log('✓ Search filtering works');
   });
 
   test('More Info drawer shows item details and children', async ({ page }) => {
-    await page.goto(`${BASE_URL}/admin/content/lists/menus/ambient`, {
-      waitUntil: 'networkidle',
-      timeout: 30000
-    });
-
-    await page.waitForSelector('.item-row', { timeout: 10000 });
-    await page.waitForTimeout(1000);
+    await gotoList(page);
 
     // Click the menu button on first row (last button in the row with 3 dots icon)
     const firstRow = page.locator('.item-row').first();
@@ -615,8 +471,8 @@ test.describe('Admin Lists Content Display', () => {
     await expect(drawer).toBeVisible({ timeout: 5000 });
     console.log('Drawer opened');
 
-    // Wait for loading to complete
-    await page.waitForTimeout(2000);
+    // Wait for loading to complete (the drawer shows a Loader while fetching)
+    await expect(drawer.locator('.mantine-Loader-root'), 'item details never finished loading').toHaveCount(0, { timeout: 15000 });
 
     // Should show item title
     const titleText = await drawer.locator('.mantine-Text-root').first().textContent();
@@ -637,7 +493,7 @@ test.describe('Admin Lists Content Display', () => {
 
     // Close drawer
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(drawer, 'Escape did not close the drawer').toBeHidden();
 
     console.log('✓ More Info drawer works');
   });

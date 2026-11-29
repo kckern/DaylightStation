@@ -527,9 +527,8 @@ test.describe('Surround — PoC runtime gate', () => {
 
     // MenuStack mounts the player through a lazy chunk, and SurroundHost reads
     // the imperative handle on a 1 Hz poll — so the frame is at most one poll
-    // behind the player appearing.
+    // behind the player appearing. The frame assertion below auto-waits 20s.
     await page.waitForSelector(MEDIA_SEL, { timeout: 60000 });
-    await page.waitForTimeout(1500);
 
     // Still scoped to the overlay, and for the same reason: the shared nav stack
     // means the screen's menu widget mounts its OWN player alongside this one, so
@@ -583,7 +582,12 @@ test.describe('Surround — composed layout gate', () => {
     // chrome's transitions. Measured mid-flight, the media box is a transformed
     // box and the plate is 12px high of where it lands: every assertion below
     // would be reading the animation instead of the design.
-    await page.waitForTimeout(1500);
+    // SurroundFrame carries `--entering` until the entrance releases and
+    // `--arriving` until ENTER_UNCLIP_MS has passed; both gone = settled.
+    await expect(
+      page.locator('[data-testid="surround-frame"]').first(),
+      'the surround entrance never settled',
+    ).not.toHaveClass(/surround-frame--(entering|arriving)\b/, { timeout: 10000 });
 
     const box = async (sel) => {
       const b = await page.locator(sel).first().boundingBox();
@@ -965,6 +969,8 @@ test.describe('Surround — composed layout gate', () => {
     //    above) — the <video> lives inside the <dash-video> shadow root, so a
     //    document query from page script would silently no-op.
     await page.locator(PLAYABLE_SEL).first().evaluate((v) => v.pause());
+    // deliberate: let the Player's paused overlay render; it has no single
+    // guaranteed DOM signal (the overlay may show the spinner or pause icon)
     await page.waitForTimeout(600);
 
     const mediaIsolation = await page.locator('.surround-frame__media').first()

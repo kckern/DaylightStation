@@ -8,185 +8,128 @@ import { test, expect } from '@playwright/test';
  * The ContentSearchCombobox is inline in item rows - click the content display to open dropdown.
  */
 
+const LIST_URL = '/admin/content/lists/programs/morning-program';
+
+// Content result rows in the open dropdown. The freeform "Use as raw value"
+// row is a Combobox.Option too, but not a content result.
+const OPTION_SELECTOR = '.mantine-Combobox-option:not([data-testid="freeform-commit-option"])';
+
+/** Open the list page and return the first row's content display (asserted visible). */
+async function openListAndFindDisplay(page) {
+  await page.goto(LIST_URL);
+  await page.waitForLoadState('networkidle');
+  // The ContentSearchCombobox shows a content-display div when not editing
+  const contentDisplay = page.locator('.item-row .col-input .content-display').first();
+  await expect(
+    contentDisplay,
+    `No item row with a content display rendered on ${LIST_URL} (list missing or empty?)`
+  ).toBeVisible({ timeout: 15000 });
+  return contentDisplay;
+}
+
+/** The combobox text input of the row being edited (only that row mounts it). */
+function editingInput(page) {
+  return page.locator('.item-row .col-input').getByRole('textbox', { name: 'Search content...' });
+}
+
 test.describe('ContentSearchCombobox', () => {
   test('existing item shows siblings on dropdown open', async ({ page }) => {
-    // Navigate to the morning program which has items
-    await page.goto('/admin/content/lists/programs/morning-program');
-    await page.waitForLoadState('networkidle');
-
-    // Wait for items to load
-    await page.waitForTimeout(1500);
-
-    // Take a screenshot to see what's on the page
+    const contentDisplay = await openListAndFindDisplay(page);
     await page.screenshot({ path: 'test-results/admin-page-state.png' });
-
-    // Find the content display in the first item row's col-input
-    // The ContentSearchCombobox shows a content-display div when not editing
-    const contentDisplay = page.locator('.item-row .col-input .content-display').first();
-
-    const isVisible = await contentDisplay.isVisible({ timeout: 3000 }).catch(() => false);
-    console.log(`Content display visible: ${isVisible}`);
-
-    if (!isVisible) {
-      // Log what's on the page for debugging
-      const itemRows = page.locator('.item-row');
-      const rowCount = await itemRows.count();
-      console.log(`Found ${rowCount} item rows`);
-
-      // Try alternative - maybe items are in a different structure
-      const anyColInput = page.locator('.col-input').first();
-      const colInputVisible = await anyColInput.isVisible({ timeout: 1000 }).catch(() => false);
-      console.log(`col-input visible: ${colInputVisible}`);
-
-      if (colInputVisible) {
-        const colInputHtml = await anyColInput.innerHTML();
-        console.log(`col-input content: ${colInputHtml.substring(0, 200)}`);
-      }
-      return;
-    }
 
     // Click on the content display to open the combobox dropdown
     await contentDisplay.click();
-    await page.waitForTimeout(1000); // Wait for sibling load
 
-    // Check for dropdown
     const dropdown = page.locator('.mantine-Combobox-dropdown');
-    const dropdownVisible = await dropdown.isVisible({ timeout: 3000 }).catch(() => false);
-    console.log(`Dropdown visible: ${dropdownVisible}`);
+    await expect(dropdown, 'Combobox dropdown did not open after clicking the content display').toBeVisible({ timeout: 5000 });
 
-    if (dropdownVisible) {
-      // Count options (siblings)
-      const options = dropdown.locator('.mantine-Combobox-option');
-      const optionCount = await options.count();
-      console.log(`Siblings shown: ${optionCount} items`);
+    // Siblings load asynchronously after open
+    const options = dropdown.locator(OPTION_SELECTOR);
+    await expect.poll(() => options.count(), {
+      message: 'Dropdown opened but no sibling items loaded',
+      timeout: 15000,
+    }).toBeGreaterThan(0);
 
-      // Take screenshot of dropdown
-      await page.screenshot({ path: 'test-results/dropdown-siblings.png' });
-
-      expect(optionCount).toBeGreaterThan(0);
-    } else {
-      // Take screenshot for debugging
-      await page.screenshot({ path: 'test-results/no-dropdown.png' });
-      console.log('Dropdown not visible - may need to wait for API');
-    }
+    await page.screenshot({ path: 'test-results/dropdown-siblings.png' });
   });
 
   test('search returns results from local adapters', async ({ page }) => {
-    await page.goto('/admin/content/lists/programs/morning-program');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1000);
+    const contentDisplay = await openListAndFindDisplay(page);
+    await contentDisplay.click();
 
-    // Click on content display to open combobox
-    const contentDisplay = page.locator('.item-row .col-input .content-display').first();
+    // The search input appears when editing
+    const searchInput = editingInput(page);
+    await expect(searchInput, 'Combobox search input did not appear after clicking the content display').toBeVisible({ timeout: 5000 });
 
-    if (await contentDisplay.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await contentDisplay.click();
-      await page.waitForTimeout(500);
+    await searchInput.fill('Good Morning');
 
-      // Find the search input that appears when editing
-      const searchInput = page.locator('.mantine-Combobox-target input, .mantine-InputBase-input');
-
-      if (await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-        // Type to search
-        await searchInput.fill('Good Morning');
-        await page.waitForTimeout(600); // Debounce
-
-        const dropdown = page.locator('.mantine-Combobox-dropdown');
-        if (await dropdown.isVisible({ timeout: 3000 }).catch(() => false)) {
-          const options = dropdown.locator('.mantine-Combobox-option');
-          const count = await options.count();
-          console.log(`Search "Good Morning" returned ${count} results`);
-          await page.screenshot({ path: 'test-results/search-results.png' });
-          expect(count).toBeGreaterThan(0);
-        }
-      }
-    }
+    const dropdown = page.locator('.mantine-Combobox-dropdown');
+    await expect(dropdown).toBeVisible({ timeout: 5000 });
+    // Results arrive after the debounce + streamed search
+    await expect.poll(() => dropdown.locator(OPTION_SELECTOR).count(), {
+      message: 'Search "Good Morning" returned no results',
+      timeout: 30000,
+    }).toBeGreaterThan(0);
+    await page.screenshot({ path: 'test-results/search-results.png' });
   });
 
   test('clicking container drills into it', async ({ page }) => {
-    await page.goto('/admin/content/lists/programs/morning-program');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1000);
+    const contentDisplay = await openListAndFindDisplay(page);
+    await contentDisplay.click();
 
-    // Click on content display to open combobox
-    const contentDisplay = page.locator('.item-row .col-input .content-display').first();
+    const searchInput = editingInput(page);
+    await expect(searchInput, 'Combobox search input did not appear after clicking the content display').toBeVisible({ timeout: 5000 });
 
-    if (await contentDisplay.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await contentDisplay.click();
-      await page.waitForTimeout(500);
+    // Search for a show (container)
+    await searchInput.fill('Office');
 
-      // Find the search input
-      const searchInput = page.locator('.mantine-Combobox-target input, .mantine-InputBase-input');
+    const dropdown = page.locator('.mantine-Combobox-dropdown');
+    await expect(dropdown).toBeVisible({ timeout: 5000 });
 
-      if (await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-        // Search for a show (container)
-        await searchInput.fill('Office');
-        await page.waitForTimeout(600);
+    // A container row (selectContainers mode) carries a "Browse into …" drill button
+    const chevronButton = dropdown.locator('[data-testid^="browse-into-"]').first();
+    await expect(
+      chevronButton,
+      'Search "Office" returned no container with a drill-down button'
+    ).toBeVisible({ timeout: 30000 });
+    await chevronButton.click();
 
-        const dropdown = page.locator('.mantine-Combobox-dropdown');
-        if (await dropdown.isVisible({ timeout: 3000 }).catch(() => false)) {
-          // Look for a chevron (drill-down button) which indicates a container
-          const chevronButton = dropdown.locator('[title="Browse contents"]').first();
-
-          if (await chevronButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-            console.log('Found container with drill-down button');
-            await chevronButton.click();
-            await page.waitForTimeout(800);
-
-            // After drilling down, should see children in the dropdown
-            const childOptions = dropdown.locator('.mantine-Combobox-option');
-            const childCount = await childOptions.count();
-            console.log(`Container children: ${childCount} items`);
-            await page.screenshot({ path: 'test-results/container-drilldown.png' });
-          } else {
-            console.log('No container found in search results');
-          }
-        }
-      }
-    }
+    // After drilling down: breadcrumb Back button and the container's children
+    await expect(dropdown.getByRole('button', { name: 'Back' }), 'Drill-in did not enter browse mode').toBeVisible({ timeout: 10000 });
+    await expect.poll(() => dropdown.locator(OPTION_SELECTOR).count(), {
+      message: 'Drilled-into container shows no children',
+      timeout: 15000,
+    }).toBeGreaterThan(0);
+    await page.screenshot({ path: 'test-results/container-drilldown.png' });
   });
 
   test('clicking leaf item selects it', async ({ page }) => {
-    await page.goto('/admin/content/lists/programs/morning-program');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1000);
+    // Selecting an option autosaves the row. This list is live household
+    // data, so writes are intercepted (answered 200) instead of reaching the
+    // backend; the GET reads stay real.
+    await page.route('**/api/v1/admin/content/lists/**', (route) => {
+      if (route.request().method() === 'GET') return route.continue();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    });
 
-    // Click on content display to open combobox
-    const contentDisplay = page.locator('.item-row .col-input .content-display').first();
+    const contentDisplay = await openListAndFindDisplay(page);
+    await contentDisplay.click();
 
-    if (await contentDisplay.isVisible({ timeout: 2000 }).catch(() => false)) {
-      // Get the original value displayed
-      const originalText = await contentDisplay.textContent();
-      console.log(`Original content: ${originalText?.substring(0, 50)}`);
+    const searchInput = editingInput(page);
+    await expect(searchInput, 'Combobox search input did not appear after clicking the content display').toBeVisible({ timeout: 5000 });
 
-      await contentDisplay.click();
-      await page.waitForTimeout(500);
+    // Search for a track (leaf item)
+    await searchInput.fill('intro');
 
-      const searchInput = page.locator('.mantine-Combobox-target input, .mantine-InputBase-input');
+    const dropdown = page.locator('.mantine-Combobox-dropdown');
+    await expect(dropdown).toBeVisible({ timeout: 5000 });
 
-      if (await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-        // Search for a track (leaf item)
-        await searchInput.fill('intro');
-        await page.waitForTimeout(600);
+    const firstOption = dropdown.locator(OPTION_SELECTOR).first();
+    await expect(firstOption, 'Search "intro" returned no results to select').toBeVisible({ timeout: 30000 });
+    await firstOption.click();
 
-        const dropdown = page.locator('.mantine-Combobox-dropdown');
-        if (await dropdown.isVisible({ timeout: 3000 }).catch(() => false)) {
-          // Find first option without a chevron (leaf item)
-          const firstOption = dropdown.locator('.mantine-Combobox-option').first();
-
-          if (await firstOption.isVisible({ timeout: 1000 }).catch(() => false)) {
-            const optionText = await firstOption.textContent();
-            console.log(`Selecting option: ${optionText?.substring(0, 50)}`);
-            await firstOption.click();
-            await page.waitForTimeout(500);
-
-            // After selection, dropdown should close
-            const dropdownGone = await dropdown.isHidden({ timeout: 2000 }).catch(() => true);
-            console.log(`Dropdown closed after selection: ${dropdownGone}`);
-            await page.screenshot({ path: 'test-results/after-selection.png' });
-          }
-        }
-      }
-    }
+    // After selection, dropdown should close
+    await expect(dropdown, 'Dropdown did not close after selecting an option').toBeHidden({ timeout: 5000 });
+    await page.screenshot({ path: 'test-results/after-selection.png' });
   });
 });

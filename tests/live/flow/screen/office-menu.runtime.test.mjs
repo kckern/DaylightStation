@@ -39,7 +39,8 @@ async function dismissOverlay(page) {
   for (let i = 0; i < 3; i++) {
     if (await page.locator('.screen-overlay--fullscreen').count() === 0) break;
     await page.keyboard.press('4');
-    await page.waitForTimeout(500);
+    // Cleanup helper: one escape may only pop a stack level, so a timeout here just loops again.
+    await page.locator('.screen-overlay--fullscreen').waitFor({ state: 'detached', timeout: 1000 }).catch(() => {});
   }
 }
 
@@ -51,7 +52,10 @@ test.describe('Office Screen Menu', () => {
     });
     sharedPage = await sharedContext.newPage();
     await sharedPage.goto('/screen/office');
-    await sharedPage.waitForSelector('.screen-root', { timeout: 15000 });
+    // `.screen-root--loading` also matches `.screen-root`; wait for the loaded office root.
+    await sharedPage.waitForSelector('.screen-root--office', { timeout: 15000 });
+    // deliberate: the keypad keymap is fetched after the root renders and has no DOM signal;
+    // a key pressed before it attaches is silently dropped.
     await sharedPage.waitForTimeout(2000);
   });
 
@@ -87,16 +91,13 @@ test.describe('Office Screen Menu', () => {
     for (let i = 0; i < totalItems; i++) {
       const before = await getActiveIndex(sharedPage);
       await sharedPage.keyboard.press('g');
-      await sharedPage.waitForTimeout(300);
-      const after = await getActiveIndex(sharedPage);
-      expect(after).toBe((before + 1) % totalItems);
+      await expect.poll(() => getActiveIndex(sharedPage), { timeout: 2000 }).toBe((before + 1) % totalItems);
     }
   });
 
   test('escape (key 4) dismisses the overlay', async () => {
     await sharedPage.keyboard.press('4');
-    await sharedPage.waitForTimeout(500);
-    expect(await sharedPage.locator('.screen-overlay--fullscreen').count()).toBe(0);
+    await expect(sharedPage.locator('.screen-overlay--fullscreen')).toHaveCount(0, { timeout: 3000 });
   });
 
   test('auto-select fires after timeout and pushes content', async () => {
@@ -106,7 +107,7 @@ test.describe('Office Screen Menu', () => {
 
     expect(await sharedPage.locator('.menu-item:not(.menu-item-skeleton)').count()).toBeGreaterThan(0);
 
-    // Let the 3s auto-select timer fire
+    // deliberate: waits out the 3s MENU_TIMEOUT auto-select; what it pushes depends on the item.
     await sharedPage.waitForTimeout(3500);
 
     // After auto-select, content should be pushed onto the MenuStack
@@ -124,10 +125,11 @@ test.describe('Office Screen Menu', () => {
       };
     });
 
-    if (overlayState.present) {
-      const { hasPlayer, hasSubMenu, hasApp, hasDisplayer, hasLaunchCard, hasLoading } = overlayState;
-      expect(hasPlayer || hasSubMenu || hasApp || hasDisplayer || hasLaunchCard || hasLoading).toBe(true);
-    }
+    // Auto-select pushes content onto the stack; it does not close the overlay.
+    expect(overlayState.present, 'Overlay closed after auto-select instead of pushing content').toBe(true);
+    const { hasPlayer, hasSubMenu, hasApp, hasDisplayer, hasLaunchCard, hasLoading } = overlayState;
+    expect(hasPlayer || hasSubMenu || hasApp || hasDisplayer || hasLaunchCard || hasLoading,
+      'Auto-select pushed nothing recognisable (no player, submenu, app, displayer or launch card)').toBe(true);
 
     await dismissOverlay(sharedPage);
   });
@@ -137,7 +139,7 @@ test.describe('Office Screen Menu', () => {
     await sharedPage.waitForSelector('.screen-overlay--fullscreen', { timeout: 5000 });
     await sharedPage.waitForSelector('.menu-item:not(.menu-item-skeleton)', { timeout: 10000 });
 
-    // Wait for auto-select
+    // deliberate: waits out the 3s MENU_TIMEOUT auto-select.
     await sharedPage.waitForTimeout(3500);
 
     // Content should be pushed (player, submenu, etc.)
@@ -146,8 +148,7 @@ test.describe('Office Screen Menu', () => {
     // Single escape should dismiss the overlay entirely
     // (not return to the timed menu which would re-trigger auto-select)
     await sharedPage.keyboard.press('4');
-    await sharedPage.waitForTimeout(500);
-    expect(await sharedPage.locator('.screen-overlay--fullscreen').count()).toBe(0);
+    await expect(sharedPage.locator('.screen-overlay--fullscreen')).toHaveCount(0, { timeout: 3000 });
   });
 
   test('cycling resets the auto-select timer (no premature selection)', async () => {
@@ -158,6 +159,7 @@ test.describe('Office Screen Menu', () => {
     // Cycle every 1s for 5s total — well past the 3s MENU_TIMEOUT.
     // If the timer doesn't reset, auto-select fires at ~3s and we leave the menu.
     for (let i = 0; i < 5; i++) {
+      // deliberate: the 1s cadence is the scenario (5s total, past the 3s timer).
       await sharedPage.waitForTimeout(1000);
       await sharedPage.keyboard.press('g'); // cycle to next item
     }
@@ -181,7 +183,7 @@ test.describe('Office Screen Menu', () => {
     await sharedPage.waitForSelector('.menu-item:not(.menu-item-skeleton)', { timeout: 10000 });
     // Reset timer
     await sharedPage.keyboard.press('c');
-    await sharedPage.waitForTimeout(200);
+    await expect(sharedPage.locator('.screen-overlay--fullscreen .menu-header h2')).not.toBeEmpty();
     const title1 = await getMenuTitle(sharedPage);
     expect(title1).toBeTruthy();
     await dismissOverlay(sharedPage);
@@ -192,7 +194,7 @@ test.describe('Office Screen Menu', () => {
     await sharedPage.waitForSelector('.menu-item:not(.menu-item-skeleton)', { timeout: 10000 });
     // Reset timer
     await sharedPage.keyboard.press('h');
-    await sharedPage.waitForTimeout(200);
+    await expect(sharedPage.locator('.screen-overlay--fullscreen .menu-header h2')).not.toBeEmpty();
     const title2 = await getMenuTitle(sharedPage);
     expect(title2).toBeTruthy();
     expect(title2).not.toBe(title1);
@@ -205,7 +207,7 @@ test.describe('Office Screen Menu', () => {
     await sharedPage.waitForSelector('.screen-overlay--fullscreen', { timeout: 5000 });
     await sharedPage.waitForSelector('.menu-item:not(.menu-item-skeleton)', { timeout: 10000 });
 
-    // Wait for auto-select (3s MENU_TIMEOUT)
+    // deliberate: waits out the 3s MENU_TIMEOUT auto-select.
     await sharedPage.waitForTimeout(3500);
 
     // After auto-select, content should be pushed onto the stack (player, submenu, etc.)
@@ -216,9 +218,12 @@ test.describe('Office Screen Menu', () => {
     // and show the movie menu at its root, not the stale content from music
     await sharedPage.keyboard.press('h');
     await sharedPage.waitForSelector('.menu-item:not(.menu-item-skeleton)', { timeout: 10000 });
-    await sharedPage.waitForTimeout(500);
 
-    // The new menu should show its own root items with a proper header
+    // The new menu should show its own root items with a proper header (not the music one)
+    await expect.poll(async () => {
+      const t = await getMenuTitle(sharedPage);
+      return !!t && !/music/i.test(t);
+    }, { timeout: 5000, message: 'Movie menu header never replaced the music content' }).toBe(true);
     const title = await getMenuTitle(sharedPage);
     expect(title).toBeTruthy();
     // It should NOT be the music menu title

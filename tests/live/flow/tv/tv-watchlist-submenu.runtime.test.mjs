@@ -8,6 +8,41 @@ import { BACKEND_URL } from '#fixtures/runtime/urls.mjs';
 
 const BASE_URL = BACKEND_URL;
 
+/** Index of the highlighted `.menu-item`, or -1. */
+async function getActiveIndex(page) {
+  return page.evaluate(() => {
+    const items = [...document.querySelectorAll('.menu-item')];
+    return items.findIndex(el => el.classList.contains('active'));
+  });
+}
+
+/** Arrow-key to `index` in a `columns`-wide grid, waiting for the highlight to move on each press. */
+async function navigateGridTo(page, index, columns = 5) {
+  expect(await getActiveIndex(page), 'Menu did not open on its first item').toBe(0);
+  const row = Math.floor(index / columns);
+  const col = index % columns;
+  for (let i = 0; i < row; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe((i + 1) * columns);
+  }
+  for (let i = 0; i < col; i++) {
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe(row * columns + i + 1);
+  }
+}
+
+async function getMenuTitle(page) {
+  return page.evaluate(() => document.querySelector('.menu-header h2')?.textContent?.trim() || null);
+}
+
+/** After Enter, wait until a video appears or the menu header changes (a submenu opened). */
+async function waitForSelectionResult(page, titleBefore) {
+  await expect.poll(async () => {
+    if (await page.locator('video').count() > 0) return true;
+    return (await getMenuTitle(page)) !== titleBefore;
+  }, { timeout: 10000, message: `Enter did nothing: no video and the menu stayed on "${titleBefore}"` }).toBe(true);
+}
+
 test.describe('TV Watchlist Submenu Navigation', () => {
 
   test('API returns list action for watchlist items', async ({ request }) => {
@@ -19,11 +54,7 @@ test.describe('TV Watchlist Submenu Navigation', () => {
     const data = await response.json();
     const fhe = data.items?.find(item => item.label === 'FHE');
 
-    if (!fhe) {
-      console.log('FHE not found in menu, skipping');
-      test.skip();
-      return;
-    }
+    expect(fhe, 'FHE is not in the TVApp watchlist (/api/v1/info/watchlist/TVApp): add it to the TV menu config').toBeTruthy();
 
     console.log('FHE item:', JSON.stringify({ list: fhe.list, play: fhe.play }, null, 2));
 
@@ -46,7 +77,7 @@ test.describe('TV Watchlist Submenu Navigation', () => {
 
       // Wait for menu items to load
       await page.waitForSelector('.menu-item', { timeout: 10000 });
-      await page.waitForTimeout(1000); // Let menu fully render
+      await expect(page.locator('.menu-item.active')).toHaveCount(1, { timeout: 5000 });
 
       // Find FHE in menu
       const menuItems = await page.locator('.menu-item').all();
@@ -60,50 +91,22 @@ test.describe('TV Watchlist Submenu Navigation', () => {
         }
       }
 
-      if (fheIndex === -1) {
-        console.log('FHE not found in menu, skipping');
-        test.skip();
-        return;
-      }
+      expect(fheIndex, 'FHE is not among the first 50 TV menu items: add it to the TV menu config').not.toBe(-1);
 
       console.log(`Found FHE at index ${fheIndex}`);
 
       // Navigate to FHE
-      const columns = 5;
-      const row = Math.floor(fheIndex / columns);
-      const col = fheIndex % columns;
-
-      for (let i = 0; i < row; i++) {
-        await page.keyboard.press('ArrowDown');
-        await page.waitForTimeout(100);
-      }
-      for (let i = 0; i < col; i++) {
-        await page.keyboard.press('ArrowRight');
-        await page.waitForTimeout(100);
-      }
+      await navigateGridTo(page, fheIndex, 5);
+      await expect(page.locator('.menu-item.active h3')).toHaveText(/^\s*FHE\s*$/);
 
       // Select FHE
+      const rootTitle = await getMenuTitle(page);
       await page.keyboard.press('Enter');
 
-      // Wait for submenu to load (up to 10 seconds)
-      let submenuItems = 0;
-      let videoCount = 0;
-
-      for (let attempt = 0; attempt < 20; attempt++) {
-        await page.waitForTimeout(500);
-        submenuItems = await page.locator('.menu-item').count();
-        videoCount = await page.locator('video').count();
-
-        // Success: found menu items (submenu loaded)
-        if (submenuItems > 0) {
-          break;
-        }
-
-        // If video player appeared, this is the bug - watchlist went to player
-        if (videoCount > 0) {
-          break;
-        }
-      }
+      // Wait for the submenu (header changes) or a video player (the bug)
+      await waitForSelectionResult(page, rootTitle);
+      const submenuItems = await page.locator('.menu-item').count();
+      const videoCount = await page.locator('video').count();
 
       console.log(`After selecting FHE: ${submenuItems} submenu items, ${videoCount} video elements`);
 

@@ -138,6 +138,8 @@ test.describe('Content Regression Matrix', () => {
           waitUntil: 'domcontentloaded',
           timeout: 30000,
         });
+        // deliberate: observation window for 5xx API responses after load
+        // (playing pages stream media, so networkidle is not a usable signal)
         await page.waitForTimeout(3000);
 
         expect(networkErrors.length,
@@ -151,11 +153,26 @@ test.describe('Content Regression Matrix', () => {
   test.describe('Dynamic samples from real config', () => {
     const samples = loadDynamicSamples();
 
+    // Without the data path (or with empty lists) this block generates no tests
+    // and passes silently — fail instead.
+    test('real list configs were discovered', () => {
+      expect(getDataPath(), 'data path is not configured: set it in system config (tests/_lib/configHelper.mjs)').toBeTruthy();
+      const total = samples.menus.length + samples.watchlists.length + samples.programs.length;
+      expect(total, 'no menu/watchlist/program samples found under <data>/content/lists').toBeGreaterThan(0);
+    });
+
+    // Titles must be unique: items without a label fall back to their input,
+    // and an item sampled twice in one file is tested once.
+    const seen = new Set();
+    const firstTime = (title) => (seen.has(title) ? false : (seen.add(title), true));
+
     for (const item of samples.menus) {
       const testUrl = buildTestUrl(item.input, item.action);
       if (!testUrl) continue;
+      const title = `Menu: ${item.label || item.input} (${item.file})`;
+      if (!firstTime(title)) continue;
 
-      test(`Menu: ${item.label} (${item.file})`, async ({ page }) => {
+      test(title, async ({ page }) => {
         const networkErrors = [];
         page.on('response', res => {
           if (res.url().includes('/api/') && res.status() >= 500) {
@@ -164,6 +181,8 @@ test.describe('Content Regression Matrix', () => {
         });
 
         await page.goto(testUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        // deliberate: observation window for 5xx API responses after load
+        // (playing pages stream media, so networkidle is not a usable signal)
         await page.waitForTimeout(3000);
 
         expect(networkErrors.length,
@@ -173,7 +192,9 @@ test.describe('Content Regression Matrix', () => {
     }
 
     for (const item of samples.watchlists) {
-      test(`Watchlist: ${item.title || item.media_key} (${item.file})`, async ({ page }) => {
+      const title = `Watchlist: ${item.title || item.media_key} (${item.file})`;
+      if (!firstTime(title)) continue;
+      test(title, async ({ page }) => {
         const contentId = `${item.src}:${item.media_key}`;
         const url = `${BASE}/tv?play=${contentId}`;
         const networkErrors = [];
@@ -184,6 +205,8 @@ test.describe('Content Regression Matrix', () => {
         });
 
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        // deliberate: observation window for 5xx API responses after load
+        // (playing pages stream media, so networkidle is not a usable signal)
         await page.waitForTimeout(3000);
 
         expect(networkErrors.length,
@@ -195,8 +218,10 @@ test.describe('Content Regression Matrix', () => {
     for (const item of samples.programs) {
       const testUrl = buildTestUrl(item.input, item.action);
       if (!testUrl) continue;
+      const title = `Program: ${item.label || item.input} (${item.file})`;
+      if (!firstTime(title)) continue;
 
-      test(`Program: ${item.label} (${item.file})`, async ({ page }) => {
+      test(title, async ({ page }) => {
         const networkErrors = [];
         page.on('response', res => {
           if (res.url().includes('/api/') && res.status() >= 500) {
@@ -205,6 +230,8 @@ test.describe('Content Regression Matrix', () => {
         });
 
         await page.goto(testUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        // deliberate: observation window for 5xx API responses after load
+        // (playing pages stream media, so networkidle is not a usable signal)
         await page.waitForTimeout(3000);
 
         expect(networkErrors.length,

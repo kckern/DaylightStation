@@ -165,23 +165,17 @@ test.describe('Avatar-Line Alignment', () => {
       // Wait for chart to render
       await page.waitForSelector('.race-chart__svg', { timeout: 15000 });
 
-      // Wait a moment for avatars to appear
-      await page.waitForTimeout(2000);
+      // Wait for at least one avatar to be drawn on the chart
+      await expect(
+        page.locator('.race-chart__svg .race-chart__avatar-group').first(),
+        `Seed ${seed}: no chart avatars rendered (needs HR participants on the chart)`
+      ).toBeAttached({ timeout: 15000 });
 
       // Extract alignment data
       const alignmentData = await extractAlignmentData(page);
 
-      if (alignmentData.error) {
-        console.warn(`Seed ${seed}: ${alignmentData.error}`);
-        test.skip();
-        return;
-      }
-
-      if (alignmentData.avatars.length === 0) {
-        console.warn(`Seed ${seed}: No avatars found, skipping`);
-        test.skip();
-        return;
-      }
+      expect(alignmentData.error, `Seed ${seed}: ${alignmentData.error}`).toBeUndefined();
+      expect(alignmentData.avatars.length, `Seed ${seed}: no avatars found in the chart SVG`).toBeGreaterThan(0);
 
       // Check for misalignment
       const anomalies = detectMisalignment(alignmentData);

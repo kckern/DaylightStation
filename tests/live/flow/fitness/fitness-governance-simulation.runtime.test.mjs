@@ -38,10 +38,14 @@ test.beforeAll(async ({ browser }) => {
 
   // Navigate to fitness app
   await sharedPage.goto(`${BASE_URL}/fitness`);
-  await sharedPage.waitForTimeout(3000);
 
   sim = new FitnessSimHelper(sharedPage);
-  await sim.waitForController();
+  await sim.waitForController(15000);
+  // The controller lists devices only once the users config has loaded.
+  await expect.poll(
+    () => sim.getDevices().then(d => d.length),
+    { timeout: 15000, message: 'simulation controller lists no HR devices (users config needs hr: device ids)' }
+  ).toBeGreaterThan(0);
 
   console.log('Governance simulation test suite initialized');
 });
@@ -60,7 +64,6 @@ test.afterEach(async () => {
   await sim.disableGovernance().catch(() => {});
   await sim.stopAll().catch(() => {});
   await sim.resetStats().catch(() => {});
-  await sharedPage.waitForTimeout(500);
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -87,13 +90,11 @@ test('challenge win - all participants reach target', async () => {
 
   // Move devices to target
   await sim.setZone(device1.deviceId, 'hot');
-  await sharedPage.waitForTimeout(100);
 
   activeChal = (await sim.getGovernanceState()).activeChallenge;
   expect(activeChal.participantProgress[device1.deviceId]).toBe(true);
 
   await sim.setZone(device2.deviceId, 'hot');
-  await sharedPage.waitForTimeout(100);
 
   activeChal = (await sim.getGovernanceState()).activeChallenge;
   expect(activeChal.participantProgress[device2.deviceId]).toBe(true);
@@ -128,8 +129,11 @@ test('challenge fail - timeout expires', async () => {
   expect(activeChal.participantProgress[device1.deviceId]).toBe(false);
   expect(activeChal.participantProgress[device2.deviceId]).toBe(false);
 
-  // Wait for timeout
-  await sharedPage.waitForTimeout(3000);
+  // Wait for the 2s challenge timeout to auto-fail it
+  await expect.poll(
+    async () => (await sim.getGovernanceState()).stats.challengesFailed,
+    { timeout: 6000, message: 'the 2s challenge never timed out' }
+  ).toBe(1);
 
   const stateAfter = await sim.getGovernanceState();
   expect(stateAfter.activeChallenge).toBeNull();
@@ -166,7 +170,10 @@ test('multi-hurdle sequential challenges', async () => {
 
   // Hurdle 4: fail (don't move to fire)
   await sim.triggerChallenge({ targetZone: 'fire', duration: 1 });
-  await sharedPage.waitForTimeout(1500);
+  await expect.poll(
+    async () => (await sim.getGovernanceState()).stats.challengesFailed,
+    { timeout: 5000, message: 'the 1s challenge never timed out' }
+  ).toBe(1);
 
   const finalState = await sim.getGovernanceState();
   expect(finalState.stats.challengesWon).toBe(3);
@@ -194,8 +201,6 @@ test('partial completion - mixed results', async () => {
   await sim.setZone(device1.deviceId, 'hot');
   await sim.setZone(device2.deviceId, 'hot');
   // Leave device3 in active
-
-  await sharedPage.waitForTimeout(100);
 
   const activeChal = (await sim.getGovernanceState()).activeChallenge;
   expect(activeChal.participantProgress[device1.deviceId]).toBe(true);
@@ -230,8 +235,6 @@ test('participant dropout mid-challenge', async () => {
   // Device 2 drops out
   await sim.stopDevice(device2.deviceId);
 
-  await sharedPage.waitForTimeout(100);
-
   const activeChal = (await sim.getGovernanceState()).activeChallenge;
   expect(activeChal.participantProgress[device1.deviceId]).toBe(true);
 
@@ -259,7 +262,6 @@ test('zone overshoot - fire counts for hot target', async () => {
 
   // Overshoot to fire
   await sim.setZone(device.deviceId, 'fire');
-  await sharedPage.waitForTimeout(100);
 
   const activeChal = (await sim.getGovernanceState()).activeChallenge;
   expect(activeChal.participantProgress[device.deviceId]).toBe(true);
@@ -283,13 +285,11 @@ test('zone oscillation - once reached stays reached', async () => {
 
   // Start at boundary (warm zone, just below hot)
   await sim.setHR(device.deviceId, 138);
-  await sharedPage.waitForTimeout(100);
 
   await sim.triggerChallenge({ targetZone: 'hot', duration: 15 });
 
   // At 139 - still warm
   await sim.setHR(device.deviceId, 139);
-  await sharedPage.waitForTimeout(100);
   let state = await sim.getDevices();
   expect(state[0].currentZone).toBe('warm');
   let activeChal = (await sim.getGovernanceState()).activeChallenge;
@@ -297,7 +297,6 @@ test('zone oscillation - once reached stays reached', async () => {
 
   // At 141 - now hot
   await sim.setHR(device.deviceId, 141);
-  await sharedPage.waitForTimeout(100);
   state = await sim.getDevices();
   expect(state[0].currentZone).toBe('hot');
   activeChal = (await sim.getGovernanceState()).activeChallenge;
@@ -305,7 +304,6 @@ test('zone oscillation - once reached stays reached', async () => {
 
   // Back to 138 - warm but still counts as reached (sticky)
   await sim.setHR(device.deviceId, 138);
-  await sharedPage.waitForTimeout(100);
   state = await sim.getDevices();
   expect(state[0].currentZone).toBe('warm');
   activeChal = (await sim.getGovernanceState()).activeChallenge;
@@ -327,8 +325,11 @@ test('challenge during phase transitions', async () => {
   const initialState = await sim.getGovernanceState();
   expect(initialState.phase).toBe('warmup');
 
-  // Wait for transition to main
-  await sharedPage.waitForTimeout(2500);
+  // Wait for transition to main (warmup is 2s)
+  await expect.poll(
+    async () => (await sim.getGovernanceState()).phase,
+    { timeout: 6000, message: 'governance never left the 2s warmup phase' }
+  ).toBe('main');
 
   const stateAfterWait = await sim.getGovernanceState();
   expect(stateAfterWait.phase).toBe('main');
@@ -418,7 +419,6 @@ test('already in target zone when challenge starts', async () => {
   // Pre-position in hot
   await sim.setZone(device1.deviceId, 'hot');
   await sim.setZone(device2.deviceId, 'hot');
-  await sharedPage.waitForTimeout(100);
 
   // Trigger challenge for zone they're already in
   await sim.triggerChallenge({ targetZone: 'hot' });

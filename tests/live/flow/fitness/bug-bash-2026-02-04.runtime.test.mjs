@@ -112,7 +112,7 @@ test.describe('Bug 01: RPM Device Display', () => {
     context = await browser.newContext();
     page = await context.newPage();
     await page.goto(`${BASE_URL}/fitness`);
-    await page.waitForTimeout(2000);
+    await page.locator('.fitness-app').first().waitFor({ timeout: 15000 });
   });
 
   test.afterAll(async () => {
@@ -206,7 +206,6 @@ test.describe('Bug 02: HR Inactive State', () => {
     context = await browser.newContext();
     page = await context.newPage();
     await page.goto(`${BASE_URL}/fitness`);
-    await page.waitForTimeout(2000);
     sim = new FitnessSimHelper(page);
     await sim.waitForController();
   });
@@ -220,6 +219,13 @@ test.describe('Bug 02: HR Inactive State', () => {
     // This test verifies the countdown bar infrastructure is correctly implemented
     // Bug: HR devices show "0" for too long and countdown bar is missing
     // Fix: Countdown bar should appear during timeout phase
+
+    // Precondition: device cards must be on screen for the countdown bar to matter
+    await sim.activateAll('active');
+    await expect(
+      page.locator('.fitness-device').first(),
+      'No .fitness-device cards rendered on /fitness after activating the simulated HR devices'
+    ).toBeAttached({ timeout: 15000 });
 
     // Verify the countdown bar components exist in BaseRealtimeCard
     const result = await page.evaluate(() => {
@@ -244,10 +250,8 @@ test.describe('Bug 02: HR Inactive State', () => {
       };
     });
 
-    // If devices exist, verify the countdown infrastructure is there
-    if (result.hasDevices) {
-      expect(result.hasTimeoutBarCSS, 'Countdown bar CSS should exist').toBe(true);
-    }
+    expect(result.hasDevices, 'Device cards should be rendered').toBe(true);
+    expect(result.hasTimeoutBarCSS, 'Countdown bar CSS should exist').toBe(true);
   });
 
   test('HR display shows blank when value is 0 (consistent with RPM)', async () => {
@@ -302,7 +306,6 @@ test.describe('Bug 03: Voice Memo Cursor', () => {
     // Wait for governance overlay to appear (shows when video tries to play)
     console.log('Waiting for governance lock screen...');
     await page.waitForSelector('.governance-overlay, .governance-lock', { timeout: 10000 }).catch(() => {});
-    await page.waitForTimeout(1000);
 
     // Get devices and unlock by sending HR data
     const devices = await sim.getDevices();
@@ -313,7 +316,7 @@ test.describe('Bug 03: Voice Memo Cursor', () => {
       for (const device of devices) {
         await sim.setZone(device.deviceId, 'warm');
       }
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // deliberate: HR simulator update cadence between zone pushes
 
       // Check if unlocked (overlay gone)
       const overlayGone = await page.locator('.governance-overlay').count() === 0;
@@ -323,8 +326,8 @@ test.describe('Bug 03: Voice Memo Cursor', () => {
       }
     }
 
-    // Wait for video to be playing
-    await page.waitForTimeout(2000);
+    // The video must be unlocked before the voice memo test
+    await expect(page.locator('.governance-overlay'), 'Governed video did not unlock after warm-zone HR').toHaveCount(0, { timeout: 15000 });
   });
 
   test.afterAll(async () => {
@@ -343,10 +346,11 @@ test.describe('Bug 03: Voice Memo Cursor', () => {
         for (const device of devices) {
           await sim.setZone(device.deviceId, 'warm');
         }
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(500); // deliberate: HR simulator update cadence between zone pushes
         if (await page.locator('.governance-overlay').count() === 0) break;
       }
     }
+    await expect(page.locator('.governance-overlay'), 'Video still locked; cannot test voice memo').toHaveCount(0);
 
     // The voice memo record button is in .media-button-panel with class .media-record-btn
     // It's the red circle button (●) that opens the voice memo capture
@@ -359,17 +363,15 @@ test.describe('Bug 03: Voice Memo Cursor', () => {
       const settingsClose = await page.locator('.fitness-sidebar-menu .close-btn, .sidebar-menu-overlay, button:has-text("✕")').first();
       if (await settingsClose.count() > 0) {
         await settingsClose.click();
-        await page.waitForTimeout(500);
       }
     }
 
     // Re-check for record button
-    const voiceBtn = await page.locator('.media-record-btn').first();
-    expect(await voiceBtn.count(), 'Voice memo record button (.media-record-btn) should exist').toBeGreaterThan(0);
+    const voiceBtn = page.locator('.media-record-btn').first();
+    await expect(voiceBtn, 'Voice memo record button (.media-record-btn) should exist').toBeAttached({ timeout: 10000 });
 
     // Click to open voice memo capture overlay
     await voiceBtn.click();
-    await page.waitForTimeout(500);
 
     // Wait for voice memo overlay to appear
     await page.waitForSelector('.voice-memo-overlay', { timeout: 5000 });
@@ -378,14 +380,14 @@ test.describe('Bug 03: Voice Memo Cursor', () => {
     const recordBtn = await page.locator('.voice-memo-overlay__record-btn, [data-testid="record-btn"]').first();
     if (await recordBtn.count() > 0 && await recordBtn.isVisible()) {
       await recordBtn.click();
-      await page.waitForTimeout(1000); // Record for 1 second
+      await page.waitForTimeout(1000); // deliberate: record for 1 second
     }
 
     // Stop recording
     const stopBtn = await page.locator('.voice-memo-overlay__stop-btn, [data-testid="stop-btn"], button:has-text("Stop")').first();
     if (await stopBtn.count() > 0 && await stopBtn.isVisible()) {
       await stopBtn.click();
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(500); // deliberate: let the overlay leave recording mode; no single DOM signal for it
     }
 
     // Check cursor style on the overlay and its children
@@ -455,15 +457,13 @@ test.describe('Bug 04: Video Watched Status Refresh', () => {
   test('watched status updates in parent list after video exit', async () => {
     // Navigate to TV menu
     await page.goto(`${BASE_URL}/tv`);
-    await page.waitForTimeout(2000);
 
-    // Find an unwatched episode (if any)
-    const unwatchedEpisode = await page.locator('.episode-item:not(.watched), [data-watched="false"]').first();
-
-    if (await unwatchedEpisode.count() === 0) {
-      test.skip('No unwatched episodes available for testing');
-      return;
-    }
+    // Find an unwatched episode
+    const unwatchedEpisode = page.locator('.episode-item:not(.watched), [data-watched="false"]').first();
+    await expect(
+      unwatchedEpisode,
+      'No unwatched episode (.episode-item:not(.watched) / [data-watched="false"]) found on /tv'
+    ).toBeAttached({ timeout: 15000 });
 
     // Get episode identifier before playing
     const episodeId = await unwatchedEpisode.getAttribute('data-episode-id') ||
@@ -471,7 +471,7 @@ test.describe('Bug 04: Video Watched Status Refresh', () => {
 
     // Click to play
     await unwatchedEpisode.click();
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: let playback start before scrobbling; no player selector verified for /tv
 
     // Simulate watching (mark as watched via API or let video complete)
     // For test purposes, we'll use the API to mark as watched
@@ -494,16 +494,11 @@ test.describe('Bug 04: Video Watched Status Refresh', () => {
       await page.goBack();
     }
 
-    await page.waitForTimeout(1000);
+    expect(markWatchedResponse, `Scrobble request for episode ${episodeId} failed`).toBe(true);
 
     // Check if the episode is now marked as watched in the parent list
-    const episodeAfter = await page.locator(`[data-episode-id="${episodeId}"], [data-rating-key="${episodeId}"]`).first();
-
-    if (await episodeAfter.count() === 0) {
-      // Episode might be identified differently, check for watched class on any episode
-      test.skip('Could not locate episode after returning');
-      return;
-    }
+    const episodeAfter = page.locator(`[data-episode-id="${episodeId}"], [data-rating-key="${episodeId}"]`).first();
+    await expect(episodeAfter, `Could not locate episode ${episodeId} in the list after returning`).toBeAttached({ timeout: 10000 });
 
     const isWatchedNow = await episodeAfter.evaluate(el => {
       return el.classList.contains('watched') ||
@@ -543,7 +538,7 @@ test.describe('Bug 05: Fullscreen Spinner Exit', () => {
     for (const device of devices) {
       await sim.setZone(device.deviceId, 'warm');
     }
-    await page.waitForTimeout(3000);
+    await page.locator('video').first().waitFor({ state: 'attached', timeout: 15000 });
   });
 
   test.afterAll(async () => {
@@ -555,8 +550,8 @@ test.describe('Bug 05: Fullscreen Spinner Exit', () => {
 
   test('can exit fullscreen when video spinner is shown', async () => {
     // Verify video element exists
-    const video = await page.locator('video').first();
-    expect(await video.count(), 'Video element should exist').toBeGreaterThan(0);
+    const video = page.locator('video').first();
+    await expect(video, 'Video element should exist').toBeAttached();
 
     // Try to enter fullscreen via the video player's fullscreen button or API
     const fullscreenEntered = await page.evaluate(() => {
@@ -572,7 +567,6 @@ test.describe('Bug 05: Fullscreen Spinner Exit', () => {
     });
 
     // Note: Fullscreen may not work in headless mode, but we can still test the pointer-events fix
-    await page.waitForTimeout(1000);
 
     // Enable Plex shutoff to cause spinner (if test endpoint available)
     const shutoffEnabled = await fetch(`${API_URL}/api/v1/test/plex/shutoff/enable`, {
@@ -581,10 +575,10 @@ test.describe('Bug 05: Fullscreen Spinner Exit', () => {
       body: JSON.stringify({ mode: 'block' })
     }).then(r => r.ok).catch(() => false);
 
-    if (shutoffEnabled) {
-      // Wait for spinner to appear (video should stall)
-      await page.waitForTimeout(2000);
-    }
+    expect(shutoffEnabled, 'Plex shutoff test endpoint (POST /api/v1/test/plex/shutoff/enable) is unavailable; it is needed to stall the video').toBe(true);
+
+    // Wait for the spinner overlay to appear (video should stall)
+    await page.locator('.loading-overlay').first().waitFor({ state: 'attached', timeout: 20000 });
 
     // Check that the loading overlay has pointer-events: none
     // This is the actual fix - taps should pass through the spinner overlay
@@ -597,10 +591,7 @@ test.describe('Bug 05: Fullscreen Spinner Exit', () => {
     });
 
     // The fix sets pointer-events: none on .loading-overlay so taps pass through
-    // If no overlay exists, that's also fine (no stall situation)
-    if (pointerEventsStyle !== 'no-overlay') {
-      expect(pointerEventsStyle, 'Loading overlay should have pointer-events: none to allow fullscreen toggle').toBe('none');
-    }
+    expect(pointerEventsStyle, 'Loading overlay should have pointer-events: none to allow fullscreen toggle').toBe('none');
 
     // Also verify the spinner itself has pointer-events: auto for manual reset clicks
     const spinnerPointerEvents = await page.evaluate(() => {
@@ -611,9 +602,7 @@ test.describe('Bug 05: Fullscreen Spinner Exit', () => {
       return style.pointerEvents;
     });
 
-    if (spinnerPointerEvents !== 'no-spinner') {
-      expect(spinnerPointerEvents, 'Loading spinner should have pointer-events: auto for clickability').toBe('auto');
-    }
+    expect(spinnerPointerEvents, 'Loading spinner should have pointer-events: auto for clickability').toBe('auto');
 
     // Cleanup
     await fetch(`${API_URL}/api/v1/test/plex/shutoff/disable`, { method: 'POST' }).catch(() => {});
@@ -652,7 +641,10 @@ test.describe('Bug 06: Guest Assignment Filtering', () => {
   test('active users do not appear in guest assignment list', async () => {
     // Activate multiple users with HR data
     await sim.activateAll('active');
-    await page.waitForTimeout(2000);
+    await expect.poll(
+      () => page.evaluate(() => (window.__fitnessGovernance?.activeParticipants || []).length),
+      { timeout: 15000, message: 'No active participants after activating the simulated HR devices' }
+    ).toBeGreaterThan(0);
 
     // Get active participants from the context
     const activeParticipants = await page.evaluate(() => {
@@ -678,14 +670,12 @@ test.describe('Bug 06: Guest Assignment Filtering', () => {
     if (await userCard.count() > 0) {
       console.log('Found user card, clicking to open guest assignment...');
       await userCard.click();
-      await page.waitForTimeout(500);
     } else {
       console.log('No user cards found, trying menu trigger in voice memo section...');
       // The menu can also be opened via the voice memo toggle
       const voiceMemoToggle = await page.locator('.fitness-sidebar-media button, .voice-memo-minimal button').first();
       if (await voiceMemoToggle.count() > 0) {
         await voiceMemoToggle.click();
-        await page.waitForTimeout(500);
       }
     }
 
@@ -696,7 +686,10 @@ test.describe('Bug 06: Guest Assignment Filtering', () => {
     }
 
     // In the guest assignment mode, look for the guest options
-    // The guestCandidates are passed to FitnessSidebarMenu and rendered
+    // The guestCandidates are passed to FitnessSidebarMenu and rendered.
+    // Give the menu a moment to render them; the listing + assertion below report a miss.
+    await page.locator('.fitness-sidebar-menu .guest-option, .guest-candidate-item, .friend-item').first()
+      .waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
     const guestItems = await page.locator('.fitness-sidebar-menu .guest-option, .guest-candidate-item, .friend-item').all();
 
     // If no guest items found, the menu might show different content
@@ -710,6 +703,7 @@ test.describe('Bug 06: Guest Assignment Filtering', () => {
         console.log(`  Menu item: "${text?.slice(0, 50)}"`);
       }
     }
+    expect(guestItems.length, 'No guest options rendered: the guest assignment menu did not open').toBeGreaterThan(0);
 
     // Get active HR participants' names for comparison
     const activeNames = activeParticipants.map(p => (p.name || '').toLowerCase());
@@ -768,7 +762,6 @@ test.describe('Bug 07: Music Player Expansion', () => {
     // Wait for governance overlay to appear
     console.log('Waiting for governance lock screen...');
     await page.waitForSelector('.governance-overlay, .governance-lock', { timeout: 10000 }).catch(() => {});
-    await page.waitForTimeout(1000);
 
     // Get devices and unlock by sending HR data repeatedly
     const devices = await sim.getDevices();
@@ -778,7 +771,7 @@ test.describe('Bug 07: Music Player Expansion', () => {
       for (const device of devices) {
         await sim.setZone(device.deviceId, 'warm');
       }
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // deliberate: HR simulator update cadence between zone pushes
 
       // Check if unlocked
       const overlayGone = await page.locator('.governance-overlay').count() === 0;
@@ -788,8 +781,7 @@ test.describe('Bug 07: Music Player Expansion', () => {
       }
     }
 
-    // Wait for video to stabilize
-    await page.waitForTimeout(2000);
+    // The test body re-checks and asserts the unlock
   });
 
   test.afterAll(async () => {
@@ -807,7 +799,7 @@ test.describe('Bug 07: Music Player Expansion', () => {
       for (const device of devices) {
         await sim.setZone(device.deviceId, 'warm');
       }
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(200); // deliberate: HR simulator update cadence between zone pushes
 
       // Check if unlocked (no governance overlay visible)
       const overlayVisible = await page.locator('.governance-overlay, .governance-lock').isVisible().catch(() => false);
@@ -819,7 +811,7 @@ test.describe('Bug 07: Music Player Expansion', () => {
     }
 
     expect(unlocked, 'Video must be unlocked to test music player').toBe(true);
-    await page.waitForTimeout(1000); // Let video stabilize
+    await page.waitForTimeout(1000); // deliberate: let the sidebar settle; the presence check below decides whether to toggle Music, so it must not run early
 
     // Check if music player is already visible
     let musicPlayer = await page.locator('.fitness-sidebar-music').first();
@@ -832,7 +824,6 @@ test.describe('Bug 07: Music Player Expansion', () => {
       expect(await menuToggle.count(), 'Menu config button should exist').toBeGreaterThan(0);
 
       await menuToggle.click();
-      await page.waitForTimeout(500);
 
       // Wait for menu to appear
       await page.waitForSelector('.fitness-sidebar-menu', { timeout: 5000 });
@@ -844,14 +835,14 @@ test.describe('Bug 07: Music Player Expansion', () => {
       if (await musicToggleDiv.count() > 0) {
         console.log('Found Music toggle div, clicking...');
         await musicToggleDiv.click();
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(500); // deliberate: menu re-renders after the toggle; no signal verified for it
       } else {
         // Fallback: try clicking the span with Music text
         const musicSpan = await page.locator('.fitness-sidebar-menu span:has-text("🎵 Music")').first();
         if (await musicSpan.count() > 0) {
           console.log('Found Music span, clicking parent...');
           await musicSpan.click();
-          await page.waitForTimeout(500);
+          await page.waitForTimeout(500); // deliberate: menu re-renders after the toggle; no signal verified for it
         } else {
           console.log('Music toggle not found, listing menu items...');
           const menuItems = await page.locator('.fitness-sidebar-menu .menu-item').all();
@@ -866,11 +857,9 @@ test.describe('Bug 07: Music Player Expansion', () => {
       const closeBtn = await page.locator('.fitness-sidebar-menu .close-btn').first();
       if (await closeBtn.count() > 0) {
         await closeBtn.click({ force: true });
-        await page.waitForTimeout(500);
       } else {
         // Press Escape to close
         await page.keyboard.press('Escape');
-        await page.waitForTimeout(500);
       }
 
       // Re-check for music player
@@ -878,12 +867,8 @@ test.describe('Bug 07: Music Player Expansion', () => {
     }
 
     // Check if music player container exists (could be empty state or with playlist)
-    const musicPlayerContainer = await page.locator('.fitness-music-player-container').first();
-    if (await musicPlayerContainer.count() === 0) {
-      console.log('Music player container not found');
-      expect(await musicPlayerContainer.count(), 'Music player container should exist').toBeGreaterThan(0);
-      return;
-    }
+    const musicPlayerContainer = page.locator('.fitness-music-player-container').first();
+    await expect(musicPlayerContainer, 'Music player container should exist').toBeAttached({ timeout: 10000 });
 
     console.log('Music player container found');
 
@@ -899,7 +884,7 @@ test.describe('Bug 07: Music Player Expansion', () => {
 
       // Click the empty state to open playlist selection
       await emptyState.click();
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: playlist picker selectors are not in source; condition unknown
 
       // Check if playlist modal opened
       const playlistModal = await page.locator('.playlist-modal, .playlist-selector').first();
@@ -908,27 +893,17 @@ test.describe('Bug 07: Music Player Expansion', () => {
         const firstPlaylist = await page.locator('.playlist-option, .playlist-item').first();
         if (await firstPlaylist.count() > 0) {
           await firstPlaylist.click();
-          await page.waitForTimeout(1000);
+          await page.waitForTimeout(1000); // deliberate: playlist picker selectors are not in source; condition unknown
         }
       }
     }
 
     // Now check for the info section (only exists when a track is loaded)
-    const centerSection = await page.locator('.music-player-info').first();
-
-    if (await centerSection.count() === 0) {
-      // Still no info section - may need playlist configuration
-      console.log('Music player info section not found - playlist may not be configured');
-      // Test the bug fix logic directly instead
-      const bugFixApplied = await page.evaluate(() => {
-        // The fix was changing <= to < in FitnessMusicPlayer.jsx line 350
-        // We can verify the music player exists and is functional
-        const container = document.querySelector('.fitness-music-player-container');
-        return container !== null;
-      });
-      expect(bugFixApplied, 'Music player container should exist (bug fix verification)').toBe(true);
-      return;
-    }
+    const centerSection = page.locator('.music-player-info').first();
+    await expect(
+      centerSection,
+      'Music player info section (.music-player-info) not found: it only renders with a track loaded, so a fitness music playlist must be configured'
+    ).toBeAttached({ timeout: 15000 });
 
     // Check initial state - container should NOT have 'controls-open' class
     const containerBefore = await page.locator('.fitness-music-player-container').first();
@@ -937,19 +912,10 @@ test.describe('Bug 07: Music Player Expansion', () => {
 
     // Click the center/info area to expand - use pointerdown since that's what the handler uses
     await centerSection.dispatchEvent('pointerdown');
-    await page.waitForTimeout(500);
-
-    // Verify controls ARE expanded now
-    const isExpandedAfter = await containerBefore.evaluate(el => el.classList.contains('controls-open'));
-    console.log(`Controls open after click: ${isExpandedAfter}`);
-
-    // Check if .music-player-expanded is now rendered
-    const expandedMenuAfter = await page.locator('.music-player-expanded').count();
-    console.log(`Expanded menu exists after: ${expandedMenuAfter > 0}`);
 
     // The fix (Bug 07) was changing `<=` to `<` in the interaction lock check
     // This should allow the controls to expand when tapped
-    expect(isExpandedAfter, 'Music player should have controls-open class after tapping info section').toBe(true);
-    expect(expandedMenuAfter, 'Expanded menu should be rendered after tapping info section').toBeGreaterThan(0);
+    await expect(containerBefore, 'Music player should have controls-open class after tapping info section').toHaveClass(/controls-open/, { timeout: 5000 });
+    await expect(page.locator('.music-player-expanded').first(), 'Expanded menu should be rendered after tapping info section').toBeAttached({ timeout: 5000 });
   });
 });

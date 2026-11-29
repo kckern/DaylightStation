@@ -21,11 +21,7 @@ test.describe('Feed Scroll – infinite loading', () => {
 
     // Scroll to the sentinel element at the bottom to trigger infinite scroll
     const sentinel = page.locator('.scroll-sentinel');
-    if (await sentinel.count() === 0) {
-      // hasMore is false — feed is too small to paginate; pass with note
-      console.log('No sentinel found — feed returned all items in first batch');
-      return;
-    }
+    expect(await sentinel.count(), 'No .scroll-sentinel: the feed returned everything in one batch, so infinite scroll cannot be exercised').toBeGreaterThan(0);
 
     await sentinel.scrollIntoViewIfNeeded();
 
@@ -56,7 +52,7 @@ test.describe('Feed Scroll – infinite loading', () => {
     // Press PageDown repeatedly until new cards load
     await expect(async () => {
       await page.keyboard.press('PageDown');
-      // Small pause to let IntersectionObserver fire and fetch complete
+      // deliberate: throttles PageDown presses inside the toPass retry loop
       await page.waitForTimeout(300);
       const currentCount = await page.locator('.scroll-item-wrapper').count();
       expect(currentCount, 'PageDown should eventually trigger next batch').toBeGreaterThan(initialCount);

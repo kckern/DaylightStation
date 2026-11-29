@@ -58,6 +58,7 @@ async function openReceiver(context, request) {
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
       if (await ready()) return receiver;
+      // deliberate: poll interval for the backend receiver-ready probe (loop reloads on deadline)
       await receiver.waitForTimeout(1000);
     }
   }
@@ -120,6 +121,7 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     await expect.poll(async () => (await state(request))?.currentItem?.contentId, { timeout: 120000 }).toBe(ARRIVAL);
     await expect.poll(async () => (await state(request))?.state, { timeout: 120000 }).toBe('playing');
     // This device did exactly what the choice said: it kept playing.
+    // deliberate: negative check — give a wrong "stop here" 4s to take effect
     await page.waitForTimeout(4000);
     expect((await media(page))?.paused).toBe(false);
     await closeSearchIfOpen(page); // the phone's search sheet covers the handle
@@ -152,6 +154,7 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     const attempt = page.locator('[data-testid="screen-handle"], [data-testid="dispatch-tray"]').filter({ hasText: 'Acceptance guest room TV' }).first();
     await expect(attempt).toBeVisible({ timeout: 30000 });
     // That screen never plays it (it is not there), so Move must not have stopped this device.
+    // deliberate: negative check — the absent screen never confirms; wait out the window a wrong stop would land in
     await page.waitForTimeout(20000);
     await expect(attempt).not.toContainText(/Playing on Acceptance guest room TV/);
     await expect(page.getByTestId('screen-handle').filter({ hasText: 'Acceptance guest room TV' }).getByTestId('screen-handle-state')).not.toHaveText(/^Playing/);
@@ -181,7 +184,11 @@ test('[HOUSE.2a/AC2+AC4, PLACE.7a/AC1+AC2] the house row\'s Move here brings tha
     await sender.getByTestId(`result-more-${KEEPY_UPPY}`).click();
     await sender.getByTestId(`result-action-add-${KEEPY_UPPY}`).click();
     await expect.poll(async () => (await state(request))?.queue?.items?.map((i) => i.contentId), { timeout: 30000 }).toEqual([HOSPITAL, KEEPY_UPPY]);
-    await receiver.waitForTimeout(6000); // let it be somewhere past the start
+    // let it be somewhere past the start
+    await expect.poll(async () => (await state(request))?.position ?? 0, {
+      message: 'the screen never got past the start of Hospital',
+      timeout: 60000,
+    }).toBeGreaterThanOrEqual(5);
     const before = await state(request);
 
     await sender.getByTestId('app-nav-fleet').click();

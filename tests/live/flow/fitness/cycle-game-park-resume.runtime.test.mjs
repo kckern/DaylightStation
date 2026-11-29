@@ -54,7 +54,7 @@ test.describe('Cycle Game — park and resume', () => {
     while (Date.now() < greenBy && phase !== 'racing') {
       await setRpm(page, bikeA, 85);
       await setRpm(page, bikeB, 85);
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(250); // deliberate: cadence simulator tick until the race goes green
       phase = await phaseOf(page);
     }
     expect(phase, 'reached the race screen').toBe('racing');
@@ -69,7 +69,7 @@ test.describe('Cycle Game — park and resume', () => {
       await setRpm(page, bikeA, 85);
       await setRpm(page, bikeB, 0);
       if (await page.getByTestId('cycle-speedometer-parked').count() > 0) { parkedShown = true; break; }
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: cadence simulator tick, rider A keeps pedalling through the park window
     }
     expect(parkedShown, 'a stopped rider is shown the PARKED card').toBe(true);
     await expect(page.getByTestId('cycle-speedometer-parked')).toHaveCount(1);
@@ -87,14 +87,14 @@ test.describe('Cycle Game — park and resume', () => {
       await setRpm(page, bikeA, 85);
       await setRpm(page, bikeB, 85);
       if (await page.getByTestId('cycle-speedometer-parked').count() === 0) { cardGone = true; break; }
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: cadence simulator tick while rider B resumes
     }
     expect(cardGone, 'pedalling again clears the PARKED card').toBe(true);
 
     for (let i = 0; i < 6; i++) {
       await setRpm(page, bikeA, 85);
       await setRpm(page, bikeB, 85);
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: cadence simulator tick, six seconds of riding to grow distance
     }
     const resumedDistance = (await raceState(page)).riders.find((r) => r.userId === riderB).distanceM;
     expect(resumedDistance, 'distance grows again after the rider resumes').toBeGreaterThan(parkedDistance);

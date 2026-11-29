@@ -10,18 +10,9 @@ const PAYROLL_TOKEN = process.env.PAYROLL_TOKEN || '';
 test.describe('Finance App - Payroll Sync', () => {
   test.beforeEach(async ({ page }) => {
     // Check if backend is available before each test
-    let backendAvailable = false;
-    try {
-      const response = await page.request.get(`${BACKEND_URL}/harvest`);
-      backendAvailable = response.ok();
-    } catch {
-      backendAvailable = false;
-    }
-
-    if (!backendAvailable) {
-      test.skip();
-      return;
-    }
+    // An unreachable backend is an infrastructure failure, not a skip.
+    const response = await page.request.get(`${BACKEND_URL}/harvest`);
+    expect(response.ok(), `backend is not available: GET ${BACKEND_URL}/harvest returned HTTP ${response.status()}`).toBe(true);
 
     // Navigate to finance app (route is /budget or /finances)
     await page.goto('/budget');

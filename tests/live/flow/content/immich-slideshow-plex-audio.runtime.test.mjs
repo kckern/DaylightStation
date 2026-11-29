@@ -107,15 +107,12 @@ test.describe('Immich Slideshow + Plex Audio', () => {
       }
     });
 
-    // Handle case where Immich isn't configured
-    if (response.status() === 404 || response.status() === 501) {
-      const body = await response.json();
-      console.log(`Immich not configured: ${body.error}`);
-      test.skip(true, 'Immich adapter not configured');
-      return;
-    }
-
-    expect(response.ok()).toBe(true);
+    // An unconfigured Immich adapter answers 404/501: that is a failure, not a skip.
+    expect(
+      response.status() === 404 || response.status() === 501,
+      `Immich adapter is not configured (HTTP ${response.status()}): add an immich integration in data/household/config/integrations.yml`
+    ).toBe(false);
+    expect(response.ok(), `people query failed: HTTP ${response.status()}`).toBe(true);
     const data = await response.json();
 
     console.log(`Found ${data.items?.length || 0} people total`);
@@ -127,11 +124,7 @@ test.describe('Immich Slideshow + Plex Audio', () => {
 
     console.log(`${eligiblePeople.length} people have ${MIN_PHOTO_COUNT}+ photos`);
 
-    if (eligiblePeople.length === 0) {
-      console.log(`No people with ${MIN_PHOTO_COUNT}+ photos found`);
-      test.skip(true, `No people with ${MIN_PHOTO_COUNT}+ photos`);
-      return;
-    }
+    expect(eligiblePeople.length, `No Immich people with ${MIN_PHOTO_COUNT}+ photos`).toBeGreaterThan(0);
 
     // Pick random person
     const randomIndex = Math.floor(Math.random() * eligiblePeople.length);
@@ -161,24 +154,17 @@ test.describe('Immich Slideshow + Plex Audio', () => {
       }
     });
 
-    // Handle case where Plex isn't configured
-    if (response.status() === 404 || response.status() === 501) {
-      const body = await response.json();
-      console.log(`Plex not configured: ${body.error}`);
-      test.skip(true, 'Plex adapter not configured');
-      return;
-    }
-
-    expect(response.ok()).toBe(true);
+    // An unconfigured Plex adapter answers 404/501: that is a failure, not a skip.
+    expect(
+      response.status() === 404 || response.status() === 501,
+      `Plex adapter is not configured (HTTP ${response.status()}): add a plex integration in data/household/config/integrations.yml`
+    ).toBe(false);
+    expect(response.ok(), `playlist query failed: HTTP ${response.status()}`).toBe(true);
     const data = await response.json();
 
     console.log(`Found ${data.items?.length || 0} music playlists`);
 
-    if (!data.items || data.items.length === 0) {
-      console.log('No playlists found in Plex');
-      test.skip(true, 'No playlists found');
-      return;
-    }
+    expect(data.items?.length, 'No playlists found in Plex').toBeGreaterThan(0);
 
     // Pick random playlist
     const randomIndex = Math.floor(Math.random() * data.items.length);
@@ -200,15 +186,8 @@ test.describe('Immich Slideshow + Plex Audio', () => {
   test('TV app loads composed presentation', async () => {
     test.setTimeout(30000);
 
-    // Skip if discovery failed
-    if (!discoveredPersonId) {
-      test.skip(true, 'No person discovered');
-      return;
-    }
-    if (!discoveredPlaylistId) {
-      test.skip(true, 'No playlist discovered');
-      return;
-    }
+    expect(discoveredPersonId, 'No person discovered in previous test').toBeTruthy();
+    expect(discoveredPlaylistId, 'No playlist discovered in previous test').toBeTruthy();
 
     // Build the composed URL
     // Visual: immich person photos, Audio: plex playlist
@@ -229,31 +208,18 @@ test.describe('Immich Slideshow + Plex Audio', () => {
 
     console.log('Page loaded');
 
-    // Wait for app to mount and compose API to complete
-    // The compose API fetches many items and can take several seconds
-    await sharedPage.waitForTimeout(8000);
-
-    // Wait for visual track to appear
+    // Wait for the compose API to complete and the visual track to appear
+    // (the compose API fetches many items and can take several seconds)
     console.log('Waiting for visual track...');
-    await sharedPage.waitForSelector('[data-track="visual"]', { timeout: 10000 });
+    await sharedPage.waitForSelector('[data-track="visual"]', { timeout: 18000 });
     console.log('Visual track found');
 
     // Wait for image to load (spinner should disappear and img element should appear)
     console.log('Waiting for image to load...');
-    try {
-      await sharedPage.waitForSelector('[data-track="visual"] img.image-carousel__image', { 
-        timeout: 5000,
-        state: 'visible'
-      });
-      console.log('Image loaded and visible');
-    } catch (e) {
-      console.log('Image did not load within timeout, checking for loading spinner...');
-      const spinner = await sharedPage.locator('.image-carousel__loading-spinner').count();
-      console.log(`Loading spinner present: ${spinner > 0}`);
-      if (spinner > 0) {
-        throw new Error('Image carousel stuck in loading state - spinner still present after 5s');
-      }
-    }
+    await expect(
+      sharedPage.locator('[data-track="visual"] img.image-carousel__image').first(),
+      'composed presentation shows no slideshow image'
+    ).toBeVisible({ timeout: 5000 });
 
     const visualTrack = sharedPage.locator('[data-track="visual"]');
     const visualCount = await visualTrack.count();
@@ -279,33 +245,19 @@ test.describe('Immich Slideshow + Plex Audio', () => {
   test('Slideshow advances and audio plays', async () => {
     test.setTimeout(30000);
 
-    // Skip if discovery failed
-    if (!discoveredPersonId || !discoveredPlaylistId) {
-      test.skip(true, 'Discovery failed in previous tests');
-      return;
-    }
+    expect(discoveredPersonId && discoveredPlaylistId, 'Discovery failed in previous tests').toBeTruthy();
 
     // Wait for image to be visible (in case it wasn't loaded yet)
     console.log('\nWaiting for image to be visible...');
     const imageElement = sharedPage.locator('[data-track="visual"] img.image-carousel__image').first();
     
-    try {
-      await imageElement.waitFor({ state: 'visible', timeout: 10000 });
-      const initialImageSrc = await imageElement.getAttribute('src');
-      console.log(`Initial image: ${initialImageSrc?.substring(0, 80)}...`);
-    } catch (e) {
-      console.log('Image element did not become visible');
-      const spinner = await sharedPage.locator('.image-carousel__loading-spinner').count();
-      console.log(`Loading spinner still present: ${spinner > 0}`);
-      test.skip(true, 'Image failed to load');
-      return;
-    }
+    await expect(imageElement, 'slideshow image failed to load').toBeVisible({ timeout: 10000 });
 
     // Check audio state
     const audioElement = sharedPage.locator('audio').first();
-    const audioExists = await audioElement.count() > 0;
+    await expect(audioElement, 'composed presentation has no audio element').toBeAttached({ timeout: 10000 });
 
-    if (audioExists) {
+    {
       const audioState = await audioElement.evaluate(el => ({
         paused: el.paused,
         currentTime: el.currentTime,
@@ -323,23 +275,16 @@ test.describe('Immich Slideshow + Plex Audio', () => {
     // Get initial image src
     const initialImageSrc = await imageElement.getAttribute('src');
 
+    expect(initialImageSrc, 'slideshow image has no src').toBeTruthy();
+
     // Wait for slideshow to advance (10 seconds should be enough for 1-2 slides)
-    console.log('\nWaiting 10 seconds for slideshow to advance...');
-    await sharedPage.waitForTimeout(10000);
-
-    // Check if slideshow advanced
-    const currentImageSrc = await imageElement.getAttribute('src').catch(() => null);
-    console.log(`Current image: ${currentImageSrc?.substring(0, 80)}...`);
-
-    if (initialImageSrc && currentImageSrc) {
-      expect(currentImageSrc).not.toBe(initialImageSrc);
-      console.log('Slideshow advanced to new image!');
-    } else if (!currentImageSrc) {
-      console.log('Could not get current image src');
-    }
+    console.log('\nWaiting up to 12 seconds for slideshow to advance...');
+    await expect
+      .poll(() => imageElement.getAttribute('src'), { timeout: 12000, message: 'slideshow did not advance' })
+      .not.toBe(initialImageSrc);
 
     // Check final audio state
-    if (audioExists) {
+    {
       const finalAudioState = await audioElement.evaluate(el => ({
         paused: el.paused,
         currentTime: el.currentTime,
@@ -354,11 +299,9 @@ test.describe('Immich Slideshow + Plex Audio', () => {
       // Verify no audio error
       expect(finalAudioState.error).toBeNull();
 
-      // Audio should have progressed if not paused
-      if (!finalAudioState.paused) {
-        expect(finalAudioState.currentTime).toBeGreaterThan(3);
-        console.log('Audio is playing!');
-      }
+      // Audio should be playing and have progressed
+      expect(finalAudioState.paused, 'audio is paused').toBe(false);
+      await expect.poll(() => audioElement.evaluate(el => el.currentTime), { timeout: 10000 }).toBeGreaterThan(3);
     }
 
     console.log('\nComposed presentation test completed');

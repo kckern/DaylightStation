@@ -105,93 +105,57 @@ async function getDeviceName(page, deviceId) {
   return text?.trim() || '';
 }
 
+/** @param {import('@playwright/test').Page} page @param {string} deviceId */
+function deviceLocator(page, deviceId) {
+  return page.locator(`.fitness-device[title*="(${deviceId})"]`);
+}
+
 /**
- * Wait for device name to match expected value
+ * Assert the device's sidebar name becomes `expected` (retries until timeout, then fails)
  * @param {import('@playwright/test').Page} page
  * @param {string} deviceId
  * @param {string} expected
+ * @param {string} message
  * @param {number} timeoutMs
- * @returns {Promise<boolean>}
  */
-async function waitForDeviceName(page, deviceId, expected, timeoutMs = 10000) {
-  const startTime = Date.now();
-  while (Date.now() - startTime < timeoutMs) {
-    try {
-      const name = await getDeviceName(page, deviceId);
-      if (name === expected) {
-        console.log(`  Device ${deviceId} shows "${name}" (expected "${expected}")`);
-        return true;
-      }
-    } catch {
-      // device not visible yet
-    }
-    await page.waitForTimeout(200);
-  }
-  // Final check for error message
-  try {
-    const name = await getDeviceName(page, deviceId);
-    console.log(`  TIMEOUT: Device ${deviceId} shows "${name}" (expected "${expected}")`);
-  } catch {
-    console.log(`  TIMEOUT: Device ${deviceId} not visible (expected "${expected}")`);
-  }
-  return false;
+async function expectDeviceName(page, deviceId, expected, message, timeoutMs = 10000) {
+  await expect(deviceLocator(page, deviceId).locator('.device-name'), message)
+    .toHaveText(expected, { timeout: timeoutMs });
+  console.log(`  Device ${deviceId} shows "${expected}"`);
 }
 
 /**
- * Wait for device to appear in sidebar
+ * Assert the device appears in the sidebar
  * @param {import('@playwright/test').Page} page
  * @param {string} deviceId
+ * @param {string} message
  * @param {number} timeoutMs
- * @returns {Promise<boolean>}
  */
-async function waitForDeviceVisible(page, deviceId, timeoutMs = 10000) {
-  const startTime = Date.now();
-  while (Date.now() - startTime < timeoutMs) {
-    const device = page.locator(`.fitness-device[title*="(${deviceId})"]`);
-    if (await device.isVisible().catch(() => false)) {
-      return true;
-    }
-    await page.waitForTimeout(200);
-  }
-  return false;
+async function expectDeviceVisible(page, deviceId, message, timeoutMs = 10000) {
+  await expect(deviceLocator(page, deviceId), message).toBeVisible({ timeout: timeoutMs });
 }
 
 /**
- * Wait for device to disappear from sidebar
+ * Wait for device to disappear from sidebar (informational: returns false on timeout)
  * @param {import('@playwright/test').Page} page
  * @param {string} deviceId
  * @param {number} timeoutMs
  * @returns {Promise<boolean>}
  */
 async function waitForDeviceGone(page, deviceId, timeoutMs = 15000) {
-  const startTime = Date.now();
-  while (Date.now() - startTime < timeoutMs) {
-    const device = page.locator(`.fitness-device[title*="(${deviceId})"]`);
-    if (!(await device.isVisible().catch(() => false))) {
-      return true;
-    }
-    await page.waitForTimeout(200);
-  }
-  return false;
+  return deviceLocator(page, deviceId).waitFor({ state: 'hidden', timeout: timeoutMs })
+    .then(() => true, () => false);
 }
 
 /**
- * Wait for NO HR devices to be visible in sidebar
+ * Wait for NO HR devices in the sidebar (informational: returns false on timeout)
  * @param {import('@playwright/test').Page} page
  * @param {number} timeoutMs
  * @returns {Promise<boolean>}
  */
 async function waitForNoDevices(page, timeoutMs = 5000) {
-  const startTime = Date.now();
-  while (Date.now() - startTime < timeoutMs) {
-    const devices = page.locator('.fitness-device');
-    const count = await devices.count().catch(() => 0);
-    if (count === 0) {
-      return true;
-    }
-    await page.waitForTimeout(200);
-  }
-  return false;
+  return page.locator('.fitness-device').first().waitFor({ state: 'detached', timeout: timeoutMs })
+    .then(() => true, () => false);
 }
 
 /**
@@ -311,7 +275,7 @@ test.describe('Group Label Fallback', () => {
         }
       }
 
-      await page.waitForTimeout(1000); // Allow WebSocket state to settle
+      await page.waitForTimeout(1000); // deliberate: settle window to observe devices injected by other sessions (reported below)
 
       // Step 4: Check for devices from other sessions (cross-browser pollution)
       // Note: With the fix to filter active devices with HR data, pre-populated devices
@@ -344,7 +308,8 @@ test.describe('Group Label Fallback', () => {
       console.log(`  Activating user_1 (${KCKERN_DEVICE_ID})...`);
 
       await sim.setZone(KCKERN_DEVICE_ID, 'warm');
-      await page.waitForTimeout(1000);
+
+      await expectDeviceVisible(page, KCKERN_DEVICE_ID, 'user_1 device should appear in sidebar');
 
       // Check for cross-browser pollution (other sessions injecting devices)
       const visibleAfterActivate = await getVisibleDeviceCount(page);
@@ -354,15 +319,12 @@ test.describe('Group Label Fallback', () => {
         console.log('     Close other fitness browser tabs for accurate results.');
       }
 
-      const deviceAppeared = await waitForDeviceVisible(page, KCKERN_DEVICE_ID);
-      expect(deviceAppeared, 'user_1 device should appear in sidebar').toBe(true);
-
-      const nameFound = await waitForDeviceName(page, KCKERN_DEVICE_ID, EXPECTED.kckern.single);
-      expect(nameFound, `user_1 should show "${EXPECTED.kckern.single}" when alone`).toBe(true);
+      await expectDeviceName(page, KCKERN_DEVICE_ID, EXPECTED.user_1.single,
+        `user_1 should show "${EXPECTED.user_1.single}" when alone`);
 
       const singleName = await getDeviceName(page, KCKERN_DEVICE_ID);
       console.log(`  ✓ user_1 shows: "${singleName}"`);
-      expect(singleName).toBe(EXPECTED.kckern.single);
+      expect(singleName).toBe(EXPECTED.user_1.single);
 
       // ═══════════════════════════════════════════════════════════════
       // PHASE 2: Second device joins - should switch to group_label
@@ -371,14 +333,12 @@ test.describe('Group Label Fallback', () => {
       console.log(`  Activating user_2 (${LEARNER_TWO_DEVICE_ID})...`);
 
       await sim.setZone(LEARNER_TWO_DEVICE_ID, 'warm');
-      await page.waitForTimeout(1000);
 
-      const learnerTwoAppeared = await waitForDeviceVisible(page, LEARNER_TWO_DEVICE_ID);
-      expect(learnerTwoAppeared, 'user_2 device should appear in sidebar').toBe(true);
+      await expectDeviceVisible(page, LEARNER_TWO_DEVICE_ID, 'user_2 device should appear in sidebar');
 
       // Wait for user_1's name to switch to group_label
-      const switchedToGroup = await waitForDeviceName(page, KCKERN_DEVICE_ID, EXPECTED.kckern.group);
-      expect(switchedToGroup, `user_1 should switch to "${EXPECTED.kckern.group}" when user_2 joins`).toBe(true);
+      await expectDeviceName(page, KCKERN_DEVICE_ID, EXPECTED.user_1.group,
+        `user_1 should switch to "${EXPECTED.user_1.group}" when user_2 joins`);
 
       const groupName = await getDeviceName(page, KCKERN_DEVICE_ID);
       const learnerTwoName = await getDeviceName(page, LEARNER_TWO_DEVICE_ID);
@@ -386,7 +346,7 @@ test.describe('Group Label Fallback', () => {
       console.log(`  ✓ user_1 shows: "${groupName}"`);
       console.log(`  ✓ user_2 shows: "${learnerTwoName}"`);
 
-      expect(groupName).toBe(EXPECTED.kckern.group);
+      expect(groupName).toBe(EXPECTED.user_1.group);
       expect(learnerTwoName).toBe(EXPECTED.user_2.group);
 
       // ═══════════════════════════════════════════════════════════════
@@ -396,7 +356,7 @@ test.describe('Group Label Fallback', () => {
       const overlayName = await getGovernanceOverlayName(page);
       if (overlayName !== null) {
         console.log(`  Governance overlay shows: "${overlayName}"`);
-        expect(overlayName, 'Governance overlay should show group_label (SSOT)').toBe(EXPECTED.kckern.group);
+        expect(overlayName, 'Governance overlay should show group_label (SSOT)').toBe(EXPECTED.user_1.group);
         console.log('  ✓ SSOT validated: overlay matches sidebar');
       } else {
         console.log('  (Governance overlay not visible - skipping SSOT check)');
@@ -416,19 +376,18 @@ test.describe('Group Label Fallback', () => {
         }
       }, LEARNER_TWO_DEVICE_ID);
       await sim.stopDevice(LEARNER_TWO_DEVICE_ID);
-      await page.waitForTimeout(1000); // Give time for state to propagate
 
       // Wait for user_2 to disappear from UI
       const learnerTwoGone = await waitForDeviceGone(page, LEARNER_TWO_DEVICE_ID, 10000);
       console.log(`  user_2 device gone: ${learnerTwoGone}`);
 
       // Wait for user_1's name to switch back to display_name
-      const switchedBack = await waitForDeviceName(page, KCKERN_DEVICE_ID, EXPECTED.kckern.single, 10000);
-      expect(switchedBack, `user_1 should switch back to "${EXPECTED.kckern.single}" when user_2 leaves`).toBe(true);
+      await expectDeviceName(page, KCKERN_DEVICE_ID, EXPECTED.user_1.single,
+        `user_1 should switch back to "${EXPECTED.user_1.single}" when user_2 leaves`, 10000);
 
       const restoredName = await getDeviceName(page, KCKERN_DEVICE_ID);
       console.log(`  ✓ user_1 shows: "${restoredName}"`);
-      expect(restoredName).toBe(EXPECTED.kckern.single);
+      expect(restoredName).toBe(EXPECTED.user_1.single);
 
       // ═══════════════════════════════════════════════════════════════
       // RESULTS

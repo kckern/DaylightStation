@@ -72,29 +72,29 @@ test.describe('ContentSearchCombobox - Search Mode', () => {
   test('search results display with correct structure', async ({ page }) => {
     await ComboboxActions.open(page);
     await ComboboxActions.search(page, 'Office');
-    await ComboboxActions.waitForLoad(page);
+    await ComboboxActions.waitForStreamComplete(page, 30000);
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
+    expect(count, 'Search "Office" returned no results to check the structure of').toBeGreaterThan(0);
 
-    if (count > 0) {
-      const firstOption = options.first();
+    const firstOption = options.first();
 
-      // Check avatar exists
-      await expect(ComboboxLocators.optionAvatar(firstOption)).toBeVisible();
+    // Check avatar exists
+    await expect(ComboboxLocators.optionAvatar(firstOption)).toBeVisible();
 
-      // Check title exists
-      await expect(ComboboxLocators.optionTitle(firstOption)).toBeVisible();
+    // Check title exists
+    await expect(ComboboxLocators.optionTitle(firstOption)).toBeVisible();
 
-      // Check badge exists
-      await expect(ComboboxLocators.optionBadge(firstOption)).toBeVisible();
-    }
+    // Check badge exists
+    await expect(ComboboxLocators.optionBadge(firstOption)).toBeVisible();
   });
 
   test('debounce prevents duplicate API calls', async ({ page }) => {
     await ComboboxActions.open(page);
 
-    // Type rapidly
+    // Type rapidly. deliberate: the 50ms gaps simulate keystrokes landing
+    // inside the debounce window; they are the input, not a wait for state.
     const input = ComboboxLocators.input(page);
     await input.fill('O');
     await page.waitForTimeout(50);
@@ -108,8 +108,12 @@ test.describe('ContentSearchCombobox - Search Mode', () => {
     await page.waitForTimeout(50);
     await input.fill('Office');
 
-    // Wait for debounce
-    await page.waitForTimeout(500);
+    // The debounced search must actually fire (otherwise "no duplicates" is vacuous)
+    const call = await harness.waitForApiCall(/content\/query\/search/, 10000);
+    expect(call, 'Search API was never called after typing "Office"').not.toBeNull();
+    // deliberate: a duplicate would follow the first call within the 100ms
+    // window checked below; give it that long to show up.
+    await page.waitForTimeout(300);
 
     const duplicateCheck = harness.assertNoDuplicateCalls(100);
     expect(duplicateCheck.passed).toBe(true);
@@ -125,19 +129,11 @@ test.describe('ContentSearchCombobox - Search Mode', () => {
     // This is necessary because "No results" only shows when ALL adapters return empty
     await ComboboxActions.waitForAllAdaptersComplete(page, 60000);
 
-    // After all adapters complete, check for empty state OR verify zero results
+    // After all adapters complete there must be zero results and the empty state
     const options = ComboboxLocators.options(page);
     const count = await options.count();
-
-    if (count === 0) {
-      // Expected: shows "No results found"
-      await expect(ComboboxLocators.emptyState(page)).toContainText('No results');
-    } else {
-      // Some adapter returned results - this test should be marked as needing review
-      // For now, just verify the search completed without error
-      console.log(`Note: ${count} results returned for nonsense search - adapter may need filtering`);
-      expect(count).toBeGreaterThanOrEqual(0);
-    }
+    expect(count, `${count} results returned for a nonsense search - an adapter is matching garbage`).toBe(0);
+    await expect(ComboboxLocators.emptyState(page)).toContainText('No results');
   });
 
   test('clearing search clears results', async ({ page }) => {
@@ -154,9 +150,6 @@ test.describe('ContentSearchCombobox - Search Mode', () => {
 
     // Clear search
     await ComboboxLocators.input(page).fill('');
-
-    // Wait for state to settle (debounce + state clear)
-    await page.waitForTimeout(500);
 
     // Should show "Type to search" again
     await expect(ComboboxLocators.emptyState(page)).toContainText('Type to search');
@@ -184,7 +177,7 @@ test.describe('ContentSearchCombobox - Search Mode', () => {
 
       // Close and reopen for next term
       await ComboboxActions.pressKey(page, 'Escape');
-      await page.waitForTimeout(200);
+      await expect(ComboboxLocators.dropdown(page), 'Escape did not close the dropdown').toBeHidden();
     }
   });
 });

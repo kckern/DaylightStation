@@ -2,10 +2,21 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Office Screen PIP Overlay', () => {
   test.beforeEach(async ({ page }) => {
+    // NumpadAdapter.attach() fetches the keymap, then installs its keydown handler
+    const keymapLoaded = page.waitForResponse(
+      res => res.url().includes('/api/v1/home/keyboard/'),
+      { timeout: 15000 }
+    );
     await page.goto('/screen/office');
-    await page.waitForSelector('.screen-root', { timeout: 15000 });
-    // Wait for numpad adapter to attach and WS subscriptions to connect
-    await page.waitForTimeout(3000);
+    await page.waitForSelector('.screen-root:not(.screen-root--loading)', { timeout: 15000 });
+    const keymapRes = await keymapLoaded;
+    expect(keymapRes.ok(), 'office numpad keymap should load').toBe(true);
+    // PIP arrives over the WebSocket 'doorbell' topic (camera router default);
+    // wait until the socket is open and that topic (or '*') is subscribed.
+    await page.waitForFunction(() => {
+      const ws = window.__wsService;
+      return !!ws?.connected && (ws._syncedTopics?.has('doorbell') || ws._syncedTopics?.has('*'));
+    }, null, { timeout: 15000 });
   });
 
   test('Z key triggers doorbell PIP overlay', async ({ page }) => {
@@ -62,6 +73,7 @@ test.describe('Office Screen PIP Overlay', () => {
     await page.waitForSelector('.pip-container', { timeout: 10000 });
 
     // Wait 5s, then trigger again
+    // deliberate: let part of the dismiss timer elapse before the second ring
     await page.waitForTimeout(5000);
     await page.keyboard.press('z');
 
@@ -76,37 +88,35 @@ test.describe('Office Screen PIP Overlay', () => {
     // Start a video via menu
     await page.keyboard.press('h'); // movie menu
     await page.waitForSelector('.screen-overlay--fullscreen', { timeout: 5000 });
-    await page.waitForTimeout(1000);
+    await expect(page.locator('.screen-overlay--fullscreen .menu-item.active')).toBeVisible({ timeout: 10000 });
 
     // Select first item to start playback
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(3000);
 
-    // Capture current playback position
-    const posBefore = await page.evaluate(() => {
+    const readPos = () => page.evaluate(() => {
       const media = document.querySelector('video, audio, dash-video');
       if (!media) return null;
       const el = media.shadowRoot?.querySelector('video') || media;
       return el.currentTime;
     });
+
+    // Capture current playback position once playback has started
+    await expect.poll(async () => (await readPos()) ?? -1, {
+      timeout: 20000,
+      message: 'Selecting the first movie should start playback',
+    }).toBeGreaterThan(0);
+    const posBefore = await readPos();
 
     // Trigger PIP
     await page.keyboard.press('z');
     await page.waitForSelector('.pip-container', { timeout: 10000 });
-    await page.waitForTimeout(1000);
 
-    // Check playback position — should have advanced, not reset
-    const posAfter = await page.evaluate(() => {
-      const media = document.querySelector('video, audio, dash-video');
-      if (!media) return null;
-      const el = media.shadowRoot?.querySelector('video') || media;
-      return el.currentTime;
-    });
-
-    // Video should still be playing (position advanced)
-    if (posBefore !== null && posAfter !== null) {
-      expect(posAfter).toBeGreaterThan(posBefore);
-    }
+    // Check playback position — should advance, not reset, with the PIP up
+    await expect.poll(async () => (await readPos()) ?? -1, {
+      timeout: 10000,
+      message: 'Video should keep playing under the PIP',
+    }).toBeGreaterThan(posBefore);
+    const posAfter = await readPos();
 
     // Dismiss PIP
     await page.keyboard.press('Escape');
@@ -116,15 +126,9 @@ test.describe('Office Screen PIP Overlay', () => {
     );
 
     // Video should still be playing after PIP dismiss
-    const posAfterDismiss = await page.evaluate(() => {
-      const media = document.querySelector('video, audio, dash-video');
-      if (!media) return null;
-      const el = media.shadowRoot?.querySelector('video') || media;
-      return el.currentTime;
-    });
-
-    if (posAfter !== null && posAfterDismiss !== null) {
-      expect(posAfterDismiss).toBeGreaterThan(posAfter);
-    }
+    await expect.poll(async () => (await readPos()) ?? -1, {
+      timeout: 10000,
+      message: 'Video should keep playing after the PIP is dismissed',
+    }).toBeGreaterThan(posAfter);
   });
 });

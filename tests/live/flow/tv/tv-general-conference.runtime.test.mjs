@@ -122,17 +122,13 @@ test.describe('TV General Conference Playback', () => {
 
     for (let i = 0; i < row; i++) {
       await sharedPage.keyboard.press('ArrowDown');
-      await sharedPage.waitForTimeout(100);
     }
     for (let i = 0; i < col; i++) {
       await sharedPage.keyboard.press('ArrowRight');
-      await sharedPage.waitForTimeout(100);
     }
 
-    // Verify correct item is active
-    const activeLabel = await sharedPage.locator('.menu-item.active h3').textContent();
-    console.log(`Active item: "${activeLabel?.trim()}"`);
-    expect(activeLabel?.trim()).toBe('General Conference');
+    // Verify correct item is active (menu arrows move a ref synchronously)
+    await expect(sharedPage.locator('.menu-item.active h3')).toHaveText('General Conference', { timeout: 5000 });
 
     // Select it
     await sharedPage.keyboard.press('Enter');
@@ -142,8 +138,11 @@ test.describe('TV General Conference Playback', () => {
     await sharedPage.waitForSelector('video', { timeout: 15000 });
     console.log('Video element appeared');
 
-    // Give the video time to buffer
-    await sharedPage.waitForTimeout(5000);
+    // Wait for the video to buffer (or fail, which the assertions below report)
+    await expect.poll(() => sharedPage.evaluate(() => {
+      const v = document.querySelector('video');
+      return !!v && (v.readyState >= 2 || !!v.error);
+    }), { timeout: 20000, message: 'Video should buffer to readyState >= 2' }).toBe(true);
 
     // Verify video state
     const videoState = await sharedPage.evaluate(() => {
@@ -167,12 +166,10 @@ test.describe('TV General Conference Playback', () => {
     expect(videoState.readyState).toBeGreaterThanOrEqual(2);
 
     // Confirm playback progresses
-    if (videoState.currentTime < 1) {
-      await sharedPage.waitForTimeout(3000);
-      const newTime = await sharedPage.evaluate(() => document.querySelector('video')?.currentTime);
-      console.log(`Playback time after wait: ${newTime?.toFixed(2)}s`);
-      expect(newTime).toBeGreaterThan(0);
-    }
+    await expect.poll(
+      () => sharedPage.evaluate(() => document.querySelector('video')?.currentTime ?? 0),
+      { timeout: 15000, message: 'Video currentTime should advance past 0' }
+    ).toBeGreaterThan(0);
 
     console.log('General Conference playback confirmed');
   });

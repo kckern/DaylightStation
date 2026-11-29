@@ -63,15 +63,12 @@ test.describe('Canvas Immich Display', () => {
       }
     });
 
-    // Handle case where Immich isn't configured
-    if (response.status() === 404 || response.status() === 501) {
-      const body = await response.json();
-      console.log(`⚠️  Immich not configured: ${body.error}`);
-      test.skip(true, 'Immich adapter not configured');
-      return;
-    }
-
-    expect(response.ok()).toBe(true);
+    // An unconfigured Immich adapter answers 404/501: that is a failure, not a skip.
+    expect(
+      response.status() === 404 || response.status() === 501,
+      `Immich adapter is not configured (HTTP ${response.status()}): add an immich integration in data/household/config/integrations.yml`
+    ).toBe(false);
+    expect(response.ok(), `people query failed: HTTP ${response.status()}`).toBe(true);
     const data = await response.json();
 
     console.log(`Found ${data.items?.length || 0} people total`);
@@ -83,11 +80,7 @@ test.describe('Canvas Immich Display', () => {
 
     console.log(`${eligiblePeople.length} people have ${MIN_PHOTO_COUNT}+ photos`);
 
-    if (eligiblePeople.length === 0) {
-      console.log(`⚠️  No people with ${MIN_PHOTO_COUNT}+ photos found`);
-      test.skip(true, `No people with ${MIN_PHOTO_COUNT}+ photos`);
-      return;
-    }
+    expect(eligiblePeople.length, `No Immich people with ${MIN_PHOTO_COUNT}+ photos`).toBeGreaterThan(0);
 
     // Pick random person
     const randomIndex = Math.floor(Math.random() * eligiblePeople.length);
@@ -106,10 +99,7 @@ test.describe('Canvas Immich Display', () => {
   // TEST 2: Get a photo from the person
   // ═══════════════════════════════════════════════════════════════════════════
   test('Get photo from discovered person', async ({ request }) => {
-    if (!discoveredPersonId) {
-      test.skip(true, 'No person discovered in previous test');
-      return;
-    }
+    expect(discoveredPersonId, 'No person discovered in previous test').toBeTruthy();
 
     test.setTimeout(60000);
 
@@ -123,23 +113,14 @@ test.describe('Canvas Immich Display', () => {
 
     const response = await request.get(url);
 
-    if (!response.ok()) {
-      const text = await response.text();
-      console.log(`⚠️  Failed to get photos: ${response.status()} - ${text}`);
-      test.skip(true, 'Could not fetch person photos');
-      return;
-    }
+    expect(response.ok(), `Could not fetch person photos: HTTP ${response.status()} - ${response.ok() ? '' : await response.text()}`).toBe(true);
 
     const data = await response.json();
     const photos = data.items || data;
 
     console.log(`Found ${Array.isArray(photos) ? photos.length : 0} photos`);
 
-    if (!Array.isArray(photos) || photos.length === 0) {
-      console.log('⚠️  No photos returned');
-      test.skip(true, 'No photos found for person');
-      return;
-    }
+    expect(Array.isArray(photos) && photos.length > 0, `No photos found for ${discoveredPersonName}`).toBe(true);
 
     // Pick random photo
     const randomIndex = Math.floor(Math.random() * photos.length);
@@ -159,10 +140,7 @@ test.describe('Canvas Immich Display', () => {
   // TEST 3: TV app displays Immich photo via display= param
   // ═══════════════════════════════════════════════════════════════════════════
   test('TV app displays Immich photo via display= param', async () => {
-    if (!discoveredPhotoId) {
-      test.skip(true, 'No photo discovered in previous test');
-      return;
-    }
+    expect(discoveredPhotoId, 'No photo discovered in previous test').toBeTruthy();
 
     const displayUrl = `${BASE_URL}/tv?display=${encodeURIComponent(discoveredPhotoId)}`;
     console.log(`\n🖼️  Opening TV app: ${displayUrl}`);
@@ -173,16 +151,11 @@ test.describe('Canvas Immich Display', () => {
     });
 
     // Wait for displayer component to mount
-    await sharedPage.waitForTimeout(3000);
-
-    // Check for displayer class
-    const displayer = await sharedPage.locator('.displayer').count();
-    console.log(`\n🎨 Displayer elements found: ${displayer}`);
-
-    expect(displayer).toBeGreaterThan(0);
+    await expect(sharedPage.locator('.displayer').first(), 'displayer did not mount').toBeVisible({ timeout: 15000 });
 
     // Check for image element
     const img = sharedPage.locator('.displayer img').first();
+    await expect(img).toHaveAttribute('src', /.+/, { timeout: 15000 });
     const imgSrc = await img.getAttribute('src');
     console.log(`   Image src: ${imgSrc}`);
 
@@ -194,15 +167,12 @@ test.describe('Canvas Immich Display', () => {
   // TEST 4: Image loads from Immich proxy
   // ═══════════════════════════════════════════════════════════════════════════
   test('Image loads from Immich proxy', async () => {
-    if (!discoveredPhotoId) {
-      test.skip(true, 'No photo discovered');
-      return;
-    }
+    expect(discoveredPhotoId, 'No photo discovered in previous test').toBeTruthy();
 
     const img = sharedPage.locator('.displayer img').first();
 
     // Wait for image to load
-    await sharedPage.waitForTimeout(2000);
+    await expect.poll(() => img.evaluate(el => el.complete && el.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
 
     const naturalWidth = await img.evaluate(el => el.naturalWidth);
     const naturalHeight = await img.evaluate(el => el.naturalHeight);

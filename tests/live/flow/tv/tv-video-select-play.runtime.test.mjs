@@ -17,6 +17,28 @@ const BASE_URL = BACKEND_URL;
 
 let sharedPage;
 let sharedContext;
+const pageErrors = [];
+
+async function getActiveMenuIndex(page) {
+  return page.evaluate(() => {
+    const items = [...document.querySelectorAll('.menu-item')];
+    return items.findIndex(el => el.classList.contains('active'));
+  });
+}
+
+async function getMenuTitle(page) {
+  return page.evaluate(() => document.querySelector('.menu-header h2')?.textContent?.trim() || null);
+}
+
+/** After Enter, wait until media appears or the menu header changes (a submenu opened). */
+async function waitForSelectionResult(page, titleBefore) {
+  await expect.poll(async () => {
+    const media = await page.locator('video, audio').count();
+    if (media > 0) return true;
+    const title = await getMenuTitle(page);
+    return title !== titleBefore;
+  }, { timeout: 15000, message: `Enter did nothing: no media and the menu stayed on "${titleBefore}"` }).toBe(true);
+}
 
 test.describe.configure({ mode: 'serial' });
 
@@ -28,13 +50,9 @@ test.describe('TV Video Selection and Playback', () => {
     });
     sharedPage = await sharedContext.newPage();
 
-    // Enable autoplay for audio/video
-    try {
-      const cdp = await sharedContext.newCDPSession(sharedPage);
-      await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
-    } catch (e) {
-      console.log('Could not set autoplay policy:', e.message);
-    }
+    // Enable autoplay for audio/video (the playback assertions below depend on it)
+    const cdp = await sharedContext.newCDPSession(sharedPage);
+    await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
 
     // Track console errors
     sharedPage.on('console', msg => {
@@ -45,7 +63,13 @@ test.describe('TV Video Selection and Playback', () => {
 
     // Track page errors
     sharedPage.on('pageerror', error => {
+      pageErrors.push(error.message);
       console.log(`❌ Page error: ${error.message}`);
+    });
+
+    // Network failures are informational (media range requests abort routinely)
+    sharedPage.on('requestfailed', request => {
+      console.log(`⚠️  Request failed: ${request.method()} ${request.url()} - ${request.failure()?.errorText}`);
     });
   });
 
@@ -67,12 +91,8 @@ test.describe('TV Video Selection and Playback', () => {
 
     console.log('✅ Page loaded');
 
-    // Wait for the app to mount
-    await sharedPage.waitForTimeout(2000);
-
-    // Check for TV app container
-    const tvAppExists = await sharedPage.locator('.tv-app, [class*="tv"], [id*="tv"]').count();
-    console.log(`Found ${tvAppExists} TV app containers`);
+    // /tv redirects to the living-room screen; wait for its loaded root
+    await expect(sharedPage.locator('.screen-root--living-room')).toBeVisible({ timeout: 15000 });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -136,10 +156,7 @@ test.describe('TV Video Selection and Playback', () => {
       }
     }
 
-    if (targetIndex === -1) {
-      console.log('\n⚠️  Could not find "Bible Project", using index 20 instead');
-      targetIndex = 20;
-    }
+    expect(targetIndex, '"Bible Project" is not among the first 50 TV menu items: check the living-room menu config').not.toBe(-1);
     
     // Navigate to the target using ArrowRight (5 columns)
     const columns = 5;
@@ -148,29 +165,32 @@ test.describe('TV Video Selection and Playback', () => {
     
     console.log(`\nNavigating to row ${row}, col ${col}...`);
     
+    // The grid math below starts from the first item
+    expect(await getActiveMenuIndex(sharedPage), 'TV menu did not open on its first item').toBe(0);
+
     // Move down to the right row
     for (let i = 0; i < row; i++) {
       await sharedPage.keyboard.press('ArrowDown');
-      await sharedPage.waitForTimeout(100);
+      await expect.poll(() => getActiveMenuIndex(sharedPage), { timeout: 2000 }).toBe((i + 1) * columns);
     }
     
     // Move right to the right column
     for (let i = 0; i < col; i++) {
       await sharedPage.keyboard.press('ArrowRight');
-      await sharedPage.waitForTimeout(100);
+      await expect.poll(() => getActiveMenuIndex(sharedPage), { timeout: 2000 }).toBe(row * columns + i + 1);
     }
     
-    // Check which item is now active (has .active class)
-    const activeItem = await sharedPage.locator('.menu-item.active h3').textContent();
-    console.log(`\nActive item: "${activeItem?.trim()}"`);
+    // The highlighted item must be the one we navigated to
+    await expect(sharedPage.locator('.menu-item.active h3')).toHaveText('Bible Project');
     
     // Press Enter to select the item
     console.log('\nPressing Enter to select...');
+    const rootTitle = await getMenuTitle(sharedPage);
     await sharedPage.keyboard.press('Enter');
     console.log('✅ Enter pressed');
 
     // Wait for navigation/player to start loading
-    await sharedPage.waitForTimeout(2000);
+    await waitForSelectionResult(sharedPage, rootTitle);
 
     // Navigate through submenus until we find playable content (max 3 levels deep)
     let attempts = 0;
@@ -204,10 +224,12 @@ test.describe('TV Video Selection and Playback', () => {
         const firstLabel = await firstMenuItem.locator('h3').textContent();
         console.log(`  - First item: "${firstLabel?.trim()}"`);
         
+        // deliberate: a freshly opened submenu attaches its key handler after mount, with no DOM signal
         await sharedPage.waitForTimeout(500);
+        const levelTitle = await getMenuTitle(sharedPage);
         await sharedPage.keyboard.press('Enter');
         console.log('✅ Selected first item');
-        await sharedPage.waitForTimeout(2000);
+        await waitForSelectionResult(sharedPage, levelTitle);
       } 
       // If player exists but no video/audio, check if it's a folder (shows JSON debug)
       else if (hasPlayer) {
@@ -222,17 +244,14 @@ test.describe('TV Video Selection and Playback', () => {
       }
     }
     
-    if (attempts >= maxAttempts) {
-      console.log(`⚠️  Reached max depth (${maxAttempts}) without finding playable media`);
-    }
 
     // Check for loading spinner
     const spinnerExists = await sharedPage.locator('[class*="loading"], [class*="spinner"], .loading-overlay').count();
     console.log(`\nLoading indicators: ${spinnerExists}`);
 
-    // Wait for player to initialize
-    console.log('⏱️  Waiting for player to initialize...');
-    await sharedPage.waitForTimeout(5000);
+    // Wait for player to initialize: a media element must appear
+    await expect(sharedPage.locator('video, audio').first(),
+      `No playable media within ${maxAttempts} menu levels of "Bible Project"`).toBeAttached({ timeout: 20000 });
 
     // Debug: Check what the player component has
     const playerHTML = await sharedPage.locator('[class*="player"]').first().evaluate(el => {
@@ -283,8 +302,8 @@ test.describe('TV Video Selection and Playback', () => {
       const videoSrc = await video.evaluate(el => el.src || el.currentSrc);
       console.log(`\nVideo source: ${videoSrc}`);
 
-      // Wait for video to have metadata
-      await sharedPage.waitForTimeout(3000);
+      // Wait for video to have current data (HAVE_CURRENT_DATA or better)
+      await expect.poll(() => video.evaluate(el => el.readyState), { timeout: 20000 }).toBeGreaterThanOrEqual(2);
 
       const isPaused = await video.evaluate(el => el.paused);
       const currentTime = await video.evaluate(el => el.currentTime);
@@ -306,13 +325,8 @@ test.describe('TV Video Selection and Playback', () => {
       expect(error).toBeNull();
       
       // Verify video is progressing (not stuck at 0)
-      if (currentTime < 1) {
-        console.log('\n⏱️  Waiting for playback to progress...');
-        await sharedPage.waitForTimeout(2000);
-        const newTime = await video.evaluate(el => el.currentTime);
-        console.log(`  - New time: ${newTime.toFixed(2)}s`);
-        expect(newTime).toBeGreaterThan(0);
-      }
+      await expect.poll(() => video.evaluate(el => el.currentTime),
+        { timeout: 10000, message: 'Video never advanced past 0s' }).toBeGreaterThan(0);
     }
 
     console.log('\n✅ Video playback test completed - player loaded successfully');
@@ -324,26 +338,11 @@ test.describe('TV Video Selection and Playback', () => {
   test('No critical errors during playback', async () => {
     console.log('\n🔍 Checking for errors...');
     
-    // Wait a bit more to catch any delayed errors
+    // deliberate: a short window to catch delayed uncaught errors from playback
     await sharedPage.waitForTimeout(2000);
 
-    // Get any network failures
-    const failedRequests = [];
-    sharedPage.on('requestfailed', request => {
-      failedRequests.push(`${request.method()} ${request.url()} - ${request.failure().errorText}`);
-    });
-
-    await sharedPage.waitForTimeout(1000);
-
-    if (failedRequests.length > 0) {
-      console.log('⚠️  Some requests failed:');
-      failedRequests.forEach(req => console.log(`  - ${req}`));
-    } else {
-      console.log('✅ No failed requests detected');
-    }
-
-    // Test passes - errors are logged but not blocking
-    expect(true).toBe(true);
+    // Uncaught page errors (since the page opened) are critical
+    expect(pageErrors, `Uncaught page errors during the run:\n${pageErrors.join('\n')}`).toEqual([]);
   });
 
 });

@@ -132,33 +132,30 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
     });
 
     // 2. Wait for HR data to propagate
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(4000); // deliberate: two HR simulator ticks (updateInterval 2000) before the app loads
 
     // 3. Navigate to fitness app
     console.log('[LEAK-1] Loading fitness app...');
     await page.goto(`${FRONTEND_URL}/fitness`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(3000);
 
     // 4. Navigate to Kids collection (governed content)
     console.log('[LEAK-1] Navigating to Kids collection...');
     const kidsNav = page.locator('.fitness-navbar button.nav-item', { hasText: 'Kids' });
     await expect(kidsNav).toBeVisible({ timeout: 10000 });
     await kidsNav.click();
-    await page.waitForTimeout(2000);
 
     // 5. Click first show
     console.log('[LEAK-1] Clicking first show...');
     const showTile = page.locator('.show-card[data-testid="show-card"]').first();
     await expect(showTile, 'No show tiles found').toBeVisible({ timeout: 10000 });
     await showTile.click();
-    await page.waitForTimeout(2000);
 
     // 6. Start video playback (double-tap on episode)
     console.log('[LEAK-1] Starting video playback...');
     const episodeThumb = page.locator('.episode-card .episode-thumbnail').first();
     await expect(episodeThumb, 'No episode thumbnails found').toBeVisible({ timeout: 10000 });
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // deliberate: the first tap may only scroll the card into view; let the scroll settle before the play tap
     await episodeThumb.dispatchEvent('pointerdown');
 
     // Log if using DASH or native video
@@ -172,15 +169,14 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
     // 7. Wait for governance to unlock (with 120bpm HR)
     console.log('[LEAK-1] Waiting for governance to unlock...');
     const lockOverlay = page.locator('.governance-overlay');
-    try {
-      await expect(lockOverlay).toBeHidden({ timeout: 30000 });
-      console.log('[LEAK-1] Governance unlocked - video should play');
-    } catch (e) {
-      console.log('[LEAK-1] WARNING: Governance still locked after 30s');
-    }
+    await expect(lockOverlay, 'Governance still locked after 30s with a simulated 120bpm rider').toBeHidden({ timeout: 30000 });
+    console.log('[LEAK-1] Governance unlocked - video should play');
 
-    // Wait a bit more for video to actually start
-    await page.waitForTimeout(3000);
+    // Wait for a loaded video element to actually be playing
+    await expect.poll(() => page.evaluate(() => {
+      const v = Array.from(document.querySelectorAll('video')).find(el => el.readyState > 0);
+      return !!v && !v.paused;
+    }), { timeout: 30000, message: 'No video started playing after governance unlocked' }).toBe(true);
 
     // Check video status (comprehensive) - find the WORKING video (readyState > 0)
     const videoState = await page.evaluate(() => {
@@ -214,18 +210,7 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
     });
     console.log(`[LEAK-1] Video state: ${JSON.stringify(videoState, null, 2)}`);
 
-    if (!videoState.videoPlaying) {
-      console.log('[LEAK-1] WARNING: Video not playing - attempting to play the working video...');
-      await page.evaluate(() => {
-        const videos = document.querySelectorAll('video');
-        // Play the working video (readyState > 0)
-        const workingVideo = Array.from(videos).find(v => v.readyState > 0);
-        if (workingVideo) {
-          workingVideo.play().catch(e => console.log('[Play error]', e.message));
-        }
-      });
-      await page.waitForTimeout(2000);
-    }
+    expect(videoState.videoPlaying, `Video is not playing before the soak: ${JSON.stringify(videoState.error)}`).toBe(true);
 
     // 8. Capture baselines AFTER video starts
     console.log('[LEAK-1] Capturing baselines...');
@@ -249,7 +234,7 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
       const waitTime = Math.min(statusInterval, durationSec - i * statusInterval);
       if (waitTime <= 0) break;
 
-      await page.waitForTimeout(waitTime * 1000);
+      await page.waitForTimeout(waitTime * 1000); // deliberate: measured soak duration
 
       // Log progress
       const elapsed = (i + 1) * statusInterval;
@@ -300,10 +285,7 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
 
       // Check if page crashed
       const pageAlive = await page.evaluate(() => true).catch(() => false);
-      if (!pageAlive) {
-        console.log(`[LEAK-1] PAGE CRASHED at ${elapsed}s!`);
-        break;
-      }
+      expect(pageAlive, `[LEAK-1] page crashed at ${elapsed}s`).toBe(true);
     }
 
     // 8. Stop sampling and capture final state
@@ -367,7 +349,7 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
 
     // Navigate fresh
     await page.goto(`${FRONTEND_URL}/fitness`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: let mount-time timers settle before the timer/heap baseline
 
     // Capture baseline
     await profiler.captureBaseline();
@@ -386,13 +368,13 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
         users: { alice: { hr: 120, variance: 5 } }
       });
 
-      await page.waitForTimeout(8000); // Let session start
+      await page.waitForTimeout(8000); // deliberate: HR simulator ticks long enough for a session to start
 
       // Stop HR
       simulator.stopSimulation();
       console.log(`[LEAK-2] Cycle ${i + 1}/${cycles} - Stopped HR`);
 
-      await page.waitForTimeout(5000); // Let session end
+      await page.waitForTimeout(5000); // deliberate: HR silence long enough for the session to end
 
       // Check timer count
       const stats = await timerTracker.getCurrentStats();
@@ -445,7 +427,7 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
 
     // Navigate fresh
     await page.goto(`${FRONTEND_URL}/fitness`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: let mount-time timers settle before the timer/heap baseline
 
     // Baseline
     await profiler.captureBaseline();
@@ -467,7 +449,7 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
     const checkpoints = [30, 60, 90, 120];
     for (const checkpoint of checkpoints) {
       if (checkpoint > durationSec) break;
-      await page.waitForTimeout(30000);
+      await page.waitForTimeout(30000); // deliberate: measured soak checkpoint interval
 
       const stats = await timerTracker.getCurrentStats();
       const growth = profiler.getTotalGrowth();
@@ -519,11 +501,11 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
       users: { alice: { hr: 120, variance: 5 } }
     });
 
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: HR simulator ticks before the app loads
 
     // Navigate to fitness
     await page.goto(`${FRONTEND_URL}/fitness`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(5000);
+    await page.waitForTimeout(5000); // deliberate: let the session and mount-time timers settle before the baseline
 
     // Baseline
     await profiler.captureBaseline();
@@ -535,18 +517,18 @@ test.describe.serial('FitnessSession Memory Leak Detection', () => {
       console.log(`[LEAK-4] Navigation ${i + 1}/${navigations}`);
 
       // Try to navigate to different sections (if available)
-      const navButtons = await page.locator('.fitness-navbar button.nav-item').all();
-      if (navButtons.length > 1) {
-        const targetIdx = (i % (navButtons.length - 1)) + 1; // Cycle through non-first
-        await navButtons[targetIdx].click().catch(() => {});
-        await page.waitForTimeout(3000);
-      }
+      const navItems = page.locator('.fitness-navbar button.nav-item');
+      await expect(navItems.nth(1), 'Fitness navbar needs at least two nav items to navigate between views').toBeVisible({ timeout: 10000 });
+      const navButtons = await navItems.all();
+      const targetIdx = (i % (navButtons.length - 1)) + 1; // Cycle through non-first
+      await navButtons[targetIdx].click();
+      await page.waitForTimeout(3000); // deliberate: dwell on the view so its timers run (navigation churn)
 
       // Navigate away and back
       await page.goto(`${FRONTEND_URL}/`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(2000); // deliberate: dwell away from fitness (unmount churn)
       await page.goto(`${FRONTEND_URL}/fitness`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(3000);
+      await page.waitForTimeout(3000); // deliberate: dwell after remount before reading timer counts
 
       const stats = await timerTracker.getCurrentStats();
       console.log(`[LEAK-4] After nav ${i + 1} - Timers: ${stats.activeIntervals}`);

@@ -37,14 +37,14 @@ async function startAndRide(page, bikes) {
   let phase = await phaseOf(page);
   while (Date.now() < by && phase !== 'racing') {
     for (const id of bikes) await setRpm(page, id, 85);
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(250); // deliberate: cadence simulator tick, the bikes keep pedalling until the race screen
     phase = await phaseOf(page);
   }
   expect(phase, 'reached the race screen').toBe('racing');
   await expect(page.getByTestId('cycle-race-screen')).toBeVisible({ timeout: 10000 });
   for (let i = 0; i < 6; i++) {
     for (const id of bikes) await setRpm(page, id, 85);
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(1000); // deliberate: cadence simulator tick, a few seconds of riding for real distance
   }
 }
 
@@ -91,7 +91,8 @@ test.describe('Cycle Game — race menu', () => {
     // A tap inside the guard window does nothing.
     await page.getByTestId('race-menu-end').click();
     expect(await phaseOf(page), 'a tap inside the guard did not end the race').toBe('racing');
-    await page.waitForTimeout(GUARD_MS + 200);
+    // The guard arms after GUARD_MS: the item drops aria-disabled (RaceMenu.jsx).
+    await expect(page.getByTestId('race-menu-end')).not.toHaveAttribute('aria-disabled', 'true', { timeout: GUARD_MS + 2000 });
     await page.getByTestId('race-menu-end').click();
 
     await expect(page.getByTestId('race-results')).toBeVisible({ timeout: 15000 });
@@ -118,7 +119,7 @@ test.describe('Cycle Game — race menu', () => {
     const discardedId = second.data.raceId;
 
     await page.getByTestId('race-menu-open').click();
-    await page.waitForTimeout(GUARD_MS + 200);
+    await expect(page.getByTestId('race-menu-discard')).not.toHaveAttribute('aria-disabled', 'true', { timeout: GUARD_MS + 2000 });
     await page.getByTestId('race-menu-discard').click();
 
     await expect(page.getByTestId('cycle-game-home')).toBeVisible({ timeout: 15000 });
@@ -126,7 +127,7 @@ test.describe('Cycle Game — race menu', () => {
     await waitForCycleEvent('cycle_game.cancelled', (e) => e.data?.raceId === discardedId, { timeoutMs: 15000, since });
 
     // Give a (wrong) save time to land before checking that none did.
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: negative check, a wrong save gets time to land
     const events = readCycleGameEvents().filter((e) => eventTime(e) >= since);
     expect(events.some((e) => e.event === 'cycle_game.race_saved' && e.data?.raceId === discardedId),
       'a discarded race is never saved').toBe(false);

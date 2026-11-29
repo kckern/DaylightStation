@@ -80,8 +80,20 @@ test.describe('Seek Overlay Position Display', () => {
         return (text && text !== '' && text !== '0:00') ? text : null;
       }, { timeout: 5000 });
       displayedText = await handle.jsonValue();
-    } catch {
-      console.log('Loading overlay did not appear — seek completed within grace period. PASS (grace working).');
+    } catch (e) {
+      // No overlay within 5s is legitimate only if the seek finished inside the
+      // grace period. Prove that instead of passing on silence: playback must now
+      // be at the target, not where it was before the click.
+      if (!/Timeout/i.test(e.message)) throw e;
+      const after = await page.evaluate(() => {
+        const el = document.querySelector('dash-video') || document.querySelector('video');
+        return el ? el.currentTime : null;
+      });
+      expect(after, 'no media element after the seek').not.toBeNull();
+      expect(
+        Math.abs(after - targetTime),
+        `No loading overlay appeared and playback is at ${after?.toFixed(1)}s, not the seek target ${targetTime.toFixed(1)}s`
+      ).toBeLessThan(Math.abs(after - preSeek.currentTime));
       return;
     }
 

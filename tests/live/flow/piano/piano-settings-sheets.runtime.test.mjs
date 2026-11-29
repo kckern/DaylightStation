@@ -15,7 +15,9 @@ const PANEL = '.piano-tsheet--canvas .piano-tsheet__panel';
 async function noOverflow(page, name) {
   const panel = page.locator(PANEL);
   await expect(panel).toBeVisible();
-  await page.waitForTimeout(250); // let art images and fonts settle before measuring
+  // Art images and fonts settle before measuring: wait until both have landed.
+  await page.waitForFunction((sel) => document.fonts.status === 'loaded'
+    && [...document.querySelectorAll(`${sel} img`)].every((img) => img.complete), PANEL);
   const sizes = await panel.evaluate((el) => ({ sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth }));
   await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: false });
   expect(sizes.sh, `${name} scrolls vertically`).toBe(sizes.ch);
@@ -81,7 +83,7 @@ test.describe('piano settings sheets', () => {
     const box = await page.locator(CHIP).boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(700); // deliberate: a long-press is a held pointer (550 ms+ opens Maintenance)
     await page.mouse.up();
     await expect(page.getByRole('dialog', { name: 'Piano maintenance' })).toBeVisible();
     await noOverflow(page, '5-maintenance-idle');
@@ -97,7 +99,7 @@ test.describe('piano settings sheets', () => {
 
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(700); // deliberate: a long-press is a held pointer (550 ms+ opens Maintenance)
     await page.mouse.up();
     await expect(page.getByRole('button', { name: arm[0] })).toBeVisible(); // not armed after reopen
     await page.getByRole('button', { name: 'Diagnostics' }).click();

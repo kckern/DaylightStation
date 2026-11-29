@@ -287,21 +287,13 @@ test.describe('Fitness Happy Path', () => {
     // Check if Plex content API is available (test list endpoint with a known collection ID)
     // Use the first collection ID from nav_items if available
     const firstCollection = navItems.find(item => item.type === 'plex_collection');
-    if (firstCollection) {
-      const collectionId = firstCollection.target?.collection_id;
-      try {
-        const contentCheck = await request.get(`${API_URL}/api/v1/info/plex/${collectionId}`);
-        const contentData = await contentCheck.json().catch(() => ({}));
-        plexContentAvailable = contentCheck.ok() && !contentData.error;
-        console.log(`Plex content available: ${plexContentAvailable}${!plexContentAvailable ? ` (${contentData.error || 'API error'} - will skip content tests)` : ''}`);
-      } catch {
-        plexContentAvailable = false;
-        console.log('Plex content not available (will skip content tests)');
-      }
-    } else {
-      plexContentAvailable = false;
-      console.log('No Plex collections in config (will skip content tests)');
-    }
+    expect(firstCollection, 'No plex_collection nav item in the fitness config (fitness.plex.nav_items)').toBeTruthy();
+    const collectionId = firstCollection.target?.collection_id;
+    const contentCheck = await request.get(`${API_URL}/api/v1/info/plex/${collectionId}`);
+    const contentData = await contentCheck.json().catch(() => ({}));
+    plexContentAvailable = contentCheck.ok() && !contentData.error;
+    console.log(`Plex content available: ${plexContentAvailable}`);
+    expect(plexContentAvailable, `Plex content API failed for collection ${collectionId}: ${contentData.error || `HTTP ${contentCheck.status()}`}`).toBe(true);
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -329,11 +321,7 @@ test.describe('Fitness Happy Path', () => {
   // TEST 3: Click collection → shows appear
   // ═══════════════════════════════════════════════════════════════════════════
   test('collection click loads shows', async () => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content API not available (missing auth config)');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
     // Find a plex collection button (skip Home, Session, and other plugins)
     // Look for typical fitness collection names
@@ -368,7 +356,6 @@ test.describe('Fitness Happy Path', () => {
 
     console.log(`Clicking collection: ${collectionName}`);
     await targetButton.click();
-    await sharedPage.waitForTimeout(2000);
 
     // Show cards should appear (proves content API works)
     const showCard = sharedPage.locator('.show-card').first();
@@ -382,11 +369,7 @@ test.describe('Fitness Happy Path', () => {
   // TEST 4: Click show → episodes appear
   // ═══════════════════════════════════════════════════════════════════════════
   test('show click loads episodes', async () => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content API not available');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
     // Click first show card
     const showCard = sharedPage.locator('.show-card').first();
@@ -394,7 +377,6 @@ test.describe('Fitness Happy Path', () => {
     console.log(`Clicking show: ${showTitle}`);
 
     await showCard.click();
-    await sharedPage.waitForTimeout(3000);
 
     // Episode cards should appear (proves show/episode API works)
     const episodeCard = sharedPage.locator('.episode-card').first();
@@ -408,11 +390,7 @@ test.describe('Fitness Happy Path', () => {
   // TEST 5: Click episode → video appears
   // ═══════════════════════════════════════════════════════════════════════════
   test('episode click starts video', async () => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content API not available');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
     // Use data-testid for more reliable targeting
     const episodeThumbnail = sharedPage.locator('[data-testid="episode-thumbnail"]').first();
@@ -439,8 +417,8 @@ test.describe('Fitness Happy Path', () => {
       el.dispatchEvent(clickEvent);
     });
 
-    // Wait for navigation/state change
-    await sharedPage.waitForTimeout(2000);
+    // Wait for navigation; when the click does not navigate, the direct-navigation fallback below takes over
+    await sharedPage.waitForURL((url) => url.toString() !== urlBefore, { timeout: 5000 }).catch(() => {});
 
     // Check if URL changed (indicates navigation to player)
     const urlAfter = sharedPage.url();
@@ -509,11 +487,7 @@ test.describe('Fitness Happy Path', () => {
   // NOTE: This test may skip in headless Chrome due to DASH codec limitations
   // ═══════════════════════════════════════════════════════════════════════════
   test('video plays and advances', async () => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content API not available');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
     // Helper to get video state from either dash-video or regular video
     const getVideoState = async () => {
@@ -553,14 +527,13 @@ test.describe('Fitness Happy Path', () => {
     }
     console.log(`Video type: ${state.type}, readyState: ${state.readyState}`);
 
-    // Check if video failed to initialize (common in headless Chrome with DASH)
-    // readyState 0 means HAVE_NOTHING - the video never loaded
-    if (state.readyState === 0) {
-      console.log('Video readyState is 0 (HAVE_NOTHING) - DASH playback likely not supported in headless mode');
-      console.log('Skipping playback test - player UI validation already passed in test 5');
-      test.skip();
-      return;
-    }
+    // readyState 0 means HAVE_NOTHING - the video never loaded. That is a real
+    // playback failure to investigate, not a headless-codec excuse (see CLAUDE.md).
+    await expect.poll(async () => (await getVideoState())?.readyState ?? 0, {
+      timeout: 15000,
+      message: 'Video never loaded (readyState stayed 0 / HAVE_NOTHING)'
+    }).toBeGreaterThan(0);
+    state = await getVideoState();
 
     // Try to play if paused
     if (state.paused) {
@@ -577,19 +550,18 @@ test.describe('Fitness Happy Path', () => {
         const v = document.querySelector('video');
         if (v) v.play().catch(() => {});
       });
-      await sharedPage.waitForTimeout(1000);
     }
 
     // Wait for frontend to log FPS (it logs every 5 seconds)
     console.log('Waiting for render FPS to be logged...');
-    await sharedPage.waitForTimeout(6000);
+    await sharedPage.waitForTimeout(6000); // deliberate: the frontend logs render FPS on a 5 s cadence
 
     // Monitor playback for 5 seconds
     const startTime = state.currentTime || 0;
     let playingCount = 0;
 
     for (let i = 0; i < 5; i++) {
-      await sharedPage.waitForTimeout(1000);
+      await sharedPage.waitForTimeout(1000); // deliberate: 1 s playback sampling interval
       state = await getVideoState();
       if (!state) break;
 
@@ -631,28 +603,16 @@ test.describe('Fitness Happy Path', () => {
   // TEST 7: Direct play with curated test data (validates Plex proxy with known-good episode)
   // ═══════════════════════════════════════════════════════════════════════════
   test('direct play with test data', async ({ request }) => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content API not available');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
-    if (!plexTestData) {
-      console.log('No plex test data available, skipping direct play test');
-      test.skip();
-      return;
-    }
+    expect(plexTestData, 'No plex test sample from testDataService (getTestSample("plex")); configure the curated plex test data').toBeTruthy();
 
     const episodeId = plexTestData.id;
     console.log(`Testing direct play with episode: ${episodeId}`);
 
     // First validate the episode exists via API
     const infoResponse = await request.get(`${API_URL}/api/v1/info/plex/${episodeId}`);
-    if (!infoResponse.ok()) {
-      console.log(`Episode ${episodeId} not available (${infoResponse.status()}), skipping`);
-      test.skip();
-      return;
-    }
+    expect(infoResponse.ok(), `Curated test episode ${episodeId} is not available (HTTP ${infoResponse.status()}); update the plex test sample`).toBe(true);
 
     const episodeInfo = await infoResponse.json();
     console.log(`Episode info: ${episodeInfo.title || episodeId}`);
@@ -677,8 +637,8 @@ test.describe('Fitness Happy Path', () => {
     await expect(sharedPage.locator('.fitness-player-footer')).toBeVisible({ timeout: 15000 });
     console.log('Fitness player footer visible');
 
-    // Give video element time to mount
-    await sharedPage.waitForTimeout(2000);
+    // Wait for the video element to mount
+    await sharedPage.waitForFunction(() => !!document.querySelector('dash-video, video'), null, { timeout: 10000 });
 
     // Check for video elements and their state via evaluate (more reliable than locators for custom elements)
     const videoInfo = await sharedPage.evaluate(() => {
@@ -733,7 +693,11 @@ test.describe('Fitness Happy Path', () => {
           if (internalVideo) internalVideo.play().catch(() => {});
         }
       });
-      await sharedPage.waitForTimeout(2000);
+      await expect.poll(() => sharedPage.evaluate(() => {
+        const dashVideo = document.querySelector('dash-video');
+        const v = dashVideo && (dashVideo.video || dashVideo.media || dashVideo.shadowRoot?.querySelector('video'));
+        return !!v && (v.readyState >= 1 || !v.paused);
+      }), { timeout: 10000 }).toBe(true);
 
       // Re-check state after attempting play
       const finalState = await sharedPage.evaluate(() => {
@@ -760,7 +724,6 @@ test.describe('Fitness Happy Path', () => {
     // Navigate to fitness app if not already there
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`);
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -811,14 +774,15 @@ test.describe('Fitness Happy Path', () => {
     await sim.startAutoSession(device.deviceId, { duration: 30 });
 
     // Should start in warmup (cool → active range)
-    await sharedPage.waitForTimeout(3000);
+    await expect.poll(async () => (await sim.getDevices()).find(x => x.deviceId === device.deviceId)?.autoMode, {
+      timeout: 5000
+    }).toBe('session');
     let state = await sim.getDevices();
     let d = state.find(x => x.deviceId === device.deviceId);
-    console.log(`After 3s: ${d.currentHR} bpm (${d.currentZone})`);
-    expect(d.autoMode).toBe('session');
+    console.log(`Auto session started: ${d.currentHR} bpm (${d.currentZone})`);
 
     // Wait and check progression
-    await sharedPage.waitForTimeout(5000);
+    await sharedPage.waitForTimeout(5000); // deliberate: let the auto session advance through simulator ticks
     state = await sim.getDevices();
     d = state.find(x => x.deviceId === device.deviceId);
     console.log(`After 8s: ${d.currentHR} bpm (${d.currentZone})`);
@@ -846,45 +810,35 @@ test.describe('Fitness Happy Path', () => {
     console.log('All devices activated');
 
     // Wait for warmup, then trigger challenge
-    await sharedPage.waitForTimeout(4000);
+    await sharedPage.waitForTimeout(4000); // deliberate: governance warmup phase is 3 s
 
     const challengeResult = await sim.triggerChallenge({ targetZone: 'hot' });
     expect(challengeResult.ok).toBe(true);
     console.log('Challenge triggered');
 
-    // When delegated to real GovernanceEngine, the challenge may be rejected
-    // if the current media is not in the governed set (governance.evaluate.media_not_governed).
-    // Poll for the state but handle the "not governed" case gracefully.
-    let state = null;
-    for (let i = 0; i < 6; i++) {
-      await sharedPage.waitForTimeout(500);
-      state = await sim.getGovernanceState();
-      if (state.activeChallenge) break;
+    // When delegated to real GovernanceEngine, the challenge is rejected if the current
+    // media is not in the governed set (governance.evaluate.media_not_governed). The
+    // override is meant to enable challenges on ANY content, so that is a failure here.
+    await expect.poll(async () => !!(await sim.getGovernanceState()).activeChallenge, {
+      timeout: 5000,
+      message: `No active challenge after trigger (delegated=${!!challengeResult.delegated}; a delegated challenge is rejected when the media is not governed)`
+    }).toBe(true);
+    const state = await sim.getGovernanceState();
+    expect(state.activeChallenge, 'Challenge should be active after trigger').not.toBeNull();
+    expect(state.activeChallenge.targetZone).toBe('hot');
+
+    // Move all devices to target zone
+    for (const d of devices) {
+      await sim.setZone(d.deviceId, 'hot');
     }
 
-    if (!state.activeChallenge && challengeResult.delegated) {
-      // Real GovernanceEngine rejected challenge (media not governed) — this is expected
-      // when the test runs on non-fitness content. Verify delegation worked correctly.
-      console.log('Challenge delegated to real engine but media not governed — skipping challenge assertions');
-      const realState = await sharedPage.evaluate(() => window.__fitnessGovernance);
-      console.log(`Real engine state: phase=${realState?.phase}, activeChallenge=${realState?.activeChallenge}`);
-    } else {
-      expect(state.activeChallenge, 'Challenge should be active after trigger').not.toBeNull();
-      expect(state.activeChallenge.targetZone).toBe('hot');
+    // Complete challenge successfully
+    await sim.completeChallenge(true);
 
-      // Move all devices to target zone
-      for (const d of devices) {
-        await sim.setZone(d.deviceId, 'hot');
-      }
-
-      // Complete challenge successfully
-      await sim.completeChallenge(true);
-
-      // Verify win recorded
-      const finalState = await sim.getGovernanceState();
-      expect(finalState.stats.challengesWon).toBeGreaterThan(0);
-      console.log(`Challenge completed. Wins: ${finalState.stats.challengesWon}`);
-    }
+    // Verify win recorded
+    const finalState = await sim.getGovernanceState();
+    expect(finalState.stats.challengesWon).toBeGreaterThan(0);
+    console.log(`Challenge completed. Wins: ${finalState.stats.challengesWon}`);
 
     // Cleanup
     await sim.disableGovernance();
@@ -901,8 +855,8 @@ test.describe('Fitness Happy Path', () => {
     // Ensure we're on the fitness app so PersistenceManager is loaded
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
+    await sharedPage.waitForFunction(() => !!window.__fitnessSession?._persistenceManager, null, { timeout: 15000 });
 
     // Run validation directly in the browser with both key formats
     const results = await sharedPage.evaluate(() => {
@@ -1096,7 +1050,6 @@ test.describe('Fitness Happy Path', () => {
   test('render update rate stays below threshold during simulation', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -1115,7 +1068,7 @@ test.describe('Fitness Happy Path', () => {
       return { timestamp: Date.now(), forceUpdateCount: stats?.forceUpdateCount ?? null };
     });
 
-    await sharedPage.waitForTimeout(10000);
+    await sharedPage.waitForTimeout(10000); // deliberate: 10 s measurement window
 
     const endStats = await sharedPage.evaluate(() => {
       const stats = typeof window.__fitnessRenderStats === 'function'
@@ -1126,21 +1079,18 @@ test.describe('Fitness Happy Path', () => {
 
     await sim.stopAll();
 
-    if (startStats.forceUpdateCount != null && endStats.forceUpdateCount != null) {
-      const elapsed = (endStats.timestamp - startStats.timestamp) / 1000;
-      const updates = endStats.forceUpdateCount - startStats.forceUpdateCount;
-      const rate = updates / elapsed;
-      console.log(`Force update rate: ${rate.toFixed(1)}/sec over ${elapsed.toFixed(1)}s (${updates} updates)`);
+    expect(startStats.forceUpdateCount, 'window.__fitnessRenderStats (FitnessContext) is not exposed').not.toBeNull();
+    expect(endStats.forceUpdateCount, 'window.__fitnessRenderStats (FitnessContext) is not exposed').not.toBeNull();
 
-      // With 250ms throttle, max should be ~4/sec. Allow headroom for circuit breaker resets.
-      expect(rate).toBeLessThan(10); // Was ~47/sec before fix
-    } else {
-      // If render stats not exposed, check dev.log for render_thrashing warnings
-      const logContent = readDevLog(testLogPosition);
-      const thrashingWarnings = logContent.split('\n').filter(l => l.includes('render_thrashing'));
-      console.log(`Render thrashing warnings in log: ${thrashingWarnings.length}`);
-      expect(thrashingWarnings.length).toBeLessThan(5);
-    }
+    // __fitnessRenderStats() resets its counters on every read, so the end read
+    // is already the count for the window since the start read.
+    const elapsed = (endStats.timestamp - startStats.timestamp) / 1000;
+    const updates = endStats.forceUpdateCount;
+    const rate = updates / elapsed;
+    console.log(`Force update rate: ${rate.toFixed(1)}/sec over ${elapsed.toFixed(1)}s (${updates} updates)`);
+
+    // With 250ms throttle, max should be ~4/sec. Allow headroom for circuit breaker resets.
+    expect(rate).toBeLessThan(10); // Was ~47/sec before fix
   });
 
   // ═══════════════════════════════════════════════════════════════
@@ -1149,11 +1099,7 @@ test.describe('Fitness Happy Path', () => {
   // Fix: Validate playhead advancement before showing overlay
   // ═══════════════════════════════════════════════════════════════
   test('no phantom stall overlays during playback with simulation', async () => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content not available');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
     const sim = new FitnessSimHelper(sharedPage);
     await sim.waitForController();
@@ -1162,7 +1108,7 @@ test.describe('Fitness Happy Path', () => {
     await sim.activateAll('active');
 
     // Let video play for 15 seconds with HR simulation active
-    await sharedPage.waitForTimeout(15000);
+    await sharedPage.waitForTimeout(15000); // deliberate: 15 s playback soak with HR traffic
 
     // Check dev.log for phantom stall events
     const logContent = readDevLog(testLogPosition);
@@ -1187,7 +1133,6 @@ test.describe('Fitness Happy Path', () => {
   test('challenge feasibility prevents unwinnable hot challenges', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -1195,6 +1140,7 @@ test.describe('Fitness Happy Path', () => {
 
     // Put all devices in cool zone (far from hot)
     // Must send 4+ readings per device to get past the startup discard (first 3 discarded)
+    // deliberate: the 500 ms gaps make each push a separate HR reading (startup discard counts readings)
     await sim.activateAll('cool');
     await sharedPage.waitForTimeout(500);
     await sim.activateAll('cool');
@@ -1206,7 +1152,10 @@ test.describe('Fitness Happy Path', () => {
     await sim.waitForActiveCount(devices.length, 5000);
 
     // Wait for profiles to be built from HR data, then verify user resolution
-    await sharedPage.waitForTimeout(2000);
+    await expect.poll(async () => {
+      const p = await sim.getParticipantProfiles();
+      return p.resolvedCount > 0 && p.unresolvedCount === 0;
+    }, { timeout: 10000, message: 'Participant profiles never all resolved from HR data' }).toBe(true);
     const profileStatus = await sim.getParticipantProfiles();
     console.log(`Profile resolution: ${profileStatus.resolvedCount}/${profileStatus.total} resolved, ${profileStatus.unresolvedCount} unresolved`);
     for (const [id, p] of Object.entries(profileStatus.profiles || {})) {
@@ -1236,11 +1185,11 @@ test.describe('Fitness Happy Path', () => {
     });
 
     // Wait for warmup phase to pass
-    await sharedPage.waitForTimeout(3000);
+    await sharedPage.waitForTimeout(3000); // deliberate: governance warmup phase is 2 s
 
     // Trigger a hot challenge — should be downgraded or skipped
     const challengeResult = await sim.triggerChallenge({ targetZone: 'hot' });
-    await sharedPage.waitForTimeout(2000);
+    await sharedPage.waitForTimeout(2000); // deliberate: either outcome (downgraded or skipped) is valid, so there is no single state to wait for
 
     const state = await sim.getGovernanceState();
 
@@ -1274,7 +1223,6 @@ test.describe('Fitness Happy Path', () => {
   test('chart does not spam console.warn during session', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     // Capture console.warn count during a 10-second simulation
@@ -1295,7 +1243,7 @@ test.describe('Fitness Happy Path', () => {
     await sim.waitForController();
     await sim.activateAll('active');
 
-    await sharedPage.waitForTimeout(10000);
+    await sharedPage.waitForTimeout(10000); // deliberate: 10 s measurement window
 
     sharedPage.off('console', warnHandler);
     await sim.stopAll();
@@ -1316,7 +1264,6 @@ test.describe('Fitness Happy Path', () => {
   test('governance phases transition correctly', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -1338,7 +1285,7 @@ test.describe('Fitness Happy Path', () => {
     await sim.waitForActiveCount(devices.length, 5000);
 
     // Wait for warmup + transition
-    await sharedPage.waitForTimeout(4000);
+    await sharedPage.waitForTimeout(4000); // deliberate: governance warmup phase is 2 s, then the transition
 
     state = await sim.getGovernanceState();
     console.log(`After activation + warmup: phase=${state.phase}`);
@@ -1352,7 +1299,7 @@ test.describe('Fitness Happy Path', () => {
     }
 
     // Wait for warning grace period + lock
-    await sharedPage.waitForTimeout(8000);
+    await sharedPage.waitForTimeout(8000); // deliberate: warning grace period + lock
 
     state = await sim.getGovernanceState();
     console.log(`After dropping to cool: phase=${state.phase}`);
@@ -1366,7 +1313,7 @@ test.describe('Fitness Happy Path', () => {
     for (const d of devices) {
       await sim.setZone(d.deviceId, 'active');
     }
-    await sharedPage.waitForTimeout(3000);
+    await sharedPage.waitForTimeout(3000); // deliberate: phase is only logged here; no asserted state to wait for
 
     state = await sim.getGovernanceState();
     console.log(`After returning to active: phase=${state.phase}`);
@@ -1382,7 +1329,6 @@ test.describe('Fitness Happy Path', () => {
   test('challenge lifecycle completes when participants reach target zone', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -1399,45 +1345,39 @@ test.describe('Fitness Happy Path', () => {
     });
 
     // Wait for warmup
-    await sharedPage.waitForTimeout(3000);
+    await sharedPage.waitForTimeout(3000); // deliberate: governance warmup phase is 2 s
 
     // Trigger a warm challenge (achievable from current zone)
     const challengeResult = await sim.triggerChallenge({ targetZone: 'warm' });
     console.log(`Challenge trigger result: ${JSON.stringify(challengeResult)}`);
 
     // Wait for challenge to activate
-    await sharedPage.waitForTimeout(2000);
+    await expect.poll(async () => !!(await sim.getGovernanceState()).activeChallenge, {
+      timeout: 5000,
+      message: `No active challenge after triggering an achievable warm challenge (delegated=${!!challengeResult.delegated}; a delegated challenge is rejected when the media is not governed)`
+    }).toBe(true);
     let state = await sim.getGovernanceState();
 
-    if (!state.activeChallenge && challengeResult.delegated) {
-      console.log('Challenge delegated but media not governed — skipping lifecycle assertions');
-      await sim.disableGovernance();
-      await sim.stopAll();
-      return;
+    console.log(`Active challenge: zone=${state.activeChallenge.targetZone}, required=${state.activeChallenge.requiredCount}`);
+
+    // Move all devices to target zone
+    for (const d of devices) {
+      await sim.setZone(d.deviceId, state.activeChallenge.targetZone);
     }
 
-    if (state.activeChallenge) {
-      console.log(`Active challenge: zone=${state.activeChallenge.targetZone}, required=${state.activeChallenge.requiredCount}`);
-
-      // Move all devices to target zone
-      for (const d of devices) {
-        await sim.setZone(d.deviceId, state.activeChallenge.targetZone);
-      }
-
-      // Wait for zone to register and challenge to evaluate
-      await sharedPage.waitForTimeout(3000);
-
-      // Complete the challenge
-      await sim.completeChallenge(true);
-
-      const finalState = await sim.getGovernanceState();
-      console.log(`After completion: wins=${finalState.stats?.challengesWon}, losses=${finalState.stats?.challengesLost}`);
-
-      // Should have recorded the win
-      expect(finalState.stats?.challengesWon).toBeGreaterThan(0);
-    } else {
-      console.log('No active challenge (may have been skipped for feasibility)');
+    // Wait for each zone to register
+    for (const d of devices) {
+      await sim.waitForZone(d.deviceId, state.activeChallenge.targetZone);
     }
+
+    // Complete the challenge
+    await sim.completeChallenge(true);
+
+    const finalState = await sim.getGovernanceState();
+    console.log(`After completion: wins=${finalState.stats?.challengesWon}, failed=${finalState.stats?.challengesFailed}`);
+
+    // Should have recorded the win
+    expect(finalState.stats?.challengesWon).toBeGreaterThan(0);
 
     await sim.disableGovernance();
     await sim.stopAll();
@@ -1450,7 +1390,6 @@ test.describe('Fitness Happy Path', () => {
   test('challenge fails when participants cannot reach target zone', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -1466,19 +1405,14 @@ test.describe('Fitness Happy Path', () => {
       challenges: { enabled: true, interval: 10, duration: 10 } // short duration
     });
 
-    await sharedPage.waitForTimeout(3000);
+    await sharedPage.waitForTimeout(3000); // deliberate: governance warmup phase is 2 s
 
     // Trigger warm challenge but keep devices in cool (don't meet it)
     await sim.triggerChallenge({ targetZone: 'warm' });
-    await sharedPage.waitForTimeout(1000);
-
-    let state = await sim.getGovernanceState();
-    if (!state.activeChallenge) {
-      console.log('No challenge activated (may be feasibility-skipped or media not governed)');
-      await sim.disableGovernance();
-      await sim.stopAll();
-      return;
-    }
+    await expect.poll(async () => !!(await sim.getGovernanceState()).activeChallenge, {
+      timeout: 5000,
+      message: 'No challenge activated (feasibility-skipped, or media not governed)'
+    }).toBe(true);
 
     // Drop to cool — won't satisfy the warm challenge
     for (const d of devices) {
@@ -1487,13 +1421,14 @@ test.describe('Fitness Happy Path', () => {
 
     // Wait for challenge to expire (10s duration + buffer)
     console.log('Waiting for challenge to expire...');
-    await sharedPage.waitForTimeout(12000);
+    await sharedPage.waitForTimeout(12000); // deliberate: challenge duration is 10 s
 
     // Force completion as failed
     await sim.completeChallenge(false);
 
     const finalState = await sim.getGovernanceState();
-    console.log(`After expiry: wins=${finalState.stats?.challengesWon}, losses=${finalState.stats?.challengesLost}`);
+    console.log(`After expiry: wins=${finalState.stats?.challengesWon}, failed=${finalState.stats?.challengesFailed}`);
+    expect(finalState.stats?.challengesFailed, 'The unmet challenge should be recorded as failed').toBeGreaterThan(0);
 
     // Check log for challenge failure
     const logContent = readDevLog(testLogPosition);
@@ -1515,7 +1450,6 @@ test.describe('Fitness Happy Path', () => {
   test('device startup does not cause false zone spikes', async () => {
     if (!sharedPage.url().includes('/fitness')) {
       await sharedPage.goto(`${BASE_URL}/fitness`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await sharedPage.waitForTimeout(2000);
     }
 
     const sim = new FitnessSimHelper(sharedPage);
@@ -1523,7 +1457,7 @@ test.describe('Fitness Happy Path', () => {
 
     // Clear all devices to simulate fresh connection
     await sim.clearAllDevices();
-    await sharedPage.waitForTimeout(1000);
+    await sharedPage.waitForTimeout(1000); // deliberate: let the cleared devices drop out before fresh readings
 
     // Check dev.log for startup discard events
     const logPos = getDevLogPosition();
@@ -1533,8 +1467,8 @@ test.describe('Fitness Happy Path', () => {
     if (devices.length === 0) {
       console.log('No devices available after clear — activating all');
       await sim.activateAll('active');
-      await sharedPage.waitForTimeout(3000);
     } else {
+      // deliberate: the 500 ms gaps make each push a separate HR reading
       await sim.setHR(devices[0].deviceId, 160); // Simulate stale high reading
       await sharedPage.waitForTimeout(500);
       await sim.setHR(devices[0].deviceId, 155); // Another stale reading
@@ -1542,22 +1476,15 @@ test.describe('Fitness Happy Path', () => {
       await sim.setHR(devices[0].deviceId, 90);  // Real reading (cool zone)
       await sharedPage.waitForTimeout(500);
       await sim.setHR(devices[0].deviceId, 95);  // 4th reading — should be accepted
-      await sharedPage.waitForTimeout(2000);
     }
 
-    // Check for startup discard log events
-    const logContent = readDevLog(logPos);
-    const discardEvents = logContent.split('\n').filter(l => l.includes('device_startup_discard'));
-    console.log(`Startup discard events: ${discardEvents.length}`);
-
-    // If discard events logged, verify they contain expected fields
-    if (discardEvents.length > 0) {
-      console.log('Sample discard event:', discardEvents[0].slice(0, 150));
-      expect(discardEvents.length).toBeGreaterThanOrEqual(1);
-    } else {
-      // Simulator may bypass the normal device activity path
-      console.log('No discard events (simulator may use direct path)');
-    }
+    // Startup discard log events must reach dev.log
+    const countDiscards = () => readDevLog(logPos).split('\n').filter(l => l.includes('device_startup_discard')).length;
+    await expect.poll(countDiscards, {
+      timeout: 10000,
+      message: 'No device_startup_discard events in dev.log after fresh HR readings'
+    }).toBeGreaterThan(0);
+    console.log(`Startup discard events: ${countDiscards()}`);
 
     await sim.stopAll();
   });
@@ -1567,11 +1494,7 @@ test.describe('Fitness Happy Path', () => {
   // Tests that governance lock/unlock actually affects playback
   // ═══════════════════════════════════════════════════════════════
   test('governance lock pauses video and unlock resumes', async () => {
-    if (!plexContentAvailable) {
-      console.log('Skipping: Plex content not available');
-      test.skip();
-      return;
-    }
+    expect(plexContentAvailable, 'Plex content API is not available (TEST 1 checks /api/v1/info/plex/<first plex_collection nav item>); fix Plex auth/config').toBe(true);
 
     const sim = new FitnessSimHelper(sharedPage);
     await sim.waitForController();
@@ -1587,7 +1510,7 @@ test.describe('Fitness Happy Path', () => {
     });
 
     // Wait for warmup + unlocked
-    await sharedPage.waitForTimeout(4000);
+    await sharedPage.waitForTimeout(4000); // deliberate: governance warmup phase is 2 s, then unlock
 
     // Capture video state before lock
     const beforeLock = await sharedPage.evaluate(() => {
@@ -1602,30 +1525,35 @@ test.describe('Fitness Happy Path', () => {
     }
 
     // Wait for warning grace + lock
-    await sharedPage.waitForTimeout(8000);
-
+    // The sim controller's own phase is warmup/main/cooldown, so read the real GovernanceEngine phase.
+    const enginePhase = () => sharedPage.evaluate(() => window.__fitnessGovernance?.phase ?? null);
+    await expect.poll(enginePhase, {
+      timeout: 20000,
+      message: 'Governance did not lock after all riders dropped to cool (governance may not be active on this content)'
+    }).toBe('locked');
     let state = await sim.getGovernanceState();
-    console.log(`After cool drop: phase=${state.phase}`);
+    console.log(`After cool drop: sim phase=${state.phase}, engine phase=locked`);
 
-    if (state.phase === 'locked') {
-      // Check if video is locked/paused
-      const duringLock = await sharedPage.evaluate(() => {
-        const v = document.querySelector('video');
-        return v ? { paused: v.paused, time: v.currentTime } : null;
-      });
-      console.log(`During lock: paused=${duringLock?.paused}, time=${duringLock?.time?.toFixed(2)}`);
+    // The lock must pause the video
+    const duringLock = await sharedPage.evaluate(() => {
+      const v = document.querySelector('video');
+      return v ? { paused: v.paused, time: v.currentTime } : null;
+    });
+    console.log(`During lock: paused=${duringLock?.paused}, time=${duringLock?.time?.toFixed(2)}`);
+    expect(duringLock, 'No video element during the lock').toBeTruthy();
+    expect(duringLock.paused, 'Video should be paused while governance is locked').toBe(true);
 
-      // Bring devices back to active to unlock
-      for (const d of devices) {
-        await sim.setZone(d.deviceId, 'active');
-      }
-      await sharedPage.waitForTimeout(3000);
-
-      state = await sim.getGovernanceState();
-      console.log(`After return to active: phase=${state.phase}`);
-    } else {
-      console.log(`Phase is ${state.phase}, not locked — governance may not have activated on this content`);
+    // Bring devices back to active to unlock
+    for (const d of devices) {
+      await sim.setZone(d.deviceId, 'active');
     }
+    await expect.poll(enginePhase, {
+      timeout: 15000,
+      message: 'Governance stayed locked after riders returned to active'
+    }).not.toBe('locked');
+
+    state = await sim.getGovernanceState();
+    console.log(`After return to active: phase=${state.phase}`);
 
     await sim.disableGovernance();
     await sim.stopAll();

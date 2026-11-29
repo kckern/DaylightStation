@@ -108,6 +108,7 @@ async function openReceiver(context, request) {
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
       if (await ready()) return receiver;
+      // deliberate: 1s poll interval of a bounded retry loop that reloads the page per attempt
       await receiver.waitForTimeout(1000);
     }
   }
@@ -211,6 +212,7 @@ test.describe('Subtitles and audio language (STEER.12a)', () => {
     expect(mints.some((m) => m.ratingKey === EP1_KEY && m.params.subtitleStreamID === EP1_ENGLISH)).toBe(true);
     expect(Math.abs((await state(request)).position - before)).toBeLessThan(30);
     await expect(subtitles).toHaveText(/Subtitles: English/);
+    // deliberate: burned-in subtitles exist only as pixels; give the re-stream time to show them for the evidence shot
     await receiver.waitForTimeout(6000);
     await shot(receiver, 'steer12a-screen-subtitles-burned');
     await shot(sender, 'steer12a-remote-subtitles-on');
@@ -223,6 +225,7 @@ test.describe('Subtitles and audio language (STEER.12a)', () => {
     expect(ep2Mint?.params?.subtitleStreamID).toBe(EP2_ENGLISH);
     await expect.poll(async () => (await state(request))?.controls?.tracks?.selected?.subtitle, { timeout: 30000 }).toBe(EP2_ENGLISH);
     await expect(subtitles).toHaveText(/Subtitles: English/, { timeout: 15000 });
+    // deliberate: burned-in subtitles exist only as pixels; give the re-stream time to show them for the evidence shot
     await receiver.waitForTimeout(6000);
     await shot(receiver, 'steer12a-next-episode-carries-choice');
 
@@ -310,6 +313,7 @@ test.describe('Subtitles on this device (STEER.12a, phone)', () => {
     await expect.poll(() => mints.some((m) => m.ratingKey === EP1_KEY && m.params.subtitleStreamID === EP1_ENGLISH), { timeout: 30000 }).toBe(true);
     await expect(subtitles).toHaveText(/Subtitles: English/, { timeout: 30000 });
     await expect.poll(() => video.evaluate((el) => !el.paused && el.currentTime > 1).catch(() => false), { timeout: 120000 }).toBe(true);
+    // deliberate: burned-in subtitles exist only as pixels; give them time to show for the evidence shot
     await page.waitForTimeout(5000);
     await shot(page, 'steer12a-this-device-phone');
     await subtitles.click();
@@ -325,7 +329,11 @@ test.describe('Show briefly (PLAY.8a, PLAY.8b)', () => {
   test('a routine camera is shown briefly by default and the programme comes back at its spot, with its queue', async ({ context, request }) => {
     const receiver = await openReceiver(context, request);
     await playOnReceiver(request, receiver, `play=${HOSPITAL}`, HOSPITAL);
-    await receiver.waitForTimeout(4000);
+    // Let the programme get going so "back at its spot" is measured from a real position
+    await expect.poll(async () => {
+      await receiverMedia(receiver); // keeps the receiver page active while waiting
+      return (await state(request))?.position ?? 0;
+    }, { timeout: 30000 }).toBeGreaterThan(3);
     const before = await state(request);
 
     const camera = await routineLoad(request, 'play=camera:doorbell');
@@ -361,6 +369,7 @@ test.describe('Show briefly (PLAY.8a, PLAY.8b)', () => {
     await expect.poll(async () => (await state(request))?.state, { timeout: 15000 }).not.toBe('playing');
     await receiver.getByTestId('screen-brief-close').click();
     await expect(brief).toBeHidden();
+    // deliberate: negative check; the programme must NOT resume within this window after a takeover
     await receiver.waitForTimeout(3000);
     expect((await state(request))?.state).not.toBe('playing');
     await receiver.close();
@@ -369,7 +378,11 @@ test.describe('Show briefly (PLAY.8a, PLAY.8b)', () => {
   test('Show briefly on… from the Media app puts a clip over the programme; closing it from the Remote brings it back', async ({ context, page: sender, request }) => {
     const receiver = await openReceiver(context, request);
     await playOnReceiver(request, receiver, `play=${HOSPITAL}`, HOSPITAL);
-    await receiver.waitForTimeout(3000);
+    // Let the programme get going so "back at its spot" is measured from a real position
+    await expect.poll(async () => {
+      await receiverMedia(receiver); // keeps the receiver page active while waiting
+      return (await state(request))?.position ?? 0;
+    }, { timeout: 30000 }).toBeGreaterThan(2);
     const before = await state(request);
 
     const loads = [];
@@ -486,6 +499,7 @@ test.describe('Music behind a slideshow (PLAY.9a)', () => {
     await shot(sender, 'play9a-stop-asks-keep-music');
     await sender.getByTestId('pf-stop-keep-music').click();
     await expect.poll(async () => (await state(request))?.state, { timeout: 15000 }).toMatch(/^(ready|idle)$/);
+    // deliberate: negative check; the kept music must still be playing after the slideshow has stopped
     await receiver.waitForTimeout(2000);
     expect((await musicAudio(receiver))?.paused).toBe(false);
     expect((await state(request)).controls.musicBehind.state).toBe('playing');

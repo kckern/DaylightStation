@@ -159,14 +159,14 @@ for (const [surface, viewport, isPhone] of surfaces) {
     const input = await openSearch(page, isPhone);
     const scopes = await readLiveScopes(page);
     const selectable = scopes.find((scope) => scope.params != null) ?? scopes[0];
-    test.skip(!selectable, 'Live media config exposes no selectable scope; FIND.1b cannot select a real configured scope.');
+    expect(selectable, 'Live media config exposes no selectable scope; FIND.1b cannot select a real configured scope.').toBeTruthy();
 
     await input.fill(query);
     if (selectable.key !== 'all') await scopeChip(page, isPhone, selectable.key).click();
     await waitForSearchSettled(page);
     await expect.poll(() => resultRows(page, isPhone).count(), { timeout: 20000 }).toBeGreaterThan(0);
     const id = await firstLeafId(page);
-    test.skip(!id, `Live ${selectable.label} search for ${query} returned no leaf result; FIND.1b action parity requires a selectable leaf.`);
+    expect(id, `Live ${selectable.label} search for ${query} returned no leaf result; FIND.1b action parity requires a selectable leaf.`).toBeTruthy();
 
     // A fresh browser has no destination yet ("Choose a screen"): start from This device.
     await setDestination(page, isPhone, null);
@@ -220,7 +220,8 @@ for (const [surface, viewport, isPhone] of surfaces) {
     const scopes = await readLiveScopes(page);
     const all = scopes[0];
     const video = scopes.find((scope) => scope.key === 'video');
-    test.skip(!video, 'Live GET /api/v1/media/config does not expose scope key "video"; configured-scope result filtering cannot be assessed here.');
+    expect(video, 'Live GET /api/v1/media/config does not expose scope key "video": configure a video search scope in the media config').toBeTruthy();
+    // Kept on purpose: a grouping-only Video scope has no query of its own; AC3 covers its child.
     test.skip(video.params == null, 'Live Video scope is grouping-only; its configured child scope is assessed separately under AC3.');
 
     await expect(scopeChip(page, isPhone, 'all')).toHaveAttribute('aria-pressed', 'true');
@@ -273,11 +274,11 @@ for (const [surface, viewport, isPhone] of surfaces) {
     const input = await openSearch(page, isPhone);
     const scopes = await readLiveScopes(page);
     const parent = scopes.find((scope) => Array.isArray(scope.children) && scope.children.length > 0);
-    test.skip(!parent, 'Live GET /api/v1/media/config exposes no parent with child scopes; FIND.2a AC3 is unverified for this household config.');
-    test.skip(parent.params == null, `Live parent scope "${parent.key}" is grouping-only (no params), so it has no independently selectable parent-level search to compare with its child.`);
+    expect(parent, 'Live GET /api/v1/media/config exposes no parent with child scopes: FIND.2a AC3 needs a parent scope with children in the media config').toBeTruthy();
+    expect(parent.params != null, `Live parent scope "${parent.key}" is grouping-only (no params), so it has no independently selectable parent-level search: AC3 does not hold`).toBe(true);
 
     const child = parent.children.find((scope) => scope.params != null);
-    test.skip(!child, `Live parent scope "${parent.key}" exposes children but no searchable child scope; FIND.2a AC3 cannot be verified from this config.`);
+    expect(child, `Live parent scope "${parent.key}" exposes children but no searchable child scope: FIND.2a AC3 does not hold`).toBeTruthy();
 
     const parentChip = scopeChip(page, isPhone, parent.key);
     const childChip = scopeChip(page, isPhone, child.key);

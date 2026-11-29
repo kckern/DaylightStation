@@ -67,26 +67,18 @@ test.describe('Immich Video Playback', () => {
       }
     });
 
-    // Handle case where Immich isn't configured
-    if (response.status() === 404) {
-      const body = await response.json();
-      console.log(`⚠️  Immich not configured: ${body.error}`);
-      test.skip(true, 'Immich adapter not configured');
-      return;
-    }
-
-    expect(response.ok()).toBe(true);
+    // An unconfigured Immich adapter answers 404: that is a failure, not a skip.
+    expect(
+      response.status(),
+      'Immich adapter is not configured: add an immich integration in data/household/config/integrations.yml'
+    ).not.toBe(404);
+    expect(response.ok(), `search failed: HTTP ${response.status()}`).toBe(true);
     const data = await response.json();
 
     console.log(`📊 Search results: ${data.total} total, ${data.items?.length || 0} returned`);
     console.log(`   Sources searched: ${data.sources?.join(', ')}`);
 
-    // Skip if no videos found
-    if (!data.items || data.items.length === 0) {
-      console.log('⚠️  No videos found in Immich');
-      test.skip(true, 'No videos available in Immich');
-      return;
-    }
+    expect(data.items?.length, 'No videos available in Immich').toBeGreaterThan(0);
 
     const video = data.items[0];
     discoveredVideoId = video.id;
@@ -103,11 +95,7 @@ test.describe('Immich Video Playback', () => {
   // TEST 2: TV app loads with Immich video
   // ═══════════════════════════════════════════════════════════════════════════
   test('TV app plays Immich video', async () => {
-    // Skip if no video was discovered
-    if (!discoveredVideoId) {
-      test.skip(true, 'No video discovered in previous test');
-      return;
-    }
+    expect(discoveredVideoId, 'No video discovered in previous test').toBeTruthy();
 
     const playUrl = `${BASE_URL}/tv?play=${discoveredVideoId}`;
     console.log(`\n▶️  Opening TV app: ${playUrl}`);
@@ -120,7 +108,7 @@ test.describe('Immich Video Playback', () => {
     console.log('✅ Page loaded');
 
     // Wait for app to mount and player to initialize
-    await sharedPage.waitForTimeout(3000);
+    await sharedPage.locator('video').first().waitFor({ state: 'attached', timeout: 15000 }).catch(() => {}); // the count assertion below reports the failure with page debug output
 
     // Check for video element
     const videoExists = await sharedPage.locator('video').count();
@@ -145,11 +133,7 @@ test.describe('Immich Video Playback', () => {
   // TEST 3: Video actually plays for 15+ seconds
   // ═══════════════════════════════════════════════════════════════════════════
   test('Video loads and plays', async () => {
-    // Skip if no video was discovered
-    if (!discoveredVideoId) {
-      test.skip(true, 'No video discovered');
-      return;
-    }
+    expect(discoveredVideoId, 'No video discovered in previous test').toBeTruthy();
 
     const video = sharedPage.locator('video').first();
 
@@ -162,7 +146,7 @@ test.describe('Immich Video Playback', () => {
 
     // Wait for video to have metadata and start playing
     console.log('\n⏳ Waiting for video to load...');
-    await sharedPage.waitForTimeout(5000);
+    await expect.poll(() => video.evaluate(el => el.readyState), { timeout: 15000 }).toBeGreaterThanOrEqual(1);
 
     const videoState = await video.evaluate(el => ({
       paused: el.paused,
@@ -187,6 +171,7 @@ test.describe('Immich Video Playback', () => {
 
     // Let video play for 15+ seconds
     console.log('\n🎬 Letting video play for 15 seconds...');
+    // deliberate: measures playback progress over a fixed 15s window
     await sharedPage.waitForTimeout(15000);
 
     const finalState = await video.evaluate(el => ({
@@ -200,13 +185,9 @@ test.describe('Immich Video Playback', () => {
     console.log(`   - Time: ${finalState.currentTime?.toFixed(2)}s`);
     console.log(`   - Duration: ${isNaN(finalState.duration) ? 'unknown' : finalState.duration?.toFixed(2) + 's'}`);
 
-    // Video should have progressed significantly
-    if (!finalState.paused) {
-      expect(finalState.currentTime).toBeGreaterThan(10);
-      console.log(`\n✅ Video played successfully for ${finalState.currentTime.toFixed(1)} seconds`);
-    } else {
-      console.log('\n⚠️  Video is paused');
-    }
+    // Video should be playing and have progressed significantly
+    expect(finalState.paused, 'video is paused after the 15s play window').toBe(false);
+    expect(finalState.currentTime).toBeGreaterThan(10);
 
     console.log('\n✅ Immich video playback test completed successfully');
   });

@@ -164,6 +164,7 @@ for (const scenario of scenarios) {
         recordEvent('CONTROLLER_READY');
 
         const devices = await sim.getDevices();
+        expect(devices.length, 'the fitness simulator lists no HR devices: configure HR devices for the household').toBeGreaterThan(0);
         recordEvent('DEVICES_ENUMERATED', { count: devices.length });
 
         // ═══════════════════════════════════════════════════════════════
@@ -210,7 +211,7 @@ for (const scenario of scenarios) {
               break;
             }
 
-            await page.waitForTimeout(30);
+            await page.waitForTimeout(30); // deliberate: sampling interval, every phase in between is recorded and checked for placeholders
           }
 
         } else {
@@ -235,7 +236,7 @@ for (const scenario of scenarios) {
               console.log(`  [${formatMs(getElapsed())}] Lock screen appeared with ${state.rowCount} rows (unexpected for video-first)`);
             }
 
-            await page.waitForTimeout(50);
+            await page.waitForTimeout(50); // deliberate: sampling interval for the empty waiting state, which may be brief
           }
 
           if (!waitingStateObserved) {
@@ -272,7 +273,7 @@ for (const scenario of scenarios) {
                 lastPhase = state.phase;
               }
 
-              await page.waitForTimeout(100);
+              await page.waitForTimeout(100); // deliberate: sampling interval, every phase in between is checked for placeholders
             }
           }
 
@@ -289,7 +290,7 @@ for (const scenario of scenarios) {
         for (const device of devices) {
           await sim.setZone(device.deviceId, 'cool');
         }
-        await page.waitForTimeout(1000);
+        await page.waitForTimeout(1000); // deliberate: the simulated cool readings settle as the baseline before the warm moves
 
         // Move to warm zone (target) one by one
         let unlocked = false;
@@ -299,7 +300,7 @@ for (const scenario of scenarios) {
 
           // Poll for unlock after each device
           for (let i = 0; i < 15; i++) {
-            await page.waitForTimeout(400);
+            await page.waitForTimeout(400); // deliberate: sampling interval, placeholders are checked while waiting for the unlock
             const state = await extractState();
             checkForPlaceholders(state);
 
@@ -317,7 +318,7 @@ for (const scenario of scenarios) {
         // Final poll if still locked
         if (!unlocked) {
           for (let i = 0; i < 20; i++) {
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(300); // deliberate: sampling interval while waiting out the unlock
             const state = await extractState();
             if (!state.visible) {
               unlocked = true;

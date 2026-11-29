@@ -1,19 +1,15 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Video Player', () => {
-  test('player component renders', async ({ page }) => {
-    // Navigate to TV app (has video player)
+  test('TV app renders', async ({ page }) => {
+    // Navigate to the TV app (it redirects to the living-room screen)
     await page.goto('/tv');
-
-    // Wait for page to load
     await page.waitForLoadState('domcontentloaded');
 
-    // Check if player or media content exists
-    const hasPlayer = await page.locator('.player, video, [class*="player"]').count();
-
-    // This test verifies the page loads without crashing
-    // Actual player testing requires media content
-    expect(hasPlayer >= 0).toBe(true);
+    // The React root must render something: an empty #root means the app crashed
+    // or never mounted. (Actual playback is covered by single-player-video and
+    // player-contracts, which play a known item.)
+    await expect(page.locator('#root > *').first(), 'TV app did not mount into #root').toBeAttached({ timeout: 15000 });
   });
 
   test('page loads without JavaScript errors', async ({ page }) => {
@@ -22,13 +18,9 @@ test.describe('Video Player', () => {
 
     await page.goto('/tv');
     await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('#root > *').first()).toBeAttached({ timeout: 15000 });
 
-    // Allow for non-critical errors, but log them
-    if (errors.length > 0) {
-      console.warn('Page errors:', errors);
-    }
-
-    // Test passes if page loads (errors are warnings, not failures)
-    expect(true).toBe(true);
+    // An uncaught page error is a failure, not a warning.
+    expect(errors, `uncaught page errors: ${errors.join(' | ')}`).toEqual([]);
   });
 });

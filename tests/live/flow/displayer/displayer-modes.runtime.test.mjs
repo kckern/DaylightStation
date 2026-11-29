@@ -70,21 +70,18 @@ test.describe('Displayer Modes', () => {
       }
     }
 
-    console.log('⚠️  No displayable content found');
-    test.skip(true, 'No displayable content configured');
+    throw new Error('No displayable content configured: GET /api/v1/content/list/canvas returned no item with an image (configure the canvas art library)');
   });
 
   test('Default mode renders bare image', async () => {
-    if (!displayableId) {
-      test.skip(true, 'No displayable item found');
-      return;
-    }
+    expect(displayableId, 'No displayable item found in the discovery test').toBeTruthy();
 
     await sharedPage.goto(`${BASE_URL}/tv?display=${displayableId}`, {
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });
-    await sharedPage.waitForTimeout(3000);
+    // Wait until the displayer has loaded its item (the loading state has no image)
+    await expect(sharedPage.locator('.displayer img').first()).toBeAttached({ timeout: 15000 });
 
     const displayer = await sharedPage.locator('.displayer').count();
     expect(displayer).toBeGreaterThan(0);
@@ -101,16 +98,13 @@ test.describe('Displayer Modes', () => {
   });
 
   test('Art mode renders with frame', async () => {
-    if (!displayableId) {
-      test.skip(true, 'No displayable item found');
-      return;
-    }
+    expect(displayableId, 'No displayable item found in the discovery test').toBeTruthy();
 
     await sharedPage.goto(`${BASE_URL}/tv?display=${displayableId}&mode=art`, {
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });
-    await sharedPage.waitForTimeout(3000);
+    await expect(sharedPage.locator('.displayer--art').first()).toBeAttached({ timeout: 15000 });
 
     const displayer = await sharedPage.locator('.displayer--art').count();
     expect(displayer).toBeGreaterThan(0);
@@ -123,16 +117,13 @@ test.describe('Displayer Modes', () => {
   });
 
   test('Art mode respects frame param override', async () => {
-    if (!displayableId) {
-      test.skip(true, 'No displayable item found');
-      return;
-    }
+    expect(displayableId, 'No displayable item found in the discovery test').toBeTruthy();
 
     await sharedPage.goto(`${BASE_URL}/tv?display=${displayableId}&mode=art&frame=ornate`, {
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });
-    await sharedPage.waitForTimeout(3000);
+    await expect(sharedPage.locator('.displayer__frame').first()).toBeAttached({ timeout: 15000 });
 
     // Should use ornate frame, not classic default
     const ornate = await sharedPage.locator('.displayer__frame--ornate').count();

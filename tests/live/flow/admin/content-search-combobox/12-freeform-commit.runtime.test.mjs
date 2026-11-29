@@ -43,7 +43,6 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
 
     // Press Enter to commit freeform text (no option highlighted)
     await ComboboxActions.pressKey(page, 'Enter');
-    await page.waitForTimeout(200);
 
     // Value must be committed — this is the invariant
     const currentValue = page.locator('[data-testid="current-value"]');
@@ -51,9 +50,8 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
 
     // Change log must record the commit
     const changeLog = page.locator('[data-testid="change-log"]');
-    const logText = await changeLog.textContent();
-    expect(logText).not.toContain('No changes yet');
-    expect(logText).toContain(freeformText);
+    await expect(changeLog).not.toContainText('No changes yet');
+    await expect(changeLog).toContainText(freeformText);
   });
 
   test('blur reverts plain (non-id) freeform text instead of committing it', async ({ page }) => {
@@ -66,7 +64,8 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
 
     // Blur the input by clicking outside
     await page.locator('body').click({ position: { x: 10, y: 10 } });
-    await page.waitForTimeout(300);
+    // Blur closes the dropdown, which is where the outside-commit/revert runs
+    await expect(ComboboxLocators.dropdown(page)).toBeHidden();
 
     // Value must NOT be committed — blur is non-destructive for plain text.
     const currentValue = page.locator('[data-testid="current-value"]');
@@ -74,8 +73,7 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
 
     // Change log must show no commit happened.
     const changeLog = page.locator('[data-testid="change-log"]');
-    const logText = await changeLog.textContent();
-    expect(logText).not.toContain(freeformText);
+    await expect(changeLog).not.toContainText(freeformText);
   });
 
   test('blur reverts plain search text but keeps the prior committed value', async ({ page }) => {
@@ -102,11 +100,13 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
     await ComboboxActions.waitForAllAdaptersComplete(page, 60000);
     await page.keyboard.press('ArrowDown');   // selects the __freeform__ row (only option)
     await page.keyboard.press('Enter');
+    // deliberate: the double-commit regression landed a second entry shortly
+    // after the first; give it time to show before counting.
     await page.waitForTimeout(300);
     await expect(page.getByTestId('current-value')).toContainText('zz-no-results-zz');
     // Exactly ONE change-log entry — the double-commit regression fired two.
     const entries = page.locator('[data-testid="change-log"] code:has-text("zz-no-results-zz")');
-    expect(await entries.count()).toBe(1);
+    await expect(entries).toHaveCount(1);
   });
 
   test('Enter commits freeform text before results arrive', async ({ page }) => {
@@ -116,18 +116,16 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
     const freeformText = 'my-custom-content:12345';
     await ComboboxLocators.input(page).fill(freeformText);
     // No waitForStreamComplete — press Enter before results arrive
-    await page.waitForTimeout(50); // minimal delay for React state update
+    await expect(ComboboxLocators.input(page)).toHaveValue(freeformText);
     await ComboboxActions.pressKey(page, 'Enter');
-    await page.waitForTimeout(200);
 
     // Value should be committed regardless of whether results loaded
     const currentValue = page.locator('[data-testid="current-value"]');
     await expect(currentValue).toContainText(freeformText);
 
     const changeLog = page.locator('[data-testid="change-log"]');
-    const logText = await changeLog.textContent();
-    expect(logText).not.toContain('No changes yet');
-    expect(logText).toContain(freeformText);
+    await expect(changeLog).not.toContainText('No changes yet');
+    await expect(changeLog).toContainText(freeformText);
   });
 
   test('blur commits freeform text before results arrive', async ({ page }) => {
@@ -137,18 +135,16 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
     const freeformText = 'my-custom-content:67890';
     await ComboboxLocators.input(page).fill(freeformText);
     // No waitForStreamComplete — blur before results arrive
-    await page.waitForTimeout(50); // minimal delay for React state update
+    await expect(ComboboxLocators.input(page)).toHaveValue(freeformText);
     await page.locator('body').click({ position: { x: 10, y: 10 } });
-    await page.waitForTimeout(300);
 
     // Value should be committed on blur regardless of result state
     const currentValue = page.locator('[data-testid="current-value"]');
     await expect(currentValue).toContainText(freeformText);
 
     const changeLog = page.locator('[data-testid="change-log"]');
-    const logText = await changeLog.textContent();
-    expect(logText).not.toContain('No changes yet');
-    expect(logText).toContain(freeformText);
+    await expect(changeLog).not.toContainText('No changes yet');
+    await expect(changeLog).toContainText(freeformText);
   });
 
   test('freeform text with special characters commits correctly', async ({ page }) => {
@@ -157,17 +153,15 @@ test.describe('ContentSearchCombobox - Freeform Commit', () => {
     // Use special characters that might trip up URL encoding or HTML escaping
     const freeformText = 'media:path/to/file (copy) [2024] & more';
     await ComboboxLocators.input(page).fill(freeformText);
-    await page.waitForTimeout(50);
+    await expect(ComboboxLocators.input(page)).toHaveValue(freeformText);
     await ComboboxActions.pressKey(page, 'Enter');
-    await page.waitForTimeout(200);
 
     // Value should be committed exactly as typed
     const currentValue = page.locator('[data-testid="current-value"]');
     await expect(currentValue).toContainText(freeformText);
 
     const changeLog = page.locator('[data-testid="change-log"]');
-    const logText = await changeLog.textContent();
-    expect(logText).not.toContain('No changes yet');
-    expect(logText).toContain(freeformText);
+    await expect(changeLog).not.toContainText('No changes yet');
+    await expect(changeLog).toContainText(freeformText);
   });
 });

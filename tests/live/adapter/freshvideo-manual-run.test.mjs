@@ -75,11 +75,9 @@ describe('FreshVideo manual run', () => {
   it('should execute the full freshvideo download job', async () => {
     const result = await handler(console, 'manual-test-run');
 
-    // If skipped (lock held or no config), that's a valid outcome — report it
+    // A skipped job (lock held, no config) did not run: that is a failure, not a pass.
     if (result.skipped) {
-      console.log(`Job skipped: ${result.reason}`);
-      expect(result.reason).toBeDefined();
-      return;
+      throw new Error(`freshvideo job did not run: skipped (${result.reason})`);
     }
 
     // Otherwise we expect a real result

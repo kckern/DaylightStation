@@ -70,12 +70,9 @@ test.describe('HomeApp session detail view', () => {
     await workoutsCard.waitFor({ timeout: 15000 });
 
     const sessionRows = workoutsCard.locator('.session-row');
+    await sessionRows.first().waitFor({ timeout: 10000 });
     const count = await sessionRows.count();
-    if (count < 2) {
-      console.log(`Only ${count} session(s) available, skipping multi-select test`);
-      test.skip();
-      return;
-    }
+    expect(count, `Only ${count} session(s) in the workouts card; this test needs at least 2 recorded fitness sessions`).toBeGreaterThanOrEqual(2);
 
     // Click first session
     await sessionRows.first().click();

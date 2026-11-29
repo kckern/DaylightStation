@@ -83,13 +83,13 @@ test.describe('ContentSearchCombobox - Edge Cases', () => {
 
     // Type very rapidly
     const chars = 'testing rapid input';
-    for (const char of chars) {
-      await input.press(char);
-      await page.waitForTimeout(20); // Very fast
-    }
+    await input.pressSequentially(chars, { delay: 20 }); // Very fast
 
-    // Wait for debounce
-    await page.waitForTimeout(500);
+    // The debounce must fire at least one search once typing stops
+    await expect.poll(() => harness.getApiCalls(/content\/query\/search/).length, {
+      message: 'rapid typing never triggered a search request',
+      timeout: 10000,
+    }).toBeGreaterThan(0);
 
     // Should only have 1-2 API calls, not one per character
     const searchCalls = harness.getApiCalls(/content\/query\/search/);
@@ -120,6 +120,7 @@ test.describe('ContentSearchCombobox - Edge Cases', () => {
   test('handles whitespace-only search', async ({ page }) => {
     await ComboboxActions.open(page);
     await ComboboxActions.search(page, '   ');
+    // deliberate: negative check — give a wrongly-fired whitespace search time to replace the empty state
     await page.waitForTimeout(500);
 
     // Should show "Type to search" (whitespace trimmed = empty)
@@ -174,16 +175,26 @@ test.describe('ContentSearchCombobox - Edge Cases', () => {
       if (count === 0) break;
 
       await options.first().click();
-      await page.waitForTimeout(500);
 
+      // Either drilled in (back button shows) or selected a leaf (dropdown closes)
       const backButton = ComboboxLocators.backButton(page);
-      const canGoDeeper = await backButton.isVisible().catch(() => false);
+      const dropdownAfterClick = ComboboxLocators.dropdown(page);
+      await expect.poll(async () =>
+        (await backButton.isVisible()) || !(await dropdownAfterClick.isVisible()),
+      { message: `click at depth ${i + 1} neither drilled in nor selected`, timeout: 15000 }).toBe(true);
+      const canGoDeeper = await backButton.isVisible();
 
       if (!canGoDeeper) {
         console.log(`Stopped at depth ${i + 1} (hit leaf)`);
         hitLeaf = true;
         break;
       }
+
+      // Let this level's listing arrive (rows or the empty-container note)
+      await expect.poll(async () =>
+        (await ComboboxLocators.options(page).count()) > 0
+        || (await ComboboxLocators.emptyState(page).first().isVisible()),
+      { message: `level ${i + 1} listing never loaded`, timeout: 15000 }).toBe(true);
     }
 
     // Should still be functional - reopen if we selected a leaf (which closes dropdown)
@@ -205,11 +216,13 @@ test.describe('ContentSearchCombobox - Edge Cases', () => {
     expect(count, 'Search should return results').toBeGreaterThan(0);
 
     await options.first().click();
-    await page.waitForTimeout(500);
 
-    // If we selected (not drilled), dropdown should be closed
+    // Either selected (dropdown closes) or drilled in (back button shows)
     const dropdown = ComboboxLocators.dropdown(page);
-    const isOpen = await dropdown.isVisible().catch(() => false);
+    await expect.poll(async () =>
+      (await ComboboxLocators.backButton(page).isVisible()) || !(await dropdown.isVisible()),
+    { message: 'clicking the first result neither selected nor drilled in', timeout: 15000 }).toBe(true);
+    const isOpen = await dropdown.isVisible();
 
     if (!isOpen) {
       // Reopen and search again - should start fresh

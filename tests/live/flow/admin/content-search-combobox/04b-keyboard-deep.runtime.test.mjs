@@ -51,6 +51,44 @@ async function getOptionType(option) {
   return await isContainer(option) ? 'container' : 'leaf';
 }
 
+/** Index of the first option matching `wantContainer`, or -1. */
+async function findOptionIndex(options, wantContainer, limit = Infinity) {
+  const count = Math.min(await options.count(), limit);
+  for (let i = 0; i < count; i++) {
+    if ((await isContainer(options.nth(i))) === wantContainer) return i;
+  }
+  return -1;
+}
+
+// Breadcrumb depth of the open dropdown (0 = not drilled)
+const crumbs = (page) => ComboboxLocators.dropdown(page).locator('[data-testid^="combobox-crumb-"]');
+
+/** Wait until the current level's listing has arrived: rows or the empty note. */
+async function waitForListing(page, label) {
+  await expect.poll(async () =>
+    (await ComboboxLocators.options(page).count()) > 0
+    || (await ComboboxLocators.emptyState(page).first().isVisible()),
+  { message: `${label}: listing never loaded`, timeout: 15000 }).toBe(true);
+}
+
+/**
+ * Click the first container row of the current results and assert the drill
+ * happened (breadcrumb back button) and the children listing loaded.
+ */
+async function drillIntoFirstContainer(page, term) {
+  const container = page.locator('[data-combobox-option][data-container="true"]').first();
+  await expect(container, `search "${term}" returned no container to drill into`).toBeVisible({ timeout: 15000 });
+  await container.click();
+  await expect(ComboboxLocators.backButton(page), 'clicking a container did not drill in').toBeVisible({ timeout: 15000 });
+  await waitForListing(page, 'drilled container');
+}
+
+/** Poll until a row is keyboard-highlighted; returns its index. */
+async function expectHighlighted(page, message) {
+  await expect.poll(() => getSelectedIndex(page), { message, timeout: 5000 }).toBeGreaterThanOrEqual(0);
+  return getSelectedIndex(page);
+}
+
 test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
   let harness;
 
@@ -96,7 +134,8 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     // Verify we visited indices 0 through count-1 (or wrapped)
     console.log(`Navigated through ${visitedIndices.length} items: ${visitedIndices.join(' -> ')}`);
-    expect(visitedIndices.length).toBe(count);
+    // Every press must land on a row (the old length check was the loop count)
+    expect(visitedIndices, 'an ArrowDown left no row highlighted').not.toContain(-1);
   });
 
   test('navigate through all results with ArrowUp from bottom', async ({ page }) => {
@@ -123,7 +162,8 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     }
 
     console.log(`Navigated up through ${visitedIndices.length} items: ${visitedIndices.join(' -> ')}`);
-    expect(visitedIndices.length).toBe(count);
+    // Every press must land on a row (the old length check was the loop count)
+    expect(visitedIndices, 'an ArrowUp left no row highlighted').not.toContain(-1);
   });
 
   test('mixed up/down navigation sequence', async ({ page }) => {
@@ -267,10 +307,7 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       }
     }
 
-    if (containerIndex === -1) {
-      console.log('No containers found in search results - skipping drill-down test');
-      return;
-    }
+    expect(containerIndex, 'search "Office" returned no container to drill into').toBeGreaterThanOrEqual(0);
 
     // Navigate to container
     for (let i = 0; i <= containerIndex; i++) {
@@ -282,23 +319,15 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     // Press Enter to drill in
     await ComboboxActions.pressKey(page, 'Enter');
-    await page.waitForTimeout(500);
 
     // Verify we drilled in (back button visible)
-    const backButton = ComboboxLocators.backButton(page);
-    const drilledIn = await backButton.isVisible().catch(() => false);
+    await expect(ComboboxLocators.backButton(page), `Enter on container ${containerIndex} did not drill in`)
+      .toBeVisible({ timeout: 15000 });
+    console.log(`Drilled into container at index ${containerIndex}`);
 
-    if (drilledIn) {
-      console.log(`Drilled into container at index ${containerIndex}`);
-
-      // Verify children are displayed
-      const childOptions = ComboboxLocators.options(page);
-      const childCount = await childOptions.count();
-      console.log(`Container has ${childCount} children`);
-      expect(childCount).toBeGreaterThanOrEqual(0);
-    } else {
-      console.log('Container click did not drill in - may be a leaf or empty container');
-    }
+    // Verify the children listing is displayed (rows, or the empty-container note)
+    await waitForListing(page, 'drilled container');
+    console.log(`Container has ${await ComboboxLocators.options(page).count()} children`);
   });
 
   test('Enter on leaf selects and closes dropdown', async ({ page }) => {
@@ -320,10 +349,7 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       }
     }
 
-    if (leafIndex === -1) {
-      console.log('No leaves found in search results - all items are containers');
-      return;
-    }
+    expect(leafIndex, 'search "Pilot" returned only containers - no leaf to select').toBeGreaterThanOrEqual(0);
 
     // Navigate to leaf
     for (let i = 0; i <= leafIndex; i++) {
@@ -335,16 +361,15 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     // Press Enter to select
     await ComboboxActions.pressKey(page, 'Enter');
-    await page.waitForTimeout(300);
 
     // Dropdown should close
     const dropdown = ComboboxLocators.dropdown(page);
     await expect(dropdown).not.toBeVisible();
 
     // Value should be updated
+    await expect(page.locator('[data-testid="current-value"]')).not.toHaveText(valueBefore);
     const valueAfter = await page.locator('[data-testid="current-value"]').textContent();
     console.log(`Selected leaf at index ${leafIndex}: "${valueBefore}" -> "${valueAfter}"`);
-    expect(valueAfter).not.toBe(valueBefore);
   });
 
   // ===========================================================================
@@ -361,32 +386,15 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     expect(count, 'Should have results').toBeGreaterThan(0);
 
     // Find and click a container to drill in
-    let drilledIn = false;
-    for (let i = 0; i < count; i++) {
-      const option = options.nth(i);
-      if (await isContainer(option)) {
-        await option.click();
-        await page.waitForTimeout(500);
-
-        const backButton = ComboboxLocators.backButton(page);
-        drilledIn = await backButton.isVisible().catch(() => false);
-        if (drilledIn) break;
-      }
-    }
-
-    if (!drilledIn) {
-      console.log('Could not drill into any container - skipping child navigation test');
-      return;
-    }
+    await drillIntoFirstContainer(page, 'Office');
 
     // Now test arrow navigation within children
     const childOptions = ComboboxLocators.options(page);
+    await expect.poll(() => childOptions.count(), {
+      message: 'drilled container needs at least 2 children for the navigation test',
+      timeout: 15000,
+    }).toBeGreaterThanOrEqual(2);
     const childCount = await childOptions.count();
-
-    if (childCount < 2) {
-      console.log(`Only ${childCount} children - need at least 2 for navigation test`);
-      return;
-    }
 
     // Navigate down through children. The unified highlight wraps (pac-man),
     // so with a small child list the second ArrowDown may wrap to 0.
@@ -410,37 +418,14 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     await ComboboxActions.search(page, 'Office');
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
-    const options = ComboboxLocators.options(page);
-    const initialCount = await options.count();
-
     // Find and drill into a container
-    let drilledIn = false;
-    for (let i = 0; i < initialCount; i++) {
-      const option = options.nth(i);
-      if (await isContainer(option)) {
-        await option.click();
-        await page.waitForTimeout(500);
-
-        const backButton = ComboboxLocators.backButton(page);
-        drilledIn = await backButton.isVisible().catch(() => false);
-        if (drilledIn) break;
-      }
-    }
-
-    if (!drilledIn) {
-      console.log('Could not drill into any container');
-      return;
-    }
+    await drillIntoFirstContainer(page, 'Office');
 
     // Press Escape
     await ComboboxActions.pressKey(page, 'Escape');
-    await page.waitForTimeout(200);
 
-    // Dropdown should close
-    const dropdown = ComboboxLocators.dropdown(page);
-    const isVisible = await dropdown.isVisible().catch(() => false);
-
-    console.log(`After Escape: dropdown ${isVisible ? 'still visible' : 'closed'}`);
+    // Dropdown should close (Escape while editing closes the picker from any level)
+    await expect(ComboboxLocators.dropdown(page), 'Escape in a drilled level did not close the dropdown').toBeHidden();
   });
 
   // ===========================================================================
@@ -472,7 +457,6 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     if (isLeaf) {
       // Select it
       await ComboboxActions.pressKey(page, 'Enter');
-      await page.waitForTimeout(300);
 
       const dropdown = ComboboxLocators.dropdown(page);
       await expect(dropdown).not.toBeVisible();
@@ -496,7 +480,7 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       await ComboboxActions.pressKey(page, 'ArrowDown');
     }
 
-    const selectedIndex = await getSelectedIndex(page);
+    const selectedIndex = await expectHighlighted(page, `no row highlighted after ${count} ArrowDown`);
     console.log(`At position ${selectedIndex} of ${count} items`);
 
     // Check if it's a leaf and select
@@ -505,7 +489,6 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     if (isLeaf) {
       await ComboboxActions.pressKey(page, 'Enter');
-      await page.waitForTimeout(300);
 
       const dropdown = ComboboxLocators.dropdown(page);
       await expect(dropdown).not.toBeVisible();
@@ -513,7 +496,8 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     } else {
       console.log(`Last item is a container - drilling in`);
       await ComboboxActions.pressKey(page, 'Enter');
-      await page.waitForTimeout(500);
+      await expect(ComboboxLocators.backButton(page), 'Enter on the last (container) item did not drill in')
+        .toBeVisible({ timeout: 15000 });
     }
   });
 
@@ -531,14 +515,13 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     const count = await options.count();
 
     if (count === 0) {
-      console.log('No results - arrow navigation not applicable');
-      // Verify arrow keys don't crash
+      console.log('No results - arrow keys must be harmless');
+      // Arrow keys on an empty list: nothing highlighted, list still open
       await ComboboxActions.pressKey(page, 'ArrowDown');
       await ComboboxActions.pressKey(page, 'ArrowUp');
-      return;
-    }
-
-    if (count === 1) {
+      expect(await getSelectedIndex(page)).toBe(-1);
+      await expect(ComboboxLocators.dropdown(page)).toBeVisible();
+    } else if (count === 1) {
       console.log('Single result - testing arrow behavior');
 
       await ComboboxActions.pressKey(page, 'ArrowDown');
@@ -600,10 +583,7 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       await page.keyboard.press('ArrowDown');
     }
 
-    // Small wait for UI to settle
-    await page.waitForTimeout(100);
-
-    const selectedIndex = await getSelectedIndex(page);
+    const selectedIndex = await expectHighlighted(page, 'no row highlighted after 10 rapid ArrowDowns');
     console.log(`After 10 rapid ArrowDowns: selected index = ${selectedIndex}`);
 
     // Should be at a valid position
@@ -624,37 +604,24 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
+    expect(count, 'search "the" returned no results').toBeGreaterThan(0);
 
-    if (count === 0) {
-      console.log('No search results - skipping keyboard flow test');
-      return;
-    }
-
-    // Navigate down to find a leaf
-    let selectedLeaf = false;
-    for (let i = 0; i < Math.min(count, 5); i++) {
+    // Navigate down to the first leaf
+    const leafIndex = await findOptionIndex(options, false);
+    expect(leafIndex, 'search "the" returned only containers - no leaf to select').toBeGreaterThanOrEqual(0);
+    for (let i = 0; i <= leafIndex; i++) {
       await ComboboxActions.pressKey(page, 'ArrowDown');
-      const idx = await getSelectedIndex(page);
-      const option = options.nth(idx);
-
-      if (!(await isContainer(option))) {
-        // Found a leaf - select it
-        await ComboboxActions.pressKey(page, 'Enter');
-        await page.waitForTimeout(300);
-        selectedLeaf = true;
-        break;
-      }
     }
+    expect(await getSelectedIndex(page)).toBe(leafIndex);
 
-    if (selectedLeaf) {
-      // Verify selection
-      await expect(ComboboxLocators.dropdown(page)).not.toBeVisible();
-      const value = await page.locator('[data-testid="current-value"]').textContent();
-      expect(value).not.toBe('(empty)');
-      console.log(`Full keyboard flow completed. Selected: ${value}`);
-    } else {
-      console.log('No leaf found in first 5 items');
-    }
+    // Select it
+    await ComboboxActions.pressKey(page, 'Enter');
+
+    // Verify selection
+    await expect(ComboboxLocators.dropdown(page)).not.toBeVisible();
+    await expect(page.locator('[data-testid="current-value"]')).not.toHaveText('(empty)');
+    const value = await page.locator('[data-testid="current-value"]').textContent();
+    console.log(`Full keyboard flow completed. Selected: ${value}`);
   });
 
   test('full keyboard flow: search, drill into container, navigate children, select', async ({ page }) => {
@@ -666,36 +633,19 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
+    expect(count, 'search "the" returned no results').toBeGreaterThan(0);
 
-    if (count === 0) {
-      console.log('No search results - skipping container drill test');
-      return;
-    }
-
-    // Find and drill into a container
-    let drilledIn = false;
-    for (let i = 0; i < Math.min(count, 5); i++) {
+    // Find and drill into a container with the keyboard
+    const containerIndex = await findOptionIndex(options, true);
+    expect(containerIndex, 'search "the" returned no container to drill into').toBeGreaterThanOrEqual(0);
+    for (let i = 0; i <= containerIndex; i++) {
       await ComboboxActions.pressKey(page, 'ArrowDown');
-      const idx = await getSelectedIndex(page);
-      const option = options.nth(idx);
-
-      if (await isContainer(option)) {
-        await ComboboxActions.pressKey(page, 'Enter');
-        await page.waitForTimeout(500);
-
-        const backButton = ComboboxLocators.backButton(page);
-        drilledIn = await backButton.isVisible().catch(() => false);
-        if (drilledIn) {
-          console.log(`Drilled into container at index ${idx}`);
-          break;
-        }
-      }
     }
-
-    if (!drilledIn) {
-      console.log('No drillable container found');
-      return;
-    }
+    await ComboboxActions.pressKey(page, 'Enter');
+    await expect(ComboboxLocators.backButton(page), `Enter on container ${containerIndex} did not drill in`)
+      .toBeVisible({ timeout: 15000 });
+    console.log(`Drilled into container at index ${containerIndex}`);
+    await waitForListing(page, 'drilled container');
 
     // Navigate within children
     const childOptions = ComboboxLocators.options(page);
@@ -709,14 +659,13 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
         await ComboboxActions.pressKey(page, 'ArrowDown');
       }
 
-      const childIdx = await getSelectedIndex(page);
+      const childIdx = await expectHighlighted(page, 'no child row highlighted after ArrowDown');
       const childOption = childOptions.nth(childIdx);
 
       // Check if child is leaf or container
       if (!(await isContainer(childOption))) {
         // Select it
         await ComboboxActions.pressKey(page, 'Enter');
-        await page.waitForTimeout(300);
 
         await expect(ComboboxLocators.dropdown(page)).not.toBeVisible();
         const value = await page.locator('[data-testid="current-value"]').textContent();
@@ -738,26 +687,11 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
-
-    if (count === 0) {
-      console.log('No results - skipping ArrowRight test');
-      return;
-    }
+    expect(count, 'search "Office" returned no results').toBeGreaterThan(0);
 
     // Find a container
-    let containerIndex = -1;
-    for (let i = 0; i < Math.min(count, 10); i++) {
-      const option = options.nth(i);
-      if (await isContainer(option)) {
-        containerIndex = i;
-        break;
-      }
-    }
-
-    if (containerIndex === -1) {
-      console.log('No containers found - skipping ArrowRight drill test');
-      return;
-    }
+    const containerIndex = await findOptionIndex(options, true, 10);
+    expect(containerIndex, 'no container among the first 10 "Office" results').toBeGreaterThanOrEqual(0);
 
     // Navigate to container
     for (let i = 0; i <= containerIndex; i++) {
@@ -768,19 +702,12 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     // Press ArrowRight to drill in
     await ComboboxActions.pressKey(page, 'ArrowRight');
-    await page.waitForTimeout(500);
 
-    // Check if we drilled in
-    const backButton = ComboboxLocators.backButton(page);
-    const drilledIn = await backButton.isVisible().catch(() => false);
-
-    if (drilledIn) {
-      console.log('ArrowRight successfully drilled into container');
-      const childCount = await ComboboxLocators.options(page).count();
-      console.log(`Container has ${childCount} children`);
-    } else {
-      console.log('ArrowRight did not drill in (may not be supported or container is empty)');
-    }
+    // Check we drilled in
+    await expect(ComboboxLocators.backButton(page), 'ArrowRight on a highlighted container did not drill in')
+      .toBeVisible({ timeout: 15000 });
+    await waitForListing(page, 'drilled container');
+    console.log(`Container has ${await ComboboxLocators.options(page).count()} children`);
   });
 
   test('ArrowLeft goes back one level', async ({ page }) => {
@@ -790,43 +717,18 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
-
-    if (count === 0) {
-      console.log('No results - skipping ArrowLeft test');
-      return;
-    }
+    expect(count, 'search "Office" returned no results').toBeGreaterThan(0);
 
     // First, drill into a container using click
-    let drilledIn = false;
-    for (let i = 0; i < Math.min(count, 5); i++) {
-      const option = options.nth(i);
-      if (await isContainer(option)) {
-        await option.click();
-        await page.waitForTimeout(500);
-
-        const backButton = ComboboxLocators.backButton(page);
-        drilledIn = await backButton.isVisible().catch(() => false);
-        if (drilledIn) break;
-      }
-    }
-
-    if (!drilledIn) {
-      console.log('Could not drill into container - skipping ArrowLeft test');
-      return;
-    }
+    await drillIntoFirstContainer(page, 'Office');
 
     console.log('Drilled in, now pressing ArrowLeft to go back');
 
-    // Press ArrowLeft to go back
+    // Press ArrowLeft to go back: one level deep, that is the search results
     await ComboboxActions.pressKey(page, 'ArrowLeft');
-    await page.waitForTimeout(500);
 
-    // Check if back button is still visible (meaning we're still in browse mode)
-    // or if we're back at search results
-    const backButton = ComboboxLocators.backButton(page);
-    const stillDrilled = await backButton.isVisible().catch(() => false);
-
-    console.log(`After ArrowLeft: ${stillDrilled ? 'still in drilled state' : 'back to previous level'}`);
+    await expect(ComboboxLocators.backButton(page), 'ArrowLeft did not leave the drilled level').not.toBeVisible();
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 
   test('multiple ArrowLeft goes back to root', async ({ page }) => {
@@ -836,49 +738,34 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
+    expect(count, 'search "Office" returned no results').toBeGreaterThan(0);
 
-    if (count === 0) return;
-
-    // Drill in multiple levels
-    let drillDepth = 0;
-    for (let level = 0; level < 3; level++) {
-      const currentOptions = ComboboxLocators.options(page);
-      const currentCount = await currentOptions.count();
-
-      if (currentCount === 0) break;
-
-      // Find a container and drill in
-      let drilled = false;
-      for (let i = 0; i < currentCount; i++) {
-        const option = currentOptions.nth(i);
-        if (await isContainer(option)) {
-          await option.click();
-          await page.waitForTimeout(500);
-
-          const backButton = ComboboxLocators.backButton(page);
-          if (await backButton.isVisible().catch(() => false)) {
-            drilled = true;
-            drillDepth++;
-            console.log(`Drilled to level ${drillDepth}`);
-            break;
-          }
-        }
-      }
-
-      if (!drilled) break;
+    // Drill in multiple levels (the first is required)
+    await drillIntoFirstContainer(page, 'Office');
+    let drillDepth = 1;
+    console.log(`Drilled to level ${drillDepth}`);
+    while (drillDepth < 3) {
+      const next = page.locator('[data-combobox-option][data-container="true"]').first();
+      if (await next.count() === 0) break; // only leaves at this level
+      await next.click();
+      await expect(crumbs(page), `drilling to level ${drillDepth + 1} did not extend the breadcrumbs`)
+        .toHaveCount(drillDepth + 1, { timeout: 15000 });
+      drillDepth++;
+      console.log(`Drilled to level ${drillDepth}`);
+      await waitForListing(page, `level ${drillDepth}`);
     }
 
     console.log(`Reached depth ${drillDepth}, now going back with ArrowLeft`);
 
-    // Press ArrowLeft multiple times to return to root
+    // Press ArrowLeft multiple times to return to root (one extra press at the
+    // root just moves the caret in the search text)
     for (let i = 0; i < drillDepth + 1; i++) {
       await ComboboxActions.pressKey(page, 'ArrowLeft');
-      await page.waitForTimeout(300);
-
-      const backButton = ComboboxLocators.backButton(page);
-      const hasBackButton = await backButton.isVisible().catch(() => false);
-      console.log(`After ${i + 1} ArrowLeft: ${hasBackButton ? 'still has back button' : 'at root or closed'}`);
+      await expect(crumbs(page)).toHaveCount(Math.max(drillDepth - i - 1, 0), { timeout: 15000 });
     }
+
+    await expect(ComboboxLocators.backButton(page), 'still drilled after backing out of every level').not.toBeVisible();
+    await expect(ComboboxLocators.dropdown(page)).toBeVisible();
   });
 
   test('ArrowRight on leaf does nothing or selects', async ({ page }) => {
@@ -888,26 +775,11 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     const options = ComboboxLocators.options(page);
     const count = await options.count();
-
-    if (count === 0) {
-      console.log('No results - skipping leaf ArrowRight test');
-      return;
-    }
+    expect(count, 'search "Pilot" returned no results').toBeGreaterThan(0);
 
     // Find a leaf
-    let leafIndex = -1;
-    for (let i = 0; i < Math.min(count, 10); i++) {
-      const option = options.nth(i);
-      if (!(await isContainer(option))) {
-        leafIndex = i;
-        break;
-      }
-    }
-
-    if (leafIndex === -1) {
-      console.log('No leaves found');
-      return;
-    }
+    const leafIndex = await findOptionIndex(options, false, 10);
+    expect(leafIndex, 'no leaf among the first 10 "Pilot" results').toBeGreaterThanOrEqual(0);
 
     // Navigate to leaf
     for (let i = 0; i <= leafIndex; i++) {
@@ -919,6 +791,7 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
 
     // Press ArrowRight on leaf
     await ComboboxActions.pressKey(page, 'ArrowRight');
+    // deliberate: negative check — give a wrong drill/selection time to land
     await page.waitForTimeout(300);
 
     // Should either do nothing or select the leaf
@@ -928,8 +801,12 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     if (isOpen) {
       const selectedAfter = await getSelectedIndex(page);
       console.log(`ArrowRight on leaf: dropdown still open, selection: ${selectedBefore} -> ${selectedAfter}`);
+      // "Nothing": not drilled, highlight unchanged
+      await expect(ComboboxLocators.backButton(page), 'ArrowRight on a leaf drilled in').not.toBeVisible();
+      expect(selectedAfter, 'ArrowRight on a leaf moved the highlight').toBe(selectedBefore);
     } else {
       console.log('ArrowRight on leaf selected and closed dropdown');
+      await expect(page.locator('[data-testid="current-value"]')).not.toHaveText('(empty)');
     }
   });
 
@@ -943,14 +820,11 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
     const options = ComboboxLocators.options(page);
+    await expect.poll(() => options.count(), {
+      message: 'search "the" needs at least 10 results to test scrolling',
+      timeout: 30000,
+    }).toBeGreaterThanOrEqual(10);
     const count = await options.count();
-
-    if (count < 10) {
-      console.log('Not enough results to test scrolling');
-      return;
-    }
-
-    const dropdown = ComboboxLocators.dropdown(page);
 
     // Navigate far down the list
     const targetIndex = Math.min(20, count - 1);
@@ -958,12 +832,11 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       await ComboboxActions.pressKey(page, 'ArrowDown');
     }
 
-    // Check if selected item is visible (within dropdown viewport)
+    // The highlighted item must be scrolled into the dropdown's viewport.
+    // (isVisible() is true for any rendered row, scrolled away or not.)
+    expect(await getSelectedIndex(page)).toBe(targetIndex);
     const selectedOption = options.nth(targetIndex);
-    const isVisible = await selectedOption.isVisible().catch(() => false);
-
-    console.log(`After navigating to index ${targetIndex}: item ${isVisible ? 'is' : 'is NOT'} visible`);
-    expect(isVisible, 'Selected item should be scrolled into view').toBe(true);
+    await expect(selectedOption, 'Selected item should be scrolled into view').toBeInViewport();
   });
 
   test('navigate to bottom and back to top', async ({ page }) => {
@@ -972,12 +845,11 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     await ComboboxActions.waitForStreamComplete(page, 30000);
 
     const options = ComboboxLocators.options(page);
+    await expect.poll(() => options.count(), {
+      message: 'search "the" needs at least 5 results',
+      timeout: 30000,
+    }).toBeGreaterThanOrEqual(5);
     const count = await options.count();
-
-    if (count < 5) {
-      console.log('Not enough results');
-      return;
-    }
 
     // Go to bottom
     console.log(`Navigating to bottom (${count} items)...`);
@@ -985,7 +857,7 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       await page.keyboard.press('ArrowDown');
     }
 
-    let bottomIndex = await getSelectedIndex(page);
+    const bottomIndex = await expectHighlighted(page, 'no row highlighted at the bottom');
     console.log(`At bottom: index ${bottomIndex}`);
 
     // Go back to top
@@ -994,11 +866,10 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
       await page.keyboard.press('ArrowUp');
     }
 
-    let topIndex = await getSelectedIndex(page);
+    // Should be at a valid position (wrap behavior varies), never "none"
+    const topIndex = await expectHighlighted(page, 'no row highlighted after navigating back to the top');
     console.log(`At top: index ${topIndex}`);
-
-    // Should be at a valid position (wrap behavior varies)
-    expect(topIndex).toBeGreaterThanOrEqual(-1); // -1 = none selected, 0+ = valid
+    expect(topIndex).toBeLessThan(await options.count());
   });
 
   // ===========================================================================
@@ -1006,10 +877,8 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
   // ===========================================================================
 
   test('navigate with dynamically loaded search terms', async ({ page }) => {
-    if (!fixtures || fixtures.searchTerms.length === 0) {
-      console.log('No dynamic fixtures loaded');
-      return;
-    }
+    expect(fixtures?.searchTerms?.length,
+      'loadDynamicFixtures found no search terms (searching "the" in plex/files/immich returned no titles)').toBeGreaterThan(0);
 
     // Use a random search term from fixtures
     const searchTerm = fixtures.searchTerms[Math.floor(Math.random() * fixtures.searchTerms.length)];
@@ -1022,13 +891,13 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     const options = ComboboxLocators.options(page);
     const count = await options.count();
     console.log(`Search returned ${count} results`);
-
-    if (count === 0) return;
+    // Fixture terms are words from real titles: the search must find them
+    expect(count, `search for fixture term "${searchTerm}" returned no results`).toBeGreaterThan(0);
 
     // Navigate through first few items
     for (let i = 0; i < Math.min(count, 5); i++) {
       await ComboboxActions.pressKey(page, 'ArrowDown');
-      const idx = await getSelectedIndex(page);
+      const idx = await expectHighlighted(page, `no row highlighted after ArrowDown ${i + 1}`);
       const option = options.nth(idx);
       const type = await getOptionType(option);
       const title = await ComboboxLocators.optionTitle(option).textContent().catch(() => '?');
@@ -1037,10 +906,8 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
   });
 
   test('drill into dynamically discovered container', async ({ page }) => {
-    if (!fixtures || fixtures.containers.length === 0) {
-      console.log('No containers in fixtures');
-      return;
-    }
+    expect(fixtures?.containers?.length,
+      'loadDynamicFixtures found no plex containers (searches office/christmas/star)').toBeGreaterThan(0);
 
     // Use a container from fixtures
     const container = fixtures.containers[Math.floor(Math.random() * fixtures.containers.length)];
@@ -1050,18 +917,20 @@ test.describe('ContentSearchCombobox - Deep Keyboard Navigation', () => {
     await page.goto(`${TEST_URL}?value=${encodeURIComponent(container.id)}`);
 
     await ComboboxActions.open(page);
-    await page.waitForTimeout(1000); // Wait for siblings to load
 
+    // Siblings load after open; the committed container must be among them
     const options = ComboboxLocators.options(page);
+    await expect.poll(() => options.count(), {
+      message: `opening with ${container.id} loaded no sibling items`,
+      timeout: 15000,
+    }).toBeGreaterThan(0);
     const count = await options.count();
     console.log(`Container context shows ${count} items`);
 
     // Try keyboard navigation
-    if (count > 0) {
-      await ComboboxActions.pressKey(page, 'ArrowDown');
-      await ComboboxActions.pressKey(page, 'ArrowDown');
-      const idx = await getSelectedIndex(page);
-      console.log(`Selected index after 2 ArrowDowns: ${idx}`);
-    }
+    await ComboboxActions.pressKey(page, 'ArrowDown');
+    await ComboboxActions.pressKey(page, 'ArrowDown');
+    const idx = await expectHighlighted(page, 'no row highlighted after 2 ArrowDowns');
+    console.log(`Selected index after 2 ArrowDowns: ${idx}`);
   });
 });

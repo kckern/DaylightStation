@@ -44,13 +44,10 @@ test.describe('Simple Video Playback Tests', () => {
     sharedPage = await sharedContext.newPage();
 
     // Set autoplay policy via CDP to bypass browser autoplay restrictions
-    try {
-      const cdp = await sharedContext.newCDPSession(sharedPage);
-      await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
-      console.log('   Autoplay policy set to no-user-gesture-required\n');
-    } catch (e) {
-      console.log('   Could not set autoplay policy via CDP:', e.message, '\n');
-    }
+    // Without it the video waits for a gesture and TEST 3 would fail for the wrong reason.
+    const cdp = await sharedContext.newCDPSession(sharedPage);
+    await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
+    console.log('   Autoplay policy set to no-user-gesture-required\n');
   });
 
   test.afterAll(async () => {
@@ -98,35 +95,31 @@ test.describe('Simple Video Playback Tests', () => {
     console.log('   Clicking Cardio collection...');
     const navButton = sharedPage.locator('.fitness-navbar button', { hasText: 'Cardio' });
     await navButton.click();
-    await sharedPage.waitForTimeout(2000);
 
-    // Step 2: Click first show card
+    // Step 2: Click first show card (a real tile, not a loading skeleton)
     console.log('   Looking for show card...');
-    const showCard = sharedPage.locator('.show-card').first();
-    if (await showCard.isVisible({ timeout: 5000 }).catch(() => false)) {
-      const showTitle = await showCard.getAttribute('data-show-title').catch(() => 'Unknown');
-      console.log(`   Clicking show: ${showTitle}`);
-      await showCard.click();
-      await sharedPage.waitForTimeout(3000);
-    }
+    const showCard = sharedPage.locator('.show-card.show-tile').first();
+    await expect(showCard, 'Cardio collection shows no show card').toBeVisible({ timeout: 10000 });
+    const showTitle = await showCard.getAttribute('data-show-title');
+    console.log(`   Clicking show: ${showTitle}`);
+    await showCard.click();
 
     // Step 3: Play first episode using double-tap pattern (first scrolls, second plays)
     console.log('   Looking for episode thumbnail...');
-    const episodeThumbnail = sharedPage.locator('.episode-card .episode-thumbnail').first();
-    if (await episodeThumbnail.isVisible({ timeout: 5000 }).catch(() => false)) {
-      const episodeTitle = await sharedPage.locator('.episode-card .episode-title').first().textContent().catch(() => 'Episode');
-      console.log(`   Double-tapping episode: ${episodeTitle.substring(0, 40).trim()}`);
+    const episodeThumbnail = sharedPage.locator('.episode-card [data-testid="episode-thumbnail"]').first();
+    await expect(episodeThumbnail, 'the show page lists no episode thumbnail').toBeVisible({ timeout: 10000 });
+    const episodeTitle = await sharedPage.locator('.episode-card .episode-title').first().textContent();
+    console.log(`   Double-tapping episode: ${(episodeTitle || 'Episode').substring(0, 40).trim()}`);
 
-      // Double tap: first scrolls, second plays
-      await episodeThumbnail.dispatchEvent('pointerdown');
-      await sharedPage.waitForTimeout(800);
-      await episodeThumbnail.dispatchEvent('pointerdown');
-      await sharedPage.waitForTimeout(3000);
-    } else {
-      console.log('   No episode thumbnail found');
-    }
+    // Double tap: first scrolls, second plays
+    await episodeThumbnail.dispatchEvent('pointerdown');
+    await sharedPage.waitForTimeout(800); // deliberate: two separate taps, not one; the first scroll settles between them
+    await episodeThumbnail.dispatchEvent('pointerdown');
 
-    // Check if video element exists
+    // The second tap starts the player: a video element appears
+    await expect.poll(() => sharedPage.locator('video').count(), {
+      timeout: 15000, message: 'no video element after tapping the episode'
+    }).toBeGreaterThan(0);
     const videoCount = await sharedPage.locator('video').count();
     console.log(`   Video elements found: ${videoCount}`);
 
@@ -201,7 +194,6 @@ test.describe('Simple Video Playback Tests', () => {
         const v = document.querySelector('video');
         if (v) v.play().catch(() => {});
       });
-      await sharedPage.waitForTimeout(1000);
     }
 
     // Monitor for 10 seconds
@@ -210,7 +202,7 @@ test.describe('Simple Video Playback Tests', () => {
     let playingCount = 0;
 
     for (let i = 0; i < 10; i++) {
-      await sharedPage.waitForTimeout(1000);
+      await sharedPage.waitForTimeout(1000); // deliberate: one playback sample per second (currentTime must advance between samples)
       state = await getVideoState();
 
       const delta = (state.currentTime || 0) - lastTime;
@@ -232,16 +224,10 @@ test.describe('Simple Video Playback Tests', () => {
     state = await getVideoState();
     console.log(`\n   Final state: paused=${state.paused}, readyState=${state.readyStateText}, time=${state.currentTime?.toFixed(2)}s`);
 
-    if (playingCount >= 3) {
-      console.log('TEST 3 PASSED: Video is playing\n');
-    } else if (state.readyState >= 3 && !state.paused) {
-      console.log('TEST 3 PASSED: Video ready and not paused\n');
-    } else {
-      console.log(`TEST 3 WARNING: Video may not be playing smoothly (playing count: ${playingCount})\n`);
-      // Don't fail - just warn
-    }
-
     expect(state.exists, 'Video element should exist').toBe(true);
+    const playing = playingCount >= 3 || (state.readyState >= 3 && !state.paused);
+    expect(playing, `video is not playing: ${playingCount} advancing samples, paused=${state.paused}, readyState=${state.readyStateText}`).toBe(true);
+    console.log('TEST 3 PASSED: Video is playing\n');
   });
 
 });

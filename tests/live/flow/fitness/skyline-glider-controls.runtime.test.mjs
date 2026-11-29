@@ -25,12 +25,12 @@ test('four physical buttons cover readiness, separate attacks, menu, save, repla
  await page.goto(fixtureUrl);
  await expect(phase(page)).toHaveAttribute('data-control-phase','identity',{timeout:20000});
  await press(page,1);await expect(phase(page)).toHaveAttribute('data-control-phase','flights');
- await press(page,4);await page.waitForTimeout(500);await expect(phase(page)).toHaveAttribute('data-control-phase','ready');
+ await press(page,4);await expect(phase(page)).toHaveAttribute('data-control-phase','ready');
  await pedal(page,65);await expect(phase(page)).toHaveAttribute('data-control-phase','flight',{timeout:8000});
  await press(page,1);await expect(page.getByTestId('skyline-glider-bombs')).toContainText('5');
  await press(page,2);await expect(page.getByTestId('skyline-glider-bombs')).toContainText('4');
- await press(page,3);await press(page,4);await page.waitForTimeout(100);
- expect((await page.evaluate(()=>__skylineTest.snapshot())).assignments).toEqual([{equipmentId:'test-bike',userId:'test-child'}]);
+ await press(page,3);await press(page,4);
+ await expect.poll(async()=>(await page.evaluate(()=>__skylineTest.snapshot())).assignments).toEqual([{equipmentId:'test-bike',userId:'test-child'}]);
  await page.screenshot({path:'test-results/skyline-four-button-flight.png',fullPage:true});
  await press(page,4,'hold');await expect(phase(page)).toHaveAttribute('data-control-phase','menu');
  await press(page,2);await press(page,1);await expect(phase(page)).toHaveAttribute('data-control-phase','flight',{timeout:8000});
@@ -39,7 +39,8 @@ test('four physical buttons cover readiness, separate attacks, menu, save, repla
  await press(page,2);await expect(phase(page)).toHaveAttribute('data-control-phase','flight',{timeout:8000});
  await expect(phase(page)).toHaveAttribute('data-course-id','test-second');
  await pedal(page,0);await expect(phase(page)).toHaveAttribute('data-control-phase','crash',{timeout:6000});
- await pedal(page,130);await page.waitForTimeout(400);await expect(phase(page)).toHaveAttribute('data-control-phase','crash');
+ await pedal(page,130);await page.waitForTimeout(400); // deliberate: negative check, pedalling alone must not leave the crash
+ await expect(phase(page)).toHaveAttribute('data-control-phase','crash');
  await press(page,1);await expect(phase(page)).toHaveAttribute('data-control-phase','flight',{timeout:8000});
  expect(errors).toEqual([]);
 });
@@ -53,7 +54,8 @@ test('other riders, guest, failed saves and another selector remain controllable
  await press(page,2);await press(page,2);await press(page,2);await press(page,4);
  await press(page,4);await pedal(page,65);await expect(phase(page)).toHaveAttribute('data-control-phase','flight',{timeout:8000});
  await page.evaluate(()=>__skylineTest.press({selectorId:'other-pad',equipmentId:'other-bike',action:'1_single',userId:'outside-rider'}));
- await page.evaluate(()=>__skylineTest.disconnect());await page.waitForTimeout(1000);
+ await page.evaluate(()=>__skylineTest.disconnect());await page.waitForTimeout(1000); // deliberate: outlasts the course's 0.75 s disconnect_grace_s, which has no on-screen signal
+
  await press(page,4,'hold');await expect(phase(page)).toHaveAttribute('data-control-phase','menu');
  await press(page,3);await expect(page.getByText(/Save failed/)).toBeVisible();
  reject=false;await press(page,1);await expect(page.getByText(/Flight saved/)).toBeVisible();

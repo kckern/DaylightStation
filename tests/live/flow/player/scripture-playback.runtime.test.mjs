@@ -7,8 +7,11 @@ import { test, expect } from '@playwright/test';
 test('scripture audio should play and advance', async ({ page }) => {
   await page.goto('/tv?scripture=dc88');
 
-  // Wait for page to fully load
-  await page.waitForTimeout(3000);
+  // Wait for the scripture narration element to mount
+  await expect(
+    page.locator('audio[src*="scripture"]').first(),
+    'scripture audio element should mount'
+  ).toBeAttached({ timeout: 15000 });
 
   // Check audio elements
   const audioInfo = await page.evaluate(() => {
@@ -32,22 +35,20 @@ test('scripture audio should play and advance', async ({ page }) => {
     });
   });
 
-  await page.waitForTimeout(3000);
-
-  // Check position 1
-  const pos1 = await page.evaluate(() => {
+  const readPos = () => page.evaluate(() => {
     const a = Array.from(document.querySelectorAll('audio')).find(x => x.src?.includes('scripture'));
     return a?.currentTime || 0;
   });
 
-  await page.waitForTimeout(2000);
+  // Check position 1 (once playback has started)
+  await expect.poll(readPos, { timeout: 15000, message: 'scripture audio should start playing' })
+    .toBeGreaterThan(0);
+  const pos1 = await readPos();
 
-  // Check position 2
-  const pos2 = await page.evaluate(() => {
-    const a = Array.from(document.querySelectorAll('audio')).find(x => x.src?.includes('scripture'));
-    return a?.currentTime || 0;
-  });
+  // Check position 2 — it must keep advancing
+  await expect.poll(readPos, { timeout: 10000, message: 'scripture audio should advance' })
+    .toBeGreaterThan(pos1);
+  const pos2 = await readPos();
 
   console.log(`Scripture audio advanced: ${pos1.toFixed(1)}s -> ${pos2.toFixed(1)}s`);
-  expect(pos2).toBeGreaterThan(pos1);
 });

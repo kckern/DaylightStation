@@ -9,7 +9,14 @@ import { FRONTEND_URL } from '#fixtures/runtime/urls.mjs';
 test('check zone thresholds per user', async ({ page }) => {
   await page.goto(`${FRONTEND_URL}/fitness`);
   await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(2000);
+  // Wait for the session to load users that carry an HR device and zone config.
+  await page.waitForFunction(() => {
+    let found = false;
+    window.__fitnessSession?.userManager?.users?.forEach((user) => {
+      if (user.hrDeviceId && Array.isArray(user.zoneConfig) && user.zoneConfig.length > 0) found = true;
+    });
+    return found;
+  }, null, { timeout: 15000 });
 
   const result = await page.evaluate(() => {
     const session = window.__fitnessSession;
@@ -59,5 +66,5 @@ test('check zone thresholds per user', async ({ page }) => {
     console.log('This explains why HR=130 gives different zones for different users');
   }
 
-  expect(result.length).toBeGreaterThan(0);
+  expect(result.length, 'no fitness users with an HR device (users config hr:)').toBeGreaterThan(0);
 });

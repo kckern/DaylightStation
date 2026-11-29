@@ -10,6 +10,29 @@ test.describe.configure({ mode: 'serial' });
 
 let sharedPage, sharedContext;
 
+/** Index of the highlighted `.menu-item`, or -1. */
+async function getActiveIndex(page) {
+  return page.evaluate(() => {
+    const items = [...document.querySelectorAll('.menu-item')];
+    return items.findIndex(el => el.classList.contains('active'));
+  });
+}
+
+/** Arrow-key to `index` in a `columns`-wide grid, waiting for the highlight to move on each press. */
+async function navigateGridTo(page, index, columns = 5) {
+  expect(await getActiveIndex(page), 'Menu did not open on its first item').toBe(0);
+  const row = Math.floor(index / columns);
+  const col = index % columns;
+  for (let i = 0; i < row; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe((i + 1) * columns);
+  }
+  for (let i = 0; i < col; i++) {
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe(row * columns + i + 1);
+  }
+}
+
 test.describe('FHE Back Navigation Bug', () => {
   test.beforeAll(async ({ browser }) => {
     sharedContext = await browser.newContext({
@@ -17,12 +40,9 @@ test.describe('FHE Back Navigation Bug', () => {
     });
     sharedPage = await sharedContext.newPage();
 
-    try {
-      const cdp = await sharedContext.newCDPSession(sharedPage);
-      await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
-    } catch (e) {
-      console.log('Could not set autoplay policy:', e.message);
-    }
+    // The player must actually start for the Escape repro to mean anything
+    const cdp = await sharedContext.newCDPSession(sharedPage);
+    await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
   });
 
   test.afterAll(async () => {
@@ -37,7 +57,7 @@ test.describe('FHE Back Navigation Bug', () => {
     });
 
     await sharedPage.waitForSelector('.menu-item', { timeout: 10000 });
-    await sharedPage.waitForTimeout(1000);
+    await expect(sharedPage.locator('.menu-item.active')).toHaveCount(1, { timeout: 5000 });
 
     const count = await sharedPage.locator('.menu-item').count();
     console.log(`Root menu: ${count} items`);
@@ -63,15 +83,7 @@ test.describe('FHE Back Navigation Bug', () => {
     expect(fheIndex, 'FHE should exist in root menu').toBeGreaterThanOrEqual(0);
 
     // Navigate with arrow keys (5-column grid)
-    const columns = 5;
-    for (let i = 0; i < Math.floor(fheIndex / columns); i++) {
-      await sharedPage.keyboard.press('ArrowDown');
-      await sharedPage.waitForTimeout(100);
-    }
-    for (let i = 0; i < fheIndex % columns; i++) {
-      await sharedPage.keyboard.press('ArrowRight');
-      await sharedPage.waitForTimeout(100);
-    }
+    await navigateGridTo(sharedPage, fheIndex, 5);
 
     // Verify and select FHE
     const activeLabel = await sharedPage.locator('.menu-item.active h3').textContent();
@@ -100,30 +112,23 @@ test.describe('FHE Back Navigation Bug', () => {
       // Press Home or navigate to first item
       for (let i = 0; i < 10; i++) {
         await sharedPage.keyboard.press('ArrowUp');
-        await sharedPage.waitForTimeout(50);
       }
       for (let i = 0; i < 10; i++) {
         await sharedPage.keyboard.press('ArrowLeft');
-        await sharedPage.waitForTimeout(50);
       }
     }
+    await expect(sharedPage.locator('.menu-item.active h3'),
+      'Opening Hymn should be highlighted before Enter').toHaveText(/^\s*Opening Hymn\s*$/, { timeout: 3000 });
 
     await sharedPage.keyboard.press('Enter');
 
     // Wait for audio/player to appear (singalong)
-    let hasMedia = false;
-    for (let i = 0; i < 15; i++) {
-      hasMedia = await sharedPage.evaluate(() => {
-        return !!document.querySelector('audio[src], video[src], .singalong-scroller, .content-scroller');
-      });
-      if (hasMedia) break;
-      await sharedPage.waitForTimeout(1000);
-    }
-
-    expect(hasMedia, 'Player/singalong should have launched').toBe(true);
+    await expect.poll(() => sharedPage.evaluate(() => {
+      return !!document.querySelector('audio[src], video[src], .singalong-scroller, .content-scroller');
+    }), { timeout: 15000, message: 'Player/singalong should have launched' }).toBe(true);
     console.log('Player launched successfully');
 
-    // Let it play briefly
+    // deliberate: let the player run briefly before Escape; the bug repro is Escape from a running player
     await sharedPage.waitForTimeout(2000);
   });
 
@@ -133,9 +138,11 @@ test.describe('FHE Back Navigation Bug', () => {
     // Press Escape to go back
     await sharedPage.keyboard.press('Escape');
 
-    // Wait for menu to reappear
-    await sharedPage.waitForSelector('.menu-item', { timeout: 10000 });
-    await sharedPage.waitForTimeout(1000);
+    // Wait for the player to close and a menu to be showing again
+    await expect.poll(() => sharedPage.evaluate(() => {
+      const playerOpen = !!document.querySelector('audio[src], video[src], .singalong-scroller, .content-scroller');
+      return !playerOpen && document.querySelectorAll('.menu-item').length > 0;
+    }), { timeout: 10000, message: 'Escape did not close the player back to a menu' }).toBe(true);
 
     // Get the menu items now visible
     const labels = await sharedPage.locator('.menu-item h3').allTextContents();

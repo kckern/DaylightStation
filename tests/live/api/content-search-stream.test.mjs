@@ -22,8 +22,9 @@ function parseSSEEvents(text) {
     } else if (line === '' && currentData) {
       try {
         events.push(JSON.parse(currentData));
-      } catch {
-        // Skip malformed JSON
+      } catch (e) {
+        // A malformed SSE frame is a contract failure, not something to drop silently.
+        throw new Error(`malformed SSE data frame: ${currentData.slice(0, 200)} (${e.message})`);
       }
       currentData = '';
     }

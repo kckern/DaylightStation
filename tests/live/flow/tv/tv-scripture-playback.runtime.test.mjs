@@ -134,17 +134,13 @@ test.describe('TV Scripture (New Testament) Playback', () => {
 
     for (let i = 0; i < row; i++) {
       await sharedPage.keyboard.press('ArrowDown');
-      await sharedPage.waitForTimeout(100);
     }
     for (let i = 0; i < col; i++) {
       await sharedPage.keyboard.press('ArrowRight');
-      await sharedPage.waitForTimeout(100);
     }
 
-    // Verify correct item is active
-    const activeLabel = await sharedPage.locator('.menu-item.active h3').textContent();
-    console.log(`Active item: "${activeLabel?.trim()}"`);
-    expect(activeLabel?.trim()).toBe('Scripture');
+    // Verify correct item is active (menu arrows move a ref synchronously)
+    await expect(sharedPage.locator('.menu-item.active h3')).toHaveText('Scripture', { timeout: 5000 });
 
     // Select it
     await sharedPage.keyboard.press('Enter');
@@ -157,8 +153,11 @@ test.describe('TV Scripture (New Testament) Playback', () => {
     });
     console.log('Scripture player appeared');
 
-    // Give it time to load content and start audio
-    await sharedPage.waitForTimeout(5000);
+    // Wait for the media element (audio, or a video background) to mount
+    await expect.poll(() => sharedPage.locator('audio, video').count(), {
+      timeout: 15000,
+      message: 'Scripture should mount an audio or video element',
+    }).toBeGreaterThan(0);
 
     // Check for readalong scroller
     const hasReadalongScroller = await sharedPage.locator('.readalong-scroller').count() > 0;
@@ -195,12 +194,10 @@ test.describe('TV Scripture (New Testament) Playback', () => {
       expect(audioState.error, 'Audio should have no errors').toBeNull();
 
       // Confirm playback progresses
-      if (audioState.currentTime < 1) {
-        await sharedPage.waitForTimeout(3000);
-        const newTime = await sharedPage.evaluate(() => document.querySelector('audio')?.currentTime);
-        console.log(`Audio playback time after wait: ${newTime?.toFixed(2)}s`);
-        expect(newTime).toBeGreaterThan(0);
-      }
+      await expect.poll(
+        () => sharedPage.evaluate(() => document.querySelector('audio')?.currentTime ?? 0),
+        { timeout: 15000, message: 'Scripture audio currentTime should advance past 0' }
+      ).toBeGreaterThan(0);
     }
 
     // Verify scroller content loaded (scripture reference or verse text visible)

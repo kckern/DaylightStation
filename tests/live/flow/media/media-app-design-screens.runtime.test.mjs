@@ -27,6 +27,7 @@ test.describe('MediaApp — design screenshots', () => {
     await searchBox.click();
     await searchBox.fill('Arrival');
     await page.waitForSelector('[data-testid^="combobox-option-"]', { timeout: 20000 });
+    // deliberate: screenshot settle — later sources keep streaming rows in after the first option
     await page.waitForTimeout(400);
     await snap(page, '02-search-results');
 
@@ -34,6 +35,7 @@ test.describe('MediaApp — design screenshots', () => {
     // a result's verbs and Open detail live here now). Real pointer input: the menu keeps the combobox open.
     await page.locator('[data-testid^="combobox-option-"]').first().getByRole('button', { name: 'More actions' }).click();
     await page.waitForSelector('[data-testid^="result-more-menu-"]');
+    // deliberate: screenshot settle — the menu's open transition has no end signal
     await page.waitForTimeout(200);
     await snap(page, '03-result-actions');
     await page.keyboard.press('Escape');
@@ -42,6 +44,7 @@ test.describe('MediaApp — design screenshots', () => {
     // (the phone has the same chip at the right end of its search launcher).
     await page.keyboard.press('Escape');
     await page.getByTestId('search-destination-chip').click();
+    // deliberate: screenshot settle — the chip's cycle change has no distinct end signal
     await page.waitForTimeout(200);
     await snap(page, '04-destination-chip');
 
@@ -57,6 +60,7 @@ test.describe('MediaApp — design screenshots', () => {
     await searchBox.click();
     await searchBox.fill('zzzqqq-nonsense-1234');
     await page.getByRole('listbox').getByText('No results').waitFor({ timeout: 10000 });
+    // deliberate: screenshot settle — let the empty-state row finish its entry transition
     await page.waitForTimeout(200);
     await snap(page, '05-search-empty');
     await page.unroute('**/api/v1/content/query/search/stream**');
@@ -66,6 +70,7 @@ test.describe('MediaApp — design screenshots', () => {
     await searchBox.click();
     await searchBox.fill('hello');
     await page.waitForSelector('[data-testid="stream-global-error"]', { timeout: 10000 });
+    // deliberate: screenshot settle — let the error row finish its entry transition
     await page.waitForTimeout(200);
     await snap(page, '06-search-error');
     await page.unroute('**/api/v1/content/query/search/stream**');
@@ -74,6 +79,7 @@ test.describe('MediaApp — design screenshots', () => {
     await page.setViewportSize({ width: 420, height: 800 });
     await page.goto('/media');
     await page.waitForSelector('[data-testid="home-view"]');
+    // deliberate: screenshot settle — let the home view's art and layout settle at the new width
     await page.waitForTimeout(200);
     await snap(page, '07-home-mobile');
   });

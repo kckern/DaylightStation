@@ -39,6 +39,7 @@ async function openReceiver(context, request) {
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
       if (await ready()) return receiver;
+      // deliberate: poll interval for the backend receiver-ready probe (loop reloads on deadline)
       await receiver.waitForTimeout(1000);
     }
   }
@@ -240,7 +241,9 @@ async function openScreen(context, request, id, route) {
     await page.goto(route, { waitUntil: 'domcontentloaded' });
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
+      // deliberate: 1.5s settle after ready, kept as found — no observable signal for what it covers
       if (await ready()) { await page.waitForTimeout(1500); return page; }
+      // deliberate: poll interval for the backend receiver-ready probe (loop reloads on deadline)
       await page.waitForTimeout(1000);
     }
   }
@@ -325,7 +328,9 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await test.step('Room Hopper: the screen playing elsewhere moves to this device from its Remote', async () => {
         await page.getByTestId(`fleet-peek-${B}`).click();
         await page.getByTestId('peek-move-to').click();
-        await page.waitForTimeout(500); // the menu fades in; look at it settled
+        await expect(page.getByTestId('move-to-local')).toBeVisible();
+        // deliberate: screenshot settle — the menu fades in; look at it settled
+        await page.waitForTimeout(500);
         await shot(page, `hopper-menu-${size}`);
         await usable(page, 'room hopper menu');
         await page.getByTestId('move-to-local').click();

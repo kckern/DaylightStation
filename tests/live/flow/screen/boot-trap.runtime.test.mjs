@@ -73,6 +73,7 @@ test('a rejection after mount paints nothing', async ({ page }) => {
   await mounted(page);
 
   await page.evaluate(() => { Promise.reject(new Error('Session local:deadbeef is complete')); });
+  // deliberate: negative check — the trap must paint nothing during this window
   await page.waitForTimeout(2500);
 
   expect(await page.locator('[data-boot-error]').count()).toBe(0);
@@ -84,6 +85,7 @@ test('a successful mount removes a panel painted by a racing rejection', async (
   await page.addInitScript(() => { setTimeout(() => { Promise.reject(new Error('early boom')); }, 40); });
   await page.goto(APP, { waitUntil: 'domcontentloaded' });
   await mounted(page);
+  // deliberate: negative check — no panel may linger after the mount
   await page.waitForTimeout(1500);
 
   expect(await page.locator('[data-boot-error]').count()).toBe(0);
@@ -105,10 +107,11 @@ test('a dead boot restarts itself instead of stranding the screen', async ({ pag
 
     const loadsBefore = loads;
     const postsBefore = harness.posts();
-    await page.waitForTimeout(16000); // spans the 2s + 4s + 8s backoff steps
-
-    expect(loads).toBeGreaterThanOrEqual(loadsBefore + 2);
-    expect(harness.posts()).toBeGreaterThanOrEqual(postsBefore + 2);
+    // The 2s + 4s backoff steps put the second restart ~6s out; allow headroom.
+    await expect.poll(() => loads, { timeout: 20000, message: 'boot trap should reload the page at least twice' })
+      .toBeGreaterThanOrEqual(loadsBefore + 2);
+    await expect.poll(() => harness.posts(), { timeout: 10000, message: 'each dead boot should report a boot error' })
+      .toBeGreaterThanOrEqual(postsBefore + 2);
 
     const attempt = await page.evaluate(() => {
       try { return Number(sessionStorage.getItem('daylight.boot.attempt')); } catch { return 0; }

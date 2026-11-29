@@ -172,6 +172,7 @@ test.describe('Inline row combobox — commit policy (menus/adhoc)', () => {
     await expect(input).toHaveValue(`${JUNK_MARKER} exploratory text`);
 
     await blurByClickingAway(page);
+    // deliberate: negative check — give the blur-commit chain its full window to (wrongly) fire
     await page.waitForTimeout(BLUR_COMMIT_WAIT_MS);
 
     // No mutation containing the exploratory text may have been sent.
@@ -203,7 +204,12 @@ test.describe('Inline row combobox — commit policy (menus/adhoc)', () => {
     await expect(input).toHaveValue(ID_LIKE_TEXT);
 
     await blurByClickingAway(page);
-    await page.waitForTimeout(BLUR_COMMIT_WAIT_MS);
+
+    // Persisted via the API (blur timeout + PUT has landed).
+    await expect.poll(async () => (await apiGetList(baseURL)).sections[0].items[0].input, {
+      message: 'blur did not persist the id-like value',
+      timeout: 10000,
+    }).toBe(ID_LIKE_TEXT);
 
     // Exactly one update request carrying the id-like value.
     const commits = recorded.filter(r =>
@@ -213,10 +219,6 @@ test.describe('Inline row combobox — commit policy (menus/adhoc)', () => {
     expect(commits).toHaveLength(1);
     expect(commits[0].method).toBe('PUT');
     expect(commits[0].url).toContain('/items/0?section=0');
-
-    // Persisted via the API.
-    const list = await apiGetList(baseURL);
-    expect(list.sections[0].items[0].input).toBe(ID_LIKE_TEXT);
 
     // Inline restore + verify (afterEach re-verifies the full snapshot).
     await apiUpdateItem(baseURL, 0, 0, { input: ORIGINAL_ROW0_INPUT });
@@ -243,17 +245,21 @@ test.describe('Inline row combobox — commit policy (menus/adhoc)', () => {
     let input = await enterEditMode(emptyRow);
     await input.pressSequentially(`${JUNK_MARKER} junk entry`, { delay: 20 });
     await expect(input).toHaveValue(`${JUNK_MARKER} junk entry`);
-    await page.waitForTimeout(SEARCH_DEBOUNCE_WAIT_MS); // let the search debounce fire
+    // deliberate: let the 300ms search debounce fire so its results are in play when we abandon
+    await page.waitForTimeout(SEARCH_DEBOUNCE_WAIT_MS);
     await input.press('Escape');
     await blurByClickingAway(page);
+    // deliberate: negative check — give the blur-commit / auto-add chain its full window
     await page.waitForTimeout(BLUR_COMMIT_WAIT_MS);
 
     // C2: plain click-away (no Escape) must not add either.
     input = await enterEditMode(emptyRow);
     await input.pressSequentially(`${JUNK_MARKER} junk entry`, { delay: 20 });
     await expect(input).toHaveValue(`${JUNK_MARKER} junk entry`);
+    // deliberate: let the 300ms search debounce fire (as in C1)
     await page.waitForTimeout(SEARCH_DEBOUNCE_WAIT_MS);
     await blurByClickingAway(page);
+    // deliberate: negative check — give the blur-commit / auto-add chain its full window
     await page.waitForTimeout(BLUR_COMMIT_WAIT_MS);
 
     // No add (POST) may have been fired on either path.

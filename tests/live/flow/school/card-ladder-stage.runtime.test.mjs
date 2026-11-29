@@ -6,9 +6,9 @@
 // box. This is the render check the unit tests cannot make — see
 // __docs/reference/school/card-ladder.md for what each scenario seeds.
 //
-// The `test.skip` guard below is the ONLY allowed skip: it is a
-// missing-parameter guard (no real learner id may be committed), not a
-// hidden failure. Run with a real enrolled learner:
+// No real learner id may be committed, so the learner comes from the
+// environment. Without it the test FAILS with a message saying what to set:
+// a missing parameter is not a pass. Run with a real enrolled learner:
 //
 //   CARD_LADDER_TEST_LEARNER=<enrolled id> npx playwright test \
 //     tests/live/flow/school/card-ladder-stage.runtime.test.mjs --reporter=line
@@ -24,13 +24,14 @@ const LEARNER = process.env.CARD_LADDER_TEST_LEARNER ?? process.env.WORD_LADDER_
 
 for (const scenario of ['fresh', 'due', 'round-end']) {
   test(`card ladder stage fits at 1280x800 — ${scenario}`, async ({ page }) => {
-    test.skip(!LEARNER, 'set CARD_LADDER_TEST_LEARNER to an enrolled learner id');
+    expect(LEARNER, 'CARD_LADDER_TEST_LEARNER is not set: set it to an enrolled learner id').toBeTruthy();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${BASE}/school/go/${LEARNER}/card-ladder/test?scenario=${scenario}`);
     await expect(page.getByText('TEST — nothing is saved')).toBeVisible();
     // The sitting opens on a Start tap (spec §6), which is also the audio unlock.
     await page.getByRole('button', { name: 'Start' }).click();
     for (let i = 0; i < 25; i += 1) {
+      // deliberate: a fixed 400ms frame cadence for the screenshot strip
       await page.waitForTimeout(400);
       await page.screenshot({ path: `test-results/card-ladder-${scenario}-${String(i).padStart(2, '0')}.png` });
       const overflow = await page.evaluate(() => [...document.querySelectorAll('.wl-fit')]

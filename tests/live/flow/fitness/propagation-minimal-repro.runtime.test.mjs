@@ -24,15 +24,33 @@ async function getHRState(page) {
   });
 }
 
+async function waitForSimDevices(page) {
+  await expect.poll(
+    () => page.evaluate(() => window.__fitnessSimController?.getDevices?.()?.length || 0),
+    { timeout: 15000, message: 'simulation controller lists no HR devices (users config needs hr: device ids)' }
+  ).toBeGreaterThan(0);
+}
+
+/** Poll until every user with an HR device reports `bpm`; returns the final state. */
+async function waitForAllHR(page, bpm, timeout = 10000) {
+  await expect.poll(async () => {
+    const state = Object.values(await getHRState(page));
+    if (state.length === 0) return 'no users with an HR device';
+    const stale = state.filter(u => u.hr !== bpm).map(u => `${u.name}=${u.hr}`);
+    return stale.length === 0 ? 'ok' : `not at ${bpm}: ${stale.join(', ')}`;
+  }, { timeout, message: `every HR user should reach HR=${bpm}` }).toBe('ok');
+  return getHRState(page);
+}
+
 test.describe('Propagation Minimal Repro', () => {
 
   test('send HR to each device one at a time with 500ms delay', async ({ page }) => {
     await page.goto(`${FRONTEND_URL}/fitness`);
     await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000);
 
     const sim = new FitnessSimHelper(page);
     await sim.waitForController();
+    await waitForSimDevices(page);
 
     const devices = await page.evaluate(() =>
       window.__fitnessSimController?.getDevices?.() || []
@@ -48,7 +66,7 @@ test.describe('Propagation Minimal Repro', () => {
       console.log(`  Before: HR=${targetUser?.hr || 0}`);
 
       await sim.setHR(device.deviceId, 150);
-      await page.waitForTimeout(500); // Long delay
+      await page.waitForTimeout(500); // deliberate: the 500ms spacing between sends is what this test exercises
 
       const afterState = await getHRState(page);
       const afterUser = Object.values(afterState).find(u => u.deviceId === device.deviceId);
@@ -58,9 +76,8 @@ test.describe('Propagation Minimal Repro', () => {
       console.log('');
     }
 
-    // Final check
-    await page.waitForTimeout(2000);
-    const finalState = await getHRState(page);
+    // Final check: every device's reading must land (fails after 10s if any is dropped)
+    const finalState = await waitForAllHR(page, 150);
 
     console.log('=== FINAL STATE ===');
     let failCount = 0;
@@ -78,10 +95,10 @@ test.describe('Propagation Minimal Repro', () => {
   test('check if device order matters', async ({ page }) => {
     await page.goto(`${FRONTEND_URL}/fitness`);
     await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000);
 
     const sim = new FitnessSimHelper(page);
     await sim.waitForController();
+    await waitForSimDevices(page);
 
     const devices = await page.evaluate(() =>
       window.__fitnessSimController?.getDevices?.() || []
@@ -91,9 +108,9 @@ test.describe('Propagation Minimal Repro', () => {
     console.log('Resetting all devices to HR=50...');
     for (const device of devices) {
       await sim.setHR(device.deviceId, 50);
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // deliberate: spaced sends, so the reset itself is not a rapid burst
     }
-    await page.waitForTimeout(2000);
+    await waitForAllHR(page, 50);
 
     // Send in REVERSE order
     console.log('\n=== REVERSE ORDER TEST ===\n');
@@ -102,12 +119,10 @@ test.describe('Propagation Minimal Repro', () => {
     for (const device of reversedDevices) {
       console.log(`Sending HR=160 to device ${device.deviceId}...`);
       await sim.setHR(device.deviceId, 160);
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // deliberate: 300ms spacing between sends, as in the forward-order test
     }
 
-    await page.waitForTimeout(2000);
-
-    const state = await getHRState(page);
+    const state = await waitForAllHR(page, 160);
     let correctCount = 0;
     for (const [id, data] of Object.entries(state)) {
       const isCorrect = data.hr === 160;

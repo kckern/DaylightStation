@@ -59,10 +59,10 @@ test.describe('Weekly Review durable recording', () => {
     await page.waitForSelector('[class*="menu"], [class*="grid"], [data-uid]', { timeout: 15_000 });
 
     // Navigate to Weekly Review: index 2 = 2× ArrowRight from initial focus (index 0)
+    await expect(page.locator('.menu-item.active'), 'FHE menu should render with a focused item').toBeVisible({ timeout: 15_000 });
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(300);
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(300);
+    await expect(page.locator('.menu-item').nth(2), 'Weekly Review (index 2) should be focused').toHaveClass(/\bactive\b/, { timeout: 5_000 });
 
     // Open the item
     await page.keyboard.press('Enter');
@@ -82,13 +82,12 @@ test.describe('Weekly Review durable recording', () => {
 
     // ── Wait for at least 2 chunks (timeslice = 5s, so ~12s gives ≥2) ────────
     // We poll until we have ≥2 chunk POSTs or 14s elapsed.
-    const chunkDeadline = Date.now() + 14_000;
-    while (chunkPosts.length < 2 && Date.now() < chunkDeadline) {
-      await page.waitForTimeout(1_000);
-    }
+    await expect.poll(() => chunkPosts.length, {
+      timeout: 14_000,
+      message: 'Expected at least 2 chunk POSTs in ~12 seconds',
+    }).toBeGreaterThanOrEqual(2);
 
     // Assert chunk contract
-    expect(chunkPosts.length, 'Expected at least 2 chunk POSTs in ~12 seconds').toBeGreaterThanOrEqual(2);
     expect(chunkPosts[0].seq, 'First chunk seq should be 0').toBe(0);
     expect(chunkPosts[1].seq, 'Second chunk seq should be 1').toBe(1);
 
@@ -108,10 +107,10 @@ test.describe('Weekly Review durable recording', () => {
     // ── Navigate back to Weekly Review ───────────────────────────────────────
     // After reload, the menu is back at its initial state.
     await page.waitForSelector('[class*="menu"], [class*="grid"], [data-uid]', { timeout: 15_000 });
+    await expect(page.locator('.menu-item.active'), 'FHE menu should render again after reload').toBeVisible({ timeout: 15_000 });
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(300);
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(300);
+    await expect(page.locator('.menu-item').nth(2), 'Weekly Review (index 2) should be focused').toHaveClass(/\bactive\b/, { timeout: 5_000 });
     await page.keyboard.press('Enter');
 
     // Bootstrap must complete before draft check runs

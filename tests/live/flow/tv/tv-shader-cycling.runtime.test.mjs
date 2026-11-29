@@ -51,9 +51,11 @@ test.describe('TV Shader Cycling — ArrowUp/ArrowDown', () => {
       waitUntil: 'domcontentloaded',
       timeout: 30000
     });
-    await page.waitForTimeout(8000);
+    await expect.poll(() => getCurrentShader(page), {
+      timeout: 30000,
+      message: 'Player should mount with a shader class after load',
+    }).not.toBeNull();
     await page.click('body', { force: true });
-    await page.waitForTimeout(500);
 
     const startShader = await getCurrentShader(page);
     expect(startShader, 'Player should have a shader class after load').not.toBeNull();
@@ -62,9 +64,10 @@ test.describe('TV Shader Cycling — ArrowUp/ArrowDown', () => {
     for (let i = 1; i <= 4; i++) {
       const expected = SHADER_CLASSES[(startIndex + i) % SHADER_CLASSES.length];
       await page.keyboard.press('ArrowUp');
-      await page.waitForTimeout(500);
-      const got = await getCurrentShader(page);
-      expect(got, `ArrowUp #${i}: expected ${expected}, got ${got}`).toBe(expected);
+      await expect.poll(() => getCurrentShader(page), {
+        timeout: 5000,
+        message: `ArrowUp #${i}: expected ${expected}`,
+      }).toBe(expected);
     }
 
     // Full cycle: should be back at start
@@ -80,9 +83,10 @@ test.describe('TV Shader Cycling — ArrowUp/ArrowDown', () => {
     for (let i = 1; i <= 4; i++) {
       const expected = SHADER_CLASSES[(startIndex - i + SHADER_CLASSES.length) % SHADER_CLASSES.length];
       await page.keyboard.press('ArrowDown');
-      await page.waitForTimeout(500);
-      const got = await getCurrentShader(page);
-      expect(got, `ArrowDown #${i}: expected ${expected}, got ${got}`).toBe(expected);
+      await expect.poll(() => getCurrentShader(page), {
+        timeout: 5000,
+        message: `ArrowDown #${i}: expected ${expected}`,
+      }).toBe(expected);
     }
 
     const afterCycle = await getCurrentShader(page);
@@ -97,15 +101,13 @@ test.describe('TV Shader Cycling — ArrowUp/ArrowDown', () => {
     for (let i = 0; i < SHADER_CLASSES.length; i++) {
       if (i > 0) {
         await page.keyboard.press('ArrowUp');
-        await page.waitForTimeout(500);
       }
 
       const target = SHADER_CLASSES[(startIndex + i) % SHADER_CLASSES.length];
-      const hasOnShell = await page.evaluate(
+      await expect.poll(() => page.evaluate(
         (cls) => !!document.querySelector(`.player.${cls}`),
         target
-      );
-      expect(hasOnShell, `Player shell should have class "${target}"`).toBe(true);
+      ), { timeout: 5000, message: `Player shell should have class "${target}"` }).toBe(true);
     }
   });
 });

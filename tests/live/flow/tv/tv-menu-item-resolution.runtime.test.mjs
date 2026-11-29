@@ -117,9 +117,13 @@ function buildFullUrl(baseUrl, param, modifiers = {}) {
 
 /**
  * Test if page loaded content or is stuck on spinner
- * Returns: 'playing' | 'menu' | 'spinner-stuck' | 'error'
+ * Returns: 'playing' | 'menu' | 'spinner-stuck' | 'unknown' | 'error'
+ *
+ * A list action succeeds when its menu renders; a play/queue action only when
+ * media starts (a menu on screen for a play action is not success, and racing
+ * the two let any page that drew a menu first count as working).
  */
-async function checkPageStatus(page, url, label) {
+async function checkPageStatus(page, url, label, actionType) {
   try {
     // Capture console logs to detect playback
     let playbackDetected = false;
@@ -132,18 +136,23 @@ async function checkPageStatus(page, url, label) {
 
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
-    // Race: content appears vs timeout (spinner stuck)
+    // Race: the expected content appears vs timeout (spinner stuck).
+    // The selector waits lose the race on timeout; swallow their rejection so the
+    // timeout branch decides the status.
+    const expected = actionType === 'list'
+      ? page.waitForSelector('.tv-menu__item, .menu-item, [class*="menu-item"]', { timeout: LOAD_TIMEOUT_MS })
+        .then(() => 'menu')
+      : page.waitForSelector('.video-element.show, dash-video, video[src], audio[src], audio', { timeout: LOAD_TIMEOUT_MS })
+        .then(() => 'playing');
     const result = await Promise.race([
-      // Success: video player element with content
-      page.waitForSelector('.video-element.show, dash-video, video[src], audio[src], audio', { timeout: LOAD_TIMEOUT_MS })
-        .then(() => 'playing'),
-
-      // Success for list actions: menu items appear
-      page.waitForSelector('.tv-menu__item, .menu-item, [class*="menu-item"]', { timeout: LOAD_TIMEOUT_MS })
-        .then(() => 'menu'),
+      expected.catch(() => new Promise(() => {})),
 
       // Timeout: check what state we're in
       new Promise(resolve => setTimeout(async () => {
+        if (actionType === 'list') {
+          resolve('unknown');
+          return;
+        }
         // Check console logs for playback
         if (playbackDetected) {
           resolve('playing');
@@ -192,6 +201,7 @@ test.describe('TV Menu Item Resolution', () => {
 
     const data = await response.json();
     menuItems = data.items || [];
+    expect(menuItems.length, `TVApp watchlist at ${DEV_API} returned no menu items`).toBeGreaterThan(0);
     console.log(`\nLoaded ${menuItems.length} menu items from TVApp`);
     console.log(`Testing: ${DEV_URL}\n`);
   });
@@ -201,7 +211,14 @@ test.describe('TV Menu Item Resolution', () => {
       const label = item.label || item.title || 'Unknown';
       const urlInfo = buildUrlParam(item);
 
+      if (urlInfo.actionType === 'unknown') {
+        // An item with no recognized action cannot play from the menu either
+        results.push({ label, actionType: 'unknown', param: null, status: urlInfo.skipReason, works: false });
+        console.log(`  [✗] ${label}: ${urlInfo.skipReason}`);
+        continue;
+      }
       if (!urlInfo.param) {
+        // open actions launch apps, not playable content: inapplicable here on purpose
         skipped.push({ label, reason: urlInfo.skipReason });
         console.log(`[SKIP] ${label}: ${urlInfo.skipReason}`);
         continue;
@@ -210,8 +227,8 @@ test.describe('TV Menu Item Resolution', () => {
       const url = buildFullUrl(DEV_URL, urlInfo.param, urlInfo.modifiers);
       console.log(`[TEST] ${label} → /tv?${urlInfo.param}`);
 
-      const result = await checkPageStatus(page, url, label);
-      const works = ['playing', 'menu'].includes(result.status);
+      const result = await checkPageStatus(page, url, label, urlInfo.actionType);
+      const works = urlInfo.actionType === 'list' ? result.status === 'menu' : result.status === 'playing';
 
       results.push({
         label,
@@ -252,7 +269,8 @@ test.describe('TV Menu Item Resolution', () => {
       }
     }
 
-    // Assert all items work
+    // Assert something was actually exercised, and all items work
+    expect(results.length, 'No TVApp menu item had a testable play/queue/list action').toBeGreaterThan(0);
     expect(failing.length,
       `${failing.length} items fail: ${failing.map(f => f.label).join(', ')}`
     ).toBe(0);
