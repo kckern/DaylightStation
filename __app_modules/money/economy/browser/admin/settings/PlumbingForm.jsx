@@ -9,6 +9,9 @@ import {
 } from './fields.jsx';
 import { CHECK_AT, PRICE_ROUNDING } from './areas.js';
 
+// The job timers start with the backend (MarketJobs, the quote feed): a change waits for a restart.
+const AFTER_RESTART = { note: 'applies after a restart' };
+
 export default function PlumbingForm({ value, onChange, ctx }) {
   const b = binder(value, onChange);
   const currencies = Object.keys(ctx.currencies || {});
@@ -30,9 +33,9 @@ export default function PlumbingForm({ value, onChange, ctx }) {
       </Section>
       <Section title="Jobs">
         <Row>
-          <MsF label="Sweep every" unit="s" {...b('jobs.sweep_every_ms')} />
-          <MsF label="Integrity check every" unit="min" {...b('jobs.integrity_every_ms')} />
-          <MsF label="Poll feeds every" unit="min" {...b('jobs.feed_poll_every_ms')} />
+          <MsF label="Sweep every" unit="s" {...b('jobs.sweep_every_ms')} {...AFTER_RESTART} />
+          <MsF label="Integrity check every" unit="min" {...b('jobs.integrity_every_ms')} {...AFTER_RESTART} />
+          <MsF label="Poll feeds every" unit="min" {...b('jobs.feed_poll_every_ms')} {...AFTER_RESTART} />
           <NumF label="Reserve funding day (of month)" min={1} max={28} allowDecimal={false} {...b('jobs.reserve_funding_day')} />
         </Row>
       </Section>

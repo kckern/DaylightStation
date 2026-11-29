@@ -43,4 +43,12 @@ describe('PlumbingForm', () => {
     expect(patch.policy_check_at).toEqual(['continuous']);
     expect(patch.jobs).toBeNull();
   });
+
+  it('labels the job timers as applying after a restart', async () => {
+    page();
+    for (const label of ['Sweep every (s)', 'Integrity check every (min)', 'Poll feeds every (min)']) {
+      const input = await screen.findByLabelText(label);
+      expect(document.getElementById(input.getAttribute('aria-describedby')?.split(' ')[0] || '')?.textContent || '').toContain('applies after a restart');
+    }
+  });
 });

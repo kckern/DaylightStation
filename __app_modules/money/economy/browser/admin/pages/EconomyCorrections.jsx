@@ -140,12 +140,12 @@ function KindForm({ kind, form, set, personOptions, currencies }) {
       <WeeksPicker weeks={form.weeks} onChange={(weeks) => set({ weeks })} />
       <MultiSelect label="Children" description="Leave empty for every child" data={personOptions} value={form.people}
         searchable clearable onChange={(people) => set({ people })} />
-      {kind === 'reprice' && (
-        <Text size="sm" c="dimmed">
-          Reprice pays what is owed and takes back an overpayment: whole silver first, then gold at the week-close rate,
-          never below zero. What neither covers is written off and not posted.
-        </Text>
-      )}
+      <Text size="sm" c="dimmed">
+        {kind === 'backfill' ? 'Backfill pays through the weekly payout: only the earning lines it has not paid yet, each once.' : (
+          'Reprice pays what the payout still owes, then takes back each week paid over the current rules: whole silver first, then gold at the week-close rate, '
+          + 'never below zero. What neither covers is written off and not posted.'
+        )}
+      </Text>
       {reason}
     </Stack>
   );

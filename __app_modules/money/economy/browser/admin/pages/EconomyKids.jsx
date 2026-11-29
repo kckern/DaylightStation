@@ -12,7 +12,7 @@ import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import {
-  Amount, Amounts, ApplyCorrection, PersonBadge, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
+  Amount, Amounts, ApplyCorrection, LedgerNotSwitchedBanner, PersonBadge, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
 } from '../components.jsx';
 
 /** The journal's tranches (domain/market/journal.mjs TRANCHES). */
@@ -28,6 +28,7 @@ function KidsList({ logger }) {
   return (
     <Stack gap="md" className="economy-admin economy-admin-kids">
       <Title order={2}>Kids</Title>
+      <LedgerNotSwitchedBanner ledgerStore={o.ledgerStore} />
       {kids.length === 0 ? <EmptyState title="No children on the roster" /> : (
         <Table highlightOnHover aria-label="Kids">
           <Table.Thead><Table.Tr><Table.Th>Who</Table.Th>{currencies.map((c) => <Table.Th key={c}>{c}</Table.Th>)}</Table.Tr></Table.Thead>
@@ -135,6 +136,7 @@ function KidDetail({ id, logger }) {
   return (
     <Stack gap="md" className="economy-admin economy-admin-kid">
       <Anchor component={Link} to="/admin/economy/kids" size="sm">← Kids</Anchor>
+      <LedgerNotSwitchedBanner ledgerStore={kid.ledgerStore} />
       <Group justify="space-between">
         <Group gap="sm"><PersonBadge id={kid.person} name={kid.name} size={40} /><Badge variant="light">{kid.mode}</Badge></Group>
         <Group>

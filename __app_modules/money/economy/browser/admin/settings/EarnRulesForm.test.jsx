@@ -98,9 +98,10 @@ describe('EarnRulesForm', () => {
   });
 
   it('what-if: paid against the current rules per child, with the way to Corrections', async () => {
-    api.earnRules.whatIf.mockResolvedValue({ ok: true, value: { rows: [
-      { person: 'kid-one', week: '2026-11-23', paid: 20, owed: 26 },
-      { person: 'kid-two', week: '2026-11-23', paid: 12, owed: 12 },
+    // The server's shape: a map per currency (CorrectionsService.weekRows).
+    api.earnRules.whatIf.mockResolvedValue({ ok: true, value: { ledgerStore: 'journal', rows: [
+      { person: 'kid-one', week: '2026-11-23', paid: { silver: 20, gems: 1 }, owed: { silver: 26, gems: 1 } },
+      { person: 'kid-two', week: '2026-11-23', paid: { silver: 12, gems: 0 }, owed: { silver: 12, gems: 0 } },
     ] } });
     renderPage(<EarnRulesForm />);
     await screen.findByDisplayValue('Korean (each day done)');
@@ -117,6 +118,39 @@ describe('EarnRulesForm', () => {
     const two = table.querySelector('[data-person="kid-two"]');
     expect(within(two).getByText('no difference')).toBeInTheDocument();
     expect(within(two).queryByRole('link')).toBeNull();
+  });
+
+  it('what-if: a difference in gems alone counts, and a clawback leads to Reprice', async () => {
+    api.earnRules.whatIf.mockResolvedValue({ ok: true, value: { ledgerStore: 'journal', rows: [
+      { person: 'kid-one', week: '2026-11-23', paid: { silver: 5, gems: 0 }, owed: { silver: 5, gems: 2 } },
+      { person: 'kid-two', week: '2026-11-23', paid: { silver: 9 }, owed: { silver: 4 } },
+    ] } });
+    renderPage(<EarnRulesForm />);
+    await screen.findByDisplayValue('Korean (each day done)');
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    const table = await screen.findByLabelText('What if');
+    const one = table.querySelector('[data-person="kid-one"]');
+    expect(within(one).getAllByTitle('2 gems').at(-1)).toHaveTextContent('+2');
+    expect(within(one).getByRole('link', { name: 'Backfill…' })).toBeInTheDocument();
+    expect(within(one).queryByText(/NaN/)).toBeNull();
+    const two = table.querySelector('[data-person="kid-two"]');
+    expect(within(two).getByTitle('-5 silver')).toHaveTextContent('−5');
+    expect(within(two).getByRole('link', { name: 'Reprice…' })).toHaveAttribute('href', '/admin/economy/corrections?kind=reprice&week=2026-11-23&person=kid-two');
+  });
+
+  it('what-if before the ledger switch: a banner, no differences and no Backfill or Reprice', async () => {
+    api.earnRules.whatIf.mockResolvedValue({ ok: true, value: { ledgerStore: 'per-user', rows: [
+      { person: 'kid-one', week: '2026-11-23', paid: { silver: 0 }, owed: { silver: 26 } },
+    ] } });
+    renderPage(<EarnRulesForm />);
+    await screen.findByDisplayValue('Korean (each day done)');
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    const table = await screen.findByLabelText('What if');
+    expect(screen.getByTestId('ledger-not-switched')).toHaveTextContent("Children's coins are still in the per-user ledgers");
+    const one = table.querySelector('[data-person="kid-one"]');
+    expect(within(one).getByText('not compared until the ledger switch')).toBeInTheDocument();
+    expect(within(one).queryByRole('link')).toBeNull();
+    expect(within(one).getByText('Backfill…')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('writes thresholds while typing only once the text is complete, and on blur', async () => {

@@ -10,6 +10,7 @@
  * coins; this one never does.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Alert, Avatar, Button, Group, Stack, Table, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import CoinIcon from '@/lib/icons/CoinIcon.jsx';
@@ -76,6 +77,27 @@ export function Amount({ currency, n, signed = false, size = 16 }) {
       <CurrencyIcon currency={currency} size={size} />
       <span>{shown}</span>
     </span>
+  );
+}
+
+/**
+ * Said on every page whose figures come from the journal (Overview, Kids,
+ * the earning what-if) while the backend still keeps children's coins in the
+ * per-user ledgers: until the ledger switch the journal holds only what the
+ * migration moved, so its balances and "paid" are not the children's real
+ * coins. Nothing while the store is unknown or already 'journal'.
+ */
+export function journalNotLive(ledgerStore) {
+  return typeof ledgerStore === 'string' && ledgerStore !== 'journal';
+}
+
+export function LedgerNotSwitchedBanner({ ledgerStore }) {
+  if (!journalNotLive(ledgerStore)) return null;
+  return (
+    <Alert color="orange" title="Not the children's real coins yet" data-testid="ledger-not-switched">
+      Children's coins are still in the per-user ledgers. These figures are the journal's until the ledger switch;
+      see <Link to="/admin/economy/rollout">Rollout</Link>.
+    </Alert>
   );
 }
 

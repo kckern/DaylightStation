@@ -140,6 +140,15 @@ describe('AreaForm', () => {
     expect(await screen.findByText('Saved, but the server did not reload it — restart to apply.')).toBeInTheDocument();
   });
 
+  it('says which saved job timers apply after a restart', async () => {
+    page();
+    await screen.findByLabelText('A quote holds for (s)');
+    api.settings.draft.mockResolvedValue(draftValue());
+    api.settings.save.mockResolvedValue({ ok: true, value: { revision: 'r2', historyNumber: 1, changed: ['jobs.sweep_every_ms'], reloaded: true, restartNeeded: true, restartKeys: ['jobs.sweep_every_ms'] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('restart-needed')).toHaveTextContent('jobs.sweep_every_ms is read when the backend starts, so it applies after a restart.');
+  });
+
   it('a stale draft on save says someone saved, and Reload starts again from the live settings', async () => {
     page();
     await screen.findByLabelText('A quote holds for (s)');

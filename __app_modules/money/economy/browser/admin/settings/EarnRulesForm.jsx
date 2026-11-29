@@ -19,7 +19,7 @@ import { LoadingState, ErrorState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import {
-  Amount, PersonBadge, formatWhen, notifyFail, notifyOk, rosterKids, useLoad, usePageLogger,
+  Amounts, LedgerNotSwitchedBanner, PersonBadge, formatWhen, journalNotLive, notifyFail, notifyOk, rosterKids, useLoad, usePageLogger,
 } from '../components.jsx';
 
 /** Which `match` key a kind reads (none for the day / week / ring kinds). */
@@ -173,6 +173,18 @@ function AddRule({ kinds, taken, onAdd }) {
   );
 }
 
+/**
+ * One what-if row's difference per currency: rows are
+ * `{ paid: { silver, gems… }, owed: { silver, gems… } }`; every currency
+ * either side names counts, silver always.
+ */
+export function rowDiff(r) {
+  const currencies = [...new Set(['silver', ...Object.keys(r?.paid || {}), ...Object.keys(r?.owed || {})])];
+  const diff = Object.fromEntries(currencies.map((c) => [c, Math.round(((Number(r?.owed?.[c]) || 0) - (Number(r?.paid?.[c]) || 0)) * 1e6) / 1e6]));
+  return { currencies, diff };
+}
+const pick = (m, keys) => Object.fromEntries(keys.map((k) => [k, Number(m?.[k]) || 0]));
+
 function WhatIf({ logger }) {
   const [week, setWeek] = useState('');
   const [asked, setAsked] = useState(null);
@@ -182,10 +194,14 @@ function WhatIf({ logger }) {
     () => (asked === null ? Promise.resolve({ ok: true, value: null }) : economyAdminApi.earnRules.whatIf(asked || undefined)),
     [asked],
   );
+  // Until the ledger switch "paid" is the journal's, not the children's coins.
+  const ledgerStore = value?.ledgerStore ?? overview?.ledgerStore;
+  const notLive = journalNotLive(ledgerStore);
   const run = () => { logger.info('economy.admin.earn-rules.what-if', { week: week || null }); setAsked(week); };
   return (
     <SectionCard title="What if">
       <Stack gap="sm">
+        <LedgerNotSwitchedBanner ledgerStore={ledgerStore} />
         <Group align="flex-end" gap="sm">
           <TextInput type="date" label="Study week (any day of it; empty: this week)" value={week} onChange={(e) => setWeek(e.currentTarget.value)} />
           <Button size="sm" variant="default" onClick={run}>Compare</Button>
@@ -196,26 +212,32 @@ function WhatIf({ logger }) {
               <Table.Thead><Table.Tr><Table.Th>Who</Table.Th><Table.Th>Week</Table.Th><Table.Th>Paid · under current rules · difference</Table.Th><Table.Th /></Table.Tr></Table.Thead>
               <Table.Tbody>
                 {value.rows.map((r) => {
-                  const diff = Number(r.owed) - Number(r.paid);
+                  const d = rowDiff(r);
+                  const changed = d.currencies.filter((c) => d.diff[c] !== 0);
+                  const kind = changed.some((c) => d.diff[c] < 0) ? 'reprice' : 'backfill';
                   return (
                     <Table.Tr key={`${r.person}-${r.week}`} data-person={r.person}>
                       <Table.Td><PersonBadge id={r.person} name={names[r.person]} size={22} /></Table.Td>
                       <Table.Td>{r.week}</Table.Td>
                       <Table.Td>
-                        <Group gap={6} wrap="nowrap">
-                          <Text size="sm">paid</Text><Amount currency="silver" n={r.paid} />
-                          <Text size="sm">· under current rules</Text><Amount currency="silver" n={r.owed} />
+                        <Group gap={6} wrap="wrap">
+                          <Text size="sm">paid</Text><Amounts values={pick(r.paid, d.currencies)} />
+                          <Text size="sm">· under current rules</Text><Amounts values={pick(r.owed, d.currencies)} />
                           <Text size="sm">·</Text>
-                          {diff === 0 ? <Badge variant="light" color="green">no difference</Badge> : <Amount currency="silver" n={diff} signed />}
+                          {notLive ? <Text size="sm" c="dimmed">not compared until the ledger switch</Text>
+                            : changed.length === 0 ? <Badge variant="light" color="green">no difference</Badge>
+                              : <Amounts values={pick(d.diff, changed)} signed />}
                         </Group>
                       </Table.Td>
                       <Table.Td>
-                        {diff !== 0 && (
+                        {changed.length > 0 && (notLive ? (
+                          <Text size="sm" c="dimmed" aria-disabled="true" title="Backfill and reprice wait for the ledger switch">{kind === 'backfill' ? 'Backfill…' : 'Reprice…'}</Text>
+                        ) : (
                           <Anchor component={Link} size="sm"
-                            to={`/admin/economy/corrections?kind=${diff > 0 ? 'backfill' : 'reprice'}&week=${encodeURIComponent(r.week)}&person=${encodeURIComponent(r.person)}`}>
-                            {diff > 0 ? 'Backfill…' : 'Reprice…'}
+                            to={`/admin/economy/corrections?kind=${kind}&week=${encodeURIComponent(r.week)}&person=${encodeURIComponent(r.person)}`}>
+                            {kind === 'backfill' ? 'Backfill…' : 'Reprice…'}
                           </Anchor>
-                        )}
+                        ))}
                       </Table.Td>
                     </Table.Tr>
                   );

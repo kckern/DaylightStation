@@ -9,7 +9,8 @@
  *           on Saturday, and how many packages the draft reprices now.
  *   Save    the latest edits are drafted first, then POST settings/save.
  *           STALE_DRAFT → reload; CONFIG_INVALID → the errors; PRECONDITION →
- *           the server's message; reloaded: false → restart to apply.
+ *           the server's message; reloaded: false → restart to apply;
+ *           restartNeeded → the job timers it changed apply after a restart.
  *   Discard DELETE settings/draft.
  *   History the saved copies, each with Rollback (confirmed).
  *
@@ -202,7 +203,7 @@ export default function AreaForm({ area, title, keys, Form }) {
       else setRefusal({ kind: 'other', message: r.message });
       return;
     }
-    logger.info('economy.admin.settings.saved', { area, revision: r.value.revision, historyNumber: r.value.historyNumber, reloaded: r.value.reloaded });
+    logger.info('economy.admin.settings.saved', { area, revision: r.value.revision, historyNumber: r.value.historyNumber, reloaded: r.value.reloaded, restartNeeded: !!r.value.restartNeeded });
     notifyOk('Settings saved', `Copy ${r.value.historyNumber} keeps the settings before this save.`);
     setResult(null); setErrors([]);
     setSaved(r.value);
@@ -259,6 +260,11 @@ export default function AreaForm({ area, title, keys, Form }) {
           </Alert>
         )}
 
+        {saved?.restartNeeded && (
+          <Alert color="yellow" title="Restart to apply some of this" data-testid="restart-needed">
+            Saved. {(saved.restartKeys || []).join(', ')} {(saved.restartKeys || []).length === 1 ? 'is' : 'are'} read when the backend starts, so {(saved.restartKeys || []).length === 1 ? 'it applies' : 'they apply'} after a restart.
+          </Alert>
+        )}
         {saved && (saved.reloaded === false ? (
           <Alert color="yellow" title="Saved, but not applied">Saved, but the server did not reload it — restart to apply.</Alert>
         ) : (
@@ -297,6 +303,7 @@ export default function AreaForm({ area, title, keys, Form }) {
           onRolledBack={(v, n) => {
             setHistory(false);
             if (v?.reloaded === false) notifyFail('Rolled back, but not applied', { message: 'The server did not reload it — restart to apply.' });
+            else if (v?.restartNeeded) notifyOk('Rolled back', `Copy ${n} is live again; ${(v.restartKeys || []).join(', ')} applies after a restart.`);
             else notifyOk('Rolled back', `Copy ${n} is live again.`);
             reloadFresh();
           }} />

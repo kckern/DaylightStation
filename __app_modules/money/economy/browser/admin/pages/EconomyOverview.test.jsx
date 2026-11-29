@@ -41,6 +41,17 @@ describe('EconomyOverview', () => {
     expect(logged).toContain('economy.admin.overview.mounted');
   });
 
+  it('says the figures are the journal\'s while the ledger is still per-user, and not once it is the journal', async () => {
+    api.overview.mockResolvedValue({ ok: true, value: { ...BASE, ledgerStore: 'per-user' } });
+    renderPage(<EconomyOverview />);
+    expect(await screen.findByTestId('ledger-not-switched')).toHaveTextContent("Children's coins are still in the per-user ledgers. These figures are the journal's until the ledger switch");
+    cleanup();
+    api.overview.mockResolvedValue({ ok: true, value: BASE });
+    renderPage(<EconomyOverview />);
+    await screen.findByLabelText('Market mode');
+    expect(screen.queryByTestId('ledger-not-switched')).toBeNull();
+  });
+
   it('shows when integrity was last checked, and Check now runs a fresh check into the table', async () => {
     api.overview.mockResolvedValue({ ok: true, value: BASE });
     renderPage(<EconomyOverview />);

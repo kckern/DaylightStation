@@ -99,14 +99,15 @@ export function NumF({ label, value, onChange, path, ...rest }) {
   );
 }
 
-/** A number stored in ms, edited in `unit` (s, min, h or d). */
+/** A number stored in ms, edited in `unit` (s, min, h or d). `note` is said under it (e.g. "applies after a restart"). */
 const MS = { s: 1000, min: 60000, h: 3600000, d: 86400000 };
-export function MsF({ label, value, onChange, path, unit = 's', ...rest }) {
+export function MsF({ label, value, onChange, path, unit = 's', note = null, ...rest }) {
   const meta = useFieldMeta(path, value);
   const k = MS[unit];
+  const description = [meta.description ? `${meta.description} ms` : null, note].filter(Boolean).join(' · ') || undefined;
   return (
     <NumberInput label={`${label} (${unit})`} value={value == null ? '' : value / k} error={meta.error}
-      description={meta.description ? `${meta.description} ms` : undefined} min={0}
+      description={description} min={0}
       onChange={(v) => { const n = toNumber(v); onChange(n === undefined ? undefined : Math.round(n * k)); }} {...rest} />
   );
 }

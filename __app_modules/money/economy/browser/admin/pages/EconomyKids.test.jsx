@@ -50,6 +50,16 @@ describe('EconomyKids', () => {
     expect(screen.getByText('Kid Two').closest('a')).toHaveAttribute('href', '/admin/economy/kids/kid-two');
   });
 
+  it('the list and one child say the figures are the journal\'s before the ledger switch', async () => {
+    api.overview.mockResolvedValue({ ok: true, value: { kids: [], roster: [{ person: 'kid-one', name: 'Kid One' }], ledgerStore: 'per-user' } });
+    renderPage(<EconomyKids />, { path: '/admin/economy/kids', at: '/admin/economy/kids' });
+    expect(await screen.findByTestId('ledger-not-switched')).toBeInTheDocument();
+    cleanup();
+    api.kid.mockResolvedValue({ ok: true, value: { ...KID, ledgerStore: 'per-user' } });
+    kidPage();
+    expect(await screen.findByTestId('ledger-not-switched')).toBeInTheDocument();
+  });
+
   it('shows one child: balances by tranche, game time, savings, certificates, history', async () => {
     kidPage();
     expect(await screen.findByText('Game time: 45 min')).toBeInTheDocument();

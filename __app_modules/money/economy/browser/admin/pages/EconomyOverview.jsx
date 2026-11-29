@@ -10,7 +10,7 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, List, Stack, Table, Text
 import { LoadingState, ErrorState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
-import { Amounts, PersonBadge, formatUsd, formatWhen, notifyFail, rosterKids, useLoad, usePageLogger } from '../components.jsx';
+import { Amounts, LedgerNotSwitchedBanner, PersonBadge, formatUsd, formatWhen, notifyFail, rosterKids, useLoad, usePageLogger } from '../components.jsx';
 
 const MODE_COLOR = { live: 'green', 'dry-run': 'yellow', off: 'gray' };
 
@@ -64,6 +64,8 @@ export default function EconomyOverview() {
         {o.pendingRestart && <Badge size="lg" color="orange" title="The config names another ledger store; it takes effect at the next backend restart.">Ledger change waits for a restart</Badge>}
         {o.switches?.spending_paused && <Badge size="lg" color="orange">Spending paused</Badge>}
       </Group>
+
+      <LedgerNotSwitchedBanner ledgerStore={o.ledgerStore} />
 
       {o.mode !== 'live' && (
         <Alert color="blue" title="The market is not live">
