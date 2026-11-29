@@ -4,19 +4,23 @@ import { describe, it } from 'vitest';
 import { INITIAL_FEN, applyMove, describePosition, legalMoves } from "./engine.mjs";
 import { DIFFICULTIES, chooseMove, evaluatePosition, playOpponentMove } from "./opponent.mjs";
 
-describe('chess opponent', () => {
+// These run the real search: a `steady` reply from the opening is ~3s of CPU on
+// an idle machine, and the nightly gate runs this file beside a full sweep where
+// a starved worker takes several times that. The ceiling is for the gate's
+// load, not for the search getting slower.
+const SEARCH_TIMEOUT_MS = 60_000;
+
+describe('chess opponent', { timeout: SEARCH_TIMEOUT_MS }, () => {
   it('answers with a legal move', () => {
     const reply = chooseMove(INITIAL_FEN);
     const legal = legalMoves(INITIAL_FEN).map((move) => move.san);
     assert.ok(legal.includes(reply.san), `${reply.san} is not legal`);
   });
 
-  it('is deterministic for a position and seed', () => {
-    for (const difficulty of Object.keys(DIFFICULTIES)) {
-      const first = chooseMove(INITIAL_FEN, { difficulty });
-      const second = chooseMove(INITIAL_FEN, { difficulty });
-      assert.equal(first.san, second.san, `${difficulty} must not drift`);
-    }
+  it.each(Object.keys(DIFFICULTIES))('is deterministic for a position and seed (%s)', (difficulty) => {
+    const first = chooseMove(INITIAL_FEN, { difficulty });
+    const second = chooseMove(INITIAL_FEN, { difficulty });
+    assert.equal(first.san, second.san, `${difficulty} must not drift`);
   });
 
   it('counts material from the asked side', () => {
