@@ -18,9 +18,16 @@ describe('CONTENT_PAYLOAD_FIELDS', () => {
   });
 
   it('should include all playback fields', () => {
-    for (const field of ['shuffle', 'continuous', 'loop', 'fixedOrder', 'volume', 'playbackRate']) {
+    for (const field of ['shuffle', 'continuous', 'fixedOrder', 'volume', 'playbackRate']) {
       expect(CONTENT_PAYLOAD_FIELDS).toContain(field);
     }
+  });
+
+  it('does not carry the retired per-item loop control', () => {
+    // Removed in "Remove unsupported per-item loop control": the editor no
+    // longer offers it, so a swap must not move or default it.
+    expect(CONTENT_PAYLOAD_FIELDS).not.toContain('loop');
+    expect(ITEM_DEFAULTS).not.toHaveProperty('loop');
   });
 });
 
