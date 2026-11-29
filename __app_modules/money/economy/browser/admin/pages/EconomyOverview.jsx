@@ -67,7 +67,7 @@ export default function EconomyOverview() {
 
       {o.mode !== 'live' && (
         <Alert color="blue" title="The market is not live">
-          See Rollout for the steps that remain.
+          See <Anchor component={Link} to="/admin/economy/rollout">Rollout</Anchor> for the steps that remain.
         </Alert>
       )}
 

@@ -417,6 +417,29 @@ market's codes (a free grant while the market is off is 409 `MARKET_OFF`). Logs:
 `economy.admin.corrections.*`, `economy.admin.migration.applied`,
 `economy.switches.changed`.
 
+### Admin pages (`/admin/economy`)
+
+The ECONOMY group in the Admin nav, `browser/admin/pages/*.jsx` (exported from
+`browser/admin.mjs`, routed in `AdminApp.jsx`). Admins see exact figures to
+the micro-unit; refusals are shown as the server words them.
+
+| Page | Shows and does |
+|---|---|
+| Overview (`/admin/economy`) | mode, config validity, ledger store and the pending-restart badge, defaults in use, reserve, open games, every child's exact balances, the last integrity result (Check now runs a fresh one); links to Rollout while the market is not live |
+| Kids (`/admin/economy/kids[/:id]`) | every child's exact figures; one child's balances per coin and tranche, game time, savings, investments, certificates and history; Adjust… (an `adjust` batch) and Free time… (game minutes on the house) |
+| Waiting (`/admin/economy/waiting`) | approvals (gifts and cash-outs over the limit), unpaid certificates (mark paid), cash a child handed in, family time on a device, the spending-paused switch |
+| Ledger (`/admin/economy/ledger`) | the journal, filtered and paged; a row opens the transaction with Reverse… (a `reverse` batch) |
+| Settings (`/admin/economy/settings/:area`) | one form per area over a validated draft (preview, save, history with rollback); the Earning tab edits the earn rules and runs the what-if, linking to Corrections |
+| Corrections (`/admin/economy/corrections`) | tabs Adjust, Reverse, Backfill, Reprice; `?kind=&week=&person=` (the what-if's links) prefill the form. Preview lists each child's lines with the study week, the written-off amount of a clawback (highlighted, never posted) and totals; Apply asks a second time on `NEEDS_CONFIRM`, listing what is over; `PRECONDITION` also says the ledger must be on the journal first. Below, every batch newest first (kind, actor, created, status, reason, totals) with Undo for an applied batch (confirmed; `INSUFFICIENT` shown as is) and a drawer with the whole batch |
+| Why (`/admin/economy/why`) | one child at a date and time (default now): every offer's price per coin (or the quote error), the outcome (allow, refuse, parent-approval, quote-only), the message, and the trace per offer (policy, result, why, remaining and limit) |
+| Rollout (`/admin/economy/rollout`) | the seven steps in order, done or not, with each step's how; the pending-restart banner; Migration plan (per child: entries, transactions, already migrated, per-user ledger vs journal per coin, differences highlighted; 503 says the migration is not available on this server) and Apply migration (confirmed: idempotent, does not switch the ledger) |
+
+The clawback rule the Reprice preview shows: an overpayment is taken back in
+whole silver first, then gold at the week-close rate, never below zero; what
+neither covers is written off. Switching the ledger, turning the market live,
+paid play, the Bank tile and TV enforcement are deliberate config edits (the
+rollout runbook); no page has a button for them.
+
 ## Jobs, events, integrity
 
 `MarketJobs` sweeps every `jobs.sweep_every_ms` (orphan grants, entitlement

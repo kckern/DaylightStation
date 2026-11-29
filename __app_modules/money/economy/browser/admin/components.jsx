@@ -2,7 +2,8 @@
  * Pieces every economy Admin page uses: exact amounts with their coin or gem,
  * a person's photo and name, a load hook, notifications, and the correction
  * review (plan → preview → apply, with the second confirm the server asks for
- * over the threshold).
+ * over the threshold). `explainRefusal(r)` adds a page's own words under a
+ * refusal (the ledger switch behind PRECONDITION).
  *
  * Admins see exact figures: every currency to the micro-unit the ledger
  * holds (gold padded to two decimals). A child's screen floors to whole
@@ -125,26 +126,77 @@ export function useLoad(load, deps = []) {
   return { ...state, reload };
 }
 
-/** What a planned correction batch will post, person by person. */
+/** { person: { currency: total } } over a batch's lines. */
+export function batchTotals(batch) {
+  const out = {};
+  for (const p of batch?.people || []) {
+    for (const l of p.lines || []) {
+      const by = (out[p.person] ??= {});
+      by[l.currency] = Math.round(((by[l.currency] || 0) + Number(l.delta || 0)) * 1e6) / 1e6;
+    }
+  }
+  return out;
+}
+
+/** { currency: total } over every person in a batch. */
+export function batchGrandTotals(batch) {
+  const out = {};
+  for (const by of Object.values(batchTotals(batch))) {
+    for (const [c, n] of Object.entries(by)) out[c] = Math.round(((out[c] || 0) + n) * 1e6) / 1e6;
+  }
+  return out;
+}
+
+/**
+ * What a planned correction batch will post, person by person: every line
+ * (with its study week when it has one), what a clawback could not cover
+ * (written off, in silver, never posted) and each person's totals.
+ */
 export function BatchPreview({ batch, names = {} }) {
-  const rows = (batch?.people || []).flatMap((p) => (p.lines || []).map((l, i) => ({ key: `${p.person}-${l.currency}-${i}`, person: p.person, ...l })));
-  if (!rows.length) return <Text size="sm" c="dimmed">This correction posts nothing.</Text>;
+  const people = batch?.people || [];
+  const rows = people.flatMap((p) => (p.lines || []).map((l, i) => ({ key: `${p.person}-${l.currency}-${l.week || ''}-${i}`, person: p.person, ...l })));
+  const writtenOff = people.filter((p) => Number(p.writtenOff) > 0);
+  if (!rows.length && !writtenOff.length) return <Text size="sm" c="dimmed">This correction posts nothing.</Text>;
+  const withWeek = rows.some((r) => r.week);
+  const totals = batchTotals(batch);
   return (
-    <Table withTableBorder aria-label="Correction preview">
-      <Table.Thead>
-        <Table.Tr><Table.Th>Who</Table.Th><Table.Th>Amount</Table.Th><Table.Th>Tranche</Table.Th><Table.Th>Reason</Table.Th></Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {rows.map((r) => (
-          <Table.Tr key={r.key}>
-            <Table.Td><PersonBadge id={r.person} name={names[r.person]} size={22} /></Table.Td>
-            <Table.Td><Amount currency={r.currency} n={r.delta} signed /></Table.Td>
-            <Table.Td>{r.tranche || 'earned'}</Table.Td>
-            <Table.Td>{r.reason || batch.reason || '—'}</Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+    <Stack gap="xs">
+      <Table withTableBorder aria-label="Correction preview">
+        <Table.Thead>
+          <Table.Tr><Table.Th>Who</Table.Th>{withWeek && <Table.Th>Week</Table.Th>}<Table.Th>Amount</Table.Th><Table.Th>Tranche</Table.Th><Table.Th>Reason</Table.Th></Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((r) => (
+            <Table.Tr key={r.key}>
+              <Table.Td><PersonBadge id={r.person} name={names[r.person]} size={22} /></Table.Td>
+              {withWeek && <Table.Td>{r.week || '—'}</Table.Td>}
+              <Table.Td><Amount currency={r.currency} n={r.delta} signed /></Table.Td>
+              <Table.Td>{r.tranche || 'earned'}</Table.Td>
+              <Table.Td>{r.reason || batch.reason || '—'}</Table.Td>
+            </Table.Tr>
+          ))}
+          {writtenOff.map((p) => (
+            <Table.Tr key={`${p.person}-written-off`} data-written-off={p.person} style={{ background: 'var(--mantine-color-orange-light)' }}>
+              <Table.Td><PersonBadge id={p.person} name={names[p.person]} size={22} /></Table.Td>
+              {withWeek && <Table.Td>—</Table.Td>}
+              <Table.Td><Amount currency="silver" n={p.writtenOff} /></Table.Td>
+              <Table.Td colSpan={2}><Text size="sm" fw={500}>Written off: the wallet cannot cover it, so it is not taken back</Text></Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {Object.keys(totals).length > 0 && (
+        <Stack gap={4} aria-label="Correction totals">
+          {Object.entries(totals).map(([person, by]) => (
+            <Group key={person} gap="sm" wrap="nowrap">
+              <Text size="sm" c="dimmed">Total</Text>
+              <PersonBadge id={person} name={names[person]} size={20} />
+              <Amounts values={by} signed />
+            </Group>
+          ))}
+        </Stack>
+      )}
+    </Stack>
   );
 }
 
@@ -153,7 +205,7 @@ export function BatchPreview({ batch, names = {} }) {
  * Apply button. A batch over the confirm threshold comes back NEEDS_CONFIRM;
  * the grown-up then confirms once more and it applies with confirm: true.
  */
-export function ApplyCorrection({ batch, names, onApplied, onCancel, logger }) {
+export function ApplyCorrection({ batch, names, onApplied, onCancel, logger, explainRefusal = null }) {
   const [busy, setBusy] = useState(false);
   const [needsConfirm, setNeedsConfirm] = useState(null);
   const [refusal, setRefusal] = useState(null);
@@ -179,7 +231,11 @@ export function ApplyCorrection({ batch, names, onApplied, onCancel, logger }) {
   return (
     <Stack gap="sm">
       <BatchPreview batch={batch} names={names} />
-      {refusal && <Alert color="red" title="Not applied">{refusal.message}</Alert>}
+      {refusal && (
+        <Alert color="red" title="Not applied">
+          <Stack gap={4}><Text size="sm">{refusal.message}</Text>{explainRefusal?.(refusal)}</Stack>
+        </Alert>
+      )}
       {needsConfirm ? (
         <Alert color="yellow" title="This is a large correction">
           <Stack gap="xs">

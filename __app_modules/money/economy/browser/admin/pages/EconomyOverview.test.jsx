@@ -37,9 +37,7 @@ describe('EconomyOverview', () => {
     // the exact figure, never cut
     const gold = screen.getByTitle('12.345678 gold');
     expect(gold).toHaveTextContent('12.345678');
-    // the Rollout page does not exist yet: plain text, no link
-    expect(screen.getByText('See Rollout for the steps that remain.')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Rollout' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Rollout' })).toHaveAttribute('href', '/admin/economy/rollout');
     expect(logged).toContain('economy.admin.overview.mounted');
   });
 
@@ -75,7 +73,7 @@ describe('EconomyOverview', () => {
     expect(screen.getByText('escrow:cert:c1:gold')).toBeInTheDocument();
     expect(screen.queryByText('No problems')).toBeNull();
     expect(screen.getByText('Ledger change waits for a restart')).toBeInTheDocument();
-    expect(screen.queryByText('See Rollout for the steps that remain.')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Rollout' })).toBeNull();
   });
 
   it('offers a retry when the overview will not load', async () => {
