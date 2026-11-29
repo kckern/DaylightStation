@@ -91,7 +91,7 @@ public class NowPlayingActivity extends Activity {
     /** Open with the D-pad shown (a screen target only): the Connect tab's remote rows. */
     static final String EXTRA_PAD = "pad";
     private static final String PREFS = "daylight.nowplaying";
-    private static final int WAVE_SAMPLES = 96;
+    private static final int WAVE_SAMPLES = TrackDetail.WAVE_SAMPLES;
 
     private enum Stage { ART, LYRICS, QUEUE }
 
@@ -2560,13 +2560,16 @@ public class NowPlayingActivity extends Activity {
         boolean askChapters = asksChapters && !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
         if (!asksDetail) return;
         detail(forId, () -> {
-            JSONObject levels = ask(() -> media.trackLevels(forId, WAVE_SAMPLES, 8000));
+            final boolean[] cached = { false };
+            JSONObject levels = ask(() -> cachedAnswer(media.trackLevels(forId, WAVE_SAMPLES, 8000), cached));
             main.post(() -> {
                 if (!forId.equals(detailFor)) return;
                 wave.setSamples(TrackDetail.samples(levels));
                 quality = TrackDetail.quality(levels);
                 showQuality();
-                Log.i(TAG, "now playing detail: waveform in " + (SystemClock.elapsedRealtime() - started) + " ms");
+                // "(cached)": the preloader asked ahead and the payload answered from memory (DetailCache).
+                Log.i(TAG, "now playing detail: waveform in " + (SystemClock.elapsedRealtime() - started) + " ms"
+                        + (cached[0] ? " (cached)" : ""));
             });
         });
         // A long item's chapters (spec: ops:docs/superpowers/specs/2026-11-26-phone-audiobook-chapters.md).
@@ -2587,16 +2590,17 @@ public class NowPlayingActivity extends Activity {
             });
         });
         detail(forId, () -> {
-            JSONObject words = ask(() -> media.trackLyrics(forId, 10000));
+            final boolean[] cached = { false };
+            JSONObject words = ask(() -> cachedAnswer(media.trackLyrics(forId, 10000), cached));
             main.post(() -> {
                 if (!forId.equals(detailFor)) return;
                 lyrics = TrackDetail.lyrics(words);
                 lyricsLoading = false;
                 lyricsView.setLyrics(lyrics);
                 Log.i(TAG, "now playing detail: lyrics " + (lyrics.isEmpty() ? "none" : lyrics.synced ? "synced" : "plain")
-                        + " in " + (SystemClock.elapsedRealtime() - started) + " ms");
+                        + " in " + (SystemClock.elapsedRealtime() - started) + " ms" + (cached[0] ? " (cached)" : ""));
                 note("player.detail", "lyrics", lyrics.isEmpty() ? "none" : lyrics.synced ? "synced" : "plain",
-                        "chapters", askChapters, "ms", SystemClock.elapsedRealtime() - started);
+                        "chapters", askChapters, "ms", SystemClock.elapsedRealtime() - started, "cached", cached[0]);
                 render();
             });
         });
@@ -2610,6 +2614,12 @@ public class NowPlayingActivity extends Activity {
     }
 
     private interface Call { String run() throws Exception; }
+
+    /** {@code reply} as it came, noting in {@code flag} whether the payload answered it from memory. */
+    private static String cachedAnswer(String reply, boolean[] flag) {
+        try { flag[0] = new JSONObject(reply).optBoolean("cached", false); } catch (Exception unreadable) { /* not cached */ }
+        return reply;
+    }
 
     /** A payload answer, or null when it failed or had none. Missing detail is never an error on screen. */
     private static JSONObject ask(Call call) {

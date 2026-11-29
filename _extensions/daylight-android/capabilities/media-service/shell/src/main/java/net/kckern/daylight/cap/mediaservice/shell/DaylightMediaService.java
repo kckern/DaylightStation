@@ -183,7 +183,7 @@ public class DaylightMediaService extends MediaLibraryService {
             pool.execute(() -> {
                 float v = 1f;
                 try {
-                    org.json.JSONObject reply = new org.json.JSONObject(media.trackLevels(id, 16, 5000));
+                    org.json.JSONObject reply = new org.json.JSONObject(media.trackLevels(id, TrackDetail.WAVE_SAMPLES, 5000));
                     org.json.JSONObject q = reply.optJSONObject("levels") == null ? null : reply.optJSONObject("levels").optJSONObject("quality");
                     if (q != null && q.has("gainDb")) v = LongForm.levelFor(q.optDouble("gainDb", Double.NaN));
                 } catch (Exception unknown) { /* no analysis: full volume */ }
@@ -456,9 +456,16 @@ public class DaylightMediaService extends MediaLibraryService {
                 loadChapters(item);
                 recovery.moved();
                 // Measured from the tap (or the natural change) to sound: how ready the item was now.
-                meter.transition(item == null ? "" : item.mediaId,
-                        reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
-                        preloader.readiness(item), Preloader.coverReady(item), SystemClock.elapsedRealtime());
+                final String arrived = item == null ? "" : item.mediaId;
+                boolean natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT;
+                // A natural change that keeps playing never turns isPlaying false: it is settled after a short watch (gapless, or a gap if it buffered).
+                boolean sounding = player.isPlaying() && player.getPlaybackState() == Player.STATE_READY;
+                meter.transition(arrived, natural, preloader.readiness(item), Preloader.coverReady(item), sounding, SystemClock.elapsedRealtime());
+                if (natural && sounding) widgetUpdates.postDelayed(() -> {
+                    PreloadMeter.Record settled = meter.settle(arrived, SystemClock.elapsedRealtime());
+                    if (settled != null && current == DaylightMediaService.this)
+                        Preloader.report(DaylightMediaService.this, Preloader.kindOf(player.getCurrentMediaItem()), settled);
+                }, PreloadMeter.AUTO_WATCH_MS);
                 preloader.itemChanged();
                 prefetchNext();
                 warmPlaylistItem(item);
@@ -470,6 +477,7 @@ public class DaylightMediaService extends MediaLibraryService {
 
             @Override public void onPlaybackStateChanged(int state) {
                 preloader.playing(player.isPlaying(), state);
+                if (state == Player.STATE_BUFFERING) meter.buffering(SystemClock.elapsedRealtime());
                 if (state == Player.STATE_ENDED) stopPlexSessions(plexSessions.all());
                 else if (state == Player.STATE_READY) observePlexSession();
             }

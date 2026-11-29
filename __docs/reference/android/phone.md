@@ -925,10 +925,20 @@ and the screen remote.
   `lean` or `covers`; full by default, since those bytes are fetched on play anyway); low
   battery (15 % or less, not charging) or battery saver, lean. Lean is two music tracks'
   first 30 s, the next part's first minute and no video.
-- **The screen remote** (`RemoteControlService`) asks the preloader for covers only: the
-  screen's next items' covers (and a video's backdrop) at both sizes whenever the
-  screen's queue or item changes, so its Next and queue view draw at once. The screen
-  preloads its own media.
+- **Now playing's detail ahead.** The waveform (and quality line) and the lyrics of the
+  tracks in the window (no video) are asked ahead on the cover thread, in every mode but
+  no network (they are small), each track at most once per 30 minutes (`DetailWarm`). The
+  payload keeps the answers (`DetailCache`: 64 entries, an hour; levels keyed by id and
+  sample count, lyrics by id; "none" and an older backend's 404 are answers and are kept;
+  a failure is not), and answers a kept one with `cached: true`. Now playing, the
+  service's loudness level and the warm-up all ask the same sample count
+  (`TrackDetail.WAVE_SAMPLES`, 96), so they are one answer. Logcat says which:
+  `now playing detail: waveform in 40 ms (cached)`; the warm-up logs `preload: detail
+  warmed 5 of 5 (waveform, lyrics) in 900 ms`.
+- **The screen remote** (`RemoteControlService`) asks the preloader for covers and
+  detail only: the screen's next items' covers (and a video's backdrop) at both sizes and
+  their waveform and lyrics whenever the screen's queue or item changes, so its Next and
+  queue view draw at once. The screen preloads its own media.
 - **Browse** keeps its neighbour prefetch (`BrowseActivity.prefetchNeighbours`) under the
   same rules: none with no network, and no row covers when the preload is held to covers.
 - **Measured.** Each transition logs whether the item was ready and the time from the tap
@@ -936,7 +946,12 @@ and the screen remote.
   logcat (`Daylight-Media`: `preload: next hit (whole, cover ready), tap to sound 205 ms;
   4 of 5 hit`) and the household log store (`UiTelemetry`, screen `Media`,
   `media.transition` {how, ready: kept|whole|start|miss, hit, cover, ms, kind, hits,
-  count}; no titles or ids). Each fetch logs `preload: prepared +<index> music 4018 KB in
+  count, and for a natural change gapless}; no titles or ids). A natural change (the
+  item ended, or Repeat) that the player goes through still playing never turns
+  `isPlaying` false, so it is watched for 1 s (`PreloadMeter.AUTO_WATCH_MS`): no
+  buffering in that time is `preload: auto hit (whole, cover ready), gapless` (ms 0);
+  buffering makes it a gap, measured from the change until sound resumes (`preload: auto
+  miss (miss, cover not ready), gap 340 ms`). Each fetch logs `preload: prepared +<index> music 4018 KB in
   288 ms; cache 4 of 512 MB`, a mode change `preload: mode covers (metered, data saver)`.
   A music Next includes the 150 ms fade-out of the cut (`CrossfadeEngine.cut`).
 - **Limits** are `media.preloadMusic` (0 to 20), `media.preloadLongFormMin` (0 to 30),

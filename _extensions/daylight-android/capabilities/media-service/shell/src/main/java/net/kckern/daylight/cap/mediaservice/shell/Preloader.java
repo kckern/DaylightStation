@@ -284,8 +284,10 @@ final class Preloader {
         List<Work> media = new ArrayList<>();
         List<String> art = new ArrayList<>();
         Set<String> keys = new HashSet<>();
+        List<DetailWarm.Item> detail = new ArrayList<>();
         for (PreloadPlan.Target t : targets) {
             MediaItem item = p.getMediaItemAt(t.index);
+            detail.add(new DetailWarm.Item(item.mediaId, t.kind));
             Uri a = item.mediaMetadata.artworkUri;
             String artUrl = a == null ? "" : a.toString();
             if (!artUrl.isEmpty()) art.add(artUrl);
@@ -297,6 +299,7 @@ final class Preloader {
         wantedKeys = keys;
         List<String> dropped = jobs.replace(media);
         covers(art);
+        details(DetailWarm.candidates(detail, m));
         Log.i(TAG, "preload: window " + targets.size() + " (" + kind.name().toLowerCase(java.util.Locale.ROOT) + ", "
                 + m.name().toLowerCase(java.util.Locale.ROOT) + "): " + media.size() + " media, " + art.size() + " covers"
                 + (dropped.isEmpty() ? "" : "; dropped " + dropped.size()));
@@ -312,14 +315,17 @@ final class Preloader {
         List<Integer> ahead = PreloadPlan.order(p.getCurrentMediaItemIndex(), nextOf(p),
                 Math.max(PreloadPlan.COVERS_AHEAD_MIN, l.musicCount), p.getMediaItemCount());
         List<String> art = new ArrayList<>();
+        List<DetailWarm.Item> detail = new ArrayList<>();
         for (int i : ahead) {
             MediaItem m = p.getMediaItemAt(i);
+            detail.add(new DetailWarm.Item(m.mediaId, NodeItems.isVideo(m) ? PreloadPlan.Kind.VIDEO : PreloadPlan.Kind.MUSIC));
             if (m.mediaMetadata.artworkUri != null) art.add(m.mediaMetadata.artworkUri.toString());
             android.os.Bundle x = m.mediaMetadata.extras;
             String backdrop = x == null ? "" : x.getString(NodeItems.EXTRA_BACKDROP, "");
             if (backdrop != null && !backdrop.isEmpty()) art.add(backdrop);
         }
         covers(art);
+        details(DetailWarm.candidates(detail, mode));
     }
 
     /** Everything stops (the queue emptied, the service is going). */
@@ -357,6 +363,35 @@ final class Preloader {
         }
     }
 
+    /**
+     * Now playing's detail for the tracks ahead (the waveform at its sample count, the lyrics),
+     * asked of the payload, which keeps the answers (DetailCache): a change of track paints them
+     * from memory. Small, so in every mode but OFF, on the cover thread after the covers.
+     */
+    private void details(List<String> ids) {
+        if (ids.isEmpty()) return;
+        try {
+            coverIo.execute(() -> {
+                List<String> due = warmed.due(ids, SystemClock.elapsedRealtime());
+                if (due.isEmpty() || mode == PreloadPlan.Mode.OFF) return;
+                long t0 = SystemClock.elapsedRealtime();
+                int ok = 0;
+                for (String id : due) {
+                    try {
+                        detailMedia.trackLevels(id, TrackDetail.WAVE_SAMPLES, 8000);
+                        detailMedia.trackLyrics(id, 10000);
+                        ok++;
+                    } catch (Exception notNow) { warmed.failed(id); }
+                }
+                Log.i(TAG, "preload: detail warmed " + ok + " of " + due.size() + " (waveform, lyrics) in "
+                        + (SystemClock.elapsedRealtime() - t0) + " ms");
+            });
+        } catch (RuntimeException stopping) { /* going */ }
+    }
+
+    private final DetailWarm warmed = new DetailWarm();
+    private final PayloadMedia detailMedia = new PayloadMedia();
+
     // ── what is ready ──────────────────────────────────────────────────────
 
     /** How ready {@code item} is now (main thread: in-memory lookups only). */
@@ -380,14 +415,13 @@ final class Preloader {
 
     /** Logs one measured transition (logcat and the household log store). */
     static void report(Context context, PreloadPlan.Kind kind, PreloadMeter.Record r) {
-        Log.i(TAG, "preload: " + r.how + " " + (r.hit() ? "hit" : "miss") + " (" + r.ready.name().toLowerCase(java.util.Locale.ROOT)
-                + ", cover " + (r.cover ? "ready" : "not ready") + "), tap to sound " + r.ms + " ms; "
-                + r.hits + " of " + r.count + " hit");
+        Log.i(TAG, PreloadMeter.line(r));
         JSONObject d = new JSONObject();
         try {
             d.put("how", r.how).put("ready", r.ready.name().toLowerCase(java.util.Locale.ROOT)).put("hit", r.hit())
                     .put("cover", r.cover).put("ms", r.ms).put("kind", kind.name().toLowerCase(java.util.Locale.ROOT))
                     .put("hits", r.hits).put("count", r.count);
+            if (r.auto()) d.put("gapless", r.gapless);
         } catch (Exception ignored) { }
         UiTelemetry.event(context, "Media", "media.transition", d);
     }

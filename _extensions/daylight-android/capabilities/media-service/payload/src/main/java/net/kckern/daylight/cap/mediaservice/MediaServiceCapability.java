@@ -340,16 +340,30 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "id");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         int samples = Math.max(16, Math.min(400, request.optInt("samples", 120)));
+        String key = levels ? DetailCache.levelsKey(id, samples) : DetailCache.lyricsKey(id);
+        // Asked ahead by the preloader for the tracks coming up: a change of track paints from memory.
+        JSONObject kept = details.get(key);
+        if (kept != null) return detailReply(levels, kept, true);
+        JSONObject found;
         try {
-            JSONObject found = levels ? api.levels(id, samples) : api.lyrics(id);
-            if (found == null) return new Outcome(200, Replies.ok().put("none", true));
-            return new Outcome(200, Replies.ok().put(levels ? "levels" : "lyrics", found));
+            found = levels ? api.levels(id, samples) : api.lyrics(id);
         } catch (MediaApi.Refused refused) {
             // An older backend without the route answers 404: the same as having none.
-            if (refused.status == 404) return new Outcome(200, Replies.ok().put("none", true));
-            throw refused;
+            if (refused.status != 404) throw refused;
+            found = null;
         }
+        details.put(key, found);
+        return detailReply(levels, found == null ? DetailCache.NONE : found, false);
     }
+
+    private static Outcome detailReply(boolean levels, JSONObject found, boolean cached) throws Exception {
+        JSONObject reply = found == DetailCache.NONE ? Replies.ok().put("none", true) : Replies.ok().put(levels ? "levels" : "lyrics", found);
+        if (cached) reply.put("cached", true);
+        return new Outcome(200, reply);
+    }
+
+    /** Track levels and lyrics answered lately (DetailCache: 64, an hour), "none" included. */
+    private final DetailCache details = new DetailCache(() -> clock == null ? System.currentTimeMillis() : clock.getAsLong());
 
     /** Chapters answered this session, so a replay or a reopen of Now playing asks home once. */
     private final java.util.Map<String, JSONObject> chaptersSeen = java.util.Collections.synchronizedMap(

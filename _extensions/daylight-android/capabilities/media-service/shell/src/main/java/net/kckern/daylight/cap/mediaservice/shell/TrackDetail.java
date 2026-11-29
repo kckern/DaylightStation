@@ -13,6 +13,12 @@ import java.util.Locale;
 final class TrackDetail {
     private TrackDetail() { }
 
+    /**
+     * The waveform's sample count. One count for Now playing, the service's loudness level and
+     * the preloader's warm-up, so all three are one answer in the payload's detail cache.
+     */
+    static final int WAVE_SAMPLES = 96;
+
     /** The loudness curve, 0..1 per sample; empty for none. */
     static float[] samples(JSONObject reply) {
         JSONObject levels = reply == null ? null : reply.optJSONObject("levels");

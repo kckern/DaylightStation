@@ -825,6 +825,43 @@ public class MediaServiceCapabilityTest {
         assertTrue(api.calls.contains("levels plex:9 400"));
     }
 
+    @Test public void trackDetailIsAnsweredFromMemoryAfterTheFirstAsk() throws Exception {
+        api.responses.put("levels plex:7 96", "{\"samples\":[0.5,1],\"quality\":{\"codec\":\"flac\"}}");
+        JSONObject first = cap.call(new JSONObject().put("op", "track-levels").put("id", "plex:7").put("samples", 96)).body;
+        assertFalse(first.has("cached"));
+        JSONObject again = cap.call(new JSONObject().put("op", "track-levels").put("id", "plex:7").put("samples", 96)).body;
+        assertTrue(again.getBoolean("cached"));
+        assertEquals("flac", again.getJSONObject("levels").getJSONObject("quality").getString("codec"));
+        assertEquals(1, api.calls.stream().filter("levels plex:7 96"::equals).count());
+        // Another sample count is another question.
+        cap.call(new JSONObject().put("op", "track-levels").put("id", "plex:7").put("samples", 16));
+        assertTrue(api.calls.contains("levels plex:7 16"));
+        // No lyrics is an answer, kept too (a 404 from an older backend as well).
+        api.responses.put("lyrics plex:7", "none");
+        cap.call(new JSONObject().put("op", "track-lyrics").put("id", "plex:7"));
+        JSONObject none = cap.call(new JSONObject().put("op", "track-lyrics").put("id", "plex:7")).body;
+        assertTrue(none.getBoolean("none"));
+        assertTrue(none.getBoolean("cached"));
+        assertEquals(1, api.calls.stream().filter("lyrics plex:7"::equals).count());
+        cap.call(new JSONObject().put("op", "track-lyrics").put("id", "plex:8"));
+        assertTrue(cap.call(new JSONObject().put("op", "track-lyrics").put("id", "plex:8")).body.getBoolean("cached"));
+        // After an hour it is asked again.
+        now = DetailCache.TTL_MS + 1;
+        assertFalse(cap.call(new JSONObject().put("op", "track-levels").put("id", "plex:7").put("samples", 96)).body.has("cached"));
+        assertEquals(2, api.calls.stream().filter("levels plex:7 96"::equals).count());
+    }
+
+    @Test public void aFailedDetailIsNotKept() throws Exception {
+        api.down = true;
+        try { assertNotEquals(200, cap.call(new JSONObject().put("op", "track-lyrics").put("id", "plex:5")).status); }
+        catch (Exception unreachable) { /* the same: nothing answered */ }
+        api.down = false;
+        api.responses.put("lyrics plex:5", "{\"lines\":[]}");
+        JSONObject now = cap.call(new JSONObject().put("op", "track-lyrics").put("id", "plex:5")).body;
+        assertFalse(now.has("cached"));
+        assertTrue(now.has("lyrics"));
+    }
+
     /** Chapters pass through; none and an older backend are none; without home, the ones seen this session answer. */
     @Test public void trackChaptersPassThroughAndAnswerOfflineFromWhatWasSeen() throws Exception {
         api.responses.put("chapters plex:731397", "{\"chapters\":[{\"startMs\":0,\"endMs\":1000,\"title\":\"Chapter 1\"},"
