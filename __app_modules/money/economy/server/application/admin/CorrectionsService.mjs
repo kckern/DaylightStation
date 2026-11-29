@@ -376,6 +376,9 @@ export class CorrectionsService {
       // 'planned' with its transactions in the journal: finish the posting a
       // payout batch had left (each settle pays only a ref's shortfall, a
       // clawback ref posts once), then the bookkeeping.
+      // Before anything posts, a crash-resume included: after a rollback to
+      // the per-user ledgers nothing may settle or post into the journal.
+      if (this.#ledgerStore() !== 'journal') throw fail('PRECONDITION', "corrections need the ledger on the journal; until the ledger switch the children's coins are in the per-user ledgers");
       const already = this.#posted(id);
       if (already.length) {
         if (pays.length) {
@@ -395,7 +398,6 @@ export class CorrectionsService {
         this.#logger.warn('economy.admin.corrections.recovered', { id, kind: batch.kind, actor, status: 'applied', refs: done.postedRefs });
         return done;
       }
-      if (this.#ledgerStore() !== 'journal') throw fail('PRECONDITION', "corrections need the ledger on the journal; until the ledger switch the children's coins are in the per-user ledgers");
       this.#fresh(batch);
       const over = this.#overThreshold(batch);
       if (over.length && !confirm) throw fail('NEEDS_CONFIRM', 'this batch moves more than the confirm threshold; confirm to apply', { over });

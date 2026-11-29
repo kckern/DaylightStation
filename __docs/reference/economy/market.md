@@ -450,10 +450,13 @@ counts in the week its ref names, however late it posted (last week's grace
 settle, a ring-contest prize, a workout finished after the rollover); a ref
 without a date falls back to the batch's `authorized_by.week`, then the study
 day it posted. A journal reversal takes back what it reversed, and a reversed
-reversal puts it back. From that, `paid` less what applied, not undone
+reversal puts it back; the payout itself does not un-pay on a journal
+reversal (it reads one as a spend), so after one the what-if shows a gap the
+payout will not fill: use Adjust. From that, `paid` less what applied, not undone
 reprice batches clawed back of the week. `owed` is the earnings preview's
 `totals.silver` and `totals.gems`, read fresh (the same evidence as the
-payout's dry run), or `null` for anyone the preview does not know (off the
+payout's dry run; `application/admin/weekOwed.mjs`, bound as
+`bindAdmin({ earningsPreview })`), or `null` for anyone the preview does not know (off the
 school roster): such a row is shown and never compared. A reprice also skips
 the clawback for any week whose payout dry run still holds lines (pending,
 indeterminate) and lists those weeks, and the unknown ones, in the batch's
@@ -469,7 +472,8 @@ dropped, everywhere (rows, batch lines, clawback keys, the correction stamp).
 **Before the ledger switch** (the running store, chosen at boot, is not
 `journal`) the journal holds only what the migration moved: every
 correction kind, at plan and again at apply, and the Admin's cash-in are
-refused `409 PRECONDITION`. The Corrections page shows the ledger-switch
+refused `409 PRECONDITION` (a crash-resumed apply too, before anything settles).
+Waiting's Record cash is disabled then. The Corrections page shows the ledger-switch
 banner and no Preview; a child's page does not offer Adjust. A free grant
 (game time, no coins) and the market's own waiting items (approvals,
 certificates) are governed by the market mode as before.

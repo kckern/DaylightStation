@@ -3390,18 +3390,9 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     economyApi.market.bindAdmin({
       // Backfill and reprice pay through the payout itself, per earning-line ref.
       payout: economyEarnings.payoutService,
-      // Fresh, like the payout's dry run, so both read the same evidence.
-      // null for a person the preview does not know (off the school roster):
-      // the Admin shows such a row but never compares it.
-      weekOwed: async (person, week) => {
-        try {
-          const p = await earningsPreview.preview({ learnerId: person, week, fresh: true });
-          return { silver: p?.totals?.silver ?? 0, gems: p?.totals?.gems ?? 0 };
-        } catch (error) {
-          if (error?.name === 'EntityNotFoundError') return null;
-          throw error;
-        }
-      },
+      // What a learner is owed for a week: read fresh, null off the school
+      // roster (application/admin/weekOwed.mjs).
+      earningsPreview,
     });
   } catch (error) {
     rootLogger.error('economy.earnings.unavailable', { error: error.message });

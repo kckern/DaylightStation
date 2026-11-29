@@ -53,7 +53,8 @@ function payoutSetup({ lines = {}, owed = null, people = ['kid-one', 'kid-two'],
   };
   let n = 0;
   const logger = { info: vi.fn(), warn: vi.fn() };
-  const svc = new CorrectionsService({ ledger: m.ledger, earnings: { weekPaid: stack.weekPaid, weekOwed: async (p, w) => owedOf(p, w), settleWeek: stack.settleWeek }, people: { list: async () => people }, closeRate: () => 0.1, newId: () => `b${++n}`, logger, ledgerStore: () => 'journal' });
+  const svc = new CorrectionsService({ ledger: m.ledger, earnings: { weekPaid: stack.weekPaid, weekOwed: async (p, w) => owedOf(p, w), settleWeek: stack.settleWeek }, people: { list: async () => people }, closeRate: () => 0.1, newId: () => `b${++n}`, logger, ledgerStore: () => ledger.store });
+  const ledger = { store: 'journal' };
   const bal = (p, c) => m.ledger.balance(walletId(p, c));
   const failNextBatchSave = () => {
     const orig = m.store.updateState.bind(m.store);
@@ -64,7 +65,7 @@ function payoutSetup({ lines = {}, owed = null, people = ['kid-one', 'kid-two'],
   };
   let k = 0;
   const spend = (person, cur, amount) => m.ledger.post({ type: 'adjust', ref: `spent:${++k}`, authorizedBy: { kind: 'system', job: 'test' }, lines: [{ account: walletId(person, cur), delta: -amount, tranche: 'earned' }, { account: houseId('adjust', cur), delta: amount }] });
-  return { ...m, ...stack, svc, logger, bal, failNextBatchSave, lines, spend };
+  return { ...m, ...stack, svc, logger, bal, failNextBatchSave, lines, spend, setStore: (v) => { ledger.store = v; } };
 }
 
 function setup({ paid = {}, owed = {}, people = ['kid-one', 'kid-two'], overrides = {}, ledgerStore = 'journal' } = {}) {
@@ -442,6 +443,37 @@ describe('CorrectionsService: backfill and reprice pay through the payout', () =
     t.state.mode = 'live';
     expect((await t.svc.apply({ id: b.id, actor: 'grown-up' })).status).toBe('applied');
     expect(t.bal('kid-one', 'silver')).toBe(4);
+  });
+
+  it('a crash-resumed apply after a rollback to the per-user ledgers is refused before anything settles', async () => {
+    const t = payoutSetup({ lines: { [`kid-one:${W1}`]: [{ rule: 'chores', silver: 4 }], [`kid-two:${W1}`]: [{ rule: 'chores', silver: 3 }] } });
+    const b = await backfill(t);
+    const settle = t.payout.settle.bind(t.payout);
+    let calls = 0;
+    t.payout.settle = async (args) => {
+      if (!args.dryRun && ++calls === 2) throw new Error('crash');
+      return settle(args);
+    };
+    await expect(t.svc.apply({ id: b.id, actor: 'grown-up' })).rejects.toThrow('crash');
+    t.payout.settle = settle;
+    const before = t.ledger.transactions().length;
+    t.setStore('per-user');
+    await expect(t.svc.apply({ id: b.id, actor: 'grown-up' })).rejects.toMatchObject({ code: 'PRECONDITION' });
+    expect(t.ledger.transactions()).toHaveLength(before);
+    expect(t.bal('kid-two', 'silver')).toBe(0);
+    expect(t.svc.get(b.id).status).toBe('planned');
+  });
+
+  it('a stored clawback keyed by any day of the week nets that week', async () => {
+    const t = payoutSetup({ lines: { [`kid-one:${W2}`]: [{ rule: 'chores', silver: 9 }] } });
+    await t.payout.settle({ learnerId: 'kid-one', week: W2 });
+    await t.store.updateState('batches', (cur) => ({ ...cur, old: {
+      id: 'old', kind: 'reprice', status: 'applied', createdAt: '2026-11-20T00:00:00.000Z',
+      people: [{ person: 'kid-one', lines: [], writtenOff: 5, clawback: { '2026-11-18': 5 } }],
+    } }));
+    expect((await t.svc.weekRows({ weeks: [W2], people: ['kid-one'] }))[0].paid.silver).toBe(4);
+    t.lines[`kid-one:${W2}`] = [{ rule: 'chores', silver: 4 }];
+    expect((await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: [W2], people: ['kid-one'] })).people).toEqual([]);
   });
 
   it('backfill sums on the silver grid (nothing owed, nothing planned)', async () => {

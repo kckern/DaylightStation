@@ -9,7 +9,7 @@ import { Alert, Autocomplete, Badge, Button, Group, Modal, NumberInput, Select, 
 import { LoadingState, ErrorState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
-import { Amount, PersonBadge, formatUsd, formatWhen, notifyFail, notifyOk, rosterKids, useLoad, usePageLogger } from '../components.jsx';
+import { Amount, PersonBadge, formatUsd, journalNotLive, formatWhen, notifyFail, notifyOk, rosterKids, useLoad, usePageLogger } from '../components.jsx';
 
 function ApprovalRow({ a, names, onDecided, logger }) {
   const [busy, setBusy] = useState(null);
@@ -159,7 +159,8 @@ export default function EconomyWaiting() {
           <Stack gap="sm">
             <Select label="Child" data={kidOptions} value={cashKid} onChange={setCashKid} searchable />
             <NumberInput label="Dollars" min={0} decimalScale={2} prefix="$" value={cashUsd} onChange={setCashUsd} />
-            <Group><Button onClick={cashIn} loading={busy === 'cash'} disabled={!cashKid || !(Number(cashUsd) > 0)}>Record cash</Button></Group>
+            <Group><Button onClick={cashIn} loading={busy === 'cash'} disabled={journalNotLive(o?.ledgerStore) || !cashKid || !(Number(cashUsd) > 0)}
+              title={journalNotLive(o?.ledgerStore) ? 'Cash-in waits for the ledger switch' : undefined}>Record cash</Button></Group>
             {cashNotice && <Alert color="blue">{cashNotice}</Alert>}
           </Stack>
         </SectionCard>

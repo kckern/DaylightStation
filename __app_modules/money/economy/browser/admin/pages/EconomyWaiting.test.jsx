@@ -67,6 +67,18 @@ describe('EconomyWaiting', () => {
     expect(await screen.findByText('Kid Two must touch the reader at the garage to take the coins.')).toBeInTheDocument();
   });
 
+  it('before the ledger switch Record cash is not offered', async () => {
+    api.overview.mockResolvedValue({ ok: true, value: { ...OVERVIEW, ledgerStore: 'per-user' } });
+    renderPage(<EconomyWaiting />);
+    const select = await screen.findByRole('textbox', { name: 'Child' });
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole('option', { name: 'Kid Two' }));
+    fireEvent.change(screen.getByLabelText('Dollars'), { target: { value: '5' } });
+    const button = screen.getByRole('button', { name: 'Record cash' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'Cash-in waits for the ledger switch');
+  });
+
   it('starts family time on a device and pauses spending', async () => {
     renderPage(<EconomyWaiting />);
     fireEvent.change(await screen.findByRole('textbox', { name: 'Device' }), { target: { value: 'living-room' } });

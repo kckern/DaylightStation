@@ -30,6 +30,7 @@ import { CorrectionsService } from '../application/admin/CorrectionsService.mjs'
 import { EconomyAdminReadModel } from '../application/admin/EconomyAdminReadModel.mjs';
 import { journalWeekPaid } from '../application/admin/weekPaid.mjs';
 import { payoutSettleWeek } from '../application/admin/settleWeek.mjs';
+import { earningsWeekOwed } from '../application/admin/weekOwed.mjs';
 import { previewDraft } from '../domain/market/settingsDraft.mjs';
 import { evaluateSource } from '../domain/market/prices.mjs';
 import { createEconomyAdminRouter, createUnavailableAdminRouter } from '../api/economyAdmin.mjs';
@@ -239,9 +240,11 @@ function createAdmin({ configService, store, baseDir, ledger, market, money, int
      * ledgerStore() is the store chosen at boot; configuredLedgerStore() what
      * the config says now (they differ until a restart).
      */
-    bind({ earnRules: rules, weekOwed, payout, gamesConfig, emulatorSettings, fitnessNav, ledgerStore, configuredLedgerStore } = {}) {
+    bind({ earnRules: rules, weekOwed, earningsPreview, payout, gamesConfig, emulatorSettings, fitnessNav, ledgerStore, configuredLedgerStore } = {}) {
       if (rules) late.earnRules = rules;
       if (typeof weekOwed === 'function') late.weekOwed = weekOwed;
+      // The earnings preview gives what is owed: fresh, null off the roster.
+      if (earningsPreview) late.weekOwed = earningsWeekOwed(earningsPreview);
       // Backfill and reprice pay through the payout itself (PayoutService).
       if (payout) late.settleWeek = payoutSettleWeek(payout);
       if (typeof ledgerStore === 'function') late.ledgerStore = ledgerStore;

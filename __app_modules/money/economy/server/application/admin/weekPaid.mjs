@@ -20,7 +20,9 @@
  *
  * A journal reversal (`links.reverses`) takes back what the transaction it
  * reverses counted, in that transaction's week; a reversed reversal puts it
- * back. Clawbacks are `adjust`s under their own refs and are not netted here:
+ * back. The payout does NOT un-pay on a journal reversal (it reads one as a
+ * spend, not a `reverse:<ref>` un-pay), so after one the what-if shows a gap
+ * the payout will not fill: that is an Adjust. Clawbacks are `adjust`s under their own refs and are not netted here:
  * the corrections service nets its own applied reprice batches.
  */
 import { weekWindowFor, isInWindow } from '../../../../../learning/school/server/study-calendar.mjs';
