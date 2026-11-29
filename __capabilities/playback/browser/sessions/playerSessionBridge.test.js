@@ -941,6 +941,37 @@ describe('authoritative screen capture', () => {
         bridge.stop();
       });
 
+      // The provisional frame (the stream standing in while the file is fetched): the fetch's progress, not held.
+      it('while the stream stands in for the file it publishes share.upgrade with the fetch progress, paused or not', () => {
+        let provisional = { contentId: 'youtube:qr0f6t2UbOo', progress: 0.37 };
+        const handle = { ...canonicalHandle({ share: { jobId: 's000000000001', playlist: null }, el: makeMediaEl({ paused: true }) }), getProvisional: () => provisional };
+        const bridge = startBridge(() => handle);
+        vi.advanceTimersByTime(1000);
+        const source = createSessionSource({ player: bridge.player, queueController: bridge.queueController, ownerId: 'office-tv', sessionId: 's-1' });
+        let snap = source.getSnapshot();
+        // A pause leaves the session on the share (the backend's "moved on" rule never sees it go).
+        expect(snap.state).toBe('paused');
+        expect(snap.currentItem.share).toEqual({ jobId: 's000000000001', upgrade: { progress: 0.37 } });
+        expect(validatePlayableItem(snap.currentItem).valid).toBe(true);
+        provisional = { contentId: 'youtube:qr0f6t2UbOo', progress: null };
+        expect(bridge.queueController.getCurrentItem().share.upgrade).toEqual({ progress: null });
+        provisional = { contentId: 'youtube:another0000', progress: 0.5 };   // another item's: not this one
+        expect(bridge.queueController.getCurrentItem().share).not.toHaveProperty('upgrade');
+        provisional = null;
+        snap = source.getSnapshot();
+        expect(snap.currentItem.share).toEqual({ jobId: 's000000000001' });
+        bridge.stop();
+      });
+
+      it('a held share publishes the hold, never an upgrade', () => {
+        const hold = { contentId: 'youtube:qr0f6t2UbOo', kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.2 };
+        const handle = { ...canonicalHandle({ share: { jobId: 's000000000001', playlist: null }, hold }), getProvisional: () => ({ contentId: 'youtube:qr0f6t2UbOo', progress: 0.2 }) };
+        const bridge = startBridge(() => handle);
+        vi.advanceTimersByTime(1000);
+        expect(bridge.queueController.getCurrentItem().share).toEqual({ jobId: 's000000000001', state: 'downloading', progress: 0.2 });
+        bridge.stop();
+      });
+
       it('the same id with no share on its queue item publishes no share', () => {
         const bridge = startBridge(() => canonicalHandle({ share: undefined }));
         vi.advanceTimersByTime(1000);

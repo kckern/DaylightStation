@@ -68,7 +68,11 @@ export function VideoPlayer({
   onController,
   upscaleEffects = 'auto',
   resilienceBridge,
-  introHost = null
+  introHost = null,
+  // The intro's frame (SinglePlayer): null for none; true while the picture is
+  // inset inside the frame's margin; false while a frame stays up full-bleed
+  // (the inset grows back over --ds-motion-reveal). Player.scss.
+  frameInset = null
 }) {
   // console.log('[VideoPlayer] Received keyboardOverrides:', keyboardOverrides ? Object.keys(keyboardOverrides) : 'undefined');
   const isPlex = media.mediaType === 'dash_video' || media.plex != null
@@ -1035,7 +1039,7 @@ export function VideoPlayer({
   });
 
   return (
-    <div className={`video-player ${shader}`}>
+    <div className={`video-player ${shader}${frameInset != null ? ' video-player--framed' : ''}${frameInset === true ? ' video-player--inset' : ''}`}>
       <ProgressBar
         percent={percent}
         onClick={handleProgressClick}
@@ -1106,6 +1110,7 @@ VideoPlayer.propTypes = {
   upscaleEffects: PropTypes.oneOf(['auto', 'blur-only', 'crt-only', 'aggressive', 'none']),
   // SinglePlayer's intro host: { intro, coverStartedAt, onStage } (hooks/useIntroHost.js).
   introHost: PropTypes.shape({ intro: PropTypes.object, coverStartedAt: PropTypes.number, onStage: PropTypes.func, onReplay: PropTypes.func }),
+  frameInset: PropTypes.bool,
   resilienceBridge: PropTypes.shape({
     onPlaybackMetrics: PropTypes.func,
     onRegisterMediaAccess: PropTypes.func,

@@ -319,6 +319,48 @@
 
   
 
+/* An installed intro's frame (SinglePlayer's frame slot): the picture inset
+   inside a margin of --player-frame-inset (a fraction of each side), the app's
+   backdrop behind the renderer and its chrome (a mark in the margin) above it.
+   The inset is a transform of the video box, so it grows back to full-bleed in
+   one --ds-motion-reveal transition with no relayout of the element. */
+.player {
+    --player-frame-inset: 0.07;
+}
+
+.player-frame-backdrop {
+    // Before the renderer in the DOM, so it paints below it (both z-index auto).
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.player-frame-chrome {
+    position: absolute;
+    inset: 0;
+    z-index: var(--player-layer-frame, 30);
+    pointer-events: none;
+}
+
+.video-player.video-player--framed {
+    background-color: transparent; // the backdrop shows in the margin
+}
+
+.video-player--framed .video-element,
+.video-player--framed .upscale-crt-canvas {
+    transition: opacity 400ms ease-in-out, visibility 0s linear 400ms,
+        transform var(--ds-motion-reveal, 300ms) var(--ds-motion-easing, ease);
+}
+
+.video-player--framed .video-element.show {
+    transition: opacity 400ms ease-in-out, transform var(--ds-motion-reveal, 300ms) var(--ds-motion-easing, ease);
+}
+
+.video-player--inset .video-element,
+.video-player--inset .upscale-crt-canvas {
+    transform: scale(calc(1 - 2 * var(--player-frame-inset, 0.07)));
+}
+
 /* An installed intro scene (VideoPlayer's intro slot). Below the loading layer,
    so recovery UI (Retry/Skip, the source-healing notice) always paints over it.
    The scene inside is opaque; it must never be lifted above the loading layer. */

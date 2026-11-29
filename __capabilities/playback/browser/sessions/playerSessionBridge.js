@@ -209,6 +209,22 @@ export function createPlayerSessionBridge({
     return currentId != null && String(currentId) === hold.contentId ? hold : null;
   };
 
+  // The installed intro's frame says the playing source is provisional
+  // (Player.getProvisional): a shared video playing from its stream while its
+  // file is fetched. Only for the current item, as the hold.
+  const readProvisional = () => {
+    const handle = readHandle();
+    if (!handle || typeof handle.getProvisional !== 'function') return null;
+    let p = null;
+    try { p = handle.getProvisional() ?? null; } catch { return null; }
+    if (!p || typeof p !== 'object' || typeof p.contentId !== 'string') return null;
+    const queue = readQueueSnapshot();
+    const current = Number.isInteger(queue?.currentIndex) && queue.currentIndex >= 0
+      ? queue.items?.[queue.currentIndex] : null;
+    const currentId = current?.contentId ?? normalizePlayableItem(readNowPlayingMeta()?.item ?? null, readHint())?.contentId ?? null;
+    return currentId != null && String(currentId) === p.contentId ? p : null;
+  };
+
   const nativeError = (el) => {
     const error = el?.error;
     if (!error) return null;
@@ -610,6 +626,12 @@ export function createPlayerSessionBridge({
         share.state = typeof hold.state === 'string' && hold.state ? hold.state : 'pending';
         share.progress = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
       }
+      // Not held, and playing a stand-in while the file is fetched: the fetch's progress (null: not known yet).
+      const provisional = held ? null : readProvisional();
+      if (provisional) {
+        const p = Number(provisional.progress);
+        share.upgrade = { progress: provisional.progress != null && Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : null };
+      }
       if (share.playlist === null) delete share.playlist;
       item.share = share;
     }
@@ -823,7 +845,8 @@ export function createPlayerSessionBridge({
 
       const item = getCurrentItem();
       // A held share's fetch state is part of the item (progress rides the heartbeat).
-      const itemKey = item ? `${item.contentId}|${item.title ?? ''}|${item.share?.jobId ?? ''}|${item.share?.state ?? ''}` : null;
+      // The provisional frame coming or going is part of it too (its progress rides the heartbeat).
+      const itemKey = item ? `${item.contentId}|${item.title ?? ''}|${item.share?.jobId ?? ''}|${item.share?.state ?? ''}|${item.share?.upgrade ? 'upgrade' : ''}` : null;
       if (itemKey !== lastItemKey) {
         lastItemKey = itemKey;
         emitQueue();

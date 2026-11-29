@@ -47,6 +47,8 @@ import { getActionBus } from '../../../../../__capabilities/screen-host/browser/
 import { dueForSwap, notDueReason, markStreamed, markSwapped, wasSwapped, wasRearmed, markRearmed, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
 import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
 import { readItemShare } from '../../../../../shared/contracts/media/shareRef.mjs';
+import { useShareUpgradeFrame } from './ShareUpgradeFrame.jsx';
+import { noteSwapRequested } from './upgradeFrameRules.js';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -97,7 +99,7 @@ function preload(src) {
 
 /** The job as the server reports it, polled until it is ready, failed or gone. */
 export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
-  const [state, setState] = useState({ key: null, job: null, logo: null, gone: false });
+  const [state, setState] = useState({ key: null, job: null, logo: null, gone: false, fileWaitEnded: false });
   useEffect(() => {
     if (!jobId) return undefined;
     let cancelled = false;
@@ -107,7 +109,7 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
     let failingSince = null;
     let playing = false;
     const startedAt = Date.now();
-    setState({ key: jobId, job: null, logo: null, gone: false });
+    setState({ key: jobId, job: null, logo: null, gone: false, fileWaitEnded: false });
     logger().info('share-intro.start', { jobId });
     const giveUp = (reason, detail = {}) => {
       if (!cancelled) setState((s) => ({ ...s, key: jobId, gone: true }));
@@ -139,7 +141,11 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
         if (failingForMs >= SHARE_FAILING_GIVE_UP_MS) {
           // A quickstart already plays from the stream: only the slow wait for the file
           // ends (the stream keeps playing); a share still being prepared is gone.
-          if (playing) { logger().warn('share-intro.file-wait-ended', { jobId, reason: 'status-failing', ...failure, failingForMs }); return; }
+          if (playing) {
+            logger().warn('share-intro.file-wait-ended', { jobId, reason: 'status-failing', ...failure, failingForMs });
+            if (!cancelled) setState((s) => ({ ...s, key: jobId, fileWaitEnded: true }));
+            return;
+          }
           giveUp('status-failing', { ...failure, failingForMs });
           return;
         }
@@ -160,8 +166,10 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
         const quick = job.state === 'streaming' && job.quickstart === true;
         if (quick && job.fileReady !== true) markStreamed(jobId);
         playing = job.state === 'streaming' || job.state === 'ready';
-        const waitingForFile = quick && job.fileReady !== true && !backgroundFetchOver(job)
-          && Date.now() - startedAt < SHARE_QUICKSTART_POLL_MAX_MS;
+        const fetching = quick && job.fileReady !== true && !backgroundFetchOver(job);
+        const waitingForFile = fetching && Date.now() - startedAt < SHARE_QUICKSTART_POLL_MAX_MS;
+        // Out of time while the backend still fetches: the screen no longer follows it (the frame goes).
+        if (fetching && !waitingForFile) setState((s) => ({ ...s, fileWaitEnded: true }));
         if (job.state === 'ready' || job.state === 'failed' || (job.state === 'streaming' && !waitingForFile)) {
           logger().info(`share-intro.${job.state}`, { jobId, provider: p?.provider ?? null, fileReady: job.fileReady === true, backgroundFetch: job.backgroundFetch ?? null });
           return;
@@ -176,7 +184,7 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
     tick();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [jobId, pollMs]);
-  return state.key === jobId ? state : { key: jobId, job: null, logo: null, gone: false };
+  return state.key === jobId ? state : { key: jobId, job: null, logo: null, gone: false, fileWaitEnded: false };
 }
 
 /** The scene for one Player stage, with the real progress while it links. */
@@ -199,6 +207,10 @@ export function ShareScene({ stage, provenance, progress, failed, jobId = null, 
  */
 export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, contentId = null } = {}) {
   const due = Boolean(jobId) && dueForSwap(jobId, job);
+  // The swap stops coming only when the host refuses for good (or runs out of tries with the re-arm spent).
+  const [gaveUp, setGaveUp] = useState({ jobId: null });
+  const jobRef = useRef(job);
+  jobRef.current = job;
   // Never silent: a quickstart whose file is ready but is not swapped says why, once per reason.
   const loggedReason = useRef(null);
   const why = jobId ? notDueReason(jobId, job) : null;
@@ -215,9 +227,13 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
     let tries = 0;
     const attempt = () => {
       if (cancelled || wasSwapped(jobId)) return;
+      // The stream's element, before the swap replaces it: the frame grows only once ANOTHER element has a frame.
+      let fromElement = null;
+      try { fromElement = getPlayerSessionRegistry().getCurrent?.()?.player?.getMediaElement?.() ?? null; } catch { fromElement = null; }
       const out = requestFileSwap(getActionBus(), jobId, contentId);
       if (out.swapped) {
         markSwapped(jobId);   // before the remount: the next intro for this job must not replay
+        noteSwapRequested(jobId, Date.now(), { fileHeight: jobRef.current?.fileHeight ?? null, thumbnail: Boolean(jobRef.current?.thumbnail), fromElement });
         logger().info('share-intro.file-swap', {
           jobId, fromSrcKind: out.fromSrcKind, toSrcKind: out.toSrcKind, position: Math.round(out.position * 10) / 10, paused: out.paused,
         });
@@ -226,23 +242,25 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
       tries += 1;
       if (out.retry && tries < maxTries) { timer = setTimeout(attempt, retryMs); return; }
       logger().info('share-intro.file-swap-skipped', { jobId, reason: out.reason ?? 'unknown', retry: out.retry, tries });
+      if (!out.retry || wasRearmed(jobId)) { if (!cancelled) setGaveUp({ jobId }); return; }
       // Out of tries (a long seek, a stuck buffer): once per job, try again the next time the player plays.
-      if (out.retry && !wasRearmed(jobId)) {
-        markRearmed(jobId);
-        const player = getPlayerSessionRegistry().getCurrent?.()?.player;
-        unsubscribe = player?.subscribe?.(() => {
-          if (cancelled || player.getState?.() !== 'playing') return;
-          unsubscribe?.();
-          unsubscribe = null;
-          tries = 0;
-          logger().info('share-intro.file-swap-rearmed', { jobId });
-          attempt();
-        }) ?? null;
-      }
+      markRearmed(jobId);
+      const player = getPlayerSessionRegistry().getCurrent?.()?.player;
+      unsubscribe = player?.subscribe?.(() => {
+        if (cancelled || player.getState?.() !== 'playing') return;
+        unsubscribe?.();
+        unsubscribe = null;
+        tries = 0;
+        logger().info('share-intro.file-swap-rearmed', { jobId });
+        attempt();
+      }) ?? null;
+      // No player to wait on: the swap is not coming.
+      if (!unsubscribe && !cancelled) setGaveUp({ jobId });
     };
     attempt();
     return () => { cancelled = true; clearTimeout(timer); unsubscribe?.(); };
   }, [jobId, due, retryMs, maxTries]);
+  return { pending: due && gaveUp.jobId !== jobId };
 }
 
 /**
@@ -411,13 +429,18 @@ export function useShareIntro({ media }) {
   const ref = shareRefOf(media);
   const playlistItem = usePlaylistItemJob(ref.playlist);
   const jobId = ref.jobId ?? playlistItem.jobId;
-  const { job, logo, gone } = useShareJob(playlistItem.unavailable ? null : jobId);
+  const { job, logo, gone, fileWaitEnded } = useShareJob(playlistItem.unavailable ? null : jobId);
   // A share under its own id that the backend no longer knows: nothing to wait for, the item plays as itself.
   const released = ref.canonical && (gone || playlistItem.gone === true) && job?.state !== 'failed';
   useEffect(() => {
     if (released) logger().info('share-intro.released', { jobId, playlist: ref.playlist?.playlistId ?? null, reason: gone ? 'job-gone' : 'playlist-gone' });
   }, [released]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useShareFileSwap(jobId, job, { contentId: media?.assetId ?? null });
+  const swap = useShareFileSwap(jobId, job, { contentId: media?.assetId ?? null });
+  // The provisional frame while the stream stands in for the file being fetched (and its grow at the swap).
+  const frame = useShareUpgradeFrame({
+    jobId: released ? null : jobId, job, contentId: media?.assetId ?? null, playlist: ref.playlist,
+    swapPending: swap.pending, fileWaitEnded,
+  });
 
   // The ceremony plays once per share: decided when the item mounts, so it never vanishes half way through.
   const itemKey = `${ceremonyKeyOf(ref) ?? ''}|${ref.playlist ? ref.playlist.index : ''}|${media?.assetId ?? ''}`;
@@ -493,11 +516,14 @@ export function useShareIntro({ media }) {
   const jobState = gone ? 'gone' : (job?.state ?? 'pending');
   const hold = useMemo(() => (jobId ? { kind: 'share', jobId, state: jobState, progress } : null), [jobId, jobState, progress]);
   return useMemo(() => {
-    if (released || (jobId && wasSwapped(jobId))) return null;
+    if (released) return null;
+    // No scene (the swap's remount, a later item that can play): at most the frame, which draws nothing in the intro layer.
+    const frameOnly = frame ? { status: 'none', minHoldMs: 0, render: SKIP_RENDER, startSec: null, resumeOk: false, holdRequest: false, abandon: false, hold: null, quiet: true, frame } : null;
+    if (jobId && wasSwapped(jobId)) return frameOnly;
     if (skip) return { status: 'ready', minHoldMs: 0, render: SKIP_RENDER, startSec: 0, resumeOk: false, holdRequest: true, abandon: true, hold: null, quiet: true };
     if (!jobId && !playlistItem.pending) return null;
     // A later item that can play plays straight away, like any queue advance.
-    if (quiet && playable && !failed) return null;
-    return { status, minHoldMs: quiet ? 0 : SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold, quiet };
-  }, [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold, released, skip, quiet, playable, failed]);
+    if (quiet && playable && !failed) return frameOnly;
+    return { status, minHoldMs: quiet ? 0 : SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold, quiet, frame };
+  }, [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold, released, skip, quiet, playable, failed, frame]);
 }

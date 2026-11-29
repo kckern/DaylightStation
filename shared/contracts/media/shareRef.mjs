@@ -12,7 +12,8 @@
  *     { jobId: string|null, playlist: { id, index }|null, origin?: object }
  *   session snapshot (`currentItem.share`): the item's share, and while the intro holds the request
  *     also `state` (the job's) and `progress` (0..1). `jobId` is null for a playlist item whose job
- *     is not known yet (or no longer: a restart).
+ *     is not known yet (or no longer: a restart). While it plays from the stream with the file still
+ *     being fetched (the provisional frame), `upgrade: { progress: 0..1 | null }`.
  *
  * Reference: __docs/reference/core/share.md (Shares play the video's own id)
  */
@@ -113,5 +114,11 @@ export function shareShapeErrors(s, prefix = 'PlayableItem.share') {
   if (s.state !== undefined && !(typeof s.state === 'string' && s.state.length > 0)) e.push(`${prefix}.state: string when present`);
   if (s.progress !== undefined && !(typeof s.progress === 'number' && Number.isFinite(s.progress) && s.progress >= 0 && s.progress <= 1)) e.push(`${prefix}.progress: 0..1`);
   if (s.origin !== undefined && (!s.origin || typeof s.origin !== 'object')) e.push(`${prefix}.origin: object when present`);
+  if (s.upgrade !== undefined) {
+    const p = s.upgrade?.progress;
+    if (!s.upgrade || typeof s.upgrade !== 'object' || !(p === null || (typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1))) {
+      e.push(`${prefix}.upgrade: { progress: 0..1 | null } when present`);
+    }
+  }
   return e;
 }

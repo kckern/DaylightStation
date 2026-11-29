@@ -20,6 +20,7 @@ const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
 const { wasSwapped: wasSwappedForTest, shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
 const { getActionBus, resetActionBus } = await import('../../../../../__capabilities/screen-host/browser/input.mjs');
+const { resetShareFramesForTests } = await import('./upgradeFrameRules.js');
 const job = (state, progress) => ({ status: 200, body: { id: 's000000000001', state, progress, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
 
 describe('useShareIntro', () => {
@@ -222,7 +223,7 @@ describe('a quickstart share in the intro hook', () => {
 describe('swapping a quickstart stream to the file once it is there', () => {
   const ID = 's000000000001';
   const ready = { quickstart: true, fileReady: true, state: 'streaming' };
-  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); });
+  beforeEach(() => { resetFileSwapsForTests(); resetShareFramesForTests(); resetActionBus(); });
 
   it('the rule: only a quickstart job whose file is ready, unless the stream is already as tall as the file', () => {
     expect(shouldSwapToFile(ready)).toBe(true);
@@ -260,10 +261,10 @@ describe('swapping a quickstart stream to the file once it is there', () => {
 
 describe('the intro and the swap, end to end in the hook', () => {
   const body = (extra) => ({ id: 's000000000001', state: 'streaming', quickstart: true, progress: 0.3, backgroundFetch: 'running', provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null }, ...extra });
-  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetShareFramesForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('asks for exactly ONE swap, and the remounted intro is null (the scene does not replay)', async () => {
+  it('asks for exactly ONE swap, and the remounted intro draws no scene (only the frame growing back)', async () => {
     const swaps = [];
     getActionBus().subscribe('media:share-file-ready', (req) => { swaps.push(req.jobId); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 99, paused: true }; });
     answers.push({ status: 200, body: body({ fileReady: false }) }, { status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
@@ -275,7 +276,9 @@ describe('the intro and the swap, end to end in the hook', () => {
     answers.length = 0;
     answers.push({ status: 200, body: body({ fileReady: true, backgroundFetch: 'ready', progress: 1 }) });
     const second = renderHook(() => useShareIntro({ media: { assetId: 'share:s000000000001' } }));
-    expect(second.result.current).toBeNull();
+    // No scene, no hold: status 'none' (the gate goes off) and nothing in the intro layer; the frame it inherits stays inset.
+    expect(second.result.current).toMatchObject({ status: 'none', holdRequest: false, abandon: false, frame: { inset: true, coversLoading: true } });
+    expect(second.result.current.render('covering')).toBeNull();
     await new Promise((r) => setTimeout(r, 300));
     expect(swaps).toEqual(['s000000000001']);
   }, 12000);
@@ -323,7 +326,7 @@ describe('the intro and the swap, end to end in the hook', () => {
 describe('a swap that ran out of tries is re-armed once, at the next play', () => {
   const ID = 's000000000001';
   const job = { quickstart: true, fileReady: true, state: 'streaming' };
-  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); __resetPlayerSessionRegistryForTests(); markStreamed(ID); });
+  beforeEach(() => { resetFileSwapsForTests(); resetShareFramesForTests(); resetActionBus(); __resetPlayerSessionRegistryForTests(); markStreamed(ID); });
 
   function fakePlayer() {
     const subs = new Set();
@@ -367,7 +370,7 @@ describe('a swap that ran out of tries is re-armed once, at the next play', () =
 });
 
 describe('an item of a shared playlist (a job created when the queue reaches it)', () => {
-  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); vi.stubGlobal('Image', FakeImage); });
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetShareFramesForTests(); vi.stubGlobal('Image', FakeImage); });
   afterEach(() => vi.unstubAllGlobals());
 
   it('asks the backend for the item\'s job, holds the request meanwhile, then follows that job like any share', async () => {
@@ -391,7 +394,7 @@ describe('an item of a shared playlist (a job created when the queue reaches it)
 
 describe('a playlist item whose job cannot be created', () => {
   const answerSeq = (...a) => { answers.length = 0; answers.push(...a); };
-  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetPlaylistJobsForTests(); vi.stubGlobal('Image', FakeImage); });
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetShareFramesForTests(); resetPlaylistJobsForTests(); vi.stubGlobal('Image', FakeImage); });
   afterEach(() => vi.unstubAllGlobals());
 
   it('a 404 (the playlist is gone after a restart) shows ONE failed scene, then abandons the QUEUE (not item by item); later items do not ask again', async () => {
@@ -478,7 +481,7 @@ describe('a playlist item whose job cannot be created', () => {
 });
 
 describe('the quickstart swap for a playlist item', () => {
-  beforeEach(() => { resetFileSwapsForTests(); resetActionBus(); });
+  beforeEach(() => { resetFileSwapsForTests(); resetShareFramesForTests(); resetActionBus(); });
   it('asks the screen to swap the item by its QUEUE id (share:pl-…:i), which is what the screen shows', async () => {
     const asked = [];
     getActionBus().subscribe('media:share-file-ready', (req) => { asked.push([req.jobId, req.contentId]); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 3, paused: false }; });
@@ -490,7 +493,7 @@ describe('the quickstart swap for a playlist item', () => {
 
 describe('a share under the video\'s own id (the item\'s share metadata, not a share: id)', () => {
   const answerSeq = (...a) => { answers.length = 0; answers.push(...a); };
-  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetPlaylistJobsForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetShareFramesForTests(); resetPlaylistJobsForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
   afterEach(() => vi.unstubAllGlobals());
   const video = (share) => ({ media: { assetId: 'example:abc', share } });
 

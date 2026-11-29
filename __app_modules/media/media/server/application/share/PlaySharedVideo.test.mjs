@@ -1449,6 +1449,32 @@ describe('PlaySharedVideo: the background fetch and the screen (review)', () => 
     expect((await short.useCase.status(s.jobId)).backgroundFetch).toBeNull();
   });
 
+  // The fetch follows the share, never the play state: the screens port reads only the current item
+  // (`createShareScreens.current`: `{ contentId, share }` of `snapshot.currentItem`), so a paused screen is still
+  // on the share. Requirement 4 of the share upgrade indicator spec.
+  it('a screen paused on the share keeps the fetch running to the file', async () => {
+    const source = src();
+    let session = null;
+    const current = () => {
+      const item = session?.snapshot?.currentItem ?? null;
+      return item?.contentId ? { contentId: item.contentId, share: item.share ?? null } : null;
+    };
+    const { useCase, scheduled } = build({ source, stallMs: 30_000, current });
+    const { jobId } = useCase.accept({ url: LONG, target: 'tv' });
+    await flush();
+    const onShare = { contentId: 'youtube:abc', share: { jobId } };
+    session = { snapshot: { state: 'playing', position: 300, currentItem: onShare } };
+    tick(scheduled);                                         // seen playing the share
+    session = { snapshot: { state: 'paused', position: 312.4, currentItem: onShare } };
+    tick(scheduled);
+    tick(scheduled);
+    expect(source.cancel).not.toHaveBeenCalled();
+    expect((await useCase.status(jobId)).backgroundFetch).toBe('running');
+    source.calls[0].done({ kind: 'downloaded', title: 'T', duration: 6980, media: MEDIA, height: 1080 });
+    await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming', quickstart: true, fileReady: true, backgroundFetch: 'ready' });
+  });
+
   it('a stalled background fetch ends as cancelled (the screen stops polling)', async () => {
     const source = src();
     const { useCase, scheduled, advance } = build({ source, stallMs: 30_000 });

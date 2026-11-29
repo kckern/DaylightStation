@@ -1977,6 +1977,19 @@ const Player = forwardRef(function Player(props, ref) {
     }
   }, []);
 
+  // The installed intro's frame saying the playing source stands in for a
+  // better one being prepared (SinglePlayer onProvisional: a shared video on
+  // its stream while the file is fetched). Published like the hold
+  // (getProvisional), and only for the item it was made for.
+  const provisionalRef = useRef(null);
+  const readProvisional = () => {
+    const p = provisionalRef.current;
+    return p && p.contentId === requestedContentIdRef.current ? { ...p } : null;
+  };
+  const handleProvisional = useCallback((p) => {
+    provisionalRef.current = p && typeof p === 'object' ? { ...p } : null;
+  }, []);
+
   // Self-contained formats (titlecard, etc.) have no media element —
   // suppress the resilience overlay which would never exit startup.
   const isSelfContainedFormat = effectiveMeta?.format === 'titlecard';
@@ -2809,6 +2822,8 @@ const Player = forwardRef(function Player(props, ref) {
     getMediaElement: _getMediaElFallback,
     // What the installed intro holds this title's play request for, or null.
     getRequestHold: readRequestHold,
+    // What the installed intro's frame says is provisional ({ contentId, progress }), or null.
+    getProvisional: readProvisional,
     getMountedContentId: () => {
       const el = _getMediaElFallback();
       if (!el || typeof el !== 'object') return null;
@@ -3254,6 +3269,7 @@ const Player = forwardRef(function Player(props, ref) {
     onRegisterResilienceBridge: handleRegisterResilienceBridge,
     onRequestRecovery: handleRequestRecovery,
     onRequestHold: handleRequestHold,
+    onProvisional: handleProvisional,
     onTerminalCandidate,
     onStallEvidence: qualityLadder.onStallEvidence,
     recoveryHeld: heldForCurrentVisit,

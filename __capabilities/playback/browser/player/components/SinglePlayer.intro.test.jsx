@@ -24,13 +24,13 @@ vi.mock('../../presentation.mjs', async (importOriginal) => ({
   useVideoIntro: (args) => {
     introState.calls.push(args);
     if (!args?.media) return null;
-    return { status: introState.status, hold: introState.hold, minHoldMs: 6000, startSec: introState.startSec, resumeOk: introState.resumeOk, holdRequest: introState.holdRequest, abandon: introState.abandon, render: (stage) => <Scene stage={stage} /> };
+    return { status: introState.status, hold: introState.hold, minHoldMs: 6000, startSec: introState.startSec, resumeOk: introState.resumeOk, holdRequest: introState.holdRequest, abandon: introState.abandon, frame: introState.frame, render: (stage) => <Scene stage={stage} /> };
   },
 }));
 
 const video = { host: null };
 vi.mock('../renderers/VideoPlayer.jsx', () => ({
-  VideoPlayer: ({ introHost }) => { video.host = introHost; return <output data-testid="video" />; },
+  VideoPlayer: ({ introHost, frameInset }) => { video.host = introHost; video.frameInset = frameInset; return <output data-testid="video" />; },
 }));
 vi.mock('../renderers/AudioPlayer.jsx', () => ({
   AudioPlayer: () => <output data-testid="audio" />,
@@ -52,13 +52,63 @@ describe('SinglePlayer intro from the play request', () => {
   let info;
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(introState, { status: 'ready', startSec: 0, resumeOk: false, holdRequest: false, abandon: false, hold: undefined, calls: [] });
+    Object.assign(introState, { status: 'ready', startSec: 0, resumeOk: false, holdRequest: false, abandon: false, hold: undefined, frame: undefined, calls: [] });
     sceneMounts.count = 0;
     video.host = null;
     info = deferred();
     fetchMediaInfo.mockReturnValue(info.promise);
   });
-  afterEach(() => { setIntroCovering(false, 'gate'); setIntroCovering(false, 'host'); });
+  afterEach(() => { setIntroCovering(false, 'gate'); setIntroCovering(false, 'host'); setIntroCovering(false, 'frame'); });
+
+  // The frame slot (content-playback.md): a picture inset inside a margin the app draws.
+  describe('an intro with a frame', () => {
+    const frame = (extra = {}) => ({ inset: true, coversLoading: false, provisional: null, backdrop: <i data-testid="backdrop" />, chrome: <b data-testid="chrome" />, ...extra });
+
+    it('draws the backdrop below the renderer and the chrome above it, and hands the inset to the video', async () => {
+      introState.frame = frame();
+      const { container } = play();
+      await act(async () => { info.resolve(PLAY_INFO); });
+      const order = [...container.querySelectorAll('[data-testid]')].map((n) => n.dataset.testid).filter((id) => id !== 'scene');
+      expect(order).toEqual(['backdrop', 'video', 'chrome']);
+      expect(screen.getByTestId('backdrop').parentElement.className).toBe('player-frame-backdrop');
+      expect(screen.getByTestId('chrome').parentElement.className).toBe('player-frame-chrome');
+      expect(video.frameInset).toBe(true);
+    });
+
+    it('a frame up full-bleed (growing back) is false; no frame is null', async () => {
+      introState.frame = frame({ inset: false });
+      const a = play();
+      await act(async () => { info.resolve(PLAY_INFO); });
+      expect(video.frameInset).toBe(false);
+      a.unmount();
+      introState.frame = undefined;
+      info = deferred();
+      fetchMediaInfo.mockReturnValue(info.promise);
+      play();
+      await act(async () => { info.resolve(PLAY_INFO); });
+      expect(video.frameInset).toBeNull();
+      expect(document.querySelector('.player-frame-backdrop')).toBeNull();
+    });
+
+    it('a frame that covers loading (the swap\'s cut) holds the spinner down while it says so', () => {
+      introState.status = 'none';
+      introState.frame = frame({ coversLoading: true });
+      const a = play();
+      expect(isIntroCovering()).toBe(true);
+      a.unmount();
+      expect(isIntroCovering()).toBe(false);
+    });
+
+    it('tells the Player the source is provisional (with the progress), and when it no longer is', () => {
+      const onProvisional = vi.fn();
+      introState.frame = frame({ provisional: { progress: 0.4 } });
+      const a = play({ onProvisional });
+      expect(onProvisional).toHaveBeenLastCalledWith({ contentId: 'plex:662169', progress: 0.4 });
+      introState.frame = frame({ provisional: null });
+      a.rerender(<SinglePlayer contentId="plex:662169" clear={vi.fn()} advance={vi.fn()} onProvisional={onProvisional} />);
+      expect(onProvisional).toHaveBeenLastCalledWith(null);
+    });
+  });
 
   it('shows the scene while play info is still loading, for a title that starts at the top', () => {
     play();

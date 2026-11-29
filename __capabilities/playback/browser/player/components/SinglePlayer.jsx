@@ -17,6 +17,7 @@ import { SlideshowMetadataOverlay } from './SlideshowMetadataOverlay.jsx';
 import { useShaderDiagnostics } from '../hooks/useShaderDiagnostics.js';
 import { useIntroHost } from '../hooks/useIntroHost.js';
 import { useVideoIntro } from '../../presentation.mjs';
+import { setIntroCovering } from '../../player-support/introCover.js';
 import { shareOfItem } from '@shared-contracts/media/shareRef.mjs';
 import { REVIEW_GOTO } from '../../player-support/reviewParams.js';
 
@@ -41,6 +42,11 @@ export function SinglePlayer(props = {}) {
     // title goes. The Player publishes it (getRequestHold) and the session
     // snapshot reports a load in progress instead of the exposed node.
     onRequestHold = null,
+    // Told while the installed intro's frame says the playing source is a
+    // stand-in for a better one being prepared (`frame.provisional`: a shared
+    // video playing from its stream while its file is fetched), and null
+    // otherwise. The Player publishes it (getProvisional).
+    onProvisional = null,
     onTerminalCandidate,
     onStallEvidence = null,
     recoveryHeld = false,
@@ -282,6 +288,28 @@ export function SinglePlayer(props = {}) {
     return undefined;
   }, [heldContentId, holdDetail]);
   useEffect(() => () => { onRequestHoldRef.current?.(null); }, []);
+
+  // The intro's frame (optional): the picture inset inside a margin the app
+  // draws (`backdrop` behind the renderer, `chrome` above it), e.g. a shared
+  // video playing from its low stream while the file is fetched. Contract:
+  // __docs/reference/content/content-playback.md (the frame slot).
+  const frame = introEligible && intro?.frame && typeof intro.frame === 'object' ? intro.frame : null;
+  const frameCoversLoading = frame?.coversLoading === true;
+  useEffect(() => {
+    if (!frameCoversLoading) return undefined;
+    setIntroCovering(true, 'frame');
+    return () => setIntroCovering(false, 'frame');
+  }, [frameCoversLoading]);
+  const provisionalProgress = frame?.provisional ? (Number.isFinite(frame.provisional.progress) ? frame.provisional.progress : null) : undefined;
+  const provisionalContentId = provisionalProgress !== undefined ? effectiveContentId : null;
+  const onProvisionalRef = useRef(onProvisional);
+  onProvisionalRef.current = onProvisional;
+  useEffect(() => {
+    const report = onProvisionalRef.current;
+    if (typeof report !== 'function') return;
+    report(provisionalContentId ? { contentId: String(provisionalContentId), progress: provisionalProgress ?? null } : null);
+  }, [provisionalContentId, provisionalProgress]);
+  useEffect(() => () => { onProvisionalRef.current?.(null); }, []);
   const abandonedRef = useRef(null);
   useEffect(() => {
     if (!introAbandons || abandonedRef.current === effectiveContentId) return;
@@ -624,7 +652,7 @@ export function SinglePlayer(props = {}) {
           maxResolution={mediaInfo?.maxResolution ?? play?.maxResolution ?? null}
           watchedDurationProvider={getWatchedDuration}
           upscaleEffects={upscaleEffects}
-          {...(PlayerComponent === VideoPlayer ? { introHost } : {})}
+          {...(PlayerComponent === VideoPlayer ? { introHost, frameInset: frame ? frame.inset === true : null } : {})}
         />
       );
       if (!showVideoMeta) return videoEl;
@@ -671,7 +699,8 @@ export function SinglePlayer(props = {}) {
 
   const playerBody = (
     <>
-      {!isReady && !suppressLocalOverlay && (
+      {frame?.backdrop ? <div className="player-frame-backdrop">{frame.backdrop}</div> : null}
+      {!isReady && !suppressLocalOverlay && !frameCoversLoading && (
         <div ref={loadingShaderRef} className={`shader on notReady ${shader}`}>
           <PlayerOverlayLoading
             shouldRender
@@ -688,6 +717,7 @@ export function SinglePlayer(props = {}) {
         </div>
       )}
       {renderByFormat()}
+      {frame?.chrome ? <div className="player-frame-chrome">{frame.chrome}</div> : null}
       {introLayer}
     </>
   );
@@ -756,5 +786,6 @@ SinglePlayer.propTypes = {
   maxResolution: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   upscaleEffects: PropTypes.oneOf(['auto', 'blur-only', 'crt-only', 'aggressive', 'none']),
   onRequestRecovery: PropTypes.func,
-  onRequestHold: PropTypes.func
+  onRequestHold: PropTypes.func,
+  onProvisional: PropTypes.func
 };

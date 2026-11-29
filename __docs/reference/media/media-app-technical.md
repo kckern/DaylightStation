@@ -2663,6 +2663,12 @@ the job's state and progress:
 
 `playlist` and `origin` are present only when known; `state` and `progress`
 only while held; `jobId` is null for a playlist item whose job is not known.
+Not held, while the item plays from the service's stream and its file is still
+being fetched (the screen shows the provisional frame), the share also carries
+`"upgrade": { "progress": <0..1> | null }` (null: the fetch has not said yet);
+it goes when the frame goes (the swap, or a fetch that will not finish). Source:
+`Player.getProvisional()`, fed by `SinglePlayer` `onProvisional` from the
+intro's `frame.provisional`.
 The hold, not the media element, decides the loading state: a Player reused from the
 previous item can still expose that item's node, and it must not speak for the
 held title. Once the hold lifts
