@@ -9,6 +9,11 @@ Every step is reversible until step 4; after it, roll back by setting
 untouched as they were at migration time, but anything earned after the switch
 lives only in the journal).
 
+The Admin shows where you are: `GET /api/v1/admin/economy/rollout` lists the
+steps below with `done` and what to edit, and `GET|POST
+/api/v1/admin/economy/rollout/migration[/apply]` runs step 1 from the admin
+session instead of a fingerprint.
+
 ## 0. Before you start
 
 - The build that contains the market is deployed (the `GET

@@ -22,6 +22,17 @@ import { MarketPeople } from '../adapters/market/MarketPeople.mjs';
 import { createMarketRouter } from '../api/market.mjs';
 import { NodeApplicationScheduler } from '#adapters/scheduling/NodeApplicationScheduler.mjs';
 import { MarketArcadeGrants } from '../adapters/market/MarketArcadeGrants.mjs';
+import { localParts } from '../adapters/market/MarketCalendar.mjs';
+import { YamlEconomyConfigWriter } from '../adapters/config/YamlEconomyConfigWriter.mjs';
+import { YamlSettingsDraftStore } from '../adapters/persistence/YamlSettingsDraftStore.mjs';
+import { EconomySettingsService } from '../application/admin/EconomySettingsService.mjs';
+import { CorrectionsService } from '../application/admin/CorrectionsService.mjs';
+import { EconomyAdminReadModel } from '../application/admin/EconomyAdminReadModel.mjs';
+import { journalWeekPaid } from '../application/admin/weekPaid.mjs';
+import { previewDraft } from '../domain/market/settingsDraft.mjs';
+import { evaluateSource } from '../domain/market/prices.mjs';
+import { createEconomyAdminRouter } from '../api/economyAdmin.mjs';
+import { studyDayForInstant } from '../../../../learning/school/server/domain-study-day.mjs';
 
 /** Market config lives under `market:` in the household economy config. */
 export function marketConfigReader({ configService, logger }) {
@@ -90,10 +101,21 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
 
   const arcadeGrants = new MarketArcadeGrants({ market, intents, getConfig, isAdmin: async (u) => people.isParent(u), logger: log });
 
+  /* ---- the economy Admin (/api/v1/admin/economy) ---- */
+  const admin = createAdmin({ configService, store, baseDir, ledger, market, money, intents, bank, jobs, facts, calendar, people, getConfig, getMigration: () => migration, timezone, boundaryHour, clock, log });
+
   const router = createMarketRouter({ market, money, savings, intents, bank, ledger, jobs, getMigration: () => migration, parentCheck, logger: log });
 
   return {
     store, ledger, market, money, savings, intents, bank, jobs, quotes, getConfig, router, arcadeGrants,
+    facts, calendar, people,
+    adminRouter: admin.router, adminRead: admin.read, settings: admin.settings, corrections: admin.corrections,
+    /**
+     * Late ports for the Admin: earn rules (economy API), what a learner is
+     * owed for a week (the earnings runtime), and readers of other modules'
+     * config for the rollout checklist.
+     */
+    bindAdmin(ports = {}) { admin.bind(ports); },
     /** A grown-up's barcode scan of a printed certificate or voucher (only from listed scanners). */
     async redeemScan({ token, device }) {
       const scanners = getConfig().config.redemption?.scanners || [];
@@ -123,5 +145,82 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
       log.info?.('economy.market.started', { mode: getConfig().config.mode, valid: getConfig().valid, baseDir: path.basename(baseDir) });
     },
     stop() { jobs.stop(); quotes.stop(); unsubscribeIdentity?.(); },
+  };
+}
+
+/** The next Saturday 12:00 household time strictly after nowMs (the ring contest close). */
+export function nextSaturdayNoonMs(nowMs, timezone) {
+  const p = localParts(nowMs, timezone);
+  const midnight = nowMs - ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 - (nowMs % 1000);
+  let at = midnight + ((6 - p.weekday + 7) % 7) * 86400000 + 12 * 3600000;
+  if (at <= nowMs) at += 7 * 86400000;
+  return at;
+}
+
+/** The gold a silver turns into at the week close: the market's source, else the economy week close, else 0.1. */
+export function closeRateReader({ configService, getConfig, market, logger }) {
+  return () => {
+    const cfg = getConfig().config;
+    if (cfg.price_sources?.['silver-to-gold']) {
+      try { return evaluateSource('silver-to-gold', market.priceContext()).value; } catch (e) {
+        logger.warn?.('economy.admin.close-rate.failed', { error: e.message });
+      }
+    }
+    const rate = configService.getHouseholdAppConfig?.(null, 'economy')?.week_close?.convert?.[0]?.rate;
+    return Number.isFinite(rate) ? rate : 0.1;
+  };
+}
+
+function createAdmin({ configService, store, baseDir, ledger, market, money, intents, bank, jobs, facts, calendar, people, getConfig, getMigration, timezone, boundaryHour, clock, log }) {
+  const adminLog = log.child ? log.child({ submodule: 'admin' }) : log;
+  const late = { earnRules: null, weekOwed: null };
+  const filePath = configService.getHouseholdAppConfigPath?.(null, 'economy');
+  const historyDir = filePath ? path.join(path.dirname(filePath), 'config.history') : null;
+  const settings = filePath ? new EconomySettingsService({
+    writer: new YamlEconomyConfigWriter({ filePath, historyDir, clock }),
+    reload: () => { configService.reloadHouseholdAppConfig(null, 'economy'); },
+    draftStore: new YamlSettingsDraftStore({ baseDir }),
+    resolve: resolveMarketConfig,
+    preview: (cfg) => {
+      const nowMs = clock();
+      return previewDraft(cfg, { ctxAt: (ms) => ({ ...market.priceContext(ms), sources: cfg.price_sources }), nowMs, saturdayMs: nextSaturdayNoonMs(nowMs, timezone) });
+    },
+    logger: adminLog,
+    clock,
+  }) : null;
+  if (!settings) adminLog.info?.('economy.admin.settings.unavailable', { reason: 'no economy config path' });
+  const studyDayFor = (ms) => studyDayForInstant(ms, { timezone, boundaryHour });
+  const corrections = new CorrectionsService({
+    ledger,
+    earnings: {
+      weekPaid: journalWeekPaid({ ledger, studyDayFor }),
+      weekOwed: async (person, week) => {
+        if (!late.weekOwed) throw Object.assign(new Error('the earnings preview is not bound yet'), { code: 'NO_EARNINGS' });
+        return late.weekOwed(person, week);
+      },
+    },
+    people: { list: () => (people.list() || []).filter((p) => !people.isParent(p)) },
+    closeRate: closeRateReader({ configService, getConfig, market, logger: adminLog }),
+    logger: adminLog,
+  });
+  const read = new EconomyAdminReadModel({ ledger, market, bank, jobs, facts, calendar, getMigration });
+  const unbound = (what) => Object.assign(new Error(`${what} is not available yet`), { code: 'NO_EARNINGS' });
+  const earnRules = {
+    describe: () => { if (!late.earnRules) throw unbound('earn rules'); return late.earnRules.describe(); },
+    replace: (a) => { if (!late.earnRules) throw unbound('earn rules'); return late.earnRules.replace(a); },
+    history: () => { if (!late.earnRules) throw unbound('earn rules'); return late.earnRules.history(); },
+  };
+  const earningsWhatIf = ({ week }) => corrections.weekRows({ weeks: [week || studyDayFor(clock())] });
+  const noSettings = new Proxy({}, { get: () => () => { throw Object.assign(new Error('economy settings are unavailable'), { code: 'CONFIG_UNREADABLE' }); } });
+  const router = createEconomyAdminRouter({
+    settings: settings || noSettings, corrections, read, earnRules, earningsWhatIf, money, market, intents, ledger, getMigration, logger: adminLog,
+  });
+  return {
+    router, read, settings, corrections,
+    bind({ earnRules: rules, weekOwed, gamesConfig, emulatorSettings, fitnessNav, ledgerStore } = {}) {
+      if (rules) late.earnRules = rules;
+      if (typeof weekOwed === 'function') late.weekOwed = weekOwed;
+      read.bind({ gamesConfig, emulatorSettings, fitnessNav, ledgerStore });
+    },
   };
 }

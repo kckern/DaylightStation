@@ -23,7 +23,7 @@ import { installAutomotiveRelay } from "../../__app_modules/household/auto/serve
 import {createEconomyEarningsRuntime,startEconomyPayouts,startWeekClose} from "../../__app_modules/money/economy/server/composition/earnings.mjs";
 import {studyDayFor,isInWindow,dayOffTier as schoolDayOffTier} from "../../__app_modules/learning/school/server/study-calendar.mjs";
 import {createChessRuntime} from "../../__app_modules/games/chess/server/composition/runtime.mjs";
-import {createEmulatorRuntime} from "../../__app_modules/games/emulator/server/composition/runtime.mjs";
+import {createEmulatorRuntime,emulatorSettingsReader} from "../../__app_modules/games/emulator/server/composition/runtime.mjs";
 import { createHomeEvents } from "../../__app_modules/household/home/server/composition/events.mjs";
 import { startHomeAmbient } from "../../__app_modules/household/home/server/composition/ambient.mjs";
 import { registerCameraJobs } from "../../__app_modules/household/camera/server/composition/jobs.mjs";
@@ -2559,6 +2559,21 @@ export async function createApp({ server, logger, configPaths, configExists, ena
         return schedule && schoolDayOffTier(day, schedule) ? 'holiday' : null;
       },
     });
+    // The economy Admin's late ports: earn rules, and the other modules'
+    // switches its rollout checklist reads (games.yml, emulator settings.yml,
+    // the Fitness nav). What a learner is owed binds after the earnings runtime.
+    economyApi.market.bindAdmin({
+      earnRules: economyApi.earnRulesService,
+      ledgerStore: () => configService.getHouseholdAppConfig(householdId, 'economy')?.ledger ?? 'per-user',
+      gamesConfig: () => configService.getHouseholdAppConfig(householdId, 'games'),
+      emulatorSettings: emulatorSettingsReader({ configService }),
+      fitnessNav: () => {
+        const root = loadFitnessConfig(householdId) || {};
+        const content = root.content || root.plex || root[root.content_source || 'plex'] || {};
+        const menus = Array.isArray(content.app_menus) ? content.app_menus : [];
+        return [...(Array.isArray(content.nav_items) ? content.nav_items : []), ...menus.flatMap((m) => (Array.isArray(m?.items) ? m.items : []))];
+      },
+    });
     economyApi.market.start();
   } catch (error) {
     rootLogger.error('economy.market.unavailable', { error: error.message });
@@ -3364,6 +3379,20 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
         const session = await fitnessServices.sessionService.getSession(id, householdId, { decodeTimeline: false });
         return Object.keys(session?.participants ?? {});
       }});
+    // The economy Admin's corrections and what-if: what the earn rules say a
+    // learner is owed for a week (0 for anyone off the school roster).
+    const earningsPreview = economyEarnings.earningsPreview;
+    economyApi.market.bindAdmin({
+      weekOwed: async (person, week) => {
+        try {
+          const p = await earningsPreview.preview({ learnerId: person, week });
+          return { silver: p?.totals?.silver ?? 0 };
+        } catch (error) {
+          if (error?.name === 'EntityNotFoundError') return { silver: 0 };
+          throw error;
+        }
+      },
+    });
   } catch (error) {
     rootLogger.error('economy.earnings.unavailable', { error: error.message });
   }
@@ -4675,6 +4704,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     resourceAliases:agendaResourceAliases,
     agendaRouter:participantRuntime.agenda.adminRouter,
     healthCoachAdminRouter,
+    economyAdminRouter: economyApi.market.adminRouter,
     peopleRouter:participantRuntime.peopleRouter,
     householdContext,
     listManagementService,

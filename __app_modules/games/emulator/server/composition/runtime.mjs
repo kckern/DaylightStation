@@ -20,6 +20,16 @@ import { FilesystemEmulatorVerifiedPlayersRepository } from "../adapters/Filesys
 const IDENTITY_TOPIC = 'fitness.identity.detected';
 
 /**
+ * A reader of the emulator's settings.yml (as written, not resolved), for
+ * other modules that only need to know a switch, e.g. the economy Admin's
+ * rollout checklist reading `paidPlay`. Reads the file on every call.
+ */
+export function emulatorSettingsReader({ configService }) {
+  const configRepository = new FilesystemEmulatorConfigRepository({ emulationDir: path.join(configService.getMediaDir(), 'emulation') });
+  return () => configRepository.readSettingsConfig();
+}
+
+/**
  * @param {object} deps
  * @param {object} [deps.haGateway]     Home Assistant gateway for registry effects (lights, scenes).
  * @param {object} [deps.lightingHold]  { hold, release } — the fitness zone LED controller, so a

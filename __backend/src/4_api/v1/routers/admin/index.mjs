@@ -28,6 +28,8 @@ import { createAdminDeviceRemoteRouter } from './device-remote.mjs';
  *   /media/*     - Media operations (freshvideo metadata)
  *   /ws/*        - EventBus/WebSocket management
  *   /sheet-music/* - Piano sheet music library + Learn files (optional, injected)
+ *   /economy/*   - Household economy Admin: settings drafts + history, corrections,
+ *                  journal, why, rollout (optional, injected prebuilt router)
  *
  * All five admin app-services are constructed at the composition root (app.mjs,
  * which may import #apps freely) and injected here. This router and its
@@ -45,6 +47,7 @@ import { createAdminDeviceRemoteRouter } from './device-remote.mjs';
  * @param {Object} config.integrationsQueryService - Injected IntegrationsQueryService
  * @param {Object} config.adminArtService - Injected AdminArtService
  * @param {Object} [config.sheetMusicAdminService] - Injected piano SheetMusicAdminService (optional)
+ * @param {express.Router} [config.economyAdminRouter] - Prebuilt economy Admin router (optional)
  * @param {express.Router} [config.oauthRouter] - Prebuilt OAuth reconnect router (optional)
  * @param {Object} [config.logger=console] - Logger instance
  * @returns {express.Router}
@@ -54,6 +57,7 @@ export function createAdminRouter(config) {
     householdContext,
     agendaRouter,
     healthCoachAdminRouter,
+    economyAdminRouter,
     peopleRouter,
     resourceAliases,
     adminMediaService,
@@ -79,6 +83,7 @@ export function createAdminRouter(config) {
 
   if (agendaRouter) router.use('/content/agendas', agendaRouter);
   if (healthCoachAdminRouter) router.use('/health-coach', healthCoachAdminRouter);
+  if (economyAdminRouter) router.use('/economy', economyAdminRouter);
   if (peopleRouter) router.use('/people', peopleRouter);
 
   // Mount content router

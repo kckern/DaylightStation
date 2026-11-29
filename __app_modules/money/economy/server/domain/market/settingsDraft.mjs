@@ -18,7 +18,7 @@ export const SETTINGS_AREAS = Object.freeze({
   'game-time': ['metered', 'multiplayer', 'arcade', 'entitlement'],
   'money-movement': ['transfers', 'pools', 'cash_in', 'cash_out', 'reserve', 'certificate', 'redemption'],
   savings: ['deposit_offers', 'assets', 'investing'],
-  plumbing: ['identity', 'statements', 'jobs', 'quote_ttl_ms', 'price_rounding', 'policy_check_at', 'parents', 'mode', 'surfaces'],
+  plumbing: ['identity', 'statements', 'jobs', 'quote_ttl_ms', 'price_rounding', 'policy_check_at', 'parents', 'mode', 'surfaces', 'admin'],
 });
 
 const wrongArea = (message, key) => Object.assign(new Error(message), { code: 'WRONG_AREA', key });
