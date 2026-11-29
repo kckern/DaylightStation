@@ -322,10 +322,12 @@
 /* An installed intro's frame (SinglePlayer's frame slot): the picture inset
    inside a margin of --player-frame-inset (a fraction of each side), the app's
    backdrop behind the renderer and its chrome (a mark in the margin) above it.
-   The inset is a transform of the video box, so it grows back to full-bleed in
-   one --ds-motion-reveal transition with no relayout of the element. */
+   The inset is a transform of the video box (0.25: the picture at half the
+   width, centred), so it grows back to full-bleed in one --player-frame-grow
+   transition (twice --ds-motion-reveal, for the bigger jump) with no relayout. */
 .player {
-    --player-frame-inset: 0.07;
+    --player-frame-inset: 0.25;
+    --player-frame-grow: calc(var(--ds-motion-reveal, 300ms) * 2);
 }
 
 .player-frame-backdrop {
@@ -349,16 +351,43 @@
 .video-player--framed .video-element,
 .video-player--framed .upscale-crt-canvas {
     transition: opacity 400ms ease-in-out, visibility 0s linear 400ms,
-        transform var(--ds-motion-reveal, 300ms) var(--ds-motion-easing, ease);
+        transform var(--player-frame-grow, 600ms) var(--ds-motion-easing, ease);
 }
 
 .video-player--framed .video-element.show {
-    transition: opacity 400ms ease-in-out, transform var(--ds-motion-reveal, 300ms) var(--ds-motion-easing, ease);
+    transition: opacity 400ms ease-in-out, transform var(--player-frame-grow, 600ms) var(--ds-motion-easing, ease);
 }
 
 .video-player--inset .video-element,
 .video-player--inset .upscale-crt-canvas {
-    transform: scale(calc(1 - 2 * var(--player-frame-inset, 0.07)));
+    transform: scale(calc(1 - 2 * var(--player-frame-inset, 0.25)));
+}
+
+/* A media handoff being prepared (player-support/mediaHandoff.js): a second
+   <video> in the Player's shell, laid over the renderer's box, invisible until
+   it shows the same picture as the playing one, then shown on one frame (no
+   fade: the two are in sync). It carries the frame's inset itself while it is
+   here, and grows with the same transition. The next VideoPlayer mount takes it
+   into its own box. */
+.player-handoff-element {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background-color: #000;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0;
+    transition: transform var(--player-frame-grow, 600ms) var(--ds-motion-easing, ease);
+}
+
+.player-handoff-element--visible {
+    opacity: 1;
+}
+
+.player-handoff-element--inset {
+    transform: scale(calc(1 - 2 * var(--player-frame-inset, 0.25)));
 }
 
 /* An installed intro scene (VideoPlayer's intro slot). Below the loading layer,

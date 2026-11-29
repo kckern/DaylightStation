@@ -75,14 +75,16 @@ export function ShareLandedNote({ label }) {
 /**
  * The intro's `frame` for a share, or null.
  * @param {{ jobId: string|null, job: object|null, contentId?: string|null, playlist?: object|null,
- *   swapPending?: boolean, fileWaitEnded?: boolean }} args
+ *   swapPending?: boolean, fileWaitEnded?: boolean, landedAt?: number|null }} args
+ *   `landedAt`: when the seamless swap showed the file (useShareFileSwap), so this mount re-renders at once.
  * @returns {{ inset: boolean, coversLoading: boolean, provisional: { progress: number|null }|null,
  *   backdrop: React.ReactNode, chrome: React.ReactNode }|null}
  */
-export function useShareUpgradeFrame({ jobId, job, contentId = null, playlist = null, swapPending = false, fileWaitEnded = false }) {
+export function useShareUpgradeFrame({ jobId, job, contentId = null, playlist = null, swapPending = false, fileWaitEnded = false, landedAt: landedAtProp = null }) {
   const record = frameRecord(jobId);
   const swapped = Boolean(jobId) && wasSwapped(jobId);
-  const { framed, reason } = swapped
+  const landedAt = record?.landedAt ?? landedAtProp ?? null;
+  const { framed, reason } = swapped || landedAt
     ? { framed: false, reason: 'swapped' }
     : provisionalFrame(jobId, job, { streamHeight: playingVideoHeight(), swapPending, fileWaitEnded, shown: Boolean(record?.shownAt) });
   const thumbnail = jobId && (job?.thumbnail || record?.thumbnail) ? shareThumbnailUrl(jobId) : null;
@@ -106,14 +108,15 @@ export function useShareUpgradeFrame({ jobId, job, contentId = null, playlist = 
     wasFramed.current = framed;
   }, [framed, reason, jobId]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
-    if (!wasFramed.current || wasSwapped(jobId)) return;
+    if (!wasFramed.current || wasSwapped(jobId) || frameRecord(jobId)?.landedAt) return;
     const shownAt = frameRecord(jobId)?.shownAt ?? null;
     logger().info('share-frame.cleared', { jobId, contentId, reason: 'unmounted', shownMs: shownAt ? Date.now() - shownAt : null });
   }, [jobId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The swap: the remounted intro keeps the inset until the file shows its first frame, then lets it grow.
-  const landing = swapped && Boolean(record?.shownAt) && !record?.landedAt;
-  const [landed, setLanded] = useState(null);
+  // The fallback swap (a remount with no prepared element): the remounted intro keeps the inset until the file
+  // shows its first frame, then lets it grow. The seamless swap lands before the remount and skips this.
+  const landing = swapped && Boolean(record?.shownAt) && !landedAt;
+  const [, rerender] = useState(0);
   useEffect(() => {
     if (!landing) return undefined;
     const startedAt = Date.now();
@@ -128,21 +131,24 @@ export function useShareUpgradeFrame({ jobId, job, contentId = null, playlist = 
       const rec = frameRecord(jobId) ?? {};
       noteLanded(jobId, at);
       logger().info('share-frame.landed', {
-        jobId, contentId: rec.contentId ?? contentId, shownMs: rec.shownAt ? at - rec.shownAt : null,
-        swapMs: rec.swapAt ? at - rec.swapAt : null, paused: el ? el.paused === true : null, timedOut: !ready,
+        jobId, contentId: rec.contentId ?? contentId, method: 'remount', shownMs: rec.shownAt ? at - rec.shownAt : null,
+        swapMs: rec.swapAt ? at - rec.swapAt : null, gapMs: rec.swapAt ? at - rec.swapAt : null,
+        paused: el ? el.paused === true : null, timedOut: !ready,
       });
-      setLanded({ at, label: landedLabel(rec.fileHeight ?? job?.fileHeight) });
+      rerender((n) => n + 1);
     };
     check();
     return () => clearTimeout(timer);
   }, [landing, jobId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const [noteOver, setNoteOver] = useState(false);
+  // The note after the landing is timed from the landing itself, so it carries across the remount.
+  const noteLeftMs = landedAt ? landedAt + SHARE_FRAME_LANDED_NOTE_MS - Date.now() : 0;
+  const noteOn = noteLeftMs > 0;
   useEffect(() => {
-    if (!landed) return undefined;
-    setNoteOver(false);
-    const t = setTimeout(() => setNoteOver(true), SHARE_FRAME_LANDED_NOTE_MS);
+    if (!noteOn) return undefined;
+    const t = setTimeout(() => rerender((n) => n + 1), noteLeftMs + 10);
     return () => clearTimeout(t);
-  }, [landed]);
+  }, [noteOn, landedAt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const label = landedAt ? landedLabel(record?.fileHeight ?? job?.fileHeight) : null;
 
   const progress = framed ? fetchProgress(job) : null;
   return useMemo(() => {
@@ -152,13 +158,13 @@ export function useShareUpgradeFrame({ jobId, job, contentId = null, playlist = 
         backdrop: <ShareFrameBackdrop src={thumbnail} />, chrome: <ShareUpgradeMark progress={progress} />,
       };
     }
-    if (landing && !landed) {
+    if (landing) {
       // The cut: the margin and the still stay up, the spinner stays down.
       return { inset: true, coversLoading: true, provisional: null, backdrop: <ShareFrameBackdrop src={thumbnail} />, chrome: <ShareUpgradeMark progress={1} /> };
     }
-    if (landed && !noteOver) {
-      return { inset: false, coversLoading: false, provisional: null, backdrop: <ShareFrameBackdrop src={thumbnail} />, chrome: <ShareLandedNote label={landed.label} /> };
+    if (noteOn) {
+      return { inset: false, coversLoading: false, provisional: null, backdrop: <ShareFrameBackdrop src={thumbnail} />, chrome: <ShareLandedNote label={label} /> };
     }
     return null;
-  }, [framed, progress, thumbnail, landing, landed, noteOver]);
+  }, [framed, progress, thumbnail, landing, noteOn, label]);
 }

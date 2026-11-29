@@ -22,7 +22,7 @@ class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 
 
 const { useShareIntro, resetShareCeremoniesForTests, resetPlaylistJobsForTests, SHARE_QUICKSTART_POLL_MS } = await import('./useShareIntro.jsx');
 const { resetFileSwapsForTests, wasSwapped } = await import('./shareFileSwap.js');
-const { provisionalFrame, fetchProgress, resetShareFramesForTests, SHARE_FRAME_LANDED_NOTE_MS } = await import('./upgradeFrameRules.js');
+const { provisionalFrame, fetchProgress, resetShareFramesForTests, SHARE_FRAME_LANDED_NOTE_MS, noteFrameShown, noteLanded } = await import('./upgradeFrameRules.js');
 const { getActionBus, resetActionBus } = await import('../../../../../__capabilities/screen-host/browser/input.mjs');
 const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js');
 const { swapShareToFile } = await import('../../../../../frontend/src/composition/screens/session/shareFileSwap.js');
@@ -148,6 +148,27 @@ describe('a long share on the screen', () => {
     const { result } = renderHook(() => useShareIntro({ media }));
     await waitFor(() => expect(result.current?.status).toBe('ready'));
     expect(result.current.frame).toBeNull();
+  });
+});
+
+describe('the seamless swap lands before the remount', () => {
+  it('once the file is shown the frame is full-bleed with the note, and the note carries across the remount', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    respond = () => ({ status: 200, body: quick({ fileReady: true, backgroundFetch: 'ready', progress: 1, fileHeight: 1080 }) });
+    noteFrameShown(ID, Date.now() - 60_000, { contentId: media.assetId, thumbnail: true });
+    noteLanded(ID, Date.now(), { fileHeight: 1080, method: 'handoff' });
+    const before = renderHook(() => useShareIntro({ media }));
+    await waitFor(() => expect(before.result.current?.frame).toMatchObject({ inset: false, coversLoading: false, provisional: null }));
+    render(<>{before.result.current.frame.chrome}</>);
+    expect(screen.getByTestId('share-landed').textContent).toBe('1080p');
+    before.unmount();
+    expect(named('share-frame.cleared')).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    const after = renderHook(() => useShareIntro({ media }));   // the remount: no landing wait, the same note
+    await waitFor(() => expect(after.result.current?.frame?.inset).toBe(false));
+    expect(after.result.current.frame.coversLoading).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(SHARE_FRAME_LANDED_NOTE_MS); });
+    await waitFor(() => expect(after.result.current?.frame ?? null).toBeNull());
   });
 });
 
