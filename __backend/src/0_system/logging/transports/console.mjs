@@ -22,6 +22,12 @@ export function createConsoleTransport(options = {}) {
         ? formatJson(event)
         : formatPretty(event, colorize);
 
+      // Under vitest, through console: the runner then attributes the line to
+      // its test, and `silent: 'passed-only'` keeps a passing run quiet.
+      if (process.env.VITEST) {
+        (event.level === 'error' ? console.error : event.level === 'warn' ? console.warn : console.log)(output);
+        return;
+      }
       const stream = event.level === 'error' || event.level === 'warn'
         ? process.stderr
         : process.stdout;

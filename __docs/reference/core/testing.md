@@ -1,140 +1,90 @@
 # Testing Infrastructure
 
-**Related code:** `tests/`, `tests/_infrastructure/config/vitest.config.mjs`, `tests/_infrastructure/config/jest.config.cjs`
+**Related code:** `tests/`, `tests/_infrastructure/config/vitest.config.mjs`,
+`tests/_infrastructure/harnesses/`, `scripts/gate-vitest.mjs`, `scripts/test-related.mjs`
 
 ## Overview
 
-Vitest runs most unit and isolated tests. Dedicated Jest harnesses own the legacy
-unit/integration suites. Playwright handles browser runtime tests. Runner configs
-live under `tests/_infrastructure/config/`; npm commands select them explicitly.
+**Vitest is the only unit and integration runner.** Jest was retired on 2026-11-28
+(its suites converted), and so were the orphaned `node:test` files, which no runner
+had been executing. Playwright runs browser flows. Self-contained packages with their
+own `package.json` (`_extensions/*`, the fitness controller satellite) keep their own
+`npm test`; the nightly gate runs those.
 
-## Test Harnesses
+Which runner owns a file is decided by its imports: `from 'vitest'`, or bare
+`describe`/`it`/`test` globals (the config sets `globals: true`). A file importing
+`node:test`, `@jest/globals` or `@playwright/test` is not a vitest file.
 
-### Unit Test Harness
+## Commands
+
+| Command | Runs | When |
+|---------|------|------|
+| `npm test` | parse check + unit gate + integrated tier | before a big merge |
+| `npm run test:unit` (= `test:unit:vitest`) | the unit gate: every vitest-owned file under `tests/`, `__backend/`, `frontend/`, `shared/`, `__app_modules/`, `__capabilities/`, `cli/`, `scripts/` (not `tests/live`, `tests/integrated`, `tests/integration`) against the failing-file baseline | any change that could reach far |
+| `npm run test:integrated` (= `test:integration`) | `tests/integrated/**` + `tests/integration/**` against the generated demo household | changes to routers, composition, persistence |
+| `npm run test:related [files]` | the tests that name the staged (or given) files: siblings and importers, capped at 40, 120 s budget | runs in the pre-commit hook |
+| `npm run test:isolated -- --only=<folders>` | one slice of `tests/isolated/` | scoped local runs |
+| `npm run test:file -- <paths>` | the given files | everyday |
+| `npm run test:live` | `tests/live/**` against a running backend (vitest for api/adapter, Playwright for flow) | by hand only; it drives real devices |
+
+### The unit gate is a ratchet
+
+`scripts/gate-vitest.mjs` fails on a test file that fails and is not listed in
+`scripts/audit-baseline.vitest.txt`. A listed file that now passes is reported; run
+`node scripts/gate-vitest.mjs --update` to drop it from the baseline (the `#` prose
+above an entry travels with it, so say why a file is there). `GATE_WORKERS=<n>`
+lowers the worker count; `GATE_COVERAGE=1` also writes v8 line coverage per source
+area to `tests/output/coverage-areas.json`.
+
+### Nightly
+
+A user crontab on the prod host runs the ops script `nightly-test-gate.sh` at
+02:30: a dedicated worktree at `origin/main` with its own `npm ci` (so lockfile drift
+shows up), the unit gate with coverage, the integrated tier, and the self-contained
+packages. It posts one `test.gate.verdict` line (level `error` on a regression or a
+broken run, `warn` when only baseline files fail) and one `test.coverage.area` line
+per area to the log store:
 
 ```bash
-node tests/unit/harness.mjs [options]
+curl -s {env.log_store_url}/select/logsql/query -d 'query=_msg:"test.gate.verdict" AND _time:3d'
 ```
 
-Runs mocked function tests from `tests/unit/suite/`.
+### Output
 
-### Integration Test Harness
+A passing test's console output is dropped and a failing test's is printed beside
+it (`silent: 'passed-only'`; the app loggers write through `console` under vitest so
+this applies to them). `VITEST_LOGS=1` shows everything.
 
-```bash
-node tests/integration/harness.mjs [options]
-```
+### Generated assets
 
-Runs backend API tests from `tests/integration/suite/` using testDataService for real data.
+Flags and Solar icons are gitignored build outputs. The vitest global setup
+(`vitest.generatedAssets.mjs`) generates any that are missing, a few seconds in a
+fresh worktree, and warns only if generation fails.
 
-### Harness Options
+### Harness options (`test:isolated`, `test:integrated`)
 
 | Option | Description |
 |--------|-------------|
-| `--only=a,b` | Run only specified folders |
-| `--skip=a,b` | Skip specified folders |
-| `--pattern=text` | Only tests matching pattern |
-| `--verbose, -v` | Show full output |
-| `--dry-run` | Show what would run |
+| `--only=a,b` | Run only these first-level folders |
+| `--skip=a,b` | Skip these folders |
+| `--pattern=text` | Only files whose path contains `text` |
+| `--dry-run` | List what would run |
 | `--watch, -w` | Watch mode |
-| `--coverage` | Generate coverage report |
-| `--smoke` | (integration only) Run smoke tests |
-
-### Examples
-
-```bash
-# Unit tests - all
-node tests/unit/harness.mjs
-
-# Unit tests - specific folders
-node tests/unit/harness.mjs --only=adapters,domains
-
-# Unit tests - pattern match
-node tests/unit/harness.mjs --pattern=PlexAdapter
-
-# Integration tests - all
-node tests/integration/harness.mjs
-
-# Integration tests - API only
-node tests/integration/harness.mjs --only=api
-
-# Integration tests - smoke only
-node tests/integration/harness.mjs --smoke
-
-# Watch mode
-node tests/unit/harness.mjs --watch
-```
-
-## Directory Structure
-
-```
-tests/
-├── _archive/              # Archived/obsolete tests
-├── _fixtures/             # Dummy data for mocked tests
-├── integration/
-│   ├── harness.mjs        # Integration test harness
-│   ├── suite/             # Regression baseline
-│   │   ├── api/           # API endpoint tests
-│   │   ├── content-domain/
-│   │   └── routing/
-├── _lib/                  # Test utilities (testDataService.mjs, ...)
-├── lib/                   # migrate-imports.mjs
-├── live/                  # Live API / adapter / Playwright flow tests
-├── runtime/               # Playwright e2e tests
-│   └── suite/
-└── unit/
-    ├── harness.mjs        # Unit test harness
-    ├── suite/             # All unit tests
-    │   ├── adapters/
-    │   ├── api/
-    │   ├── applications/
-    │   ├── config/
-    │   ├── content/
-    │   ├── domains/
-    │   ├── fitness/
-    │   ├── infrastructure/
-    │   ├── layout/
-    │   ├── logging/
-    │   ├── nutribot/
-    │   └── voice-memo/
-```
-
-### Subdirectory Purposes
-
-| Directory | Purpose |
-|-----------|---------|
-| `suite/` | Stable regression tests that run in CI |
 
 ## Path Aliases
 
-Tests use path aliases instead of relative paths. Configured in `tests/_infrastructure/config/jest.config.cjs`:
-
-| Alias | Resolves To | Example |
-|-------|-------------|---------|
-| `#backend/` | `__backend/` | `import { X } from '#backend/src/2_domains/...'` |
-| `#frontend/` | `frontend/src/` | `import { X } from '#frontend/hooks/...'` |
-| `#extensions/` | `_extensions/` | `import { X } from '#extensions/fitness/...'` |
-| `#fixtures/` | `tests/_fixtures/` | `import { X } from '#fixtures/media/...'` |
-| `#testlib/` | `tests/_lib/` | `import { X } from '#testlib/...'` |
-| `#harnesses/` | `tests/_infrastructure/harnesses/` | `import { X } from '#harnesses/...'` |
-
-### Migrating Imports
-
-Use the migration script to convert relative paths to aliases:
-
-```bash
-# Preview changes
-node tests/lib/migrate-imports.mjs --dry-run
-
-# Apply changes
-node tests/lib/migrate-imports.mjs
-```
+Tests import through the `package.json` `imports` map (`#system/`, `#adapters/`,
+`#domains/`, `#apps/`, `#api/`, `#composition/`, `#backend/`, `#frontend/`,
+`#shared/`, `#fixtures/` → `tests/_fixtures/`, `#testlib/` → `tests/_lib/`,
+`#extensions/`), which vitest and Node both resolve. Use them rather than long
+relative paths: a moved test file then keeps working.
 
 ## Test Categories
 
-| Category | Harness | Data Source |
+| Category | Command | Data Source |
 |----------|---------|-------------|
-| Unit | `node tests/unit/harness.mjs` | `_fixtures/` (dummy) |
-| Integration | `node tests/integration/harness.mjs` | testDataService |
+| Unit | `npm run test:unit` | `tests/_fixtures/` and in-memory doubles |
+| Integrated | `npm run test:integrated` | the generated demo household (`tests/_infrastructure/household-demo`) |
 | Live | `npm run test:live` | Live APIs and real backend (`tests/live/`) |
 | Runtime | `npm run test:browser --` | Real backend |
 | Browser platform | `npm run test:browser-platform --` | Built frontend and Playwright API fixtures |

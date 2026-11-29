@@ -24,3 +24,6 @@ npm run check:parse
 node scripts/check-parse.mjs --staged
 npm run check:scss
 npm run test:composition-contracts
+# The vitest tests that name the staged files (siblings and importers), under a
+# time budget; fails only on a file that is not already red in the gate baseline.
+node scripts/test-related.mjs

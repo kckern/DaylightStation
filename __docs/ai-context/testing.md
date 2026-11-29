@@ -1,124 +1,66 @@
 # Testing Context
 
-## Three runners, and how a file gets one
+## One runner, and how a file gets it
 
-The repo runs **jest**, **vitest** and **node:test**, and which one executes a
-file is decided by what the file imports — not by where it lives. Getting this
-wrong does not produce an error; it produces a file nobody runs.
+**Vitest runs every unit and integration test.** On 2026-11-28 the Jest suite (117
+files) and the orphaned `node:test` files (204, which nothing had been running)
+were converted, and the Jest harnesses and configs deleted. Ownership is still
+decided by imports: `from 'vitest'`, or bare `describe`/`it`/`test` globals
+(`globals: true`). A file that imports `@jest/globals` or `node:test` is a file
+nothing runs, unless it lives in a self-contained package with its own
+`package.json` and `npm test` (`_extensions/*`, the fitness controller satellite),
+which the nightly gate runs. The isolated harness fails a run that finds an
+`@jest/globals` import, by name.
 
-| Runner | Population | Gate |
-|--------|-----------|------|
-| jest | `tests/unit/suite/` | `npm run test:unit` |
-| vitest | `tests/unit`, `tests/isolated` (excluding `suite/` and `__backend/`) | `npm run test:unit:vitest` (ratchet) |
-| mixed | `__backend/tests/` — 60 vitest + 35 node:test | `npm run test:backend` (isolated harness) |
+Read `__docs/reference/core/testing.md` for the commands. In short:
 
-The mixing is why `__backend/tests` needs its own runner: `describe` from
-`node:test` does not register with vitest (vitest reports "No test suite
-found"), and a file importing from `'vitest'` does not run under `node --test`
-at all. The isolated harness (`tests/_infrastructure/harnesses/isolated.harness.mjs`, via `npm run test:backend`) and `scripts/gate-vitest.mjs` split the tree by import and run each half
-under the right runner.
+| Command | What |
+|---------|------|
+| `npm run test:file -- <paths>` | the files you are working on |
+| `npm run test:related` | the tests that name your staged files (the pre-commit hook runs this) |
+| `npm run test:unit` | the whole unit gate, a ratchet against `scripts/audit-baseline.vitest.txt` |
+| `npm run test:integrated` | `tests/integrated` + `tests/integration` against the demo household |
+| `npm run test:live` | by hand only: real devices and the real backend |
 
-Two traps:
+Every vitest command needs `--config tests/_infrastructure/config/vitest.config.mjs`
+when run directly (`npx vitest run --config … <files>`); the npm scripts pass it.
 
-- **A file that imports nothing still runs under vitest**, because
-  `tests/_infrastructure/config/vitest.config.mjs` sets `globals: true`. Seven files in `__backend/tests` do
-  exactly this. Absence of a `vitest` import does not mean it is a node:test
-  file.
-- **`@jest/globals` throws under vitest** and no jest glob covers
-  `__backend/tests`, so such a file is unrunnable anywhere. `test:backend` fails
-  the run rather than skipping it.
+**Nightly:** the prod host runs the unit gate, the integrated tier and the
+self-contained packages on `origin/main` at 02:30 and posts `test.gate.verdict`
+(and per-area `test.coverage.area`) to the log store. A red verdict there is the
+first place to look after a merge.
 
-All three are wired into `npm test`. Before 2026-08-16 `__backend/tests` was in
-none of them — 89 files executed by nothing, which is how it accumulated 18
-vitest failures, 28 node:test failures, two files importing an alias that never
-existed, and one testing a deleted module.
+**Output:** passing tests' console output is dropped, failing tests' is printed
+(`silent: 'passed-only'`). `VITEST_LOGS=1` shows everything.
 
-One more trap, for browser suites: **flags and Solar icons are generated, not
-tracked.** A checkout that never ran the frontend prebuild (every fresh
-worktree, and any checkout started with plain `npx vite`) has no
-`geography/flags/` or `icons/svg/generated/` folders, so suites that draw an
-icon or a flag (`LaunchCard.structure`, `portal/migration`, …) fail on a missing
-`<svg>`. The vitest config's global setup (`vitest.generatedAssets.mjs`) prints
-which folders are missing at the start and end of the run; it warns and never
-fails. Fix it with `npm run prepare:assets` in `frontend/` (or
-`node scripts/prepare-public-assets.mjs --only=icons,flags` for just those),
-which writes only gitignored files. Never commit them.
+**Generated assets:** flags and Solar icons are gitignored; the vitest global setup
+generates any that are missing (a fresh worktree), so icon and flag tests no longer
+fail for want of a prebuild. Never commit them.
 
 ## Quick Reference
 
-| Category | Harness | Data Source |
+| Category | Command | Data Source |
 |----------|---------|-------------|
-| Unit | `node tests/unit/harness.mjs` | `_fixtures/` (dummy) |
-| Integration | `node tests/integration/harness.mjs` | testDataService |
+| Unit | `npm run test:unit` | `_fixtures/` and in-memory doubles |
+| Integrated | `npm run test:integrated` | the generated demo household |
 | Live | `npm run test:live` | Live APIs and real backend (`tests/live/`) |
 | Runtime | `npm run test:browser --` | Real backend |
 
 Live harvester tests for providers that rotate refresh tokens (Withings, Strava; any FitnessSyncer live test should use the same guard) are skipped outside the container unless `DAYLIGHT_TOKEN_WRITER=true`. Set it only when no other copy (the server) is refreshing the same account: each refresh invalidates the previous token. Wrap such suites in `describeIfTokenWriter` from `tests/live/adapter/harvesters/_test-helper.mjs`. A test that refreshes one of these tokens must save the new token, never discard it.
 
-## Running Tests
-
-### Unit Tests
-
-```bash
-# Run all unit tests
-node tests/unit/harness.mjs
-
-# Run specific folders
-node tests/unit/harness.mjs --only=adapters,domains
-
-# Skip folders
-node tests/unit/harness.mjs --skip=voice-memo
-
-# Pattern match
-node tests/unit/harness.mjs --pattern=PlexAdapter
-
-# Watch mode
-node tests/unit/harness.mjs --watch
-```
-
-### Integration Tests
-
-```bash
-# Run all integration tests
-node tests/integration/harness.mjs
-
-# Run specific folders
-node tests/integration/harness.mjs --only=api
-
-# Pattern match
-node tests/integration/harness.mjs --pattern=v1-regression
-
-# Smoke tests only
-node tests/integration/harness.mjs --smoke
-```
-
-### Harness Options
-
-| Option | Description |
-|--------|-------------|
-| `--only=a,b` | Run only specified folders |
-| `--skip=a,b` | Skip specified folders |
-| `--pattern=text` | Only tests matching pattern |
-| `--verbose, -v` | Show full output |
-| `--dry-run` | Show what would run |
-| `--watch, -w` | Watch mode |
-| `--coverage` | Generate coverage report |
-
 ## Directory Structure
 
 ```
 tests/
-├── _archive/              # Archived tests
 ├── _fixtures/             # Dummy data for mocked tests
-├── integration/
-│   ├── harness.mjs        # Integration test harness
-│   └── suite/             # Regression baseline
-├── _lib/                  # testDataService, matchers, fixtures helpers
-├── live/                  # Live API / adapter / Playwright flow tests
-├── runtime/               # Playwright e2e
-└── unit/
-    ├── harness.mjs        # Unit test harness
-    └── suite/
+├── _infrastructure/       # vitest/playwright configs, harnesses, demo household generator
+├── _lib/                  # testDataService, matchers, fixture helpers
+├── isolated/              # unit tests by layer (also colocated *.test.* beside source)
+├── integrated/            # in-process router/composition tests (demo household)
+├── integration/           # bootstrap-level integration (demo household)
+├── unit/                  # older unit tree (suite/, tooling/, applications/ …)
+├── live/                  # live API / adapter / Playwright flow tests (by hand only)
+└── runtime/               # Playwright e2e
 ```
 
 ## Path Aliases

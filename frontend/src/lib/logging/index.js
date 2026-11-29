@@ -12,8 +12,17 @@ const formatArg = (arg) => {
   catch (_) { return String(arg); }
 };
 
+// Under vitest, write through console so the runner can attribute the line to
+// its test and `silent: 'passed-only'` can keep a passing run quiet (direct
+// stream writes bypass both, and buried real failures in the gate's output).
+const UNDER_VITEST = typeof process !== 'undefined' && !!process.env?.VITEST;
+
 const devOutput = (level, ...args) => {
   const message = args.map(formatArg).join(' ');
+  if (UNDER_VITEST) {
+    (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(message);
+    return;
+  }
   const stream = (level === 'error' || level === 'warn') && typeof process !== 'undefined' && process.stderr
     ? process.stderr
     : (typeof process !== 'undefined' && process.stdout ? process.stdout : null);

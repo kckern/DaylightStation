@@ -9,7 +9,7 @@
  *
  * Usage:
  *   # Ensure local server is running on port 3111
- *   NODE_OPTIONS=--experimental-vm-modules npx jest tests/integration/suite/api/_wip/prod-v1-parity.test.mjs
+ *   npx vitest run --config tests/_infrastructure/config/vitest.config.mjs tests/live/api/parity/prod-v1.test.mjs
  */
 
 import fetch from 'node-fetch';

@@ -18,7 +18,7 @@ import fetch from 'node-fetch';
 import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
-import { getDataPath } from '../../../../_lib/configHelper.mjs';
+import { getDataPath } from '../../../_lib/configHelper.mjs';
 
 const BASE_URL = process.env.PARITY_TEST_URL || 'http://localhost:3112';
 

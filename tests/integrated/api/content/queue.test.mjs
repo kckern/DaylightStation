@@ -3,16 +3,18 @@ import { describe, test, expect, beforeAll } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import path from 'path';
+import fs from 'fs';
+import os from 'os';
 import { fileURLToPath } from 'url';
-import { createQueueRouter, toQueueItem } from "../../../../__capabilities/playback/server/api/queue.mjs";
+import { toQueueItem } from "../../../../__capabilities/playback/server/api/queue.mjs";
 import { ContentSourceRegistry } from "../../../../__capabilities/content-catalog/server/adapters/ContentSourceRegistry.mjs";
 import { ContentIdResolver } from "../../../../__capabilities/content-catalog/server/application/ContentIdResolver.mjs";
+import { RegistryContentCatalogGateway } from "../../../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs";
+import { createPlaybackQueueRouter } from "../../../../__capabilities/playback/server/composition/content-api.mjs";
 import { FileAdapter } from '#adapters/content/media/files/FileAdapter.mjs';
-import { QueueService } from "../../../../__capabilities/playback/server/application/services/QueueService.mjs";
-import { ContentExpression } from "../../../../__capabilities/content-catalog/server/domain/ContentExpression.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const fixturesPath = path.resolve(__dirname, '../../_fixtures/media');
+const fixturesPath = path.resolve(__dirname, '../../../_fixtures/media');
 
 describe('Queue API Router', () => {
   let app;
@@ -20,12 +22,19 @@ describe('Queue API Router', () => {
   beforeAll(() => {
     const registry = new ContentSourceRegistry();
     registry.register(new FileAdapter({ mediaBasePath: fixturesPath }));
-    const contentIdResolver = new ContentIdResolver(registry);
+    const contentCatalog = new RegistryContentCatalogGateway({ registry });
+    const contentIdResolver = new ContentIdResolver(contentCatalog);
 
     app = express();
     app.use(express.json());
-    const queueService = new QueueService({ mediaProgressMemory: null });
-    app.use('/api/v1/queue', createQueueRouter({ contentExpression: ContentExpression, contentIdResolver, queueService }));
+    // The router as production composes it (content-api.mjs), with no progress
+    // memory, no surround plan and a throwaway data path for station sequences.
+    app.use('/api/v1/queue', createPlaybackQueueRouter({
+      contentIdResolver, contentCatalog, mediaProgressMemory: null,
+      surroundStore: null, surroundEnforceOrder: false,
+      dataPath: fs.mkdtempSync(path.join(os.tmpdir(), 'queue-router-')),
+      configService: null, logger: { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } },
+    }));
   });
 
   test('GET /api/v1/queue/files/:path returns queue items', async () => {

@@ -43,6 +43,7 @@ import { HttpPlaybackHubAdapter } from "../../__app_modules/media/media/server/a
 import { YamlHubConfigDatastore } from '../../__app_modules/media/media/server/adapters/playback-hub/YamlHubConfigDatastore.mjs';
 import { PlaybackHubContainer } from "../../__app_modules/media/media/server/application/playback-hub/PlaybackHubContainer.mjs";
 import { createPlaybackHubRouter } from '../../__app_modules/media/media/server/api/playbackHub.mjs';
+import { NodeApplicationScheduler } from '#adapters/scheduling/NodeApplicationScheduler.mjs';
 
 /**
  * Mirror of `createPlaybackHubServices` from bootstrap.mjs (kept in
@@ -69,7 +70,9 @@ async function buildPlaybackHubServices({ configService, eventBus, logger }) {
     configRepository,
     eventPublisher,
     logger,
-    broadcasterOptions: { intervalMs: 3000, maxBackoffMs: 30000 },
+    // As production composes it (composition/playback-hub.mjs): the
+    // broadcaster sleeps through an injected scheduler.
+    broadcasterOptions: { intervalMs: 3000, maxBackoffMs: 30000, scheduler: new NodeApplicationScheduler() },
   });
   await container.start();
   const router = createPlaybackHubRouter({ operations: container, logger });
@@ -90,6 +93,8 @@ devices:
 
 const STUB_SLOT_STATUS = [
   {
+    // The hub names a slot `slot` on the wire (HttpPlaybackHubAdapter maps it to position).
+    slot: 1,
     position: 1,
     color: 'red',
     bt_connected: true,
@@ -101,6 +106,7 @@ const STUB_SLOT_STATUS = [
     armed_source: null,
   },
   {
+    slot: 2,
     position: 2,
     color: 'yellow',
     bt_connected: false,
@@ -256,7 +262,7 @@ describe('playback-hub bootstrap integration', () => {
 
   it('GET /status returns slot data from the stub hub', async () => {
     const res = await request(app).get('/api/v1/playback-hub/status');
-    expect(res.status).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(Array.isArray(res.body.slots)).toBe(true);
     expect(res.body.slots).toHaveLength(2);

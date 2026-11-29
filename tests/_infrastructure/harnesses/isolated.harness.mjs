@@ -8,7 +8,6 @@ import {
   findTestFiles,
   findBrowserColocatedTestFiles,
   findOwnerDirectories,
-  runJest,
   printSummary,
   COLORS,
 } from './base.harness.mjs';
@@ -203,16 +202,12 @@ async function main() {
   let jestPassed = true;
   let vitestPassed = true;
 
+  // Jest was retired on 2026-11-28; nothing runs it. A file still importing
+  // `@jest/globals` is a file no runner executes, so it fails the run by name.
   if (jestFilesRouted.length > 0) {
-    try {
-      await runJest(jestFilesRouted, {
-        coverage: args.coverage,
-        watch: args.watch,
-        verbose: args.verbose,
-      });
-    } catch {
-      jestPassed = false;
-    }
+    jestPassed = false;
+    console.log(`${COLORS.red}✗ ${jestFilesRouted.length} file(s) import @jest/globals, and Jest is retired — switch them to 'vitest':${COLORS.reset}`);
+    for (const f of jestFilesRouted) console.log(`  ${path.relative(ROOT_DIR, f)}`);
   }
 
   if (allVitestFiles.length > 0) {
