@@ -1128,6 +1128,15 @@ say which flags each step passes. Tests run it against a fake control server
 (`cli/acceptance.test.mjs`), including tests that keep its route tables in step
 with the routes the core and capability sources register.
 
+## Build requirements
+
+JDK 17, the Android SDK with platform 35 and build-tools 34.0.0, and, for a device that
+lists `synth`, NDK 26.1.10909125, CMake 3.22.1 and the vendored sfizz tree. The build is
+the Android Gradle Plugin 8.7.3 on Gradle 8.9, compileSdk 35, Java 11 bytecode. Each device's
+`minSdk` and `targetSdk` stay in its device file. Kotlin and Jetpack Compose are only in
+the modules that have a Compose screen, so the kiosk APKs carry neither. Commands and
+versions are in the [build README](../../../_extensions/daylight-android/README.md#build).
+
 ## Checking a build
 
 `node _extensions/daylight-android/tools/verify-build.mjs <device>` compares a built

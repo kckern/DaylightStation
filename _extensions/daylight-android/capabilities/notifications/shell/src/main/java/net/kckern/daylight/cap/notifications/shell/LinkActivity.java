@@ -1,22 +1,13 @@
 package net.kckern.daylight.cap.notifications.shell;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.ComponentActivity;
+
 import net.kckern.daylight.api.PayloadPort;
-import net.kckern.daylight.shellkit.Buttons;
-import net.kckern.daylight.shellkit.DaylightTheme;
-import net.kckern.daylight.shellkit.MaxWidthFrame;
-import net.kckern.daylight.shellkit.Space;
-import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.LauncherCaptureShortcut;
 import net.kckern.daylight.shellkit.PayloadReady;
 import net.kckern.daylight.shellkit.ShellStart;
@@ -38,7 +29,7 @@ import net.kckern.daylight.shellkit.ShellStart;
  * moment the payload is there. Warm, nothing is shown before the answer. Only when the
  * loader gave up, or the whole start deadline passed, does it say so.
  */
-public class LinkActivity extends Activity {
+public class LinkActivity extends ComponentActivity {
     private static final String TAG = "Daylight-Link";
     /** A warm tap answers before this; only a tap still waiting after it shows the card. */
     private static final long CARD_AFTER_MS = 300;
@@ -108,32 +99,12 @@ public class LinkActivity extends Activity {
     }
 
     /**
-     * The card along the bottom: what was tapped, that it is kept, and Cancel. The window
-     * class's margins around it, and on a tablet no wider than a sheet (640 dp), centred.
+     * The card along the bottom: what was tapped, that it is kept, and Cancel. Drawn in
+     * Compose (StartingCard.kt): the window class's margins around it, and on a tablet no
+     * wider than a sheet (640 dp), centred.
      */
     private void showStarting(String what) {
-        DaylightTheme t = DaylightTheme.of(this);
-        int margin = Space.px(this, WindowClass.of(this).marginDp());
-        FrameLayout root = new FrameLayout(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPaddingRelative(Space.px(this, Space.L), Space.px(this, Space.S), Space.px(this, Space.XS), Space.px(this, Space.S));
-        box.setMinimumHeight(Space.px(this, 64));
-        box.setBackground(t.round(t.surfaceVariant, DaylightTheme.Radius.LARGE));
-        box.setElevation(Space.px(this, Space.S));
-        TextView words = t.text(this, PayloadReady.STARTING + " · " + what, DaylightTheme.Type.BODY, t.ink, false);
-        words.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        box.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView cancel = Buttons.text(this, "Cancel");
-        cancel.setTextColor(t.primary);
-        cancel.setOnClickListener(v -> { cancelled = true; finish(); });
-        box.addView(cancel);
-        MaxWidthFrame bounded = new MaxWidthFrame(this, WindowClass.SHEET_MAX_DP);
-        bounded.addView(box, new FrameLayout.LayoutParams(-1, -2));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.setMargins(margin, margin, margin, Space.px(this, Space.XXL));
-        root.addView(bounded, lp);
-        setContentView(root);
+        StartingCard.show(this, what, () -> { cancelled = true; finish(); });
     }
 
     /** Back while the card shows is Cancel: the link is not run. */

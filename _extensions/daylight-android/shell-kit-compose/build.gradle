@@ -1,0 +1,13 @@
+// shell-kit's design system for Compose screens: DaylightComposeTheme (the Views' colour,
+// type, shape, space, motion and window-class tokens, one to one) and the Daylight buttons.
+// Optional: only a capability shell half with a Compose screen depends on it.
+apply from: rootProject.file('gradle/shell-lib.gradle')
+apply from: rootProject.file('gradle/compose-lib.gradle')
+
+android {
+    namespace 'net.kckern.daylight.shellkit.compose'
+}
+
+dependencies {
+    api project(':shell-kit')
+}

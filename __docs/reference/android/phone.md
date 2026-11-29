@@ -1248,9 +1248,10 @@ adb logcat -d -s Daylight-Media | grep transport
 # transport previous -> track            (a wheel previous during music)
 ```
 
-Media3 is pinned to 1.1.1, the newest version whose libraries build with
-compileSdk 33 and Android Gradle Plugin 7.4.2. A newer one needs a newer compileSdk
-for every device.
+Media3 is pinned to 1.1.1, chosen as the newest version whose libraries built with
+compileSdk 33 and Android Gradle Plugin 7.4.2. The build is now compileSdk 35 and
+AGP 8.7.3, so a newer Media3 builds. Raising it changes playback and the session, and
+is its own change.
 
 ### Resume, the rail and the Drive grid
 
@@ -2987,9 +2988,9 @@ on a phone or in a car.
 
 **Library.** `androidx.car.app:app` 1.3.0-rc01, in this capability's shell half
 only, so only a device that lists `car-actions` gets it (the kiosk APKs contain no
-`androidx/car` classes). It is the newest version whose AAR metadata accepts
-compileSdk 33 (`minCompileSdk=33`; 1.2.0 needs 31, 1.4.0 and later need 34). It
-builds with the Android Gradle Plugin 7.4.2. Read from its classes: the IOT category
+`androidx/car` classes). It was chosen as the newest version whose AAR metadata accepted
+compileSdk 33 (`minCompileSdk=33`; 1.2.0 needs 31, 1.4.0 and later need 34). The build
+is now compileSdk 35 and the Android Gradle Plugin 8.7.3, so 1.4.0 and later also build. Read from its classes: the IOT category
 constant (`CarAppService.CATEGORY_IOT_APP`, `androidx.car.app.category.IOT`) is
 already in this version; `ListTemplate`, `GridTemplate`, `MessageTemplate`,
 `PaneTemplate`, `CarToast` and `HostValidator` are there; Car API levels 1 to 6.
@@ -3000,7 +3001,7 @@ listed (the media app is, and the car list is not), record what Android Auto sho
 and try in this order: confirm the unknown-sources setting is on; the head unit's
 own app list rather than the launcher row; `adb logcat | grep -i CarApp` for a
 refusal on the handshake. If it is still not listed, the remaining step is a newer
-library (1.4.0 or later), which needs compileSdk 34 for every device and is the
+library (1.4.0 or later). The build compiles against 35, so it builds; switching is the
 owner's decision.
 
 **The list.** The setting `car.actions` is a comma list of ids of configured

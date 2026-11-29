@@ -6,15 +6,13 @@ screen asks for its window class, takes margins, gutters and column counts from 
 builds from the components below, so the same code lays out a phone in portrait and a
 tablet in landscape.
 
-## Why plain Views, and what Compose would change
+## Views and Compose
 
-The build is AGP 7.4.2, Gradle 7.5.1, compileSdk 33, minSdk 26, Java 11, and it is shared by
-every device (piano, Portal, Shield, phone, game tablet). Compose Material 3 and Material
-Components 1.13+ need AGP 8 and a newer compileSdk: a fleet-wide build upgrade, a separate
-project. So the system is plain Views with no new dependencies (no Material Components, no
-androidx UI libraries).
+Existing screens are plain Views built from the components below. New screens may be written
+in Jetpack Compose with Material 3; see [Compose](#compose). Both read the same tokens, so a
+Compose screen and a View screen look the same.
 
-Each token and component is named after its M3 counterpart, so a later Compose migration is
+Each token and component is named after its M3 counterpart, so moving a screen to Compose is
 one screen at a time: `WindowClass` becomes `WindowSizeClass`, `AdaptiveNav` becomes
 `NavigationSuiteScaffold`, `AdaptiveGrid` becomes `LazyVerticalGrid(GridCells.Adaptive)`,
 `Shelf` becomes `HorizontalMultiBrowseCarousel`, `ListItem` becomes `ListItem`,
@@ -59,8 +57,8 @@ redraws with the new class.
 - **Motion** (`Motion`): M3 easing. Arriving: emphasized decelerate over 400 ms (`enter()`).
   Leaving: emphasized accelerate over 200 ms (`exit()`). Moving within the screen (a tab's
   page sliding, a shelf settling): standard over 250 ms (`standard()`). State changes:
-  150 ms. M3 Expressive's springs need androidx DynamicAnimation, which the build does not
-  carry, so these curves stand in for them.
+  150 ms. M3 Expressive's springs need androidx DynamicAnimation, which the View screens do
+  not carry, so these curves stand in for them.
 
 ## Components
 
@@ -176,6 +174,85 @@ primary colour. A choice among actions, rather than a yes or no, is a sheet
 anyway. A dialog built without `DaylightTheme.alert()` falls back to the platform look
 with capitalised buttons: always pass the theme.
 
+## Compose
+
+Compose screens build on the module `shell-kit-compose`: the theme bridge and the Daylight
+buttons. It is optional. Only a capability shell half that has a Compose screen applies
+`gradle/compose-lib.gradle` (the Kotlin plugin, the Compose compiler, the Compose BOM, Material
+3, activity-compose) and depends on `:shell-kit-compose`. No shell release build is minified, so
+a device whose capabilities have no Compose screen gets no Kotlin runtime and no Compose in its
+APK. Today that is the kiosks (piano, Portal, Shield). The phone and the game tablet carry
+Compose through `notifications`. Versions are in the [build README](../../../_extensions/daylight-android/README.md#build).
+
+The cost, measured on 2026-11-28: the phone's debug APK went from 5.6 to 13.1 MB. The game
+tablet's went from 9.8 to 31.2 MB, because at minSdk 29 its dex is stored uncompressed: about
+20 MB more raw dex, nearly all Compose, Material 3 and the Kotlin runtime. The kiosk APKs
+changed by under 0.5 %. No shell build is minified (R8 off), so nothing unused is
+stripped. Minifying the shell would need keep rules for everything a payload links against
+at run time, and is its own change.
+
+### `DaylightComposeTheme`
+
+Wrap a screen's content in `DaylightComposeTheme { ... }`. It builds `MaterialTheme` from
+the same values the Views read. Nothing is copied, so a changed seed, a device file's `theme:`
+block or `theme.mode` (through `DaylightTheme.wrap` in `attachBaseContext`) reaches both
+kinds of screen. With no argument it uses `DaylightTheme.of(context)` and reads it again when
+the configuration changes (dark mode, rotation). A screen about one piece of media passes
+`DaylightTheme.of(context).withAccent(cover)`.
+
+| Views | Compose |
+|---|---|
+| `ThemeColors` roles | `MaterialTheme.colorScheme`, every role given (below); all of them by their View names in `Daylight.colors` |
+| `DaylightTheme.Type` (seven roles) | `Daylight.type.numeral` … `caption` (`Daylight.type.bold(style)` for bold); M3's fifteen slots filled from them |
+| `DaylightTheme.Radius` SMALL, MEDIUM, LARGE | `MaterialTheme.shapes`: extraSmall and small = SMALL, medium and large = MEDIUM, extraLarge = LARGE |
+| `Space.XS` … `XXL` | `DaylightSpace.XS` … `XXL` (Dp), `DaylightSpace.grid(n)` |
+| `Motion` curves and durations | `DaylightMotion.EmphasizedDecelerate`, `EmphasizedAccelerate`, `Standard`; `enter()`, `exit()`, `standard()`, `short()` tween specs |
+| `WindowClass.of(context)` | `Daylight.windowClass`, with `.margin` and `.gutter` in Dp |
+| `Buttons.filled`, `text`, `quiet` | `DaylightFilledButton`, `DaylightTextButton`, `DaylightQuietButton` |
+
+Colour roles. primary, onPrimary, secondary, onSecondary, background, surface, surfaceVariant,
+outline, scrim, surfaceContainer and surfaceContainerHigh are the View colour of the same name.
+onBackground and onSurface are ink, onSurfaceVariant is inkMuted, error is danger. The M3 roles
+with no View counterpart get the nearest Daylight colour, never a new one: primaryContainer is
+the tile, secondaryContainer and surfaceContainerHighest the surface variant, tertiary and
+tertiaryContainer attention and its container, surfaceContainerLow and surfaceDim the page,
+surfaceContainerLowest and surfaceBright the surface. surfaceTint is the surface, so tonal
+elevation never tints a surface the Views draw flat. Use shadow elevation.
+
+Type. The household font (`daylight_font_family`) at the `daylight_type_*` sizes, with a
+TextView's metrics: the font's own line height, font padding included, no letter spacing. The
+M3 slots: display from NUMERAL and DISPLAY, headline from DISPLAY and HEADLINE, titleLarge
+TITLE, titleMedium and titleSmall BODY and LABEL in bold, body from BODY, LABEL and CAPTION,
+labelLarge LABEL bold (what Buttons draws).
+
+Buttons. Use the Daylight buttons, not M3's `Button` or `TextButton`. The stock ones are
+pills, 40 dp tall, in M3 type, and would not match the View screens. The Daylight buttons
+have Buttons' heights (52 dp filled, 48 dp text and quiet), paddings, type and theme ripple
+(unbounded for a button with no fill, as the View's ripple is), the 38 % disabled look, and
+read as a button to TalkBack.
+
+The mappings are pure and JVM-tested in `shell-kit-compose` (`DaylightTokensTest`): every
+View role is the same colour in the scheme, the containers run from the page toward the ink,
+the shapes are the three radii, and Space, Motion and the window-class margins match.
+
+### Writing a Compose screen
+
+- The module applies `gradle/compose-lib.gradle` after `gradle/shell-lib.gradle` and adds
+  `implementation project(':shell-kit-compose')`.
+- The activity is an `androidx.activity.ComponentActivity` (it has `setContent` and the
+  lifecycle owners Compose needs). Its manifest entry and window theme do not change.
+- An activity can stay Java. The screen is a Kotlin file whose non-composable entry point
+  (`fun show(activity, …)` under `@file:JvmName`) calls `setContent { DaylightComposeTheme { … } }`.
+  Java cannot call a composable directly.
+- Don't add `ui-tooling` (previews) as a dependency of a shipped variant. It adds an exported
+  activity, and the verifier refuses components it does not list.
+
+### What is in Compose
+
+- **Link starting card** (`LinkActivity` in the notifications shell, drawn by `StartingCard.kt`):
+  the first Compose screen. The activity's wait, cancel, Back and the answer it performs are
+  unchanged Java.
+
 ## The phone home on the system
 
 `PhoneHomeActivity` (widgets shell) is built from these:
@@ -226,8 +303,8 @@ On the system:
   cover grid takes its columns and gutter from the room it has (playlist covers: 104 dp, up
   to 8). The Drive tab's full-screen picker (`PlaylistPicker.show`) shares the grid and the
   margins.
-- **Link starting card** (`LinkActivity`, notifications shell): window-class margins, no
-  wider than 640 dp, centred; Cancel is a text button in the accent.
+- **Link starting card** (`LinkActivity`, notifications shell; Compose, `StartingCard.kt`):
+  window-class margins, no wider than 640 dp, centred; Cancel is a text button in the accent.
 - **Sheets** (shell-kit `BottomSheet`, `ItemSheet`; the item sheet, Play on, the speed card,
   the Continue long-press): on `AdaptiveSheet`, so a bottom sheet on a phone, at most 640 dp
   wide at MEDIUM, a centred dialog from EXPANDED up. Callers did not change.

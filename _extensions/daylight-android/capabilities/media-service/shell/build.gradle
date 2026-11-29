@@ -21,9 +21,10 @@ android {
 
 dependencies {
     implementation project(':shell-kit')
-    // 1.1.1 is the newest Media3 whose AAR metadata accepts compileSdk 33
-    // (minCompileSdk=33; 1.2.x needs 34, 1.5.x needs 35). Do not raise it without
-    // raising compileSdk and the Android Gradle Plugin for every device.
+    // 1.1.1 was chosen as the newest Media3 whose AAR metadata accepted compileSdk 33
+    // (minCompileSdk=33; 1.2.x needs 34, 1.5.x needs 35). The build now compiles against
+    // 35 (2026-11-28), so a newer one builds; raising it changes playback and the
+    // session, and was not done with the build upgrade.
     implementation 'androidx.media3:media3-session:1.1.1'
     implementation 'androidx.media3:media3-exoplayer:1.1.1'
     // Plex serves video as HLS (a minted .m3u8): the player needs the HLS media source.

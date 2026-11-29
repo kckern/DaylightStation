@@ -1,4 +1,6 @@
 apply from: rootProject.file('gradle/shell-lib.gradle')
+// The link activity's starting card is drawn in Compose (StartingCard.kt).
+apply from: rootProject.file('gradle/compose-lib.gradle')
 
 android {
     namespace 'net.kckern.daylight.cap.notifications.shell'
@@ -6,6 +8,7 @@ android {
 
 dependencies {
     implementation project(':shell-kit')
+    implementation project(':shell-kit-compose')
     // Real org.json for JVM tests; android.jar ships stubs that return defaults.
     testImplementation 'org.json:json:20231013'
 }
