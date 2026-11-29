@@ -6,6 +6,9 @@ permissions:
   # A game's pinned shortcut ends another game's RetroArch in the background before it starts its own
   # (GameLaunchActivity, shell manifest): RetroArch cannot swap games in one process. A normal permission.
   - android.permission.KILL_BACKGROUND_PROCESSES
+  # The Games tab installs the emulator app home offers (EmulatorInstallActivity, shell manifest),
+  # each time with Android's own confirmation; the owner allows "Install unknown apps" once.
+  - android.permission.REQUEST_INSTALL_PACKAGES
 exported:
   # Bound by the system only (BIND_QUICK_SETTINGS_TILE).
   - net.kckern.daylight.cap.onetap.shell.ActionTileService$Tile1

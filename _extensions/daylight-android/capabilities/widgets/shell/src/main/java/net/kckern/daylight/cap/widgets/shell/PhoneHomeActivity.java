@@ -740,6 +740,7 @@ public class PhoneHomeActivity extends Activity {
                     + "downloaded games still play.", Type.LABEL, t.inkMuted));
             row("Try again", "Try again", "open", "›", this::loadGames);
         }
+        addRunnerCard(gamesAnswer.optJSONObject("runner"));
         // System, in the payload's order, to its rows.
         java.util.LinkedHashMap<String, List<JSONObject>> bySystem = new java.util.LinkedHashMap<>();
         java.util.Map<String, String> systemNames = new java.util.HashMap<>();
@@ -769,6 +770,57 @@ public class PhoneHomeActivity extends Activity {
                 + "touch and hold it.", Type.LABEL, t.inkMuted);
         foot.setPadding(0, dp(Space.XL), 0, 0);
         column.addView(foot);
+    }
+
+    /** The payload's job id for the emulator app's download (GameShelf.RUNNER_JOB). */
+    private static final String RUNNER_JOB = "runner";
+    private static final String INSTALLER = "net.kckern.daylight.cap.onetap.shell.EmulatorInstallActivity";
+    /** The emulator app's download was started here: when it finishes, Android's installer is asked. */
+    private boolean installRunnerWhenDone;
+    /** The download's last drawn 5% step, so the page is rebuilt twenty times, not every poll. */
+    private int runnerStep = -1;
+
+    /**
+     * Where the emulator (RetroArch) is not installed: what home offers for this device and an
+     * Install row. The download runs in the payload; Android's own installer confirms it.
+     */
+    private void addRunnerCard(JSONObject runner) {
+        if (runner == null || runner.optBoolean("installed", true)) return;
+        String name = runner.optString("label", "RetroArch");
+        JSONObject offer = runner.optJSONObject("offer");
+        JSONObject job = gameJobs.get(RUNNER_JOB);
+        if (offer == null) {
+            column.addView(label("Games play in " + name + ", which is not installed. Home has no copy for this device yet.", Type.BODY, t.ink));
+            return;
+        }
+        long bytes = offer.optLong("bytes", -1);
+        String size = bytes > 0 ? " (" + Math.round(bytes / 1048576.0) + " MB)" : "";
+        column.addView(label("Games play in " + name + ", which is not installed yet.", Type.BODY, t.ink));
+        if (job != null && "downloading".equals(job.optString("state"))) {
+            long total = job.optLong("total", -1), got = job.optLong("bytes", 0);
+            column.addView(label("Downloading " + name + (total > 0 ? " · " + (got * 100 / total) + "%" : "…"), Type.LABEL, t.inkMuted));
+            return;
+        }
+        row("Install " + name + size, "Install " + name, "game", "›", () -> {
+            installRunnerWhenDone = true;
+            call(GAMES_PORT, request("install-runner").toString(), started -> {
+                toast("Downloading " + name + " from home");
+                // Known as waiting until the first status, so the poll runs.
+                try { gameJobs.put(RUNNER_JOB, new JSONObject().put("id", RUNNER_JOB).put("label", name).put("state", "waiting")); }
+                catch (org.json.JSONException impossible) { /* a literal */ }
+                rebuildPage();
+                schedulePoll();
+            }, message -> toast(message));
+        });
+    }
+
+    /** Hands the downloaded emulator app to the shell's installer (Android asks the owner). */
+    private void installRunner(String file) {
+        try {
+            startActivity(new Intent().setClassName(this, INSTALLER).putExtra("file", file));
+        } catch (RuntimeException missing) {
+            toast("This build cannot install apps");
+        }
     }
 
     private static int gameRank(JSONObject g) {
@@ -964,6 +1016,13 @@ public class PhoneHomeActivity extends Activity {
         call(GAMES_PORT, request("status").toString(), answer -> {
             List<String> finished = takeJobs(answer.optJSONArray("jobs"));
             for (String id : new ArrayList<>(gameLines.keySet())) redrawGameLine(id);
+            // The emulator card's progress line is part of the page, not a game row.
+            if (downloading(RUNNER_JOB) && tab == HomeSections.GAMES && playlistScreen == null) {
+                JSONObject j = gameJobs.get(RUNNER_JOB);
+                long total = j.optLong("total", -1);
+                int pct = total > 0 ? (int) (j.optLong("bytes", 0) * 20 / total) : 0;   // in 5% steps
+                if (pct != runnerStep) { runnerStep = pct; rebuildPage(); }
+            }
             if (!finished.isEmpty()) loadGames();
             schedulePoll();
         }, message -> schedulePoll());
@@ -981,6 +1040,16 @@ public class PhoneHomeActivity extends Activity {
             String now = job.optString("state");
             if (!was || !("done".equals(now) || "failed".equals(now))) continue;
             finished.add(id);
+            if (RUNNER_JOB.equals(id)) {
+                if ("done".equals(now) && installRunnerWhenDone) {
+                    installRunnerWhenDone = false;
+                    installRunner(job.optString("file"));
+                } else if ("failed".equals(now)) {
+                    installRunnerWhenDone = false;
+                    toast(job.optString("label") + " didn't download: " + job.optString("error"));
+                }
+                continue;
+            }
             if ("done".equals(now) && pinWhenDone.remove(id)) {
                 // Android's own dialog asks; the row shows ✓ once it is placed.
                 if (observingPlacement) confirmShortcut(id, job.optString("label"));
@@ -1051,6 +1120,9 @@ public class PhoneHomeActivity extends Activity {
             }
         }
         if (retroArchInstalled) return true;
+        // A build that packs game cores (device file gameCores) is made to play games: the tab
+        // is where RetroArch is installed from.
+        if (packsGameCores()) return true;
         JSONArray actions = configuredActions;
         if (actions.length() == 0) {
             try {
@@ -1066,6 +1138,13 @@ public class PhoneHomeActivity extends Activity {
 
     /** The RetroArch builds the game actions start (RetroArchGame.PACKAGES in the payload). */
     private static final String[] RETROARCH = { "com.retroarch.ra32", "com.retroarch.aarch64" };
+    private boolean packsGameCores() {
+        String dir = getApplicationInfo().nativeLibraryDir;
+        String[] names = dir == null ? null : new java.io.File(dir).list();
+        for (int i = 0; names != null && i < names.length; i++) if (names[i].endsWith("_libretro_android.so")) return true;
+        return false;
+    }
+
     /** Asked once per activity: installing RetroArch while the app is open shows on the next open. */
     private Boolean retroArchInstalled;
 

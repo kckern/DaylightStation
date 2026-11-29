@@ -67,6 +67,7 @@ export class FilesystemEmulatorConfigRepository extends IEmulatorConfigRepositor
   readConsolesConfig() { return readOptionalYaml(path.join(this.#emulationDir, 'consoles.yml')); }
   readSettingsConfig() { return readOptionalYaml(path.join(this.#emulationDir, 'settings.yml')); }
   readEffectsConfig() { return readOptionalYaml(path.join(this.#emulationDir, 'effects.yml')); }
+  readHandheldConfig() { return readOptionalYaml(path.join(this.#emulationDir, 'handheld.yml')); }
 
   /**
    * A game's sidecar (memory map + bindings), e.g. `gb/roms/SuperMarioLand.yml`.

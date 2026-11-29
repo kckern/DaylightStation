@@ -250,6 +250,60 @@ export function createEmulatorRouter({
     }
   });
 
+  // ---- GET /handheld --------------------------------------------------------
+  // What a handheld installs and configures for each emulator runner
+  // (handheld.yml): the apps per CPU type with size + sha256, and the settings
+  // it writes into the runner's config. Open, like /engine and /library: public
+  // software and settings, no household data.
+  router.get('/handheld', async (req, res) => {
+    if (typeof emulatorResources?.getHandheldManifest !== 'function') return res.json({ runners: [] });
+    try {
+      const { runners } = await emulatorResources.getHandheldManifest();
+      res.json({
+        runners: runners.map((runner) => ({
+          id: runner.id,
+          apps: runner.apps.map(({ file, ...app }) => ({
+            package: app.package, abi: app.abi, version: app.version,
+            url: `/api/v1/emulator/handheld/files/${runner.id}/${file}`,
+            bytes: app.bytes, sha256: app.sha256,
+          })),
+          settings: runner.settings,
+        })),
+      });
+    } catch (err) {
+      logger.error('emulator.handheld.error', { error: err.message });
+      sendInternalError(res, { error: 'internal error' });
+    }
+  });
+
+  // ---- GET /handheld/files/:runner/:file -----------------------------------
+  // A runner's install file (an APK). Ranged, so an interrupted download resumes.
+  router.get('/handheld/files/:runner/:file', (req, res) => {
+    let runner, file;
+    try {
+      runner = safeSegment(req.params.runner);
+      file = safeSegment(req.params.file, { dot: true });
+    } catch {
+      return res.status(400).json({ error: 'bad request' });
+    }
+    if (typeof emulatorResources?.getHandheldFileResource !== 'function') {
+      return res.status(404).json({ error: 'not found' });
+    }
+    try {
+      const resource = emulatorResources.getHandheldFileResource({ runner, file });
+      const range = parseRange(req.headers.range, resource.size);
+      // Replaced in place when a runner updates, so not immutable.
+      sendBinary(res, resource, { range, cache: MODERATE_CACHE });
+      logger.info('emulator.handheld.file_served', {
+        runner, file, bytes: resource.size, ranged: !!range, deviceId: req.deviceId ?? null,
+      });
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return res.status(404).json({ error: 'not found' });
+      logger.error('emulator.handheld.file_error', { runner, file, error: err.message });
+      sendInternalError(res, { error: 'internal error' });
+    }
+  });
+
   // ---- GET /input/report-decoders -----------------------------------------
   // The report decoders the garage box needs (input.yml controllers with a
   // `report_decoder`), so it never pulls the whole library. Read per request:

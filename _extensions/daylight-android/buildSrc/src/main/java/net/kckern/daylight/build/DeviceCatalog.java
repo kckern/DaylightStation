@@ -25,6 +25,9 @@ public final class DeviceCatalog {
     private static final Pattern ID = Pattern.compile("[a-z][a-z0-9]*");
     private static final Pattern PACKAGE = Pattern.compile("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+");
     /** versionName is written into generated Java (BuildConfig), so it may not hold a quote or a backslash. */
+    private static final Pattern GAME_CORE = Pattern.compile("[a-z0-9_]{1,40}");
+    private static final java.util.Set<String> GAME_CORE_ABIS = new java.util.HashSet<>(java.util.Arrays.asList("arm64-v8a", "armeabi-v7a"));
+    static final String GAMES_CAPABILITY = "one-tap-actions";
     private static final Pattern VERSION_NAME = Pattern.compile("[A-Za-z0-9._-]+");
     /** The Android Gradle Plugin's own source-set names. A product flavor with one of these names collides. */
     static final Set<String> RESERVED_IDS = Collections.unmodifiableSet(
@@ -265,10 +268,33 @@ public final class DeviceCatalog {
             }
         }
 
+        // Emulator cores packed into the APK (the shell's GameLaunchActivity hands RetroArch
+        // their path in this app's library folder). Only with the games capability.
+        List<String> gameCores = Collections.emptyList();
+        List<String> gameCoreAbis = Collections.emptyList();
+        if (doc.containsKey("gameCores")) {
+            Map<String, Object> gc = asMap(doc.get("gameCores"), where + " gameCores");
+            gameCores = strings(gc.get("cores"), where + " gameCores.cores");
+            gameCoreAbis = strings(gc.get("abis"), where + " gameCores.abis");
+            if (gameCores.isEmpty() || gameCoreAbis.isEmpty()) {
+                throw new CatalogException(where + ": gameCores needs both 'cores' and 'abis'");
+            }
+            for (String c : gameCores) {
+                if (!GAME_CORE.matcher(c).matches()) throw new CatalogException(where + ": gameCores core '" + c + "' must match [a-z0-9_]{1,40}");
+            }
+            for (String a : gameCoreAbis) {
+                if (!GAME_CORE_ABIS.contains(a)) throw new CatalogException(where + ": gameCores abi '" + a + "' must be arm64-v8a or armeabi-v7a");
+            }
+            if (!capabilities.contains(GAMES_CAPABILITY)) {
+                throw new CatalogException(where + ": gameCores needs the '" + GAMES_CAPABILITY + "' capability");
+            }
+        }
+
         return new DeviceSpec(id, pkg, minSdk, targetSdk, abis, port, lifeline, versionCode, versionName,
                 Collections.unmodifiableList(capabilities), Collections.unmodifiableMap(defaults),
                 Collections.unmodifiableList(extraPermissions), Collections.unmodifiableList(serviceTypes),
-                bind, appLinksHost, theme, label);
+                bind, appLinksHost, theme, label,
+                Collections.unmodifiableList(gameCores), Collections.unmodifiableList(gameCoreAbis));
     }
 
     /** SafeConstructor builds only maps, lists and scalars; a tag naming a Java class is refused. */

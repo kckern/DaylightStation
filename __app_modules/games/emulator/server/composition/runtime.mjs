@@ -54,6 +54,9 @@ export function createEmulatorRuntime({configService,rootLogger,eventBus,haGatew
       saveRepository,
       loadConfig,
       resolveGameRules,
+      // handheld.yml: emulator apps + settings a handheld sets itself up from.
+      readHandheldConfig: () => configRepository.readHandheldConfig(),
+      logger: emuLogger,
     });
     const emulatorLibrary = new EmulatorLibraryService({ loadConfig, buildCatalog, resolveGameRules, logger: emuLogger });
     // Household effects a game's memory state can enter/exit (effects.yml).

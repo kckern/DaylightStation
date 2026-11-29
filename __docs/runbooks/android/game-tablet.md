@@ -53,6 +53,10 @@ A phone whose CPU has no 32-bit mode (`getprop ro.product.cpu.abilist` is only `
 takes `RetroArch_aarch64.apk` (`com.retroarch.aarch64`) from the same folder instead; the
 Daylight app starts whichever is installed.
 
+The server also publishes these APKs and the RetroArch settings for a handheld to
+install without adb: `handheld.yml` and `GET /api/v1/emulator/handheld`, see
+[Handheld setup](../../reference/gaming/emulator-resilience.md#handheld-setup).
+
 **Cores** go into RetroArch's private folder, which ADB can't write, so they come from
 the in-app **Online Updater → Core Downloader**: FCEUmm, Snes9x (the plain "Snes9x", not
 2002/2005/2010), Genesis Plus GX (not "Wide"), Gambatte, mGBA. RetroArch's search box

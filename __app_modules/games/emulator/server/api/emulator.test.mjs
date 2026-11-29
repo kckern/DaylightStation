@@ -491,6 +491,94 @@ describe('createEmulatorRouter', () => {
     });
   });
 
+  describe('GET /handheld', () => {
+    const manifest = {
+      runners: [{
+        id: 'retroarch',
+        apps: [{
+          package: 'com.retroarch.aarch64', abi: 'arm64-v8a', version: '1.22.2',
+          file: 'RetroArch_aarch64.apk', bytes: 12, sha256: 'ab'.repeat(32),
+        }],
+        settings: { video_driver: 'gl', config_save_on_exit: 'false' },
+      }],
+    };
+
+    it('serves runners with download URLs and no file names or paths', async () => {
+      const { app } = makeApp({ caller: null, emulatorResources: { getHandheldManifest: vi.fn(async () => manifest) } });
+      const res = await request(app).get('/api/v1/emulator/handheld');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        runners: [{
+          id: 'retroarch',
+          apps: [{
+            package: 'com.retroarch.aarch64', abi: 'arm64-v8a', version: '1.22.2',
+            url: '/api/v1/emulator/handheld/files/retroarch/RetroArch_aarch64.apk',
+            bytes: 12, sha256: 'ab'.repeat(32),
+          }],
+          settings: { video_driver: 'gl', config_save_on_exit: 'false' },
+        }],
+      });
+    });
+
+    it('is empty when nothing is configured', async () => {
+      const { app } = makeApp({ emulatorResources: { getHandheldManifest: vi.fn(async () => ({ runners: [] })) } });
+      const res = await request(app).get('/api/v1/emulator/handheld');
+      expect(res.body).toEqual({ runners: [] });
+    });
+
+    it('500 when the manifest cannot be built', async () => {
+      const { app } = makeApp({ emulatorResources: { getHandheldManifest: vi.fn(async () => { throw new Error('EIO'); }) } });
+      const res = await request(app).get('/api/v1/emulator/handheld');
+      expect(res.status).toBe(500);
+    });
+  });
+
+  describe('GET /handheld/files/:runner/:file', () => {
+    const files = () => ({
+      getHandheldFileResource: vi.fn(({ runner, file }) => {
+        if (runner === 'retroarch' && file === 'RetroArch_aarch64.apk') {
+          return resource('APKBYTES', 'application/vnd.android.package-archive');
+        }
+        throw enoent();
+      }),
+    });
+
+    it('streams the file openly with length, APK type and a moderate cache', async () => {
+      const { app, deps } = makeApp({ caller: null, emulatorResources: files() });
+      const res = await request(app).get('/api/v1/emulator/handheld/files/retroarch/RetroArch_aarch64.apk');
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toBe('application/vnd.android.package-archive');
+      expect(res.headers['content-length']).toBe('8');
+      expect(res.headers['accept-ranges']).toBe('bytes');
+      expect(res.headers['cache-control']).toBe('public, max-age=3600');
+      expect(res.text).toBe('APKBYTES');
+      expect(deps.emulatorResources.getHandheldFileResource).toHaveBeenCalledWith({ runner: 'retroarch', file: 'RetroArch_aarch64.apk' });
+    });
+
+    it('honors a Range request', async () => {
+      const { app } = makeApp({ emulatorResources: files() });
+      const res = await request(app).get('/api/v1/emulator/handheld/files/retroarch/RetroArch_aarch64.apk').set('Range', 'bytes=3-');
+      expect(res.status).toBe(206);
+      expect(res.headers['content-range']).toBe('bytes 3-7/8');
+      expect(res.headers['content-length']).toBe('5');
+      expect(res.text).toBe('BYTES');
+    });
+
+    it('404 when the file is missing', async () => {
+      const { app } = makeApp({ emulatorResources: files() });
+      const res = await request(app).get('/api/v1/emulator/handheld/files/retroarch/nope.apk');
+      expect(res.status).toBe(404);
+    });
+
+    it('400 on unsafe segments', async () => {
+      const { app, deps } = makeApp({ emulatorResources: files() });
+      expect((await request(app).get('/api/v1/emulator/handheld/files/retroarch/..%2Fsecret.apk')).status).toBe(400);
+      expect((await request(app).get('/api/v1/emulator/handheld/files/retro.arch/a.apk')).status).toBe(400);
+      expect((await request(app).get('/api/v1/emulator/handheld/files/retroarch/a%20b.apk')).status).toBe(400);
+      expect(deps.emulatorResources.getHandheldFileResource).not.toHaveBeenCalled();
+    });
+  });
+
   describe('GET /saves/:system/:gameId', () => {
     const batteryCfg = () => ({ ...makeCfg(), games: [{ ...makeCfg().games[0], saveMode: 'battery' }] });
 

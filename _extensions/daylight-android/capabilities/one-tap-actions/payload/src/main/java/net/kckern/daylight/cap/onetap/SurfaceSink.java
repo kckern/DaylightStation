@@ -37,6 +37,15 @@ interface SurfaceSink {
     /** This app's external files folder, where downloaded games are kept and RetroArch reads them; null when there is none. */
     default java.io.File gameFilesDir() { return null; }
 
+    /** This device's CPU types, most preferred first; empty when unknown. */
+    default java.util.List<String> abis() { return new java.util.ArrayList<>(); }
+
+    /** The first of these packages that is installed; null for none. */
+    default String installedOf(java.util.List<String> packages) { return null; }
+
+    /** This app's private cache folder; null when there is none. */
+    default java.io.File cacheDir() { return null; }
+
     /** Start a game: action's emulator. Throw UnsupportedException when it is not installed. */
     default void launch(Action game) { throw new net.kckern.daylight.core.UnsupportedException("games are not available here"); }
 }

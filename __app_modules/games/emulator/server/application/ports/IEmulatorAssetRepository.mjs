@@ -17,6 +17,16 @@ export class IEmulatorAssetRepository {
   getArtResource(_artRef) {
     throw new Error('IEmulatorAssetRepository.getArtResource not implemented');
   }
+
+  /** Optional: a runner's install file for handhelds ({ runner, file }), ENOENT when absent. */
+  getHandheldFileResource(_fileRef) {
+    throw new Error('IEmulatorAssetRepository.getHandheldFileResource not implemented');
+  }
+
+  /** Optional: { bytes, sha256 } of a handheld install file, or null when absent. */
+  async describeHandheldFile(_fileRef) {
+    throw new Error('IEmulatorAssetRepository.describeHandheldFile not implemented');
+  }
 }
 
 export function isEmulatorAssetRepository(candidate) {

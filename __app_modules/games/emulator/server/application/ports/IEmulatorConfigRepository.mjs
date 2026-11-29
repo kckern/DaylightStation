@@ -6,6 +6,8 @@ export class IEmulatorConfigRepository {
   readSettingsConfig() { throw new Error('IEmulatorConfigRepository.readSettingsConfig not implemented'); }
   /** Optional: household effect registry (effects.yml). */
   readEffectsConfig() { return null; }
+  /** Optional: handheld runner setup (handheld.yml): apps to install and settings to write. */
+  readHandheldConfig() { return null; }
   /** Optional: a game's sidecar memory map, relative to its system folder. */
   readGameSidecar() { return null; }
 }

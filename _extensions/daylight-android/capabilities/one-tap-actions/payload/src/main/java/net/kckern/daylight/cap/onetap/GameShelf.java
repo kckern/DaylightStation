@@ -33,6 +33,13 @@ import java.util.concurrent.Executors;
  *   {"op":"remove","id":..}             delete a downloaded game's files and entry; its
  *                                       pinned shortcut is disabled at the publish that follows
  *   {"op":"play","id":..}               start a game (downloaded or configured) in RetroArch
+ *   {"op":"install-runner"}             download the emulator app home offers for this
+ *                                       device's CPU (the job "runner"); the shell installs
+ *                                       the file with Android's own confirmation
+ *
+ * The list also says whether the emulator (EmulatorRunner) is installed, and writes its
+ * config file in the games folder from home's handheld setup (HandheldSetup), so the device
+ * is set up from home with no adb.
  *
  * Only a game in the library the backend gave can be downloaded, and only to the paths
  * DownloadedGames names. Pinning is not done here: the tab asks over phone-pin-action, so
@@ -66,7 +73,20 @@ final class GameShelf {
         void note(String message);
         /** Runs a GAME action by its id, as a tap on its shortcut would. */
         void play(String actionId) throws Exception;
+        /** Whether the runner's config is written from home's setup (setting games.runnerConfig). */
+        default boolean writesRunnerConfig() { return false; }
+        /** This device's CPU types, most preferred first (Build.SUPPORTED_ABIS). */
+        default List<String> abis() { return new ArrayList<>(); }
+        /** The first of these packages that is installed; null for none. */
+        default String installedOf(List<String> packages) { return null; }
+        /** This app's private cache folder, where an emulator app waits to be installed. */
+        default File cacheDir() { return stateDir(); }
     }
+
+    static final String RUNNER_JOB = "runner";
+    static final String RUNNER_APK = "runner.apk";
+    /** An emulator app is far larger than a game: RetroArch is about 184 MB. */
+    static final long MAX_APP_BYTES = 400L * 1024 * 1024;
 
     static final class Job {
         final String id;
@@ -75,6 +95,8 @@ final class GameShelf {
         volatile long bytes;
         volatile long total = -1;
         volatile String error = "";
+        /** A finished app download: the file the shell installs. */
+        volatile String file = "";
 
         Job(String id, String label) {
             this.id = id;
@@ -84,6 +106,7 @@ final class GameShelf {
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject().put("id", id).put("label", label).put("state", state).put("bytes", bytes).put("total", total);
             if (!error.isEmpty()) o.put("error", error);
+            if (!file.isEmpty()) o.put("file", file);
             return o;
         }
     }
@@ -93,6 +116,9 @@ final class GameShelf {
     private DownloadedGames store;
     private GameLibrary library;
     private final Map<String, Job> jobs = new LinkedHashMap<>();
+    private final EmulatorRunner runner = RetroArchRunner.INSTANCE;
+    /** Home's handheld setup for the runner, from the last list that reached home. */
+    private volatile HandheldSetup setup = HandheldSetup.NONE;
     private volatile ExecutorService downloads;
     volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
 
@@ -133,6 +159,7 @@ final class GameShelf {
             case "add": return add(r.optString("system", ""), r.optString("gameId", "")).toString();
             case "remove": return remove(r.optString("id", "")).toString();
             case "play": return play(r.optString("id", "")).toString();
+            case "install-runner": return installRunner().toString();
             default: throw new IllegalArgumentException("Unknown request");
         }
     }
@@ -160,8 +187,10 @@ final class GameShelf {
             offline = "No connection to home";
         }
         if (lib == null) lib = library();
+        if (offline == null) refreshSetup();
         JSONObject out = new JSONObject();
         if (offline != null) out.put("offline", offline);
+        out.put("runner", runnerJson());
         out.put("games", games(lib));
         out.put("configured", configured());
         out.put("jobs", jobsJson());
@@ -246,6 +275,106 @@ final class GameShelf {
         try { return host.url(g.coverPath()); } catch (IllegalStateException notSet) { return ""; }
     }
 
+    // ── the emulator app ───────────────────────────────────────────────────────
+
+    /**
+     * Home's handheld setup for the runner, and its config file written from it in the games
+     * folder (only when the text changed, and only where games.runnerConfig is on). A home without the route, or a failure, leaves the
+     * last setup and the file as they were: games still start, on the emulator's own config.
+     */
+    void refreshSetup() {
+        try {
+            Http.Reply reply = host.http().get(host.url(HandheldSetup.PATH));
+            if (!reply.ok()) return;
+            HandheldSetup s = HandheldSetup.parse(reply.body, runner);
+            setup = s;
+            File files = host.filesDir();
+            if (files == null) return;
+            if (!host.writesRunnerConfig() || s.settings.isEmpty()) {
+                // Games start on the emulator's own config: a file written earlier goes.
+                if (new File(files, runner.configFile()).delete()) host.note("removed " + runner.id() + " config");
+                return;
+            }
+            String text = runner.renderConfig(s.settings);
+            File cfg = new File(files, runner.configFile());
+            if (cfg.isFile() && text.equals(read(cfg))) return;
+            if (!files.isDirectory() && !files.mkdirs()) return;
+            File part = new File(files, runner.configFile() + ".part");
+            Files.write(part.toPath(), text.getBytes(StandardCharsets.UTF_8));
+            cfg.delete();
+            if (!part.renameTo(cfg)) { part.delete(); return; }
+            host.note("wrote " + runner.id() + " config (" + s.settings.size() + " settings)");
+        } catch (Exception notNow) {
+            host.note("handheld setup not read: " + notNow.getClass().getSimpleName());
+        }
+    }
+
+    /** Whether the runner is installed, and when it is not, what home offers for this device. */
+    private JSONObject runnerJson() throws Exception {
+        String installed = host.installedOf(runner.packages());
+        JSONObject o = new JSONObject().put("id", runner.id()).put("label", runner.label()).put("installed", installed != null);
+        if (installed != null) return o.put("package", installed);
+        HandheldSetup.App app = setup.appFor(host.abis());
+        if (app != null) o.put("offer", new JSONObject().put("version", app.version).put("bytes", app.bytes));
+        return o;
+    }
+
+    /** Downloads the runner's app for this device into the private cache; the shell installs it. */
+    JSONObject installRunner() throws Exception {
+        HandheldSetup.App app = setup.appFor(host.abis());
+        if (app == null) throw new IllegalStateException("Home has no " + runner.label() + " for this device; open Games again once home answers");
+        Job job;
+        synchronized (lock) {
+            Job running = jobs.get(RUNNER_JOB);
+            if (running != null && ("waiting".equals(running.state) || "downloading".equals(running.state))) {
+                return new JSONObject().put("started", true).put("id", RUNNER_JOB);
+            }
+            job = new Job(RUNNER_JOB, runner.label());
+            jobs.put(RUNNER_JOB, job);
+        }
+        ExecutorService d = downloads;
+        if (d == null) throw new IllegalStateException("Daylight is stopping; try again");
+        d.execute(() -> downloadApp(app, job));
+        host.note("downloading " + app.packageName + " " + app.version);
+        return new JSONObject().put("started", true).put("id", RUNNER_JOB);
+    }
+
+    void downloadApp(HandheldSetup.App app, Job job) {
+        job.state = "downloading";
+        File dir = host.cacheDir();
+        File part = new File(dir, RUNNER_APK + ".part");
+        File dest = new File(dir, RUNNER_APK);
+        try {
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no folder");
+            GameFetch.Fetched got = host.fetch().to(host.url(app.path), part, MAX_APP_BYTES, (b, t) -> { job.bytes = b; job.total = t; });
+            if (app.bytes > 0 && got.bytes != app.bytes) throw new IOException("size differs");
+            if (!app.sha256.isEmpty() && !app.sha256.equals(sha256(part))) throw new SecurityException("checksum differs");
+            dest.delete();
+            if (!part.renameTo(dest)) throw new IOException("rename failed");
+            job.bytes = got.bytes;
+            job.file = dest.getPath();
+            job.state = "done";
+            host.note("downloaded " + app.packageName + " (" + got.bytes + " bytes)");
+        } catch (Exception e) {
+            part.delete();
+            job.error = e instanceof SecurityException ? "The download did not match what home offered" : words(e);
+            job.state = "failed";
+            host.note(app.packageName + " did not download: " + e.getClass().getSimpleName());
+        }
+    }
+
+    static String sha256(File f) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : md.digest()) hex.append(String.format("%02x", b & 0xff));
+        return hex.toString();
+    }
+
     JSONObject status() throws Exception { return new JSONObject().put("jobs", jobsJson()); }
 
     private JSONArray jobsJson() throws Exception {
@@ -262,7 +391,7 @@ final class GameShelf {
         GameLibrary.Game g = library().find(system, gameId);
         if (g == null) throw new IllegalArgumentException("This game is not in the library any more. Open Games again to reload the list.");
         File files = host.filesDir();
-        if (files == null) throw new IllegalStateException("This tablet has no storage for games right now");
+        if (files == null) throw new IllegalStateException("This device has no storage for games right now");
         String id = DownloadedGames.idFor(system, gameId);
         String label = DownloadedGames.labelFor(g.title, g.gameId);
         Job job;

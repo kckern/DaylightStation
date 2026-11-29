@@ -177,6 +177,25 @@ for the CLI and the verifier's helpers run with
 `node --test _extensions/daylight-android/cli/ _extensions/daylight-android/tools/`
 from the repo root.
 
+## Game cores in the APK
+
+A device file's optional `gameCores:` packs emulator cores into that device's APK:
+
+```yaml
+gameCores:
+  abis: [arm64-v8a]          # arm64-v8a and/or armeabi-v7a: the CPU type RetroArch runs as
+  cores: [fceumm, snes9x, genesis_plus_gx, gambatte, mgba]   # libretro names
+```
+
+The build copies `<abi>/<core>_libretro_android.so` from the household core folder
+(`DAYLIGHT_GAME_CORES_DIR` or `-PgameCores`: the media mount's
+`emulation/_handheld/retroarch/cores`) into the flavor's native libraries as
+`lib<core>_libretro_android.so`, and installs that device's APK with legacy (unpacked) native
+libraries, so each core is a file RetroArch can load from this app's library folder. A build
+of a device with `gameCores:` fails without the folder or with a core missing from it. Only
+a device with `one-tap-actions` (where games live) may list them. Cores follow the CPU type,
+not the RetroArch version: a 64-bit RetroArch loads only arm64-v8a cores.
+
 ## The synth's native build
 
 `capabilities/synth/shell/` holds the JNI class `PianoEngine`, the C++ sources and

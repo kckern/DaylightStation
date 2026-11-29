@@ -1,6 +1,7 @@
 // @vitest-environment node
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { afterEach, beforeEach } from 'vitest';
 import {
@@ -167,5 +168,39 @@ describe('filesystem emulator repositories', () => {
     expect(repository.readGameSidecar('gb', '../effects.yml')).toBeNull();
     expect(repository.readGameSidecar('gb', '/etc/hosts')).toBeNull();
     expect(repository.readEffectsConfig()).toEqual({ effects: {} });
+  });
+  test('handheld files: contained range resources, APK type, digest cached by size and mtime', async () => {
+    const runnerDir = path.join(emulationDir, '_handheld', 'retroarch');
+    fs.mkdirSync(runnerDir, { recursive: true });
+    const apk = path.join(runnerDir, 'RetroArch_aarch64.apk');
+    fs.writeFileSync(apk, 'APKBYTES');
+    fs.writeFileSync(path.join(emulationDir, 'handheld.yml'), 'runners:\n  retroarch:\n    settings: { video_driver: gl }\n');
+    const repository = new FilesystemEmulatorAssetRepository({ emulationDir, engineDir, loadCatalog: () => config });
+
+    const res = repository.getHandheldFileResource({ runner: 'retroarch', file: 'RetroArch_aarch64.apk' });
+    expect(Object.keys(res).sort()).toEqual(['mimeType', 'open', 'size']);
+    expect(res.mimeType).toBe('application/vnd.android.package-archive');
+    expect((await read(res, { start: 3, end: 7 })).toString()).toBe('BYTES');
+
+    const sha = (text) => createHash('sha256').update(text).digest('hex');
+    expect(await repository.describeHandheldFile({ runner: 'retroarch', file: 'RetroArch_aarch64.apk' }))
+      .toEqual({ bytes: 8, sha256: sha('APKBYTES') });
+    // Replaced in place: new size and mtime, new digest.
+    fs.writeFileSync(apk, 'NEWAPKBYTES');
+    fs.utimesSync(apk, new Date(), new Date(Date.now() + 5000));
+    expect(await repository.describeHandheldFile({ runner: 'retroarch', file: 'RetroArch_aarch64.apk' }))
+      .toEqual({ bytes: 11, sha256: sha('NEWAPKBYTES') });
+
+    expect(await repository.describeHandheldFile({ runner: 'retroarch', file: 'missing.apk' })).toBeNull();
+    expect(await repository.describeHandheldFile({ runner: 'absent', file: 'a.apk' })).toBeNull();
+    expect(() => repository.getHandheldFileResource({ runner: 'retroarch', file: 'missing.apk' }))
+      .toThrow(expect.objectContaining({ code: 'ENOENT' }));
+    expect(() => repository.getHandheldFileResource({ runner: '..', file: 'a.apk' })).toThrow('unsafe path segment');
+    expect(() => repository.getHandheldFileResource({ runner: 'retroarch', file: '../x' })).toThrow('unsafe path segment');
+
+    const configRepository = new FilesystemEmulatorConfigRepository({ emulationDir });
+    expect(configRepository.readHandheldConfig()).toEqual({ runners: { retroarch: { settings: { video_driver: 'gl' } } } });
+    fs.rmSync(path.join(emulationDir, 'handheld.yml'));
+    expect(configRepository.readHandheldConfig()).toBeNull();
   });
 });

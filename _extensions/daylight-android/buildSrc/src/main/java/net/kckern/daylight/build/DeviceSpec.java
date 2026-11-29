@@ -36,6 +36,13 @@ public final class DeviceSpec {
      */
     public final String label;
     public static final String DEFAULT_LABEL = "Home";
+    /**
+     * The device file's `gameCores:`: emulator cores (libretro names, e.g. snes9x) packed into
+     * the APK for each of {@link #gameCoreAbis}, so RetroArch loads them from this app's own
+     * library folder and no core has to be installed inside RetroArch. Empty for none.
+     */
+    public final List<String> gameCores;
+    public final List<String> gameCoreAbis;
 
     DeviceSpec(String id, String packageName, int minSdk, int targetSdk, List<String> abis,
                int controlPort, int lifelinePort, int shellVersionCode, String shellVersionName,
@@ -69,6 +76,19 @@ public final class DeviceSpec {
                List<String> capabilities, Map<String, Object> defaults,
                List<String> extraPermissions, List<String> foregroundServiceTypes,
                String controlBind, String appLinksHost, Map<String, Object> theme, String label) {
+        this(id, packageName, minSdk, targetSdk, abis, controlPort, lifelinePort, shellVersionCode, shellVersionName,
+                capabilities, defaults, extraPermissions, foregroundServiceTypes, controlBind, appLinksHost, theme, label,
+                java.util.Collections.emptyList(), java.util.Collections.emptyList());
+    }
+
+    DeviceSpec(String id, String packageName, int minSdk, int targetSdk, List<String> abis,
+               int controlPort, int lifelinePort, int shellVersionCode, String shellVersionName,
+               List<String> capabilities, Map<String, Object> defaults,
+               List<String> extraPermissions, List<String> foregroundServiceTypes,
+               String controlBind, String appLinksHost, Map<String, Object> theme, String label,
+               List<String> gameCores, List<String> gameCoreAbis) {
+        this.gameCores = gameCores;
+        this.gameCoreAbis = gameCoreAbis;
         this.label = label;
         this.theme = theme;
         this.controlBind = controlBind;

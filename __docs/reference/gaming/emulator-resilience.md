@@ -334,6 +334,62 @@ healing state and a loud fault state carrying a Fix action. Faults must **appear
 an earlier design signalled failure by a dot failing to light, and a dead controller
 went unnoticed for an entire evening.
 
+## Handheld setup
+
+A handheld (an Android phone or tablet that plays games in a native emulator,
+today RetroArch) installs and configures that emulator from the household
+server instead of over adb. The server describes what to install; the device
+picks the app for its CPU, downloads it, checks it and writes the settings.
+Nothing here is RetroArch-specific: each emulator is a **runner** with an id.
+
+**`<emulationDir>/handheld.yml`** (optional; absent means no runners):
+
+```yaml
+runners:
+  retroarch:
+    # one Android package per CPU type; each file lives in
+    # <emulationDir>/_handheld/retroarch/
+    apps:
+      - { package: com.retroarch.aarch64, abi: arm64-v8a, version: "1.22.2", file: RetroArch_aarch64.apk }
+      - { package: com.retroarch.ra32, abi: armeabi-v7a, version: "1.22.2", file: RetroArch_ra32.apk }
+    # written into the runner's own config file by the device
+    settings:
+      video_driver: gl
+      config_save_on_exit: "false"
+```
+
+Quote `version`: YAML reads an unquoted `1.20` as the number 1.2. The file is
+read per request, so an edit or a replaced APK applies on the next fetch.
+
+**`GET /api/v1/emulator/handheld`** returns
+`{ runners: [{ id, apps: [{ package, abi, version, url, bytes, sha256 }], settings }] }`.
+`url` is the download route below; `bytes` and `sha256` (hex) are read from the
+file on disk. The digest is computed once per file and kept until the file's
+size or modification time changes, so a large APK is not re-hashed per request.
+
+- An app whose file is missing is left out and logged
+  (`emulator.handheld.app_missing`): the device is never offered a download that 404s.
+- Setting values are sent as strings. A key must match `^[a-z0-9_]{1,64}$`, and a
+  value may not hold a double quote or a control character (either would let one
+  setting write another config line); others are dropped with
+  `emulator.handheld.setting_dropped` (`reason: bad_key | bad_value`).
+- A runner id or file name that is not a safe path segment, or an app without a
+  valid package, abi, version and file, is dropped with
+  `emulator.handheld.runner_invalid` / `emulator.handheld.app_invalid`.
+
+**`GET /api/v1/emulator/handheld/files/:runner/:file`** streams
+`_handheld/<runner>/<file>` with `Content-Length`,
+`application/vnd.android.package-archive` for `.apk` (else
+`application/octet-stream`), a one-hour cache and `Range` support, so an
+interrupted download resumes. 404 when the file is absent, 400 on an unsafe
+segment. Each download logs `emulator.handheld.file_served`.
+
+Both routes are open, like `/engine` and `/library`: they carry public software
+and settings, no household data. The API sees only resources; the paths stay in
+`FilesystemEmulatorAssetRepository` and `FilesystemEmulatorConfigRepository`,
+and `EmulatorResourceService.getHandheldManifest` shapes the answer
+(`application/handheldManifest.mjs`).
+
 ## Verification
 
 Three layers, because unit tests alone cannot see this class of bug:

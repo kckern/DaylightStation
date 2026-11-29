@@ -51,6 +51,7 @@ public final class OneTapActionsCapability implements Capability, ActionList {
     static final int SLOTS = 16;
     static final String WORKER = "Daylight-action";
     private static final String MEMO_FALLBACK = "actions.memoFallbackPath";
+    static final String RUNNER_CONFIG = "games.runnerConfig";
     private static final String SHORTCUTS = "actions.shortcuts";
     private static final String TILES = "actions.tiles";
     /** What "On my way" (location:share) answers, and all it does. */
@@ -108,10 +109,27 @@ public final class OneTapActionsCapability implements Capability, ActionList {
             @Override public void publish() { OneTapActionsCapability.this.publish(new ArrayList<String>()); }
             @Override public void note(String message) { core.shell().note("ACTION", message); }
             @Override public void play(String actionId) throws Exception { run(actionId); }
+            @Override public boolean writesRunnerConfig() { return Boolean.TRUE.equals(core.settings().get(RUNNER_CONFIG)); }
+            @Override public List<String> abis() {
+                SurfaceSink s = sink;
+                return s == null ? new ArrayList<String>() : s.abis();
+            }
+            @Override public String installedOf(List<String> packages) {
+                SurfaceSink s = sink;
+                return s == null ? null : s.installedOf(packages);
+            }
+            @Override public File cacheDir() {
+                SurfaceSink s = sink;
+                File c = s == null ? null : s.cacheDir();
+                return c != null ? c : stateDir();
+            }
         });
         for (int i = 1; i <= SLOTS; i++) {
             core.settings().declare("actions." + i, SettingsRegistry.Type.STRING, "", value -> ActionCatalog.problem((String) value));
         }
+        // Whether the Games tab writes the emulator's config from home's handheld setup and games
+        // start on it. Off where the emulator's own config is tuned by hand (the game tablet).
+        core.settings().declare(RUNNER_CONFIG, SettingsRegistry.Type.BOOLEAN, false);
         core.settings().declare(SHORTCUTS, SettingsRegistry.Type.STRING, "", value -> SurfacePlan.listProblem((String) value, SLOTS));
         core.settings().declare(TILES, SettingsRegistry.Type.STRING, "",
                 value -> SurfacePlan.listProblem((String) value, SurfacePlan.TILE_SLOTS));

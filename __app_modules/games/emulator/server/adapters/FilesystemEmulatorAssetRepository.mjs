@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { getFileStats, readBinaryFromPath } from '#system/utils/FileIO.mjs';
+import { createReadStream, getFileStats, readBinaryFromPath } from '#system/utils/FileIO.mjs';
 import { IEmulatorAssetRepository } from "../application/ports/IEmulatorAssetRepository.mjs";
 import {
   assertSafeSegment,
@@ -46,15 +46,73 @@ function findGame(config, system, gameId) {
 export class FilesystemEmulatorAssetRepository extends IEmulatorAssetRepository {
   #emulationDir;
   #engineDir;
+  #handheldDir;
   #loadCatalog;
+  // Handheld install files are large (an APK is ~180 MB), so each is hashed
+  // once per (size, mtime) and the digest kept: path -> { size, mtimeMs, digest }.
+  #handheldDigests = new Map();
 
-  constructor({ emulationDir, engineDir = path.join(emulationDir || '', '_engine'), loadCatalog } = {}) {
+  constructor({
+    emulationDir,
+    engineDir = path.join(emulationDir || '', '_engine'),
+    handheldDir = path.join(emulationDir || '', '_handheld'),
+    loadCatalog,
+  } = {}) {
     super();
     if (!emulationDir) throw new Error('FilesystemEmulatorAssetRepository requires emulationDir');
     if (typeof loadCatalog !== 'function') throw new Error('FilesystemEmulatorAssetRepository requires loadCatalog');
     this.#emulationDir = emulationDir;
     this.#engineDir = engineDir;
+    this.#handheldDir = handheldDir;
     this.#loadCatalog = loadCatalog;
+  }
+
+  #handheldPath({ runner, file }) {
+    assertSafeSegment(runner);
+    assertSafeSegment(file, { dot: true });
+    return containedPath(containedPath(this.#handheldDir, runner), file);
+  }
+
+  /** A runner's install file (`_handheld/<runner>/<file>`) as a range resource. */
+  getHandheldFileResource({ runner, file }) {
+    const filePath = this.#handheldPath({ runner, file });
+    if (!getFileStats(filePath).isFile()) throw missing(`not a file: ${runner}/${file}`);
+    return fileResource(filePath);
+  }
+
+  /**
+   * Size and sha256 of a handheld install file, or null when it is absent.
+   * The digest is cached by path and recomputed only when size or mtime moves.
+   */
+  async describeHandheldFile({ runner, file }) {
+    const filePath = this.#handheldPath({ runner, file });
+    let stat;
+    try {
+      stat = getFileStats(filePath);
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
+      throw error;
+    }
+    if (!stat.isFile()) return null;
+    const cached = this.#handheldDigests.get(filePath);
+    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+      return { bytes: stat.size, sha256: await cached.digest };
+    }
+    // The promise itself is cached so concurrent first requests share one read.
+    const digest = (async () => {
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+      return hash.digest('hex');
+    })();
+    const entry = { size: stat.size, mtimeMs: stat.mtimeMs, digest };
+    this.#handheldDigests.set(filePath, entry);
+    try {
+      return { bytes: stat.size, sha256: await digest };
+    } catch (error) {
+      if (this.#handheldDigests.get(filePath) === entry) this.#handheldDigests.delete(filePath);
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
   }
 
   async getResourceDigest(resource) {

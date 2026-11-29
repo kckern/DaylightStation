@@ -53,6 +53,19 @@ final class RecordingSink implements SurfaceSink {
 
     @Override public java.io.File gameFilesDir() { return filesDir; }
 
+    java.util.List<String> abis = new java.util.ArrayList<>();
+    java.util.Set<String> installed = new java.util.HashSet<>();
+    java.io.File appCache;
+
+    @Override public java.util.List<String> abis() { return abis; }
+
+    @Override public String installedOf(java.util.List<String> packages) {
+        for (String p : packages) if (installed.contains(p)) return p;
+        return null;
+    }
+
+    @Override public java.io.File cacheDir() { return appCache; }
+
     @Override public void launch(Action game) {
         RetroArchGame g = RetroArchGame.forAction(game.value, filesDir);
         launched.add(game.id + " " + g.extras().get("ROM"));

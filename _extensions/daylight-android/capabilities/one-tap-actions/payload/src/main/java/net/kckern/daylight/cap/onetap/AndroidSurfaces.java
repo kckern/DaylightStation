@@ -148,12 +148,25 @@ final class AndroidSurfaces implements SurfaceSink {
     }
 
     /** The RetroArch build installed here, in RetroArchGame.PACKAGES order; null when none is. */
-    private String retroArch() {
-        for (String pkg : RetroArchGame.PACKAGES) {
-            if (new Intent().setClassName(pkg, RetroArchGame.ACTIVITY).resolveActivity(context.getPackageManager()) != null) return pkg;
+    private String retroArch() { return installedOf(RetroArchGame.PACKAGES); }
+
+    /**
+     * By the package manager, not resolveActivity: on a Samsung phone resolveActivity answered
+     * for an explicit RetroArch component that was not installed.
+     */
+    @Override public String installedOf(List<String> packages) {
+        for (String pkg : packages) {
+            try {
+                context.getPackageManager().getPackageInfo(pkg, 0);
+                return pkg;
+            } catch (android.content.pm.PackageManager.NameNotFoundException absent) { /* the next */ }
         }
         return null;
     }
+
+    @Override public List<String> abis() { return java.util.Arrays.asList(android.os.Build.SUPPORTED_ABIS); }
+
+    @Override public File cacheDir() { return context.getCacheDir(); }
 
     @Override public void launch(Action game) {
         if (retroArch() == null) {

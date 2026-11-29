@@ -3,6 +3,9 @@
     <!-- A game's shortcut ends another game's RetroArch in the background before it starts
          its own (GameLaunchActivity): RetroArch cannot swap games in one process. -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- The Games tab installs the emulator app home offers (EmulatorInstallActivity), each
+         time with Android's own confirmation; the owner allows "Install unknown apps" once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application>
         <!-- Four quick-settings slots. Which action a slot runs is the setting actions.tiles.
              Exported because the system binds them; BIND_QUICK_SETTINGS_TILE means only the
@@ -44,5 +47,15 @@
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:noHistory="true" />
+        <!-- Installs the emulator app the Games tab downloaded from home (a file in this app's
+             cache only), then hands the installer's own confirmation to the owner. Not
+             exported: the Games tab starts it, and the installer answers through this app's
+             own PendingIntent. -->
+        <activity
+            android:name="net.kckern.daylight.cap.onetap.shell.EmulatorInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop" />
     </application>
 </manifest>

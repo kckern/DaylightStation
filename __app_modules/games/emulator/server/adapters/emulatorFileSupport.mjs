@@ -15,6 +15,7 @@ const CONTENT_TYPES = {
   '.gbc': 'application/octet-stream',
   '.srm': 'application/octet-stream',
   '.state': 'application/octet-stream',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 export function contentTypeFor(filePath) {

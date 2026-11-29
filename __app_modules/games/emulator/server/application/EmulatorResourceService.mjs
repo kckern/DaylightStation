@@ -1,5 +1,8 @@
 import { isEmulatorAssetRepository } from "./ports/IEmulatorAssetRepository.mjs";
 import { isEmulatorSaveRepository } from "./ports/IEmulatorSaveRepository.mjs";
+import { normalizeHandheldConfig } from "./handheldManifest.mjs";
+
+const NOOP_LOGGER = { warn() {}, info() {}, debug() {}, error() {} };
 
 /** Emulator asset lookup and save-state persistence operations. */
 export class EmulatorResourceService {
@@ -7,8 +10,13 @@ export class EmulatorResourceService {
   #saves;
   #loadConfig;
   #resolveGameRules;
+  #readHandheldConfig;
+  #logger;
 
-  constructor({ assetRepository, saveRepository, loadConfig, resolveGameRules }) {
+  constructor({
+    assetRepository, saveRepository, loadConfig, resolveGameRules,
+    readHandheldConfig = () => null, logger = NOOP_LOGGER,
+  }) {
     if (!isEmulatorAssetRepository(assetRepository)) {
       throw new Error('EmulatorResourceService requires assetRepository');
     }
@@ -25,6 +33,47 @@ export class EmulatorResourceService {
     this.#saves = saveRepository;
     this.#loadConfig = loadConfig;
     this.#resolveGameRules = resolveGameRules;
+    this.#readHandheldConfig = readHandheldConfig;
+    this.#logger = logger;
+  }
+
+  /**
+   * Handheld setup: per runner, the install files that exist on disk (with
+   * size and sha256) and the settings to write. Read per request, so an edited
+   * handheld.yml or a replaced APK applies on the next fetch. An app whose file
+   * is missing is left out: a handheld must never be offered a download that 404s.
+   * @returns {Promise<{ runners: { id, apps: { package, abi, version, file, bytes, sha256 }[], settings }[] }>}
+   */
+  async getHandheldManifest() {
+    const runners = normalizeHandheldConfig(this.#readHandheldConfig(), { logger: this.#logger });
+    if (runners.length > 0 && typeof this.#assets.describeHandheldFile !== 'function') {
+      this.#logger.warn('emulator.handheld.no_file_store', {});
+      return { runners: runners.map((r) => ({ ...r, apps: [] })) };
+    }
+    const out = [];
+    for (const runner of runners) {
+      const apps = [];
+      for (const app of runner.apps) {
+        const info = await this.#assets.describeHandheldFile({ runner: runner.id, file: app.file });
+        if (!info) {
+          this.#logger.warn('emulator.handheld.app_missing', { runner: runner.id, package: app.package, abi: app.abi, file: app.file });
+          continue;
+        }
+        apps.push({ ...app, bytes: info.bytes, sha256: info.sha256 });
+      }
+      out.push({ id: runner.id, apps, settings: runner.settings });
+    }
+    return { runners: out };
+  }
+
+  /** A runner's install file as a range resource; ENOENT when absent. */
+  getHandheldFileResource({ runner, file }) {
+    if (typeof this.#assets.getHandheldFileResource !== 'function') {
+      const error = new Error('no handheld file store');
+      error.code = 'ENOENT';
+      throw error;
+    }
+    return this.#assets.getHandheldFileResource({ runner, file });
   }
 
   getEngineResource(assetId) {

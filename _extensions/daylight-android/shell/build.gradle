@@ -182,6 +182,46 @@ def mergedManifestChecks = catalog.devices().collect { d ->
 }
 tasks.named('check') { dependsOn mergedManifestChecks }
 
+// Each device's gameCores: (buildSrc DeviceSpec) packed into its APK as
+// lib<core>_libretro_android.so per ABI, from the household's core folder (the media mount's
+// emulation/_handheld/retroarch/cores, laid out <abi>/<core>_libretro_android.so), named by
+// -PgameCores or $DAYLIGHT_GAME_CORES_DIR. Installed unpacked (legacy packaging), so each is a
+// file in the app's library folder that RetroArch can load: GameLaunchActivity passes that path.
+def gameCoresRoot = project.findProperty('gameCores') ?: System.getenv('DAYLIGHT_GAME_CORES_DIR')
+catalog.devices().findAll { !it.gameCores.isEmpty() }.each { d ->
+    def out = new File(buildDir, "generated/gamecores/${d.id}")
+    def pack = tasks.create("pack${d.id.capitalize()}GameCores") {
+        inputs.property('cores', d.gameCores.join(','))
+        inputs.property('abis', d.gameCoreAbis.join(','))
+        if (gameCoresRoot && new File(gameCoresRoot.toString()).isDirectory()) inputs.dir(gameCoresRoot.toString())
+        outputs.dir out
+        doLast {
+            if (!gameCoresRoot) {
+                throw new GradleException("device '${d.id}' packs gameCores: set DAYLIGHT_GAME_CORES_DIR or -PgameCores " +
+                        "to the folder holding <abi>/<core>_libretro_android.so (emulation/_handheld/retroarch/cores)")
+            }
+            project.delete(out)
+            d.gameCoreAbis.each { abi ->
+                d.gameCores.each { core ->
+                    def src = new File(new File(gameCoresRoot.toString(), abi), "${core}_libretro_android.so")
+                    if (!src.isFile()) throw new GradleException("gameCores for '${d.id}': ${abi}/${src.name} is not in the core folder")
+                    def dst = new File(new File(out, abi), "lib${core}_libretro_android.so")
+                    dst.parentFile.mkdirs()
+                    java.nio.file.Files.copy(src.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+        }
+    }
+    android.sourceSets.getByName(d.id).jniLibs.srcDir out
+    tasks.matching { it.name.contains(d.id.capitalize()) && it.name.contains('JniLib') && it.name != pack.name }.all { it.dependsOn pack }
+}
+androidComponents {
+    onVariants(selector().all()) { v ->
+        def d = catalog.devices().find { it.id == v.flavorName }
+        if (d != null && !d.gameCores.isEmpty()) v.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
+
 // A device build without a control token would install an API nobody can reach.
 catalog.devices().each { d ->
     tasks.matching { it.name ==~ "pre${d.id.capitalize()}(Debug|Release)Build" }.all {

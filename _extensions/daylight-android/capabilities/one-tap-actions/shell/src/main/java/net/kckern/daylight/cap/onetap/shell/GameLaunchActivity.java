@@ -26,6 +26,13 @@ import android.widget.Toast;
  * (com.retroarch.ra32 or com.retroarch.aarch64) when that one is installed; else the other,
  * with the core and config paths moved to its folders, so a shortcut made for one build
  * still starts the game where only the other is installed.
+ *
+ * Two things the device holds itself win over RetroArch's own, so nothing has to be set up
+ * inside RetroArch: a core packed into this APK (the device file's gameCores, unpacked in this
+ * app's library folder as lib<core>_libretro_android.so) is passed as LIBRETRO, and the config
+ * the Games tab writes from home's handheld setup (retroarch.cfg in the games folder, where
+ * games.runnerConfig is on) as CONFIGFILE. Both are looked up at each start, so a shortcut
+ * pinned before an update still finds them.
  */
 public final class GameLaunchActivity extends Activity {
     static final String RETROARCH = "com.retroarch.ra32";
@@ -66,6 +73,10 @@ public final class GameLaunchActivity extends Activity {
             String v = from.getStringExtra(key);
             if (v != null) game.putExtra(key, "ROM".equals(key) ? v : moved(v, named, retroArch));
         }
+        String packed = packedCore(from.getStringExtra("LIBRETRO"));
+        if (packed != null) game.putExtra("LIBRETRO", packed);
+        java.io.File config = new java.io.File(gamesFolder(), CONFIG_FILE);
+        if (config.isFile()) game.putExtra("CONFIGFILE", config.getPath());
         if (sameGame) {
             // Back to where it was left; a RetroArch no longer running starts it again from the extras.
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -95,6 +106,35 @@ public final class GameLaunchActivity extends Activity {
         } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
             return false;
         }
+    }
+
+    static final String CONFIG_FILE = "retroarch.cfg";
+
+    /** The core's file in this app's library folder when the APK packs it; null when it does not. */
+    private String packedCore(String libretro) {
+        String name = packedName(libretro);
+        String dir = getApplicationInfo().nativeLibraryDir;
+        if (name == null || dir == null) return null;
+        java.io.File f = new java.io.File(dir, name);
+        return f.isFile() ? f.getPath() : null;
+    }
+
+    /**
+     * The games folder (the payload's AndroidSurfaces.gameFilesDir): Download/Daylight from
+     * Android 11, where RetroArch can read it; this app's external files folder before.
+     */
+    private java.io.File gamesFolder() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Daylight");
+        }
+        return getExternalFilesDir(null);
+    }
+
+    /** lib<core>_libretro_android.so for a core path (any folder); null for anything else. Pure. */
+    static String packedName(String libretro) {
+        if (libretro == null) return null;
+        String base = libretro.substring(libretro.lastIndexOf('/') + 1);
+        return base.matches("[a-z0-9_]{1,40}_libretro_android\\.so") ? "lib" + base : null;
     }
 
     /** The builds in the order to try: the one named first. Pure. */

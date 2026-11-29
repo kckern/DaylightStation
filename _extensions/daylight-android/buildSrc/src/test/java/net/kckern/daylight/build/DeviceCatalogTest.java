@@ -238,6 +238,42 @@ public class DeviceCatalogTest {
         }
     }
 
+    // ── gameCores ─────────────────────────────────────────────────────────────
+
+    private File rootWithGames() throws Exception {
+        File root = root();
+        write(new File(root, "capabilities/one-tap-actions/capability.yml"), "entry: x.Y\n");
+        write(new File(root, "capabilities/one-tap-actions/payload/build.gradle"), "");
+        return root;
+    }
+
+    @Test public void readsTheGameCoresToPack() throws Exception {
+        File root = rootWithGames();
+        write(new File(root, "devices/portal.yml"), PORTAL.replace("[debug-tools]", "[debug-tools, one-tap-actions]")
+                + "gameCores: { abis: [arm64-v8a], cores: [snes9x, genesis_plus_gx] }\n");
+        DeviceSpec d = DeviceCatalog.load(root).device("portal");
+        assertEquals(java.util.Arrays.asList("snes9x", "genesis_plus_gx"), d.gameCores);
+        assertEquals(java.util.Arrays.asList("arm64-v8a"), d.gameCoreAbis);
+        write(new File(root, "devices/portal.yml"), PORTAL);
+        assertTrue(DeviceCatalog.load(root).device("portal").gameCores.isEmpty());
+    }
+
+    @Test public void rejectsGameCoresItCannotPack() throws Exception {
+        File root = rootWithGames();
+        String games = PORTAL.replace("[debug-tools]", "[debug-tools, one-tap-actions]");
+        String[][] cases = {
+            { games + "gameCores: { abis: [arm64-v8a] }\n", "needs both" },
+            { games + "gameCores: { abis: [x86], cores: [snes9x] }\n", "abi 'x86'" },
+            { games + "gameCores: { abis: [arm64-v8a], cores: [\"../evil\"] }\n", "must match" },
+            { PORTAL + "gameCores: { abis: [arm64-v8a], cores: [snes9x] }\n", "needs the 'one-tap-actions' capability" },
+        };
+        for (String[] c : cases) {
+            write(new File(root, "devices/portal.yml"), c[0]);
+            String m = message(() -> DeviceCatalog.load(root));
+            assertTrue(c[0] + " -> " + m, m.contains(c[1]));
+        }
+    }
+
     @Test public void rejectsAnUnknownForegroundServiceType() throws Exception {
         File root = root();
         write(new File(root, "devices/portal.yml"), PORTAL + "foregroundServiceTypes: [telepathy]\n");

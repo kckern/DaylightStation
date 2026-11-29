@@ -406,22 +406,35 @@ as the action's id and its outcome.
 
 ### Games tab
 
-A device with RetroArch installed (the buildbot's 32-bit `com.retroarch.ra32`, or its 64-bit
-`com.retroarch.aarch64` on a phone whose CPU runs 64-bit code only, such as a Snapdragon 8
-Gen 3), or with a `game:` action, has a Games tab in the bottom bar (the rail in a wide
-window), after Play. A game starts in the first of the two that is installed; a pinned
-game shortcut starts the build its core path was made for.
+A device has a Games tab in the bottom bar (the rail in a wide window), after Play, when
+RetroArch is installed, when its build packs game cores (`gameCores:` in the device file),
+or when it has a `game:` action. The tab lists the household's game library
+(`GET /api/v1/emulator/library`) on the systems RetroArch here has a core for (nes, snes,
+genesis, gb, gbc, gba; others, such as n64 or gamegear, are left out), grouped by system, as
+tiles of box art (at least 104 dp each: three across a phone, six on the tablet in
+landscape; the art is fitted whole, never cropped). The `game:` lines of the device's
+settings are listed in their system too.
 
-Downloaded ROMs are `roms/<system>/<game id>.<ext>` in this app's external files folder up to
-Android 10 (the game tablet). From Android 11 no other app can read that folder, so they go
-to `Download/Daylight/roms/` in shared storage instead, covers to `Download/Daylight/boxart/`:
-the app creates and deletes its own files there without a permission, and RetroArch
-(targetSdk 28, storage granted at install with `adb install -g`) reads them. A reinstall that
-changes the signing key leaves the old files there unowned; delete them by hand. It lists the household's game library (`GET /api/v1/emulator/library`) on the
-systems RetroArch here has a core for (nes, snes, genesis, gb, gbc, gba; others, such as
-n64 or gamegear, are left out), grouped by system, as tiles of box art (at least 104 dp
-each: three across a phone, six on the tablet in landscape; the art is fitted whole, never cropped). The `game:`
-lines of the device's settings are listed in their system too.
+**RetroArch, set up from home, with no adb.** Games play in libretro's buildbot RetroArch,
+never the Play Store one (it cannot be granted storage): the 32-bit `com.retroarch.ra32`,
+or the 64-bit `com.retroarch.aarch64` on a phone whose CPU runs 64-bit code only, such as a
+Snapdragon 8 Gen 3. A game starts in the first of the two that is installed. The emulator
+sits behind `EmulatorRunner` in the payload (RetroArch is `RetroArchRunner`); home's side
+is runner-neutral (`GET /api/v1/emulator/handheld`, from `handheld.yml`; see
+[Handheld setup](../gaming/emulator-resilience.md#handheld-setup)).
+
+| Piece | Where it comes from |
+|---|---|
+| The app | Where RetroArch is missing, the tab shows **Install RetroArch** with home's copy for this device's CPU. The payload downloads it into the app's cache (size and SHA-256 checked against home's answer) and the shell's `EmulatorInstallActivity` installs it through `PackageInstaller`; Android asks the owner to confirm, and the first time to allow "Install unknown apps" for Daylight. |
+| The cores | Packed into the APK by the device file's `gameCores:` (the phone: fceumm, snes9x, genesis_plus_gx, gambatte, mgba for arm64-v8a), unpacked on install in the app's library folder as `lib<core>_libretro_android.so`. `GameLaunchActivity` hands RetroArch that file as `LIBRETRO` at each start, so nothing is installed inside RetroArch. A build without the core falls back to RetroArch's own core folder. |
+| The settings | With `games.runnerConfig: true` (the phone), each list that reaches home writes `retroarch.cfg` in the games folder from home's settings (only when the text changed; a value with a quote or a line break is left out), and games start with it as `CONFIGFILE`. RetroArch's defaults fill every other key. Off by default, so the game tablet keeps its hand-tuned config (bezels, shaders); turning it off deletes the written file. |
+
+Downloaded ROMs are `roms/<system>/<game id>.<ext>` and covers `boxart/<id>.<ext>` in the
+games folder: this app's external files folder up to Android 10 (the game tablet), and
+`Download/Daylight/` from Android 11, where no other app can read the app's own folder. The
+app creates and deletes its own files there without a permission, and RetroArch (targetSdk
+28, storage granted) reads them. A reinstall that changes the signing key leaves the old
+files there unowned; delete them by hand.
 
 | Tile | Tap | Long press |
 |---|---|---|

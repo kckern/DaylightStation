@@ -25,6 +25,14 @@ public class GameLaunchActivityTest {
         assertEquals("com.retroarch.ra32", GameLaunchActivity.retroArchFor(null));
     }
 
+    @Test public void aPackedCoreIsFoundByTheCoresFileName() {
+        assertEquals("libsnes9x_libretro_android.so", GameLaunchActivity.packedName("/data/user/0/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+        assertEquals("libgenesis_plus_gx_libretro_android.so", GameLaunchActivity.packedName("/x/genesis_plus_gx_libretro_android.so"));
+        assertNull(GameLaunchActivity.packedName("/x/../evil.so"));
+        assertNull(GameLaunchActivity.packedName("/x/Snes9x_libretro_android.so"));
+        assertNull(GameLaunchActivity.packedName(null));
+    }
+
     @Test public void aShortcutForOneBuildStartsTheOtherWithItsFolders() {
         assertArrayEquals(new String[] { "com.retroarch.aarch64", "com.retroarch.ra32" }, GameLaunchActivity.preferring("com.retroarch.aarch64"));
         assertArrayEquals(new String[] { "com.retroarch.ra32", "com.retroarch.aarch64" }, GameLaunchActivity.preferring("com.retroarch.ra32"));

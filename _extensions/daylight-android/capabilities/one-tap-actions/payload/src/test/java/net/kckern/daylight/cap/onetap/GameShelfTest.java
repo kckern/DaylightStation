@@ -41,11 +41,15 @@ public class GameShelfTest {
     private volatile boolean coverMissing;
     private final List<String> fetched = Collections.synchronizedList(new ArrayList<String>());
     private final List<String> asked = Collections.synchronizedList(new ArrayList<String>());
+    /** Home's handheld setup; null answers 404, like a home without the route. */
+    private volatile String handheld;
+    private static final byte[] APK = { 'P', 'K', 3, 4, 9, 9, 9, 9 };
 
     private final Http http = new Http() {
         @Override public Reply get(String url) throws IOException {
             asked.add(url);
             if (homeDown) throw new IOException("no route to host");
+            if (url.endsWith(HandheldSetup.PATH)) return handheld == null ? new Reply(404, "{}") : new Reply(200, handheld);
             return new Reply(200, GameLibraryTest.LIBRARY);
         }
         @Override public Reply postJson(String url, String json) { throw new AssertionError("no POST"); }
@@ -55,6 +59,10 @@ public class GameShelfTest {
     private final GameFetch fetch = (url, dest, limit, progress) -> {
         fetched.add(url);
         if (homeDown) throw new java.net.ConnectException("refused");
+        if (url.contains("/handheld/files/")) {
+            try (FileOutputStream out = new FileOutputStream(dest)) { out.write(APK); }
+            return new GameFetch.Fetched(APK.length, "application/vnd.android.package-archive");
+        }
         boolean cover = url.endsWith("/cover");
         if (cover && coverMissing) throw new GameFetch.Refused(404);
         if (!cover && romStatus != 200) throw new GameFetch.Refused(romStatus);
@@ -113,7 +121,7 @@ public class GameShelfTest {
 
     @Test public void theListIsTheLibraryOnTheSupportedSystemsEachAvailable() throws Exception {
         JSONObject l = list();
-        assertEquals("[https://home.example/api/v1/emulator/library]", asked.toString());
+        assertEquals("[https://home.example/api/v1/emulator/library, https://home.example/api/v1/emulator/handheld]", asked.toString());
         assertFalse(l.has("offline"));
         assertEquals(5, l.getJSONArray("games").length());
         JSONObject red = game(l, "g-gb-pokemon-red");
@@ -249,5 +257,102 @@ public class GameShelfTest {
         File f = tmp.newFile();
         try (FileOutputStream out = new FileOutputStream(f)) { out.write(b); }
         return f;
+    }
+
+    // ── the emulator app and its config ────────────────────────────────────────
+
+    private String handheldAnswer(String sha) throws Exception {
+        return new JSONObject().put("runners", new JSONArray().put(new JSONObject().put("id", "retroarch")
+                .put("apps", new JSONArray()
+                        .put(new JSONObject().put("package", "com.retroarch.aarch64").put("abi", "arm64-v8a").put("version", "1.22.2")
+                                .put("url", "/api/v1/emulator/handheld/files/retroarch/RetroArch_aarch64.apk").put("bytes", APK.length).put("sha256", sha))
+                        .put(new JSONObject().put("package", "com.evil.app").put("abi", "arm64-v8a").put("version", "1")
+                                .put("url", "/api/v1/emulator/handheld/files/retroarch/evil.apk").put("bytes", 1)))
+                .put("settings", new JSONObject().put("video_driver", "gl").put("autosave_interval", 10)
+                        .put("bad\"key", "x").put("menu_driver", "glui\"\ninput_x = \"y")))).toString();
+    }
+
+    @Test public void theListSaysTheEmulatorIsMissingAndWhatHomeOffersForThisCpu() throws Exception {
+        launcher.abis.add("arm64-v8a");
+        handheld = handheldAnswer("");
+        JSONObject runner = list().getJSONObject("runner");
+        assertEquals("retroarch", runner.getString("id"));
+        assertFalse(runner.getBoolean("installed"));
+        assertEquals("1.22.2", runner.getJSONObject("offer").getString("version"));
+        launcher.installed.add("com.retroarch.aarch64");
+        runner = list().getJSONObject("runner");
+        assertTrue(runner.getBoolean("installed"));
+        assertEquals("com.retroarch.aarch64", runner.getString("package"));
+        assertFalse(runner.has("offer"));
+    }
+
+    @Test public void onlyTheRunnersOwnBuildsAreOfferedAndOnlyForThisCpu() throws Exception {
+        HandheldSetup s = HandheldSetup.parse(handheldAnswer(""), RetroArchRunner.INSTANCE);
+        assertEquals(1, s.apps.size());
+        assertEquals("com.retroarch.aarch64", s.apps.get(0).packageName);
+        assertNull(s.appFor(java.util.Arrays.asList("armeabi-v7a")));
+        assertEquals("com.retroarch.aarch64", s.appFor(java.util.Arrays.asList("x86_64", "arm64-v8a")).packageName);
+        assertSame(HandheldSetup.NONE, HandheldSetup.parse("not json", RetroArchRunner.INSTANCE));
+    }
+
+    @Test public void theConfigIsWrittenOnlyWhereTheSettingIsOnAndNeverWithAnInjectedLine() throws Exception {
+        handheld = handheldAnswer("");
+        File cfg = new File(files, RetroArchRunner.CONFIG_FILE);
+        list();
+        assertFalse("off by default", cfg.exists());
+        core.settings().set(OneTapActionsCapability.RUNNER_CONFIG, true);
+        list();
+        String text = new String(java.nio.file.Files.readAllBytes(cfg.toPath()), "UTF-8");
+        assertTrue(text, text.contains("video_driver = \"gl\"\n"));
+        assertTrue(text, text.contains("autosave_interval = \"10\"\n"));
+        assertFalse(text, text.contains("menu_driver"));
+        assertFalse(text, text.contains("input_x"));
+        assertFalse(text, text.contains("bad"));
+        core.settings().set(OneTapActionsCapability.RUNNER_CONFIG, false);
+        list();
+        assertFalse("a written config goes when the setting is turned off", cfg.exists());
+    }
+
+    private JSONObject installRunner() throws Exception {
+        assertTrue(games(new JSONObject().put("op", "install-runner")).getBoolean("started"));
+        long until = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < until) {
+            JSONArray jobs = games(new JSONObject().put("op", "status")).getJSONArray("jobs");
+            for (int i = 0; i < jobs.length(); i++) {
+                JSONObject j = jobs.getJSONObject(i);
+                if (GameShelf.RUNNER_JOB.equals(j.getString("id")) && ("done".equals(j.getString("state")) || "failed".equals(j.getString("state")))) return j;
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("the app download never finished");
+    }
+
+    @Test public void theEmulatorAppDownloadsIntoTheCacheAndIsCheckedAgainstHomesDigest() throws Exception {
+        launcher.abis.add("arm64-v8a");
+        launcher.appCache = tmp.newFolder("cache");
+        File probe = tmp.newFile();
+        java.nio.file.Files.write(probe.toPath(), APK);
+        handheld = handheldAnswer(GameShelf.sha256(probe));
+        list();
+        JSONObject done = installRunner();
+        assertEquals("done", done.getString("state"));
+        assertEquals(new File(launcher.appCache, GameShelf.RUNNER_APK).getPath(), done.getString("file"));
+        assertTrue(fetched.contains("https://home.example/api/v1/emulator/handheld/files/retroarch/RetroArch_aarch64.apk"));
+
+        handheld = handheldAnswer("0000000000000000000000000000000000000000000000000000000000000000");
+        list();
+        JSONObject bad = installRunner();
+        assertEquals("failed", bad.getString("state"));
+        assertEquals("The download did not match what home offered", bad.getString("error"));
+    }
+
+    @Test public void noOfferMeansNoDownload() throws Exception {
+        list();
+        try {
+            games(new JSONObject().put("op", "install-runner"));
+            fail("expected a refusal");
+        } catch (Exception refused) {
+            assertTrue(String.valueOf(refused.getMessage()), String.valueOf(refused.getMessage()).contains("no RetroArch"));
+        }
     }
 }
