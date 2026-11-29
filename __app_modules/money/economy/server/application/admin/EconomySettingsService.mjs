@@ -1,0 +1,107 @@
+/**
+ * Admin settings for the household market (the `market:` block of the
+ * economy config). One draft at a time: each area edit is applied to the
+ * draft, validated and previewed; Save writes it to the config file (with a
+ * history copy), reloads config and clears the draft; Rollback writes an older
+ * copy back the same way.
+ *
+ * A draft remembers the revision it was started from. If the file changed
+ * since (a hand edit or another save), the next edit starts again from the
+ * live market, and saving the old draft fails with STALE_DRAFT from the writer.
+ *
+ * Deps (all injected): writer { read, writeMarket, history, readHistory },
+ * reload(), draftStore { read, write, clear }, resolve (resolveMarketConfig),
+ * preview(resolvedConfig) → { rates, prices }, logger, clock.
+ */
+import { applyAreaPatch, diffKeys } from '../../domain/market/settingsDraft.mjs';
+
+const fail = (code, message, details) => Object.assign(new Error(message), { code, ...(details ? { details } : {}) });
+
+export class EconomySettingsService {
+  #writer; #reload; #drafts; #resolve; #preview; #logger; #clock;
+
+  constructor({ writer, reload, draftStore, resolve, preview, logger, clock = () => Date.now() }) {
+    if (!writer || !draftStore || !resolve || !preview) throw new Error('EconomySettingsService needs writer, draftStore, resolve and preview');
+    this.#writer = writer;
+    this.#reload = reload || (() => {});
+    this.#drafts = draftStore;
+    this.#resolve = resolve;
+    this.#preview = preview;
+    this.#logger = logger || { info() {}, warn() {} };
+    this.#clock = clock;
+  }
+
+  #live() {
+    const { revision, doc } = this.#writer.read();
+    return { revision, market: doc?.market || {} };
+  }
+
+  /** The stored draft, only if it was started from `revision`. */
+  #currentDraft(revision) {
+    const d = this.#drafts.read();
+    return d && d.baseRevision === revision ? d : null;
+  }
+
+  get() {
+    const { revision, market } = this.#live();
+    const { valid, errors, defaultsUsed } = this.#resolve(market);
+    const draft = this.#drafts.read();
+    return { revision, market, resolved: { valid, errors, defaultsUsed }, draft: draft ? { ...draft, stale: draft.baseRevision !== revision } : null };
+  }
+
+  draft({ area, patch, actor }) {
+    const { revision, market: live } = this.#live();
+    const existing = this.#currentDraft(revision);
+    const market = applyAreaPatch(existing ? existing.market : live, area, patch);
+    const resolved = this.#resolve(market);
+    const areas = [...new Set([...(existing?.areas || []), area])];
+    this.#drafts.write({ baseRevision: revision, market, areas, actor, at: new Date(this.#clock()).toISOString() });
+    const changed = diffKeys(live, market);
+    this.#logger.debug?.('economy.admin.settings.drafted', { actor, area, valid: resolved.valid, changed });
+    return {
+      valid: resolved.valid,
+      errors: resolved.errors,
+      preview: resolved.valid ? this.#preview(resolved.config) : null,
+      changed,
+    };
+  }
+
+  discard() {
+    this.#drafts.clear();
+  }
+
+  save({ actor }) {
+    const draft = this.#drafts.read();
+    if (!draft) throw fail('NO_DRAFT', 'there is no draft to save');
+    const resolved = this.#resolve(draft.market);
+    if (!resolved.valid) throw fail('CONFIG_INVALID', 'the draft has errors', { errors: resolved.errors });
+    const { market: live } = this.#live();
+    const changed = diffKeys(live, draft.market);
+    const { revision, historyNumber } = this.#writer.writeMarket({
+      market: draft.market,
+      baseRevision: draft.baseRevision,
+      actor,
+      summary: changed.slice(0, 8).join(', ') || 'no changes',
+    });
+    this.#reload();
+    this.#drafts.clear();
+    this.#logger.info('economy.admin.settings.saved', { actor, revision, changed });
+    return { revision, historyNumber, changed };
+  }
+
+  rollback({ n, actor }) {
+    const market = this.#writer.readHistory(n);
+    const resolved = this.#resolve(market);
+    if (!resolved.valid) throw fail('CONFIG_INVALID', `saved copy ${n} has errors`, { errors: resolved.errors });
+    const { revision: baseRevision } = this.#live();
+    const { revision, historyNumber } = this.#writer.writeMarket({ market, baseRevision, actor, summary: `rollback to ${n}` });
+    this.#reload();
+    this.#drafts.clear();
+    this.#logger.info('economy.admin.settings.rolledBack', { actor, n, revision, historyNumber });
+    return { revision, historyNumber };
+  }
+
+  history() {
+    return this.#writer.history();
+  }
+}

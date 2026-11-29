@@ -1,0 +1,122 @@
+// @vitest-environment node
+import { describe, it, expect, vi } from 'vitest';
+import { EconomySettingsService } from './EconomySettingsService.mjs';
+import { resolveMarketConfig } from '../../domain/market/config.mjs';
+
+const LIVE = { mode: 'dry-run', quote_ttl_ms: 120000 };
+
+function fakes(initial = LIVE) {
+  let rev = 1;
+  let market = structuredClone(initial);
+  const copies = [];
+  const writer = {
+    read: () => ({ text: '', revision: `r${rev}`, doc: { mode: 'live', market: structuredClone(market) } }),
+    writeMarket: vi.fn(({ market: m, baseRevision, actor, summary }) => {
+      if (baseRevision !== `r${rev}`) throw Object.assign(new Error('stale'), { code: 'STALE_DRAFT' });
+      copies.push({ market: structuredClone(market), actor, summary });
+      market = structuredClone(m); rev += 1;
+      return { revision: `r${rev}`, historyNumber: copies.length };
+    }),
+    history: () => copies.map((c, i) => ({ n: i + 1, actor: c.actor, summary: c.summary })).reverse(),
+    readHistory: (n) => { if (!copies[n - 1]) throw Object.assign(new Error('none'), { code: 'NO_HISTORY' }); return structuredClone(copies[n - 1].market); },
+    bump: () => { rev += 1; },
+  };
+  let stored = null;
+  const draftStore = { read: () => stored, write: vi.fn((o) => { stored = structuredClone(o); }), clear: vi.fn(() => { stored = null; }) };
+  const reload = vi.fn();
+  const preview = vi.fn(() => ({ rates: [], prices: [] }));
+  const logger = { info: vi.fn(), warn: vi.fn() };
+  const svc = new EconomySettingsService({ writer, reload, draftStore, resolve: resolveMarketConfig, preview, logger, clock: () => Date.parse('2026-11-29T10:00:00Z') });
+  return { svc, writer, draftStore, reload, preview, logger, stored: () => stored };
+}
+
+describe('EconomySettingsService', () => {
+  it('get returns the live market, its validity and no draft', () => {
+    const { svc } = fakes();
+    const g = svc.get();
+    expect(g).toMatchObject({ revision: 'r1', market: LIVE, resolved: { valid: true, errors: [] }, draft: null });
+    expect(g.resolved.defaultsUsed).toContain('currencies');
+  });
+  it('draft stores the patched market and returns preview, validity and the changed keys', () => {
+    const { svc, preview, stored } = fakes();
+    const r = svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    expect(r).toEqual({ valid: true, errors: [], preview: { rates: [], prices: [] }, changed: ['mode'] });
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(stored()).toMatchObject({ baseRevision: 'r1', market: { mode: 'live', quote_ttl_ms: 120000 }, areas: ['plumbing'], actor: 'grown-up' });
+    const r2 = svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 60000 }, actor: 'grown-up' });
+    expect(r2.changed).toEqual(['mode', 'quote_ttl_ms']);
+    svc.draft({ area: 'money', patch: { week: {} }, actor: 'grown-up' });
+    expect(stored().areas).toEqual(['plumbing', 'money']);
+    expect(svc.get().draft).toMatchObject({ stale: false, market: { quote_ttl_ms: 60000 } });
+  });
+  it('an invalid draft has no preview and cannot be saved', () => {
+    const { svc, preview, writer } = fakes();
+    const r = svc.draft({ area: 'plumbing', patch: { mode: 'sideways' }, actor: 'grown-up' });
+    expect(r.valid).toBe(false);
+    expect(r.preview).toBeNull();
+    expect(r.errors[0].path).toBe('mode');
+    expect(preview).not.toHaveBeenCalled();
+    expect(() => svc.save({ actor: 'grown-up' })).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID', details: { errors: r.errors } }));
+    expect(writer.writeMarket).not.toHaveBeenCalled();
+  });
+  it('save writes once, reloads once, clears the draft and logs', () => {
+    const { svc, writer, reload, draftStore, logger } = fakes();
+    svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    const out = svc.save({ actor: 'grown-up' });
+    expect(out).toEqual({ revision: 'r2', historyNumber: 1, changed: ['mode'] });
+    expect(writer.writeMarket).toHaveBeenCalledTimes(1);
+    expect(writer.writeMarket.mock.calls[0][0]).toMatchObject({ baseRevision: 'r1', actor: 'grown-up', summary: 'mode', market: { mode: 'live' } });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(draftStore.clear).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith('economy.admin.settings.saved', { actor: 'grown-up', revision: 'r2', changed: ['mode'] });
+    expect(svc.get().market.mode).toBe('live');
+  });
+  it('save without a draft is NO_DRAFT', () => {
+    expect(() => fakes().svc.save({ actor: 'grown-up' })).toThrow(expect.objectContaining({ code: 'NO_DRAFT' }));
+  });
+  it('a stale draft surfaces STALE_DRAFT and keeps the draft', () => {
+    const { svc, writer, reload, stored } = fakes();
+    svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    writer.bump();
+    expect(() => svc.save({ actor: 'grown-up' })).toThrow(expect.objectContaining({ code: 'STALE_DRAFT' }));
+    expect(reload).not.toHaveBeenCalled();
+    expect(stored()).not.toBeNull();
+    expect(svc.get().draft.stale).toBe(true);
+  });
+  it('a draft on an older revision is dropped and rebuilt from the live market', () => {
+    const { svc, writer, stored } = fakes();
+    svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    writer.bump();
+    const r = svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 1000 }, actor: 'grown-up' });
+    expect(r.changed).toEqual(['quote_ttl_ms']);
+    expect(stored()).toMatchObject({ baseRevision: 'r2', areas: ['plumbing'] });
+  });
+  it('discard clears the draft', () => {
+    const { svc, draftStore } = fakes();
+    svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    svc.discard();
+    expect(draftStore.clear).toHaveBeenCalled();
+    expect(svc.get().draft).toBeNull();
+  });
+  it('rollback restores an older market, reloads and clears the draft', () => {
+    const { svc, writer, reload, draftStore, logger } = fakes();
+    svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    svc.save({ actor: 'grown-up' });
+    svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 5 }, actor: 'grown-up' });
+    const out = svc.rollback({ n: 1, actor: 'grown-up' });
+    expect(out).toEqual({ revision: 'r3', historyNumber: 2 });
+    expect(svc.get().market).toEqual(LIVE);
+    expect(writer.writeMarket.mock.calls[1][0].summary).toBe('rollback to 1');
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(draftStore.clear).toHaveBeenCalledTimes(2);
+    expect(logger.info).toHaveBeenLastCalledWith('economy.admin.settings.rolledBack', expect.objectContaining({ actor: 'grown-up', n: 1, revision: 'r3' }));
+    expect(svc.history().map((h) => h.n)).toEqual([2, 1]);
+  });
+  it('rollback refuses an invalid old copy', () => {
+    const { svc, writer } = fakes({ mode: 'sideways' });
+    svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    svc.save({ actor: 'grown-up' });
+    expect(() => svc.rollback({ n: 1, actor: 'grown-up' })).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID' }));
+    expect(writer.writeMarket).toHaveBeenCalledTimes(1);
+  });
+});
