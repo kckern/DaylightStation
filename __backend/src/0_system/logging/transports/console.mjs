@@ -9,10 +9,13 @@
  * @param {Object} options
  * @param {boolean} options.colorize - Enable ANSI colors (default: true)
  * @param {string} options.format - 'json' | 'pretty' (default: 'json')
+ * @param {boolean} options.viaConsole - Write through console.* instead of the
+ *   raw streams (default: under vitest). The runner then attributes the line to
+ *   its test, and `silent: 'passed-only'` keeps a passing run quiet.
  * @returns {Object} Transport object
  */
 export function createConsoleTransport(options = {}) {
-  const { colorize = true, format = 'json' } = options;
+  const { colorize = true, format = 'json', viaConsole = Boolean(process.env.VITEST) } = options;
 
   return {
     name: 'console',
@@ -22,9 +25,7 @@ export function createConsoleTransport(options = {}) {
         ? formatJson(event)
         : formatPretty(event, colorize);
 
-      // Under vitest, through console: the runner then attributes the line to
-      // its test, and `silent: 'passed-only'` keeps a passing run quiet.
-      if (process.env.VITEST) {
+      if (viaConsole) {
         (event.level === 'error' ? console.error : event.level === 'warn' ? console.warn : console.log)(output);
         return;
       }

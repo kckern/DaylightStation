@@ -46,9 +46,12 @@ test('list retains legacy population with absent destination roots and performs 
   const f = fixture(t);
   const expected = ['__backend/legacy.test.mjs', 'frontend/legacy.test.jsx', 'shared/legacy.test.js', 'tests/isolated/legacy.test.mjs', 'tests/unit/legacy.test.mjs'];
   for (const file of expected) f.put(file, vitest);
-  f.put('tests/unit/suite/jest.test.mjs', "describe('jest', () => {});");
-  assert.deepEqual(f.list(), expected);
-  assert.deepEqual(f.list(), expected);
+  // tests/unit/suite/ was Jest's until 2026-11-28. Jest is retired, so a
+  // bare-globals file there is vitest's like anywhere else.
+  f.put('tests/unit/suite/globals.test.mjs', "describe('globals', () => { test('x', () => {}); });");
+  const withSuite = [...expected, 'tests/unit/suite/globals.test.mjs'].sort();
+  assert.deepEqual(f.list(), withSuite);
+  assert.deepEqual(f.list(), withSuite);
 });
 
 test('list discovers destination server/browser tests exactly once and excludes other runners and symlinks', (t) => {
