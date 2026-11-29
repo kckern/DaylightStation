@@ -49,7 +49,9 @@ export class ISharedVideoSource {
    * Fetch the video under `name` (the share job id), reporting real progress.
    * @param {string} sourceId - As `recognize` returned it
    * @param {{ name: string, maxHeight?: number, onProgress?: (fraction: number) => void, onAttempt?: (attempt: { fetcher: string, n: number }) => void }} options
-   * @returns {Promise<{ kind: 'downloaded', title: string|null, duration: number|null, media: object }
+   * `durable`: the file is held somewhere that outlives the app's container (a deploy), so the share file
+   * index may keep it on disk; false or absent keeps it for this process only.
+   * @returns {Promise<{ kind: 'downloaded', title: string|null, duration: number|null, durable?: boolean, media: object }
    *   | { kind: 'failed', error: string, reason?: 'unavailable'|'too_large'|'stalled'|'cancelled'|'error' }>}
    */
   // eslint-disable-next-line no-unused-vars

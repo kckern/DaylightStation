@@ -33,13 +33,17 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 /** The stream as the route answers it: the stream proxy over Piped's url (the public resource of the descriptor). */
 const STREAM = /^\/api\/v1\/proxy\/stream\?src=https%3A%2F%2Fstream\.example%2F/;
 
-/** The fetch chain: fetches finish when told; what finished stays held (a fetcher's disk) across a "restart". */
-function fakeFetcher(held) {
+/**
+ * The fetch chain: fetches finish when told; what finished stays held across a "restart" (a deploy). By default
+ * it is the fetch service (`durable`: its storage outlives the app's container); `durable: false` is the app's own
+ * fetcher, whose temp folder a deploy wipes.
+ */
+function fakeFetcher(held, { durable = true } = {}) {
   const fetches = [];
   return {
     fetches,
     fetch: vi.fn((url, { name }) => new Promise((resolve) => {
-      fetches.push({ url, name, finish: () => { const media = { size: 3, mimeType: 'video/mp4', open: () => null }; held.set(name, media); resolve({ kind: 'downloaded', title: 'Fetched', duration: 60, media }); } });
+      fetches.push({ url, name, finish: () => { const media = { size: 3, mimeType: 'video/mp4', open: () => null }; held.set(name, media); resolve({ kind: 'downloaded', title: 'Fetched', duration: 60, durable, media }); } });
     })),
     stored: vi.fn(async (name) => (held.has(name) ? { title: 'Fetched', duration: 60, media: held.get(name) } : null)),
     cancel: vi.fn(async (name) => { held.delete(name); }),
@@ -47,8 +51,8 @@ function fakeFetcher(held) {
 }
 
 /** One app boot: everything in memory is new; the held files and the index file are what a restart keeps. */
-function boot({ held = new Map(), indexPath }) {
-  const fetcher = fakeFetcher(held);
+function boot({ held = new Map(), indexPath, durable = true }) {
+  const fetcher = fakeFetcher(held, { durable });
   const shared = new YouTubeSharedVideoSource({ fetcher, metadata: { ytdlp: { describePlaylist: async () => parsePlaylistInfo(real) } }, logger: quiet });
   const load = vi.fn(async () => ({ ok: true }));
   const handler = new PlaySharedVideo({
@@ -78,7 +82,7 @@ function boot({ held = new Map(), indexPath }) {
   return { handler, fetcher, piped, load, gateway, http: request(app) };
 }
 
-const tempIndex = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'share-canonical-')), 'index.json');
+const tempIndex = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'share-canonical-')), 'household', 'share', 'file-index.yml');
 
 describe('a shared video plays as youtube:<id>', () => {
   it('the screen is loaded with youtube:<id>; /play answers the stream until the file is there, then the file', async () => {
@@ -107,6 +111,18 @@ describe('a shared video plays as youtube:<id>', () => {
     expect(await second.handler.media(jobId)).toBe(held.get(jobId));   // the route the item names serves it
     expect(second.piped.getStreamInfo).not.toHaveBeenCalled();
     expect(second.fetcher.fetch).not.toHaveBeenCalled();
+  });
+
+  it('a file only the app\'s own temp folder held is not looked for after a deploy: the id streams', async () => {
+    const indexPath = tempIndex();
+    const first = boot({ indexPath, durable: false });
+    first.handler.accept({ url: `https://youtu.be/${VID}`, target: 'office' });
+    await flush();
+    first.fetcher.fetches[0].finish();
+    await flush();
+    expect((await first.http.get(`/api/v1/play/youtube:${VID}`).expect(200)).body.mediaUrl).toMatch(/^\/api\/v1\/share\/jobs\//);   // this process: the file
+    const second = boot({ indexPath });   // a deploy: a new container, the temp folder is gone
+    expect((await second.http.get(`/api/v1/play/youtube:${VID}`).expect(200)).body.mediaUrl).toMatch(STREAM);
   });
 
   it('sharing the same video again fetches nothing', async () => {

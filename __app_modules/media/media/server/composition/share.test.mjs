@@ -40,14 +40,17 @@ describe('createMediaShare', () => {
     const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
     dirs.push(dir);
     const youtube = { attachShare: vi.fn() };
+    // The index lives in the household data tree (it must survive a deploy), never in the container's temp folder.
+    const getHouseholdPath = vi.fn((rel) => join(dir, 'household', rel));
     const wired = createMediaShare({
-      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}), getHouseholdPath },
       contentRegistry: { register: () => {}, resolve: () => null, get: (name) => (name === 'youtube' ? youtube : null) },
       screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
       rootLogger: quiet(),
       env: { SHARE_LOCAL_DIR: dir },
     });
     try {
+      expect(getHouseholdPath).toHaveBeenCalledWith('share/file-index.yml');
       expect(youtube.attachShare).toHaveBeenCalledTimes(1);
       const { localFiles, lists } = youtube.attachShare.mock.calls[0][0];
       expect(typeof lists.read).toBe('function');

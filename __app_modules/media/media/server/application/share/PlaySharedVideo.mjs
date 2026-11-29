@@ -216,9 +216,9 @@ export class PlaySharedVideo {
   }
 
   /** The fetched file is recorded under the video, so a second share or a restart finds it again. */
-  #indexFile(job, { height = null, title = null, duration = null } = {}) {
+  #indexFile(job, { height = null, title = null, duration = null, durable = false } = {}) {
     if (!this.#fileIndex || !job?.sourceId || !job.provider) return;
-    try { this.#fileIndex.record({ provider: job.provider, sourceId: job.sourceId, name: job.id, height, title, duration }); } catch (error) {
+    try { this.#fileIndex.record({ provider: job.provider, sourceId: job.sourceId, name: job.id, height, title, duration, durable: durable === true }); } catch (error) {
       this.#logger.warn?.('share.file-index.record-failed', { jobId: job.id, error: String(error.message).slice(0, 120) });
     }
   }
@@ -968,7 +968,7 @@ export class PlaySharedVideo {
       if (now?.state === 'streaming' && now.quickstart) {
         if (result?.kind === 'downloaded') {
           this.#jobs.fileReady(job.id, { media: result.media, title: result.title, duration: result.duration, height: result.height });
-          this.#indexFile(now, { height: result.height, title: result.title, duration: result.duration });
+          this.#indexFile(now, { height: result.height, title: result.title, duration: result.duration, durable: result.durable });
           this.#logger.info?.('share.video.file-ready', { jobId: job.id, ms: this.#clock() - startedAt });
         } else {
           // A cancel we made already said so; any other end of the fetch is a failure of the FILE only.
@@ -980,7 +980,7 @@ export class PlaySharedVideo {
       if (now?.state !== 'downloading') return;
       if (result?.kind === 'downloaded') {
         this.#jobs.ready(job.id, { media: result.media, title: result.title, duration: result.duration });
-        this.#indexFile(now, { height: result.height, title: result.title, duration: result.duration });
+        this.#indexFile(now, { height: result.height, title: result.title, duration: result.duration, durable: result.durable });
         this.#logger.info?.('share.video.ready', { jobId: job.id, ms: this.#clock() - startedAt, duration: result.duration });
         return;
       }

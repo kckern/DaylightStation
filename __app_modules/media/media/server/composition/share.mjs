@@ -9,7 +9,8 @@
  *      mount, which is a synced folder)
  *   3. when neither fetches it: the source's own stream (`youtube:<id>`)
  * A share plays the video's own id (`youtube:<id>`, `youtube:list/<id>`): the file index
- * (`<share dir>/index.json`) and the share's list reader are attached to the `youtube:`
+ * (`household/share/file-index.yml` in the data tree, so it survives a deploy; only files
+ * the fetch service holds are written there) and the share's list reader are attached to the `youtube:`
  * content source here, so that id resolves to the fetched file while it is on disk.
  * Everything above takes ports.
  *
@@ -21,7 +22,6 @@ import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource, YOUTUBE_PROVIDER } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
 import { ShareFileIndex } from '#adapters/video/ShareFileIndex.mjs';
 import { shareQuery } from '../../../../../shared/contracts/media/shareRef.mjs';
-import path from 'node:path';
 import { fetchYouTubeOEmbed } from '#adapters/content/media/youtube/YouTubeOEmbed.mjs';
 import { fetchShareImage, probeShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
@@ -59,6 +59,12 @@ export function createShareScreens({ wakeAndLoadService, sessionControlService }
   };
 }
 
+/** The share file index in the household data tree, or null (memory only) when no household path is known. */
+export const SHARE_FILE_INDEX_FILE = 'share/file-index.yml';
+function fileIndexPath(configService) {
+  try { return configService.getHouseholdPath?.(SHARE_FILE_INDEX_FILE) || null; } catch { return null; }
+}
+
 function fetchServiceUrl(configService, env) {
   let url = null;
   try { url = configService.resolveServiceUrl?.('ytdlp_fetch') || null; } catch { url = null; }
@@ -85,8 +91,9 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     dir: shareDir,
     logger,
   });
-  // Which fetched file holds which video (beside the files: never the synced media mount).
-  const fileIndex = new ShareFileIndex({ path: path.join(shareDir, 'index.json'), logger });
+  // Which fetched file holds which video. Kept in the household data tree (beside share/config.yml), so it
+  // survives a deploy; only entries whose file outlives the container (the fetch service's) are written.
+  const fileIndex = new ShareFileIndex({ path: fileIndexPath(configService), logger });
   const fetcher = new FailoverVideoFetcher({ fetchers: [fetchService, local], logger });
   logger.info('share.fetchers', { fetchers: fetcher.names, service: serviceUrl ? 'configured' : 'none' });
 

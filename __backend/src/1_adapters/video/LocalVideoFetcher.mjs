@@ -56,7 +56,8 @@ export class LocalVideoFetcher {
       }
       const height = Number.isFinite(result.height) && result.height > 0 ? result.height : null;
       writeFile(this.#meta(name), JSON.stringify({ title: result.title ?? null, duration: result.duration ?? null, height }));
-      return { kind: 'downloaded', title: result.title ?? null, duration: result.duration ?? null, height, media: this.#media(name) };
+      // Not durable: container temp storage is gone after a deploy (the share file index keeps it in memory only).
+      return { kind: 'downloaded', title: result.title ?? null, duration: result.duration ?? null, height, durable: false, media: this.#media(name) };
     } finally {
       signal?.removeEventListener?.('abort', onAbort);
       this.#running.delete(name);

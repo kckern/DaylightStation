@@ -19,7 +19,7 @@ describe('LocalVideoFetcher', () => {
   it('fetches to its own folder and answers a media resource of the file', async () => {
     const f = new LocalVideoFetcher({ downloader: downloader(), dir, logger: { warn() {}, info() {} } });
     const out = await f.fetch('u', { name: 's000000000001', maxHeight: 720 });
-    expect(out).toMatchObject({ kind: 'downloaded', title: 'T', duration: 7 });
+    expect(out).toMatchObject({ kind: 'downloaded', title: 'T', duration: 7, durable: false });   // container temp storage: a deploy wipes it
     expect(out.media.size).toBe(11);
     expect(await f.stored('s000000000001')).toMatchObject({ title: 'T', duration: 7 });
   });
