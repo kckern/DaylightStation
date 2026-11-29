@@ -104,6 +104,15 @@ contract and the intro slot" in `__docs/reference/content/content-playback.md`):
   absence: the answer's `resumeShowsScene` (last played more than
   `scene.resume_after_hours`, default 6, ago) becomes the intro's `resumeOk`, and the
   scene covers the resume point instead.
+- **One scene per run of the same show.** The scene says where the content is
+  sourced from; for a run of episodes of one show that is already obvious, so only
+  the first opens with it. The answer carries `titleKey` (an episode's or season's
+  show), and the Player (`provenance/provenanceRun.js`, kept in sessionStorage so
+  a screen reload mid-run does not restart it) skips the scene when a title of the
+  same `titleKey` starts within the last play's length + 15 min of that play's
+  start (`provenance.run-continued`). Every play extends the run, so an evening of
+  one show shows the scene once; another show, or the same show later, opens with
+  it again.
 - **A restart replays it.** Once the scene is done (or was off for a resume), a seek
   from 10 s or later back to within 2 s of the top replays the scene as a fresh
   start: the video is held at the top for a new hold (`intro.replay`).

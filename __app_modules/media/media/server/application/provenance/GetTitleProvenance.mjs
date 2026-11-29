@@ -110,7 +110,7 @@ export class GetTitleProvenance {
     };
 
     const override = firstRule(rules.overrides, facts, canShow);
-    if (override) return this.#answer(rk, policy, { provider: override.provider, source: 'override', rule: override.rule });
+    if (override) return this.#answer(rk, policy, { titleKey: identity.key || rk, provider: override.provider, source: 'override', rule: override.rule });
 
     const key = identity.key || rk;
     record ||= await this.#store.get(key);
@@ -123,7 +123,7 @@ export class GetTitleProvenance {
     const offers = (record?.offers || []).map((o) => (o?.name ? { ...o, provider: providerIdFor(o.name, services) } : o));
     const ranked = rankOffers(offers, rules.priority, canShow);
     if (ranked) {
-      return this.#answer(rk, policy, {
+      return this.#answer(rk, policy, { titleKey: identity.key || rk,
         provider: ranked.offer.provider, source: 'availability', tier: ranked.group.name,
         name: ranked.offer.name, offerType: ranked.offer.type, checkedAt: record.checkedAt,
       });
@@ -134,11 +134,11 @@ export class GetTitleProvenance {
       if (!matchesWhen(rule.when, facts)) continue;
       if (rule.judge) {
         const picked = await this.#judge(rk, key, record, facts, policy, canShow);
-        if (picked) return this.#answer(rk, policy, { provider: picked, source: 'judge', rule, checkedAt: record?.checkedAt ?? null });
+        if (picked) return this.#answer(rk, policy, { titleKey: identity.key || rk, provider: picked, source: 'judge', rule, checkedAt: record?.checkedAt ?? null });
         continue;
       }
       const provider = pickProvider(rule, facts.key, canShow);
-      if (provider) return this.#answer(rk, policy, { provider, source: 'fallback', rule, checkedAt: record?.checkedAt ?? null });
+      if (provider) return this.#answer(rk, policy, { titleKey: identity.key || rk, provider, source: 'fallback', rule, checkedAt: record?.checkedAt ?? null });
     }
     return null;
   }
@@ -158,12 +158,15 @@ export class GetTitleProvenance {
     return this.#answer(contentId, policy, { provider: live.provider, source: 'live', name: live.label });
   }
 
-  #answer(rk, policy, { provider, source, tier = null, rule = null, name = null, offerType = null, checkedAt = null }) {
+  #answer(rk, policy, { provider, source, tier = null, rule = null, name = null, offerType = null, checkedAt = null, titleKey = null }) {
     const services = policy.services;
     // Smaller logos under the service's (config `secondary_logos`), those whose file exists.
     const secondary = secondaryLogosFor(provider, policy.secondary, services, (id) => this.#logos.has(id));
     return {
       ratingKey: rk,
+      // The title the answer is for: an episode's or season's show. The Player
+      // plays the scene once for a run of episodes of the same show.
+      titleKey: titleKey ?? rk,
       provider,
       name: providerLabel(provider, services, name),
       // The scene's line colour (config `services[].accent`), null = default.

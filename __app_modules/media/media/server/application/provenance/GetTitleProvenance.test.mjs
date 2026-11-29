@@ -88,7 +88,10 @@ describe('GetTitleProvenance', () => {
   it('records an episode under its show', async () => {
     const show = { key: '200', kind: 'show', title: 'Show', imdb: null, tmdb: '1396' };
     const { uc, availability, store } = build({ identity: show, sources: [{ name: 'Peacock', type: 'sub' }] });
-    expect((await uc.execute({ ratingKey: '201' })).provider).toBe('peacock');
+    const answer = await uc.execute({ ratingKey: '201' });
+    expect(answer.provider).toBe('peacock');
+    // The answer names the show it is for, so a run of its episodes shares one scene.
+    expect(answer).toMatchObject({ ratingKey: '201', titleKey: '200' });
     expect(availability.sources).toHaveBeenCalledWith('tv-1396');
     expect(Object.keys(store.data)).toEqual(['200']);
   });
