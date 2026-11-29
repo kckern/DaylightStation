@@ -47,9 +47,11 @@ describe('BuildAgenda makeup card', () => {
     expect(out.mintedTokens).toContain(record.token);
     expect(out.makeup).toEqual(MAKEUP);
     expect(() => validateDocument(out.document)).not.toThrow();
-    expect(out.document.blocks.some((b) => b.md === 'Makeup work: Mon Math, Wed English. Due Saturday night.')).toBe(true);
+    const list = out.document.blocks.find((b) => b.type === 'done_summary' && b.mark === 'none');
+    expect(list.label).toBe('Makeup work · 2 to do · due saturday night');
+    expect(list.entries.map((e) => [e.subject, e.aside])).toEqual([['Math', 'Mon'], ['English', 'Wed']]);
     const card = out.document.blocks.find((b) => b.type === 'scan_action' && b.action === record.token);
-    expect(card).toMatchObject({ label: 'Scan to print your makeup sheet', panelCode: record.accessCode });
+    expect(card).toMatchObject({ label: 'Scan to print your 2 makeup cards', panelCode: record.accessCode });
   });
 
   it('absent makeup: the agenda is byte-identical to one built without the feature', async () => {

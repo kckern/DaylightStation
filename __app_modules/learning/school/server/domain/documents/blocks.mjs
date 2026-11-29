@@ -354,6 +354,11 @@ const VALIDATORS = {
    */
   done_summary(raw, push) {
     if (!isNonEmptyString(raw.label)) push('done_summary label must be a non-empty string');
+    // `mark: 'none'` drops the tick: the agenda's makeup list reuses this
+    // strip for work still OWED, which a tick would call done.
+    if (raw.mark !== undefined && raw.mark !== 'check' && raw.mark !== 'none') {
+      push("done_summary mark must be 'check' or 'none' when present");
+    }
     if (!Array.isArray(raw.entries) || raw.entries.length === 0) {
       push('done_summary entries must be a non-empty array');
       return;
@@ -373,6 +378,10 @@ const VALIDATORS = {
       if (entry.percent !== undefined
           && (typeof entry.percent !== 'number' || !Number.isFinite(entry.percent))) {
         push(`done_summary entries[${i}].percent must be a finite number when present`);
+      }
+      // Right-aligned text in the percent's place (the makeup list's "MON TUE").
+      if (entry.aside !== undefined && !isNonEmptyString(entry.aside)) {
+        push(`done_summary entries[${i}].aside must be a non-empty string when present`);
       }
     });
   },

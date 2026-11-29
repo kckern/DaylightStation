@@ -47,9 +47,12 @@ const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
 const LONG_WEEKDAY = Object.freeze(['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
 const COUNT_WORD = Object.freeze(['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six']);
 
-const subjectName = (subject) => (isNonEmptyString(subject)
-  ? subject.trim()[0].toUpperCase() + subject.trim().slice(1)
-  : 'School');
+// A subject id is a slug (`social-studies`); paper says it in words.
+const subjectName = (subject) => {
+  if (!isNonEmptyString(subject)) return 'School';
+  const words = subject.trim().replace(/[-_]+/g, ' ');
+  return words[0].toUpperCase() + words.slice(1);
+};
 const shortWeekday = (day) => (typeof day === 'string' && ISO_DAY.test(day) ? SHORT_WEEKDAY[isoWeekday(day)] : null);
 
 /**
@@ -69,10 +72,56 @@ export function makeupBySubject(items) {
   return [...bySubject].map(([subject, days]) => ({ subject, days: days.sort() }));
 }
 
-/** `Due Saturday night`, from the makeup deadline's ISO date. */
-export function makeupDueLine(deadline) {
+/**
+ * `Due Saturday night`, from the makeup deadline's ISO date — or `Due tonight`
+ * when the sheet prints ON the deadline (`today`, the local ISO day it prints).
+ * "Due Saturday night" read on Saturday morning undersells it.
+ */
+export function makeupDueLine(deadline, today = null) {
+  if (typeof deadline === 'string' && ISO_DAY.test(deadline) && deadline === today) return 'Due tonight';
   const weekday = typeof deadline === 'string' && ISO_DAY.test(deadline) ? LONG_WEEKDAY[isoWeekday(deadline)] : null;
   return weekday ? `Due ${weekday} night` : 'Due this week';
+}
+
+/** The local ISO day an injected `generatedAt` falls on, or null. Pure. */
+export function localIsoDay(iso, timeZone = 'UTC') {
+  if (!isNonEmptyString(iso)) return null;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  try {
+    // en-CA formats a date as YYYY-MM-DD.
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+      .format(new Date(ms));
+    return ISO_DAY.test(day) ? day : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The agenda's makeup list (2026-11-28 redesign): one row per SUBJECT, each
+ * with its shelf icon and the missed days on the right, under a head that
+ * counts what is owed and says when. It replaced a single comma run
+ * ("Mon English, Mon Math, …") that printed 19 items as a six-line wall of
+ * body text, ordered by day while the sheet it points to is ordered by
+ * subject. Drawn by the same `done_summary` strip as "Done today", with no
+ * tick (`mark: 'none'`): nothing here is done.
+ * @returns {object|null} a `done_summary` block, or null when nothing is owed
+ */
+export function makeupListBlock(items, { deadline = null, today = null } = {}) {
+  const groups = makeupBySubject(items);
+  if (!groups.length) return null;
+  const owed = groups.reduce((sum, group) => sum + group.days.length, 0);
+  return {
+    type: 'done_summary',
+    mark: 'none',
+    label: `Makeup work · ${owed} to do · ${makeupDueLine(deadline, today).toLowerCase()}`,
+    entries: groups.map(({ subject, days }) => ({
+      subject: subjectName(subject),
+      icon: subject,
+      aside: days.map(shortWeekday).filter(Boolean).join(' '),
+    })),
+  };
 }
 
 /** `Mon, Wed`: the short weekday of each ISO day given. */
@@ -989,11 +1038,19 @@ export function agendaDocument({
   // MAKEUP: one card, after the curriculum verdict above, so owed-from-earlier
   // work never turns "All done today" into "Done today" (today IS done) and
   // never crowds today's lessons. The sheet it prints carries the lessons.
-  const makeupLine = makeup && isNonEmptyString(makeup.token) ? makeupSummary(makeup.items) : '';
-  if (makeupLine) {
-    blocks.push(text(`Makeup work: ${makeupLine}. ${makeupDueLine(makeup.deadline)}.`));
+  const makeupList = makeup && isNonEmptyString(makeup.token)
+    ? makeupListBlock(makeup.items, { deadline: makeup.deadline, today: localIsoDay(generatedAt, timeZone) })
+    : null;
+  if (makeupList) {
+    blocks.push(makeupList);
     // `accessCode` keeps `plainScanAction`'s tri-state: undefined makes no claim.
-    blocks.push(...plainScanAction(makeup.token, 'Scan to print your makeup sheet', makeup.accessCode));
+    // The label says what comes out of the printer: one card per subject.
+    const cards = makeupList.entries.length;
+    blocks.push(...plainScanAction(
+      makeup.token,
+      cards === 1 ? 'Scan to print your makeup card' : `Scan to print your ${cards} makeup cards`,
+      makeup.accessCode,
+    ));
   }
 
   if (!shelfPrintedAsSection
@@ -1061,7 +1118,7 @@ export function makeupDocument({
   items = [], deadline = null, tokensBySubject = {}, accessCodesByToken = {},
 } = {}) {
   const blocks = [];
-  const due = makeupDueLine(deadline);
+  const due = makeupDueLine(deadline, localIsoDay(generatedAt, timeZone));
   blocks.push(text('## MAKEUP WORK'));
   blocks.push(text(`${due}. Each lesson counts for the day you missed.`));
   const groups = makeupBySubject(items);

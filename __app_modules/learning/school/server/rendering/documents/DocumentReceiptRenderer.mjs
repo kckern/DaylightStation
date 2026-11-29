@@ -557,7 +557,9 @@ export function createDocumentReceiptRenderer({
           const icon = entry.icon ? await iconPng(entry.icon) : null;
           ctx.font = theme.fonts.eyebrow;
           const subject = String(entry.subject).toUpperCase();
-          const percent = Number.isFinite(entry.percent) ? `${Math.round(entry.percent)}%` : null;
+          const percent = Number.isFinite(entry.percent)
+            ? `${Math.round(entry.percent)}%`
+            : (typeof entry.aside === 'string' && entry.aside.trim() ? entry.aside.trim().toUpperCase() : null);
           ctx.font = theme.fonts.code;
           const titleIndent = done.iconSize + done.iconGap;
           const titleLines = (entry.titles ?? []).flatMap(
@@ -571,6 +573,7 @@ export function createDocumentReceiptRenderer({
         ops.push({
           kind: 'done-summary',
           label: String(block.label).toUpperCase(),
+          mark: block.mark === 'none' ? 'none' : 'check',
           entries,
           heightPx: done.ruleWidth + done.ruleGap + done.labelHeight
             + entries.reduce((sum, entry) => sum + entry.heightPx, 0) + done.padBottom,
@@ -968,20 +971,24 @@ export function createDocumentReceiptRenderer({
         // splitting the line box hangs the mark visibly high.
         const markY = labelY + textOpticalCenter(ctx, theme.fonts.eyebrow, op.label)
           - done.markSize / 2;
-        ctx.save();
-        ctx.strokeStyle = theme.colors.text;
-        ctx.lineWidth = done.markStrokeWidth;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x + done.markInset, markY + done.markSize * 0.55);
-        ctx.lineTo(x + done.markSize * 0.42, markY + done.markSize - done.markInset);
-        ctx.lineTo(x + done.markSize - done.markInset, markY + done.markInset);
-        ctx.stroke();
-        ctx.restore();
+        const ticked = op.mark !== 'none';
+        if (ticked) {
+          ctx.save();
+          ctx.strokeStyle = theme.colors.text;
+          ctx.lineWidth = done.markStrokeWidth;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(x + done.markInset, markY + done.markSize * 0.55);
+          ctx.lineTo(x + done.markSize * 0.42, markY + done.markSize - done.markInset);
+          ctx.lineTo(x + done.markSize - done.markInset, markY + done.markInset);
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.font = theme.fonts.eyebrow;
         ctx.textAlign = 'left';
-        ctx.fillText(op.label, x + done.markSize + done.markGap, labelY);
+        // Untick'd (the makeup list), the label starts at the margin.
+        ctx.fillText(op.label, ticked ? x + done.markSize + done.markGap : x, labelY);
 
         let entryY = labelY + done.labelHeight;
         for (const entry of op.entries) {
