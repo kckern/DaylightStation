@@ -193,6 +193,18 @@ describe('a shared playlist: items with no job yet, resolved lazily', () => {
     expect(item.metadata).toMatchObject({ ephemeral: true, jobId: 's000000000009', playlist: { id: PL, index: 1, count: 3 } });
   });
 
+  it('the playlist itself is a container (so /play plays its first item, as for any playlist), and creates no job', async () => {
+    const { source, playlistItem } = make();
+    const list = await source.getItem(`share:${PL}`);
+    expect(list).toMatchObject({ id: `share:${PL}`, source: 'share', title: 'A list', itemType: 'container', childCount: 3 });
+    expect(list.thumbnail).toBe(`/api/v1/share/playlists/${PL}/items/0/thumbnail`);
+    expect(source.getCapabilities(list)).toEqual(['listable', 'queueable']);
+    expect(playlistItem).not.toHaveBeenCalled();
+    expect(await source.getItem('share:pl-ffffffff')).toBeNull();
+    const replaced = make({ playlistStatus: () => ({ ...status, supersededBy: 'pl-other000' }) });
+    expect(await replaced.source.getItem(`share:${PL}`)).toBeNull();
+  });
+
   it('a replaced or unknown playlist, or an item past the end, is no item', async () => {
     const { source } = make();
     expect(await source.getItem(`share:${PL}:7`)).toBeNull();

@@ -201,7 +201,9 @@ export class PlaySharedVideo {
    */
   async #loadPlaylist(record) {
     const { id, target } = record;
-    const asked = { queue: `share:${id}` };
+    // clearRest: an awake screen receives this as a play-now command, and only clearRest makes its Player read the
+    // whole list from /queue (without it, it asks /play for one item). A cold screen's URL matches `queue` first.
+    const asked = { queue: `share:${id}`, clearRest: true };
     const gone = () => record.supersededBy !== null;
     try {
       let result = await this.#screens.load(target, asked, { origin: this.#originOf({ username: record.username }) });

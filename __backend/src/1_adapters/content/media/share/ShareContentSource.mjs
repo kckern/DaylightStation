@@ -21,7 +21,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { PlayableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
+import { PlayableItem, ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 
 /** What a video with no known title is called: its service, never "Shared video". */
 const PROVIDER_TITLES = Object.freeze({ youtube: 'YouTube video' });
@@ -44,7 +44,7 @@ export class ShareContentSource {
 
   get source() { return 'share'; }
   get prefixes() { return [{ prefix: 'share' }]; }
-  getCapabilities() { return ['playable']; }
+  getCapabilities(item) { return item?.itemType === 'container' ? ['listable', 'queueable'] : ['playable']; }
 
   /** The playlist item an id names (`share:pl-<id>:<index>`), or null. */
   #playlistItemOf(id) {
@@ -65,7 +65,25 @@ export class ShareContentSource {
     }));
   }
 
+  /**
+   * The shared playlist itself (`share:pl-<id>`), as a container: `/play` on it plays its first
+   * item, as for any playlist (a screen's play-now asks `/play`, not `/queue`). No job is made here.
+   */
+  #playlistContainer(id) {
+    const m = /^share:(pl-[0-9a-f]{8})$/.exec(String(id ?? '').trim());
+    const status = m ? this.#jobs.playlistStatus?.(m[1]) : null;
+    if (!status || status.supersededBy) return null;
+    return new ListableItem({
+      id: `share:${status.id}`, source: 'share', title: status.title || providerTitle('youtube'),
+      itemType: 'container', childCount: status.count, mediaType: 'video',
+      thumbnail: status.count ? `${this.#mediaPrefix.replace(/\/jobs$/, '/playlists')}/${status.id}/items/0/thumbnail` : null,
+      metadata: { contentFormat: 'video', ephemeral: true, provider: 'youtube', playlist: { id: status.id, count: status.count, title: status.title } },
+    });
+  }
+
   async getItem(id) {
+    const container = this.#playlistContainer(id);
+    if (container) return container;
     const inPlaylist = this.#playlistItemOf(id);
     let jobId = String(id ?? '').replace(/^share:/, '').trim();
     let listed = null;

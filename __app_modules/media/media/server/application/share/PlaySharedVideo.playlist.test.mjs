@@ -52,7 +52,9 @@ describe('a playlist link', () => {
     expect(out).toMatchObject({ kind: 'playlist', provider: 'youtube', target: 'tv', count: 8, total: 8, capped: false });
     expect(out.playlistId).toMatch(/^pl-[0-9a-f]{8}$/);
     expect(out.contentId).toBe(`share:${out.playlistId}`);
-    expect(load).toHaveBeenCalledWith('tv', { queue: out.contentId }, expect.objectContaining({ origin: expect.objectContaining({ kind: 'share' }) }));
+    // clearRest: an awake screen gets this as a play-now command, and only clearRest makes its Player
+    // read the whole list from /queue (without it, it asks /play for one item).
+    expect(load).toHaveBeenCalledWith('tv', { queue: out.contentId, clearRest: true }, expect.objectContaining({ origin: expect.objectContaining({ kind: 'share' }) }));
     await flush();
     expect(src.fetch).toHaveBeenCalledTimes(2);                      // current + next, never the whole list
     const status = useCase.playlistStatus(out.playlistId);
