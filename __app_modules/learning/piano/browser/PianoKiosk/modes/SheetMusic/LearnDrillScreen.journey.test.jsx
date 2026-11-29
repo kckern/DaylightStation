@@ -270,7 +270,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
 
 // ── Two rails instead of five (2026-11-24, plan Task 5) ─────────────────────────────────────────────
 // A status line on top (64 CSS px here), the score, a coach rail at the bottom (72): coins | steps | ladder.
-const RAILS={status:'.piano-learn-lab__toolbar',prompt:'.piano-learn-lab__prompt',score:'.piano-exercise-run__stage',rail:'.piano-learn-lab__rail',coins:'.piano-learn-lab__rail-start',steps:'.piano-learn-lab__rail-middle',ladder:'.piano-learn-lab__rail-end'};
+const RAILS={status:'.piano-learn-lab__toolbar',prompt:'.piano-learn-lab__prompt',score:'.piano-exercise-run__stage',rail:'.piano-learn-lab__rail',keys:'.piano-exercise-run__keys',coins:'.piano-learn-lab__rail-start',steps:'.piano-learn-lab__rail-middle',ladder:'.piano-learn-lab__rail-end'};
 const rails=(page)=>page.evaluate((map)=>Object.fromEntries(Object.entries(map).map(([name,sel])=>{const el=document.querySelector(sel);const b=el?.getBoundingClientRect();return[name,b?[Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)]:null];})),RAILS);
 const within=(inner,outer)=>inner[0]>=outer[0]&&inner[1]>=outer[1]&&inner[0]+inner[2]<=outer[0]+outer[2]&&inner[1]+inner[3]<=outer[1]+outer[3];
 const overlaps=(a,b)=>a[0]<b[0]+b[2]&&b[0]<a[0]+a[2]&&a[1]<b[1]+b[3]&&b[1]<a[1]+a[3];
@@ -298,7 +298,11 @@ describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
    // The status line is the top 64 px, the coach rail the bottom 72; the old bands are gone.
    expect([ready.status[1],ready.status[3]]).toEqual([0,64]);
    expect([ready.rail[1]+ready.rail[3],ready.rail[3]]).toEqual([800,72]);
-   expect(await page.locator('.piano-exercise-run__keys, .piano-passage-path:not(.piano-passage-path--rail), .drill-progress__head').count()).toBe(0);
+   // The keyboard row is drawn for every learner (2026-11-28), between the score and the coach rail, and
+   // holds its box in every state like the rails (it is in RAILS); the old bands stay gone.
+   expect(await page.locator('.piano-exercise-run__keys').count()).toBe(1);
+   expect(ready.keys[1]).toBeGreaterThanOrEqual(ready.score[1]+ready.score[3]);expect(ready.keys[1]+ready.keys[3]).toBeLessThanOrEqual(ready.rail[1]);
+   expect(await page.locator('.piano-passage-path:not(.piano-passage-path--rail), .drill-progress__head').count()).toBe(0);
    const dot=()=>boxOf(page,'.piano-learn-lab__rail .drill-cluster[data-active]');const dotReady=await dot();
    expect(await fits(page)).toBe(true);
    await shot(page,'rails-1-ready');
@@ -384,11 +388,13 @@ describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
   }finally{await page.close();}
  },180000);
 
- it('score share ≥ 75% of the canvas',async()=>{
+ it('score share ≥ 70% of the canvas, with the keyboard row',async()=>{
   const{page,errors}=await open();try{
    await timedGold(page);
    const [, , width, height]=await boxOf(page,RAILS.score);
-   expect(width*height/(1280*800)).toBeGreaterThanOrEqual(0.75);
+   // With the keyboard row drawn for every learner (2026-11-28) the score's share is about 72% of the
+   // tablet canvas (sheet-music-player.md, "Two rails"); it was 75%+ while the row was off by default.
+   expect(width*height/(1280*800)).toBeGreaterThanOrEqual(0.70);
    expect(errors).toEqual([]);
   }finally{await page.close();}
  },180000);
