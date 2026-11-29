@@ -191,7 +191,7 @@ it('negotiates participant references on exact legacy aliases through the instal
   const created=await request(app).post('/agendas/s/plans').send({weekOf:'2026-11-16',requestId:'r',sourceRevision:0});expect(created.status).toBe(201);
   const plan=created.body;plan.state='published';writeFileSync(join(dir,'agendas','series','s','plans',`${plan.plan_id}.yml`),JSON.stringify(plan));
   const supported=await request(app).get('/list/menu/fhe').set('X-Daylight-Participant-Launch-Version','1');expect(supported.status).toBe(200);expect(supported.body.items[0].participantLaunches.open.schema).toBe('participant-launch-ref/v1');expect(supported.headers['cache-control']).toBe('private, no-store');
-  const old=await request(app).get('/list/menu/fhe');expect(old.status).toBe(200);expect(old.body.items[0].disabled).toBe(true);expect(old.body.items[0].open).toBeUndefined();expect(old.body.items[0].participantLaunches).toBeUndefined();
+  const old=await request(app).get('/list/menu/fhe');expect(old.status).toBe(200);expect(old.body.items[0].disabled).toBeUndefined();expect(old.body.items[0].open).toBeDefined();expect(old.body.items[0].participantLaunches).toBeUndefined();
  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 

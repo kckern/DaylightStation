@@ -34,20 +34,26 @@ it('transports viewer, protocol, references, notices and privacy through real re
  const unsupported=await request(app).get('/list/agenda/s/current').set('X-Daylight-Participant-Launch-Version','01');
  for (const response of [legacy,unsupported]) {
    expect(response.status).toBe(200);
-   expect(response.body.notice).toMatch(/update/i);
-   expect(response.body.items[0].disabled).toBe(true);
-   for (const key of ['open','play','queue','display','launch','list','participantLaunches']) expect(response.body.items[0][key]).toBeUndefined();
+   // An older device still shows and plays the activity, as a plain open.
+   expect(response.body.notice).toBeUndefined();
+   expect(response.body.items[0].disabled).toBeUndefined();
+   expect(response.body.items[0].open).toEqual({app:'game'});
+   expect(response.body.items[0].participantLaunches).toBeUndefined();
  }
  plan.activity_settings={};
  const invalid=await request(app).get('/list/agenda/s/current');
- expect(invalid.body.items[0].disabled).toBe(true);
+ expect(invalid.body.items[0].disabled).toBeUndefined();
+ expect(invalid.body.items[0].open).toEqual({app:'game'});
  expect(invalid.body.notice || '').not.toMatch(/update/i);
  plan.activity_settings={game:{action:'open',consumer:{id:'game',version:2}}};
  const mismatched=await request(app).get('/list/agenda/s/current');
  expect(mismatched.body.notice || '').not.toMatch(/update/i);
+ expect(mismatched.body.items[0].open).toEqual({app:'game'});
  plan.activity_settings.game.consumer.version=1; targetUnavailable=true;
  const unavailable=await request(app).get('/list/agenda/s/current');
  expect(unavailable.body.notice || '').not.toMatch(/update/i);
+ expect(unavailable.body.items[0].disabled).toBeUndefined();
+ expect(unavailable.body.items[0].open).toEqual({app:'game'});
  targetUnavailable=false; plan.state='draft';
  const draft=await request(app).get('/list/agenda/s/current');
  expect(draft.body.notice).toMatch(/not published/i);

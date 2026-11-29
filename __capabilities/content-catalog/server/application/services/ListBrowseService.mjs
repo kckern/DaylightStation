@@ -90,6 +90,9 @@ export class ListBrowseService {
       const enriched = await this.contentQueryService.enrichWithWatchState(items, source, compoundId);
       items = enriched.map((item) => ({
         ...item,
+        // `label` is a getter on Item (over `_label`), so the spread drops it and the
+        // tile fell back to the title: a renamed agenda item kept the name it was copied from.
+        ...(item.label != null ? { label: item.label } : {}),
         watchProgress: item.percent ?? null,
         watchSeconds: item.playhead ?? null,
         watchedDate: item.lastPlayed ?? null,
