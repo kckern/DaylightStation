@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { makeMarket } from '../../testing/marketTestkit.mjs';
 import { journalWeekPaid } from './weekPaid.mjs';
 import { houseId, walletId } from '../../domain/market/journal.mjs';
+import { studyDayForInstant } from '../../../../../learning/school/server/domain-study-day.mjs';
 
 // UTC household with a 4am boundary.
 const studyDayFor = (ms) => new Date(ms - 4 * 3600000).toISOString().slice(0, 10);
@@ -21,5 +22,15 @@ describe('journalWeekPaid', () => {
     expect(await paid('kid-one', '2026-11-26')).toEqual({ silver: 15 });
     expect(await paid('kid-two', '2026-11-23')).toEqual({ silver: 13 });
     expect(await paid('kid-one', '2026-12-01')).toEqual({ silver: 11 });
+  });
+
+  it('with the real study day in America/Los_Angeles: local Monday 03:30 counts toward the week before', async () => {
+    const t = makeMarket();
+    const post = (amount, at, ref) => { t.clock.now = Date.parse(at); return t.ledger.post({ type: 'payout', ref, authorizedBy: { kind: 'system', job: 'test' }, lines: [{ account: houseId('mint', 'silver'), delta: -amount }, { account: walletId('kid-one', 'silver'), delta: amount, tranche: 'earned' }] }); };
+    await post(5, '2026-11-30T11:30:00Z', 'mon-0330'); // Monday 03:30 PST → Sunday's study day
+    await post(7, '2026-11-30T12:30:00Z', 'mon-0430'); // Monday 04:30 PST → the new week
+    const paid = journalWeekPaid({ ledger: t.ledger, studyDayFor: (ms) => studyDayForInstant(ms, { timezone: 'America/Los_Angeles', boundaryHour: 4 }) });
+    expect(await paid('kid-one', '2026-11-25')).toEqual({ silver: 5 });
+    expect(await paid('kid-one', '2026-11-30')).toEqual({ silver: 7 });
   });
 });

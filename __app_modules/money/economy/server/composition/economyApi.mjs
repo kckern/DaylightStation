@@ -29,7 +29,7 @@ import { JournalEconomyDatastore } from "../adapters/persistence/JournalEconomyD
  *   that moves a balance or a pass publishes `economy.coins-changed {userId}`.
  *   Without it nobody is told.
  * @returns {{ economyService: EconomyService, earnRulesService: EarnRulesService, bankService: BankService,
- *   configProjection: EconomyConfigProjection, studyCalendar: {timezone: string|null, boundaryHour: number},
+ *   configProjection: EconomyConfigProjection, ledgerStore: 'journal'|'per-user', studyCalendar: {timezone: string|null, boundaryHour: number},
  *   useEvidenceLabels: (fn: (userId: string) => Promise<Map<string,string>|null>) => void,
  *   useSheetRewards: (fn: (args: {learnerId: string, unit: object}) => Promise<object|null>) => void,
  *   rewardFor: (args: {learnerId: string, unit: object}) => Promise<{silver: number, gems: number}|null>,
@@ -57,7 +57,13 @@ export function createEconomyApi({ configService, logger = console, clock = () =
   const datastore = ledgerChoice === 'journal'
     ? new JournalEconomyDatastore({ legacy: perUserDatastore, ledger: market.ledger, hasUser: (id) => !!configService.getUserProfile?.(id) })
     : perUserDatastore;
-  logger.info?.('economy.ledger.store', { store: ledgerChoice === 'journal' ? 'journal' : 'per-user' });
+  // The store is chosen once, here; a config edit takes effect at the next restart.
+  const ledgerStore = ledgerChoice === 'journal' ? 'journal' : 'per-user';
+  logger.info?.('economy.ledger.store', { store: ledgerStore });
+  market.bindAdmin({
+    ledgerStore: () => ledgerStore,
+    configuredLedgerStore: () => (configService.getHouseholdAppConfig?.(null, 'economy')?.ledger === 'journal' ? 'journal' : 'per-user'),
+  });
   const economyService = new EconomyService({
     datastore,
     configProjection,
@@ -95,7 +101,7 @@ export function createEconomyApi({ configService, logger = console, clock = () =
   // Late-bound for the same reason as `rewardFor`: null until the runtime binds it.
   let earningsQuote = null;
   return {
-    economyService, earnRulesService, bankService, configProjection, studyCalendar,
+    economyService, earnRulesService, bankService, configProjection, studyCalendar, ledgerStore,
     useEvidenceLabels(fn) { evidenceLabels = typeof fn === 'function' ? fn : null; },
     useSheetRewards(fn) { sheetRewards = typeof fn === 'function' ? fn : null; },
     rewardFor: async (args) => (sheetRewards ? sheetRewards(args) : null),

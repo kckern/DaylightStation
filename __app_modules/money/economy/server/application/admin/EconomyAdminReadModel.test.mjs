@@ -24,7 +24,7 @@ const post = (t, { person, type = 'payout', amount = 5, at, ref }) => {
 describe('EconomyAdminReadModel: overview and kid', () => {
   it('adds integrity and the ledger store to the parent overview', async () => {
     const t = setup({ ports: { ledgerStore: () => 'journal' } });
-    expect(await t.read.overview()).toEqual({ mode: 'live', kids: [], integrity: [], ledgerStore: 'journal' });
+    expect(await t.read.overview()).toEqual({ mode: 'live', kids: [], integrity: [], ledgerStore: 'journal', pendingRestart: false });
     expect(await t.read.kid('kid-one')).toEqual({ person: 'kid-one', opts: { historyLimit: 200 } });
   });
 });
@@ -78,6 +78,11 @@ describe('EconomyAdminReadModel: why', () => {
     expect(afternoon.offers[0].trace).toEqual([{ policy: 'after-school', result: 'allow' }]);
   });
 
+  it('an unparseable instant is BAD_REQUEST', async () => {
+    await expect(setup().read.why({ person: 'kid-one', at: 'teatime' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(() => setup().read.searchJournal({ from: 'yesterday' })).toThrow(expect.objectContaining({ code: 'BAD_REQUEST' }));
+  });
+
   it('a price that cannot be quoted is an error row', async () => {
     const t = setup({ overrides: { offers: { block: { product: 'game-time', package: { minutes: 10 }, price: { silver: { source: 'missing' } } } } } });
     const r = await t.read.why({ person: 'kid-one', at: '2026-11-25T10:00:00Z' });
@@ -115,6 +120,17 @@ describe('EconomyAdminReadModel: rollout', () => {
     const [plan, migrated] = t.read.rollout().steps;
     expect(plan).toMatchObject({ id: 'plan_clean', done: false, how: expect.stringContaining('not available') });
     expect(migrated).toMatchObject({ id: 'migrated', done: false, how: expect.stringContaining('not available') });
+  });
+
+  it('pendingRestart when the config names another store than the running one', async () => {
+    const t = setup({ ports: { ledgerStore: () => 'per-user', configuredLedgerStore: () => 'journal' } });
+    expect((await t.read.overview()).pendingRestart).toBe(true);
+    expect(t.read.rollout()).toMatchObject({ pendingRestart: true });
+    expect(t.read.rollout().steps.find((s) => s.id === 'ledger_journal').done).toBe(false);
+  });
+
+  it('market_live says the mode is edited in the config by the runbook', () => {
+    expect(setup().read.rollout().steps.find((s) => s.id === 'market_live').how).toMatch(/market\.mode.*runbook/);
   });
 
   it('bind swaps late readers', () => {

@@ -7,7 +7,9 @@
  * Deps: ledger (MarketLedger), market (MarketService), bank (BankReadModel),
  * jobs (MarketJobs), facts (MarketFacts), calendar (MarketCalendar),
  * getMigration() → LegacyLedgerMigration|null, and four functions that read
- * current values from other modules: ledgerStore() → 'journal'|'per-user',
+ * current values: ledgerStore() → the store chosen at boot, 'journal'|'per-user'
+ * (configuredLedgerStore() → what the config says now; `pendingRestart` when
+ * they differ),
  * gamesConfig() → games.yml, emulatorSettings() → emulator settings.yml,
  * fitnessNav() → the Fitness nav items (and app-menu items), flat.
  */
@@ -21,8 +23,8 @@ const none = () => null;
 const HOW = {
   plan_clean: 'Run the migration plan (market.cli.mjs plan, or the plan here) and fix every child whose per-user ledger and journal totals differ.',
   migrated: 'Apply the migration; after switching the ledger to the journal apply it once more, until every child shows alreadyMigrated equal to transactions.',
-  ledger_journal: 'Set ledger: journal in the household economy config.yml and restart the backend (the ledger store is chosen at boot).',
-  market_live: 'Set market.mode: live in the economy config (Settings, Plumbing); a reload is enough.',
+  ledger_journal: 'Set ledger: journal in the household economy config.yml and restart the backend (the ledger store is chosen at boot, so this reads the running store).',
+  market_live: 'Edit market.mode to live in the household economy config.yml, as the rollout runbook says (the Admin never changes the mode); a reload is enough.',
   paid_play: 'Set paidPlay: true in the emulator settings.yml so the browser arcade plays on game time.',
   bank_tile: 'Add the bank to the Fitness nav (household fitness config.yml), e.g. a module item with id: bank.',
   tv_enforcement: 'Set arcade_sessions.mode: enabled in games.yml so the living-room RetroArch stops unpaid play.',
@@ -34,33 +36,41 @@ const toMs = (v) => {
   const n = Number(v);
   if (Number.isFinite(n) && /^\d+$/.test(String(v))) return n;
   const p = Date.parse(v);
-  return Number.isFinite(p) ? p : null;
+  if (!Number.isFinite(p)) throw fail('BAD_REQUEST', `"${v}" is not a time (ISO or ms)`);
+  return p;
 };
 
 export class EconomyAdminReadModel {
   #ledger; #market; #bank; #jobs; #facts; #calendar; #getMigration;
-  #ledgerStore; #gamesConfig; #emulatorSettings; #fitnessNav;
+  #ledgerStore; #configuredLedgerStore; #gamesConfig; #emulatorSettings; #fitnessNav;
 
-  constructor({ ledger, market, bank, jobs, facts, calendar, getMigration = none, ledgerStore = () => 'per-user', gamesConfig = none, emulatorSettings = none, fitnessNav = () => [] }) {
+  constructor({ ledger, market, bank, jobs, facts, calendar, getMigration = none, ledgerStore = () => 'per-user', configuredLedgerStore = null, gamesConfig = none, emulatorSettings = none, fitnessNav = () => [] }) {
     if (!ledger || !market || !bank || !jobs || !facts || !calendar) {
       throw new Error('EconomyAdminReadModel needs ledger, market, bank, jobs, facts and calendar');
     }
     this.#ledger = ledger; this.#market = market; this.#bank = bank; this.#jobs = jobs;
     this.#facts = facts; this.#calendar = calendar; this.#getMigration = getMigration;
-    this.#ledgerStore = ledgerStore; this.#gamesConfig = gamesConfig;
+    this.#ledgerStore = ledgerStore; this.#configuredLedgerStore = configuredLedgerStore; this.#gamesConfig = gamesConfig;
     this.#emulatorSettings = emulatorSettings; this.#fitnessNav = fitnessNav;
   }
 
   /** Swap the late-bound readers (other modules are composed after the economy). */
-  bind({ ledgerStore, gamesConfig, emulatorSettings, fitnessNav } = {}) {
+  bind({ ledgerStore, configuredLedgerStore, gamesConfig, emulatorSettings, fitnessNav } = {}) {
     if (ledgerStore) this.#ledgerStore = ledgerStore;
+    if (configuredLedgerStore) this.#configuredLedgerStore = configuredLedgerStore;
     if (gamesConfig) this.#gamesConfig = gamesConfig;
     if (emulatorSettings) this.#emulatorSettings = emulatorSettings;
     if (fitnessNav) this.#fitnessNav = fitnessNav;
   }
 
+  /** True when the config names a ledger store other than the one chosen at boot (it takes a restart). */
+  #pendingRestart() {
+    if (!this.#configuredLedgerStore) return false;
+    try { return this.#configuredLedgerStore() !== this.#ledgerStore(); } catch { return false; }
+  }
+
   async overview() {
-    return { ...(await this.#bank.parentOverview()), integrity: this.#jobs.integrity(), ledgerStore: this.#ledgerStore() };
+    return { ...(await this.#bank.parentOverview()), integrity: this.#jobs.integrity(), ledgerStore: this.#ledgerStore(), pendingRestart: this.#pendingRestart() };
   }
 
   kid(person) {
@@ -154,6 +164,6 @@ export class EconomyAdminReadModel {
       { id: 'bank_tile', done: nav.some(isBank), how: HOW.bank_tile },
       { id: 'tv_enforcement', done: safe(() => this.#gamesConfig())?.arcade_sessions?.mode === 'enabled', how: HOW.tv_enforcement },
     ];
-    return { steps };
+    return { steps, pendingRestart: this.#pendingRestart() };
   }
 }

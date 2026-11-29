@@ -345,23 +345,25 @@ bare id), and free grants and family time `authorizedBy`/`openedBy
 
 | Route | What |
 |---|---|
-| `GET overview` | the parent overview + `integrity` (problems) + `ledgerStore` (`journal` / `per-user`) |
+| `GET overview` | the parent overview + `integrity` (problems) + `ledgerStore` (the store chosen at boot, `journal` / `per-user`) + `pendingRestart` (the config names the other store; it takes a restart) |
 | `GET kids/:id` | one child's bank, 200 history rows |
 | `GET ledger?person&type&from&to&ref&cursor&limit` | journal search, newest first: `person` = any line on `acct:<person>:`, `from`/`to` ISO (inclusive), `ref` substring → `{items, nextCursor, total}` |
 | `GET ledger/:txnId` | one transaction (`404 UNKNOWN_TXN`) |
 | `GET settings`, `POST settings/draft {area, patch}`, `DELETE settings/draft`, `POST settings/save`, `GET settings/history`, `POST settings/rollback/:n` | the `market:` block, edited one area at a time (below) |
 | `GET earn-rules`, `PUT earn-rules {doc}`, `GET earn-rules/history` | the household earn rules (`EarnRulesService`) |
-| `GET earn-rules/what-if?week` | per person: `paid` (the journal) and `owed` (the earnings preview) silver for the week (default this week) |
+| `GET earn-rules/what-if?week` | per person: `paid` (the journal) and `owed` (the earnings preview) silver for the week (`YYYY-MM-DD`, default this week; anything else is 400) |
 | `POST corrections/plan {kind, …}`, `POST corrections/:id/apply {confirm}`, `POST corrections/:id/undo`, `GET corrections`, `GET corrections/:id` | correction batches (above) |
-| `GET why?person&at` | every offer at an instant (ISO or ms): prices per currency (or an `error` row) and the policy outcome, message and trace. Only the calendar moves to `at`; balances and usage are as of now |
-| `GET rollout` | seven steps `{id, done, how}`: `plan_clean`, `migrated`, `ledger_journal`, `market_live`, `paid_play`, `bank_tile`, `tv_enforcement`, read from the economy, games and emulator configs and the Fitness nav. The config-changing steps have no routes; `how` says what to edit |
+| `GET why?person&at` | every offer at an instant (ISO or ms; unparseable is 400): prices per currency (or an `error` row) and the policy outcome, message and trace. Only the calendar moves to `at`; balances and usage are as of now |
+| `GET rollout` | seven steps `{id, done, how}`: `plan_clean`, `migrated`, `ledger_journal`, `market_live`, `paid_play`, `bank_tile`, `tv_enforcement`, read from the running ledger store, the economy, games and emulator configs and the Fitness nav, plus `pendingRestart`. The config-changing steps have no routes; `how` says what to edit |
 | `GET rollout/migration`, `POST rollout/migration/apply` | the legacy migration plan and apply (`503 NO_MIGRATION` when unbound) |
 | `POST waiting/approvals/:id {approve, note}`, `waiting/redeem {token}`, `waiting/cash-in {person, usd}`, `waiting/free-grant {person, product, units, note}`, `waiting/family-time {device}`, `waiting/switches {spending_paused}` | the same services as the `parent/*` routes, with the admin session as proof |
 
 **Settings.** One draft at a time, stored in the market's
 `state/settings-draft.yml`. A draft edit names an area (`money`, `rates`,
 `store`, `rules`, `game-time`, `money-movement`, `savings`, `plumbing`); a key
-outside it is `400 WRONG_AREA`. Each edit answers `valid`, `errors`,
+outside it is `400 WRONG_AREA`. `market.mode` belongs to no area: going live is the rollout runbook's
+step (edit the config), and a save or rollback whose `mode` differs from the
+live one is refused `409 PRECONDITION`. Each edit answers `valid`, `errors`,
 `changed` (dotted paths) and a `preview`: every price source's value and every
 offer's price today and next Saturday 12:00. Save writes the block into the
 economy `config.yml` (other keys and comments outside `market:` are kept),
@@ -378,15 +380,17 @@ Rollback writes a history copy back the same way.
 `prize` transactions in the Monday→Sunday study week, household timezone and
 4am boundary) and `owed` from the earnings preview's `totals.silver` (0 for
 anyone off the school roster). Before `ledger: journal` the journal holds only
-what the migration moved, so `paid` reads low; plan these after the switch.
+what the migration moved, so `paid` would read low: `backfill` and `reprice`
+are refused `409 PRECONDITION` unless the running store (chosen at boot) is
+the journal. Weeks are `YYYY-MM-DD` study days (400 otherwise).
 The close rate for a clawback is the `silver-to-gold` source, else the economy
 `week_close.convert[0].rate`, else 0.1.
 
-Status codes: 409 `STALE_DRAFT`/`NO_DRAFT`/`BATCH_APPLIED`/`NOT_APPLIED`/`STALE_PREVIEW`/`ALREADY_REVERSED`/`NOT_REVERSIBLE`/`BATCH_TXN`,
-422 `CONFIG_INVALID`/`CONFIG_UNWRITABLE`, 503 `CONFIG_UNREADABLE`/`NO_EARNINGS`,
+Status codes (the market's map, with the Admin's on top): 409 `PRECONDITION`/`NOT_ISSUED`/`STALE_DRAFT`/`NO_DRAFT`/`BATCH_APPLIED`/`NOT_APPLIED`/`STALE_PREVIEW`/`ALREADY_REVERSED`/`NOT_REVERSIBLE`/`BATCH_TXN`,
+422 `CONFIG_INVALID`/`CONFIG_UNWRITABLE`, 503 `CONFIG_UNREADABLE`/`NO_EARNINGS`/`NO_EARN_RULES`/`NO_MIGRATION`,
 428 `NEEDS_CONFIRM`, 402 `INSUFFICIENT`, 404 `UNKNOWN_TXN`/`UNKNOWN_BATCH`/`NO_HISTORY`,
-400 `WRONG_AREA`/`BAD_KIND`/`BAD_AMOUNT`/`BAD_RATE`/`BAD_TRANCHE`, plus the market's
-codes. Logs: `economy.admin.settings.{drafted,saved,rolledBack,reloadFailed}`,
+400 `WRONG_AREA`/`BAD_REQUEST`/`BAD_KIND`/`BAD_AMOUNT`/`BAD_RATE`/`BAD_TRANCHE`, plus the
+market's codes (a free grant while the market is off is 409 `MARKET_OFF`). Logs: `economy.admin.settings.{drafted,saved,rolledBack,reloadFailed}`,
 `economy.admin.corrections.*`, `economy.admin.migration.applied`,
 `economy.switches.changed`.
 

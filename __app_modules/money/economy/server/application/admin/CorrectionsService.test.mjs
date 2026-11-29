@@ -4,7 +4,7 @@ import { makeMarket } from '../../testing/marketTestkit.mjs';
 import { CorrectionsService } from './CorrectionsService.mjs';
 import { walletId, houseId } from '../../domain/market/journal.mjs';
 
-function setup({ paid = {}, owed = {}, people = ['kid-one', 'kid-two'], overrides = {} } = {}) {
+function setup({ paid = {}, owed = {}, people = ['kid-one', 'kid-two'], overrides = {}, ledgerStore = 'journal' } = {}) {
   const m = makeMarket(overrides);
   const earnings = {
     weekPaid: async (p, w) => ({ silver: paid[`${p}:${w}`] ?? 0 }),
@@ -12,7 +12,7 @@ function setup({ paid = {}, owed = {}, people = ['kid-one', 'kid-two'], override
   };
   let n = 0;
   const logger = { info: vi.fn(), warn: vi.fn() };
-  const svc = new CorrectionsService({ ledger: m.ledger, earnings, people: { list: async () => people }, closeRate: () => 0.1, newId: () => `b${++n}`, logger });
+  const svc = new CorrectionsService({ ledger: m.ledger, earnings, people: { list: async () => people }, closeRate: () => 0.1, newId: () => `b${++n}`, logger, ledgerStore: () => ledgerStore });
   const bal = (p, c) => m.ledger.balance(walletId(p, c));
   // The next save of the batches collection fails (a crash after the posting).
   const failNextBatchSave = () => {
@@ -127,8 +127,8 @@ describe('CorrectionsService: adjust', () => {
 
 describe('CorrectionsService: backfill and reprice', () => {
   it('backfills what is owed over what was paid', async () => {
-    const t = setup({ paid: { 'kid-one:2026-W46': 10, 'kid-one:2026-W47': 5 }, owed: { 'kid-one:2026-W46': 14, 'kid-one:2026-W47': 3, 'kid-two:2026-W47': 2 } });
-    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['2026-W46', '2026-W47'], reason: 'rule fix' });
+    const t = setup({ paid: { 'kid-one:2026-11-09': 10, 'kid-one:2026-11-16': 5 }, owed: { 'kid-one:2026-11-09': 14, 'kid-one:2026-11-16': 3, 'kid-two:2026-11-16': 2 } });
+    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['2026-11-09', '2026-11-16'], reason: 'rule fix' });
     expect(b.people).toEqual([
       { person: 'kid-one', lines: [expect.objectContaining({ currency: 'silver', delta: 4 })], writtenOff: 0 },
       { person: 'kid-two', lines: [expect.objectContaining({ currency: 'silver', delta: 2 })], writtenOff: 0 },
@@ -139,10 +139,10 @@ describe('CorrectionsService: backfill and reprice', () => {
   });
 
   it('reprice takes silver then gold, never below zero, and lists the write-off', async () => {
-    const t = setup({ paid: { 'kid-one:w': 40, 'kid-two:w': 1 }, owed: { 'kid-one:w': 10, 'kid-two:w': 6 } });
+    const t = setup({ paid: { 'kid-one:2026-11-23': 40, 'kid-two:2026-11-23': 1 }, owed: { 'kid-one:2026-11-23': 10, 'kid-two:2026-11-23': 6 } });
     await t.fund('kid-one', 'silver', 10);
     await t.fund('kid-one', 'gold', 1.5);
-    const b = await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: ['w'], reason: 'reprice' });
+    const b = await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: ['2026-11-23'], reason: 'reprice' });
     const one = b.people.find((p) => p.person === 'kid-one');
     expect(one.writtenOff).toBe(5);
     expect(one.lines.map((l) => [l.currency, l.delta])).toEqual([['silver', -10], ['gold', -1.5]]);
@@ -154,8 +154,8 @@ describe('CorrectionsService: backfill and reprice', () => {
   });
 
   it('limits to the named people', async () => {
-    const t = setup({ owed: { 'kid-one:w': 3, 'kid-two:w': 3 } });
-    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['w'], people: ['kid-two'] });
+    const t = setup({ owed: { 'kid-one:2026-11-23': 3, 'kid-two:2026-11-23': 3 } });
+    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['2026-11-23'], people: ['kid-two'] });
     expect(b.people.map((p) => p.person)).toEqual(['kid-two']);
   });
 });
@@ -224,8 +224,8 @@ describe('CorrectionsService: review fixes', () => {
   });
 
   it('backfill sums on the silver grid', async () => {
-    const t = setup({ paid: { 'kid-one:w': 2 }, owed: { 'kid-one:w': 2.4 } });
-    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['w'], people: ['kid-one'] });
+    const t = setup({ paid: { 'kid-one:2026-11-23': 2 }, owed: { 'kid-one:2026-11-23': 2.4 } });
+    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['2026-11-23'], people: ['kid-one'] });
     expect(b.people).toEqual([]);
   });
 
@@ -299,5 +299,22 @@ describe('CorrectionsService: weekRows', () => {
       { person: 'kid-two', week: '2026-11-23', paid: { silver: 0 }, owed: { silver: 2 } },
     ]);
     expect(t.svc.list()).toEqual([]);
+  });
+});
+
+describe('CorrectionsService: preconditions', () => {
+  it('backfill and reprice need the journal ledger; adjust does not', async () => {
+    const t = setup({ ledgerStore: 'per-user', owed: { 'kid-one:2026-11-23': 9 } });
+    await expect(t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['2026-11-23'] })).rejects.toMatchObject({ code: 'PRECONDITION' });
+    await expect(t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: ['2026-11-23'] })).rejects.toMatchObject({ code: 'PRECONDITION' });
+    await expect(t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'silver', delta: 1, reason: 'r' })).resolves.toMatchObject({ status: 'planned' });
+  });
+
+  it('weeks must be real YYYY-MM-DD dates', async () => {
+    const t = setup();
+    for (const w of ['2026-13-01', '2026-02-30', 'last week', 20261123]) {
+      await expect(t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: [w] })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await expect(t.svc.weekRows({ weeks: [w] })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
   });
 });

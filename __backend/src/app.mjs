@@ -2559,12 +2559,17 @@ export async function createApp({ server, logger, configPaths, configExists, ena
         return schedule && schoolDayOffTier(day, schedule) ? 'holiday' : null;
       },
     });
+    economyApi.market.start();
+  } catch (error) {
+    rootLogger.error('economy.market.unavailable', { error: error.message });
+  }
+  try {
     // The economy Admin's late ports: earn rules, and the other modules'
     // switches its rollout checklist reads (games.yml, emulator settings.yml,
-    // the Fitness nav). What a learner is owed binds after the earnings runtime.
+    // the Fitness nav). What a learner is owed binds after the earnings runtime;
+    // the ledger store (the one chosen at boot) is bound by createEconomyApi.
     economyApi.market.bindAdmin({
       earnRules: economyApi.earnRulesService,
-      ledgerStore: () => configService.getHouseholdAppConfig(householdId, 'economy')?.ledger ?? 'per-user',
       gamesConfig: () => configService.getHouseholdAppConfig(householdId, 'games'),
       emulatorSettings: emulatorSettingsReader({ configService }),
       fitnessNav: () => {
@@ -2574,9 +2579,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
         return [...(Array.isArray(content.nav_items) ? content.nav_items : []), ...menus.flatMap((m) => (Array.isArray(m?.items) ? m.items : []))];
       },
     });
-    economyApi.market.start();
   } catch (error) {
-    rootLogger.error('economy.market.unavailable', { error: error.message });
+    rootLogger.error('economy.admin.unavailable', { error: error.message });
   }
 
   supervisionIdentity=adminIntervention;

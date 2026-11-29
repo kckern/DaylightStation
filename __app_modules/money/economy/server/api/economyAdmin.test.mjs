@@ -31,7 +31,7 @@ const MARKET = {
 const PEOPLE = { 'kid-one': { name: 'Kid One' }, 'kid-two': { name: 'Kid Two' }, 'grown-up': { name: 'Grown Up' } };
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, child() { return quiet; } };
 
-let dir; let rt; let http; let anon; let now; let file;
+let dir; let rt; let http; let anon; let now; let file; let configService; let bootStore;
 
 beforeEach(() => {
   dir = path.join(os.tmpdir(), `econ-admin-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -39,8 +39,9 @@ beforeEach(() => {
   file = path.join(dir, 'economy', 'config.yml');
   writeFileAtomic(file, `# household economy\nledger: per-user\n${stringify({ market: MARKET })}`);
   now = Date.parse('2026-11-25T20:00:00Z'); // a Wednesday
+  bootStore = 'per-user';
   let economy = loadYaml(file);
-  const configService = {
+  configService = {
     getHouseholdAppConfig: (_h, app) => (app === 'economy' ? economy : null),
     reloadHouseholdAppConfig: (_h, app) => { if (app === 'economy') economy = loadYaml(file); return economy; },
     getHouseholdAppConfigPath: () => file,
@@ -51,7 +52,7 @@ beforeEach(() => {
   rt.bindAdmin({
     weekOwed: async (person) => ({ silver: person === 'kid-one' ? 12 : 0 }),
     earnRules: { describe: async () => ({ ruleset: { revision: 1 }, kinds: [] }), replace: async ({ actorId }) => ({ by: actorId }), history: async () => [] },
-    ledgerStore: () => 'per-user',
+    ledgerStore: () => bootStore,
     gamesConfig: () => ({ arcade_sessions: { mode: 'enabled' } }),
     emulatorSettings: () => ({ paidPlay: false }),
     fitnessNav: () => [],
@@ -71,16 +72,61 @@ async function fund(person, amount) {
     lines: [{ account: houseId('mint', 'silver'), delta: -amount }, { account: walletId(person, 'silver'), delta: amount, tranche: 'earned' }] });
 }
 
+const ROUTES = [
+  ['get', '/a/overview'], ['get', '/a/kids/kid-one'], ['get', '/a/ledger'], ['get', '/a/ledger/t1'],
+  ['get', '/a/settings'], ['post', '/a/settings/draft'], ['delete', '/a/settings/draft'], ['post', '/a/settings/save'],
+  ['get', '/a/settings/history'], ['post', '/a/settings/rollback/1'],
+  ['get', '/a/earn-rules'], ['put', '/a/earn-rules'], ['get', '/a/earn-rules/history'], ['get', '/a/earn-rules/what-if'],
+  ['post', '/a/corrections/plan'], ['post', '/a/corrections/b1/apply'], ['post', '/a/corrections/b1/undo'],
+  ['get', '/a/corrections'], ['get', '/a/corrections/b1'],
+  ['get', '/a/why?person=kid-one'], ['get', '/a/rollout'], ['get', '/a/rollout/migration'], ['post', '/a/rollout/migration/apply'],
+  ['post', '/a/waiting/approvals/x'], ['post', '/a/waiting/redeem'], ['post', '/a/waiting/cash-in'],
+  ['post', '/a/waiting/free-grant'], ['post', '/a/waiting/family-time'], ['post', '/a/waiting/switches'],
+];
+
 describe('economy Admin API', () => {
-  it('refuses without a signed-in admin', async () => {
-    const r = await anon.get('/a/overview').expect(401);
-    expect(r.body).toMatchObject({ code: 'NO_ADMIN' });
-    await anon.post('/a/settings/save').expect(401);
+  it('refuses every route without a signed-in admin, and changes nothing', async () => {
+    for (const [method, url] of ROUTES) {
+      const r = await anon[method](url).send({});
+      expect([url, r.status, r.body.code]).toEqual([url, 401, 'NO_ADMIN']);
+    }
+    expect(rt.ledger.transactions()).toHaveLength(0);
+    expect((await http.get('/a/settings/history')).body).toEqual([]);
   });
 
   it('overview carries integrity and the ledger store', async () => {
     const r = await http.get('/a/overview').expect(200);
-    expect(r.body).toMatchObject({ mode: 'live', integrity: [], ledgerStore: 'per-user' });
+    expect(r.body).toMatchObject({ mode: 'live', integrity: [], ledgerStore: 'per-user', pendingRestart: false });
+    // The config says journal, the running store is still per-user: a restart is pending.
+    writeFileAtomic(file, `ledger: journal\n${stringify({ market: MARKET })}`);
+    configService.reloadHouseholdAppConfig(null, 'economy');
+    rt.bindAdmin({ configuredLedgerStore: () => configService.getHouseholdAppConfig(null, 'economy').ledger });
+    expect((await http.get('/a/overview')).body).toMatchObject({ ledgerStore: 'per-user', pendingRestart: true });
+    expect((await http.get('/a/rollout')).body.pendingRestart).toBe(true);
+  });
+
+  it('mode belongs to no settings area', async () => {
+    const r = await http.post('/a/settings/draft').send({ area: 'plumbing', patch: { mode: 'off' } }).expect(400);
+    expect(r.body.code).toBe('WRONG_AREA');
+  });
+
+  it('with the market off, a free grant is 409 MARKET_OFF', async () => {
+    writeFileAtomic(file, `ledger: per-user\n${stringify({ market: { ...MARKET, mode: 'off' } })}`);
+    configService.reloadHouseholdAppConfig(null, 'economy');
+    const r = await http.post('/a/waiting/free-grant').send({ person: 'kid-one', product: 'game-time', units: 15 }).expect(409);
+    expect(r.body.code).toBe('MARKET_OFF');
+  });
+
+  it('backfill and reprice wait for the journal ledger; bad weeks and instants are 400', async () => {
+    const r = await http.post('/a/corrections/plan').send({ kind: 'backfill', weeks: ['2026-11-23'] }).expect(409);
+    expect(r.body.code).toBe('PRECONDITION');
+    bootStore = 'journal';
+    await http.post('/a/corrections/plan').send({ kind: 'backfill', weeks: ['2026-11-23'] }).expect(200);
+    await http.post('/a/corrections/plan').send({ kind: 'reprice', weeks: ['2026-02-30'] }).expect(400);
+    await http.get('/a/earn-rules/what-if?week=2026-13-01').expect(400);
+    await http.get('/a/earn-rules/what-if?week=soon').expect(400);
+    await http.get('/a/why?person=kid-one&at=teatime').expect(400);
+    await http.get('/a/ledger?from=yesterday').expect(400);
   });
 
   it('settings: draft → save → a new revision and a history copy; the config reloads', async () => {

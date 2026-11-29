@@ -10,6 +10,10 @@
  * since (a hand edit or another save), the next edit starts again from the
  * live market, and saving the old draft fails with STALE_DRAFT from the writer.
  *
+ * The market's `mode` is never changed here: no area owns it, and a save or
+ * rollback whose `mode` differs from the live one is refused (PRECONDITION),
+ * so going live stays a deliberate runbook step.
+ *
  * Deps (all injected): writer { read, writeMarket, history, readHistory },
  * reload(), draftStore { read, write, clear }, resolve (resolveMarketConfig),
  * preview(resolvedConfig) → { rates, prices }, logger, clock.
@@ -17,6 +21,12 @@
 import { applyAreaPatch, diffKeys } from '../../domain/market/settingsDraft.mjs';
 
 const fail = (code, message, details) => Object.assign(new Error(message), { code, ...(details ? { details } : {}) });
+
+const sameMode = (live, next) => {
+  if ((live?.mode ?? null) !== (next?.mode ?? null)) {
+    throw fail('PRECONDITION', 'The market mode is changed in the economy config by the rollout runbook, not from the Admin.', { liveMode: live?.mode ?? null, mode: next?.mode ?? null });
+  }
+};
 
 const SUMMARY_PATHS = 8;
 const summarize = (changed) => {
@@ -94,6 +104,7 @@ export class EconomySettingsService {
     const resolved = this.#resolve(draft.market);
     if (!resolved.valid) throw fail('CONFIG_INVALID', 'the draft has errors', { errors: resolved.errors });
     const { market: live } = this.#live();
+    sameMode(live, draft.market);
     const changed = diffKeys(live, draft.market);
     const { revision, historyNumber } = this.#writer.writeMarket({
       market: draft.market,
@@ -111,7 +122,8 @@ export class EconomySettingsService {
     const market = this.#writer.readHistory(n);
     const resolved = this.#resolve(market);
     if (!resolved.valid) throw fail('CONFIG_INVALID', `saved copy ${n} has errors`, { errors: resolved.errors });
-    const { revision: baseRevision } = this.#live();
+    const { revision: baseRevision, market: live } = this.#live();
+    sameMode(live, market);
     const { revision, historyNumber } = this.#writer.writeMarket({ market, baseRevision, actor, summary: `rollback to ${n}` });
     this.#drafts.clear();
     this.#logger.info('economy.admin.settings.rolledBack', { actor, n, revision, historyNumber });

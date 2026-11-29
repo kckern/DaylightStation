@@ -39,7 +39,7 @@ import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/in
  *   GET    /status                 config validity, mode, defaults used
  *   GET    /integrity
  */
-const STATUS = {
+export const STATUS = {
   POLICY_REFUSED: 409, NEEDS_APPROVAL: 409, CAP_REACHED: 409, NOT_SOLD: 409, QUOTE_EXPIRED: 409, GRANT_OPEN: 409, NO_TIME: 402,
   UNAFFORDABLE: 402, RESERVE_SHORT: 409, FEED_STALE: 503, MARKET_CLOSED: 409, CONFIG_INVALID: 503, MARKET_OFF: 409,
   NO_INTENT: 404, NO_GRANT: 404, UNKNOWN_PERSON: 404, NO_POOL: 404, NO_DEPOSIT: 404, NO_POSITION: 404, UNKNOWN_INSTRUMENT: 404,

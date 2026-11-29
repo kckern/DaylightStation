@@ -173,7 +173,7 @@ export function closeRateReader({ configService, getConfig, market, logger }) {
 
 function createAdmin({ configService, store, baseDir, ledger, market, money, intents, bank, jobs, facts, calendar, people, getConfig, getMigration, timezone, boundaryHour, clock, log }) {
   const adminLog = log.child ? log.child({ submodule: 'admin' }) : log;
-  const late = { earnRules: null, weekOwed: null };
+  const late = { earnRules: null, weekOwed: null, ledgerStore: () => 'per-user' };
   const filePath = configService.getHouseholdAppConfigPath?.(null, 'economy');
   const historyDir = filePath ? path.join(path.dirname(filePath), 'config.history') : null;
   const settings = filePath ? new EconomySettingsService({
@@ -201,10 +201,11 @@ function createAdmin({ configService, store, baseDir, ledger, market, money, int
     },
     people: { list: () => (people.list() || []).filter((p) => !people.isParent(p)) },
     closeRate: closeRateReader({ configService, getConfig, market, logger: adminLog }),
+    ledgerStore: () => late.ledgerStore(),
     logger: adminLog,
   });
-  const read = new EconomyAdminReadModel({ ledger, market, bank, jobs, facts, calendar, getMigration });
-  const unbound = (what) => Object.assign(new Error(`${what} is not available yet`), { code: 'NO_EARNINGS' });
+  const read = new EconomyAdminReadModel({ ledger, market, bank, jobs, facts, calendar, getMigration, ledgerStore: () => late.ledgerStore() });
+  const unbound = (what) => Object.assign(new Error(`${what} is not available yet`), { code: 'NO_EARN_RULES' });
   const earnRules = {
     describe: () => { if (!late.earnRules) throw unbound('earn rules'); return late.earnRules.describe(); },
     replace: (a) => { if (!late.earnRules) throw unbound('earn rules'); return late.earnRules.replace(a); },
@@ -217,10 +218,15 @@ function createAdmin({ configService, store, baseDir, ledger, market, money, int
   });
   return {
     router, read, settings, corrections,
-    bind({ earnRules: rules, weekOwed, gamesConfig, emulatorSettings, fitnessNav, ledgerStore } = {}) {
+    /**
+     * ledgerStore() is the store chosen at boot; configuredLedgerStore() what
+     * the config says now (they differ until a restart).
+     */
+    bind({ earnRules: rules, weekOwed, gamesConfig, emulatorSettings, fitnessNav, ledgerStore, configuredLedgerStore } = {}) {
       if (rules) late.earnRules = rules;
       if (typeof weekOwed === 'function') late.weekOwed = weekOwed;
-      read.bind({ gamesConfig, emulatorSettings, fitnessNav, ledgerStore });
+      if (typeof ledgerStore === 'function') late.ledgerStore = ledgerStore;
+      read.bind({ gamesConfig, emulatorSettings, fitnessNav, configuredLedgerStore });
     },
   };
 }

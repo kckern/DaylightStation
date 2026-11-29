@@ -3,7 +3,8 @@
  *
  * The Admin edits the `market:` block one area at a time. An area owns a
  * fixed set of top-level market keys; a patch replaces those keys wholesale
- * (`null` deletes one). `diffKeys` names what a draft changed, and
+ * (`null` deletes one). `mode` belongs to no area: turning the market live
+ * is a deliberate runbook step (edit `market.mode` in the economy config). `diffKeys` names what a draft changed, and
  * `previewDraft` prices a resolved draft today and on Saturday so the editor
  * can show what a change would cost before it is saved.
  */
@@ -18,7 +19,7 @@ export const SETTINGS_AREAS = Object.freeze({
   'game-time': ['metered', 'multiplayer', 'arcade', 'entitlement'],
   'money-movement': ['transfers', 'pools', 'cash_in', 'cash_out', 'reserve', 'certificate', 'redemption'],
   savings: ['deposit_offers', 'assets', 'investing'],
-  plumbing: ['identity', 'statements', 'jobs', 'quote_ttl_ms', 'price_rounding', 'policy_check_at', 'parents', 'mode', 'surfaces', 'admin'],
+  plumbing: ['identity', 'statements', 'jobs', 'quote_ttl_ms', 'price_rounding', 'policy_check_at', 'parents', 'surfaces', 'admin'],
 });
 
 const wrongArea = (message, key) => Object.assign(new Error(message), { code: 'WRONG_AREA', key });

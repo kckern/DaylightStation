@@ -20,7 +20,11 @@
  * saw is what posts. Totals over `admin.confirm_over` per person per currency
  * need `confirm: true`.
  *
- * Deps: ledger (MarketLedger), earnings { weekPaid, weekOwed }, people { list },
+ * backfill and reprice need `ledgerStore()` to be 'journal' (PRECONDITION
+ * otherwise): `paid` is read from the journal, which before the switch holds
+ * only what the migration moved. Weeks are YYYY-MM-DD study days (BAD_REQUEST).
+ *
+ * Deps: ledger (MarketLedger), ledgerStore() (the store chosen at boot), earnings { weekPaid, weekOwed }, people { list },
  * closeRate() (gold per silver), newId, logger.
  */
 import { planAdjust, planReprice } from '../../domain/market/corrections.mjs';
@@ -34,14 +38,21 @@ const KINDS = ['adjust', 'reverse', 'backfill', 'reprice'];
 const STATEFUL_LINKS = ['entitlement', 'certificate', 'deposit', 'position', 'pool', 'approval'];
 const STATEFUL_TYPES = ['transfer-hold', 'cash-out-hold', 'deposit-open', 'trade', 'contribution'];
 
+/** A real calendar date written YYYY-MM-DD. */
+const isDay = (v) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
 const fail = (code, message, details) => Object.assign(new Error(message), { code, ...(details ? { details } : {}) });
 
 export class CorrectionsService {
-  #ledger; #earnings; #people; #closeRate; #newId; #logger;
+  #ledger; #earnings; #people; #closeRate; #newId; #logger; #ledgerStore;
 
-  constructor({ ledger, earnings = null, people = null, closeRate = null, newId = null, logger = null }) {
+  constructor({ ledger, earnings = null, people = null, closeRate = null, newId = null, logger = null, ledgerStore = () => 'per-user' }) {
     if (!ledger) throw new Error('CorrectionsService needs a ledger');
     this.#ledger = ledger;
+    this.#ledgerStore = ledgerStore;
     this.#earnings = earnings;
     this.#people = people;
     this.#closeRate = closeRate;
@@ -84,6 +95,9 @@ export class CorrectionsService {
       journalCount: this.#ledger.transactions().length,
       status: 'planned',
     };
+    if ((kind === 'backfill' || kind === 'reprice') && this.#ledgerStore() !== 'journal') {
+      throw fail('PRECONDITION', "backfill and reprice need the ledger on the journal; until then 'paid' would read too low");
+    }
     let extra;
     if (kind === 'adjust') extra = this.#planAdjust({ ...args, reason });
     else if (kind === 'reverse') extra = this.#planReverse(args);
@@ -141,6 +155,8 @@ export class CorrectionsService {
 
   async #rows(weeks, people) {
     if (!Array.isArray(weeks) || !weeks.length) throw fail('NO_WEEKS', 'name the weeks to correct');
+    const bad = weeks.find((w) => !isDay(w));
+    if (bad !== undefined) throw fail('BAD_REQUEST', `week "${bad}" is not a YYYY-MM-DD date`);
     if (!this.#earnings) throw fail('NO_EARNINGS', 'corrections over weeks need the earnings port');
     const rows = [];
     for (const person of await this.#targets(people)) {

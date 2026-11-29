@@ -1,5 +1,6 @@
 import express from 'express';
 import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/index.mjs';
+import { STATUS as MARKET_STATUS } from './market.mjs';
 
 /**
  * Economy Admin API, mounted at /api/v1/admin/economy behind the admin
@@ -36,16 +37,17 @@ import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/in
  * Config-changing rollout steps (ledger switch, market live, paidPlay, the
  * Bank tile, TV enforcement) have no routes: the rollout page shows state and how.
  */
+// The market's codes, then the Admin's (the Admin wins: a draft that does not
+// validate is the editor's 422, not the market's 503).
 const STATUS = {
-  NO_ADMIN: 401,
+  ...MARKET_STATUS,
+  NO_ADMIN: 401, PRECONDITION: 409, NOT_ISSUED: 409,
   STALE_DRAFT: 409, NO_DRAFT: 409, CONFIG_INVALID: 422, CONFIG_UNREADABLE: 503, CONFIG_UNWRITABLE: 422,
   WRONG_AREA: 400, NO_HISTORY: 404, BATCH_APPLIED: 409, NOT_APPLIED: 409, STALE_PREVIEW: 409, NEEDS_CONFIRM: 428,
   BAD_KIND: 400, BAD_AMOUNT: 400, BAD_RATE: 400, ALREADY_REVERSED: 409, INSUFFICIENT: 402, UNKNOWN_TXN: 404,
   NOT_REVERSIBLE: 409, UNKNOWN_BATCH: 404, NO_PERSON: 400, NO_WEEKS: 400, UNKNOWN_CURRENCY: 400, BAD_REQUEST: 400,
-  BAD_TRANCHE: 400, BATCH_TXN: 409, NO_ACTOR: 400, NO_PEOPLE: 400, NO_EARNINGS: 503, NO_MIGRATION: 503,
-  // market codes
-  NO_APPROVAL: 404, ALREADY_REDEEMED: 409, VOIDED: 409, EXPIRED: 409, PRINT_FAILED: 502, POLICY_REFUSED: 409,
-  UNKNOWN_PERSON: 404, NO_GRANT: 404, GRANT_OPEN: 409, NOT_SOLD: 409, UNKNOWN_INSTRUMENT: 404,
+  BAD_TRANCHE: 400, BATCH_TXN: 409, NO_ACTOR: 400, NO_PEOPLE: 400,
+  NO_EARNINGS: 503, NO_EARN_RULES: 503, NO_MIGRATION: 503,
 };
 
 const refusal = (code, message) => Object.assign(new Error(message), { code });
@@ -62,6 +64,12 @@ const route = (fn) => asyncHandler(async (req, res) => {
   }
 });
 
+// A real calendar date written YYYY-MM-DD (CorrectionsService checks its weeks the same way).
+const isDay = (v) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
 const str = (v) => (typeof v === 'string' && v !== '' ? v : null);
 
 export function createEconomyAdminRouter({ settings, corrections, read, earnRules, earningsWhatIf, money, market, intents, ledger, getMigration = () => null, logger = console }) {
@@ -98,7 +106,11 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
     return earnRules.replace({ doc, actorId: actor });
   }));
   router.get('/earn-rules/history', route(() => earnRules.history()));
-  router.get('/earn-rules/what-if', route(async (req) => ({ rows: await earningsWhatIf({ week: str(req.query.week) }) })));
+  router.get('/earn-rules/what-if', route(async (req) => {
+    const week = str(req.query.week);
+    if (week !== null && !isDay(week)) throw refusal('BAD_REQUEST', `week "${week}" is not a YYYY-MM-DD date`);
+    return { rows: await earningsWhatIf({ week }) };
+  }));
 
   /* ---- corrections ---- */
   router.post('/corrections/plan', route((req, { actor }) => {
