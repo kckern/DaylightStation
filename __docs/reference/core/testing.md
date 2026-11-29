@@ -32,7 +32,10 @@ Which runner owns a file is decided by its imports: `from 'vitest'`, or bare
 `scripts/gate-vitest.mjs` fails on a test file that fails and is not listed in
 `scripts/audit-baseline.vitest.txt`. A listed file that now passes is reported; run
 `node scripts/gate-vitest.mjs --update` to drop it from the baseline (the `#` prose
-above an entry travels with it, so say why a file is there). `GATE_WORKERS=<n>`
+above an entry travels with it, so say why a file is there). A full run takes
+about 90 minutes, so `--update --from-report` rewrites the baseline from the last
+run's `tests/output/results.gate-vitest.json` instead; it refuses a report that
+does not cover exactly the current population. `GATE_WORKERS=<n>`
 lowers the worker count; `GATE_COVERAGE=1` also writes v8 line coverage per source
 area to `tests/output/coverage-areas.json`.
 
