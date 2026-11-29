@@ -50,6 +50,14 @@ const STATUS = {
 
 class HttpRefusal extends Error { constructor(code, message) { super(message); this.code = code; } }
 
+// What a child may open from a kid surface. Cash-in is parent-only
+// (/parent/cash-in); identify-anyone is for the shared surfaces that wait
+// for "whoever touches" and is never a parent's proof.
+const CHILD_ACTIONS = new Set([
+  'identify', 'purchase', 'top-up', 'join', 'cover', 'transfer', 'pool-create', 'pool-join', 'contribute',
+  'pool-approve', 'deposit', 'deposit-break', 'deposit-rollover', 'buy', 'sell', 'cash-out', 'remote-start',
+]);
+
 const route = (fn) => asyncHandler(async (req, res) => {
   try {
     res.json(await fn(req));
@@ -89,6 +97,7 @@ export function createMarketRouter({ market, money, savings, intents, bank, ledg
   router.post('/intents', route(async (req) => {
     const { owner, action, details = {}, offer = null, currency = null } = req.body || {};
     if (!owner || !action) throw new HttpRefusal('BAD_REQUEST', 'owner and action are required');
+    if (!CHILD_ACTIONS.has(action)) throw new HttpRefusal('BAD_REQUEST', `${action} cannot be opened here`);
     let quote = null;
     if (action === 'purchase' || action === 'top-up') {
       quote = await market.quote(owner, offer, currency);
@@ -115,11 +124,13 @@ export function createMarketRouter({ market, money, savings, intents, bank, ledg
 
   /* ---- consumers ---- */
   router.post('/grants', route(async (req) => {
-    const { intentId = null, code = null, product, device, consumer, participants = null, meter = 'observed' } = req.body || {};
+    // Only the confirmed person opens the grant: other players join with
+    // their own finger (a `join` intent), never by being named in the body.
+    const { intentId = null, code = null, product, device, consumer, meter = 'observed' } = req.body || {};
     let person;
     if (code) person = (await intents.redeemStartCode({ code, device })).person;
     else person = confirmedPerson(intentId).owner;
-    return market.openGrant({ product, device, consumer, participants: [person, ...(participants || []).filter((p) => p !== person)], meter, openedBy: { kind: code ? 'code' : 'intent', ref: code || intentId } });
+    return market.openGrant({ product, device, consumer, participants: [person], meter, openedBy: { kind: code ? 'code' : 'intent', ref: code || intentId } });
   }));
   router.get('/grants', route((req) => market.openGrants({}).filter((g) => !req.query.device || g.device === req.query.device).map((g) => market.grantStatus(g))));
   router.get('/grants/:id', route(async (req) => { const g = market.grant(req.params.id); if (!g) throw new HttpRefusal('NO_GRANT', 'no such game'); return market.grantStatus(g); }));
@@ -134,7 +145,7 @@ export function createMarketRouter({ market, money, savings, intents, bank, ledg
     const p = await requireParent(req);
     const { person, usd } = req.body || {};
     if (!(Number(usd) > 0)) throw new HttpRefusal('BAD_AMOUNT', 'usd must be positive');
-    return intents.create({ owner: person, action: 'cash-in', details: { usd: Number(usd), parent: p } });
+    return intents.create({ owner: person, action: 'cash-in', details: { usd: Number(usd) }, createdByParent: p });
   }));
   router.post('/parent/free-grant', route(async (req) => {
     const p = await requireParent(req);

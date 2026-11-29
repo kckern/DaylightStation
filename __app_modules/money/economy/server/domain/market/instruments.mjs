@@ -17,7 +17,7 @@ export function parseInstrumentToken(s) {
 /** Can this instrument be redeemed now? → { ok, code } */
 export function redeemable(inst, nowMs) {
   if (!inst) return { ok: false, code: 'UNKNOWN_INSTRUMENT' };
-  if (inst.state === 'redeemed') return { ok: false, code: 'ALREADY_REDEEMED' };
+  if (inst.state === 'redeemed' || inst.state === 'redeeming') return { ok: false, code: 'ALREADY_REDEEMED' };
   if (inst.state === 'voided') return { ok: false, code: 'VOIDED' };
   if (inst.state === 'pending-print') return { ok: false, code: 'NOT_ISSUED' };
   if (inst.state === 'expired' || (inst.expiresAt && Date.parse(inst.expiresAt) <= nowMs)) return { ok: false, code: 'EXPIRED' };

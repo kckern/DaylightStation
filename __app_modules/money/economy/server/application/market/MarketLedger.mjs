@@ -108,6 +108,13 @@ export class MarketLedger {
   async reverse(txnId, { authorizedBy, note }) {
     const t = this.transactions().find((x) => x.id === txnId);
     if (!t) throw new MarketError('UNKNOWN_TXN', `no transaction ${txnId}`);
+    // A transaction that created state (an entitlement, a certificate, a held
+    // gift, a deposit, a position, a pool) is undone through that state's own
+    // refund / void / dissolve, never by negating its lines alone.
+    const stateful = ['entitlement', 'certificate', 'deposit', 'position', 'pool', 'approval'].find((k) => t.links?.[k]);
+    if (stateful || ['transfer-hold', 'cash-out-hold', 'deposit-open', 'trade', 'contribution'].includes(t.type)) {
+      throw new MarketError('NOT_REVERSIBLE', `Undo this through its ${stateful || t.type} (refund, void or dissolve), not a reversal.`);
+    }
     const r = reversalOf(t, { id: undefined, at: new Date(this.now()).toISOString(), authorizedBy, note }, currencyTable(this.config().config));
     return this.post({ ...r, id: undefined });
   }
@@ -115,15 +122,23 @@ export class MarketLedger {
   /** Integrity problems over the whole journal (spec §15). */
   integrity({ escrowExpected = null } = {}) {
     const { config } = this.config();
+    const cur = currencyTable(config);
     const txns = this.#store.readJournal({ strict: false });
-    const adjusted = new Set(txns.filter((t) => t.type === 'adjust').flatMap((t) => t.lines.map((l) => l.account)));
-    const problems = integrityProblems(txns, currencyTable(config), { allowNegative: (id) => adjusted.has(id) });
+    // A parent adjust may take an account below zero, but only by what the
+    // adjusts themselves took out.
+    const adjustedBy = new Map();
+    for (const t of txns) {
+      if (t.type !== 'adjust') continue;
+      for (const l of t.lines) if (l.delta < 0) adjustedBy.set(l.account, (adjustedBy.get(l.account) || 0) - l.delta);
+    }
+    const problems = integrityProblems(txns, cur, { allowNegative: (id) => adjustedBy.get(id) || 0 });
     if (escrowExpected) {
-      const bal = foldJournal(txns, currencyTable(config));
-      for (const [id, b] of Object.entries(bal)) {
-        if (!id.startsWith('escrow:')) continue;
+      const bal = foldJournal(txns, cur);
+      const ids = new Set([...Object.keys(bal).filter((id) => id.startsWith('escrow:')), ...Object.keys(escrowExpected)]);
+      for (const id of ids) {
+        const have = bal[id]?.total ?? 0;
         const want = escrowExpected[id] ?? 0;
-        if (Math.abs(b.total - want) > 1e-6) problems.push({ code: 'ESCROW_MISMATCH', account: id, balance: b.total, expected: want });
+        if (Math.abs(have - want) > 1e-6) problems.push({ code: 'ESCROW_MISMATCH', account: id, balance: have, expected: want });
       }
     }
     return problems;

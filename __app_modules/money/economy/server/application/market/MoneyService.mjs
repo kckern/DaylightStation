@@ -5,7 +5,7 @@
  *
  * Ports: ledger, facts, printer { print(lines, { printer }) → { ok, error } }, people, events, logger.
  */
-import { walletId, escrowId, houseId, poolId, movementLines, eligibleBalance } from '../../domain/market/journal.mjs';
+import { walletId, escrowId, houseId, poolId, movementLines, eligibleBalance, splitByShares } from '../../domain/market/journal.mjs';
 import { evaluatePolicies, refusalMessage } from '../../domain/market/policyEngine.mjs';
 import { poolShares, refundByShare, spendApproved } from '../../domain/market/savings.mjs';
 import { redeemable, certificateLines, parseInstrumentToken } from '../../domain/market/instruments.mjs';
@@ -93,7 +93,7 @@ export class MoneyService {
     let lines;
     const ref = `transfer:${from}:${to}:${intentId}`;
     const target = hold ? escrowId(`xfer:${intentId}`, currency) : walletId(to, currency);
-    await this.#ledger.post({
+    const posted = await this.#ledger.post({
       type: hold ? 'transfer-hold' : 'transfer', ref, authorizedBy, note,
       links: { from, to, intent: intentId, approvedBy },
       get lines() { return lines; },
@@ -103,7 +103,8 @@ export class MoneyService {
         lines = movementLines({ from: wallet, to: target, amount, trancheBalances: tr, order: cfg.tranches.spend_order, precision, landAs });
       },
     });
-    if (hold) {
+    if (posted.dryRun) return { state: 'dry-run' };
+    if (hold && !posted.duplicate) {
       const id = `xfer:${intentId}`;
       await this.#store().updateState(APPROVALS, (s) => ({ ...s, [id]: { id, kind: 'transfer', from, to, currency, amount, note, state: 'pending', createdAt: new Date(this.#now()).toISOString(), escrow: target } }));
       this.#events?.publish?.('economy.approval.requested', { id, kind: 'transfer', from, to, currency, amount });
@@ -119,8 +120,12 @@ export class MoneyService {
 
   /** A parent approves or declines a held item (transfer / cash-out). */
   async decideApproval(id, { approve, parent, note = null }) {
-    const a = this.#store().readState(APPROVALS)[id];
-    if (!a || a.state !== 'pending') throw new MarketError('NO_APPROVAL', 'nothing waiting with that id');
+    let a = null;
+    await this.#store().updateState(APPROVALS, (s) => {
+      if (s[id]?.state === 'pending') { a = s[id]; s[id] = { ...a, state: 'deciding' }; }
+      return s;
+    });
+    if (!a) throw new MarketError('NO_APPROVAL', 'nothing waiting with that id');
     const authorizedBy = { kind: 'parent', person: parent };
     if (a.kind === 'transfer') {
       const cfg = this.#cfg();
@@ -128,11 +133,13 @@ export class MoneyService {
       const back = approve ? walletId(a.to, a.currency) : walletId(a.from, a.currency);
       const line = { account: back, delta: a.amount, tranche: approve ? landAs : 'gift' };
       await this.#ledger.post({ type: 'transfer-release', ref: `release:${id}`, authorizedBy, note, lines: [{ account: a.escrow, delta: -a.amount }, line], links: { approval: id, approved: approve } });
-    } else if (a.kind === 'cash-out') {
+    }
+    // Record the decision first: a second press must find it decided.
+    await this.#store().updateState(APPROVALS, (s) => { s[id] = { ...a, state: approve ? 'approved' : 'declined', decidedBy: parent, decidedAt: new Date(this.#now()).toISOString() }; return s; });
+    if (a.kind === 'cash-out') {
       if (approve) return this.#printCertificate(a.certificate, { approvedBy: parent });
       await this.#voidCertificate(a.certificate, { authorizedBy, reason: 'declined' });
     }
-    await this.#store().updateState(APPROVALS, (s) => { s[id] = { ...a, state: approve ? 'approved' : 'declined', decidedBy: parent, decidedAt: new Date(this.#now()).toISOString() }; return s; });
     return { state: approve ? 'approved' : 'declined' };
   }
 
@@ -152,6 +159,7 @@ export class MoneyService {
     const dl = deadline || (maxDeadline ? new Date(this.#now() + maxDeadline).toISOString() : null);
     const id = this.#newId('pool');
     const pool = { id, name, goal, target, currency, creator, members: [creator], spendRule: rule, deadline: dl, state: 'open', approvals: [], createdAt: new Date(this.#now()).toISOString() };
+    if (this.#ledger.dryRun) return { ...pool, dryRun: true };
     await this.#store().updateState(POOLS, (s) => ({ ...s, [id]: pool }));
     return pool;
   }
@@ -185,6 +193,7 @@ export class MoneyService {
       get lines() { return lines; },
     }, {
       check: (ledger) => {
+        if (this.pools()[id]?.state !== 'open') throw new MarketError('NO_POOL', 'that pool is closed');
         const tr = ledger.tranches(wallet);
         const have = eligibleBalance(tr, { precision });
         if (have < amount) throw new MarketError('UNAFFORDABLE', 'not enough coins', { shortfall: amount - have });
@@ -200,7 +209,9 @@ export class MoneyService {
   }
 
   /** Spend a pool on an offer (a collective product); needs the pool's spend rule. */
-  async spendPool({ poolId: id, offerId, quote, parentApproved = false, authorizedBy }) {
+  async spendPool(args) { return this.#store().withLock(() => this.#spendPool(args)); }
+
+  async #spendPool({ poolId: id, offerId, quote, parentApproved = false, authorizedBy }) {
     const p = this.pools()[id];
     if (!p || p.state !== 'open') throw new MarketError('NO_POOL', 'that pool is closed');
     if (!spendApproved({ rule: p.spendRule, members: p.members, creator: p.creator, approvals: p.approvals, parentApproved })) {
@@ -222,23 +233,30 @@ export class MoneyService {
 
   /** Dissolve a pool (or a missed deadline): refund each member by share. */
   async dissolvePool(id, { authorizedBy, reason = 'dissolved' }) {
-    const p = this.pools()[id];
-    if (!p || p.state !== 'open') throw new MarketError('NO_POOL', 'that pool is closed');
-    const acct = poolId(id, p.currency);
-    const bal = this.#ledger.balance(acct);
-    if (bal > 0) {
-      const shares = poolShares(this.poolContributions(id));
-      const split = refundByShare(shares, bal, this.#prec(p.currency));
-      const lines = [];
-      for (const [person, amt] of Object.entries(split)) {
-        if (amt <= 0) continue;
-        lines.push({ account: acct, delta: -amt, tranche: 'earned' });
-        lines.push({ account: walletId(person, p.currency), delta: amt, tranche: 'earned' });
+    return this.#store().withLock(async () => {
+      const p = this.pools()[id];
+      if (!p || p.state !== 'open') throw new MarketError('NO_POOL', 'that pool is closed');
+      // Close first: a contribution that queues behind this is refused.
+      await this.#store().updateState(POOLS, (s) => { s[id].state = reason; return s; });
+      const acct = poolId(id, p.currency);
+      const bal = this.#ledger.balance(acct);
+      if (bal > 0) {
+        const prec = this.#prec(p.currency);
+        const split = refundByShare(poolShares(this.poolContributions(id)), bal, prec);
+        const poolTr = { ...this.#ledger.tranches(acct) };
+        const lines = [];
+        for (const [person, amt] of Object.entries(split)) {
+          if (amt <= 0) continue;
+          // Each member's share comes back drawn from the pool's tranches in proportion.
+          for (const [tranche, v] of Object.entries(splitByShares(amt, poolTr, prec))) {
+            lines.push({ account: acct, delta: -v, tranche });
+            lines.push({ account: walletId(person, p.currency), delta: v, tranche });
+          }
+        }
+        if (lines.length) await this.#ledger.post({ type: 'pool-refund', ref: `pool-refund:${id}`, authorizedBy, lines, links: { pool: id, split, reason } });
       }
-      if (lines.length) await this.#ledger.post({ type: 'pool-refund', ref: `pool-refund:${id}`, authorizedBy, lines, links: { pool: id, split, reason } });
-    }
-    await this.#store().updateState(POOLS, (s) => { s[id].state = reason; return s; });
-    return { state: reason };
+      return { state: reason };
+    });
   }
 
   /** Pools past their deadline dissolve. */
@@ -306,7 +324,7 @@ export class MoneyService {
     const wallet = walletId(person, q.currency);
     const precision = this.#prec(q.currency);
     let lines;
-    await this.#ledger.post({
+    const held = await this.#ledger.post({
       type: 'cash-out-hold', ref: `cash-out:${person}:${intentId}`, authorizedBy, reading: q.reading,
       links: { certificate: id, usd: q.usd },
       get lines() { return lines; },
@@ -315,6 +333,13 @@ export class MoneyService {
         lines = movementLines({ from: wallet, to: escrowId(`cert:${id}`, q.currency), amount: coins, trancheBalances: ledger.tranches(wallet), order: co.tranches || ['earned', 'returns'], eligible: co.tranches || [], precision });
       },
     });
+    if (held.duplicate) {
+      const existing = this.instruments()[held.txns[0].links?.certificate];
+      return { state: existing?.state || 'issued', certificate: existing || null, duplicate: true };
+    }
+    if (held.dryRun) return { state: 'dry-run', certificate: null };
+    const split = {};
+    for (const l of held.txns[0].lines) if (l.account === wallet && l.tranche) split[l.tranche] = (split[l.tranche] || 0) - l.delta;
     const expiresMs = durationMs(co.certificate?.expires, null) ?? cfg.certificate.expires_ms;
     const inst = {
       id, kind: 'certificate', owner: person, state: 'pending-print',
@@ -322,6 +347,7 @@ export class MoneyService {
       createdAt: new Date(this.#now()).toISOString(), issuedAt: new Date(this.#now()).toISOString(),
       expiresAt: expiresMs ? new Date(this.#now() + expiresMs).toISOString() : null,
       escrow: escrowId(`cert:${id}`, q.currency),
+      tranches: split,
     };
     await this.#store().updateState(INSTRUMENTS, (s) => ({ ...s, [id]: inst }));
     if (co.parent_preapproval_over_usd != null && q.usd > co.parent_preapproval_over_usd) {
@@ -336,6 +362,7 @@ export class MoneyService {
   async #printCertificate(id, { approvedBy = null }) {
     const cfg = this.#cfg();
     const inst = this.instruments()[id];
+    if (!inst || inst.state !== 'pending-print') throw new MarketError('NOT_PRINTABLE', 'That certificate cannot be printed now.');
     const personName = (await this.#people?.displayName?.(inst.owner)) || inst.owner;
     const coinName = cfg.currencies[inst.amount.currency]?.display?.name || inst.amount.currency;
     const lines = certificateLines(inst, { personName, coinName });
@@ -357,7 +384,9 @@ export class MoneyService {
     const inst = this.instruments()[id];
     const bal = this.#ledger.balance(inst.escrow);
     if (bal > 0) {
-      await this.#ledger.post({ type: 'cash-out-void', ref: `cash-out-void:${id}`, authorizedBy, links: { certificate: id, reason }, lines: [{ account: inst.escrow, delta: -bal }, { account: walletId(inst.owner, inst.amount.currency), delta: bal, tranche: 'earned' }] });
+      const back = splitByShares(bal, inst.tranches || { earned: 1 }, this.#prec(inst.amount.currency));
+      const lines = [{ account: inst.escrow, delta: -bal }, ...Object.entries(back).map(([tranche, v]) => ({ account: walletId(inst.owner, inst.amount.currency), delta: v, tranche }))];
+      await this.#ledger.post({ type: 'cash-out-void', ref: `cash-out-void:${id}`, authorizedBy, links: { certificate: id, reason }, lines });
     }
     await this.#store().updateState(INSTRUMENTS, (s) => { s[id] = { ...s[id], state: 'voided', voidReason: reason }; return s; });
     this.#events?.publish?.('economy.certificate.voided', { id, reason });
@@ -367,18 +396,30 @@ export class MoneyService {
   async redeem({ token, parent }) {
     const parsed = parseInstrumentToken(token);
     if (!parsed) throw new MarketError('UNKNOWN_INSTRUMENT', 'That is not one of ours.');
-    const inst = this.instruments()[parsed.id];
-    const ok = redeemable(inst, this.#now());
+    let inst = null; let ok = null;
+    await this.#store().updateState(INSTRUMENTS, (s) => {
+      inst = s[parsed.id];
+      ok = redeemable(inst, this.#now());
+      if (ok.ok) s[parsed.id] = { ...inst, state: 'redeeming' };
+      return s;
+    });
     if (!ok.ok) throw new MarketError(ok.code, { ALREADY_REDEEMED: 'Already paid out.', VOIDED: 'This one was cancelled.', EXPIRED: 'This one has expired.', NOT_ISSUED: 'Not printed yet.', UNKNOWN_INSTRUMENT: 'Unknown.' }[ok.code]);
     const authorizedBy = { kind: 'parent', person: parent };
+    try {
     if (inst.kind === 'certificate') {
       const bal = this.#ledger.balance(inst.escrow);
-      await this.#ledger.post({ type: 'cash-out-redeem', ref: `cash-out-redeem:${inst.id}`, authorizedBy, links: { certificate: inst.id, usd: inst.amount.usd }, lines: [{ account: inst.escrow, delta: -bal }, { account: houseId('cash-out', inst.amount.currency), delta: bal }] });
+      if (bal > 0) await this.#ledger.post({ type: 'cash-out-redeem', ref: `cash-out-redeem:${inst.id}`, authorizedBy, links: { certificate: inst.id, usd: inst.amount.usd }, lines: [{ account: inst.escrow, delta: -bal }, { account: houseId('cash-out', inst.amount.currency), delta: bal }] });
       await this.#drawReserve(inst.amount.usd, `cert:${inst.id}`, authorizedBy);
     } else if (inst.entitlement) {
-      await this.#market.ledger.store.updateState('entitlements', (s) => { if (s[inst.entitlement]) s[inst.entitlement].state = 'consumed'; return s; });
       const e = this.#market.entitlements().find((x) => x.id === inst.entitlement);
-      if (e?.escrowLeft > 0) await this.#ledger.post({ type: 'settle', ref: `voucher-redeem:${inst.id}`, authorizedBy, lines: [{ account: escrowId(e.id, e.price.currency), delta: -e.escrowLeft }, { account: houseId('sales', e.price.currency), delta: e.escrowLeft }] });
+      const left = e ? this.#ledger.balance(escrowId(e.id, e.price.currency)) : 0;
+      if (left > 0) await this.#ledger.post({ type: 'settle', ref: `voucher-redeem:${e.id}`, authorizedBy, lines: [{ account: escrowId(e.id, e.price.currency), delta: -left }, { account: houseId('sales', e.price.currency), delta: left }] });
+      await this.#market.ledger.store.updateState('entitlements', (s) => { if (s[inst.entitlement]) s[inst.entitlement] = { ...s[inst.entitlement], state: 'consumed', escrowLeft: 0 }; return s; });
+    }
+    } catch (e) {
+      // Put it back as it was: a failed payout must stay payable.
+      await this.#store().updateState(INSTRUMENTS, (s) => { s[inst.id] = { ...s[inst.id], state: inst.state }; return s; });
+      throw e;
     }
     await this.#store().updateState(INSTRUMENTS, (s) => { s[inst.id] = { ...s[inst.id], state: 'redeemed', redeemedBy: parent, redeemedAt: new Date(this.#now()).toISOString() }; return s; });
     this.#events?.publish?.('economy.certificate.redeemed', { id: inst.id, person: inst.owner, kind: inst.kind });
@@ -426,6 +467,7 @@ export class MoneyService {
   /** Print a voucher for a voucher entitlement (after purchase). */
   async printVoucher({ entitlement }) {
     const cfg = this.#cfg();
+    if (this.#ledger.dryRun) return { state: 'dry-run', voucher: null };
     const prod = cfg.products[entitlement.product] || {};
     const id = this.#newId('vch');
     const expiresMs = durationMs(prod.voucher?.expires?.after, null);

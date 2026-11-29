@@ -10,7 +10,7 @@ export const TRANCHES = Object.freeze(['earned', 'gift', 'purchased', 'returns',
 
 export const TXN_TYPES = Object.freeze([
   'payout', 'prize', 'conversion', 'gem-settlement',
-  'purchase', 'settle', 'refund',
+  'deposit', 'purchase', 'settle', 'refund',
   'transfer', 'transfer-hold', 'transfer-release',
   'contribution', 'pool-refund', 'pool-spend',
   'deposit-open', 'interest', 'deposit-mature', 'deposit-break',
@@ -164,6 +164,12 @@ export const balanceOf = (balances, accountId) => balances?.[accountId]?.total ?
 export function allocateDebit(trancheBalances, amount, { order, eligible = null, precision = 0 }) {
   const want = toUnits(amount, precision);
   if (want <= 0) return [];
+  // A negative tranche (an overdraft) reduces what can be spent: never draw
+  // more than the account's total holds.
+  const totalUnits = Object.values(trancheBalances || {}).reduce((s, v) => s + toUnits(v || 0, precision), 0);
+  if (want > totalUnits) {
+    throw new JournalError('INSUFFICIENT', 'not enough in the account', { shortfall: fromUnits(want - Math.max(0, totalUnits), precision) });
+  }
   let left = want;
   const out = [];
   const seq = [...(order || TRANCHES), ...TRANCHES.filter((t) => !(order || []).includes(t))];
@@ -184,12 +190,38 @@ export function allocateDebit(trancheBalances, amount, { order, eligible = null,
   return out;
 }
 
-/** Spendable total across `eligible` tranches (all when null). */
+/**
+ * Spendable total across `eligible` tranches (all when null): the positive
+ * eligible tranches, but never more than the account's total (a negative
+ * tranche is an overdraft that must be covered first).
+ */
 export function eligibleBalance(trancheBalances, { eligible = null, precision = 0 } = {}) {
   const vals = Object.entries(trancheBalances || {})
     .filter(([t, v]) => (!eligible || eligible.includes(t)) && v > 0)
     .map(([, v]) => v);
-  return sumOn(vals, precision);
+  const positive = sumOn(vals, precision);
+  const total = sumOn(Object.values(trancheBalances || {}), precision);
+  return Math.max(0, Math.min(positive, total));
+}
+
+/**
+ * Split `amount` across tranches in proportion to `shares` ({tranche: n}),
+ * exactly on the grid (the largest share takes the rounding remainder).
+ */
+export function splitByShares(amount, shares, precision = 0) {
+  const entries = Object.entries(shares || {}).filter(([, v]) => v > 0);
+  const total = entries.reduce((s, [, v]) => s + v, 0);
+  if (!entries.length || total <= 0) return { earned: amount };
+  const want = toUnits(amount, precision);
+  const out = {}; let given = 0;
+  entries.sort((a, b) => b[1] - a[1]);
+  for (const [t, v] of entries.slice(1)) {
+    const u = Math.floor((want * v) / total);
+    out[t] = fromUnits(u, precision); given += u;
+  }
+  out[entries[0][0]] = fromUnits(want - given, precision);
+  for (const k of Object.keys(out)) if (out[k] === 0) delete out[k];
+  return out;
 }
 
 /**
@@ -217,7 +249,7 @@ export function movementLines({ from, to, amount, trancheBalances, order, eligib
  * Invariants over a set of transactions + balances (spec §15 integrity check).
  * Returns a list of problems (empty when healthy).
  */
-export function integrityProblems(txns, currencies, { allowNegative = () => false } = {}) {
+export function integrityProblems(txns, currencies, { allowNegative = () => 0 } = {}) {
   const problems = [];
   const refs = new Set();
   for (const t of txns || []) {
@@ -233,7 +265,13 @@ export function integrityProblems(txns, currencies, { allowNegative = () => fals
   }
   const balances = foldJournal(txns, currencies);
   for (const [id, b] of Object.entries(balances)) {
-    if (b.total < 0 && !mayGoNegative(id) && !allowNegative(id)) problems.push({ code: 'NEGATIVE', account: id, balance: b.total });
+    if (mayGoNegative(id)) continue;
+    // allowNegative(id) → how far below zero an adjust may have taken it (a positive number).
+    const excused = Number(allowNegative(id)) || 0;
+    if (b.total < -excused - 1e-9) problems.push({ code: 'NEGATIVE', account: id, balance: b.total });
+    for (const [tr, v] of Object.entries(b.tranches || {})) {
+      if (v < -1e-9 && b.total >= -1e-9) problems.push({ code: 'NEGATIVE_TRANCHE', account: id, tranche: tr, balance: v });
+    }
   }
   return problems;
 }

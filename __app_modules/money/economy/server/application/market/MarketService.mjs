@@ -11,7 +11,7 @@
  *   events     { publish(topic, payload) }
  *   logger
  */
-import { walletId, escrowId, houseId, movementLines, eligibleBalance } from '../../domain/market/journal.mjs';
+import { walletId, escrowId, houseId, movementLines, eligibleBalance, splitByShares } from '../../domain/market/journal.mjs';
 import { quoteOffer, quoteAll, entitlementExpiry } from '../../domain/market/offers.mjs';
 import { evaluatePolicies, refusalMessage } from '../../domain/market/policyEngine.mjs';
 import {
@@ -149,6 +149,8 @@ export class MarketService {
       purchaseTxn: txn.id, units, remaining: units, escrowLeft: quote.amount,
       price: { currency: quote.currency, amount: quote.amount },
       state: 'active', createdAt: txn.at, expiresAt, refundUnused: product.entitlement?.refund_unused ?? cfg.entitlement.refund_unused,
+      // Where the coins came from, so a refund returns them as the same kind.
+      tranches: Object.fromEntries(txn.lines.filter((l) => l.account === wallet && l.tranche).map((l) => [l.tranche, -l.delta])),
     };
     if (!this.#ledger.dryRun) await this.#store().updateState(ENT, (s) => ({ ...s, [entId]: entitlement }));
     this.#logger?.info?.('economy.purchase', { person, offer: quote.offer, currency: quote.currency, amount: quote.amount, entitlement: entId });
@@ -172,27 +174,31 @@ export class MarketService {
   async #settle(person, product, units, ref, authorizedBy) {
     if (units <= 0) return { settled: 0, short: 0 };
     const cfg = this.#cfg();
-    const nowMs = this.#now();
-    const ents = this.entitlements(person);
-    const { draws, short } = planDraw(ents, { owner: person, product, nowMs, units, precisionOf: (c) => cfg.currencies[c]?.precision ?? 0 });
-    if (!draws.length) return { settled: 0, short };
-    const lines = [];
-    for (const d of draws) {
-      if (d.amount > 0) {
-        lines.push({ account: escrowId(d.entitlementId, d.currency), delta: -d.amount });
-        lines.push({ account: houseId('sales', d.currency), delta: d.amount });
+    return this.#store().withLock(async () => {
+      const nowMs = this.#now();
+      if (this.#ledger.findByRef(ref)) return { settled: 0, short: 0, duplicate: true };
+      const ents = this.entitlements(person);
+      const { draws, short } = planDraw(ents, { owner: person, product, nowMs, units, precisionOf: (c) => cfg.currencies[c]?.precision ?? 0 });
+      if (!draws.length) return { settled: 0, short };
+      const lines = [];
+      for (const d of draws) {
+        if (d.amount > 0) {
+          lines.push({ account: escrowId(d.entitlementId, d.currency), delta: -d.amount });
+          lines.push({ account: houseId('sales', d.currency), delta: d.amount });
+        }
       }
-    }
-    if (lines.length) {
-      await this.#ledger.post({ type: 'settle', ref, authorizedBy, lines, links: { product, draws: draws.map((d) => ({ entitlement: d.entitlementId, units: d.units })) } });
-    }
-    if (!this.#ledger.dryRun) {
-      await this.#store().updateState(ENT, (s) => {
-        for (const d of draws) if (s[d.entitlementId]) s[d.entitlementId] = applyDraw(s[d.entitlementId], d);
-        return s;
-      });
-    }
-    return { settled: draws.reduce((a, d) => a + d.units, 0), short };
+      if (lines.length) {
+        const r = await this.#ledger.post({ type: 'settle', ref, authorizedBy, lines, links: { product, draws: draws.map((d) => ({ entitlement: d.entitlementId, units: d.units })) } });
+        if (r.duplicate) return { settled: 0, short: 0, duplicate: true };
+      }
+      if (!this.#ledger.dryRun) {
+        await this.#store().updateState(ENT, (st) => {
+          for (const d of draws) if (st[d.entitlementId]) st[d.entitlementId] = applyDraw(st[d.entitlementId], d);
+          return st;
+        });
+      }
+      return { settled: draws.reduce((a, d) => a + d.units, 0), short };
+    });
   }
 
   /* ------------------------------------------------------------ grants */
@@ -231,7 +237,7 @@ export class MarketService {
           const request = { action: 'start', checkPoint: 'start', person: who, product, type: 'start', device, units: { minutes: 0 } };
           const facts = await this.#facts.gather(who, request);
           const pol = evaluatePolicies(request, facts, cfg);
-          if (pol.outcome === 'refuse') throw new MarketError('POLICY_REFUSED', refusalMessage(pol), { person: who, reasons: pol.reasons });
+          if (pol.outcome === 'refuse' || pol.outcome === 'parent-approval') throw new MarketError(pol.outcome === 'refuse' ? 'POLICY_REFUSED' : 'NEEDS_APPROVAL', refusalMessage(pol), { person: who, reasons: pol.reasons });
           if (this.available(who, product) <= 0) throw new MarketError('NO_TIME', `${who} has no ${product} left`, { person: who });
         }
       }
@@ -279,6 +285,8 @@ export class MarketService {
     return this.#store().updateState(GRANTS, (s) => {
       const g = s[grantId];
       if (!g || g.state !== 'open') throw new MarketError('NO_GRANT', 'that game is not running');
+      if (!g.participants.some((p) => p.person === host)) throw new MarketError('NOT_A_MEMBER', 'Only a player in this game can pay for another.');
+      if (!g.participants.some((p) => p.person === guest)) throw new MarketError('NOT_A_MEMBER', 'That player is not in this game.');
       g.covers[guest] = host;
       return s;
     });
@@ -334,16 +342,46 @@ export class MarketService {
     const cfg = this.#cfg();
     const payers = this.#payersFor(g);
     const factor = coopFactor(cfg.multiplayer.coop_rate, g.participants.length);
+    const split = cfg.multiplayer.billing === 'split';
+    // Billing runs on totals: a participant owes round(played minutes x co-op
+    // factor) in all, and each settlement bills only what is still owed, so a
+    // 0.75 factor really bills three minutes in four.
+    const owed = [];
     for (const p of g.participants) {
       if ((g.unbilled || []).includes(p.person)) continue;
       const due = minutesToSettle({ playedMs: p.playedMs, settledMinutes: p.settledMinutes, stepMs: cfg.metered.settle_step_ms, final });
       if (due <= 0) continue;
-      const billMinutes = factor === 1 ? due : Math.max(1, Math.round(due * factor));
-      const payer = payers[p.person];
-      const ref = `settle:${g.id}:${p.person}:${p.settledMinutes + due}`;
-      const { settled } = await this.#settle(payer, g.product, billMinutes, ref, { kind: 'system', job: 'grant', grant: g.id });
-      // A participant is credited the minutes they played even when the co-op factor billed fewer.
-      p.settledMinutes += settled >= billMinutes ? due : Math.floor(settled / factor);
+      const billTotal = Math.round((p.settledMinutes + due) * factor);
+      owed.push({ p, due, bill: Math.max(0, billTotal - (p.billedMinutes || 0)) });
+    }
+    if (split && owed.length) {
+      // Split: the sitting's minutes are shared equally by everyone playing.
+      const total = owed.reduce((a, o) => a + o.bill, 0);
+      const people = g.participants.filter((p) => !(g.unbilled || []).includes(p.person));
+      const base = Math.floor(total / people.length); let extra = total - base * people.length;
+      g.splitSeq = (g.splitSeq || 0) + 1;
+      for (const p of people) {
+        const n = base + (extra > 0 ? 1 : 0); if (extra > 0) extra--;
+        if (n > 0) await this.#settle(p.person, g.product, n, `settle:${g.id}:split:${g.splitSeq}:${p.person}`, { kind: 'system', job: 'grant', grant: g.id });
+      }
+      for (const o of owed) { o.p.settledMinutes += o.due; o.p.billedMinutes = (o.p.billedMinutes || 0) + o.bill; }
+      return;
+    }
+    for (const o of owed) {
+      const { p } = o;
+      if (o.bill > 0) {
+        p.settleSeq = (p.settleSeq || 0) + 1;
+        const ref = `settle:${g.id}:${p.person}:${p.settleSeq}`;
+        const { settled } = await this.#settle(payers[p.person], g.product, o.bill, ref, { kind: 'system', job: 'grant', grant: g.id });
+        if (settled < o.bill) {
+          // Short: credit only the minutes actually paid for.
+          p.billedMinutes = (p.billedMinutes || 0) + settled;
+          p.settledMinutes += Math.min(o.due, factor === 1 ? settled : Math.floor(settled / factor));
+          continue;
+        }
+        p.billedMinutes = (p.billedMinutes || 0) + o.bill;
+      }
+      p.settledMinutes += o.due;
     }
   }
 
@@ -382,13 +420,18 @@ export class MarketService {
 
   /** Top up an open grant by buying more for a participant (the game keeps running). */
   async extendGrant(grantId, { person, quote, intentId, authorizedBy }) {
-    const g = this.grant(grantId);
-    if (!g || g.state !== 'open') throw new MarketError('NO_GRANT', 'that game is not running');
+    const g0 = this.grant(grantId);
+    if (!g0 || g0.state !== 'open') throw new MarketError('NO_GRANT', 'that game is not running');
     const r = await this.purchase({ person, quote, intentId, authorizedBy });
-    g.warned = []; g.askedCover = false; delete g.stopRequestedAt;
-    await this.#store().updateState(GRANTS, (s) => ({ ...s, [g.id]: g }));
-    const status = this.grantStatus(g);
-    this.#events?.publish?.('economy.grant.extended', { id: g.id, device: g.device, remainingMs: status.remainingMs });
+    // Reset the warnings on the STORED grant: a usage report may have settled
+    // minutes while the purchase ran, and an old copy must not undo them.
+    await this.#store().updateState(GRANTS, (s) => {
+      const g = s[grantId];
+      if (g) { g.warned = []; g.askedCover = false; delete g.stopRequestedAt; }
+      return s;
+    });
+    const status = this.grantStatus(this.grant(grantId));
+    this.#events?.publish?.('economy.grant.extended', { id: grantId, device: g0.device, remainingMs: status.remainingMs });
     return { ...r, ...status };
   }
 
@@ -425,17 +468,34 @@ export class MarketService {
     const nowMs = this.#now();
     const due = expiredEntitlements(this.entitlements(), nowMs);
     for (const e of due) {
-      const amt = e.escrowLeft ?? 0;
-      if (amt > 0) {
-        const to = e.refundUnused ? walletId(e.owner, e.price.currency) : houseId('sales', e.price.currency);
-        const line = { account: to, delta: amt };
-        if (e.refundUnused) line.tranche = 'earned';
-        await this.#ledger.post({ type: e.refundUnused ? 'refund' : 'settle', ref: `expire:${e.id}`, authorizedBy: { kind: 'system', job: 'expiry' }, lines: [{ account: escrowId(e.id, e.price.currency), delta: -amt }, line], links: { entitlement: e.id } });
-      }
-      await this.#store().updateState(ENT, (s) => { if (s[e.id]) s[e.id] = { ...s[e.id], state: e.refundUnused ? 'refunded' : 'expired', escrowLeft: 0 }; return s; });
+      await this.#release(e.id, { refund: !!e.refundUnused, authorizedBy: { kind: 'system', job: 'expiry' }, state: e.refundUnused ? 'refunded' : 'expired' });
       this.#events?.publish?.('economy.entitlement.expired', { entitlement: e.id, person: e.owner, refunded: !!e.refundUnused });
     }
     return due.length;
+  }
+
+  /**
+   * Release what an entitlement still holds in escrow: to the owner (refund,
+   * by the tranches it was paid from) or to sales (expiry). Locked, read
+   * fresh, one ref per entitlement, so an expiry and a refund never both pay.
+   */
+  async #release(entId, { refund, authorizedBy, state }) {
+    return this.#store().withLock(async () => {
+      const e = this.#store().readState(ENT)[entId];
+      if (!e || !['active', 'in-use'].includes(e.state)) return { released: 0 };
+      const cur = e.price.currency;
+      const left = cur ? this.#ledger.balance(escrowId(e.id, cur)) : 0;
+      if (left > 0) {
+        const prec = this.#cfg().currencies[cur]?.precision ?? 0;
+        const lines = [{ account: escrowId(e.id, cur), delta: -left }];
+        const toOwner = refund && !String(e.owner).startsWith('pool:');
+        if (toOwner) for (const [tranche, v] of Object.entries(splitByShares(left, e.tranches || { earned: 1 }, prec))) lines.push({ account: walletId(e.owner, cur), delta: v, tranche });
+        else lines.push({ account: houseId('sales', cur), delta: left });
+        await this.#ledger.post({ type: toOwner ? 'refund' : 'settle', ref: `release:${e.id}`, authorizedBy, lines, links: { entitlement: e.id } });
+      }
+      await this.#store().updateState(ENT, (s) => { if (s[e.id]) s[e.id] = { ...s[e.id], state, escrowLeft: 0 }; return s; });
+      return { released: left };
+    });
   }
 
   /** Grants not observed for longer than blind grace × 4 are settled to observed play and closed. */
@@ -464,10 +524,9 @@ export class MarketService {
   async refundEntitlement(entId, { authorizedBy }) {
     const e = this.#store().readState(ENT)[entId];
     if (!e) throw new MarketError('UNKNOWN_ENTITLEMENT', `no entitlement ${entId}`);
-    if (!['active', 'in-use'].includes(e.state) || !(e.escrowLeft > 0)) throw new MarketError('NOT_REFUNDABLE', 'nothing left to refund');
-    await this.#ledger.post({ type: 'refund', ref: `refund:${e.id}`, authorizedBy, lines: [{ account: escrowId(e.id, e.price.currency), delta: -e.escrowLeft }, { account: walletId(e.owner, e.price.currency), delta: e.escrowLeft, tranche: 'earned' }], links: { entitlement: e.id } });
-    await this.#store().updateState(ENT, (s) => { s[e.id] = { ...s[e.id], state: 'refunded', escrowLeft: 0 }; return s; });
-    return { refunded: e.escrowLeft };
+    const r = await this.#release(entId, { refund: true, authorizedBy, state: 'refunded' });
+    if (!(r.released > 0)) throw new MarketError('NOT_REFUNDABLE', 'nothing left to refund');
+    return { refunded: r.released };
   }
 
   /** Free entitlement granted by a parent (no coins move; recorded as an override). */

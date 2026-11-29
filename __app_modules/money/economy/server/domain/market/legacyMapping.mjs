@@ -7,7 +7,7 @@ import { walletId, houseId, movementLines, parseAccountId } from './journal.mjs'
 const MAP = {
   earn: ['payout', 'mint', 'earned'],
   prize: ['prize', 'mint', 'earned'],
-  deposit: ['adjust', 'deposits', 'gift'],
+  deposit: ['deposit', 'deposits', 'gift'],
   spend: ['purchase', 'sales', null],
   withdraw: ['cash-out-redeem', 'cash-out', null],
   adjust: ['adjust', 'adjust', 'earned'],
@@ -27,8 +27,18 @@ export function legacyToJournalSpec(userId, txn, { trancheBalances = {}, spendOr
     try {
       lines = movementLines({ from: wallet, to: h, amount, trancheBalances, order: spendOrder, precision: 6 });
     } catch {
-      // Overdraft (an adjust may push below zero): draw what exists, the rest from 'earned'.
-      lines = [{ account: wallet, delta: txn.delta, tranche: 'earned' }, { account: h, delta: amount }];
+      // Overdraft (an adjust may push below zero): draw every positive tranche
+      // first, and only the remainder below zero on 'earned'.
+      lines = [];
+      let left = amount;
+      for (const [tr, v] of Object.entries(trancheBalances || {})) {
+        if (!(v > 0) || left <= 0) continue;
+        const take = Math.min(v, left);
+        lines.push({ account: wallet, delta: -take, tranche: tr });
+        left = Math.round((left - take) * 1e6) / 1e6;
+      }
+      if (left > 0) lines.push({ account: wallet, delta: -left, tranche: 'earned' });
+      lines.push({ account: h, delta: amount });
     }
   }
   return {

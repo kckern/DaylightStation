@@ -38,6 +38,13 @@ curl -s -X POST $B/parent/migration -H 'content-type: application/json' -d "{\"p
 
 In `data/household/economy/config.yml`: `ledger: journal`. Restart the backend
 (the ledger store is chosen at boot; `economy.ledger.store` logs which).
+
+Then **apply the migration once more** (same call as step 1, with a fresh
+parent identify): anything the earning side wrote to the per-user ledgers
+between step 1 and the restart is carried over now, and everything already
+moved is skipped by its ref. The plan must show `alreadyMigrated` equal to
+`transactions` for every child afterwards.
+
 Check that a child's School bank strip still shows the same balances.
 
 ## 3. Turn the market on

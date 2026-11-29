@@ -35,7 +35,7 @@ export class IntentService {
    * child has pressed "buy". parties defaults to [owner]; transfers add the
    * receiver; a cash-in is confirmed by the child after a parent recorded it.
    */
-  async create({ owner, action, details = {}, quote = null, parties = null }) {
+  async create({ owner, action, details = {}, quote = null, parties = null, createdByParent = null }) {
     const cfg = this.#cfg();
     // owner '*' (identify only): the next recognized finger claims it.
     if (owner === '*' && action !== 'identify') throw new MarketError('BAD_REQUEST', 'only identify may be for anyone');
@@ -46,6 +46,8 @@ export class IntentService {
     if (action === 'join') p = [details.person || owner];
     const intent = openIntent({ id, owner, action, details, quote, parties: p, nowMs: this.#now(), ttlMs: cfg.identity.intent_ttl_ms });
     if (action === 'remote-start') intent.code = startCode(id);
+    if (owner === '*') intent.anyone = true;            // never usable as a parent's proof
+    if (createdByParent) intent.createdByParent = createdByParent;
     // One open intent per person: a new one replaces any still waiting.
     await this.#store().updateState(INTENTS, (s) => {
       for (const v of Object.values(s)) if (v.state === 'open' && v.owner === owner && (owner !== '*' || v.details?.device === details.device)) v.state = 'cancelled';
@@ -80,12 +82,24 @@ export class IntentService {
     return true;
   }
 
-  /** Apply a scan to a specific intent; runs the action when fully confirmed. */
+  /**
+   * Apply a scan to a specific intent; runs the action when fully confirmed.
+   * The read, the transition and the write happen in one locked update, and
+   * only the call that moved the intent to `confirmed` runs the action, so two
+   * quick scans can never run it twice.
+   */
   async scan(id, { person, nowMs = this.#now() }) {
-    const intent = this.get(id);
-    if (!intent) throw new MarketError('NO_INTENT', 'nothing waiting');
-    const { intent: next, result, expected } = applyScan(intent, { person, nowMs, parentIds: this.#people.parents(), allowParent: !!intent.allowParent });
-    await this.#store().updateState(INTENTS, (s) => ({ ...s, [id]: next }));
+    let outcome = null;
+    await this.#store().updateState(INTENTS, (s) => {
+      const intent = s[id];
+      if (!intent) { outcome = { missing: true }; return s; }
+      const r = applyScan(intent, { person, nowMs, parentIds: this.#people.parents(), allowParent: !!intent.allowParent });
+      s[id] = r.result === 'confirmed' ? { ...r.intent, state: 'running' } : r.intent;
+      outcome = { ...r, intent: s[id] };
+      return s;
+    });
+    if (outcome.missing) throw new MarketError('NO_INTENT', 'nothing waiting');
+    const { result, expected, intent: next } = outcome;
     if (result === 'mismatch') {
       this.#events?.publish?.('economy.intent.mismatched', { id, expected, got: person });
       return { result, expected };
@@ -105,7 +119,7 @@ export class IntentService {
       switch (intent.action) {
         case 'purchase': {
           out = await this.#market.purchase({ person: intent.owner, quote: intent.quote, intentId: intent.id, authorizedBy });
-          if (out.entitlement?.kind === 'voucher' && this.#money) out.voucher = (await this.#money.printVoucher({ entitlement: out.entitlement })).voucher;
+          if (out.entitlement?.kind === 'voucher' && this.#money && !out.duplicate) out.voucher = (await this.#money.printVoucher({ entitlement: out.entitlement })).voucher;
           break;
         }
         case 'top-up': out = await this.#market.extendGrant(d.grantId, { person: intent.owner, quote: intent.quote, intentId: intent.id, authorizedBy }); break;
@@ -122,7 +136,12 @@ export class IntentService {
         case 'buy': out = await this.#savings.buy({ person: intent.owner, assetId: d.assetId, amount: d.amount, intentId: intent.id, authorizedBy }); break;
         case 'sell': out = await this.#savings.sell({ person: intent.owner, positionId: d.positionId, units: d.units ?? null, intentId: intent.id, authorizedBy }); break;
         case 'cash-out': out = await this.#money.cashOut({ person: intent.owner, coins: d.coins, intentId: intent.id, authorizedBy }); break;
-        case 'cash-in': out = await this.#money.cashIn({ person: intent.owner, usd: d.usd, parent: d.parent, intentId: intent.id, authorizedBy }); break;
+        case 'cash-in':
+          // Real money in is recorded by a parent: only an intent the parent
+          // route opened (createdByParent, set server-side) may mint coins.
+          if (!intent.createdByParent) throw new MarketError('NOT_PARENT', 'A grown-up records cash.');
+          out = await this.#money.cashIn({ person: intent.owner, usd: d.usd, parent: intent.createdByParent, intentId: intent.id, authorizedBy });
+          break;
         case 'remote-start': out = { code: intent.code, product: d.product, device: d.device }; break;
         case 'identify': out = { person: intent.owner }; break;
         default: throw new MarketError('UNKNOWN_ACTION', `unknown action ${intent.action}`);

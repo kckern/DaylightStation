@@ -52,7 +52,11 @@ export class LegacyLedgerMigration {
       const journal = {};
       for (const c of Object.keys(cur)) journal[c] = folded[walletId(userId, c)]?.total ?? 0;
       const already = specs.filter((s) => this.#ledger.findByRef(s.ref)).length;
+      // A currency in the ledgers that the market does not configure would be
+      // dropped by the move, and later payouts in it would fail: a difference.
+      const unconfigured = [...new Set(entries.map((e) => e.currency || 'silver'))].filter((c) => !cur[c]);
       const differences = Object.keys(cur).filter((c) => Math.abs((legacy[c] || 0) - (journal[c] || 0)) > 1e-6).map((c) => ({ currency: c, legacy: legacy[c], journal: journal[c] }));
+      for (const c of unconfigured) differences.push({ currency: c, legacy: sumOn(entries.filter((e) => (e.currency || 'silver') === c).map((e) => e.delta || 0), 6), journal: null, reason: 'currency not configured in market.currencies' });
       users.push({ userId, entries: entries.length, transactions: specs.length, markers: markers.length, alreadyMigrated: already, legacy, journal, differences });
     }
     return { users };

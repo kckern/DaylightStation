@@ -63,8 +63,9 @@ export async function waitForIntent(id, { onUpdate = null, everyMs = 700, signal
       const i = r.value;
       if (!last || i.state !== last.state || (i.confirmed?.length ?? 0) !== (last.confirmed?.length ?? 0)) onUpdate?.(i);
       last = i;
-      if (i.state !== 'open') return { state: i.state, intent: i };
-      if (Date.parse(i.expiresAt) < Date.now()) return { state: 'expired', intent: i };
+      // 'running' = confirmed, the action is being carried out: keep waiting.
+      if (i.state !== 'open' && i.state !== 'running') return { state: i.state, intent: i };
+      if (i.state === 'open' && Date.parse(i.expiresAt) < Date.now()) return { state: 'expired', intent: i };
     }
     await new Promise((res) => setTimeout(res, everyMs));
   }

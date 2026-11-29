@@ -4,7 +4,7 @@
  * losses return to it, so every child's return is real and the house's books
  * stay whole.
  */
-import { walletId, depositId, positionId, houseId, movementLines, eligibleBalance } from '../../domain/market/journal.mjs';
+import { walletId, depositId, positionId, houseId, movementLines, eligibleBalance, allocateDebit } from '../../domain/market/journal.mjs';
 import { evaluateSource } from '../../domain/market/prices.mjs';
 import { evaluatePolicies, refusalMessage } from '../../domain/market/policyEngine.mjs';
 import { periodInterest, maxPromisedInterest, earlyBreak, unitsFor, positionValue, sellPlan, periodsBetween } from '../../domain/market/savings.mjs';
@@ -69,7 +69,7 @@ export class SavingsService {
     const id = this.#newId('dep');
     const wallet = walletId(person, cur);
     let lines;
-    await this.#ledger.post({
+    const opened = await this.#ledger.post({
       type: 'deposit-open', ref: `deposit-open:${person}:${intentId}`, authorizedBy, reading: t.reading.source ? t.reading : null,
       links: { deposit: id, offer: offerId },
       get lines() { return lines; },
@@ -81,6 +81,8 @@ export class SavingsService {
         lines = movementLines({ from: wallet, to: depositId(id, cur), amount, trancheBalances: tr, order: this.#cfg().tranches.spend_order, precision: this.#prec(cur) });
       },
     });
+    if (opened.duplicate) return this.accounts()[opened.txns[0].links?.deposit] || null;
+    if (opened.dryRun) return { dryRun: true };
     const acct = {
       id, kind: 'deposit', owner: person, currency: cur, offer: offerId, principal: amount,
       rate: t.rate, ratePeriod: t.ratePeriod, every: t.every, compound: t.compound, termPeriods: t.termPeriods,
@@ -98,7 +100,8 @@ export class SavingsService {
   async accrueAndMature() {
     const nowMs = this.#now();
     let paid = 0; let matured = 0;
-    for (const a of Object.values(this.accounts())) {
+    for (const a0 of Object.values(this.accounts())) {
+      const a = { ...a0 };
       if (a.kind !== 'deposit' || a.state !== 'open') continue;
       const end = Math.min(nowMs, Date.parse(a.maturesAt));
       const due = Math.min(a.termPeriods, periodsBetween(Date.parse(a.openedAt), end, a.every));
@@ -108,7 +111,8 @@ export class SavingsService {
         a.periodsPaid += 1;
         if (it > 0) {
           const target = a.compound ? acct : walletId(a.owner, a.currency);
-          await this.#ledger.post({ type: 'interest', ref: `interest:${a.id}:${a.periodsPaid}`, authorizedBy: { kind: 'system', job: 'interest' }, links: { deposit: a.id, period: a.periodsPaid }, lines: [{ account: houseId('interest', a.currency), delta: -it }, { account: target, delta: it, tranche: 'returns' }] });
+          const r = await this.#ledger.post({ type: 'interest', ref: `interest:${a.id}:${a.periodsPaid}`, authorizedBy: { kind: 'system', job: 'interest' }, links: { deposit: a.id, period: a.periodsPaid }, lines: [{ account: houseId('interest', a.currency), delta: -it }, { account: target, delta: it, tranche: 'returns' }] });
+          if (r.duplicate || r.dryRun) continue;
           a.interestPaid = snap((a.interestPaid || 0) + it, this.#prec(a.currency));
           paid++;
           this.#events?.publish?.('economy.deposit.interest', { id: a.id, person: a.owner, amount: it });
@@ -119,24 +123,40 @@ export class SavingsService {
         matured++;
         if (a.rollover) await this.#rollover(a);
       }
-      await this.#store().updateState(ACCOUNTS, (s) => ({ ...s, [a.id]: { ...s[a.id], ...a } }));
+      // Write only what this job owns, onto the stored record (a concurrent
+      // break or rollover choice must survive).
+      await this.#store().updateState(ACCOUNTS, (s) => {
+        const cur = s[a.id]; if (!cur) return s;
+        s[a.id] = { ...cur, periodsPaid: Math.max(cur.periodsPaid || 0, a.periodsPaid), interestPaid: a.interestPaid, ...(a.state !== 'open' && cur.state === 'open' ? { state: a.state, closedAt: a.closedAt } : {}) };
+        return s;
+      });
     }
     return { paid, matured };
   }
 
   async #closeDeposit(a, { reason, authorizedBy, penalty = 0 }) {
-    const acct = depositId(a.id, a.currency);
-    const bal = this.#ledger.balance(acct);
-    const lines = [];
-    const tr = this.#ledger.tranches(acct);
-    for (const [tranche, v] of Object.entries(tr)) if (v > 0) lines.push({ account: acct, delta: -v, tranche });
-    const back = snap(bal - penalty, this.#prec(a.currency));
-    if (back > 0) lines.push({ account: walletId(a.owner, a.currency), delta: back, tranche: 'earned' });
-    if (penalty > 0) lines.push({ account: houseId('interest', a.currency), delta: penalty });
-    if (lines.length >= 2) await this.#ledger.post({ type: reason === 'matured' ? 'deposit-mature' : 'deposit-break', ref: `deposit-close:${a.id}`, authorizedBy, links: { deposit: a.id, penalty }, lines });
-    a.state = reason; a.closedAt = new Date(this.#now()).toISOString();
-    this.#events?.publish?.(reason === 'matured' ? 'economy.deposit.matured' : 'economy.deposit.broken', { id: a.id, person: a.owner, returned: back, penalty });
-    return { returned: back, penalty };
+    return this.#store().withLock(async () => {
+      const acct = depositId(a.id, a.currency);
+      const tr = { ...this.#ledger.tranches(acct) };
+      const bal = this.#ledger.balance(acct);
+      const lines = [];
+      for (const [tranche, v] of Object.entries(tr)) if (v > 0) lines.push({ account: acct, delta: -v, tranche });
+      // The penalty comes out of interest first, then the rest; every coin
+      // goes home as the kind it came in as.
+      let p = penalty;
+      const back = { ...tr };
+      for (const t of ['returns', ...Object.keys(back).filter((k) => k !== 'returns')]) {
+        if (p <= 0 || !(back[t] > 0)) continue;
+        const take = Math.min(back[t], p); back[t] = snap(back[t] - take, this.#prec(a.currency)); p = snap(p - take, this.#prec(a.currency));
+      }
+      for (const [tranche, v] of Object.entries(back)) if (v > 0) lines.push({ account: walletId(a.owner, a.currency), delta: v, tranche });
+      if (penalty > 0) lines.push({ account: houseId('interest', a.currency), delta: penalty });
+      const returned = snap(bal - penalty, this.#prec(a.currency));
+      if (lines.length >= 2) await this.#ledger.post({ type: reason === 'matured' ? 'deposit-mature' : 'deposit-break', ref: `deposit-close:${a.id}`, authorizedBy, links: { deposit: a.id, penalty }, lines });
+      a.state = reason; a.closedAt = new Date(this.#now()).toISOString();
+      this.#events?.publish?.(reason === 'matured' ? 'economy.deposit.matured' : 'economy.deposit.broken', { id: a.id, person: a.owner, returned, penalty });
+      return { returned, penalty };
+    });
   }
 
   async #rollover(a) {
@@ -153,7 +173,7 @@ export class SavingsService {
     const r = earlyBreak({ principal: a.principal, interestPaid: a.interestPaid || 0, rule: a.earlyWithdrawal });
     if (!r) throw new MarketError('LOCKED', `This one is locked until ${a.maturesAt.slice(0, 10)}.`);
     const out = await this.#closeDeposit(a, { reason: 'broken', authorizedBy, penalty: snap(r.penalty, this.#prec(a.currency)) });
-    await this.#store().updateState(ACCOUNTS, (s) => ({ ...s, [a.id]: a }));
+    await this.#store().updateState(ACCOUNTS, (s) => ({ ...s, [a.id]: { ...s[a.id], state: 'broken', closedAt: a.closedAt } }));
     return out;
   }
 
@@ -208,7 +228,7 @@ export class SavingsService {
     const id = existing?.id || this.#newId('pos');
     const wallet = walletId(person, cur);
     let lines;
-    await this.#ledger.post({
+    const bought = await this.#ledger.post({
       type: 'trade', ref: `buy:${person}:${intentId}`, authorizedBy, reading,
       links: { position: id, asset: assetId, side: 'buy', units, price: reading.value },
       get lines() { return lines; },
@@ -220,6 +240,8 @@ export class SavingsService {
         lines = movementLines({ from: wallet, to: positionId(id, cur), amount, trancheBalances: tr, order: this.#cfg().tranches.spend_order, precision: this.#prec(cur) });
       },
     });
+    if (bought.duplicate) return { position: this.accounts()[id] || null, units: bought.txns[0].links?.units, price: bought.txns[0].links?.price, duplicate: true };
+    if (bought.dryRun) return { dryRun: true, units, price: reading.value };
     const pos = existing ? { ...existing, units: snap(existing.units + units, 6), costBasis: snap(existing.costBasis + amount, this.#prec(cur)), lastBuyAt: new Date(this.#now()).toISOString() }
       : { id, key: posKey, kind: 'position', owner: person, asset: assetId, currency: cur, units, costBasis: amount, openedAt: new Date(this.#now()).toISOString(), lastBuyAt: new Date(this.#now()).toISOString() };
     await this.#store().updateState(ACCOUNTS, (s) => ({ ...s, [id]: pos }));
@@ -240,14 +262,24 @@ export class SavingsService {
     const acct = positionId(p.id, p.currency);
     const tr = this.#ledger.tranches(acct);
     // Release the cost (by tranche, pro rata) and settle gain/loss against house:interest.
-    const lines = movementLines({ from: acct, to: walletId(person, p.currency), amount: plan.costReleased, trancheBalances: tr, order: Object.keys(tr), precision: this.#prec(p.currency) });
+    const wallet = walletId(person, p.currency);
+    const prec = this.#prec(p.currency);
+    const lines = movementLines({ from: acct, to: wallet, amount: plan.costReleased, trancheBalances: tr, order: Object.keys(tr), precision: prec });
     if (plan.gain > 0) {
       const fund = inv.gains_funding === 'mint' ? houseId('mint', p.currency) : houseId('interest', p.currency);
-      lines.push({ account: fund, delta: -plan.gain }, { account: walletId(person, p.currency), delta: plan.gain, tranche: 'returns' });
+      lines.push({ account: fund, delta: -plan.gain }, { account: wallet, delta: plan.gain, tranche: 'returns' });
     } else if (plan.gain < 0) {
-      lines.push({ account: walletId(person, p.currency), delta: plan.gain, tranche: lines.find((l) => l.account === walletId(person, p.currency))?.tranche || 'earned' }, { account: houseId('interest', p.currency), delta: -plan.gain });
+      // The loss comes out of what was just released, tranche by tranche, so
+      // no tranche goes negative.
+      const released = {};
+      for (const l of lines) if (l.account === wallet && l.delta > 0) released[l.tranche] = (released[l.tranche] || 0) + l.delta;
+      for (const part of allocateDebit(released, -plan.gain, { order: ['returns', 'gift', 'purchased', 'migrated', 'earned'], precision: prec })) {
+        lines.push({ account: wallet, delta: -part.amount, tranche: part.tranche });
+      }
+      lines.push({ account: houseId('interest', p.currency), delta: -plan.gain });
     }
-    await this.#ledger.post({ type: 'trade', ref: `sell:${person}:${intentId}`, authorizedBy, reading, links: { position: p.id, asset: p.asset, side: 'sell', units: u, price: reading.value, gain: plan.gain }, lines: mergeLines(lines) });
+    const sold = await this.#ledger.post({ type: 'trade', ref: `sell:${person}:${intentId}`, authorizedBy, reading, links: { position: p.id, asset: p.asset, side: 'sell', units: u, price: reading.value, gain: plan.gain }, lines: mergeLines(lines) });
+    if (sold.duplicate || sold.dryRun) return { proceeds: plan.proceeds, gain: plan.gain, unitsLeft: p.units, duplicate: !!sold.duplicate };
     await this.#store().updateState(ACCOUNTS, (s) => ({ ...s, [p.id]: { ...p, units: plan.unitsLeft, costBasis: plan.costLeft } }));
     this.#events?.publish?.('economy.trade.filled', { person, asset: p.asset, side: 'sell', units: u, price: reading.value, proceeds: plan.proceeds, gain: plan.gain });
     return { proceeds: plan.proceeds, gain: plan.gain, unitsLeft: plan.unitsLeft };

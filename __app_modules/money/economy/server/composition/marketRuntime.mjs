@@ -75,15 +75,17 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
   let unsubscribeIdentity = null;
   let relay = null;
 
-  /** A parent is proven by a confirmed identify intent, or a parent scan within the relay's admin window. */
+  /**
+   * A parent is proven by a confirmed identify intent opened for that parent
+   * by name (never an identify-anyone one), within 10 minutes. There is no
+   * device-less fallback: a parent scan elsewhere proves nothing here.
+   */
   const parentCheck = async (parentIntentId) => {
-    if (parentIntentId) {
-      const i = intents.get(parentIntentId);
-      if (i && i.state === 'done' && i.action === 'identify' && people.isParent(i.confirmations?.at(-1)?.by) && clock() - Date.parse(i.createdAt) < 10 * 60000) return i.confirmations.at(-1).by;
-      return null;
-    }
-    const recent = relay?.adminVerifiedWithin?.();
-    return recent && people.isParent(recent.userId) ? recent.userId : null;
+    if (!parentIntentId) return null;
+    const i = intents.get(parentIntentId);
+    const by = i?.confirmations?.at(-1)?.by;
+    if (i && i.state === 'done' && i.action === 'identify' && !i.anyone && i.owner === by && people.isParent(by) && clock() - Date.parse(i.createdAt) < 10 * 60000) return by;
+    return null;
   };
 
   const arcadeGrants = new MarketArcadeGrants({ market, intents, getConfig, isAdmin: async (u) => people.isParent(u), logger: log });
