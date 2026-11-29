@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- The meal photo camera (MealCameraActivity). Asked for once, in the camera screen itself; if it
@@ -66,8 +67,9 @@
 
         <!-- Direct Share: the launcher activity names the share-target file, so the screens published as
              dynamic shortcuts (DirectSharePublisher) are offered in the top row of the share sheet. Merged
-             into the phone's launcher activity (the widgets capability's PhoneHomeActivity) only in builds that carry both. -->
-        <activity android:name="net.kckern.daylight.cap.widgets.shell.PhoneHomeActivity">
+             into the phone's launcher activity (the widgets capability's PhoneHomeActivity) only in builds that carry both.
+             Lint sees this module alone, where that class is not on the classpath (MissingClass). -->
+        <activity android:name="net.kckern.daylight.cap.widgets.shell.PhoneHomeActivity" tools:ignore="MissingClass">
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_shortcuts" />
         </activity>
 
