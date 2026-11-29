@@ -8,6 +8,10 @@ import { EconomyConfigProjection } from '../adapters/config/EconomyConfigProject
 import { EconomyService } from "./EconomyService.mjs";
 import { WeekCloseService, closingWeekFor } from "./WeekCloseService.mjs";
 import { createTransaction } from "../domain/index.mjs";
+// Cases that corrupt the per-user shard files directly: legacy file layout only
+// (see EconomyService.journal.test.mjs, which sets the env).
+const legacyFileOnly = process.env.ECONOMY_LEDGER_UNDER_TEST === 'journal' ? it.skip : it;
+
 
 const LEARNERS = ['learner-a', 'learner-b']; // the school roster
 // Household users: the roster, a parent (deposits, arcade) and a kid who left the roster.
@@ -197,7 +201,7 @@ describe('WeekCloseService.close', () => {
     expect(balances.silver + balances.gold).toBe(17);
   });
 
-  it('a corrupt shard refuses the close at error level and writes nothing', async () => {
+  legacyFileOnly('a corrupt shard refuses the close at error level and writes nothing', async () => {
     const { service, economy, ledger, log } = setup();
     await fund(economy, 'learner-a', 12);
     fs.writeFileSync(path.join(root, 'learner-a', 'apps', 'economy', 'ledger', '2026-09-01.yml'), 'a: [unclosed');

@@ -273,5 +273,5 @@ let providerWebhookAdapters = {};
     onSessionsChanged: (change) => dependencies.fitnessStateGatesProducer?.requestReconcile(change),
     logger: rootLogger.child({ module: 'fitness-api' })
   });
-  return { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention: parentalIntervention?.authority };
+  return { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention: parentalIntervention?.authority, identityRelay };
 }

@@ -1,0 +1,269 @@
+# Household Market — Reference
+
+The spending side of the household economy: a double-entry journal over
+accounts, products bought with coins, prepaid game time that the arcades draw
+down, gifts and pooled funds, cash-in and printed cash-out certificates, term
+deposits and investments priced by real market feeds. Every child action that
+moves value is confirmed by the child's own fingerprint at the garage reader.
+
+**Design (private docs):** `ops:docs/superpowers/specs/2026-11-28-household-economy-market-design.md`.
+**Earning side:** [economy.md](economy.md) (earn rules, payouts, the Sunday week close, gems).
+**Arcade metering:** [../gaming/arcade-game-sessions.md](../gaming/arcade-game-sessions.md).
+
+Code: `__app_modules/money/economy/server/{domain,application,adapters}/market/`,
+`api/market.mjs`, `composition/marketRuntime.mjs`; browser client
+`__app_modules/money/economy/browser/market/`; the Bank app
+`__app_modules/money/economy/browser/bank/` (Fitness widget `fitness:bank`).
+
+## Configuration is the only source of behaviour
+
+All market behaviour comes from the `market:` block of the household economy
+config (`data/household/economy/config.yml`). Code holds fallback defaults only,
+in one place (`domain/market/defaults.mjs`):
+
+- a key that is absent uses its fallback, and each fallback used is logged once
+  as `economy.config.default-used` and listed by `GET …/market/status`;
+- **gating fallbacks are restrictive**: `mode: off`, nothing priced is sold,
+  transfers / pools / cash-in / cash-out / investing are disabled, no reserve;
+- the config is validated at load (`domain/market/config.mjs`): an unknown key, a
+  reference to a product, offer, policy, price source, asset or currency that
+  does not exist, or a bad type makes the config **invalid** —
+  `economy.config.invalid` at error, and the market is read-only (balances and
+  history read; nothing moves) until it is fixed. A typo never becomes a default.
+
+`mode`: `off` (nothing moves), `dry-run` (actions compute and log
+`economy.market.dry-run`, nothing is written), `live`.
+
+## Ledger: accounts and the journal
+
+Value lives in accounts; every event is one transaction whose lines sum to zero
+in each currency (`domain/market/journal.mjs`).
+
+| Account id | Kind |
+|---|---|
+| `acct:<person>:wallet:<currency>` | a person's wallet |
+| `pool:<id>:<currency>` | a shared pool |
+| `deposit:<id>:<currency>` | a term deposit |
+| `position:<id>:<currency>` | an investment position |
+| `escrow:<id>:<currency>` | value held for a pending item (an entitlement, a certificate, a held gift) |
+| `house:<name>:<currency>` | `mint`, `sales`, `interest`, `reserve`, `reserve-spent`, `funding`, `cash-in`, `cash-out`, `deposits`, `adjust` |
+
+House accounts may go negative (`house:mint` always is: it is where created
+value comes from). A person's account never goes negative except by a parent
+`adjust`.
+
+Person accounts keep balances per **tranche** (`earned`, `gift`, `purchased`,
+`returns`, `migrated`). `tranches.spend_order` decides what a purchase draws
+first (fallback: purchased, gift, migrated, returns, earned); a currency's
+`cash_out.tranches` decides what can become real money (purchased coins never
+can).
+
+Storage, under `data/household/apps/economy/market/`:
+
+```
+journal/YYYY-MM-DD.yml   append-only, household-wide, one atomic write per posting
+state/<collection>.yml   entitlements, grants, intents, instruments, accounts, pools,
+                         approvals, switches, overrides, legacy-markers, migration
+balances.yml             cache of the folded journal (rebuildable)
+```
+
+One household lock (reentrant inside its body) serializes every
+read-check-write. A shard that does not parse is never appended to
+(`CORRUPT_JOURNAL`). A ref is unique: a retried posting returns the original.
+Corrections are `reversal` or `adjust` transactions, never edits.
+
+### One source of truth with the earning side
+
+`economy.ledger: journal` in the economy config makes the earning side
+(payouts, week close, passes, the School bank) read and write the journal
+through `JournalEconomyDatastore`, which keeps the per-user datastore's
+interface: a legacy entry becomes a balanced transaction against a house
+account, carried in `meta.legacy` so it reads back unchanged. Without it
+(`per-user`, the fallback) the earning side keeps its per-user ledgers.
+
+Moving over is a one-time migration (`LegacyLedgerMigration`): `GET
+…/market/parent/migration` returns the plan (per child: entries, the
+legacy and journal balance per currency, every difference); `POST` applies it
+(idempotent, ref `legacy:<user>:<id>`). Switch `ledger: journal` after the plan
+shows no differences, then restart.
+
+## Currencies
+
+Currencies are config (`market.currencies`): `precision`, `display`
+(name, icon, rounding), `mint_by`, `spendable_on` (product kinds),
+`conversion` (`to`, `when`, `rate.source`), `cash_out` (`tranches`), `expiry`.
+The household runs silver (everyday), gold (long-term; the only currency that
+cashes out) and gems (recognition; each gem type's value is a policy). A new
+currency — a household coin pegged to anything — is one more entry.
+
+## Prices are sources
+
+A price is a reference to a source evaluated at the moment of use
+(`domain/market/prices.mjs`): `fixed`, `schedule` (days, `day_type`,
+`time_after`/`time_before`), `formula` (a small expression language over other
+sources and economy facts such as `earnings.median_weekly_silver`, with `clamp`),
+`feed` (a real quote; `max_age_ms`), `peg` (another source × factor). Every
+evaluation is a **reading** stored on the transaction, so moving prices never
+change the past. A purchase shows a quote that holds for `quote_ttl_ms`
+(fallback 2 min); the fingerprint confirms that quote.
+
+Feeds (`MarketQuoteFeed`): `provider: stooq` (`symbol: spy.us`),
+`frankfurter` (`pair: USD/KRW`), `static` (`value:`). Only configured feeds are
+polled (`jobs.feed_poll_every_ms`). A feed older than its `max_age_ms` makes
+every offer that depends on it unsellable (`FEED_STALE`); a stale price is
+never used.
+
+## Products, offers, entitlements
+
+`products.<id>.kind`: `metered` (minutes), `unit`, `voucher` (a printed slip a
+parent redeems), `collective` (bought by a pool), `cash-out`, `asset`,
+`deposit`. `offers.<id>`: `product`, `package` (`minutes`/`uses`), `price`
+per currency (`source`, `factor`, `per: unit|package`, or a fixed `amount`),
+`policies`, `label`, `blurb`, `hidden`. Price = reading × package × factor,
+rounded on the currency grid in `price_rounding` (fallback `up`).
+
+A purchase creates an **entitlement** whose coins sit in escrow and settle to
+`house:sales` as it is used (the last unit settles the exact remainder).
+`products.<id>.entitlement`: `expires` (`none`, `{at: week-close}`,
+`{at: study-day-end}`, `{after: 2d}`), `refund_unused`,
+`one_open_grant_per_person`. Expired entitlements settle (or refund) in the
+sweep.
+
+## Grants: metered time on a device
+
+A consumer never sees currency. It opens a **grant** ("this person, this
+product, this device"), reports observed play, and closes it
+(`MarketService`). Minutes burn only while play is observed; settlement runs in
+`metered.settle_step_ms` steps (fallback one minute) and the close settles the
+last part-minute, rounded up. A grant not observed for `metered.blind_grace_ms`
+stops burning; one silent for four times that is closed by the sweep at
+observed play.
+
+Warnings: `metered.warnings` (fallback 3 min "save your game now", 1 min).
+After a blind spot only the most urgent still-true rung is said. At zero the
+consumer stops the game. A stop that failed keeps the grant open
+(`stop_failure`).
+
+Multiplayer (`multiplayer`): a second player joins by fingerprint; `billing`
+`each-pays-own` (fallback), `host-pays-all`, `split`; `coop_rate`;
+`on_exhausted` `offer-cover` (fallback: at the first warning the others are
+asked to cover; with no cover the game stops at zero), `stop-all`,
+`drop-billing`. Caps count minutes bought by the person.
+
+A parent's grant is unlimited ("family time", `POST …/parent/grants`).
+
+### The two arcade surfaces
+
+- **RetroArch on a kiosk** (living room): the child buys time at the Bank and
+  presses **Play on another screen** (a `remote-start` intent for that device).
+  When the arcade meter sees a game start there, `MarketArcadeGrants` opens the
+  grant; the arcade's `EnforceArcadeGameBudget` keeps doing what it did — the
+  countdown film, the spoken warnings at the market's rungs, the adb stop — with
+  the grant's ceiling from the market. A game switch continues the same sitting.
+  Unpaid play on an enforced device follows `market.arcade.unpaid`
+  (`stop`, the fallback, or `allow`). Enforcement itself stays behind
+  `games.yml arcade_sessions.mode: enabled`.
+- **The browser emulator** (Fitness app): with `paidPlay: true` in the emulator
+  settings, choosing a game asks for a touch at the reader instead of the admin
+  gate (`usePaidPlay`). The touch confirms an identify-anyone intent; the grant is
+  **self-metered** (the emulator knows exactly when it plays and reports through
+  `createGrantMeter`), so the arcade enforcer leaves it alone. The badge counts
+  down every second, warnings show and are spoken, and at zero the game saves
+  what it can and stops. No prepaid time: "No game time left. Buy some at the
+  Bank."
+
+## Policies
+
+One engine answers every "may this happen?" (`domain/market/policyEngine.mjs`).
+`policies[]`: `id`, `applies_to` (`action`, `product`, `offer`, `type`,
+`person`), `when` (conditions; `any:` for alternatives), `limits`, `check_at`
+(`purchase`, `start`, `continuous`; fallback `[purchase, start]`), `on_fail`
+(`refuse` fallback, `parent-approval`, `quote-only`), `on_match` (an outcome
+when `when` holds, e.g. approval for big transfers), `message`,
+`per_person_override`.
+
+Conditions: `days`, `day_type`, `time_after`/`time_before`, `gate` (a state-gates
+entitlement; `gates.<name>.entitlement` maps a name to a capability id, any
+error reads as closed), `learner`/`person` (`age_min`, `age_max`, `ids`,
+`groups`), `min_remaining`, `amount_over`, `switch`, `market_open`,
+`reserve_min_usd`, `device`. Limits over `per` `day`, `study-day`, `week`,
+`month`, `year`: `minutes`, `count`, `usd`, a currency amount, or
+`percent_of_balance`. The strictest outcome wins. Spending paused by a parent
+(`switches.spending_paused`) refuses everything except cash-in.
+
+## Identity: intents and the reader
+
+Every value-moving child action is an **intent** (`IntentService`) confirmed
+by the matching finger at the garage reader. The identity relay
+(`identityRelay.onMatched`) hands each recognized match to the market; a scan an
+intent was waiting for counts as legitimate, so a child (who holds no fitness
+locks) confirming their own purchase never trips the scanner-abuse lockdown.
+Transfers need both fingers in order; a wrong finger leaves the intent open.
+`owner: '*'` (identify only) is claimed by the next recognized finger. One open
+intent per person; `identity.intent_ttl_ms` (fallback 60 s).
+
+Parents act with a confirmed `identify` intent (`parentIntentId`) or a parent
+scan within the relay's admin session window. Parents are `market.parents` or,
+by fallback, the fitness `users.admin` list. Bare HTTP calls cannot move value.
+
+## Money movement, savings, investing
+
+- **Transfers** (`transfers`): limits `per_transfer`, `per_day_sent`,
+  `per_week_sent`, `per_week_received`; `parent_approval_over` holds the gift in
+  escrow for a parent; it lands as `lands_as_tranche` (fallback `gift`). No
+  loans, no debt.
+- **Pools** (`pools`): create, join, contribute (by share), spend on a
+  collective product under the pool's spend rule (`creator-decides`,
+  `unanimous`, `majority`, `parent-approves`); dissolving or a passed deadline
+  refunds each member by share.
+- **Cash-in** (`cash_in`): a parent records real money; the child confirms; coins
+  are tagged `purchased` at the `rate` source.
+- **Cash-out** (`cash_out`): coins → dollars at the `rate` source, from eligible
+  tranches, within `min_usd`/`max_per_week_usd` and the reserve; over
+  `parent_preapproval_over_usd` a parent approves first. The coins move to
+  escrow, the thermal printer prints a certificate (amount, child, dates, a QR
+  `dsx:certificate:<id>`); **a print that fails takes nothing**. A parent's scan
+  redeems it once and draws the reserve. Reprint voids the old id. Expiry
+  refunds (`certificate.on_expire`).
+- **The reserve** (`reserve`): `funding.usd_per_month`, `coins_per_usd`; a share
+  (`interest_share`) funds `house:interest`, which pays interest and investment
+  gains. Below `floors.warn_below_usd` parents are notified.
+- **Term deposits** (`deposit_offers`): term, rate source and `period`,
+  `accrual` (`every`, `compound`), `amount` min/max, `early_withdrawal`
+  (`forbidden`, or `penalty` with `forfeit: interest` or `percent`),
+  `at_maturity`. A deposit opens only if `house:interest` can back its maximum
+  promised interest.
+- **Investments** (`assets`, `investing`): long only, real gains and losses
+  against `house:interest`, `max_percent_of_balance`, `max_per_asset`,
+  `min_hold`, fresh quote required; a formula source makes a fund.
+
+## API (`/api/v1/economy/market`)
+
+Kid surfaces: `GET people/:id/bank`, `POST quotes`, `POST intents`,
+`GET|DELETE intents/:id`, `GET transfers/preview`, `GET cash-out/quote`,
+`GET deposits/preview`. Consumers: `POST grants` (from a confirmed intent or a
+remote-start code), `GET grants[?device=]`, `GET grants/:id`,
+`POST grants/:id/usage`, `POST grants/:id/close`. Parent: `GET parent/overview`,
+`POST parent/approvals/:id`, `parent/redeem`, `parent/cash-in`,
+`parent/free-grant`, `parent/switches`, `parent/reverse/:txnId`,
+`parent/reprint/:id`, `parent/grants`, `GET|POST parent/migration`. Also
+`GET status`, `GET integrity`. Refusals answer with a status and
+`{error, code, …}`: 402 `UNAFFORDABLE`/`NO_TIME`, 409 policy and state refusals,
+403 `NOT_PARENT`/`NOT_CONFIRMED`, 502 `PRINT_FAILED`, 503 `FEED_STALE`/`CONFIG_INVALID`.
+
+## Jobs, events, integrity
+
+`MarketJobs` sweeps every `jobs.sweep_every_ms` (orphan grants, entitlement
+expiry, intents, pools, certificates — including never-printed ones —, deposit
+interest and maturity, monthly reserve funding) and checks integrity every
+`jobs.integrity_every_ms`: zero-sum per currency, unique refs, no negative person
+accounts without an adjust, escrow equal to open items. A mismatch is
+`economy.integrity.mismatch` at error.
+
+Events (bus topics, also broadcast on `economy-market`):
+`economy.txn.posted`, `economy.intent.{opened,progress,mismatched,expired,confirmed,failed}`,
+`economy.grant.{opened,joined,warned,exhausted,extended,progress,closed}`,
+`economy.entitlement.{created,expired}`, `economy.approval.requested`,
+`economy.certificate.{printed,print-failed,redeemed,voided}`,
+`economy.deposit.{opened,interest,matured,broken}`, `economy.trade.filled`,
+`economy.reserve.low`. Logs use `context.module: economy-market`.

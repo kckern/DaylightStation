@@ -9,6 +9,10 @@ import { EconomyService } from "./EconomyService.mjs";
 import { PayoutService, payoutMeta, ringSteps } from "./PayoutService.mjs";
 import { EarningsPreviewService } from "./EarningsPreviewService.mjs";
 import { validateRuleset } from "../domain/earnings/index.mjs";
+// Cases that corrupt the per-user shard files directly: legacy file layout only
+// (see EconomyService.journal.test.mjs, which sets the env).
+const legacyFileOnly = process.env.ECONOMY_LEDGER_UNDER_TEST === 'journal' ? it.skip : it;
+
 
 const LEARNERS = ['learner-a', 'learner-b'];
 const ref = (learnerId, ruleId) => `earn:${learnerId}:${ruleId}:2026-09-21:on-time`;
@@ -266,7 +270,7 @@ describe('PayoutService.settleAll', () => {
     expect(ledger('learner-b')).toHaveLength(5);
   });
 
-  it('one learner failing does not stop the others; a corrupt ledger fails closed at error level', async () => {
+  legacyFileOnly('one learner failing does not stop the others; a corrupt ledger fails closed at error level', async () => {
     const { payout, ledger, log } = setup();
     const dir = path.join(root, 'learner-a', 'apps', 'economy', 'ledger');
     fs.mkdirSync(dir, { recursive: true });

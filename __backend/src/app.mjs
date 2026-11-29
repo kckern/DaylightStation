@@ -2540,7 +2540,21 @@ export async function createApp({ server, logger, configPaths, configExists, ena
 
   // Strava webhook enrichment (provider-agnostic webhook, Strava adapter)
   let fitnessStateGatesProducer = null;
-  const { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention } = await createFitnessApiRuntime({ makePushSender: (options) => createPushSender({ notificationService: notificationStack.notificationService, ...options }), peopleDirectory, parentalSupervision:parentalSupervision.enabled?{service:parentalSupervision.service,garageDeviceId:parentalSupervision.configuration.garage_device_id,scopeId:parentalSupervision.configuration.scope_id,verifyScan:parentalSupervision.verifyScan}:null, createSchoolLearnerDirectory, get fitnessStateGatesProducer() { return fitnessStateGatesProducer; }, configService, rootLogger, axios, NodeApplicationScheduler, get householdAdapters() { return householdAdapters; }, userService, harvesterServices, v1Routers, eventBus, loadFitnessConfig, householdId, exerciseLibrary, fitnessServices, userDataService, contentRegistry, contentServices, get createFitnessReceiptCanvas() { return createFitnessReceiptCanvas; }, hardwareAdapters, fingerprintProfileWriter, fitnessPlayableModule });
+  const { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention, identityRelay: fitnessIdentityRelay } = await createFitnessApiRuntime({ makePushSender: (options) => createPushSender({ notificationService: notificationStack.notificationService, ...options }), peopleDirectory, parentalSupervision:parentalSupervision.enabled?{service:parentalSupervision.service,garageDeviceId:parentalSupervision.configuration.garage_device_id,scopeId:parentalSupervision.configuration.scope_id,verifyScan:parentalSupervision.verifyScan}:null, createSchoolLearnerDirectory, get fitnessStateGatesProducer() { return fitnessStateGatesProducer; }, configService, rootLogger, axios, NodeApplicationScheduler, get householdAdapters() { return householdAdapters; }, userService, harvesterServices, v1Routers, eventBus, loadFitnessConfig, householdId, exerciseLibrary, fitnessServices, userDataService, contentRegistry, contentServices, get createFitnessReceiptCanvas() { return createFitnessReceiptCanvas; }, hardwareAdapters, fingerprintProfileWriter, fitnessPlayableModule });
+  // Household market (spending side): bind the ports composed after the
+  // economy — state gates, printers, users, the garage fingerprint reader —
+  // then start its sweeps and feed polling. Inert while `market.mode` is off.
+  try {
+    economyApi.market.bind({
+      stateGates: stateGatesModule.container, householdId, printerRegistry, userService,
+      parents: () => loadFitnessConfig(householdId)?.users?.admin || [],
+      listUsers: () => [...(configService.getAllUserProfiles?.() ?? new Map()).keys()],
+      identityRelay: fitnessIdentityRelay,
+    });
+    economyApi.market.start();
+  } catch (error) {
+    rootLogger.error('economy.market.unavailable', { error: error.message });
+  }
 
   supervisionIdentity=adminIntervention;
 
@@ -2683,6 +2697,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     daylightHost,
     haGateway: homeAutomationAdapters.haGateway,
     profileFor: (username) => userService.getProfile(username),
+    // The household market prices arcade time (prepaid at the bank); sessions
+    // it has no answer for fall back to the arcade's own grant ledger.
+    grants: economyApi.market.arcadeGrants,
     logger: rootLogger.child({ module: 'arcade-game-sessions' }),
   });
   await arcadeGameSessionTracking.start();

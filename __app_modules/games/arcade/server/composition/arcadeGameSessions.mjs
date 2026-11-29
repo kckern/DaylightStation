@@ -268,7 +268,12 @@ export function createArcadeGameSessionTracking(config) {
     // ledger, and nothing at all if none was granted. Where granted time came
     // from — a parent's phone or converted tokens — is the ledger's business,
     // not the meter's.
-    grants: grants || playGrants,
+    // An injected grants port (the household market) answers first; a session
+    // it has no opinion on (null) falls back to the arcade's own grant ledger.
+    grants: grants ? {
+      forSession: async (session) => (await grants.forSession(session)) ?? (await playGrants.forSession(session)),
+      sessionEnded: (...args) => grants.sessionEnded?.(...args),
+    } : playGrants,
     terminator: new KioskArcadeGameTerminator({
       adbByDevice, kioskByDevice, packageName, logger,
     }),

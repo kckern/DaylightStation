@@ -46,8 +46,13 @@ export const MARKET_DEFAULTS = Object.freeze({
   deposit_offers: {},
   assets: {},
   investing: { enabled: false, long_only: true, max_percent_of_balance: 0, max_per_asset: 0, min_hold_ms: 3 * 86400000, require_fresh_quote: true, gains_funding: 'reserve', mint_gains_cap_per_year: 0 },
-  reserve: { funding: null, floors: { warn_below_usd: 0 } },
+  reserve: { funding: null, interest_share: 0.25, floors: { warn_below_usd: 0 } },
   identity: { intent_ttl_ms: 60000, private_idle_ms: 30000, remote_start_confirm: 'code', pairing_window_ms: 60000 },
   certificate: { expires_ms: 60 * 86400000, on_expire: 'refund' },
   week: { closes: { weekday: 0, hour: 23 } },  // Sunday 23:00 household time
+  gates: {},                                    // policy gate name → { entitlement: <state-gates capability> }
+  jobs: { sweep_every_ms: 60000, integrity_every_ms: 3600000, feed_poll_every_ms: 300000, reserve_funding_day: 1 },
+  surfaces: { bank_devices: [], reader_location: 'garage' },
+  arcade: { product: 'game-time', unpaid: 'stop' },   // unpaid arcade play on an enforced device: stop | allow
+  parents: null,                                // null → the fitness admins
 });

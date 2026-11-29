@@ -20,6 +20,7 @@ import { wsService } from "../../../../../../frontend/src/services/WebSocketServ
 import { formatClock, useArcadeGameBudget } from "./useArcadeGameBudget.js";
 import { findDirectLaunchGame } from "./directLaunch.js";
 import { useBluetoothScreenBluetooth } from "../../lib/remoteButtons/remoteButtonsContext.js";
+import { usePaidPlay } from "./usePaidPlay.js";
 
 const ENGINE_PATH = '/api/v1/emulator/engine/';
 const DEFAULT_AUTOSAVE_SECONDS = 15;
@@ -111,6 +112,9 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
   const autosaveSeconds = Number.isFinite(Number(settings.autosaveSeconds)) ? Number(settings.autosaveSeconds) : DEFAULT_AUTOSAVE_SECONDS;
   const idleRelockMinutes = Number.isFinite(Number(settings.idleRelockMinutes)) ? Number(settings.idleRelockMinutes) : DEFAULT_IDLE_RELOCK_MINUTES;
   const adminGate = settings.adminGate !== false;
+  // Paid play (household market): a child's prepaid game time, confirmed at the
+  // reader, replaces the admin gate. Off unless the emulator settings say so.
+  const paidPlayEnabled = settings.paidPlay === true;
 
   // --- Load the library once ---
   useEffect(() => {
@@ -151,6 +155,19 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
   // Device identity comes from the Fitness app's persisted ?device= binding.
   // Keep the old config key as a compatibility fallback for embedded callers.
   const meterDeviceId = deviceId ?? config?.meterDeviceId ?? null;
+  const stopForTimeRef = useRef(null);
+  const paidPlay = usePaidPlay({
+    enabled: paidPlayEnabled && !!meterDeviceId,
+    deviceId: meterDeviceId,
+    onStop: () => stopForTimeRef.current?.(),
+    onWarn: (say) => {
+      setNotice(say);
+      try { if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.speak(new window.SpeechSynthesisUtterance(say)); } catch { /* speech is best effort */ }
+    },
+  });
+  const paidPlayRef = useRef(null);
+  paidPlayRef.current = paidPlay;
+  if (paidPlayEnabled && !meterDeviceId) logger.warn('fitness-emulator.paid-play.no-device', {});
   const subscribeToPlay = useCallback(
     (topic, handler) => wsService.subscribe(topic, handler),
     [],
@@ -204,9 +221,13 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
     if (launchKey && launch?.userId) reporterRef.current?.updateIdentity(launch.userId);
   }, [launchKey, launch?.userId]);
 
+  const playingRef = useRef(false);
   const handleArcadeGameSessionStateChange = useCallback((state) => {
+    paidPlayRef.current?.sample();
+    playingRef.current = state === 'playing';
     if (state === 'playing') reporterRef.current?.resumed();
     else reporterRef.current?.paused();
+    if (state === 'playing') paidPlayRef.current?.attach(() => playingRef.current);
   }, []);
 
   // Idle re-lock: while sitting at the unlocked grid, re-lock after N minutes.
@@ -375,6 +396,22 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
   // on 2026-09-12 a test override left `adminGate: false` in the live file and
   // the arcade stayed open for a day with nothing in the log to show it.
   const handleSelectGame = useCallback((game) => {
+    if (paidPlayEnabled && meterDeviceId && !isLocalDevHost()) {
+      // Prepaid time: whoever touches the reader plays on their own time.
+      setPendingGame(game);
+      setView('paid');
+      paidPlayRef.current.begin().then((r) => {
+        setPendingGame(null);
+        if (!r.ok) {
+          setView('arcade');
+          if (r.message) setNotice(r.message);
+          return;
+        }
+        logger.info('fitness-emulator.paid-play.launch', { game: game.id, person: r.person, unlimited: !!r.unlimited });
+        launchFresh(game);
+      });
+      return;
+    }
     if (arcadeUnlocked) { launchFresh(game); return; }
     if (!adminGate) {
       logger.warn('fitness-emulator.admin-gate-skipped', { game: game.id, reason: 'config-disabled' });
@@ -399,7 +436,7 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
         setView('arcade');
       }
     });
-  }, [arcadeUnlocked, adminGate, registerAdmin, launchFresh, logger]);
+  }, [arcadeUnlocked, adminGate, registerAdmin, launchFresh, logger, paidPlayEnabled, meterDeviceId]);
 
   // Deep link /fitness/games/:system/:game — a testing door. It launches the
   // game once, straight past the admin gate, and says so at warn on every use:
@@ -421,6 +458,7 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
 
   const cancelGate = useCallback(() => {
     identityRequestRef.current++;
+    paidPlayRef.current?.cancel();
     setView(launch ? 'playing' : 'arcade');
     clearUnlock();
   }, [clearUnlock, launch]);
@@ -515,7 +553,23 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
     setSavers(null);
     setSelectMessage(null);
     setClaimConflict(null);
+    paidPlayRef.current?.end('ended');
   }, []);
+
+  // Paid time ran out: save what can be saved, then stop — the game ends even
+  // when the save fails (time is time; the 3-minute warning said to save).
+  const stopForTime = useCallback(async () => {
+    identityRequestRef.current++;
+    try { await gameExitGuardRef.current?.(); } catch (e) { logger.warn('fitness-emulator.paid-play.save-on-stop-failed', { error: e?.message }); }
+    launchRef.current = null;
+    setLaunch(null);
+    setView('arcade');
+    setSavers(null);
+    setNotice('Game time is over.');
+    logger.info('fitness-emulator.paid-play.stopped', {});
+    await paidPlayRef.current?.end('expired');
+  }, [logger]);
+  stopForTimeRef.current = stopForTime;
 
   // Coin-metered economy lifecycle. The coin gate is INERT until start(); the open
   // (free-play) gate has no start/stop. Drive the active gate's async lifecycle
@@ -561,14 +615,17 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
   // Pre-formatted for the session badge — clock TEXT plus urgency/staleness,
   // computed once here from the same useArcadeGameBudget derivation the deleted
   // box used, never recomputed inside EmulatorConsole.
+  const paidMs = paidPlay.displayMs ?? paidPlay.state.remainingMs;
   const sessionTimer = useMemo(() => (
-    arcadeGameBudget.visible
+    paidPlay.state.phase === 'playing' && paidMs != null
+      ? { text: formatClock(paidMs), urgency: paidMs <= 60000 ? 'critical' : paidMs <= 180000 ? 'warning' : null, stale: false, label: 'time left' }
+      : arcadeGameBudget.visible
       ? {
         text: formatClock(arcadeGameBudget.ms), urgency: arcadeGameBudget.urgency ?? null, stale: arcadeGameBudget.stale,
         label: arcadeGameBudget.stale ? 'offline' : arcadeGameBudget.label,
       }
       : null
-  ), [arcadeGameBudget.visible, arcadeGameBudget.ms, arcadeGameBudget.urgency, arcadeGameBudget.stale, arcadeGameBudget.label]);
+  ), [paidPlay.state.phase, paidMs, arcadeGameBudget.visible, arcadeGameBudget.ms, arcadeGameBudget.urgency, arcadeGameBudget.stale, arcadeGameBudget.label]);
 
   if (error) return <div className="fitness-emulator__error">Video games unavailable: {error}</div>;
   if (!library) return <div className="fitness-emulator__loading">Loading…</div>;
@@ -616,6 +673,18 @@ export default function EmulatorGameWidget({ fitnessContext, deviceId = null, on
       />
       {notice && createPortal(
         <div className="fitness-emulator-notice" role="status">{notice}</div>,
+        document.body,
+      )}
+      {view === 'paid' && createPortal(
+        <div className="fitness-emulator-paid" role="dialog" aria-label="Touch the reader to play">
+          <div className="fitness-emulator-paid__card">
+            <div className="fitness-emulator-paid__title">{pendingGame?.title || pendingGame?.id}</div>
+            <div className="fitness-emulator-paid__ask">
+              {paidPlay.state.phase === 'opening' ? 'Checking your game time…' : 'Touch the reader to play on your game time'}
+            </div>
+            <button type="button" className="fitness-emulator-paid__cancel" onClick={cancelGate}>Cancel</button>
+          </div>
+        </div>,
         document.body,
       )}
       <UnlockPrompt

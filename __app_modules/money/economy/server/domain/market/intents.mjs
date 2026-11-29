@@ -31,12 +31,14 @@ export function applyScan(intent, { person, nowMs, parentIds = [], allowParent =
   if (intent.state !== 'open') return { intent, result: 'closed' };
   if (Date.parse(intent.expiresAt) <= nowMs) return { intent: { ...intent, state: 'expired' }, result: 'expired' };
   const want = nextParty(intent);
+  // '*' = whoever touches next (an "identify anyone" intent): it becomes theirs.
+  const anyone = want === '*';
   const byParent = allowParent && parentIds.includes(person) && person !== want;
-  if (person !== want && !byParent) return { intent, result: 'mismatch', expected: want };
+  if (!anyone && person !== want && !byParent) return { intent, result: 'mismatch', expected: want };
   const confirmed = [...intent.confirmed, want];
   const confirmations = [...(intent.confirmations || []), { party: want, by: person, at: new Date(nowMs).toISOString() }];
   const done = intent.parties.every((p) => confirmed.includes(p));
-  const next = { ...intent, confirmed, confirmations, state: done ? 'confirmed' : 'open' };
+  const next = { ...intent, confirmed, confirmations, state: done ? 'confirmed' : 'open', ...(anyone && intent.owner === '*' ? { owner: person } : {}) };
   return { intent: next, result: done ? 'confirmed' : 'progress' };
 }
 
