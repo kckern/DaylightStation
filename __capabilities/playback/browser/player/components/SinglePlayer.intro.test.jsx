@@ -170,6 +170,16 @@ describe('SinglePlayer intro from the play request', () => {
     expect(introState.calls.at(-1).media).toEqual({ assetId: 'youtube:qr0f6t2UbOo' });
   });
 
+  it('hands the intro the queue\'s next item when both are of a share (the intro warms it), and nothing otherwise', () => {
+    const share = { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 0 } };
+    const nextShare = { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 1 } };
+    play({ contentId: 'youtube:aaaaaaaaaa0', share, nextMedia: { contentId: 'youtube:aaaaaaaaaa1', share: nextShare } });
+    expect(introState.calls.at(-1).media.next).toEqual({ contentId: 'youtube:aaaaaaaaaa1', share: nextShare });
+    cleanup();
+    play({ contentId: 'youtube:aaaaaaaaaa0', share, nextMedia: { contentId: 'plex:1' } });
+    expect(introState.calls.at(-1).media).not.toHaveProperty('next');
+  });
+
   it('fetches no play info while the intro holds the request, and fetches once it lets go', () => {
     introState.holdRequest = true;
     const view = play({ contentId: 'share:s000000000001' });

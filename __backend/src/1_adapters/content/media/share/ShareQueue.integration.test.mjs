@@ -66,20 +66,23 @@ describe('a shared playlist through the real queue path', () => {
     expect(fetches.length).toBe(before);    // listing the queue starts no fetch
   });
 
-  it('the item the queue reaches (what /play resolves) creates its job and the next one lazily, and gives up the ones passed', async () => {
+  it('the item the queue reaches (what /play resolves) creates its job and the next N lazily, and gives up the ones passed', async () => {
     const { handler, gateway, fetches, cancelled } = rig();
     const out = await handler.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'phone', features: ['playlist'] });
-    expect(fetches).toHaveLength(2);        // item 0 and item 1 from the accept
+    expect(fetches).toHaveLength(2);        // items 0..3 have jobs from the accept; the cap (2) runs 0 and 1
     const id = `share:${out.playlistId}:3`;
     const resolution = gateway.resolve(id);
     expect(resolution).toMatchObject({ source: 'share' });
     const item = await gateway.getItem(resolution, id);
     expect(item.id).toBe(id);
     expect(item.metadata).toMatchObject({ ephemeral: true, playlist: { id: out.playlistId, index: 3, count: 6 } });
-    expect(fetches).toHaveLength(4);        // items 3 and 4 created on demand
+    // Items 3, 4, 5 (the window: 3 and the next N = 3, cut at the end) have jobs; 0, 1, 2 fell behind and were
+    // given up, which frees the slots: the playing item 3 fetches first, then 4.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetches.map((f) => f.url.match(/v=([\w-]{11})/)[1])).toEqual(['e955aUTel8U', 'sPifhye2gQo', 'bM7B8vyS1tg', 'TG0VsM7eqbc']);
     const status = handler.playlistStatus(out.playlistId);
-    expect(status.items.map((i) => !!i.jobId)).toEqual([true, true, false, true, true, false]);
-    expect(cancelled.length).toBe(2);       // items 0 and 1 were given up
+    expect(status.items.map((i) => i.state)).toEqual(['failed', 'failed', 'failed', 'downloading', 'downloading', 'downloading']);
+    expect(cancelled.length).toBe(3);       // items 0, 1 and 2 were given up
   });
 
   it('a replaced playlist\'s queue lists nothing and its items resolve to nothing', async () => {

@@ -13,7 +13,9 @@ vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({
 
 class FakeImage { set src(v) { this._src = v; setTimeout(() => this.onload?.(), 0); } get src() { return this._src; } }
 
-const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS, resetPlaylistJobsForTests } = await import('./useShareIntro.jsx');
+const { useShareIntro, useShareFileSwap, shareJobIdOf, SHARE_FAILED_SHOW_MS, SHARE_FAILING_GIVE_UP_MS, resetPlaylistJobsForTests, resetShareCeremoniesForTests } = await import('./useShareIntro.jsx');
+// Each test is a share of its own: the once-per-share ceremony starts fresh (useShareIntro.playlist.test.jsx covers it).
+beforeEach(() => resetShareCeremoniesForTests());
 const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js');
 const { ShareAcknowledgement, sharedFromLabel, shareThumbnailUrl } = await import('./ShareAcknowledgement.jsx');
 const { wasSwapped: wasSwappedForTest, shouldSwapToFile, dueForSwap, requestFileSwap, markStreamed, markSwapped, resetFileSwapsForTests, backgroundFetchOver } = await import('./shareFileSwap.js');
@@ -378,7 +380,7 @@ describe('an item of a shared playlist (a job created when the queue reaches it)
     expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job');
     expect(daylightApiResponse.mock.calls[0][1]).toMatchObject({ method: 'POST' });
     expect(daylightApiResponse.mock.calls[1][0]).toBe('/api/v1/share/jobs/s000000000001');
-    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+    await waitFor(() => expect(result.current).toBeNull(), { timeout: 4000 });   // a later item of the share, ready: it plays at once (no ceremony, no intro)
   }, 8000);
 
   it('an id that is not a share or a playlist item draws nothing', () => {
@@ -438,7 +440,7 @@ describe('a playlist item whose job cannot be created', () => {
       expect(result.current.status).not.toBe('none');                        // not given up
       await vi.advanceTimersByTimeAsync(40_000);
       await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
-      await waitFor(() => expect(result.current.status).toBe('ready'));
+      await waitFor(() => expect(result.current).toBeNull());   // a later item of the share, ready: it plays at once (no ceremony, no intro)
     } finally { vi.useRealTimers(); }
   });
 
@@ -460,8 +462,7 @@ describe('a playlist item whose job cannot be created', () => {
     answerSeq({ status: 503, body: {} }, { status: 503, body: {} }, { status: 200, body: { jobId: 's000000000001', index: 1, count: 3 } }, job('ready', 1));
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'share:pl-0a1b2c3d:1' } }));
     expect(result.current.holdRequest).toBe(true);
-    await waitFor(() => expect(result.current.status).toBe('ready'), { timeout: 9000 });
-    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+    await waitFor(() => expect(result.current).toBeNull(), { timeout: 9000 });   // a later item of the share, ready: it plays at once (no ceremony, no intro)
   }, 20000);
 
   it('a job once resolved is remembered for the page: a remount knows it without a flash of the hold', async () => {
@@ -541,7 +542,7 @@ describe('a share under the video\'s own id (the item\'s share metadata, not a s
     await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
     expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/2/job?contentId=example%3Av3');   // found by its video, the index a hint
     expect(daylightApiResponse.mock.calls[1][0]).toBe('/api/v1/share/jobs/s000000000001');
-    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+    await waitFor(() => expect(result.current).toBeNull(), { timeout: 4000 });   // a later item of the share, ready: it plays at once (no ceremony, no intro)
   });
 
   it('a playlist the backend lost (a restart): the item and the rest of the queue play as themselves, no abandon', async () => {

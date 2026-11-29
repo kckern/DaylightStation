@@ -211,7 +211,14 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     if (rawContentId !== null && !/^[a-z][a-z0-9-]{0,30}:[A-Za-z0-9_:/.-]{1,200}$/.test(rawContentId)) return res.status(400).json({ error: 'bad content id' });
     if (tooMany(p.pl, p.index)) return res.status(429).set('Retry-After', '60').json({ error: 'too many asks' });
     const r = rawContentId ? shareRouter.playlistItem(p.pl, p.index, { contentId: rawContentId }) : shareRouter.playlistItem(p.pl, p.index);
-    return r ? res.json({ jobId: r.jobId, index: r.index, count: r.count }) : res.status(404).json({ state: 'gone' });
+    if (!r) return res.status(404).json({ state: 'gone' });
+    // A refused item ("Video unavailable") has no job: the screen skips it at once. `unavailable` names every item
+    // of the playlist known to be refused (their own ids), so the screen skips those without asking.
+    return res.json({
+      jobId: r.jobId, index: r.index, count: r.count,
+      ...(r.unavailable ? { state: 'unavailable' } : {}),
+      ...(Array.isArray(r.unavailableIds) ? { unavailable: r.unavailableIds } : {}),
+    });
   });
 
   // The item's file, like /jobs/<id>/media. READ-ONLY: it never creates a job (only the queue reaching the item does).

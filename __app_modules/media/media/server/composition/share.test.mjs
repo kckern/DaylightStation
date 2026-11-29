@@ -7,7 +7,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMediaShare, createShareScreens } from './share.mjs';
+import { createMediaShare, createShareScreens, sharePrefetchAhead } from './share.mjs';
 
 const quiet = () => { const l = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), child: () => l }; return l; };
 const dirs = [];
@@ -57,6 +57,16 @@ describe('createMediaShare', () => {
       // Nothing fetched yet: no file for any video (and asking fetches nothing).
       expect(await localFiles.find('dQw4w9WgXcQ')).toBeNull();
     } finally { wired.stop(); }
+  });
+});
+
+describe('share/config.yml playlist.prefetchAhead', () => {
+  it('is read from the config, 0..10, default 3', () => {
+    expect(sharePrefetchAhead({ playlist: { prefetchAhead: 5 } })).toBe(5);
+    expect(sharePrefetchAhead({ playlist: { prefetchAhead: 0 } })).toBe(0);
+    expect(sharePrefetchAhead({ playlist: { prefetchAhead: 99 } })).toBe(3);
+    expect(sharePrefetchAhead({})).toBe(3);
+    expect(sharePrefetchAhead(null)).toBe(3);
   });
 });
 

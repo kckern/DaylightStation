@@ -75,6 +75,11 @@ export const SHARE_PLAYLIST_MAX_ITEMS = 50;
 const PLAYLIST_READ_TTL_MS = 60_000;
 const PLAYLIST_MAX_READS = 2;
 export const SHARE_PLAYLIST_ID = /^pl-[0-9a-f]{8}$/;
+/** A shared playlist fetches the playing item and this many after it (`share/config.yml` `playlist.prefetchAhead`). */
+export const SHARE_PREFETCH_AHEAD = 3;
+/** A video the service refused ("Video unavailable") is not fetched again for this long, in any share. */
+export const SHARE_UNAVAILABLE_TTL_MS = 6 * 3600_000;
+const UNAVAILABLE_MAX = 500;
 export const SHARE_QUEUE_MAX_WAIT_MS = 3 * 60_000;
 /** A fetch kept running for a job whose screen failed is cancelled this long after the failure. */
 export const SHARE_HELD_FETCH_MAX_MS = 10 * 60_000;
@@ -129,13 +134,18 @@ export class PlaySharedVideo {
   #maxFetches; #quickstartMinSec; #quickFetching = new Set(); #fetchActive = 0; #fetchQueue = []; #queued = new Map(); #fetching = new Set(); #notify; #presentation; #logger; #maxHeight; #failureHoldMs; #stallMs; #schedule; #clock;
   #sourceOf = new Map();
   #fileIndex;
+  #prefetchAhead;
+  /** `<provider>:<sourceId>` -> when the service refused it (a permanent failure, remembered a bounded time). */
+  #unavailable = new Map();
+  /** Jobs fetched only because they are ahead of the playing item: they give way to fetches a screen waits on. */
+  #ahead = new Set();
 
   constructor({
     jobs, sources = [], screens, notify = async () => {}, presentation = () => null,
     logger = console, maxHeight = 1080, failureHoldMs = SHARE_FAILURE_HOLD_MS, stallMs = SHARE_STALL_MS,
     schedule, clock = Date.now, maxRetries = SHARE_MAX_RETRIES, maxLivePerUser = SHARE_MAX_LIVE_PER_USER,
     streamPlayable = null, fetchImage = null, displayName = () => null, maxConcurrentFetches = SHARE_MAX_CONCURRENT_FETCHES,
-    quickstartMinSec = SHARE_QUICKSTART_MIN_SEC, fileIndex = null,
+    quickstartMinSec = SHARE_QUICKSTART_MIN_SEC, fileIndex = null, prefetchAhead = SHARE_PREFETCH_AHEAD,
   }) {
     if (!jobs || !screens?.load || typeof schedule !== 'function') {
       throw new Error('PlaySharedVideo requires jobs, screens and schedule');
@@ -143,6 +153,7 @@ export class PlaySharedVideo {
     if (!sources.every(isSharedVideoSource)) throw new Error('PlaySharedVideo sources must be ISharedVideoSource');
     if (fileIndex !== null && !isShareFileIndex(fileIndex)) throw new Error('PlaySharedVideo fileIndex must be IShareFileIndex');
     this.#fileIndex = fileIndex;
+    this.#prefetchAhead = Number.isInteger(prefetchAhead) && prefetchAhead >= 0 ? prefetchAhead : SHARE_PREFETCH_AHEAD;
     this.#jobs = jobs;
     this.#sources = sources;
     this.#screens = screens;
@@ -275,8 +286,7 @@ export class PlaySharedVideo {
     this.#playlists.set(id, record);
     while (this.#playlists.size > 20) this.#playlists.delete(this.#playlists.keys().next().value);
     if (target !== PHONE_TARGET) this.#supersedeOlder({ id: null, target });   // single shares loading there give way too
-    this.#playlistItemJob(record, 0);
-    if (record.items.length > 1) this.#playlistItemJob(record, 1);
+    this.#fillWindow(record, 0);
     if (target !== PHONE_TARGET) void this.#loadPlaylist(record);
     this.#logger.info?.('share.playlist.accepted', { playlist: id, count: record.items.length, target });
     const canonical = this.#recordContentId(record);
@@ -379,12 +389,49 @@ export class PlaySharedVideo {
     return this.#labels.get(provider) || 'Video';
   }
 
-  /** The job for one item, created now if it has none (never loads a screen: the queue plays it). */
-  #playlistItemJob(record, index) {
+  #unavailableKey(provider, sourceId) { return provider && sourceId ? `${provider}:${sourceId}` : null; }
+
+  /** Whether the service refused this video recently (any share): it is not fetched again. */
+  #knownUnavailable(provider, sourceId) {
+    const key = this.#unavailableKey(provider, sourceId);
+    const at = key ? this.#unavailable.get(key) : undefined;
+    if (at === undefined) return false;
+    if (this.#clock() - at < SHARE_UNAVAILABLE_TTL_MS) return true;
+    this.#unavailable.delete(key);
+    return false;
+  }
+
+  #rememberUnavailable(job) {
+    const key = this.#unavailableKey(job.provider, job.sourceId);
+    if (!key) return;
+    this.#unavailable.delete(key);
+    this.#unavailable.set(key, this.#clock());
+    while (this.#unavailable.size > UNAVAILABLE_MAX) this.#unavailable.delete(this.#unavailable.keys().next().value);
+    const record = job.playlist ? this.#playlists.get(job.playlist.id) : null;
+    for (const item of record?.items ?? []) if (item.sourceId === job.sourceId) item.unavailable = true;
+  }
+
+  /**
+   * The job for one item, created now if it has none (never loads a screen: the queue plays it).
+   *   refused by the service (now or before, any share) -> no job: the item is unavailable (null)
+   *   failed for a passing reason (an error, a stall)    -> fetched again ONCE when the item is reached
+   *   given up by the window (superseded)                -> a new job when the window comes back to it
+   * `ahead`: fetched only because it is ahead of the playing item (it gives way to a fetch a screen waits on).
+   */
+  #playlistItemJob(record, index, { ahead = false } = {}) {
     const item = record.items[index];
     if (!item || record.supersededBy) return null;
+    if (item.unavailable || this.#knownUnavailable(record.provider, item.sourceId)) { item.unavailable = true; return null; }
     const existing = item.jobId ? this.#jobs.get(item.jobId) : null;
-    if (existing && existing.state !== 'failed') return existing;
+    if (existing && existing.state !== 'failed') {
+      if (!ahead) this.#ahead.delete(existing.id);
+      return existing;
+    }
+    if (existing?.failure === 'unavailable') { item.unavailable = true; return null; }
+    if (existing && existing.failure !== 'superseded') {
+      if (ahead || (item.retries ?? 0) >= 1) return existing;   // a passing failure is retried once, and only when reached
+      item.retries = (item.retries ?? 0) + 1;
+    }
     const out = this.#acceptOne({
       // The item's own link, as its source named it: the use case never builds a service's URL.
       url: item.url ?? null, found: { source: record.source, provider: record.provider, sourceId: item.sourceId },
@@ -392,13 +439,43 @@ export class PlaySharedVideo {
       playlist: { id: record.id, index, count: record.items.length, title: record.title },
     });
     item.jobId = out.jobId;
+    if (ahead) this.#ahead.add(out.jobId);
     return this.#jobs.get(out.jobId);
   }
 
   /**
-   * The item the queue reaches (playing or skipped to): its job exists now, the NEXT item's is started, and
-   * earlier items' fetches are given up: never more than the playing item and the next per playlist.
-   * @returns {{ jobId: string, index: number, count: number, item: object }|null} null for an unknown or replaced playlist
+   * The playing item i and the next `prefetchAhead` have jobs (created in queue order, so they fetch in that order
+   * under the global cap); every other item's fetch is given up: behind i, or past the window after a jump.
+   * @returns {object|null} item i's job, null when it is unavailable
+   */
+  #fillWindow(record, i) {
+    const last = Math.min(record.items.length - 1, i + this.#prefetchAhead);
+    const job = this.#playlistItemJob(record, i);
+    for (let k = i + 1; k <= last; k += 1) this.#playlistItemJob(record, k, { ahead: true });
+    for (let k = 0; k < record.items.length; k += 1) {
+      if (k >= i && k <= last) continue;
+      const other = record.items[k].jobId;
+      if (other && this.#jobs.supersede(other, job?.id ?? null)) {
+        Promise.resolve(this.#sourceOf.get(other)?.cancel?.(other)).catch(() => {});
+        this.#queued.delete(other);
+        this.#ahead.delete(other);
+      }
+    }
+    return job;
+  }
+
+  /** The canonical ids of a record's items known to be unavailable (the screen skips them without asking). */
+  #unavailableIds(record) {
+    return record.items.filter((item) => item.unavailable).map((item) => this.#canonicalOf(record.source, item.sourceId)).filter(Boolean);
+  }
+
+  /**
+   * The item the queue reaches (playing or skipped to): its job exists now, the next `prefetchAhead` items' are
+   * started, and the fetches of items outside that window are given up. An item the service refused has no job:
+   * `{ jobId: null, unavailable: true }` (the screen skips it). `unavailableIds` names every item of the record
+   * known to be refused, so the screen skips those too without asking.
+   * @returns {{ jobId: string|null, index: number, count: number, item: object, unavailable?: true, unavailableIds: string[] }|null}
+   *   null for an unknown or replaced playlist
    */
   /**
    * `contentId`, when the screen sends it, is the item's own id (the video it shows): the item is found by it, the
@@ -415,18 +492,13 @@ export class PlaySharedVideo {
       if (!at.includes(i)) i = at.reduce((best, k) => (Math.abs(k - i) < Math.abs(best - i) ? k : best), at[0]);
     }
     if (i >= record.items.length) return null;
-    const job = this.#playlistItemJob(record, i);
-    if (i + 1 < record.items.length) this.#playlistItemJob(record, i + 1);
-    // Never more than the playing item and the next: every other item's fetch is given up (ahead or behind).
-    for (let k = 0; k < record.items.length; k += 1) {
-      if (k === i || k === i + 1) continue;
-      const other = record.items[k].jobId;
-      if (other && this.#jobs.supersede(other, job.id)) {
-        Promise.resolve(this.#sourceOf.get(other)?.cancel?.(other)).catch(() => {});
-        this.#queued.delete(other);
-      }
+    const job = this.#fillWindow(record, i);
+    const unavailableIds = this.#unavailableIds(record);
+    if (!job) {
+      this.#logger.info?.('share.playlist.item-skipped', { playlist: record.id, index: i, reason: 'unavailable' });
+      return { jobId: null, index: i, count: record.items.length, item: record.items[i], unavailable: true, unavailableIds };
     }
-    return { jobId: job.id, index: i, count: record.items.length, item: record.items[i] };
+    return { jobId: job.id, index: i, count: record.items.length, item: record.items[i], unavailableIds };
   }
 
   /** The job an item already has, WITHOUT creating one (the read-only routes use this). */
@@ -467,7 +539,8 @@ export class PlaySharedVideo {
         index, contentId: `share:${record.id}:${index}`, canonicalContentId: this.#canonicalOf(record.source, item.sourceId), title: item.title,
         // Through the backend's image relay, never the raw ytimg URL (the phone takes only backend-origin art).
         thumbnail: item.thumbnail ? `/api/v1/share/playlists/${record.id}/items/${index}/thumbnail` : null, durationSec: item.durationSec,
-        jobId: item.jobId, state: item.jobId ? (this.#jobs.get(item.jobId)?.state ?? null) : null,
+        jobId: item.jobId, state: item.unavailable ? 'failed' : (item.jobId ? (this.#jobs.get(item.jobId)?.state ?? null) : null),
+        failure: item.unavailable ? 'unavailable' : (item.jobId ? (this.#jobs.get(item.jobId)?.failure ?? null) : null),
       })),
     };
   }
@@ -535,7 +608,9 @@ export class PlaySharedVideo {
         return alive;
       });
       const isQuick = (e) => this.#jobs.get(e.job.id)?.quickstart === true;
-      const next = this.#fetchQueue.find((e) => !isQuick(e) && this.#hasRoom(false))
+      const isAhead = (e) => this.#ahead.has(e.job.id);
+      const next = this.#fetchQueue.find((e) => !isQuick(e) && !isAhead(e) && this.#hasRoom(false))
+        ?? this.#fetchQueue.find((e) => !isQuick(e) && this.#hasRoom(false))
         ?? this.#fetchQueue.find((e) => isQuick(e) && this.#hasRoom(true));
       if (!next) return;
       this.#fetchQueue = this.#fetchQueue.filter((e) => e !== next);
@@ -1072,7 +1147,8 @@ export class PlaySharedVideo {
       const job = this.#jobs.get(jobId);
       if (!job) return;
       if (this.#queued.has(jobId)) {
-        if (this.#clock() - this.#queued.get(jobId) >= SHARE_QUEUE_MAX_WAIT_MS) {
+        // A fetch only ahead of the playing item may wait for its turn as long as it takes.
+        if (!this.#ahead.has(jobId) && this.#clock() - this.#queued.get(jobId) >= SHARE_QUEUE_MAX_WAIT_MS) {
           this.#queued.delete(jobId);
           this.#fetchQueue = this.#fetchQueue.filter((e) => e.job.id !== jobId);
           this.#logger.warn?.('share.video.queue-timeout', { jobId, quickstart: job.quickstart === true });
@@ -1198,8 +1274,11 @@ export class PlaySharedVideo {
     if (stage === 'fetch' && target && target !== PHONE_TARGET && !before.playlist) {
       this.#schedule(() => this.#stopScreen(job.id, target), this.#failureHoldMs);
     }
+    if (code === 'unavailable') this.#rememberUnavailable(before);
     const inPlaylist = before.playlist ? this.#playlists.get(before.playlist.id) : null;
-    if (inPlaylist) {
+    if (inPlaylist && code === 'unavailable') {
+      this.#logger.info?.('share.playlist.item-unavailable', { playlist: inPlaylist.id, index: before.playlist.index });
+    } else if (inPlaylist) {
       this.#notifyPlaylistOnce(inPlaylist, stage === 'screen' ? 'The screen did not start, so the shared playlist was not played.' : 'A video in the shared playlist could not be fetched or streamed.');
     } else if (job.username) {
       const body = stage === 'screen'

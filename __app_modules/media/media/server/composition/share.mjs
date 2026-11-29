@@ -29,7 +29,7 @@ import { YtDlpFetchServiceAdapter } from '#adapters/video/YtDlpFetchServiceAdapt
 import { LocalVideoFetcher } from '#adapters/video/LocalVideoFetcher.mjs';
 import { FailoverVideoFetcher } from '#adapters/video/FailoverVideoFetcher.mjs';
 import { ShareJobs } from '../application/share/ShareJobs.mjs';
-import { PlaySharedVideo, SHARE_QUICKSTART_MIN_SEC } from '../application/share/PlaySharedVideo.mjs';
+import { PlaySharedVideo, SHARE_QUICKSTART_MIN_SEC, SHARE_PREFETCH_AHEAD } from '../application/share/PlaySharedVideo.mjs';
 import { provenancePolicy } from './provenance.mjs';
 
 /** Container-local: not a mount, so not synced, and gone with the container. */
@@ -57,6 +57,15 @@ export function createShareScreens({ wakeAndLoadService, sessionControlService }
       return { contentId: item.contentId, share: item.share ?? null };
     },
   };
+}
+
+/**
+ * `share/config.yml` `playlist.prefetchAhead`: how many items after the playing one a shared playlist fetches
+ * (0..10; default SHARE_PREFETCH_AHEAD).
+ */
+export function sharePrefetchAhead(shareConfig) {
+  const n = Number(shareConfig?.playlist?.prefetchAhead);
+  return Number.isInteger(n) && n >= 0 && n <= 10 ? n : SHARE_PREFETCH_AHEAD;
 }
 
 /** The share file index in the household data tree, or null (memory only) when no household path is known. */
@@ -136,8 +145,10 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
   sources.push(youtube);
 
   // `share/config.yml` `quickstart.minDurationSec`: a video at least this long starts from the stream.
-  const configured = Number(configService.getHouseholdAppConfig?.(null, 'share')?.quickstart?.minDurationSec);
+  const shareConfig = configService.getHouseholdAppConfig?.(null, 'share') ?? null;
+  const configured = Number(shareConfig?.quickstart?.minDurationSec);
   const quickstartMinSec = Number.isFinite(configured) && configured > 0 ? configured : SHARE_QUICKSTART_MIN_SEC;
+  const prefetchAhead = sharePrefetchAhead(shareConfig);
 
   const handler = new PlaySharedVideo({
     quickstartMinSec,
@@ -155,6 +166,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     },
     fetchImage: (url) => fetchShareImage(url, { allowHosts: imageHosts() }),
     fileIndex,
+    prefetchAhead,
   });
 
   // `youtube:<id>` finds a share's fetched file (the media route the file is served on), and

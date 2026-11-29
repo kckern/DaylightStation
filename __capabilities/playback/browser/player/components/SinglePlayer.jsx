@@ -255,8 +255,10 @@ export function SinglePlayer(props = {}) {
   // `share`: the share this item came from (`item.share`, or a direct play's own shareJob; shareRef.mjs):
   // the intro follows its job.
   const itemShare = shareOfItem(play);
+  // The queue's next item, when it is of a share too: the intro warms it once this one plays.
+  const nextShare = typeof nextMedia?.contentId === 'string' ? shareOfItem(nextMedia) : null;
   const intro = useVideoIntro(introEligible
-    ? { media: { assetId: introContentId, ...(itemShare ? { share: itemShare } : {}) }, isPlex: PLEX_ID.test(String(introContentId)) }
+    ? { media: { assetId: introContentId, ...(itemShare ? { share: itemShare } : {}), ...(itemShare && nextShare ? { next: { contentId: nextMedia.contentId, share: nextShare } } : {}) }, isPlex: PLEX_ID.test(String(introContentId)) }
     : NO_INTRO_ARGS);
   // An intro whose title's source is still being prepared (a shared video
   // being fetched) holds the play request: the scene covers from the request
