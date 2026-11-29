@@ -59,6 +59,8 @@ public class ShareActivity extends Activity {
 
     /** How long the preview may take before the sheet settles on the text's first line. */
     static final long PREVIEW_WAIT_MS = 3500;
+    /** How long the sheet listens for the payload's preview: past its own fallback, so a late (cold playlist) card still lands. */
+    static final long PREVIEW_LISTEN_MS = 9000;
     /**
      * How long the destinations call may take: the payload's worst case (its targets request
      * 3 s, then its live-screen check 3 s) and a margin. A slower answer is the fallback list.
@@ -371,7 +373,7 @@ public class ShareActivity extends Activity {
         ShareAnswers.Preview p = null;
         try {
             String request = new JSONObject().put("op", "share-preview").put("owner", scope).put("text", text).toString();
-            p = ShareAnswers.preview(PayloadPort.named(MemoFiles.PORT).call(request, PREVIEW_WAIT_MS + 1000));
+            p = ShareAnswers.preview(PayloadPort.named(MemoFiles.PORT).call(request, PREVIEW_LISTEN_MS));
         } catch (Exception unavailable) {
             p = null;
         }

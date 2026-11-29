@@ -43,7 +43,12 @@ import java.util.regex.Pattern;
 final class ShareClient {
     /** The server's own limit, as it enforces it: a share older than this is not played. */
     static final long STALE_MS = 10 * 60_000L;
-    static final long PREVIEW_MS = 3000;
+    /**
+     * How long a preview may take. A playlist's first read is a flat listing and takes about 3 s cold (3.1 s measured),
+     * so a 3 s budget lost every new playlist's card. The sheet shows its own fallback at 3.5 s and a late preview still
+     * replaces it until Send (ShareSheetState), so a longer budget costs nothing on screen.
+     */
+    static final long PREVIEW_MS = 8000;
     static final long SEND_MS = 15_000;
     /** Tells the backend this phone expands YouTube playlists: without it a playlist link plays as the one video (or is refused for the phone). */
     static final String FEATURES_HEADER = "X-Daylight-Share-Features";

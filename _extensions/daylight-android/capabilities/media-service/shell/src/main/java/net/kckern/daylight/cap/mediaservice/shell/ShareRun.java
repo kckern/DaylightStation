@@ -150,10 +150,13 @@ final class ShareRun {
     /** A playlist's second line ("1 of 24 \u00b7 Piano lessons"), or "". */
     String playlistLine() { return ShareWords.playlistLine(state); }
 
-    /** The Starting frame's live words: the line, then the playlist's place on a second line when it is one. */
+    /**
+     * The Starting frame's live words: the line, then the playlist's place after it ("Starting on Office… · 1 of 3").
+     * One line: the status shows one, and a second line read as a doubled "……" (its cut-off mark after the first).
+     */
     String liveWords(String screenName) {
-        String second = playlistLine();
-        return second.isEmpty() ? line(screenName) : line(screenName) + "\n" + second;
+        String place = ShareWords.playlistPlace(state);
+        return place.isEmpty() ? line(screenName) : line(screenName) + " \u00b7 " + place;
     }
 
     /** One answer of the status op, or null when none came. */

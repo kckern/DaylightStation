@@ -59,6 +59,11 @@ final class ShareWords {
     }
 
     /** A playlist share's second line: "1 of 24 \u00b7 <playlist title>" (the item's place is shown from 1); "" for one video. */
+    /** A playlist item's place alone ("1 of 3"), or "": what fits after the status on its one line. */
+    static String playlistPlace(ShareJobState s) {
+        return s.playlistCount <= 0 ? "" : (s.playlistIndex + 1) + " of " + s.playlistCount;
+    }
+
     static String playlistLine(ShareJobState s) {
         if (s.playlistCount <= 0) return "";
         String place = (s.playlistIndex + 1) + " of " + s.playlistCount;

@@ -28,6 +28,7 @@ public class SharePlaylistTest {
     @Test public void theFrameFollowsTheCurrentItemsJobAndNamesItsPlace() throws Exception {
         ShareJobState s = after(ShareJobState.start(), "{\"state\":\"downloading\",\"progress\":0.3,\"playlist\":{\"id\":\"pl-1a2b3c4d\",\"index\":0,\"count\":24,\"title\":\"Piano lessons\"}}");
         assertEquals("1 of 24 \u00b7 Piano lessons", ShareWords.playlistLine(s));
+        assertEquals("1 of 24", ShareWords.playlistPlace(s));
         ShareJobState next = after(s, "{\"state\":\"downloading\",\"progress\":0.1,\"playlist\":{\"id\":\"pl-1a2b3c4d\",\"index\":4,\"count\":24,\"title\":\"Piano lessons\"}}");
         assertEquals("5 of 24 \u00b7 Piano lessons", ShareWords.playlistLine(next));
     }
