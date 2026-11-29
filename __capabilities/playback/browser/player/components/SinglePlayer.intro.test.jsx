@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SinglePlayer } from './SinglePlayer.jsx';
 import { fetchMediaInfo } from '../lib/api.js';
@@ -157,6 +157,27 @@ describe('SinglePlayer intro from the play request', () => {
   it('asks the installed intro about any video id, telling it whether it is a Plex key', () => {
     play({ contentId: 'share:s000000000001' });
     expect(introState.calls.at(-1)).toEqual({ media: { assetId: 'share:s000000000001' }, isPlex: false });
+  });
+
+  it('passes the item\'s share (its own, or a direct play\'s shareJob) to the intro, and none when it has none', () => {
+    play({ contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001', playlist: null } });
+    expect(introState.calls.at(-1)).toEqual({ media: { assetId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001', playlist: null } }, isPlex: false });
+    cleanup();
+    play({ contentId: 'youtube:qr0f6t2UbOo', shareJob: 's000000000002' });
+    expect(introState.calls.at(-1).media.share).toEqual({ jobId: 's000000000002', playlist: null });
+    cleanup();
+    play({ contentId: 'youtube:qr0f6t2UbOo' });
+    expect(introState.calls.at(-1).media).toEqual({ assetId: 'youtube:qr0f6t2UbOo' });
+  });
+
+  it('hands the intro the queue\'s next item when both are of a share (the intro warms it), and nothing otherwise', () => {
+    const share = { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 0 } };
+    const nextShare = { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 1 } };
+    play({ contentId: 'youtube:aaaaaaaaaa0', share, nextMedia: { contentId: 'youtube:aaaaaaaaaa1', share: nextShare } });
+    expect(introState.calls.at(-1).media.next).toEqual({ contentId: 'youtube:aaaaaaaaaa1', share: nextShare });
+    cleanup();
+    play({ contentId: 'youtube:aaaaaaaaaa0', share, nextMedia: { contentId: 'plex:1' } });
+    expect(introState.calls.at(-1).media).not.toHaveProperty('next');
   });
 
   it('fetches no play info while the intro holds the request, and fetches once it lets go', () => {

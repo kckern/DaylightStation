@@ -4,6 +4,11 @@
  * fetches the video through the fetch chain (the VPN fetch service, then the
  * app's own yt-dlp). When it cannot be fetched, it streams from `youtube:<id>`.
  *
+ * What a share PLAYS is the video's own id (`contentIdFor`: `youtube:<videoId>`) or the
+ * playlist's (`listContentIdFor`: `youtube:list/<listId>`, from a video on:
+ * `youtube:list/<listId>/<videoId>`). The `youtube:` content source resolves them: the
+ * fetched file when one is on disk, else the stream; the list as its videos' ids.
+ *
  * Only the 11-character video id is kept from a shared link. The fetch URL is
  * rebuilt from that id (`YouTubeVideoId.watchUrl`), so the shared text never
  * reaches yt-dlp.
@@ -17,6 +22,7 @@
 import { YouTubeVideoId } from "../../../../../../__capabilities/content-catalog/server/domain/value-objects/YouTubeVideoId.mjs";
 import { ISharedVideoSource } from "../../../../../../__app_modules/media/media/server/application/share/ports/ISharedVideoSource.mjs";
 import { isPrivateHost } from '#system/utils/privateHost.mjs';
+import { youtubeListContentId, isRealPlaylistId } from './YouTubeContentSource.mjs';
 
 /** The provider id the scene's logo and accent are looked up by (provenance config). */
 export const YOUTUBE_PROVIDER = 'youtube';
@@ -47,7 +53,7 @@ export function youtubeVideoIdFrom(url) {
  * (`RD…`), the "uploads" and "auto" lists (`UL…`, `UU…`), liked, watch-later and the rest are
  * generated for the viewer and endless: they are the single video.
  */
-export const isRealPlaylistId = (id) => /^(?:PL|OLAK5uy_)[A-Za-z0-9_-]{10,60}$/.test(String(id ?? ''));
+export { isRealPlaylistId };
 
 /**
  * What a YouTube link names: the video (or null) and its REAL playlist (or null).
@@ -70,6 +76,8 @@ export function youtubeLinkFrom(url) {
 
 /** The whole preview lookup (every rung together) gets this long. */
 export const PREVIEW_BUDGET_MS = 3000;
+/** A playlist read is reused this long (the share's accept, its screen's queue load and `/play` on the list). */
+const PLAYLIST_TTL_MS = 60_000;
 /** A found preview is reused this long. */
 export const PREVIEW_TTL_MS = 10 * 60_000;
 const PREVIEW_CACHE_MAX = 200;
@@ -137,6 +145,8 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   #probing = 0;
   /** videoId -> { until, value } (value null = nothing found) or { promise } (in flight) */
   #previews = new Map();
+  /** `listId:limit` -> { at, value }: the share and the `youtube:list/` content source read the same list once. */
+  #lists = new Map();
 
   /**
    * @param {object} deps
@@ -387,6 +397,22 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
    */
   async playlist(listId, { limit = 50, timeoutMs = 8000 } = {}) {
     if (!isRealPlaylistId(listId) || !this.#ytdlp?.describePlaylist) return null;
+    const key = `${listId}:${limit}`;
+    const hit = this.#lists.get(key);
+    if (hit?.promise) return hit.promise;
+    if (hit && this.#clock() - hit.at < PLAYLIST_TTL_MS) return hit.value;
+    const promise = this.#readPlaylist(listId, { limit, timeoutMs }).then((value) => {
+      // A list that could not be read is not remembered: the next ask tries again.
+      if (value) this.#lists.set(key, { at: this.#clock(), value });
+      else this.#lists.delete(key);
+      while (this.#lists.size > 20) this.#lists.delete(this.#lists.keys().next().value);
+      return value;
+    });
+    this.#lists.set(key, { promise });
+    return promise;
+  }
+
+  async #readPlaylist(listId, { limit, timeoutMs }) {
     try {
       const out = await this.#ytdlp.describePlaylist(`https://www.youtube.com/playlist?list=${listId}`, { limit, timeoutMs });
       const items = (out?.items ?? []).map((i) => ({
@@ -430,6 +456,15 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
   streamContentId(sourceId) {
     const id = idOrNull(sourceId);
     return id ? `youtube:${id.value}` : null;
+  }
+
+  /** What a share plays: the video's own id, which resolves to the fetched file when one is on disk. */
+  contentIdFor(sourceId) { return this.streamContentId(sourceId); }
+
+  /** A shared playlist's own id: `youtube:list/<listId>`, or `youtube:list/<listId>/<videoId>` from that video on. */
+  listContentIdFor(listId, { from = null } = {}) {
+    if (!isRealPlaylistId(listId)) return null;
+    return youtubeListContentId(listId, idOrNull(from)?.value ?? null);
   }
 }
 

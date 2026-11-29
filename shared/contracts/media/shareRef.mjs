@@ -1,0 +1,117 @@
+/**
+ * The share a screen plays, as metadata beside the video's own content id.
+ *
+ * A shared video plays as itself (`youtube:<id>`, a playlist as `youtube:list/<id>`); which share brought it is
+ * metadata: the job whose fetch the screen's intro follows, or the shared playlist whose item jobs the intro asks
+ * for just in time. It travels in three shapes:
+ *
+ *   load query (backend -> screen, WebSocket params AND a cold screen's URL, so flat strings):
+ *     shareJob=<job id>            a single share
+ *     sharePlaylist=<playlist id>  a shared playlist (each item's job is asked when the queue reaches it)
+ *   queue item (`item.share`, set by the Player on every item the load produced):
+ *     { jobId: string|null, playlist: { id, index }|null, origin?: object }
+ *   session snapshot (`currentItem.share`): the item's share, and while the intro holds the request
+ *     also `state` (the job's) and `progress` (0..1). `jobId` is null for a playlist item whose job
+ *     is not known yet (or no longer: a restart).
+ *
+ * Reference: __docs/reference/core/share.md (Shares play the video's own id)
+ */
+export const SHARE_JOB_PARAM = 'shareJob';
+export const SHARE_PLAYLIST_PARAM = 'sharePlaylist';
+export const SHARE_PARAMS = Object.freeze([SHARE_JOB_PARAM, SHARE_PLAYLIST_PARAM]);
+
+/** An id a share names: short, url-safe (job `s<hex>`, playlist `pl-<hex>`). */
+const SHARE_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const idOrNull = (v) => (typeof v === 'string' && SHARE_ID.test(v) ? v : null);
+
+/**
+ * The load query keys for a share (`{ jobId }` or `{ playlist }`); `{}` for none.
+ * @param {{ jobId?: string|null, playlist?: string|null }|null|undefined} share
+ */
+export function shareQuery(share) {
+  const jobId = idOrNull(share?.jobId);
+  const playlist = idOrNull(share?.playlist);
+  return {
+    ...(jobId ? { [SHARE_JOB_PARAM]: jobId } : {}),
+    ...(playlist ? { [SHARE_PLAYLIST_PARAM]: playlist } : {}),
+  };
+}
+
+/**
+ * The share a load's params name (a WebSocket command's params, a URL's query, a Player's play/queue prop), or null.
+ * @returns {{ jobId: string|null, playlist: string|null }|null}
+ */
+export function shareFromParams(params) {
+  if (!params || typeof params !== 'object') return null;
+  const jobId = idOrNull(params[SHARE_JOB_PARAM]);
+  const playlist = idOrNull(params[SHARE_PLAYLIST_PARAM]);
+  return jobId || playlist ? { jobId, playlist } : null;
+}
+
+/**
+ * The `share` a queue item carries: the load's share, the item's place in a shared playlist, and who shared it
+ * (only an origin of kind `share`).
+ * @param {{ jobId: string|null, playlist: string|null }} share - from shareFromParams
+ * @param {number} index - the item's position in what the load produced
+ */
+export function itemShare(share, index, origin = null) {
+  if (!share) return null;
+  const at = Number.isInteger(index) && index >= 0 ? index : 0;
+  return {
+    jobId: share.playlist ? null : share.jobId,
+    playlist: share.playlist ? { id: share.playlist, index: at } : null,
+    ...(origin && typeof origin === 'object' && origin.kind === 'share' ? { origin: { ...origin } } : {}),
+  };
+}
+
+/**
+ * Each item the load produced, with its share (a new array; items without a share are returned as they are).
+ * A shared item plays from its start (`resume: false`), as a share always has: what plays is what was shared, not
+ * the household's playhead of that video (a later menu play of the same id resumes as usual).
+ */
+export function withItemShares(items, share, origin = null) {
+  if (!share || !Array.isArray(items)) return items;
+  return items.map((item, i) => (item && typeof item === 'object' ? { ...item, resume: false, share: itemShare(share, i, origin) } : item));
+}
+
+/** A queue item's or snapshot item's share, read defensively (anything malformed is no share). */
+export function readItemShare(value) {
+  if (!value || typeof value !== 'object') return null;
+  const jobId = idOrNull(value.jobId);
+  const pl = value.playlist && typeof value.playlist === 'object' ? value.playlist : null;
+  const playlist = pl && idOrNull(pl.id) && Number.isInteger(pl.index) && pl.index >= 0 ? { id: pl.id, index: pl.index } : null;
+  if (!jobId && !playlist) return null;
+  return {
+    jobId, playlist,
+    ...(value.origin && typeof value.origin === 'object' ? { origin: value.origin } : {}),
+  };
+}
+
+/**
+ * The share of whatever the Player holds for an item: its `share` (a queue item), or the load's own share keys
+ * (a single `play` prop the Player plays directly carries `shareJob` itself, not `share`). null for none.
+ */
+export function shareOfItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const own = readItemShare(item.share);
+  if (own) return own;
+  const params = shareFromParams(item);
+  return params ? readItemShare(itemShare(params, 0, item.origin ?? null)) : null;
+}
+
+/** Validation of `PlayableItem.share` (the session snapshot's `currentItem.share`). @returns {string[]} errors */
+export function shareShapeErrors(s, prefix = 'PlayableItem.share') {
+  const e = [];
+  if (!s || typeof s !== 'object') return [`${prefix}: must be an object`];
+  if (s.jobId !== null && s.jobId !== undefined && !idOrNull(s.jobId)) e.push(`${prefix}.jobId: string or null`);
+  if (s.playlist != null) {
+    if (typeof s.playlist !== 'object' || !idOrNull(s.playlist.id) || !Number.isInteger(s.playlist.index) || s.playlist.index < 0) {
+      e.push(`${prefix}.playlist: { id, index }`);
+    }
+  }
+  if (!idOrNull(s.jobId) && s.playlist == null) e.push(`${prefix}.jobId: required string (or a playlist)`);
+  if (s.state !== undefined && !(typeof s.state === 'string' && s.state.length > 0)) e.push(`${prefix}.state: string when present`);
+  if (s.progress !== undefined && !(typeof s.progress === 'number' && Number.isFinite(s.progress) && s.progress >= 0 && s.progress <= 1)) e.push(`${prefix}.progress: 0..1`);
+  if (s.origin !== undefined && (!s.origin || typeof s.origin !== 'object')) e.push(`${prefix}.origin: object when present`);
+  return e;
+}

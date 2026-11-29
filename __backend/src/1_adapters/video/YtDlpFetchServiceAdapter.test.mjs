@@ -26,7 +26,7 @@ describe('YtDlpFetchServiceAdapter', () => {
     expect(calls[0]).toMatchObject({ url: 'http://svc:8790/fetch', method: 'POST' });
     expect(JSON.parse(calls[0].body)).toEqual({ name: 's000000000001', url: 'https://www.youtube.com/watch?v=x', maxHeight: 720 });
     expect(ticks).toEqual([0.4]);
-    expect(out).toMatchObject({ kind: 'downloaded', title: 'T', duration: 12 });
+    expect(out).toMatchObject({ kind: 'downloaded', title: 'T', duration: 12, durable: true });   // the service's storage outlives the app's container
     expect(out.media).toMatchObject({ size: 1234, mimeType: 'video/mp4' });
   });
 

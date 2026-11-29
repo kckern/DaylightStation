@@ -49,3 +49,12 @@ describe('endOfQueue (a cast\'s end mode)', () => {
     expect(parseAutoplayParams('?endOfQueue=off', AUTOPLAY_ACTIONS)).toBeNull();
   });
 });
+
+describe('a share\'s load from a cold screen URL', () => {
+  it('keeps shareJob / sharePlaylist beside the video\'s own id (metadata, never content)', () => {
+    expect(parseAutoplayParams('?play=youtube%3Aqr0f6t2UbOo&shareJob=s000000000001', AUTOPLAY_ACTIONS))
+      .toMatchObject({ play: { contentId: 'youtube:qr0f6t2UbOo', shareJob: 's000000000001' } });
+    expect(parseAutoplayParams('?queue=youtube%3Alist%2FPLx&sharePlaylist=pl-0a1b2c3d', AUTOPLAY_ACTIONS))
+      .toMatchObject({ queue: { contentId: 'youtube:list/PLx', sharePlaylist: 'pl-0a1b2c3d' } });
+  });
+});

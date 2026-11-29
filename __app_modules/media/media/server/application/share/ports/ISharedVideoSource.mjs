@@ -49,7 +49,9 @@ export class ISharedVideoSource {
    * Fetch the video under `name` (the share job id), reporting real progress.
    * @param {string} sourceId - As `recognize` returned it
    * @param {{ name: string, maxHeight?: number, onProgress?: (fraction: number) => void, onAttempt?: (attempt: { fetcher: string, n: number }) => void }} options
-   * @returns {Promise<{ kind: 'downloaded', title: string|null, duration: number|null, media: object }
+   * `durable`: the file is held somewhere that outlives the app's container (a deploy), so the share file
+   * index may keep it on disk; false or absent keeps it for this process only.
+   * @returns {Promise<{ kind: 'downloaded', title: string|null, duration: number|null, durable?: boolean, media: object }
    *   | { kind: 'failed', error: string, reason?: 'unavailable'|'too_large'|'stalled'|'cancelled'|'error' }>}
    */
   // eslint-disable-next-line no-unused-vars
@@ -92,6 +94,28 @@ export class ISharedVideoSource {
    */
   // eslint-disable-next-line no-unused-vars
   streamContentId(sourceId) { return null; }
+
+  /**
+   * The video's own content id (`<provider>:<videoId>`): what a screen is told to play for a share, so the id
+   * outlives the share job (a restart, a second share, a menu). The source's content source resolves it to the
+   * fetched file when one is on disk, else to its stream. null keeps the legacy `share:<job>` id (a source not
+   * yet moved over).
+   * @param {string} sourceId - As `recognize` returned it
+   * @returns {string|null}
+   */
+  // eslint-disable-next-line no-unused-vars
+  contentIdFor(sourceId) { return null; }
+
+  /**
+   * A playlist's own content id (a container whose items are `contentIdFor` ids), optionally starting at one of
+   * its videos (a link to a video inside the playlist plays the list from there). null keeps the legacy
+   * `share:<playlist>` queue.
+   * @param {string} playlistId - As `recognize` returned it
+   * @param {{ from?: string|null }} [options] - the sourceId to start from
+   * @returns {string|null}
+   */
+  // eslint-disable-next-line no-unused-vars
+  listContentIdFor(playlistId, options) { return null; }
 }
 
 export function isSharedVideoSource(obj) {

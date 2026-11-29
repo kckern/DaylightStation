@@ -1,8 +1,25 @@
 /**
- * useShareIntro — the Media app's intro for a video shared from the phone
- * (`share:<jobId>`): the provider's provenance scene, following the real
- * fetch. The provider (and so the logo) comes from the server; nothing here
- * knows which service a share is from.
+ * useShareIntro — the Media app's intro for a video shared from the phone: the
+ * provider's provenance scene, following the real fetch. The provider (and so
+ * the logo) comes from the server; nothing here knows which service a share is
+ * from.
+ *
+ * Which share an item is keys on the item's share metadata (`media.share`, the
+ * queue item's `share`: `{ jobId }` or `{ playlist: { id, index } }`), never on
+ * its content id: a share plays the video's own id (`youtube:<id>`). The legacy
+ * ids (`share:<job>`, `share:pl-<id>:<index>`) are still understood.
+ *
+ * In a shared playlist the ceremony (the scene and the logo) plays ONCE, for the
+ * share's first item. A later item plays at once when it can (its file is ready,
+ * or it streams), else holds QUIETLY (its own still and title, "Loading…", no
+ * logo or motion). An item the service refused is skipped with no scene; one that
+ * fails while the screen waits on it shows its failure line for 3 s, then the queue
+ * moves on. The next item of the share is warmed (`/play`) once this one plays.
+ *
+ * A share under its own id that the backend no longer knows (a restart) is not a
+ * failure: the id is still the video, so the intro lets go and the Player plays
+ * it (the fetched file when it is on disk, else the stream). Only a legacy id,
+ * which means nothing without its job, shows the failed scene and abandons.
  *
  * While the job is downloading the intro HOLDS the play request
  * (`holdRequest`): the Player fetches no play info, and the scene covers from
@@ -25,10 +42,11 @@ import { logoUrlFor } from '../provenance/useProvenance.js';
 import { imageNeedsPlate } from '../provenance/logoContrast.js';
 import { ProvenanceHandoff } from '../provenance/ProvenanceHandoff.jsx';
 import { useSceneTimeline } from '../provenance/useSceneTimeline.js';
-import { ShareAcknowledgement } from './ShareAcknowledgement.jsx';
+import { ShareAcknowledgement, shareThumbnailUrl } from './ShareAcknowledgement.jsx';
 import { getActionBus } from '../../../../../__capabilities/screen-host/browser/input.mjs';
 import { dueForSwap, notDueReason, markStreamed, markSwapped, wasSwapped, wasRearmed, markRearmed, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
 import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
+import { readItemShare } from '../../../../../shared/contracts/media/shareRef.mjs';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -227,24 +245,48 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
   }, [jobId, due, retryMs, maxTries]);
 }
 
-/** Jobs this page has resolved for playlist items (`pl:index` -> job id): a remount (the file swap) knows its job at once. */
+/**
+ * Jobs this page has resolved for playlist items (`pl:index`, or `pl#<content id>` for an item under its own id ->
+ * { jobId, index }): a remount (the file swap) knows its job at once. `index` is the backend's (the record's).
+ */
 const playlistJobs = new Map();
+const playlistKey = (item) => (item ? (item.contentId ? `${item.playlistId}#${item.contentId}` : `${item.playlistId}:${item.index}`) : null);
 /** Playlists the backend no longer knows (a restart): the rest of that queue is abandoned without asking again. */
 const goneQueues = new Set();
-export function resetPlaylistJobsForTests() { playlistJobs.clear(); goneQueues.clear(); }
+/**
+ * Items the backend named refused ("Video unavailable") per playlist (their own ids): learned from every item ask,
+ * so the screen skips them when the queue reaches them, without asking and without a scene.
+ */
+const refusedItems = new Map();
+const isRefused = (playlistId, contentId) => Boolean(playlistId && contentId && refusedItems.get(playlistId)?.has(contentId));
+function learnRefused(playlistId, ids) {
+  if (!playlistId || !Array.isArray(ids)) return;
+  const set = refusedItems.get(playlistId) ?? new Set();
+  for (const id of ids) if (typeof id === 'string') set.add(id);
+  refusedItems.set(playlistId, set);
+  while (refusedItems.size > 20) refusedItems.delete(refusedItems.keys().next().value);
+}
+export function resetPlaylistJobsForTests() { playlistJobs.clear(); goneQueues.clear(); refusedItems.clear(); }
 /** Backoff while the job route fails for a reason that is not "gone": 1 s, 2 s, 4 s ... up to 8 s, for SHARE_FAILING_GIVE_UP_MS. */
 const backoffMs = (n) => Math.min(8000, 1000 * 2 ** n);
 
 /**
  * The job of a playlist item the queue reached: asked of the backend (it creates it just in time, idempotently).
- * A 404 (the playlist is gone) or giving up after SHARE_FAILING_GIVE_UP_MS is `gone`: the failed scene, then abandon.
+ * A 404 (the playlist is gone) or giving up after SHARE_FAILING_GIVE_UP_MS is `gone`: for a legacy id the failed
+ * scene, then abandon; for an item under its own id the intro lets go and the item plays as itself.
+ * An item under its own id sends it (`?contentId=`): the backend finds the item by its video, the index being only
+ * a hint, so a queue the screen ordered differently never asks for (and follows) another video's job.
+ * An item the backend names refused (`state: 'unavailable'`, or listed in an earlier answer's `unavailable`) is
+ * `unavailable`: no job, the screen skips it.
+ * @param {{ playlistId: string, index: number, contentId?: string|null }|null} item - from the item's `share.playlist`, or a legacy id
  */
-export function usePlaylistItemJob(contentId) {
-  const item = playlistItemOf(contentId);
-  const key = item ? `${item.playlistId}:${item.index}` : null;
-  const [resolved, setResolved] = useState(() => ({ key, jobId: key ? (playlistJobs.get(key) ?? null) : null, gone: item ? goneQueues.has(item.playlistId) : false, queueGone: item ? goneQueues.has(item.playlistId) : false }));
+export function usePlaylistItemJob(item) {
+  const key = playlistKey(item);
+  const knownRefused = Boolean(item) && isRefused(item.playlistId, item.contentId);
+  const [resolved, setResolved] = useState(() => ({ key, jobId: key ? (playlistJobs.get(key)?.jobId ?? null) : null, gone: item ? goneQueues.has(item.playlistId) : false, queueGone: item ? goneQueues.has(item.playlistId) : false, unavailable: knownRefused }));
   useEffect(() => {
     if (!item) return undefined;
+    if (isRefused(item.playlistId, item.contentId)) { setResolved({ key, jobId: null, gone: false, unavailable: true }); return undefined; }
     if (goneQueues.has(item.playlistId)) { setResolved({ key, jobId: null, gone: true, queueGone: true }); return undefined; }
     let cancelled = false;
     let timer = null;
@@ -260,7 +302,8 @@ export function usePlaylistItemJob(contentId) {
     const ask = async () => {
       if (cancelled) return;
       try {
-        const r = await daylightApiResponse(`/api/v1/share/playlists/${item.playlistId}/items/${item.index}/job`, { method: 'POST' });
+        const query = item.contentId ? `?contentId=${encodeURIComponent(item.contentId)}` : '';
+        const r = await daylightApiResponse(`/api/v1/share/playlists/${item.playlistId}/items/${item.index}/job${query}`, { method: 'POST' });
         if (r.status === 404) return give('not-found');
         if (r.status === 429) {
           const secs = Number(r.headers?.get?.('Retry-After'));
@@ -271,13 +314,19 @@ export function usePlaylistItemJob(contentId) {
         }
         if (r.ok) {
           const body = await r.json();
-          // Only {i, i+1} of this playlist stay remembered: skipping back asks again rather than flashing a superseded job.
-          for (const k of [...playlistJobs.keys()]) {
-            if (!k.startsWith(`${item.playlistId}:`)) continue;
-            const n = Number(k.slice(item.playlistId.length + 1));
-            if (n !== item.index && n !== item.index + 1) playlistJobs.delete(k);
+          learnRefused(item.playlistId, body.unavailable);
+          const at = Number.isInteger(body.index) ? body.index : item.index;
+          if (body.state === 'unavailable') {
+            if (!cancelled) setResolved({ key, jobId: null, gone: false, unavailable: true });
+            return;
           }
-          playlistJobs.set(key, body.jobId);
+          // Only the window around i stays remembered (i as the backend found it): skipping back asks again
+          // rather than flashing a superseded job.
+          for (const [k, v] of [...playlistJobs.entries()]) {
+            if (!k.startsWith(`${item.playlistId}:`) && !k.startsWith(`${item.playlistId}#`)) continue;
+            if (v.index !== at && v.index !== at + 1) playlistJobs.delete(k);
+          }
+          playlistJobs.set(key, { jobId: body.jobId, index: at });
           if (!cancelled) setResolved({ key, jobId: body.jobId, gone: false });
           return;
         }
@@ -291,17 +340,104 @@ export function usePlaylistItemJob(contentId) {
     ask();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const here = resolved.key === key ? resolved : { jobId: playlistJobs.get(key) ?? null, gone: false };
-  return { pending: Boolean(item), jobId: here.jobId, gone: here.gone, queueGone: here.queueGone === true };
+  const here = resolved.key === key ? resolved : { jobId: playlistJobs.get(key)?.jobId ?? null, gone: false, unavailable: knownRefused };
+  return { pending: Boolean(item), jobId: here.jobId, gone: here.gone, queueGone: here.queueGone === true, unavailable: here.unavailable === true };
 }
 
+/** Which share an item is: its `share` metadata first, else a legacy `share:` id. */
+export function shareRefOf(media) {
+  const share = readItemShare(media?.share);
+  const legacyJob = shareJobIdOf(media?.assetId);
+  const legacyItem = playlistItemOf(media?.assetId);
+  // An item under its own id is asked for by that id (the index is only a hint).
+  const playlist = share?.playlist ? { playlistId: share.playlist.id, index: share.playlist.index, contentId: typeof media?.assetId === 'string' ? media.assetId : null } : legacyItem;
+  return {
+    jobId: share?.jobId ?? legacyJob ?? null,
+    playlist,
+    // Under the video's own id: a share the backend lost still plays (the id is valid without its job).
+    canonical: Boolean(share) && !legacyJob && !legacyItem,
+  };
+}
+
+/**
+ * Shares that have shown their connecting ceremony on this page (by share: the playlist id, or a single share's
+ * job id). The ceremony (the provider's scene and logo) plays once per share, for its first item; a NEW share
+ * (a new playlist id, even of the same list) gets its own.
+ */
+const ceremonies = new Set();
+export function resetShareCeremoniesForTests() { ceremonies.clear(); }
+const ceremonyKeyOf = (ref) => ref.playlist?.playlistId ?? ref.jobId ?? null;
+function markCeremony(key) {
+  if (!key) return;
+  ceremonies.add(key);
+  while (ceremonies.size > 50) ceremonies.delete(ceremonies.keys().next().value);
+}
+
+/** A shared playlist's later item, or a failure of one, shows this long before the queue moves on. */
+export const SHARE_PLAYLIST_FAILED_SHOW_MS = 3000;
+/** Next items already warmed on this page (`/play` asked once per item). */
+const warmed = new Set();
+
+/** The later items' quiet hold: the item's own still and title, "Loading…" and its progress. No logo, no motion. */
+export function ShareQuietHold({ jobId, job, progress, failed }) {
+  const title = typeof job?.title === 'string' && job.title.trim() ? job.title.trim() : null;
+  const [imageFailed, setImageFailed] = useState(false);
+  return (
+    <div className="share-quiet" data-testid="share-quiet" aria-hidden="true">
+      {jobId && job?.thumbnail && !imageFailed && (
+        <img className="share-quiet__thumb" src={shareThumbnailUrl(jobId)} alt="" onError={() => setImageFailed(true)} />
+      )}
+      <div className="share-quiet__text">
+        {title && <div className="share-quiet__title">{title}</div>}
+        {failed
+          ? <div className="share-quiet__status">{failed === 'unavailable' ? "This video isn't available" : "This video couldn't be played"}</div>
+          : (
+            <>
+              <div className="share-quiet__status">Loading…</div>
+              <div className="share-quiet__bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+                <div className="share-quiet__fill" style={{ width: `${Math.round(progress * 100)}%` }} />
+              </div>
+            </>
+          )}
+      </div>
+    </div>
+  );
+}
+
+/** The skip of a refused item: no scene, the play is abandoned at once (the Player moves on as for any item). */
+const SKIP_RENDER = () => null;
+
 export function useShareIntro({ media }) {
-  const playlistItem = usePlaylistItemJob(media?.assetId);
-  const jobId = shareJobIdOf(media?.assetId) ?? playlistItem.jobId;
-  const { job, logo, gone } = useShareJob(jobId);
+  const ref = shareRefOf(media);
+  const playlistItem = usePlaylistItemJob(ref.playlist);
+  const jobId = ref.jobId ?? playlistItem.jobId;
+  const { job, logo, gone } = useShareJob(playlistItem.unavailable ? null : jobId);
+  // A share under its own id that the backend no longer knows: nothing to wait for, the item plays as itself.
+  const released = ref.canonical && (gone || playlistItem.gone === true) && job?.state !== 'failed';
+  useEffect(() => {
+    if (released) logger().info('share-intro.released', { jobId, playlist: ref.playlist?.playlistId ?? null, reason: gone ? 'job-gone' : 'playlist-gone' });
+  }, [released]);   // eslint-disable-line react-hooks/exhaustive-deps
   useShareFileSwap(jobId, job, { contentId: media?.assetId ?? null });
-  const itemGone = playlistItem.gone === true;
-  const failed = gone || itemGone || job?.state === 'failed';
+
+  // The ceremony plays once per share: decided when the item mounts, so it never vanishes half way through.
+  const itemKey = `${ceremonyKeyOf(ref) ?? ''}|${ref.playlist ? ref.playlist.index : ''}|${media?.assetId ?? ''}`;
+  const quietRef = useRef({ key: null, quiet: false });
+  if (quietRef.current.key !== itemKey) {
+    const key = ceremonyKeyOf(ref);
+    const later = ref.playlist ? ref.playlist.index !== 0 : false;
+    quietRef.current = { key: itemKey, quiet: Boolean(key) && (later || ceremonies.has(key)) };
+  }
+  const quiet = quietRef.current.quiet;
+  const inPlaylist = Boolean(ref.playlist);
+
+  const skip = playlistItem.unavailable === true;
+  useEffect(() => {
+    if (!skip) return;
+    logger().info('share-intro.item-skipped', { playlist: ref.playlist?.playlistId ?? null, index: ref.playlist?.index ?? null, reason: 'unavailable' });
+  }, [skip, itemKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const itemGone = !released && playlistItem.gone === true;
+  const failed = !released && !skip && (gone || itemGone || job?.state === 'failed');
   // A quickstart share plays from the stream at once: its background download is not what the lines follow.
   const progress = job ? (job.quickstart ? 1 : Math.max(0, Math.min(1, Number(job.progress) || 0))) : 0;
   // Held until there is something to play: the fetched file, or the stream.
@@ -309,31 +445,59 @@ export function useShareIntro({ media }) {
   // A playlist item whose job is still being created holds the request too (the scene covers from the request).
   const holdRequest = (!!jobId && !playable) || (playlistItem.pending && !jobId);
 
-  // A failed (or lost) share shows its scene, then the play is abandoned.
+  // The first item's ceremony is done once it has something to show (played, failed, or let go).
+  const ceremonyKey = ceremonyKeyOf(ref);
+  useEffect(() => {
+    if (!quiet && (playable || failed || released || skip)) markCeremony(ceremonyKey);
+  }, [quiet, playable, failed, released, skip, ceremonyKey]);
+
+  // The next item of the same share is warmed once this one plays: `/play` is asked, so its file is chosen.
+  const next = media?.next && typeof media.next === 'object' ? media.next : null;
+  const nextShare = readItemShare(next?.share);
+  const warmTarget = playable && ref.playlist && nextShare?.playlist?.id === ref.playlist.playlistId
+    && typeof next?.contentId === 'string' && !isRefused(ref.playlist.playlistId, next.contentId) ? next.contentId : null;
+  useEffect(() => {
+    if (!warmTarget || warmed.has(`${ceremonyKey}|${warmTarget}`)) return;
+    warmed.add(`${ceremonyKey}|${warmTarget}`);
+    while (warmed.size > 200) warmed.delete(warmed.values().next().value);
+    logger().debug('share-intro.warm-next', { playlist: ref.playlist?.playlistId ?? null, contentId: warmTarget });
+    daylightApiResponse(`/api/v1/play/${warmTarget}?resume=false`).catch(() => {});
+  }, [warmTarget, ceremonyKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A failed (or lost) share shows its scene (a later item: its quiet line), then the play is abandoned.
   const [abandon, setAbandon] = useState(false);
   useEffect(() => {
     setAbandon(false);
-    if ((!jobId && !itemGone) || !failed) return undefined;
+    if (released || skip || (!jobId && !itemGone) || !failed) return undefined;
     // A queue whose playlist is gone is cleared once (after this one failed scene), not advanced item by item.
     const queue = itemGone && playlistItem.queueGone;
     const t = setTimeout(() => {
       logger().warn('share-intro.abandon', { jobId, gone: gone || itemGone, queue });
       setAbandon(queue ? 'queue' : true);
-    }, SHARE_FAILED_SHOW_MS);
+    }, inPlaylist ? SHARE_PLAYLIST_FAILED_SHOW_MS : SHARE_FAILED_SHOW_MS);
     return () => clearTimeout(t);
-  }, [jobId, failed, gone, itemGone, playlistItem.queueGone]);
+  }, [jobId, failed, gone, itemGone, playlistItem.queueGone, released, skip, inPlaylist]);
 
   // A lost job still shows the failed scene: with no logo from the server, none is drawn.
+  const failure = failed ? (job?.failure === 'unavailable' ? 'unavailable' : 'failed') : null;
   const render = useCallback(
-    (stage) => <ShareScene stage={stage} provenance={logo} progress={progress} failed={failed} jobId={jobId} job={job} />,
-    [logo, progress, failed, jobId, job],
+    (stage) => (quiet
+      ? ((stage === 'covering' || stage === 'holding') ? <ShareQuietHold jobId={jobId} job={job} progress={progress} failed={failure} /> : null)
+      : <ShareScene stage={stage} provenance={logo} progress={progress} failed={failed} jobId={jobId} job={job} />),
+    [quiet, logo, progress, failed, failure, jobId, job],
   );
-  const status = logo ? 'ready' : ((gone || itemGone) ? 'none' : 'pending');
+  // A quiet hold has nothing to load (no logo): it is ready at once.
+  const status = (gone || itemGone) && !logo ? 'none' : (quiet || logo ? 'ready' : 'pending');
   // What the request is held for, as the screen publishes it while held
   // (snapshot `currentItem.share`, media-app-technical §9.2).
   const jobState = gone ? 'gone' : (job?.state ?? 'pending');
   const hold = useMemo(() => (jobId ? { kind: 'share', jobId, state: jobState, progress } : null), [jobId, jobState, progress]);
-  return useMemo(() => ((jobId || playlistItem.pending) && !wasSwapped(jobId)
-    ? { status, minHoldMs: SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold }
-    : null), [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold]);
+  return useMemo(() => {
+    if (released || (jobId && wasSwapped(jobId))) return null;
+    if (skip) return { status: 'ready', minHoldMs: 0, render: SKIP_RENDER, startSec: 0, resumeOk: false, holdRequest: true, abandon: true, hold: null, quiet: true };
+    if (!jobId && !playlistItem.pending) return null;
+    // A later item that can play plays straight away, like any queue advance.
+    if (quiet && playable && !failed) return null;
+    return { status, minHoldMs: quiet ? 0 : SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold, quiet };
+  }, [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold, released, skip, quiet, playable, failed]);
 }

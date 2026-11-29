@@ -130,3 +130,27 @@ describe('a playlist item, through the player registry', () => {
     __resetPlayerSessionRegistryForTests();
   });
 });
+
+describe('swapShareToFile for a share under the video\'s own id', () => {
+  const VIDEO = 'youtube:qr0f6t2UbOo';
+  const canonical = (share) => snap({ currentItem: { contentId: VIDEO, ...(share ? { share } : {}) }, queue: { items: [{ contentId: VIDEO }], currentIndex: 0 } });
+
+  it('matches the screen by currentItem.share.jobId and re-adopts the same id (which now resolves to the file)', () => {
+    const s = source(canonical({ jobId: ID }));
+    expect(swapShareToFile({ source: s, jobId: ID, contentId: VIDEO })).toMatchObject({ swapped: true });
+    expect(s.adopt.mock.calls[0][0].currentItem.contentId).toBe(VIDEO);
+  });
+
+  it('the same video played from a menu (no share, or another job) is not this swap', () => {
+    for (const share of [null, { jobId: 's000000000099' }]) {
+      const s = source(canonical(share));
+      expect(swapShareToFile({ source: s, jobId: ID, contentId: VIDEO })).toMatchObject({ swapped: false, reason: 'not-on-share' });
+      expect(s.adopt).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a file already mounted (the job\'s media route) is already-file', () => {
+    const s = source(canonical({ jobId: ID }));
+    expect(swapShareToFile({ source: s, jobId: ID, contentId: VIDEO, mountedSrc: `https://x.example/api/v1/share/jobs/${ID}/media` })).toMatchObject({ swapped: false, reason: 'already-file' });
+  });
+});

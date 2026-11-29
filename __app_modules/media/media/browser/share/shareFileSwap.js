@@ -60,7 +60,8 @@ export function notDueReason(jobId, job) {
  * @returns {{ swapped: true, ... }|{ swapped: false, retry: boolean, reason: string }}
  */
 export function requestFileSwap(bus, jobId, contentId = null) {
-  // `contentId`: what the screen shows for this job (a playlist item is `share:pl-<id>:<index>`, not `share:<job>`).
+  // `contentId`: what the screen shows for this job (the video's own id; a legacy playlist item is
+  // `share:pl-<id>:<index>`, not `share:<job>`). The host matches the screen by `currentItem.share.jobId`.
   const request = { jobId, contentId, result: null };
   try { bus.emit('media:share-file-ready', request); } catch { /* answered below */ }
   return request.result ?? { swapped: false, retry: false, reason: 'no-host' };

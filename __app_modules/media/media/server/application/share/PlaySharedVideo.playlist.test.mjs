@@ -27,7 +27,7 @@ function source({ count = 5, list = true, titles = null } = {}) {
       items: all.slice(0, limit).map((id, i) => ({ sourceId: id, title: titles?.[i] ?? `Item ${i}`, durationSec: 100 + i, thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` })),
     } : null)),
     preview: vi.fn(async () => null),
-    fetch: vi.fn((sourceId, { name }) => new Promise((resolve) => { calls.push({ sourceId, name, done: () => resolve({ kind: 'downloaded', title: sourceId, duration: 5, media: MEDIA }), abort: () => resolve({ kind: 'failed', reason: 'cancelled', error: 'cancelled' }), fail: () => resolve({ kind: 'failed', reason: 'unavailable', error: 'private video' }) }); })),
+    fetch: vi.fn((sourceId, { name }) => new Promise((resolve) => { calls.push({ sourceId, name, done: () => resolve({ kind: 'downloaded', title: sourceId, duration: 5, media: MEDIA }), abort: () => resolve({ kind: 'failed', reason: 'cancelled', error: 'cancelled' }), fail: (reason = 'unavailable') => resolve({ kind: 'failed', reason, error: reason === 'unavailable' ? 'private video' : 'fetch failed' }) }); })),
     stored: vi.fn(async () => null),
     cancel: vi.fn(async (name) => { calls.find((c) => c.name === name)?.abort(); }),
     streamContentId: vi.fn(() => null),
@@ -40,7 +40,9 @@ function build({ src = source(), stop = vi.fn(async () => {}), schedule = () => 
   const jobs = new ShareJobs({ clock: () => now, newId: () => `s${String(++n).padStart(12, '0')}` });
   const useCase = new PlaySharedVideo({
     jobs, sources: [src], screens: { load, stop, current }, notify, logger: quiet(), clock: () => now,
-    schedule, maxConcurrentFetches, quickstartMinSec: 10_000_000,
+    // A window of the playing item and ONE ahead: the rules below are the window's, at its smallest. The default
+    // window (3 ahead) and the refused-item rules are PlaySharedVideo.window.test.mjs.
+    schedule, maxConcurrentFetches, quickstartMinSec: 10_000_000, prefetchAhead: 1,
   });
   return { useCase, src, load, jobs, notify, advance: (ms) => { now += ms; } };
 }
@@ -326,7 +328,9 @@ describe('playlist review fixes', () => {
     await useCase.accept({ url: LIST, target: 'tv', username: 'u' });
     await flush();
     expect(src.calls).toHaveLength(2);
-    src.calls.forEach((c) => c.fail());
+    // A passing failure (an error): the sharer hears once. A refused video is skipped and nobody is told
+    // (PlaySharedVideo.window.test.mjs).
+    src.calls.forEach((c) => c.fail('error'));
     await flush();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0][1].body).toMatch(/playlist/i);

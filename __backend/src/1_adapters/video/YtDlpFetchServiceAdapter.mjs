@@ -6,7 +6,8 @@
  * in the app's (synced) media folder.
  *
  *   fetch(url, { name, maxHeight, onProgress, signal })
- *     -> { kind: 'downloaded', title, duration, media } | { kind: 'failed', error, reason }
+ *     -> { kind: 'downloaded', title, duration, durable: true, media } | { kind: 'failed', error, reason }
+ *     (`durable`: the file outlives the app's container, so the share file index may keep it across a deploy)
  *     throws InfrastructureError when the service cannot be reached (the
  *     failover moves on to the next fetcher)
  *   stored(name) -> { title, duration, media } | null      (after an app restart)
@@ -122,7 +123,8 @@ export class YtDlpFetchServiceAdapter {
       }
       if (job.state === 'downloading' || job.state === 'queued') onProgress?.(Number(job.progress) || 0);
       if (job.state === 'ready') {
-        return { kind: 'downloaded', title: job.title ?? null, duration: job.duration ?? null, media: this.#media(name, Number(job.size) || 0) };
+        // durable: the file is in the service's own storage, which outlives the app's container (a deploy).
+        return { kind: 'downloaded', title: job.title ?? null, duration: job.duration ?? null, durable: true, media: this.#media(name, Number(job.size) || 0) };
       }
       if (job.state === 'failed') return { kind: 'failed', error: job.error || 'failed', reason: failureReason(job.error) };
       await this.#wait(this.#pollMs);
@@ -134,7 +136,7 @@ export class YtDlpFetchServiceAdapter {
     try {
       const { status, body } = await this.#json(`/fetch/${name}`);
       if (status !== 200 || body?.state !== 'ready') return null;
-      return { title: body.title ?? null, duration: body.duration ?? null, media: this.#media(name, Number(body.size) || 0) };
+      return { title: body.title ?? null, duration: body.duration ?? null, durable: true, media: this.#media(name, Number(body.size) || 0) };
     } catch {
       return null;
     }

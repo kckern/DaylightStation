@@ -452,6 +452,21 @@ describe('share routes', () => {
       expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/x/job')).status).toBe(400);
     });
 
+    it('an item the service refused answers 200 with state unavailable (no job), and every known refused item', async () => {
+      const { app, handler } = build();
+      handler.playlistItem.mockImplementationOnce((pl, i) => ({ jobId: null, index: i, count: 3, unavailable: true, unavailableIds: ['youtube:aaaaaaaaaa1'] }));
+      const res = await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ jobId: null, index: 1, count: 3, state: 'unavailable', unavailable: ['youtube:aaaaaaaaaa1'] });
+    });
+
+    it('the screen asks with the item\'s own id: the handler finds the item by its video, the index only a hint', async () => {
+      const { app, handler } = build();
+      await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job').query({ contentId: 'youtube:qr0f6t2UbOo' });
+      expect(handler.playlistItem).toHaveBeenLastCalledWith('pl-0a1b2c3d', 1, { contentId: 'youtube:qr0f6t2UbOo' });
+      expect((await request(app).post('/api/v1/share/playlists/pl-0a1b2c3d/items/1/job').query({ contentId: 'not an id' })).status).toBe(400);
+    });
+
     it('the item\'s file streams like a job\'s, READ-ONLY: it never creates a job', async () => {
       const { app, handler } = build();
       const res = await request(app).get('/api/v1/share/playlists/pl-0a1b2c3d/items/0/media');

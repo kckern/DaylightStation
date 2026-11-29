@@ -7,6 +7,7 @@ import { createPlayerSessionRegistry } from './playerSessionRegistry.js';
 import { createPlayerSessionBridge, normalizePlayableItem } from './playerSessionBridge.js';
 import { createRegistrySessionSource } from './registrySessionSource.js';
 import { createSessionSource } from './SessionSource.js';
+import { validatePlayableItem } from '../../../../shared/contracts/media/shapes.mjs';
 
 it('publishes the active quality policy including an explicit false', () => {
   expect(normalizePlayableItem({ contentId: 'plex:42', format: 'hls_video', maxResolution: '720', transcode: 'force', adaptive: false }))
@@ -906,6 +907,46 @@ describe('authoritative screen capture', () => {
       expect(source.getSnapshot().position).toBe(46);
       expect(source.getSnapshot().currentItem.share).toBeUndefined();
       bridge.stop();
+    });
+
+    // A share plays the video's own id; the queue item carries the share (shareRef.mjs).
+    describe('a share under the video\'s own id', () => {
+      const canonicalQueue = (share) => ({ items: [{ queueItemId: 'q-1', contentId: 'youtube:qr0f6t2UbOo', format: 'video', priority: 'queue', share }], currentIndex: 0, upNextCount: 0 });
+      const canonicalHandle = ({ share, hold = null, el = makeMediaEl({ paused: false }) }) => ({
+        ...makeHandle({ el, meta: { contentId: 'youtube:qr0f6t2UbOo', format: 'video', title: 'V' }, time: 12, queueSnapshot: canonicalQueue(share) }),
+        getContentTime: () => 12,
+        getMountedContentId: () => 'youtube:qr0f6t2UbOo',
+        getPlaybackIdentity: () => ({ ownerInstanceId: 'screen-player', playbackRevision: 1, queueRevision: 1 }),
+        getRequestHold: () => hold,
+      });
+
+      it('publishes currentItem.share from the queue item while it plays (not only while held)', () => {
+        const bridge = startBridge(() => canonicalHandle({ share: { jobId: 's000000000001', playlist: null } }));
+        vi.advanceTimersByTime(1000);
+        const source = createSessionSource({ player: bridge.player, queueController: bridge.queueController, ownerId: 'office-tv', sessionId: 's-1' });
+        const snap = source.getSnapshot();
+        expect(snap.currentItem).toMatchObject({ contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001' } });
+        expect(snap.currentItem.share).not.toHaveProperty('state');
+        expect(validatePlayableItem(snap.currentItem).valid).toBe(true);
+        bridge.stop();
+      });
+
+      it('while held it adds the job\'s state and progress; a playlist item keeps its place', () => {
+        const hold = { contentId: 'youtube:qr0f6t2UbOo', kind: 'share', jobId: 's000000000002', state: 'downloading', progress: 0.25 };
+        const bridge = startBridge(() => canonicalHandle({ share: { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 1 } }, hold }));
+        vi.advanceTimersByTime(1000);
+        const item = bridge.queueController.getCurrentItem();
+        expect(item.share).toEqual({ jobId: 's000000000002', playlist: { id: 'pl-0a1b2c3d', index: 1 }, state: 'downloading', progress: 0.25 });
+        expect(validatePlayableItem(item).valid).toBe(true);
+        bridge.stop();
+      });
+
+      it('the same id with no share on its queue item publishes no share', () => {
+        const bridge = startBridge(() => canonicalHandle({ share: undefined }));
+        vi.advanceTimersByTime(1000);
+        expect(bridge.queueController.getCurrentItem().share).toBeUndefined();
+        bridge.stop();
+      });
     });
 
     it('an ordinary Plex video is unchanged: native state, the Player\'s content time, no share field', () => {

@@ -6,6 +6,7 @@ import { playbackLog } from '../lib/playbackLogger.js';
 import { shouldEmitTrackChanged } from '../lib/shouldEmitTrackChanged.js';
 import { resolveSourceContentKey } from '../utils/mediaIdentity.js';
 import { queueStartIndex } from '../lib/queueStart.js';
+import { shareFromParams, withItemShares } from '@shared-contracts/media/shareRef.mjs';
 
 // Module-level signature cache — survives React remounts for the same content.
 // Prevents re-fetching queue when the player remounts during resilience recovery.
@@ -296,10 +297,16 @@ export function useQueueController({ play, queue, clear, shuffle, onError, conte
       const prewarmToken = sourceObj.prewarmToken || null;
       const prewarmContentId = sourceObj.prewarmContentId || null;
 
+      const share = shareFromParams(sourceObj);
       if (Array.isArray(play)) {
         newQueue = play.map(item => ({ ...item, guid: guid() }));
       } else if (Array.isArray(queue)) {
         newQueue = queue.map(item => ({ ...item, guid: guid() }));
+      } else if (share?.jobId && !share.playlist && sourceObj.contentId) {
+        // A single shared video (a play, or a play-now mounted as a queue): not resolved here. Its intro holds
+        // the play request until the fetch has something to play, and SinglePlayer asks /play then (resolving
+        // it now would only pick a stream).
+        newQueue = [{ ...sourceObj, ...itemOverrides, guid: guid() }];
       } else if ((play && typeof play === 'object') || (queue && typeof queue === 'object')) {
         if (contentRef) {
           const shuffleParam = isShuffle ? '?shuffle=true' : '';
@@ -358,6 +365,9 @@ export function useQueueController({ play, queue, clear, shuffle, onError, conte
           newQueue = [{ ...play, ...itemOverrides, guid: guid() }];
         }
       }
+      // A share's load (shareJob / sharePlaylist): every item it produced carries the share as metadata
+      // (`item.share`), which the intro follows and the session publishes as `currentItem.share`.
+      if (share) newQueue = withItemShares(newQueue, share, sourceObj.origin ?? null);
       // Validate queue items — reject garbage (e.g., string-spread objects with numeric keys)
       const validQueue = newQueue.filter(item =>
         item.contentId || item.play || item.media || item.mediaUrl || item.media_url
