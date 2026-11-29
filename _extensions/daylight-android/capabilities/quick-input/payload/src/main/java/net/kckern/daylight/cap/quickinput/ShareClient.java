@@ -57,6 +57,7 @@ final class ShareClient {
 
     private static final Pattern URL = Pattern.compile("https?://[^\\s<>\"'()\\[\\]{}]+", Pattern.CASE_INSENSITIVE);
     private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}");
+    private static final Pattern PLAYLIST = Pattern.compile("pl-[0-9a-f]{8}");
     private static final Pattern WORD = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
     private static final Pattern STAMPED = Pattern.compile("^([0-9]{13})-.*");
     private static final String TRAILING = ".,;:!?";
@@ -279,6 +280,13 @@ final class ShareClient {
         if (s == null) return JSONObject.NULL;
         String job = s.optString("jobId", ""), target = s.optString("target", ""), kind = s.optString("kind", "");
         String provider = s.optString("provider", "");
+        // A playlist has no single job: its playlist id is what Now playing follows (the shell's ShareAnswers.send).
+        if ("playlist".equals(kind)) {
+            String pl = s.optString("playlistId", "");
+            if (!PLAYLIST.matcher(pl).matches() || !WORD.matcher(target).matches()) return JSONObject.NULL;
+            return new JSONObject().put("kind", "playlist").put("provider", WORD.matcher(provider).matches() ? provider : "")
+                    .put("playlistId", pl).put("target", target);
+        }
         if (!JOB.matcher(job).matches() || !WORD.matcher(target).matches()) return JSONObject.NULL;
         return new JSONObject().put("kind", WORD.matcher(kind).matches() ? kind : "video")
                 .put("provider", WORD.matcher(provider).matches() ? provider : "")

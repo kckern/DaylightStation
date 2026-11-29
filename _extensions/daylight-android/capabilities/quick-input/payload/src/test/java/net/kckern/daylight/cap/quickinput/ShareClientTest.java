@@ -206,6 +206,21 @@ public class ShareClientTest {
         assertTrue(a.isNull("share"));
     }
 
+    @Test public void aPlaylistShareKeepsItsPlaylistIdSoNowPlayingCanFollowIt() throws Exception {
+        // A playlist answers with no single job: its playlist id is what the shell hands Now playing.
+        body = receipt(false, "{\"kind\":\"playlist\",\"provider\":\"youtube\",\"target\":\"screen-a\",\"playlistId\":\"pl-0a1b2c3d\",\"contentId\":\"share:pl-0a1b2c3d\",\"count\":3}");
+        JSONObject share = client.send(SCREEN, VIDEO, ID).getJSONObject("share");
+        assertEquals("playlist", share.getString("kind"));
+        assertEquals("pl-0a1b2c3d", share.getString("playlistId"));
+        assertEquals("screen-a", share.getString("target"));
+        assertFalse(share.has("jobId"));
+    }
+
+    @Test public void aPlaylistIdThatIsNotOursIsDropped() throws Exception {
+        body = receipt(false, "{\"kind\":\"playlist\",\"provider\":\"youtube\",\"target\":\"screen-a\",\"playlistId\":\"../x\"}");
+        assertTrue(client.send(SCREEN, VIDEO, ID).isNull("share"));
+    }
+
     @Test public void aShareSummaryThatIsNotOursIsDropped() throws Exception {
         body = receipt(false, "{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"../x\",\"target\":\"screen-a\"}");
         assertTrue(client.send(SCREEN, VIDEO, ID).isNull("share"));
