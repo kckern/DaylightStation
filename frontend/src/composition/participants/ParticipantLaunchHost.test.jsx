@@ -87,6 +87,8 @@ it.each(['captured','synthetic'])('accepts %s gamepad arrows and Enter exactly o
  const begin=vi.fn().mockResolvedValue({schema:'participant-launch-result/v1',kind:'ready',consumer:{id:'fake',version:1},output:{schema:'fake/v1',data:{}}});
  render(<ParticipantLaunchHost refValue={{schema:'participant-launch-ref/v1',provider:'agenda',ref:'x'}} action="open" client={{inspect,begin}} onReady={()=>{}} onClose={()=>{}}/>);
  await screen.findByRole('button',{name:'Start'});
+ // Visible means focused and listening in the same commit, not a task later.
+ expect(document.activeElement.textContent).toBe('Start');
  const adapter=new GamepadAdapter(path === 'captured' ? getActionBus() : {emit:()=>false});
  adapter._emit({action:'navigate',key:'ArrowDown',payload:{direction:'down'}}); expect(document.activeElement.textContent).toBe('Back');
  adapter._emit({action:'navigate',key:'ArrowUp',payload:{direction:'up'}}); adapter._emit({action:'select',key:'Enter'});

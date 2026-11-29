@@ -1,6 +1,6 @@
 import { useSchoolCommandListener } from '../../../portal/useSchoolCommands.js';
 import { SchoolButton } from '../../../portal/SchoolButton.jsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSentenceAudio, clipsFor } from "../useSentenceAudio.js";
 import { languageLog } from "../languageLog.js";
 import { bindMediaToMaster } from "../../../../../../../frontend/src/lib/volume/bindMediaToMaster.js";
@@ -170,7 +170,12 @@ export default function RecordingRung({
   const phaseRef = useRef(phase);
   const onPhaseRef = useRef(onPhase);
   onPhaseRef.current = onPhase;
-  useEffect(() => { phaseRef.current = phase; onPhaseRef.current?.(phase); }, [phase]);
+  // The keys read the phase from this ref, so it follows the commit, not a task
+  // after it: `playBack` sets it to 'playback' by hand, and a passive sync left
+  // it there after the review tiles were on screen, so a Space pressed at once
+  // was swallowed as a press during playback.
+  useLayoutEffect(() => { phaseRef.current = phase; }, [phase]);
+  useEffect(() => { onPhaseRef.current?.(phase); }, [phase]);
 
   /**
    * OBSERVABILITY (2026-09-23). A stuck sitting has to be explainable from the

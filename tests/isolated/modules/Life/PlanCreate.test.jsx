@@ -156,10 +156,12 @@ describe('BeliefsView create-belief flow', () => {
     fetch.mockImplementation((url, opts) => {
       if (url.includes('/life/plan/beliefs') && opts?.method === 'POST') {
         created = true;
-        return Promise.resolve(jsonResponse(201, { id: 'b-new', if_hypothesis: 'I practice daily', then_expectation: 'I improve' }));
+        return Promise.resolve(jsonResponse(201, { id: 'b-new', if: 'I practice daily', then: 'I improve', state: 'hypothesized' }));
       }
+      // The server writes if_hypothesis/then_outcome but reads a belief back as
+      // `if`/`then` (PlanAuthoringService serializeBelief).
       if (url.includes('/life/plan/beliefs')) {
-        return Promise.resolve(jsonResponse(200, { beliefs: created ? [{ id: 'b-new', if_hypothesis: 'I practice daily', then_expectation: 'I improve', state: 'hypothesized' }] : [] }));
+        return Promise.resolve(jsonResponse(200, { beliefs: created ? [{ id: 'b-new', if: 'I practice daily', then: 'I improve', state: 'hypothesized' }] : [] }));
       }
       return Promise.resolve(jsonResponse(200, {}));
     });
@@ -184,6 +186,7 @@ describe('BeliefsView create-belief flow', () => {
     expect(url).toContain('username=test-user');
     expect(JSON.parse(opts.body)).toMatchObject({ if_hypothesis: 'I practice daily', then_outcome: 'I improve' });
 
-    await waitFor(() => expect(screen.getByText(/I practice daily/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('If I practice daily')).toBeInTheDocument());
+    expect(screen.getByText('Then I improve')).toBeInTheDocument();
   });
 });

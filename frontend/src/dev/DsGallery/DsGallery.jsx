@@ -11,6 +11,7 @@ import {
   LoadingState, ErrorState, EmptyState, StateMessage, SectionCard, StatCard,
   DateStepper, Button, Select, UiIcon, ConfirmModal, FormDialog, ActionMenu,
   Toast, ToastRegion, Skeleton, TouchButton, SubmitButton, PlaybackFrame,
+  TopMoreList, TopMoreMenu,
 } from '../../lib/ui/index.js';
 
 const tabs = [
@@ -131,6 +132,35 @@ function KioskExamples() {
   );
 }
 
+const longListRooms = [
+  { id: 'living', label: 'Living room', uses: 40 },
+  { id: 'office', label: 'Office', uses: 25 },
+  { id: 'garage', label: 'Garage', uses: 12 },
+  { id: 'kitchen', label: 'Kitchen', uses: 6 },
+  { id: 'porch', label: 'Porch', uses: 2 },
+  { id: 'attic', label: 'Attic', uses: 1 },
+];
+const byUses = (a, b) => b.uses - a.uses;
+
+function LongListExamples() {
+  const [picked, setPicked] = useState('attic');
+  return (
+    <Demo primitives="TopMoreList TopMoreMenu">
+      <SectionCard title="Long lists" actions={
+        <ActionMenu position="bottom-end" trigger={<Button density="compact" variant="secondary">Send to</Button>}>
+          <TopMoreMenu items={longListRooms} n={3} rank={byUses} testId="gallery-menu"
+            renderItem={room => <Menu.Item key={room.id} onClick={() => setPicked(room.id)}>{room.label}</Menu.Item>} />
+        </ActionMenu>
+      }>
+        <ul data-testid="gallery-long-list">
+          <TopMoreList items={longListRooms} n={3} rank={byUses} keepIds={[picked]} moreAs="li" testId="gallery-list"
+            renderItem={room => <li key={room.id}>{room.label}{room.id === picked ? ' (selected)' : ''}</li>} />
+        </ul>
+      </SectionCard>
+    </Demo>
+  );
+}
+
 function ChoiceExamples() {
   const [order, setOrder] = useState('recent');
   const [sources, setSources] = useState([]);
@@ -223,6 +253,7 @@ export default function DsGallery() {
               <OverlayExamples />
               <FeedbackExamples />
               <KioskExamples />
+              <LongListExamples />
             </div>
           )}
           <Sheet open={sheetOpen} onClose={() => setSheetOpen(false)} title="Example sheet">
