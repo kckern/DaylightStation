@@ -46,15 +46,18 @@ export class ShareContentSource {
   get prefixes() { return [{ prefix: 'share' }]; }
   getCapabilities(item) { return item?.itemType === 'container' ? ['listable', 'queueable'] : ['playable']; }
 
-  /** The playlist item an id names (`share:pl-<id>:<index>`), or null. */
+  /**
+   * The playlist item an id names (`share:pl-<id>:<index>`), or null. The prefix is optional: the catalog
+   * gateway hands a source its LOCAL id (`pl-<id>:<index>`), which is what `/play` asks with.
+   */
   #playlistItemOf(id) {
-    const m = /^share:(pl-[0-9a-f]{8}):(\d{1,3})$/.exec(String(id ?? '').trim());
+    const m = /^(?:share:)?(pl-[0-9a-f]{8}):(\d{1,3})$/.exec(String(id ?? '').trim());
     return m ? { playlistId: m[1], index: Number(m[2]) } : null;
   }
 
   /** The queue of a shared playlist, as items that have NO job yet: each resolves lazily when the queue reaches it. */
   #playlistQueue(id) {
-    const m = /^share:(pl-[0-9a-f]{8})$/.exec(String(id ?? '').trim());
+    const m = /^(?:share:)?(pl-[0-9a-f]{8})$/.exec(String(id ?? '').trim());
     const status = m ? this.#jobs.playlistStatus?.(m[1]) : null;
     if (!status || status.supersededBy) return null;
     return status.items.map((item) => new PlayableItem({
@@ -70,7 +73,7 @@ export class ShareContentSource {
    * item, as for any playlist (a screen's play-now asks `/play`, not `/queue`). No job is made here.
    */
   #playlistContainer(id) {
-    const m = /^share:(pl-[0-9a-f]{8})$/.exec(String(id ?? '').trim());
+    const m = /^(?:share:)?(pl-[0-9a-f]{8})$/.exec(String(id ?? '').trim());
     const status = m ? this.#jobs.playlistStatus?.(m[1]) : null;
     if (!status || status.supersededBy) return null;
     return new ListableItem({

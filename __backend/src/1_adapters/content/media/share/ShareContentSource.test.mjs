@@ -205,6 +205,15 @@ describe('a shared playlist: items with no job yet, resolved lazily', () => {
     expect(await replaced.source.getItem(`share:${PL}`)).toBeNull();
   });
 
+  it('answers the LOCAL ids the catalog gateway passes (no share: prefix): what /play asks with', async () => {
+    const { source, playlistItem } = make();
+    expect(await source.getItem(PL)).toMatchObject({ id: `share:${PL}`, itemType: 'container' });
+    const item = await source.getItem(`${PL}:1`);
+    expect(playlistItem).toHaveBeenCalledWith(PL, 1);
+    expect(item.id).toBe(`share:${PL}:1`);
+    expect((await source.resolvePlayables(PL)).length).toBe(3);
+  });
+
   it('a replaced or unknown playlist, or an item past the end, is no item', async () => {
     const { source } = make();
     expect(await source.getItem(`share:${PL}:7`)).toBeNull();
