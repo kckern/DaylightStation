@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * useProducerStore — API client + cache tests (Task 8.2).
  *

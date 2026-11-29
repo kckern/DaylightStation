@@ -39,14 +39,33 @@ does not cover exactly the current population. `GATE_WORKERS=<n>`
 lowers the worker count; `GATE_COVERAGE=1` also writes v8 line coverage per source
 area to `tests/output/coverage-areas.json`.
 
+### Environments: Node by default, a DOM for JSX
+
+The config splits files into two vitest projects. `*.test.jsx` runs in the
+happy-dom environment (`tests/_infrastructure/frontend-env.mjs`). Every other spec
+runs in plain Node, which is much cheaper: building a DOM for each of ~4,800 Node
+specs was the largest single cost of a sweep. A `.js`/`.mjs` spec that needs a DOM
+(a hook rendered with `renderHook`, `window`, `document`, `localStorage`) starts
+with
+
+```js
+// @vitest-environment daylight-dom
+```
+
+which an alias in the config resolves to the same happy-dom environment (vitest
+reads only a name there, not a path). A spec that fails with `document is not
+defined` or `window is not defined` is missing that line. An explicit
+`// @vitest-environment node` (or `jsdom`) in any file still wins over its project.
+
 ### Nightly
 
 A user crontab on the prod host runs the ops script `nightly-test-gate.sh` at
 02:30: a dedicated worktree at `origin/main` with its own `npm ci` (so lockfile drift
-shows up), the unit gate with coverage, the integrated tier, and the self-contained
-packages. It posts one `test.gate.verdict` line (level `error` on a regression or a
-broken run, `warn` when only baseline files fail) and one `test.coverage.area` line
-per area to the log store:
+shows up), the unit gate, the integrated tier, and the self-contained packages.
+Line coverage is collected on Sundays only (`NIGHTLY_COVERAGE=1` forces it): it is
+the largest overhead of the run. It posts one `test.gate.verdict` line (level
+`error` on a regression or a broken run, `warn` when only baseline files fail) and,
+on a coverage run, one `test.coverage.area` line per area to the log store:
 
 ```bash
 curl -s {env.log_store_url}/select/logsql/query -d 'query=_msg:"test.gate.verdict" AND _time:3d'

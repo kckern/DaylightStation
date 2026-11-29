@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   claimRemote, createRemoteButtonRuntime, holdRemoteButtons, resetRemoteButtonHolds, savedActionId,

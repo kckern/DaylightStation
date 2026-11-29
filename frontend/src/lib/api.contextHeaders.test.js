@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import {it,expect,vi,afterEach} from 'vitest';
 import {DaylightAPI} from './api.mjs';
 import {setRequestContextHeaders} from './requestContextHeaders.mjs';

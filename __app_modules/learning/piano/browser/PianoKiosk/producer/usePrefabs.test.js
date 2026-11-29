@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * usePrefabs — read-only prefab loader tests (Task 9.1). The only seam is
  * `fetch` (the local-stream route serving YAML), mocked here; every assertion

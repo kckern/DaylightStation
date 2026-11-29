@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const logged = [];

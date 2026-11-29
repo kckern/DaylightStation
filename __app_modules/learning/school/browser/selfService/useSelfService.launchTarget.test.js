@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * The keypad's LAST HOP into a program: `/act` answers `outcome: 'mount'` with
  * an `effect`, and `launchTarget` rebuilds the target SchoolApp's

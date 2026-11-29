@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi } from 'vitest';
 import {
   midiOfHalfTone,

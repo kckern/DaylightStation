@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // Tests for the fleet state-bridge chain: playerSessionRegistry →
 // playerSessionBridge → registrySessionSource. This is what makes a screen
 // device (living room TV / office) publish real device-state instead of

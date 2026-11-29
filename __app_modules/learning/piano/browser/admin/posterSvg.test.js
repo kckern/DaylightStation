@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect } from 'vitest';
 import { checkSvg } from '../../portable/music/svgSafety.mjs';
 import { posterCrop, posterSvg, POSTER_MARKER_ATTR } from './posterSvg.js';

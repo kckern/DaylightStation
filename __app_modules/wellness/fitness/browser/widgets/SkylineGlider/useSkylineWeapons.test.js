@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, renderHook } from '@testing-library/react';
 import { useSkylineWeapons } from "./useSkylineWeapons.js";

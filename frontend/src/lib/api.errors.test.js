@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // What a failed call throws. A proxy that answers 502 while the backend
 // restarts sends an HTML page; that page used to become the error message
 // every ErrorState printed.

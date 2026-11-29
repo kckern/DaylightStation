@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const apiMock = vi.fn();

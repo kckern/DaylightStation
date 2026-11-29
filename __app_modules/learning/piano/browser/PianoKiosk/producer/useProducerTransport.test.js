@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * useProducerTransport — the multi-channel, bar-aligned transport (Task 4.2).
  *

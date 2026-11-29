@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // useResolvedMediaEl.test.js
 import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

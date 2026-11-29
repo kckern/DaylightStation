@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { currentPeriodFor, deriveStanding, useLearnerStanding } from "./useLearnerStanding.js";

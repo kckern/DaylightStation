@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { DEFAULT_THINK_MS, thinkMsConfig, thinkTimeFor, useOpponentReply } from './opponentPacing.js';

@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, beforeEach } from 'vitest';
 import { loadScoreSettings, saveScoreSettings } from './scoreSettings.js';
 

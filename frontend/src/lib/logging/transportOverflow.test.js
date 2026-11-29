@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // The buffering transport reaches WebSocketService through a dynamic import,

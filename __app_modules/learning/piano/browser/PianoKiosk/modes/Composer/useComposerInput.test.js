@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { mapKey, useComposerInput, KEY_LEGEND, CHORD_ONSET_TOLERANCE_MS, MAX_PENDING_ONSET_MS } from './useComposerInput.js';

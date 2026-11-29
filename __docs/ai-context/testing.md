@@ -27,8 +27,13 @@ when run directly (`npx vitest run --config … <files>`); the npm scripts pass 
 
 **Nightly:** the prod host runs the unit gate, the integrated tier and the
 self-contained packages on `origin/main` at 02:30 and posts `test.gate.verdict`
-(and per-area `test.coverage.area`) to the log store. A red verdict there is the
-first place to look after a merge.
+(and, on Sundays, per-area `test.coverage.area`) to the log store. A red verdict
+there is the first place to look after a merge.
+
+**Environments:** `*.test.jsx` gets a DOM (happy-dom); every other spec runs in
+plain Node. A `.js`/`.mjs` spec that needs `document`, `window` or `renderHook`
+starts with `// @vitest-environment daylight-dom`; `document is not defined` means
+that line is missing.
 
 **Output:** passing tests' console output is dropped, failing tests' is printed
 (`silent: 'passed-only'`). `VITEST_LOGS=1` shows everything.

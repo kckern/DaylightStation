@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/lib/ui/keyboardModality.test.js
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 

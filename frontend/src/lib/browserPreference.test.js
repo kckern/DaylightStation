@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { browserPreference, subscribeToStorageKey } from './browserPreference.js';
 

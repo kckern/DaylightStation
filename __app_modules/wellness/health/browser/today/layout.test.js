@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useIsWideViewport, ASIDE_MIN_WIDTH_PX, ASIDE_MEDIA_QUERY } from "./layout.js";

@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * feedUrlGuard — the SSRF boundary for `/feed/image`, `/feed/readable` and
  * `/feed/icon`, which fetch a CLIENT-SUPPLIED url from the server.

@@ -570,6 +570,7 @@ Tests are organized in `tests/` with infrastructure in `tests/_infrastructure/`:
 
 - `npm run test:file -- <paths>` for what you are working on; `npm run test:related` for the tests that name your staged files (the pre-commit hook runs it); `npm run test:unit` for the whole ratcheted gate; `npm run test:integrated` for the demo-household tier.
 - Jest and stray `node:test` files were retired on 2026-11-28; a new test imports from `vitest`.
+- `.jsx` specs get a DOM; every other spec runs in plain Node. A `.js`/`.mjs` spec that needs a DOM starts with `// @vitest-environment daylight-dom`.
 - The nightly gate posts `test.gate.verdict` to the log store; check it after a merge. Commands, baseline and coverage: `__docs/reference/core/testing.md`.
 
 ### Port Configuration (SSOT)

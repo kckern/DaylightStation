@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // Tier 2, Task 2.2 — the frontend half.
 //
 // Backend logs could not name a client: all frontend traffic arrives from the

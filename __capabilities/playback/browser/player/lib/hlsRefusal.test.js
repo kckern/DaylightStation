@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect } from 'vitest';
 import { createHlsRefusalTracker, classifyHlsError, reportHlsError, HLS_REFUSAL_EVENT } from './hlsRefusal.js';
 import { vi } from 'vitest';

@@ -50,6 +50,8 @@ export default {
   ],
   resolve: {
     alias: {
+      // `// @vitest-environment daylight-dom` in a Node spec that needs a DOM (see `projects`).
+      'vitest-environment-daylight-dom': path.resolve(__dirname, 'tests/_infrastructure/frontend-env.mjs'),
       '#frontend': path.resolve(__dirname, 'frontend/src'),
       '@': path.resolve(__dirname, 'frontend/src'),
       '@gaming': path.resolve(__dirname, 'frontend/src/modules/Gaming'),
@@ -169,6 +171,17 @@ export default {
       // converted to vitest on 2026-11-28, so they run with everything else. A
       // file owned by another runner now belongs in a self-contained package
       // (its own package.json and `npm test`), which the nightly gate runs.
+    ],
+    // Two environments, by file. Until 2026-11-29 every file got the happy-dom
+    // environment, the ~4,800 plain Node specs included: building it was the
+    // largest single cost of a sweep (a 237-file Node sample: 150 s with it,
+    // 105 s without, environment setup 109 s -> 1 s). JSX specs keep the DOM; the
+    // rest run in Node, and a Node spec that does need a DOM says so on its
+    // first lines with `// @vitest-environment daylight-dom` (the alias above
+    // resolves the name to frontend-env.mjs: vitest reads only a NAME there).
+    projects: [
+      { extends: true, test: { name: 'dom', include: ['**/*.{test,spec}.?(c|m)[jt]sx'], environment: path.resolve(__dirname, 'tests/_infrastructure/frontend-env.mjs') } },
+      { extends: true, test: { name: 'node', include: ['**/*.{test,spec}.?(c|m)[jt]s'], environment: 'node' } },
     ],
   },
 };

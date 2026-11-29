@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketService } from './WebSocketService.js';
 vi.mock('../lib/logging/Logger.js', () => ({ default: () => { const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }; log.child = () => log; return log; } }));

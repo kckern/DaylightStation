@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect } from 'vitest';
 import { routeScreenId, screenFrame, lockPageScroll, ADHOC_SCREEN_ID } from './adhocScreen.js';
 import { builtInScreen } from '../../server/application/builtInScreens.mjs';

@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, afterEach } from 'vitest';
 import { muteVideosIn } from "./muteVideosIn.js";
 

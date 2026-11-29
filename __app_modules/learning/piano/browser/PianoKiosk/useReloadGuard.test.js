@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { renderHook } from '@testing-library/react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { useReloadGuard } from './useReloadGuard.js';
