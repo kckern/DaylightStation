@@ -221,6 +221,8 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/games/emulator/browser/player/useArcadeGameBudget.js': null,
   '__app_modules/games/emulator/browser/player/serverMeteredGate.js': null,
   '__app_modules/games/emulator/browser/player/directLaunch.js': null,
+  '__app_modules/games/emulator/browser/player/GamePlayer.jsx': null,
+  '__app_modules/games/emulator/browser/core/effectClient.js': null,
   '__app_modules/games/chess/browser/ChessBoard.jsx': null,
   '__app_modules/games/chess/browser/pieceAssets.js': null,
   '__app_modules/media/media/browser/admin/playback-hub/PlaybackHubPage.jsx': null,

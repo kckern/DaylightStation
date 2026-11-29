@@ -73,7 +73,12 @@ sampling. Super Mario Land 2 and Wario Land keep nearly all state in `sram`.
 A binding with `effect:` enters the effect when its expression becomes true and
 exits it when the expression becomes false, when the game is closed
 (`session-stop`), or when the page goes away without unmounting (`page-hide`:
-reload, crash recovery). The browser sends only the id and the phase:
+reload, crash recovery). Effects are granted by the page hosting the game:
+`EmulatorConsole` sends them only when its host passes `createEffects`
+(Fitness does; a page with no host grants none, so the bindings log
+`emulator.effect.enter`/`.exit` and nothing reaches the house). See
+[Player and host](emulator-resilience.md#player-and-host). The browser sends
+only the id and the phase:
 
 ```
 POST /api/v1/emulator/effects/:effectId   { phase: 'enter'|'exit', game, reason }

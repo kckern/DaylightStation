@@ -13,6 +13,56 @@ inject `contentServices.contentCatalog`, not the underlying content registry.
 `LaunchService` validates this contract during construction so a wiring error
 fails at boot instead of leaving the arcade on a permanent Loading screen.
 
+## Player and host
+
+A web game page has three layers:
+
+1. `EmulatorConsole` (`games/emulator/browser/EmulatorConsole.jsx`): core boot,
+   bezel, shader, input, menu, checkpoints, memory hooks. It knows nothing
+   about the page around it.
+2. `GamePlayer` (`games/emulator/browser/player/GamePlayer.jsx`): what any play
+   needs. It loads the library, builds the engine config and controls, runs
+   the launch flow (fresh, load a saver, claim, owned games), builds the save
+   persistence, reports the session (`arcadeGameSessionReporter.js`), shows
+   the budget clock (`useArcadeGameBudget.js`) and handles the deep link
+   (`directLaunch.js`). The browse UI is the page's, passed as
+   `renderShell({ library, onSelectGame, inputEnabled, onExit })`.
+3. A `GameHost` (`player/gameHost.js`): what the page grants. A plain object;
+   every member is optional and falls back to `standaloneGameHost()`.
+
+| Member | Standalone default | Fitness (`fitnessGameHost.js`) |
+|---|---|---|
+| `surface`, `deviceId` | `browser-emulator`, `?device=` | the Fitness `?device=` binding (or `config.meterDeviceId`) |
+| `logger`, `logNamespace` | `game-player` | `fitness-emulator` (event names unchanged) |
+| `identity.current()` | `null` (anonymous) | `null`: Fitness plays anonymous until someone scans |
+| `identity.canVerify()` | `false` | `isKioskEnv()`: the fingerprint reader is on the garage kiosk |
+| `identity.verify(label)`, `cancel()` | never matches, no-op | `useIdentity` `registerIdentify`, `clearUnlock` |
+| `identity.resolvePerson(id)` | name = id, photo by id | the fitness roster's display name |
+| `admission.admit(game)` | none: no gate, logged as `admin-gate-skipped` `host-grants-none` | `registerAdmin('emulator')` |
+| `createGate(game, { userId })` | open gate | `buildFitnessGameGate` (coin economy when `config.economy.enabled`) |
+| `useBluetooth`, `btInventory` | none | Bluetooth screen context, `fitnessContext.btInventory` |
+| `overlayData` | none | none |
+| `createEffects` | none: no household effects | `createEffectClient` (garage lights) |
+| `renderPrompt(...)` | none | `UnlockPrompt` with the admin / owner / verify label |
+| `chrome.fullscreenClass()`, `chrome.onExit()` | `fitness-emulator-fullscreen`, `history.back()` | same class plus `kiosk-ui` on the kiosk, the widget's `onClose` |
+
+The settings-driven admin gate rules (`settings.adminGate: false` logs a warn
+on every launch, a developer's localhost skips it) apply only when the host
+grants an admission. `identity.current()` returning a user boots a save game
+into that user's save and lets an owned game launch for its owner with no
+scan; a no-save game still reports the play with `userId` null.
+
+Household effects are host-granted: `EmulatorConsole` takes `createEffects`, a
+factory `({ logger }) => runEffect`, and without one the session has no
+`effect` handler. The standalone gate is the open gate: `serverMeteredGate.js`
+reports states `ok`/`warning`/`depleted`, and the console treats anything
+other than `playing` as a paused overlay, so it cannot be the default until it
+speaks the console's states.
+
+The Fitness widget (`EmulatorGameWidget.jsx`) is the arcade grid
+(`ArcadeShell`) plus `<GamePlayer host={useFitnessGameHost(...)} />`. The old
+Fitness paths of the four moved files re-export from `player/`.
+
 ## The settle barrier
 
 EmulatorJS is vendored (`media/emulation/_engine`, version in `version.json`) and
