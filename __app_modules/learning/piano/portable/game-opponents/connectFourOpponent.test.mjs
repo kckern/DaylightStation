@@ -90,7 +90,10 @@ test('every rung answers well inside the adapter budget', () => {
     chooseColumn(game.board, { player: game.turn, level: 7 });
     const spent = process.threadCpuUsage(before);
     const elapsed = Math.round((spent.user + spent.system) / 1000);
-    expect(elapsed, `rung 7 after [${moves.join(',')}] took ${elapsed}ms`).toBeLessThan(900);
+    // Solo it is 175-245 ms of CPU (2026-11-29); the full nightly sweep, at load ~40, measured 949 ms of
+    // the SAME thread's CPU (contention inflates CPU time too: shared caches, throttled clocks). 1500 ms
+    // is 6x the solo figure and still fails the 2.2 s regression.
+    expect(elapsed, `rung 7 after [${moves.join(',')}] took ${elapsed}ms`).toBeLessThan(1500);
   }
 });
 

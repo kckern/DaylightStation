@@ -506,7 +506,9 @@ describe('through the real composition', () => {
     const { createLifecycleHarness } = await import('#testlib/school/lifecycleHarness.mjs');
     harness = await createLifecycleHarness();
     await harness.assign({ courses: ['sample-science'] });
-  });
+  // The real school composition: a few seconds solo, past the 20 s hook default in the loaded nightly
+  // sweep (2026-11-29). The ceiling is for the build, not a wait on anything that could hang.
+  }, 60_000);
   afterEach(() => harness?.dispose());
 
   it('prints the next sheet on the console laser, then holds a double tap', async () => {
