@@ -106,6 +106,23 @@ describe('createPlayerSessionBridge', () => {
     return bridge;
   }
 
+  it("exposes the bound Player's media element, read live, through the registered player", () => {
+    const first = makeMediaEl();
+    let handle = makeHandle({ el: first });
+    const bridge = startBridge(() => handle);
+    vi.advanceTimersByTime(1000);
+    const { player } = registry.getCurrent();
+    expect(player.getMediaElement()).toBe(first);
+    // A remount swaps the element; the adapter follows the handle, not a captured element.
+    const second = makeMediaEl();
+    handle = { ...makeHandle({ el: second }) };
+    expect(player.getMediaElement()).toBe(second);
+    // A handle whose getter throws reads as no element, never as a throw into the consumer.
+    handle = { ...makeHandle(), getMediaElement: () => { throw new Error('torn down'); } };
+    expect(player.getMediaElement()).toBeNull();
+    bridge.stop();
+  });
+
   it('registers when the handle appears and unregisters when it disappears', () => {
     let handle = null;
     const bridge = startBridge(() => handle);

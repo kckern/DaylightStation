@@ -132,6 +132,14 @@ describe('the screen acknowledges what is loading', () => {
     expect(sharedFromLabel(null)).toBe('Shared from a phone');
   });
 
+  it('takes the top margin while the picture is inset, leaving the bottom margin to the HD mark', () => {
+    const job = { title: 'A long title', channel: null, thumbnail: null, sharedBy: null, quickstart: true };
+    const { rerender } = render(<ShareAcknowledgement jobId={ID} phase="linking" job={job} framed />);
+    expect(screen.getByTestId('share-ack').classList.contains('share-ack--framed')).toBe(true);
+    rerender(<ShareAcknowledgement jobId={ID} phase="linking" job={job} />);
+    expect(screen.getByTestId('share-ack').classList.contains('share-ack--framed')).toBe(false);
+  });
+
   it('shows the thumbnail through the backend relay, the title, the channel and the sharer', () => {
     render(<ShareAcknowledgement jobId={ID} phase="linking" job={{ title: 'A long title', channel: 'A channel', thumbnail: 'https://i.ytimg.com/x.jpg', sharedBy: 'Sam' }} />);
     expect(screen.getByText('A long title')).toBeTruthy();

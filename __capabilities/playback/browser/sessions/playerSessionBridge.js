@@ -659,6 +659,12 @@ export function createPlayerSessionBridge({
     getPosition,
     getDuration,
     getConfig,
+    // The bound Player's own media element (Player.getMediaElement), read live on every call: the share
+    // upgrade's seamless handoff prepares the file under it and the screen host's swap reads its source.
+    // Without it every consumer saw null and the handoff fell back to a remount on every screen.
+    getMediaElement: () => {
+      try { return readHandle()?.getMediaElement?.() ?? null; } catch { return null; }
+    },
     // Subtitles and audio language (RQ-STEER-14) on the bound Player.
     setTracks: (selection) => readHandle()?.setTracks?.(selection) ?? null,
     subscribe(cb) {

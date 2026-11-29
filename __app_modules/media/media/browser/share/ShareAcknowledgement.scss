@@ -22,6 +22,14 @@
 
   &--leaving { opacity: 0; }
 
+  // The provisional frame's bottom margin holds the HD mark (ShareUpgradeFrame.scss): centred in the
+  // top margin instead (the margin is `--player-frame-inset` of the height), never over the mark.
+  &--framed {
+    bottom: auto;
+    top: calc(var(--player-frame-inset, 0.25) * 50%);
+    transform: translate(-50%, -50%);
+  }
+
   &__thumb {
     flex: none;
     width: 7.5rem;

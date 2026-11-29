@@ -26,7 +26,7 @@ export const shareThumbnailUrl = (jobId) => `/api/v1/share/jobs/${jobId}/thumbna
 
 const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-export function ShareAcknowledgement({ jobId, job, phase }) {
+export function ShareAcknowledgement({ jobId, job, phase, framed = false }) {
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => { setImageFailed(false); }, [jobId]);
 
@@ -43,7 +43,7 @@ export function ShareAcknowledgement({ jobId, job, phase }) {
   const leaving = phase === 'docked' || phase === 'leaving';
   return (
     <div
-      className={`share-ack${leaving ? ' share-ack--leaving' : ''}`}
+      className={`share-ack${leaving ? ' share-ack--leaving' : ''}${framed ? ' share-ack--framed' : ''}`}
       data-testid="share-ack"
       aria-hidden="true"
     >
@@ -71,6 +71,8 @@ ShareAcknowledgement.propTypes = {
     title: PropTypes.string, channel: PropTypes.string, thumbnail: PropTypes.string, sharedBy: PropTypes.string, quickstart: PropTypes.bool,
   }),
   phase: PropTypes.string,
+  /** The picture is inset (provisional frame): the card sits in the top margin, the HD mark has the bottom one. */
+  framed: PropTypes.bool,
 };
 
 export default ShareAcknowledgement;

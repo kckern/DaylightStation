@@ -29,6 +29,7 @@ const { resetFileSwapsForTests, wasSwapped } = await import('./shareFileSwap.js'
 const { resetShareFramesForTests, noteFrameShown, frameRecord, SHARE_FRAME_GROW_MS } = await import('./upgradeFrameRules.js');
 const { getActionBus, resetActionBus } = await import('../../../../../__capabilities/screen-host/browser/input.mjs');
 const { getPlayerSessionRegistry, __resetPlayerSessionRegistryForTests } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js');
+const { createPlayerSessionBridge } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionBridge.js');
 const { takeMediaHandoff, resetMediaHandoffsForTests } = await import('../../../../../__capabilities/playback/browser/player-support/mediaHandoff.js');
 
 const ID = 's000000000001';
@@ -37,14 +38,30 @@ const stream = { play: vi.fn(), isConnected: true, currentTime: 79.2, paused: fa
 const named = (e) => events.filter((x) => x.event === e);
 const reveal = { paused: false, gapMs: 0, driftMs: 8, frameConfirmed: true, prepareMs: 2400 };
 
+let bridge = null;
 beforeEach(() => {
   vi.useFakeTimers();
   events.length = 0; attempts.length = 0;
   resetFileSwapsForTests(); resetShareFramesForTests(); resetActionBus(); resetMediaHandoffsForTests(); __resetPlayerSessionRegistryForTests();
-  getPlayerSessionRegistry().registerPlayerSession({ player: { getMediaElement: () => stream, getState: () => 'playing', subscribe: () => () => {} } });
+  // Registered the way a screen registers its Player: through the real session bridge over a Player handle.
+  // (A hand-made registry player with getMediaElement hid that the bridge's adapter had none: on the office the
+  // handoff never started and every swap was a remount, 2026-11-29.)
+  bridge = createPlayerSessionBridge({
+    getPlayerHandle: () => ({
+      getMediaElement: () => stream,
+      getNowPlaying: () => ({ item: { contentId: 'youtube:abc' }, isQueue: false, queuePosition: null, queueLength: 1 }),
+      getCurrentTime: () => stream.currentTime, getDuration: () => 486, getVolume: () => 1, getPlaybackRate: () => 1,
+      getQueueSnapshot: () => null,
+    }),
+    registry: getPlayerSessionRegistry(),
+    pollMs: 1000,
+  });
+  bridge.start();
+  vi.advanceTimersByTime(1000);
+  expect(getPlayerSessionRegistry().getCurrent()?.player?.getMediaElement?.()).toBe(stream);
   noteFrameShown(ID, Date.now() - 50_000, { contentId: 'youtube:abc' });   // the provisional frame is up
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { bridge?.stop(); bridge = null; cleanup(); vi.useRealTimers(); });
 
 describe('the seamless swap', () => {
   it('prepares, shows, grows, and only then re-adopts with the shown element handed to the remount', async () => {

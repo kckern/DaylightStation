@@ -190,14 +190,14 @@ export function useShareJob(jobId, { pollMs = SHARE_POLL_MS } = {}) {
 }
 
 /** The scene for one Player stage, with the real progress while it links. */
-export function ShareScene({ stage, provenance, progress, failed, jobId = null, job = null }) {
+export function ShareScene({ stage, provenance, progress, failed, jobId = null, job = null, framed = false }) {
   const phase = useSceneTimeline(stage);
   if (!phase || phase === 'done' || !provenance) return null;
   // The logo and lines are the hero; what is loading is acknowledged beneath, never gating them.
   return (
     <>
       <ProvenanceHandoff phase={phase} provenance={provenance} progress={progress} failed={failed} />
-      {!failed && <ShareAcknowledgement jobId={jobId} job={job} phase={phase} />}
+      {!failed && <ShareAcknowledgement jobId={jobId} job={job} phase={phase} framed={framed} />}
     </>
   );
 }
@@ -532,6 +532,7 @@ export function useShareIntro({ media }) {
     jobId: released ? null : jobId, job, contentId: media?.assetId ?? null, playlist: ref.playlist,
     swapPending: swap.pending, fileWaitEnded, landedAt: swap.landedAt,
   });
+  const framedInset = Boolean(frame?.inset);
 
   // The ceremony plays once per share: decided when the item mounts, so it never vanishes half way through.
   const itemKey = `${ceremonyKeyOf(ref) ?? ''}|${ref.playlist ? ref.playlist.index : ''}|${media?.assetId ?? ''}`;
@@ -597,8 +598,10 @@ export function useShareIntro({ media }) {
   const render = useCallback(
     (stage) => (quiet
       ? ((stage === 'covering' || stage === 'holding') ? <ShareQuietHold jobId={jobId} job={job} progress={progress} failed={failure} /> : null)
-      : <ShareScene stage={stage} provenance={logo} progress={progress} failed={failed} jobId={jobId} job={job} />),
-    [quiet, logo, progress, failed, failure, jobId, job],
+      // While the picture is inset, the bottom margin is the HD mark's (spec: the status sits there, never
+      // over the picture), so the acknowledgement takes the empty top margin instead of drawing over the mark.
+      : <ShareScene stage={stage} provenance={logo} progress={progress} failed={failed} jobId={jobId} job={job} framed={framedInset} />),
+    [quiet, logo, progress, failed, failure, jobId, job, framedInset],
   );
   // A quiet hold has nothing to load (no logo): it is ready at once.
   const status = (gone || itemGone) && !logo ? 'none' : (quiet || logo ? 'ready' : 'pending');
