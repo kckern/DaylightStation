@@ -41,8 +41,6 @@ describe('WakeAndLoadService — end-behavior propagation', () => {
       ...testApplicationRuntime(),
       deviceService: { get: vi.fn().mockReturnValue(device) },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast,
-      eventBus,
       screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
       logger: makeLogger(),
     });

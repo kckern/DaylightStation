@@ -1,6 +1,7 @@
 import {contentRequiresCamera} from '../../../../__backend/src/5_composition/policies/contentRequiresCamera.mjs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { idleScreenGateway } from '../../../_lib/idleScreenGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 function makeLogger() {
@@ -38,8 +39,7 @@ describe('WakeAndLoadService — prewarm permanent failure', () => {
       ...testApplicationRuntime(),
       deviceService: { get: () => device },
       readinessPolicy: { isReady: vi.fn() },
-      broadcast,
-      screenGateway: { publishProgress: broadcast, screenSubscriberCount: () => 0 },
+      screenGateway: idleScreenGateway({ publishProgress: broadcast }),
       prewarmService,
       logger: makeLogger(),
     });

@@ -70,7 +70,6 @@ describe('WakeAndLoadService cast end mode reaches the screen', () => {
       ...testApplicationRuntime(),
       deviceService: { get: vi.fn().mockReturnValue(device) },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast, eventBus,
       screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
       logger: makeLogger(),
     });

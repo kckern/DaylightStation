@@ -124,3 +124,49 @@ describe('EventBusDeviceTransportGateway', () => {
     expect(setTimer).not.toHaveBeenCalled();
   });
 });
+
+describe('EventBusDeviceTransportGateway — wake-and-load screen slice', () => {
+  it('publishes a built command and progress on the screen topic', () => {
+    const broadcastEvent = vi.fn();
+    const gateway = new EventBusDeviceTransportGateway({ eventBus: {}, broadcastEvent });
+    const envelope = gateway.buildCommand({ targetDevice: 'tv', command: 'queue', commandId: 'd-1', params: { op: 'play-now', contentId: 'plex:1' } });
+    gateway.publishScreenCommand('tv', envelope);
+    gateway.publishProgress({ deviceId: 'tv', dispatchId: 'd-1', step: 'load', status: 'done' });
+    expect(broadcastEvent).toHaveBeenNthCalledWith(1, { topic: 'homeline:tv', ...envelope });
+    expect(broadcastEvent).toHaveBeenNthCalledWith(2, { topic: 'homeline:tv', type: 'wake-progress', dispatchId: 'd-1', step: 'load', status: 'done' });
+  });
+
+  it('awaits the raw device-ack for exactly this device and command', async () => {
+    const waitForMessage = vi.fn(async (predicate) => {
+      expect(predicate({ topic: 'device-ack', deviceId: 'tv', commandId: 'other' })).toBe(false);
+      expect(predicate({ topic: 'device-ack', deviceId: 'tv2', commandId: 'd-1' })).toBe(false);
+      expect(predicate({ topic: 'device-state', deviceId: 'tv', commandId: 'd-1' })).toBe(false);
+      expect(predicate({ topic: 'device-ack', deviceId: 'tv', commandId: 'd-1' })).toBe(true);
+      return { ok: true, appliedAs: 'add' };
+    });
+    const gateway = new EventBusDeviceTransportGateway({ eventBus: { waitForMessage } });
+    await expect(gateway.awaitCommandAck('tv', 'd-1', 4000)).resolves.toEqual({ ok: true, appliedAs: 'add' });
+    expect(waitForMessage).toHaveBeenCalledWith(expect.any(Function), 4000);
+  });
+
+  it('says what the bus cannot do: null counts, null ack waits, no state observation', () => {
+    const gateway = new EventBusDeviceTransportGateway({ eventBus: {} });
+    expect(gateway.screenSubscriberCount('tv')).toBeNull();
+    expect(gateway.awaitCommandAck('tv', 'd-1', 4000)).toBeNull();
+    expect(gateway.canObserveDeviceState()).toBe(false);
+  });
+
+  it('counts screen subscribers and observes one device-state topic', () => {
+    const unsubscribe = vi.fn();
+    const eventBus = {
+      getTopicSubscriberCount: vi.fn((topic) => (topic === 'homeline:tv' ? 2 : 0)),
+      subscribe: vi.fn(() => unsubscribe),
+    };
+    const gateway = new EventBusDeviceTransportGateway({ eventBus });
+    const listener = vi.fn();
+    expect(gateway.screenSubscriberCount('tv')).toBe(2);
+    expect(gateway.canObserveDeviceState()).toBe(true);
+    expect(gateway.subscribeDeviceState('tv', listener)).toBe(unsubscribe);
+    expect(eventBus.subscribe).toHaveBeenCalledWith('device-state:tv', listener);
+  });
+});

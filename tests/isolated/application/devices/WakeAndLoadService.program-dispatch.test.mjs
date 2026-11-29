@@ -8,6 +8,7 @@ import {contentRequiresCamera} from '../../../../__backend/src/5_composition/pol
 //      was reported as "The screen did not confirm playback".
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 const DEVICE = 'office-tv';
@@ -81,7 +82,7 @@ describe('WakeAndLoadService — program dispatch (prewarm deadline + watchdog b
     ...testApplicationRuntime(),
     deviceService: { get: () => device },
     readinessPolicy: { isReady: async () => ({ ready: true }) },
-    broadcast, eventBus, prewarmService, logger,
+    screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), prewarmService, logger,
     deviceLivenessService: { getLastSnapshot: () => ({ snapshot: baseline }) },
     ...extra,
   });

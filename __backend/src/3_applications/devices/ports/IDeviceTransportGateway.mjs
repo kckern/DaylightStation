@@ -8,7 +8,16 @@ export class IDeviceTransportGateway {
   subscribeHandlerActivity(_listener) { throw new Error('subscribeHandlerActivity must be implemented'); }
   subscribeScreenPresence(_listener) { throw new Error('subscribeScreenPresence must be implemented'); }
   subscribeScreenDisconnections(_listener) { throw new Error('subscribeScreenDisconnections must be implemented'); }
+  /** Subscribers on the screen's command topic, or null when they cannot be counted. */
   screenSubscriberCount(_deviceId) { throw new Error('screenSubscriberCount must be implemented'); }
+  /** Deliver a command envelope (from buildCommand) to the screen without waiting. */
+  publishScreenCommand(_deviceId, _envelope) { throw new Error('publishScreenCommand must be implemented'); }
+  /** Promise of the screen's ack for commandId (rejects on timeout), or null when acks cannot be awaited. */
+  awaitCommandAck(_deviceId, _commandId, _timeoutMs) { throw new Error('awaitCommandAck must be implemented'); }
+  /** Whether subscribeDeviceState can observe anything. */
+  canObserveDeviceState() { throw new Error('canObserveDeviceState must be implemented'); }
+  /** Listen to one device's state broadcasts; returns the unsubscribe. */
+  subscribeDeviceState(_deviceId, _listener) { throw new Error('subscribeDeviceState must be implemented'); }
   deliverQueue(_request) { throw new Error('deliverQueue must be implemented'); }
   publishProgress(_progress) { throw new Error('publishProgress must be implemented'); }
   watchPlayback(_options) { throw new Error('watchPlayback must be implemented'); }
