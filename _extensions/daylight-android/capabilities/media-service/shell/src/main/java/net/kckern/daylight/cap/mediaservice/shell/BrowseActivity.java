@@ -1180,7 +1180,7 @@ public final class BrowseActivity extends Activity {
      * redraws when the sheet closes.
      */
     private void chooseSpeed(View anchor) {
-        SpeedSheet.show(this, anchor, bookSpeed(), true, s -> {
+        SpeedSheet.show(this, anchor, bookSpeed(), SpeedSteps.Scope.BOOK, s -> {
             speeds().edit().putFloat("speed:" + speedKey(), s).putFloat(LongForm.DEFAULT_KEY, s).apply();
             action("speed");
         }).onClose(this::fillHeader);

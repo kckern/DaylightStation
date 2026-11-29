@@ -38,7 +38,8 @@ public class SpeedStepsTest {
         assertEquals("Normal", SpeedSteps.presetNote(0));
         assertEquals("1.75×", SpeedSteps.presetLabel(3));
         assertEquals("", SpeedSteps.presetNote(3));
-        assertEquals("For this book · remembered", SpeedSteps.footnote(true));
-        assertEquals("", SpeedSteps.footnote(false));
+        assertEquals("For this book · remembered", SpeedSteps.footnote(SpeedSteps.Scope.BOOK));
+        assertEquals("For this video · remembered", SpeedSteps.footnote(SpeedSteps.Scope.VIDEO));
+        assertEquals("", SpeedSteps.footnote(SpeedSteps.Scope.NONE));
     }
 }

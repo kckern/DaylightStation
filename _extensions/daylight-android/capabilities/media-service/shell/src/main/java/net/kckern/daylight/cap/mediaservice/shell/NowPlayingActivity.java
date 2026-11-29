@@ -743,6 +743,7 @@ public class NowPlayingActivity extends Activity {
     /** @param snapshot the screen's answer the picker read (ScreenMemory's encoding), or null */
     private void switchTo(String id, String name, String snapshot) {
         Log.i(TAG, "now playing target " + id);
+        closeSpeedSheet();
         if (!id.equals(target)) targetIntent.ask(name);
         note("player.target", "to", LOCAL.equals(id) ? "local" : id);
         disconnect();
@@ -884,7 +885,7 @@ public class NowPlayingActivity extends Activity {
                             render();
                         }
                         @Override public void onIsPlayingChanged(boolean isPlaying) { if (isPlaying) videoStage.onPlaying(); render(); }
-                        @Override public void onMediaItemTransition(MediaItem item, int reason) { videoStage.onTransition(); render(); }
+                        @Override public void onMediaItemTransition(MediaItem item, int reason) { closeSpeedSheet(); videoStage.onTransition(); render(); }
                         @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); render(); }
                         @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) { render(); }
                     });
@@ -3197,13 +3198,36 @@ public class NowPlayingActivity extends Activity {
      */
     private void chooseSpeed() {
         if (controller == null) return;
-        SpeedSheet.show(this, speedButton, controller.getPlaybackParameters().speed, longForm() || isVideo(), s -> {
+        closeSpeedSheet();
+        SpeedSheet sheet = SpeedSheet.show(this, speedButton, controller.getPlaybackParameters().speed, speedScope(), s -> {
             if (controller == null) return;
             controller.setPlaybackSpeed(s);
             note("player.speed", "speed", s);
             main.postDelayed(this::render, 150);
         });
+        speedSheet = sheet;
+        sheet.onClose(() -> { if (speedSheet == sheet) speedSheet = null; });
     }
+
+    /** What the session remembers the speed for: nothing on a screen (it keeps no speed memory), else the video or the book. */
+    private SpeedSteps.Scope speedScope() {
+        if (remote()) return SpeedSteps.Scope.NONE;
+        if (isVideo()) return SpeedSteps.Scope.VIDEO;
+        return longForm() ? SpeedSteps.Scope.BOOK : SpeedSteps.Scope.NONE;
+    }
+
+    /**
+     * An open speed sheet shows the speed of the player and item it opened on; when either changes
+     * (another target, the next item) it closes rather than show a value that is no longer playing.
+     */
+    private void closeSpeedSheet() {
+        SpeedSheet s = speedSheet;
+        speedSheet = null;
+        if (s != null) s.dismiss();
+    }
+
+    /** The speed sheet open now, if any (closed when the player or item changes). */
+    private SpeedSheet speedSheet;
 
     private static final int[] SLEEP_MINUTES = { 0, 15, 30, 45, 60, SleepTimer.END_OF_ITEM };
 

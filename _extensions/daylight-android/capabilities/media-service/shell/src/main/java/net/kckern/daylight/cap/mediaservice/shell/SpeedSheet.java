@@ -37,13 +37,13 @@ final class SpeedSheet {
     private float speed;
     private boolean setting;
 
-    static SpeedSheet show(Activity a, View anchor, float current, boolean longItem, Consumer<Float> apply) {
-        SpeedSheet s = new SpeedSheet(a, anchor, current, longItem, apply);
+    static SpeedSheet show(Activity a, View anchor, float current, SpeedSteps.Scope scope, Consumer<Float> apply) {
+        SpeedSheet s = new SpeedSheet(a, anchor, current, scope, apply);
         s.sheet.show();
         return s;
     }
 
-    private SpeedSheet(Activity a, View anchor, float current, boolean longItem, Consumer<Float> apply) {
+    private SpeedSheet(Activity a, View anchor, float current, SpeedSteps.Scope scope, Consumer<Float> apply) {
         this.a = a;
         this.apply = apply;
         sheet = new BottomSheet(a);
@@ -106,7 +106,7 @@ final class SpeedSheet {
         }
         body.addView(marks, new LinearLayout.LayoutParams(-1, -2));
 
-        String foot = SpeedSteps.footnote(longItem);
+        String foot = SpeedSteps.footnote(scope);
         if (!foot.isEmpty()) {
             TextView f = t.text(a, foot, Type.CAPTION, t.inkMuted, false);
             f.setGravity(Gravity.CENTER);
@@ -115,6 +115,9 @@ final class SpeedSheet {
         }
         draw();
     }
+
+    /** Closes the sheet (its player or item changed: the value it shows is no longer the one playing). */
+    void dismiss() { sheet.dismiss(); }
 
     /** Runs when the sheet closes (a page redraws its Speed label then, not on every step). */
     SpeedSheet onClose(Runnable r) { sheet.onDismiss(r); return this; }
