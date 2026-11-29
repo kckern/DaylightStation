@@ -9,7 +9,8 @@ import { STATUS as MARKET_STATUS } from './market.mjs';
  * correction batches and earn-rule changes is `req.user.id`; market actions
  * record the parent as `admin:<id>` (a fingerprint would record the bare id).
  *
- *   GET    /overview                          parent overview + integrity + ledger store
+ *   GET    /overview                          parent overview + last integrity result + ledger store
+ *   POST   /integrity                         run the integrity check now
  *   GET    /kids/:id                          one child's bank (200 history rows)
  *   GET    /ledger?person&type&from&to&ref&cursor&limit   journal search, newest first
  *   GET    /ledger/:txnId
@@ -77,6 +78,7 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
 
   /* ---- read ---- */
   router.get('/overview', route(() => read.overview()));
+  router.post('/integrity', route(() => read.checkIntegrity()));
   router.get('/kids/:id', route((req) => read.kid(req.params.id)));
   router.get('/ledger', route((req) => read.searchJournal({
     person: str(req.query.person), type: str(req.query.type), from: str(req.query.from), to: str(req.query.to), ref: str(req.query.ref),

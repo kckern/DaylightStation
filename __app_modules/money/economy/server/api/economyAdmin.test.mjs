@@ -73,6 +73,7 @@ async function fund(person, amount) {
 }
 
 const ROUTES = [
+  ['post', '/a/integrity'],
   ['get', '/a/overview'], ['get', '/a/kids/kid-one'], ['get', '/a/ledger'], ['get', '/a/ledger/t1'],
   ['get', '/a/settings'], ['post', '/a/settings/draft'], ['delete', '/a/settings/draft'], ['post', '/a/settings/save'],
   ['get', '/a/settings/history'], ['post', '/a/settings/rollback/1'],
@@ -223,5 +224,15 @@ describe('economy Admin API', () => {
     expect(r.steps.map((s) => s.id)).toEqual(['plan_clean', 'migrated', 'ledger_journal', 'market_live', 'paid_play', 'bank_tile', 'tv_enforcement']);
     expect(r.steps.map((s) => s.done)).toEqual([false, false, false, true, false, false, true]);
     await http.get('/a/rollout/migration').expect(503);
+  });
+});
+
+describe('integrity on the overview', () => {
+  it('the overview reads the last result; POST /integrity runs a fresh check', async () => {
+    const a = await http.get('/a/overview').expect(200);
+    expect(a.body.integrity).toEqual([]);
+    expect(a.body.integrityCheckedAt).toBeTruthy();
+    const b = await http.post('/a/integrity').expect(200);
+    expect(b.body).toMatchObject({ problems: [] });
   });
 });

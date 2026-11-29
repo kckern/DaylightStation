@@ -24,7 +24,7 @@ const post = (t, { person, type = 'payout', amount = 5, at, ref }) => {
 describe('EconomyAdminReadModel: overview and kid', () => {
   it('adds integrity and the ledger store to the parent overview', async () => {
     const t = setup({ ports: { ledgerStore: () => 'journal' } });
-    expect(await t.read.overview()).toEqual({ mode: 'live', kids: [], integrity: [], ledgerStore: 'journal', pendingRestart: false });
+    expect(await t.read.overview()).toEqual({ mode: 'live', kids: [], integrity: [], integrityCheckedAt: null, ledgerStore: 'journal', pendingRestart: false });
     expect(await t.read.kid('kid-one')).toEqual({ person: 'kid-one', opts: { historyLimit: 200 } });
   });
 });

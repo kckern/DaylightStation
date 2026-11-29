@@ -70,7 +70,15 @@ export class EconomyAdminReadModel {
   }
 
   async overview() {
-    return { ...(await this.#bank.parentOverview()), integrity: this.#jobs.integrity(), ledgerStore: this.#ledgerStore(), pendingRestart: this.#pendingRestart() };
+    const last = this.#jobs.lastIntegrity ? this.#jobs.lastIntegrity() : { problems: this.#jobs.integrity(), checkedAt: null };
+    return { ...(await this.#bank.parentOverview()), integrity: last.problems, integrityCheckedAt: last.checkedAt, ledgerStore: this.#ledgerStore(), pendingRestart: this.#pendingRestart() };
+  }
+
+  /** Run the integrity check now (the Overview's "Check now"). */
+  checkIntegrity() {
+    const problems = this.#jobs.integrity();
+    const last = this.#jobs.lastIntegrity ? this.#jobs.lastIntegrity() : { checkedAt: null };
+    return { problems, checkedAt: last.checkedAt };
   }
 
   kid(person) {
