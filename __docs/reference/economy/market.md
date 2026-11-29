@@ -80,8 +80,8 @@ A batch is planned, stored in `state/batches.yml`, then applied once:
 
 | Kind | Takes | Posts |
 |---|---|---|
-| `adjust` | person, currency, signed delta, tranche (fallback `earned`) | one `adjust` |
-| `reverse` | a transaction id | its `reversal`; refused (`NOT_REVERSIBLE`) when the transaction made state (an entitlement, certificate, deposit, position, pool, approval, a held gift or cash-out, a trade, a contribution) and (`ALREADY_REVERSED`) twice |
+| `adjust` | person, currency, signed delta (refused `BAD_AMOUNT` when it rounds to zero on the currency's grid), tranche (fallback `earned`; `BAD_TRANCHE` when unknown) | one `adjust` |
+| `reverse` | a transaction id | its `reversal`; refused (`NOT_REVERSIBLE`) when the transaction made state (an entitlement, certificate, deposit, position, pool, approval, a held gift or cash-out, a trade, a contribution) (`ALREADY_REVERSED`) twice, and (`BATCH_TXN`) when a batch posted it: undo the batch instead. The preview lists each wallet's change |
 | `backfill` | weeks, people (fallback everyone) | `+` silver where owed exceeds paid |
 | `reprice` | weeks, people | backfills, and claws back overpayment: silver first, then gold at the week-close rate, never below zero; what neither covers is listed as `writtenOff` and not posted |
 
@@ -92,10 +92,19 @@ posting. A taking line draws its own tranche first, then the spend order, so
 no tranche goes negative. Apply refuses `BATCH_APPLIED` after the first time,
 `STALE_PREVIEW` when anything else has posted since the plan, and
 `NEEDS_CONFIRM` when one person's total in a currency is over
-`admin.confirm_over.<currency>` (fallback gold 50, silver 500) without
-`confirm`. Undo posts the exact reversal of everything apply posted, again in
-one posting, and refuses (`INSUFFICIENT`) when the money has been spent since.
-Logs: `economy.admin.corrections.{planned,applied,undone,dry-run}`.
+`admin.confirm_over.<currency>` (fallback gold 50, silver 500; `null` turns a
+currency's check off) without `confirm`. Undo posts the exact reversal of
+everything apply posted, again in one posting, and refuses (`INSUFFICIENT`)
+when the money has been spent since. The reversal returns coins to the
+tranche they landed in, so undo refuses when that tranche has been spent even
+if the wallet holds other coins; post an `adjust` instead. In dry-run mode
+apply and undo return `dryRun: true` and leave the batch as it was.
+
+If the process dies between a posting and the batch save, the retried apply
+(or undo) finds the batch's transactions in the journal (`authorized_by.batch`,
+or `reverse:<ref>` for each posted transaction) and finishes the bookkeeping
+instead of posting again (`economy.admin.corrections.recovered`, warn).
+Logs: `economy.admin.corrections.{planned,applied,undone,dry-run,recovered}`.
 
 ### One source of truth with the earning side
 

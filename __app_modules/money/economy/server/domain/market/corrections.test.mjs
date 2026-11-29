@@ -30,6 +30,9 @@ describe('planClawback', () => {
     expect(planClawback({ amount: 4, balances: { silver: -2, gold: 0 }, closeRate: 0.1 })).toEqual({ take: { silver: 0, gold: 0 }, writtenOff: 4 });
     expect(planClawback({ amount: 4, balances: { silver: 2.7, gold: 0 }, closeRate: 0.1 }).take.silver).toBe(2);
   });
+  it('takes whole silver only and covers a fraction in gold', () => {
+    expect(planClawback({ amount: 2.5, balances: { silver: 10, gold: 1 }, closeRate: 0.1 })).toEqual({ take: { silver: 2, gold: 0.05 }, writtenOff: 0 });
+  });
   it('refuses a non-positive amount or close rate', () => {
     expect(() => planClawback({ amount: 0, balances: {}, closeRate: 0.1 })).toThrow(expect.objectContaining({ code: 'BAD_AMOUNT' }));
     expect(() => planClawback({ amount: 3, balances: {}, closeRate: 0 })).toThrow(expect.objectContaining({ code: 'BAD_RATE' }));
@@ -58,6 +61,13 @@ describe('planReprice', () => {
         writtenOff: 5,
       },
     ]);
+  });
+
+  it('sums on the silver grid', () => {
+    const r = planReprice({ rows: [{ person: 'kid-one', week: 'a', paid: { silver: 0.1 }, owed: { silver: 0.3 } }, { person: 'kid-one', week: 'b', paid: { silver: 0.2 }, owed: { silver: 0 } }], balances: {}, closeRate: 0.1, reason: 'r', silverPrecision: 1 });
+    expect(r.people).toEqual([]);
+    const whole = planReprice({ rows: [{ person: 'kid-one', week: 'a', paid: { silver: 0 }, owed: { silver: 0.4 } }], balances: {}, closeRate: 0.1, reason: 'r' });
+    expect(whole.people).toEqual([]);
   });
 
   it('a clawback with nothing to take still lists the write-off', () => {

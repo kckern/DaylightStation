@@ -14,7 +14,17 @@ function setup({ paid = {}, owed = {}, people = ['kid-one', 'kid-two'], override
   const logger = { info: vi.fn(), warn: vi.fn() };
   const svc = new CorrectionsService({ ledger: m.ledger, earnings, people: { list: async () => people }, closeRate: () => 0.1, newId: () => `b${++n}`, logger });
   const bal = (p, c) => m.ledger.balance(walletId(p, c));
-  return { ...m, svc, logger, bal };
+  // The next save of the batches collection fails (a crash after the posting).
+  const failNextBatchSave = () => {
+    const orig = m.store.updateState.bind(m.store);
+    m.store.updateState = (name, fn) => {
+      if (name === 'batches') { m.store.updateState = orig; return Promise.reject(new Error('disk gone')); }
+      return orig(name, fn);
+    };
+  };
+  const sys = { kind: 'system', job: 'test' };
+  const spend = (person, cur, amount, tranche, ref) => m.ledger.post({ type: 'adjust', ref, authorizedBy: sys, lines: [{ account: walletId(person, cur), delta: -amount, tranche }, { account: houseId('adjust', cur), delta: amount }] });
+  return { ...m, svc, logger, bal, failNextBatchSave, spend, sys };
 }
 
 describe('CorrectionsService: adjust', () => {
@@ -168,11 +178,126 @@ describe('CorrectionsService: reverse', () => {
     await t.fund('kid-one', 'silver', 9);
     const id = t.ledger.transactions()[0].id;
     const b = await t.svc.plan({ kind: 'reverse', actor: 'grown-up', txnId: id, reason: 'double paid' });
-    expect(b).toMatchObject({ kind: 'reverse', txnId: id, people: [] });
+    expect(b).toMatchObject({ kind: 'reverse', txnId: id, people: [{ person: 'kid-one', lines: [{ currency: 'silver', delta: -9, tranche: 'earned' }], writtenOff: 0 }] });
     await t.svc.apply({ id: b.id, actor: 'grown-up' });
     expect(t.bal('kid-one', 'silver')).toBe(0);
     await expect(t.svc.plan({ kind: 'reverse', actor: 'grown-up', txnId: id, reason: 'again' })).rejects.toMatchObject({ code: 'ALREADY_REVERSED' });
     await t.svc.undo({ id: b.id, actor: 'grown-up' });
     expect(t.bal('kid-one', 'silver')).toBe(9);
+  });
+});
+
+describe('CorrectionsService: review fixes', () => {
+  const adjust = (t, extra = {}) => t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'silver', delta: 7, reason: 'r', ...extra });
+
+  it('a crash after posting: the retried apply finishes the bookkeeping and posts once', async () => {
+    const t = setup();
+    await adjust(t);
+    t.failNextBatchSave();
+    await expect(t.svc.apply({ id: 'b1', actor: 'grown-up' })).rejects.toThrow('disk gone');
+    expect(t.svc.get('b1').status).toBe('planned');
+    const done = await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    expect(done).toMatchObject({ status: 'applied', postedRefs: ['batch:b1:kid-one:silver'] });
+    expect(t.ledger.transactions().filter((x) => x.authorized_by?.batch === 'b1')).toHaveLength(1);
+    expect(t.bal('kid-one', 'silver')).toBe(7);
+    expect(t.logger.warn).toHaveBeenCalledWith('economy.admin.corrections.recovered', expect.objectContaining({ status: 'applied' }));
+  });
+
+  it('a crash after the undo posted: the retried undo finishes without INSUFFICIENT', async () => {
+    const t = setup();
+    await adjust(t);
+    await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    t.failNextBatchSave();
+    await expect(t.svc.undo({ id: 'b1', actor: 'grown-up' })).rejects.toThrow('disk gone');
+    const done = await t.svc.undo({ id: 'b1', actor: 'grown-up' });
+    expect(done).toMatchObject({ status: 'undone', undoRefs: ['reverse:batch:b1:kid-one:silver'] });
+    expect(t.bal('kid-one', 'silver')).toBe(0);
+    expect(t.ledger.transactions()).toHaveLength(2);
+  });
+
+  it('refuses an amount that rounds to zero on the grid, and an unknown tranche', async () => {
+    const t = setup();
+    await expect(adjust(t, { delta: 0.4 })).rejects.toMatchObject({ code: 'BAD_AMOUNT' });
+    await expect(adjust(t, { tranche: 'bonus' })).rejects.toMatchObject({ code: 'BAD_TRANCHE' });
+    const g = await t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'gold', delta: 0.1234567, reason: 'r' });
+    expect(g.people[0].lines[0].delta).toBe(0.123457);
+  });
+
+  it('backfill sums on the silver grid', async () => {
+    const t = setup({ paid: { 'kid-one:w': 2 }, owed: { 'kid-one:w': 2.4 } });
+    const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['w'], people: ['kid-one'] });
+    expect(b.people).toEqual([]);
+  });
+
+  it('undo checks only the tranches it negates', async () => {
+    const t = setup();
+    // An earlier parent adjust left gift overdrawn and earned up by the same.
+    await t.ledger.post({ type: 'adjust', ref: 'swap', authorizedBy: t.sys, lines: [{ account: walletId('kid-one', 'silver'), delta: -2, tranche: 'gift' }, { account: walletId('kid-one', 'silver'), delta: 2, tranche: 'earned' }] });
+    await t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'silver', delta: 5, reason: 'r' });
+    await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    await t.svc.undo({ id: 'b1', actor: 'grown-up' });
+    expect(t.ledger.tranches(walletId('kid-one', 'silver'))).toEqual({ gift: -2, earned: 2 });
+  });
+
+  it('undo refuses when the exact tranche was spent, even with other coins in the wallet', async () => {
+    const t = setup();
+    await adjust(t, { delta: 5 });
+    await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    await t.fund('kid-one', 'silver', 10, 'gift');
+    await t.spend('kid-one', 'silver', 4, 'earned', 'spent-earned');
+    expect(t.bal('kid-one', 'silver')).toBe(11);
+    await expect(t.svc.undo({ id: 'b1', actor: 'grown-up' })).rejects.toMatchObject({ code: 'INSUFFICIENT', details: expect.objectContaining({ tranche: 'earned' }) });
+  });
+
+  it('refuses to reverse a transaction a batch posted', async () => {
+    const t = setup();
+    await adjust(t);
+    await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    const txn = t.ledger.findByRef('batch:b1:kid-one:silver');
+    await expect(t.svc.plan({ kind: 'reverse', actor: 'grown-up', txnId: txn.id, reason: 'r' })).rejects.toMatchObject({ code: 'BATCH_TXN' });
+  });
+
+  it('a reverse batch over the threshold needs a confirm', async () => {
+    const t = setup();
+    await t.fund('kid-one', 'gold', 80);
+    const b = await t.svc.plan({ kind: 'reverse', actor: 'grown-up', txnId: t.ledger.transactions()[0].id, reason: 'r' });
+    await expect(t.svc.apply({ id: b.id, actor: 'grown-up' })).rejects.toMatchObject({ code: 'NEEDS_CONFIRM' });
+  });
+
+  it('a null threshold switches that currency off; a missing one falls back', async () => {
+    const t = setup({ overrides: { admin: { confirm_over: { gold: null } } } });
+    await t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'gold', delta: 60, reason: 'r' });
+    await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    expect(t.bal('kid-one', 'gold')).toBe(60);
+    await adjust(t, { delta: 600 });
+    await expect(t.svc.apply({ id: 'b2', actor: 'grown-up' })).rejects.toMatchObject({ code: 'NEEDS_CONFIRM' });
+  });
+
+  it('dry-run apply and undo change nothing', async () => {
+    const t = setup();
+    await adjust(t);
+    t.setConfig({ mode: 'dry-run' });
+    const dry = await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    expect(dry).toMatchObject({ dryRun: true, status: 'planned' });
+    expect(t.svc.get('b1').status).toBe('planned');
+    expect(t.bal('kid-one', 'silver')).toBe(0);
+    t.setConfig({ mode: 'live' });
+    await t.svc.apply({ id: 'b1', actor: 'grown-up' });
+    t.setConfig({ mode: 'dry-run' });
+    const dryUndo = await t.svc.undo({ id: 'b1', actor: 'grown-up' });
+    expect(dryUndo).toMatchObject({ dryRun: true, status: 'applied' });
+    expect(t.svc.get('b1').status).toBe('applied');
+    expect(t.bal('kid-one', 'silver')).toBe(7);
+  });
+});
+
+describe('CorrectionsService: weekRows', () => {
+  it('lists paid and owed per person per week without planning', async () => {
+    const t = setup({ paid: { 'kid-one:2026-11-23': 4 }, owed: { 'kid-one:2026-11-23': 9, 'kid-two:2026-11-23': 2 } });
+    expect(await t.svc.weekRows({ weeks: ['2026-11-23'] })).toEqual([
+      { person: 'kid-one', week: '2026-11-23', paid: { silver: 4 }, owed: { silver: 9 } },
+      { person: 'kid-two', week: '2026-11-23', paid: { silver: 0 }, owed: { silver: 2 } },
+    ]);
+    expect(t.svc.list()).toEqual([]);
   });
 });

@@ -31,8 +31,8 @@ export function planAdjust({ person, currency, delta, tranche = 'earned', reason
 export function planClawback({ amount, balances = {}, closeRate, goldPrecision = 6 }) {
   if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) throw fail('BAD_AMOUNT', 'a clawback needs a positive amount');
   if (typeof closeRate !== 'number' || !Number.isFinite(closeRate) || closeRate <= 0) throw fail('BAD_RATE', 'a clawback needs a positive close rate');
-  const haveSilver = Math.max(0, Math.floor((balances.silver || 0) + 1e-9));
-  const silver = Math.min(haveSilver, Math.ceil(amount - 1e-9));
+  // Whole silver coins only; a fraction of a coin owed is covered in gold.
+  const silver = Math.max(0, Math.floor(Math.min(amount, balances.silver || 0) + 1e-9));
   const rest = Math.max(0, amount - silver);
   const haveGold = Math.max(0, roundOn(balances.gold || 0, goldPrecision, 'down'));
   const gold = rest > 0 ? Math.min(haveGold, roundOn(rest * closeRate, goldPrecision, 'up')) : 0;
@@ -47,15 +47,15 @@ export function planClawback({ amount, balances = {}, closeRate, goldPrecision =
  * balances: { [person]: { silver, gold } }
  * → { people: [{ person, lines, writtenOff }] } (people whose total is even are left out)
  */
-export function planReprice({ rows = [], balances = {}, closeRate, reason = null, goldPrecision = 6 }) {
+export function planReprice({ rows = [], balances = {}, closeRate, reason = null, goldPrecision = 6, silverPrecision = 0 }) {
   const diffs = new Map();
   for (const r of rows) {
-    const d = toUnits(r.owed?.silver || 0) - toUnits(r.paid?.silver || 0);
+    const d = toUnits(r.owed?.silver || 0, silverPrecision) - toUnits(r.paid?.silver || 0, silverPrecision);
     diffs.set(r.person, (diffs.get(r.person) || 0) + d);
   }
   const people = [];
   for (const [person, units] of diffs) {
-    const diff = fromUnits(units);
+    const diff = fromUnits(units, silverPrecision);
     if (diff === 0) continue;
     const line = (currency, delta) => ({ person, currency, delta, tranche: 'earned', reason });
     if (diff > 0) { people.push({ person, lines: [line('silver', diff)], writtenOff: 0 }); continue; }

@@ -13,6 +13,7 @@
  *   apply({ id, actor, confirm })  posts the batch, all or nothing
  *   undo({ id, actor })            posts the exact negation of what apply posted
  *   list() / get(id)
+ *   weekRows({ weeks, people? })  paid vs owed per person per week (no batch)
  *
  * A batch remembers how long the journal was when it was planned; apply
  * refuses (STALE_PREVIEW) once anything else has posted, so what the grown-up
@@ -23,10 +24,10 @@
  * closeRate() (gold per silver), newId, logger.
  */
 import { planAdjust, planReprice } from '../../domain/market/corrections.mjs';
-import { walletId, houseId, movementLines, allocateDebit, reversalOf, parseAccountId } from '../../domain/market/journal.mjs';
+import { walletId, houseId, movementLines, allocateDebit, reversalOf, parseAccountId, TRANCHES } from '../../domain/market/journal.mjs';
 import { currencyTable } from '../../domain/market/config.mjs';
 import { MARKET_DEFAULTS } from '../../domain/market/defaults.mjs';
-import { toUnits, fromUnits } from '../../domain/market/amounts.mjs';
+import { toUnits, fromUnits, snap } from '../../domain/market/amounts.mjs';
 
 const STATE = 'batches';
 const KINDS = ['adjust', 'reverse', 'backfill', 'reprice'];
@@ -58,6 +59,15 @@ export class CorrectionsService {
 
   get(id) { return this.#store.readState(STATE)[id] || null; }
 
+  /**
+   * What each person was paid and is owed (silver) for each week, from the
+   * earnings ports: the Admin's earn-rules what-if, and what backfill and
+   * reprice plan from. `people` defaults to everyone the people port lists.
+   */
+  async weekRows({ weeks, people = null }) {
+    return this.#rows(weeks, people);
+  }
+
   async #save(batch) {
     await this.#store.updateState(STATE, (cur) => ({ ...cur, [batch.id]: batch }));
     return batch;
@@ -87,6 +97,12 @@ export class CorrectionsService {
   #planAdjust({ person, currency, delta, tranche, reason }) {
     if (!person) throw fail('NO_PERSON', 'an adjustment needs a person');
     if (!this.#cfg().currencies?.[currency]) throw fail('UNKNOWN_CURRENCY', `unknown currency ${currency}`);
+    const prec = this.#precision(currency);
+    if (typeof delta !== 'number' || !Number.isFinite(delta) || snap(delta, prec) === 0) {
+      throw fail('BAD_AMOUNT', `an adjustment needs a non-zero amount on the ${currency} grid`);
+    }
+    if (tranche != null && !TRANCHES.includes(tranche)) throw fail('BAD_TRANCHE', `unknown tranche ${tranche}`);
+    delta = snap(delta, prec);
     const { lines } = planAdjust({ person, currency, delta, tranche: tranche || 'earned', reason });
     if (delta < 0) {
       const have = this.#ledger.balance(walletId(person, currency));
@@ -104,8 +120,17 @@ export class CorrectionsService {
     if (stateful || STATEFUL_TYPES.includes(t.type)) {
       throw fail('NOT_REVERSIBLE', `Undo this through its ${stateful || t.type} (refund, void or dissolve), not a reversal.`);
     }
+    if (t.authorized_by?.batch) throw fail('BATCH_TXN', `transaction ${txnId} was posted by correction batch ${t.authorized_by.batch}; undo the batch instead`, { batch: t.authorized_by.batch });
     if (this.#ledger.findByRef(`reverse:${t.ref}`)) throw fail('ALREADY_REVERSED', `transaction ${txnId} has already been reversed`);
-    return { txnId, people: [] };
+    // The preview: what the reversal does to each person's wallets.
+    const byPerson = new Map();
+    for (const l of t.lines) {
+      const a = parseAccountId(l.account);
+      if (a.kind !== 'wallet') continue;
+      if (!byPerson.has(a.owner)) byPerson.set(a.owner, { person: a.owner, lines: [], writtenOff: 0 });
+      byPerson.get(a.owner).lines.push({ person: a.owner, currency: a.currency, delta: -l.delta, tranche: l.tranche || 'earned', reason: null });
+    }
+    return { txnId, people: [...byPerson.values()] };
   }
 
   async #targets(people) {
@@ -130,8 +155,9 @@ export class CorrectionsService {
   async #planBackfill({ weeks, people, reason }) {
     const rows = await this.#rows(weeks, people);
     const out = new Map();
+    const prec = this.#precision('silver');
     for (const r of rows) {
-      const d = r.owed.silver - r.paid.silver;
+      const d = fromUnits(toUnits(r.owed.silver, prec) - toUnits(r.paid.silver, prec), prec);
       if (!(d > 0)) continue;
       const entry = out.get(r.person) || { person: r.person, lines: [], writtenOff: 0 };
       entry.lines.push({ person: r.person, currency: 'silver', delta: d, tranche: 'earned', reason: reason || `backfill ${r.week}`, week: r.week });
@@ -147,7 +173,7 @@ export class CorrectionsService {
       balances[p] = { silver: this.#ledger.balance(walletId(p, 'silver')), gold: this.#ledger.balance(walletId(p, 'gold')) };
     }
     const closeRate = Number(this.#closeRate?.());
-    const r = planReprice({ rows, balances, closeRate, reason: reason || 'reprice', goldPrecision: this.#precision('gold') });
+    const r = planReprice({ rows, balances, closeRate, reason: reason || 'reprice', goldPrecision: this.#precision('gold'), silverPrecision: this.#precision('silver') });
     return { weeks, people: r.people };
   }
 
@@ -157,15 +183,7 @@ export class CorrectionsService {
     // { person: { currency: absolute total } }
     const out = {};
     const add = (person, cur, d) => { (out[person] ||= {}); out[person][cur] = (out[person][cur] || 0) + d; };
-    if (batch.kind === 'reverse') {
-      const t = this.#ledger.transactions().find((x) => x.id === batch.txnId);
-      for (const l of t?.lines || []) {
-        const a = parseAccountId(l.account);
-        if (a.kind === 'wallet') add(a.owner, a.currency, -l.delta);
-      }
-    } else {
-      for (const p of batch.people) for (const l of p.lines) add(p.person, l.currency, l.delta);
-    }
+    for (const p of batch.people || []) for (const l of p.lines) add(p.person, l.currency, l.delta);
     return out;
   }
 
@@ -175,7 +193,8 @@ export class CorrectionsService {
     const over = [];
     for (const [person, byCur] of Object.entries(this.#totals(batch))) {
       for (const [cur, total] of Object.entries(byCur)) {
-        const limit = cfgLimits[cur] ?? dflt[cur];
+        // null switches a currency's threshold off; only a missing key falls back.
+        const limit = cfgLimits[cur] === undefined ? dflt[cur] : cfgLimits[cur];
         if (Number.isFinite(limit) && Math.abs(total) > limit) over.push({ person, currency: cur, total, limit });
       }
     }
@@ -227,6 +246,18 @@ export class CorrectionsService {
       const batch = this.get(id);
       if (!batch) throw fail('UNKNOWN_BATCH', `no correction batch ${id}`);
       if (batch.status !== 'planned') throw fail('BATCH_APPLIED', `batch ${id} is ${batch.status}, not planned`);
+      // A crash between the posting and the batch save leaves the batch
+      // 'planned' with its transactions in the journal: finish the bookkeeping.
+      const already = this.#ledger.transactions().filter((t) => t.authorized_by?.batch === id && !t.authorized_by?.undo);
+      if (already.length) {
+        const done = await this.#save({
+          ...batch, status: 'applied', appliedBy: already[0].authorized_by.person ?? actor,
+          appliedAt: already[0].at,
+          postedRefs: already.map((t) => t.ref), postedTxnIds: already.map((t) => t.id),
+        });
+        this.#logger.warn('economy.admin.corrections.recovered', { id, kind: batch.kind, actor, status: 'applied', refs: done.postedRefs });
+        return done;
+      }
       this.#fresh(batch);
       const over = this.#overThreshold(batch);
       if (over.length && !confirm) throw fail('NEEDS_CONFIRM', 'this batch moves more than the confirm threshold; confirm to apply', { over });
@@ -255,8 +286,9 @@ export class CorrectionsService {
   }
 
   /**
-   * Refuse a negation of `txns` that would take a person's wallet, or one of
-   * its tranches, below zero (the money has been spent since).
+   * Refuse a negation of `txns` that would take a person's wallet, or a
+   * tranche those lines touch, below zero (the money has been spent since).
+   * Only the tranches being negated are checked.
    */
   #assertCovered(txns) {
     const cur = currencyTable(this.#cfg());
@@ -266,17 +298,19 @@ export class CorrectionsService {
         const a = parseAccountId(l.account);
         if (a.kind !== 'wallet') continue;
         const p = cur[a.currency]?.precision ?? 0;
-        const e = after.get(l.account) || { p, total: toUnits(this.#ledger.balance(l.account), p), tranches: Object.fromEntries(Object.entries(this.#ledger.tranches(l.account)).map(([k, v]) => [k, toUnits(v, p)])) };
+        const e = after.get(l.account) || { p, total: toUnits(this.#ledger.balance(l.account), p), tranches: {} };
         const tr = l.tranche || 'earned';
+        const have = e.tranches[tr] ?? toUnits(this.#ledger.tranches(l.account)[tr] || 0, p);
         e.total -= toUnits(l.delta, p);
-        e.tranches[tr] = (e.tranches[tr] || 0) - toUnits(l.delta, p);
+        e.tranches[tr] = have - toUnits(l.delta, p);
+        if (l.delta > 0 && e.tranches[tr] < 0) e.short = tr;
         after.set(l.account, e);
       }
     }
     for (const [account, e] of after) {
-      const short = Object.entries(e.tranches).find(([, v]) => v < 0);
+      const short = e.short && e.tranches[e.short] < 0 ? e.short : null;
       if (e.total < 0 || short) {
-        throw fail('INSUFFICIENT', `${account} no longer holds what this would take back; post an adjustment instead`, { account, balance: fromUnits(e.total, e.p), tranche: short?.[0] });
+        throw fail('INSUFFICIENT', `${account} no longer holds what this would take back; post an adjustment instead`, { account, balance: fromUnits(e.total, e.p), tranche: short });
       }
     }
   }
@@ -291,6 +325,16 @@ export class CorrectionsService {
       const all = this.#ledger.transactions();
       const posted = (batch.postedTxnIds || []).map((tid) => all.find((t) => t.id === tid));
       if (posted.some((t) => !t)) throw fail('UNKNOWN_TXN', `a transaction batch ${id} posted is missing from the journal`);
+      // A crash after the undo posted but before the save: finish the bookkeeping.
+      const reversals = posted.map((t) => this.#ledger.findByRef(`reverse:${t.ref}`));
+      if (posted.length && reversals.every(Boolean)) {
+        const done = await this.#save({
+          ...batch, status: 'undone', undoneBy: reversals[0].authorized_by?.person ?? actor,
+          undoneAt: reversals[0].at, undoRefs: reversals.map((t) => t.ref),
+        });
+        this.#logger.warn('economy.admin.corrections.recovered', { id, kind: batch.kind, actor, status: 'undone', refs: done.undoRefs });
+        return done;
+      }
       this.#assertCovered(posted);
       // One posting for all the negations, so an undo is all or nothing. Each
       // is exactly what ledger.reverse would post (reversalOf, ref reverse:<ref>).
