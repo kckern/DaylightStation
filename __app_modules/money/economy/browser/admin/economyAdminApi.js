@@ -53,7 +53,8 @@ export const economyAdminApi = {
   /* settings */
   settings: {
     get: () => call('settings'),
-    draft: (area, patch) => call('settings/draft', { area, patch }, 'POST'),
+    /** `baseRevision`: the revision the form loaded; the server refuses STALE_DRAFT once it has moved on. */
+    draft: (area, patch, baseRevision = null) => call('settings/draft', { area, patch, ...(baseRevision ? { baseRevision } : {}) }, 'POST'),
     discard: () => call('settings/draft', {}, 'DELETE'),
     save: () => call('settings/save', {}, 'POST'),
     history: () => call('settings/history'),

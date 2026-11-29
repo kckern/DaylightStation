@@ -49,8 +49,9 @@ describe('AreaForm', () => {
     }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     await waitFor(() => expect(api.settings.draft).toHaveBeenCalledTimes(1));
-    const [area, patch] = api.settings.draft.mock.calls[0];
+    const [area, patch, baseRevision] = api.settings.draft.mock.calls[0];
     expect(area).toBe('plumbing');
+    expect(baseRevision).toBe('r1');
     expect(Object.keys(patch).sort()).toEqual([...KEYS].sort());
     expect(patch.quote_ttl_ms).toBe(90000);
     expect(patch.jobs).toEqual({ sweep_every_ms: 60000 });
@@ -77,6 +78,44 @@ describe('AreaForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Fix the errors before saving.')).toBeInTheDocument();
     expect(api.settings.save).not.toHaveBeenCalled();
+  });
+
+  it('an edit made while a preview is in flight stays unpreviewed, and Save will not save past it', async () => {
+    page();
+    const field = await screen.findByLabelText('A quote holds for (s)');
+    fireEvent.change(field, { target: { value: '90' } });
+    let answer;
+    api.settings.draft.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.settings.draft).toHaveBeenCalledTimes(1));
+    fireEvent.change(field, { target: { value: '45' } });
+    answer(draftValue({ changed: ['quote_ttl_ms'] }));
+    expect(await screen.findByText('edited since this preview')).toBeInTheDocument();
+    expect(screen.getByText('You edited while the preview ran. Preview again, then save.')).toBeInTheDocument();
+    expect(api.settings.save).not.toHaveBeenCalled();
+    expect(field).toHaveValue('45');
+    // the next Save drafts the newer edit
+    api.settings.draft.mockResolvedValue(draftValue({ changed: ['quote_ttl_ms'] }));
+    api.settings.save.mockResolvedValue({ ok: true, value: { revision: 'r2', historyNumber: 1, changed: ['quote_ttl_ms'], reloaded: true } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.settings.save).toHaveBeenCalledTimes(1));
+    expect(api.settings.draft.mock.calls[1][1].quote_ttl_ms).toBe(45000);
+  });
+
+  it('a preview against settings that changed since loading is refused STALE_DRAFT and offers a reload', async () => {
+    page();
+    await screen.findByLabelText('A quote holds for (s)');
+    api.settings.draft.mockResolvedValue({ ok: false, code: 'STALE_DRAFT', message: 'The settings changed since you loaded them.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText('Someone saved since you started — reload.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(api.settings.get).toHaveBeenCalledTimes(2));
+  });
+
+  it('a whole section on default puts its fields on default', async () => {
+    api.settings.get.mockResolvedValue(settingsValue(MARKET, { defaultsUsed: ['statements'], config: { ...CONFIG, statements: { printer: null, print_at_week_close: false } } }));
+    page();
+    expect(await screen.findByText('On default: false')).toBeInTheDocument();
   });
 
   it('saves: drafts the latest edits first, then saves and reloads', async () => {
@@ -133,6 +172,10 @@ describe('AreaForm', () => {
     expect(screen.getByLabelText('A quote holds for (s)')).toHaveValue('120');
     api.settings.discard.mockResolvedValue({ ok: true, value: { discarded: true } });
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    // a confirm first: discarding drops every area's edits
+    expect(await screen.findByText(/This discards every area's edits in the draft \(rates\), not only Plumbing/)).toBeInTheDocument();
+    expect(api.settings.discard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard', hidden: true }));
     await waitFor(() => expect(api.settings.discard).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(api.settings.get).toHaveBeenCalledTimes(2));
   });

@@ -75,6 +75,13 @@ describe('RatesForm', () => {
     expect(patch.price_sources.base).toEqual(MARKET.price_sources.base);
   });
 
+  it('writes a one-sided clamp with null on the open side', async () => {
+    api.settings.get.mockResolvedValue(settingsValue({ ...MARKET, price_sources: { f: { kind: 'formula', expr: '2 * 3' } } }));
+    page();
+    fireEvent.change(await screen.findByLabelText('Clamp min'), { target: { value: '0.5' } });
+    expect((await previewPatch()).price_sources.f.clamp).toEqual([0.5, null]);
+  });
+
   it('shows the feed fields for its provider', async () => {
     page();
     await screen.findByDisplayValue('spy');

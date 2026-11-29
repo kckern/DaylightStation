@@ -49,7 +49,15 @@ describe('EarnRulesForm', () => {
     await screen.findByDisplayValue('Korean (each day done)');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.change(within(ruleRow('korean-daily')).getByLabelText('korean-daily silver'), { target: { value: '3' } });
-    fireEvent.change(within(ruleRow('rings')).getByLabelText('rings thresholds'), { target: { value: '250:2, 500:4+1' } });
+    // typed a character at a time: the text is never rewritten under the cursor
+    const th = within(ruleRow('rings')).getByLabelText('rings thresholds');
+    const typed = '250:2, 500:4+1';
+    for (let n = '250:2'.length + 1; n <= typed.length; n += 1) {
+      fireEvent.change(th, { target: { value: typed.slice(0, n) } });
+      expect(th).toHaveValue(typed.slice(0, n));
+    }
+    fireEvent.blur(th);
+    expect(th).toHaveValue('250:2, 500:4+1');
     fireEvent.click(within(ruleRow('race-pb')).getByRole('button', { name: 'Remove race-pb' }));
     fireEvent.change(screen.getByLabelText('New rule id'), { target: { value: 'green-day' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
@@ -74,6 +82,8 @@ describe('EarnRulesForm', () => {
     api.earnRules.replace.mockResolvedValue({ ok: false, code: 'ERROR', message: 'rules[0] (section-day) needs match.subject' });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('rules[0] (section-day) needs match.subject')).toBeInTheDocument();
+    // the emptied match field is removed, not sent as ''
+    expect(api.earnRules.replace.mock.calls[0][0].rules[0].match).toEqual({});
   });
 
   it('loads an earlier revision into the editor from the history', async () => {
@@ -107,6 +117,23 @@ describe('EarnRulesForm', () => {
     const two = table.querySelector('[data-person="kid-two"]');
     expect(within(two).getByText('no difference')).toBeInTheDocument();
     expect(within(two).queryByRole('link')).toBeNull();
+  });
+
+  it('writes thresholds while typing only once the text is complete, and on blur', async () => {
+    renderPage(<EarnRulesForm />);
+    await screen.findByDisplayValue('Korean (each day done)');
+    const th = within(ruleRow('rings')).getByLabelText('rings thresholds');
+    fireEvent.change(th, { target: { value: '250:2, 7' } });
+    fireEvent.change(th, { target: { value: '250:2, 75' } });
+    fireEvent.change(th, { target: { value: '250:2, 750:' } });
+    expect(th).toHaveValue('250:2, 750:');
+    fireEvent.change(th, { target: { value: '250:2, 750:6' } });
+    fireEvent.change(th, { target: { value: '250:2, 750:6+' } });
+    fireEvent.change(th, { target: { value: '250:2, 750:6+2' } });
+    api.earnRules.replace.mockResolvedValue({ ok: true, value: { ...RULESET, revision: 4 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.earnRules.replace).toHaveBeenCalled());
+    expect(api.earnRules.replace.mock.calls[0][0].rules[1].thresholds).toEqual([{ at: 250, reward: { silver: 2 } }, { at: 750, reward: { silver: 6, gems: 2 } }]);
   });
 
   it('round-trips threshold text', () => {

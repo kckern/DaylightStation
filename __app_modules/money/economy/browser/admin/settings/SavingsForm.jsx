@@ -28,7 +28,7 @@ function Deposit({ d, setD, path, ctx }) {
       <Row>
         <NumF label="Smallest deposit" min={0} {...b('amount.min')} />
         <NumF label="Largest deposit" min={0} {...b('amount.max')} />
-        <TextF label="At maturity" placeholder="return" {...b('at_maturity')} />
+        <TextF label="At maturity" placeholder="return-to-wallet" {...b('at_maturity')} />
       </Row>
       <Row>
         <SelF label="Early withdrawal" data={[{ value: 'forbidden', label: 'Not allowed' }, { value: 'penalty', label: 'With a penalty' }]} {...b('early_withdrawal.mode')} />

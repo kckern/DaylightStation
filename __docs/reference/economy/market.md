@@ -140,7 +140,7 @@ currency — a household coin pegged to anything — is one more entry.
 A price is a reference to a source evaluated at the moment of use
 (`domain/market/prices.mjs`): `fixed`, `schedule` (days, `day_type`,
 `time_after`/`time_before`), `formula` (a small expression language over other
-sources and economy facts such as `earnings.median_weekly_silver`, with `clamp`),
+sources and economy facts such as `earnings.median_weekly_silver`, with `clamp: [min, max]`, either side `null` for no bound),
 `feed` (a real quote; `max_age_ms`), `peg` (another source × factor). Every
 evaluation is a **reading** stored on the transaction, so moving prices never
 change the past. A purchase shows a quote that holds for `quote_ttl_ms`
@@ -373,7 +373,9 @@ changed). Each edit answers `valid`, `errors`,
 offer's price today and next Saturday 12:00, and `live: {prices}`, the same
 price rows under the live settings (null when the draft or the live block
 does not validate), so the editor can say how many packages the draft
-reprices now. Save writes the block into the
+reprices now. An edit may name the `baseRevision` it was made against; once
+the file has moved on it is refused `409 STALE_DRAFT` instead of being
+replayed onto settings the editor never saw (the Admin always sends it). Save writes the block into the
 economy `config.yml` (other keys and comments outside `market:` are kept),
 copies the old file to `economy/config.history/NNNN.yml` with a
 `# saved <iso> by <actor>: <summary>` header first, clears the draft and

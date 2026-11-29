@@ -9,6 +9,8 @@
  * A draft remembers the revision it was started from. If the file changed
  * since (a hand edit or another save), the next edit starts again from the
  * live market, and saving the old draft fails with STALE_DRAFT from the writer.
+ * An edit that names the revision it was made against (`baseRevision`) is
+ * refused STALE_DRAFT when that is no longer the live one.
  *
  * The market's `mode` is never changed here: no area owns it, and a save or
  * rollback whose `mode` differs from the live one is refused (PRECONDITION),
@@ -79,8 +81,16 @@ export class EconomySettingsService {
     return { revision, market, resolved: { valid, errors, defaultsUsed, config }, draft: draft ? { ...draft, stale: draft.baseRevision !== revision } : null };
   }
 
-  draft({ area, patch, actor }) {
+  /**
+   * `baseRevision` is the revision the editor loaded. When given and the file
+   * has changed since, the edit is refused STALE_DRAFT instead of being
+   * replayed onto settings the editor never saw.
+   */
+  draft({ area, patch, actor, baseRevision = null }) {
     const { revision, market: live } = this.#live();
+    if (baseRevision != null && baseRevision !== revision) {
+      throw fail('STALE_DRAFT', 'The settings changed since you loaded them. Reload to edit the current settings.', { baseRevision, revision });
+    }
     const existing = this.#currentDraft(revision);
     const market = applyAreaPatch(existing ? existing.market : live, area, patch);
     const resolved = this.#resolve(market);

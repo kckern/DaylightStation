@@ -143,6 +143,10 @@ describe('economy Admin API', () => {
     expect(after.revision).toBe(saved.revision);
     expect(after.revision).not.toBe(before.revision);
     expect(after.market.quote_ttl_ms).toBe(123000);
+    // an edit made against the revision before that save is refused, not replayed
+    const stale = (await http.post('/a/settings/draft').send({ area: 'plumbing', patch: { quote_ttl_ms: 1000 }, baseRevision: before.revision }).expect(409)).body;
+    expect(stale).toMatchObject({ code: 'STALE_DRAFT', baseRevision: before.revision, revision: after.revision });
+    expect((await http.get('/a/settings').expect(200)).body.draft).toBeNull();
     expect(rt.getConfig().config.quote_ttl_ms).toBe(123000);
     const history = (await http.get('/a/settings/history').expect(200)).body;
     expect(history).toEqual([expect.objectContaining({ n: 1, actor: 'grown-up' })]);

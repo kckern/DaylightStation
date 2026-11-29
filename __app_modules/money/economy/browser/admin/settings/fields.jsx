@@ -55,7 +55,8 @@ export function useFieldMeta(path, value) {
   const { errors, defaultsUsed, defaults } = useContext(SettingsFormContext);
   const own = (errors || []).filter((e) => e.path === path).map((e) => e.message);
   const empty = value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length);
-  const onDefault = empty && path && (defaultsUsed || []).includes(path);
+  // A default covers its whole subtree: `metered` on default puts `metered.settle_step_ms` on default too.
+  const onDefault = empty && path && (defaultsUsed || []).some((d) => path === d || path.startsWith(`${d}.`) || path.startsWith(`${d}[`));
   const def = onDefault ? getIn(defaults, path) : undefined;
   return {
     error: own.length ? own.join('; ') : null,
@@ -87,11 +88,14 @@ export function TextF({ label, value, onChange, path, multiline = false, ...rest
   );
 }
 
+/** A NumberInput value as a number, or undefined for empty / not a number. */
+export const toNumber = (v) => (v === '' || v === null || v === undefined || Number.isNaN(Number(v)) ? undefined : Number(v));
+
 export function NumF({ label, value, onChange, path, ...rest }) {
   const meta = useFieldMeta(path, value);
   return (
     <NumberInput label={label} value={value ?? ''} error={meta.error} description={meta.description}
-      onChange={(v) => onChange(v === '' || v === null || Number.isNaN(Number(v)) ? undefined : Number(v))} {...rest} />
+      onChange={(v) => onChange(toNumber(v))} {...rest} />
   );
 }
 
@@ -103,7 +107,7 @@ export function MsF({ label, value, onChange, path, unit = 's', ...rest }) {
   return (
     <NumberInput label={`${label} (${unit})`} value={value == null ? '' : value / k} error={meta.error}
       description={meta.description ? `${meta.description} ms` : undefined} min={0}
-      onChange={(v) => onChange(v === '' || v === null ? undefined : Math.round(Number(v) * k))} {...rest} />
+      onChange={(v) => { const n = toNumber(v); onChange(n === undefined ? undefined : Math.round(n * k)); }} {...rest} />
   );
 }
 
@@ -160,7 +164,8 @@ export function CoinMapF({ label, value, onChange, path, currencies }) {
   const codes = [...new Set([...(currencies || []), ...Object.keys(v)])];
   const set = (c, n) => {
     const next = { ...v };
-    if (n === '' || n === null || n === undefined) delete next[c]; else next[c] = Number(n);
+    const num = toNumber(n);
+    if (num === undefined) delete next[c]; else next[c] = num;
     onChange(Object.keys(next).length ? next : undefined);
   };
   return (
@@ -291,12 +296,16 @@ export function MapRows({ label, value, onChange, path, newId = 'new', newItem =
   );
 }
 
-/** A list as cards: remove, add. `children(item, setItem, itemPath, i)` renders one item. */
+/**
+ * A list as cards: remove, add. `children(item, setItem, itemPath, i, replace)`
+ * renders one item; `replace(items)` puts several items in its place.
+ */
 export function ListRows({ label, value, onChange, path, newItem = {}, addLabel = 'Add', children, compact = false, errorPrefixes }) {
   const meta = useFieldMeta(path, value);
   const list = Array.isArray(value) ? value : [];
   const write = (next) => onChange(next.length ? next : undefined);
   const setItem = (i) => (item) => write(list.map((x, j) => (j === i ? item : x)));
+  const replace = (i) => (items) => write([...list.slice(0, i), ...items, ...list.slice(i + 1)]);
   return (
     <Stack gap="xs">
       {label && <Text fw={600} size={compact ? 'sm' : undefined}>{label}</Text>}
@@ -307,7 +316,7 @@ export function ListRows({ label, value, onChange, path, newItem = {}, addLabel 
         <Card key={i} withBorder padding={compact ? 'xs' : 'sm'}>
           <Group align="flex-start" wrap="nowrap" gap="xs">
             <Stack gap="xs" style={{ flex: 1 }}>
-              {children(item, setItem(i), `${path}[${i}]`, i)}
+              {children(item, setItem(i), `${path}[${i}]`, i, replace(i))}
               <RowErrors prefixes={errorPrefixes ? errorPrefixes(item, i) : [`${path}[${i}]`]} />
             </Stack>
             <ActionIcon variant="subtle" color="red" aria-label={`Remove ${label || path} ${i + 1}`} onClick={() => write(list.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>

@@ -78,6 +78,14 @@ describe('RulesForm', () => {
     expect(patch.gates['new-gate']).toEqual({ entitlement: 'school.done' });
   });
 
+  it('switching "Any of" back to "All of" keeps every alternative as its own condition', async () => {
+    page();
+    await screen.findByDisplayValue('game-time-hours');
+    fireEvent.click(within(policy('game-time-hours')).getAllByText('All of these')[0]);
+    const patch = await previewPatch();
+    expect(patch.policies[0].when).toEqual(HOURS.when[0].any);
+  });
+
   it('shows an error named by policy id on that policy', async () => {
     page();
     await screen.findByDisplayValue('caps');

@@ -16,7 +16,7 @@
  * `Form` gets { value, onChange, ctx } — `value` is this area's keys,
  * `ctx` the whole market as it would be with them (for id pickers).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Badge, Button, Drawer, Group, List, Stack, Table, Text,
 } from '@mantine/core';
@@ -133,6 +133,10 @@ export default function AreaForm({ area, title, keys, Form }) {
   const [saved, setSaved] = useState(null);
   const [busy, setBusy] = useState(null);
   const [history, setHistory] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Counts edits, so a preview that answers after a later edit does not mark
+  // that edit as previewed.
+  const edits = useRef(0);
 
   useEffect(() => { logger.info('economy.admin.settings.mounted', { area }); }, [logger, area]);
 
@@ -154,26 +158,37 @@ export default function AreaForm({ area, title, keys, Form }) {
   const liveErrors = (s.resolved?.errors || []).filter((e) => mine(e.path));
   const shownErrors = result || errors.length ? errors : liveErrors;
 
-  const onChange = (next) => { setLocal(next); setDirty(true); setSaved(null); };
+  const onChange = (next) => { edits.current += 1; setLocal(next); setDirty(true); setSaved(null); };
 
+  const STALE = 'Someone saved since you started — reload.';
+
+  /** Draft the form as it is now → { value, current } (current: no edit landed meanwhile), or null. */
   const preview = async () => {
     setBusy('preview'); setRefusal(null);
-    logger.info('economy.admin.settings.preview', { area });
-    const r = await economyAdminApi.settings.draft(area, patchOf(local, keys));
+    const startedAt = edits.current;
+    logger.info('economy.admin.settings.preview', { area, baseRevision: s.revision });
+    const r = await economyAdminApi.settings.draft(area, patchOf(local, keys), s.revision);
     setBusy(null);
     if (!r.ok) {
       logger.warn('economy.admin.settings.preview.refused', { area, code: r.code });
-      setRefusal({ kind: 'other', message: r.message });
+      setRefusal(r.code === 'STALE_DRAFT' ? { kind: 'stale', message: STALE } : { kind: 'other', message: r.message });
       return null;
     }
-    setResult(r.value); setErrors(r.value.errors || []); setDirty(false);
-    logger.debug('economy.admin.settings.previewed', { area, valid: r.value.valid, changed: r.value.changed?.length ?? 0 });
-    return r.value;
+    const current = edits.current === startedAt;
+    setResult(r.value); setErrors(r.value.errors || []);
+    if (current) setDirty(false);
+    logger.debug('economy.admin.settings.previewed', { area, valid: r.value.valid, changed: r.value.changed?.length ?? 0, current });
+    return { value: r.value, current };
   };
 
   const save = async () => {
-    const drafted = dirty || !result ? await preview() : result;
-    if (!drafted) return;
+    let drafted = result;
+    if (dirty || !result) {
+      const p = await preview();
+      if (!p) return;
+      if (!p.current) { setRefusal({ kind: 'other', message: 'You edited while the preview ran. Preview again, then save.' }); return; }
+      drafted = p.value;
+    }
     if (!drafted.valid) { setRefusal({ kind: 'other', message: 'Fix the errors before saving.' }); return; }
     setBusy('save'); setRefusal(null);
     logger.info('economy.admin.settings.save', { area, changed: drafted.changed });
@@ -181,7 +196,7 @@ export default function AreaForm({ area, title, keys, Form }) {
     setBusy(null);
     if (!r.ok) {
       logger.warn('economy.admin.settings.save.refused', { area, code: r.code });
-      if (r.code === 'STALE_DRAFT') setRefusal({ kind: 'stale', message: 'Someone saved since you started — reload.' });
+      if (r.code === 'STALE_DRAFT') setRefusal({ kind: 'stale', message: STALE });
       else if (r.code === 'CONFIG_INVALID') { setErrors(r.details?.errors || []); setRefusal({ kind: 'other', message: r.message }); }
       else if (r.code === 'PRECONDITION') setRefusal({ kind: 'precondition', message: r.message });
       else setRefusal({ kind: 'other', message: r.message });
@@ -195,6 +210,7 @@ export default function AreaForm({ area, title, keys, Form }) {
   };
 
   const discard = async () => {
+    setConfirmDiscard(false);
     setBusy('discard');
     logger.info('economy.admin.settings.discard', { area });
     const r = await economyAdminApi.settings.discard();
@@ -250,7 +266,7 @@ export default function AreaForm({ area, title, keys, Form }) {
         ))}
 
         {result && (
-          <Stack gap="sm" aria-label="Preview">
+          <Stack component="section" gap="sm" aria-label="Preview">
             <Group gap="xs">
               <Text size="sm" fw={600}>Changes:</Text>
               {(result.changed || []).length === 0 ? <Text size="sm">none</Text>
@@ -269,9 +285,13 @@ export default function AreaForm({ area, title, keys, Form }) {
         <Group>
           <Button variant="default" onClick={preview} loading={busy === 'preview'} disabled={!!busy && busy !== 'preview'}>Preview</Button>
           <Button onClick={save} loading={busy === 'save'} disabled={!!busy && busy !== 'save'}>Save</Button>
-          <Button variant="subtle" color="red" onClick={discard} loading={busy === 'discard'} disabled={!(draft || result) || (!!busy && busy !== 'discard')}>Discard draft</Button>
+          <Button variant="subtle" color="red" onClick={() => setConfirmDiscard(true)} loading={busy === 'discard'} disabled={!(draft || result) || (!!busy && busy !== 'discard')}>Discard draft</Button>
           <Button variant="subtle" onClick={() => setHistory(true)}>History</Button>
         </Group>
+
+        <ConfirmModal opened={confirmDiscard} onClose={() => setConfirmDiscard(false)} onConfirm={discard}
+          title="Discard the draft?" confirmLabel="Discard"
+          message={`This discards every area's edits in the draft${draft?.areas?.length ? ` (${draft.areas.join(', ')})` : ''}, not only ${title}. The live settings stay as they are.`} />
 
         <HistoryDrawer opened={history} onClose={() => setHistory(false)} logger={logger}
           onRolledBack={(v, n) => {

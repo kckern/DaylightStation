@@ -15,7 +15,7 @@ import { STATUS as MARKET_STATUS } from './market.mjs';
  *   GET    /ledger?person&type&from&to&ref&cursor&limit   journal search, newest first
  *   GET    /ledger/:txnId
  *   GET    /settings                          live market block, revision, draft
- *   POST   /settings/draft    {area, patch}   edit one area of the draft → valid, errors, preview, changed
+ *   POST   /settings/draft    {area, patch, baseRevision?}   edit one area of the draft → valid, errors, preview, changed, live
  *   DELETE /settings/draft
  *   POST   /settings/save                     write the draft (history copy first)
  *   GET    /settings/history
@@ -91,9 +91,9 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
   /* ---- settings ---- */
   router.get('/settings', route(() => settings.get()));
   router.post('/settings/draft', route((req, { actor }) => {
-    const { area, patch } = req.body || {};
+    const { area, patch, baseRevision = null } = req.body || {};
     if (!area || !patch || typeof patch !== 'object') throw refusal('BAD_REQUEST', 'area and patch are required');
-    return settings.draft({ area, patch, actor });
+    return settings.draft({ area, patch, actor, baseRevision: str(baseRevision) });
   }));
   router.delete('/settings/draft', route(() => { settings.discard(); return { discarded: true }; }));
   router.post('/settings/save', route((req, { actor }) => settings.save({ actor })));

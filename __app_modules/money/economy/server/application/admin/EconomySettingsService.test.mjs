@@ -52,6 +52,17 @@ describe('EconomySettingsService', () => {
     expect(stored().areas).toEqual(['plumbing', 'money']);
     expect(svc.get().draft).toMatchObject({ stale: false, market: { quote_ttl_ms: 60000 } });
   });
+  it('an edit made against an older revision is refused STALE_DRAFT, and nothing is drafted', () => {
+    const { svc, writer, draftStore } = fakes();
+    expect(svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 90000 }, actor: 'grown-up', baseRevision: 'r1' }).changed).toEqual(['quote_ttl_ms']);
+    writer.bump();
+    draftStore.write.mockClear();
+    expect(() => svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 60000 }, actor: 'grown-up', baseRevision: 'r1' }))
+      .toThrow(expect.objectContaining({ code: 'STALE_DRAFT', details: { baseRevision: 'r1', revision: 'r2' } }));
+    expect(draftStore.write).not.toHaveBeenCalled();
+    // without a baseRevision the edit restarts from the live block, as before
+    expect(svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 60000 }, actor: 'grown-up' }).changed).toEqual(['quote_ttl_ms']);
+  });
   it('an invalid draft has no preview and cannot be saved', () => {
     const { svc, preview, writer } = fakes();
     const r = svc.draft({ area: 'store', patch: { offers: { x: { product: 'nope' } } }, actor: 'grown-up' });

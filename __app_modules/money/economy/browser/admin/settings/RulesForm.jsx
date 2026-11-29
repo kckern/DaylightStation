@@ -18,7 +18,7 @@ import { CHECK_AT, DAYS, DAY_TYPES, LIMIT_PERIODS, ON_FAIL } from './areas.js';
 const asList = (v) => (v == null ? [] : [].concat(v));
 const fromList = (l) => (!l || !l.length ? undefined : l.length === 1 ? l[0] : l);
 
-function Condition({ cond, setCond, path, ctx, depth }) {
+function Condition({ cond, setCond, path, ctx, depth, replace }) {
   const b = binder(cond, setCond, path);
   const currencies = Object.keys(ctx.currencies || {});
   const isAny = Array.isArray(cond.any);
@@ -27,7 +27,11 @@ function Condition({ cond, setCond, path, ctx, depth }) {
       {depth === 0 && (
         <SegmentedControl size="xs" value={isAny ? 'any' : 'all'} aria-label="Condition type"
           data={[{ value: 'all', label: 'All of these' }, { value: 'any', label: 'Any of' }]}
-          onChange={(v) => setCond(v === 'any' ? { any: [Object.fromEntries(Object.entries(cond).filter(([k]) => k !== 'any'))] } : (cond.any?.[0] || {}))} />
+          onChange={(v) => {
+            if (v === 'any') setCond({ any: [Object.fromEntries(Object.entries(cond).filter(([k]) => k !== 'any'))] });
+            // Back to "all of": every alternative is kept, each as its own condition.
+            else replace(cond.any?.length ? cond.any : [{}]);
+          }} />
       )}
       {isAny ? (
         <ListRows label="Any of" compact addLabel="Add alternative" newItem={{}} {...b('any')}>
@@ -102,7 +106,7 @@ function Policy({ p, setP, path, ctx, index }) {
         <MultiF label="Offer" data={Object.keys(ctx.offers || {})} {...appliesTo('offer')} />
       </Row>
       <ListRows label="When (all must hold)" compact addLabel="Add condition" newItem={{}} {...b('when')}>
-        {(c, setC, cp) => <Condition cond={c || {}} setCond={setC} path={cp} ctx={ctx} depth={0} />}
+        {(c, setC, cp, i, replace) => <Condition cond={c || {}} setCond={setC} path={cp} ctx={ctx} depth={0} replace={replace} />}
       </ListRows>
       <ListRows label="Limits" compact addLabel="Add limit" newItem={{ per: 'week', count: 1 }} {...b('limits')}>
         {(l, setL, lp) => <Limit limit={l || {}} setLimit={setL} path={lp} currencies={currencies} />}

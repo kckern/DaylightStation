@@ -43,6 +43,33 @@ export function parseThresholds(text) {
   });
 }
 
+const THRESHOLD = /^\s*\d+\s*:\s*\d+(\s*\+\s*\d+)?\s*$/;
+/** Whether every part of the text is a whole `rings:silver(+gems)`. */
+export const thresholdsComplete = (text) => String(text || '').split(',').filter((p) => p.trim()).every((p) => THRESHOLD.test(p));
+const sameThresholds = (a, b) => thresholdsText(a) === thresholdsText(b);
+
+/**
+ * The ring thresholds as text. Typing keeps its own text and writes the
+ * thresholds whenever the text is complete ("250:2, 5" is not yet); leaving
+ * the field writes what it can read.
+ */
+function ThresholdsInput({ value, onChange, label }) {
+  const [text, setText] = useState(thresholdsText(value));
+  // Thresholds changed from outside (a revision loaded): show them.
+  useEffect(() => {
+    setText((t) => (sameThresholds(parseThresholds(t), value) ? t : thresholdsText(value)));
+  }, [value]);
+  return (
+    <TextInput size="xs" aria-label={label} description="rings:silver(+gems), …" value={text}
+      onChange={(e) => {
+        const t = e.currentTarget.value;
+        setText(t);
+        if (thresholdsComplete(t) && !sameThresholds(parseThresholds(t), value)) onChange(parseThresholds(t));
+      }}
+      onBlur={() => { const parsed = parseThresholds(text); if (!sameThresholds(parsed, value)) onChange(parsed); setText(thresholdsText(parsed)); }} />
+  );
+}
+
 /** `{percent}` | `{silver}` | null as a mode select and a number. */
 function MakeupInput({ value, onChange, label, inherit = false }) {
   const mode = value?.percent != null ? 'percent' : value?.silver != null ? 'silver' : 'none';
@@ -77,7 +104,13 @@ function RuleRow({ rule, setRule, remove, kinds }) {
         <Select size="xs" w={150} aria-label={`${rule.id} kind`} data={kinds} value={rule.kind} allowDeselect={false} onChange={(k) => set('kind', k)} />
         {matchKey && (
           <TextInput size="xs" mt={4} aria-label={`${rule.id} ${matchKey}`} placeholder={matchKey} value={rule.match?.[matchKey] ?? ''}
-            onChange={(e) => set('match', { ...(rule.match || {}), [matchKey]: e.currentTarget.value })} />
+            onChange={(e) => {
+              // An empty field removes the key, so the server names it as missing.
+              const match = { ...(rule.match || {}) };
+              const v = e.currentTarget.value;
+              if (v === '') delete match[matchKey]; else match[matchKey] = v;
+              set('match', match);
+            }} />
         )}
       </Table.Td>
       <Table.Td>
@@ -95,8 +128,7 @@ function RuleRow({ rule, setRule, remove, kinds }) {
               <NumberInput size="xs" w={80} aria-label={`${rule.id} rings`} min={1} value={rule.rate?.rings ?? 1} onChange={(v) => set('rate', { ...(rule.rate || {}), rings: Number(v) || 1 })} />
               <Text size="xs">rings</Text>
             </Group>
-            <TextInput size="xs" aria-label={`${rule.id} thresholds`} description="rings:silver(+gems), …" value={thresholdsText(rule.thresholds)}
-              onChange={(e) => set('thresholds', parseThresholds(e.currentTarget.value))} />
+            <ThresholdsInput label={`${rule.id} thresholds`} value={rule.thresholds} onChange={(t) => set('thresholds', t)} />
           </Stack>
         )}
       </Table.Td>
