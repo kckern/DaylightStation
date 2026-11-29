@@ -18,6 +18,8 @@ keep:
   - __backend/assets/fonts/kongtext/kongtext.ttf
   - __docs/assets/branding/Gabarito-VariableFont_wght.ttf
   - frontend/public/favicon.ico
+  # The Garmin watch app's launcher icon (103 bytes): the Connect IQ build needs it in resources/.
+  - _extensions/garmin-remote/resources/drawables/icon.png
   - frontend/public/icon-192.png
   - frontend/public/icon-512.png
   - frontend/public/apple-touch-icon.png
