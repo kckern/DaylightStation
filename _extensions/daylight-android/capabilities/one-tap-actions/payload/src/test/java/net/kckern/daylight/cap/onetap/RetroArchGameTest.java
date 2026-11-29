@@ -103,4 +103,13 @@ public class RetroArchGameTest {
         assertFalse(RetroArchGame.supported("gamegear"));
         assertFalse(RetroArchGame.supported(null));
     }
+
+    @Test public void the64BitBuildGetsItsOwnCoresAndConfig() {
+        java.util.Map<String, String> x = RetroArchGame.of("snes:a.sfc").extras("com.retroarch.aarch64");
+        assertEquals("/storage/emulated/0/Games/SNES/a.sfc", x.get("ROM"));
+        assertEquals("/data/user/0/com.retroarch.aarch64/cores/snes9x_libretro_android.so", x.get("LIBRETRO"));
+        assertEquals("/storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg", x.get("CONFIGFILE"));
+        assertEquals(RetroArchGame.of("snes:a.sfc").extras(), RetroArchGame.of("snes:a.sfc").extras("com.retroarch.ra32"));
+        assertThrows(IllegalArgumentException.class, () -> RetroArchGame.of("snes:a.sfc").extras("com.other"));
+    }
 }

@@ -22,10 +22,13 @@ import android.widget.Toast;
  *
  * Not exported: only this app, and the shortcuts it pinned (which the launcher starts as
  * this app), reach it. Only the three extras RetroArch reads are passed on, to RetroArch's
- * game activity alone.
+ * game activity alone. The RetroArch is the build whose folder the LIBRETRO extra names
+ * (com.retroarch.ra32 or com.retroarch.aarch64), so a shortcut starts the build its core
+ * path was made for; a shortcut with neither starts ra32.
  */
 public final class GameLaunchActivity extends Activity {
     static final String RETROARCH = "com.retroarch.ra32";
+    static final String[] RETROARCHES = { RETROARCH, "com.retroarch.aarch64" };
     static final String GAME_ACTIVITY = "com.retroarch.browser.retroactivity.RetroActivityFuture";
     static final String[] EXTRAS = { "ROM", "LIBRETRO", "CONFIGFILE" };
     private static final String PREFS = "daylight.games";
@@ -47,13 +50,14 @@ public final class GameLaunchActivity extends Activity {
         if (rom == null || rom.isEmpty()) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean sameGame = sameGame(prefs.getString(LAST, null), rom);
-        Intent game = new Intent(Intent.ACTION_MAIN).setClassName(RETROARCH, GAME_ACTIVITY);
+        String retroArch = retroArchFor(from.getStringExtra("LIBRETRO"));
+        Intent game = new Intent(Intent.ACTION_MAIN).setClassName(retroArch, GAME_ACTIVITY);
         for (String key : EXTRAS) {
             String v = from.getStringExtra(key);
             if (v != null) game.putExtra(key, v);
         }
         if (game.resolveActivity(getPackageManager()) == null) {
-            Toast.makeText(this, "RetroArch (" + RETROARCH + ") is not installed", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "RetroArch (" + retroArch + ") is not installed", Toast.LENGTH_LONG).show();
             return;
         }
         if (sameGame) {
@@ -61,11 +65,19 @@ public final class GameLaunchActivity extends Activity {
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         } else {
             ActivityManager am = getSystemService(ActivityManager.class);
-            if (am != null) am.killBackgroundProcesses(RETROARCH);
+            if (am != null) am.killBackgroundProcesses(retroArch);
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
         startActivity(game);
         prefs.edit().putString(LAST, rom).apply();
+    }
+
+    /** The RetroArch build whose private folder the core path is in; ra32 for any other. Pure. */
+    static String retroArchFor(String libretro) {
+        for (String pkg : RETROARCHES) {
+            if (libretro != null && libretro.startsWith("/data/user/0/" + pkg + "/")) return pkg;
+        }
+        return RETROARCH;
     }
 
     /** Whether the game asked for is the one this activity started last. Pure. */

@@ -17,4 +17,11 @@ public class GameLaunchActivityTest {
         assertArrayEquals(new String[] { "ROM", "LIBRETRO", "CONFIGFILE" }, GameLaunchActivity.EXTRAS);
         assertEquals("com.retroarch.ra32", GameLaunchActivity.RETROARCH);
     }
+
+    @Test public void theBuildIsTheOneTheCorePathBelongsTo() {
+        assertEquals("com.retroarch.aarch64", GameLaunchActivity.retroArchFor("/data/user/0/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+        assertEquals("com.retroarch.ra32", GameLaunchActivity.retroArchFor("/data/user/0/com.retroarch.ra32/cores/snes9x_libretro_android.so"));
+        assertEquals("com.retroarch.ra32", GameLaunchActivity.retroArchFor("/data/user/0/com.evil/cores/x.so"));
+        assertEquals("com.retroarch.ra32", GameLaunchActivity.retroArchFor(null));
+    }
 }

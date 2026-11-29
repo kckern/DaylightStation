@@ -369,7 +369,7 @@ characters.
 | `media:<contentId>` | Plays that household item natively (`media-service`) |
 | `player:[target]` | Opens Now playing (`media-service`): `player:` on the last target it showed, `player:local` on this phone, `player:<device id>` as the remote for that screen (`player:office-tv`). The phone's `actions.14` is `now-playing\|Now playing\|play\|player:` |
 | `api:/api/...` | Sends an empty `POST` to that backend path and shows the outcome |
-| `game:<system>:<rom file>` | Starts RetroArch (`com.retroarch.ra32`) on `/sdcard/Games/<folder>/<rom file>` with that system's core (nes, snes, genesis, gb, gbc, gba; `RetroArchGame.java`). A game downloaded in the Games tab is a game action too, made by the app, never a settings line (see "Games tab" below). A pinned game shortcut goes to the shell's `GameLaunchActivity` (no window), which starts RetroArch, with the game's box art from `Android/data/<package>/files/boxart/<id>.jpg` (or `.png`, `.webp`) as its icon. Used by the game tablet (`__docs/runbooks/android/game-tablet.md`) |
+| `game:<system>:<rom file>` | Starts RetroArch (the buildbot's `com.retroarch.ra32`, or `com.retroarch.aarch64` where that is the one installed) on `/sdcard/Games/<folder>/<rom file>` with that system's core (nes, snes, genesis, gb, gbc, gba; `RetroArchGame.java`). A game downloaded in the Games tab is a game action too, made by the app, never a settings line (see "Games tab" below). A pinned game shortcut goes to the shell's `GameLaunchActivity` (no window), which starts RetroArch, with the game's box art from `Android/data/<package>/files/boxart/<id>.jpg` (or `.png`, `.webp`) as its icon. Used by the game tablet (`__docs/runbooks/android/game-tablet.md`) |
 | `location:share` | A placeholder. A tap shows "Location sharing is not built yet" and does nothing else; `GET /actions` marks it `placeholder: true`. See "On my way" below |
 
 Long-press Daylight for four shortcuts. **Journal voice** and **Meal voice** open
@@ -406,9 +406,18 @@ as the action's id and its outcome.
 
 ### Games tab
 
-A device with RetroArch (`com.retroarch.ra32`) installed, or with a `game:` action, has a
-Games tab in the bottom bar (the rail in a wide window), after Play; the game tablet has it,
-the phone has not. It lists the household's game library (`GET /api/v1/emulator/library`) on the
+A device with RetroArch installed (the buildbot's 32-bit `com.retroarch.ra32`, or its 64-bit
+`com.retroarch.aarch64` on a phone whose CPU runs 64-bit code only, such as a Snapdragon 8
+Gen 3), or with a `game:` action, has a Games tab in the bottom bar (the rail in a wide
+window), after Play. A game starts in the first of the two that is installed; a pinned
+game shortcut starts the build its core path was made for.
+
+Downloaded ROMs are `roms/<system>/<game id>.<ext>` in this app's external files folder up to
+Android 10 (the game tablet). From Android 11 no other app can read that folder, so they go
+to `Download/Daylight/roms/` in shared storage instead: the app creates and deletes its own
+files there without a permission, and RetroArch (targetSdk 28, storage granted at install
+with `adb install -g`) reads them. Covers stay in the app's own folder. A reinstall that
+changes the signing key leaves the old files there unowned; delete them by hand. It lists the household's game library (`GET /api/v1/emulator/library`) on the
 systems RetroArch here has a core for (nes, snes, genesis, gb, gbc, gba; others, such as
 n64 or gamegear, are left out), grouped by system, as tiles of box art (two across in a
 compact window, five on the tablet in landscape; the art is fitted whole, never cropped). The `game:`

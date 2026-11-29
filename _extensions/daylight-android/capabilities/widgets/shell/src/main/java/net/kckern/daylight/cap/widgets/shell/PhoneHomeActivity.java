@@ -1041,11 +1041,13 @@ public class PhoneHomeActivity extends Activity {
      */
     private boolean gamesOnDevice() {
         if (retroArchInstalled == null) {
-            try {
-                getPackageManager().getPackageInfo(RETROARCH, 0);
-                retroArchInstalled = true;
-            } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
-                retroArchInstalled = false;
+            retroArchInstalled = false;
+            for (String pkg : RETROARCH) {
+                try {
+                    getPackageManager().getPackageInfo(pkg, 0);
+                    retroArchInstalled = true;
+                    break;
+                } catch (android.content.pm.PackageManager.NameNotFoundException absent) { /* the next */ }
             }
         }
         if (retroArchInstalled) return true;
@@ -1062,8 +1064,8 @@ public class PhoneHomeActivity extends Activity {
         return false;
     }
 
-    /** The RetroArch build the game actions start (RetroArchGame.PACKAGE in the payload). */
-    private static final String RETROARCH = "com.retroarch.ra32";
+    /** The RetroArch builds the game actions start (RetroArchGame.PACKAGES in the payload). */
+    private static final String[] RETROARCH = { "com.retroarch.ra32", "com.retroarch.aarch64" };
     /** Asked once per activity: installing RetroArch while the app is open shows on the next open. */
     private Boolean retroArchInstalled;
 

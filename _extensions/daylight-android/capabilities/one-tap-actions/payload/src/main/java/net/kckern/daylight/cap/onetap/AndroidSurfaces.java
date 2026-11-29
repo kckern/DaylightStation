@@ -133,11 +133,31 @@ final class AndroidSurfaces implements SurfaceSink {
         if (!pins.disable.isEmpty()) m.disableShortcuts(pins.disable, "This action is no longer set up");
     }
 
-    @Override public java.io.File gameFilesDir() { return context.getExternalFilesDir(null); }
+    /**
+     * Where downloaded games go (roms/<system>/ under it). Up to Android 10, this app's own
+     * external files folder. From Android 11 no other app may read that folder, RetroArch
+     * included, so the games go to Download/Daylight, in shared storage, where this app
+     * creates and deletes its own files without a permission and RetroArch (targetSdk 28,
+     * storage granted) reads them.
+     */
+    @Override public java.io.File gameFilesDir() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Daylight");
+        }
+        return context.getExternalFilesDir(null);
+    }
+
+    /** The RetroArch build installed here, in RetroArchGame.PACKAGES order; null when none is. */
+    private String retroArch() {
+        for (String pkg : RetroArchGame.PACKAGES) {
+            if (new Intent().setClassName(pkg, RetroArchGame.ACTIVITY).resolveActivity(context.getPackageManager()) != null) return pkg;
+        }
+        return null;
+    }
 
     @Override public void launch(Action game) {
-        if (new Intent().setClassName(RetroArchGame.PACKAGE, RetroArchGame.ACTIVITY).resolveActivity(context.getPackageManager()) == null) {
-            throw new UnsupportedException("RetroArch (" + RetroArchGame.PACKAGE + ") is not installed");
+        if (retroArch() == null) {
+            throw new UnsupportedException("RetroArch (" + String.join(" or ", RetroArchGame.PACKAGES) + ") is not installed");
         }
         context.startActivity(gameIntent(game).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
@@ -153,8 +173,9 @@ final class AndroidSurfaces implements SurfaceSink {
     private Intent gameIntent(Action game) {
         // A downloaded game's ROM is checked to be inside this app's own roms folder.
         RetroArchGame g = RetroArchGame.forAction(game.value, gameFilesDir());
+        String pkg = retroArch();
         Intent intent = new Intent(Intent.ACTION_MAIN).setClassName(context, GAME_LAUNCHER);
-        for (Map.Entry<String, String> e : g.extras().entrySet()) intent.putExtra(e.getKey(), e.getValue());
+        for (Map.Entry<String, String> e : g.extras(pkg == null ? RetroArchGame.PACKAGE : pkg).entrySet()) intent.putExtra(e.getKey(), e.getValue());
         return intent;
     }
 

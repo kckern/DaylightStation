@@ -49,6 +49,9 @@ camera included: revoke CAMERA again after installing that way.
 one.** The Play build targets SDK 36 and can't be granted storage access, so it can't read
 `/sdcard/RetroArch` or `/sdcard/Games`. Install with
 `adb install -g RetroArch_ra32.apk` (`buildbot.libretro.com/stable/<version>/android/`).
+A phone whose CPU has no 32-bit mode (`getprop ro.product.cpu.abilist` is only `arm64-v8a`)
+takes `RetroArch_aarch64.apk` (`com.retroarch.aarch64`) from the same folder instead; the
+Daylight app starts whichever is installed.
 
 **Cores** go into RetroArch's private folder, which ADB can't write, so they come from
 the in-app **Online Updater → Core Downloader**: FCEUmm, Snes9x (the plain "Snes9x", not

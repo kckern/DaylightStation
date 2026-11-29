@@ -12,7 +12,7 @@ abis: []
 # Somebody's own device: neither the control API nor the lifeline listens. The inbox token
 # (Play on, Keep) is this device's own entry in the private tokens file.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 11, versionName: "0.1-gametab.11" }
+shell: { versionCode: 12, versionName: "0.1-gametab.12" }
 # The household site's host, so an https link to it can open in the app. Private.
 appLinks: { host: "{gametab_link_host}" }
 theme: { mode: system }

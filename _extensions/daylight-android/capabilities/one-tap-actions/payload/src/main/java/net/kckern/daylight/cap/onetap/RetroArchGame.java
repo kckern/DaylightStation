@@ -8,8 +8,11 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * A game: action, "<system>:<rom file>", as the start of RetroArch (the buildbot's 32-bit
- * build, com.retroarch.ra32) on that ROM with that system's core. Pure.
+ * A game: action, "<system>:<rom file>", as the start of RetroArch on that ROM with that
+ * system's core. Pure. RetroArch is the buildbot's build, never the Play Store one: the
+ * 32-bit com.retroarch.ra32 (the game tablet) or, where the CPU runs 64-bit code only (a
+ * phone with a Snapdragon 8 Gen 3 or later), com.retroarch.aarch64. Its cores and config
+ * live under its own package, so the extras are made for the one installed (extras(pkg)).
  *
  * A configured line names a ROM in /sdcard/Games/<folder>. A game downloaded from the
  * household's library (DownloadedGames) is "<system>:<absolute path>", a file under
@@ -23,10 +26,11 @@ import java.util.regex.Pattern;
  */
 final class RetroArchGame {
     static final String PACKAGE = "com.retroarch.ra32";
+    /** The builds a game may start in, in the order they are preferred. */
+    static final java.util.List<String> PACKAGES = java.util.Collections.unmodifiableList(
+            java.util.Arrays.asList(PACKAGE, "com.retroarch.aarch64"));
     static final String ACTIVITY = "com.retroarch.browser.retroactivity.RetroActivityFuture";
     private static final String GAMES = "/storage/emulated/0/Games/";
-    private static final String CORES = "/data/user/0/" + PACKAGE + "/cores/";
-    private static final String CONFIG = "/storage/emulated/0/Android/data/" + PACKAGE + "/files/retroarch.cfg";
 
     /** system -> { ROM folder, core }. */
     private static final Map<String, String[]> SYSTEMS;
@@ -105,12 +109,16 @@ final class RetroArchGame {
 
     String activity() { return ACTIVITY; }
 
-    /** The string extras RetroArch reads at start. */
-    Map<String, String> extras() {
+    /** The string extras the 32-bit RetroArch reads at start. */
+    Map<String, String> extras() { return extras(PACKAGE); }
+
+    /** The string extras that RetroArch build reads at start: its own cores and config. */
+    Map<String, String> extras(String pkg) {
+        if (!PACKAGES.contains(pkg)) throw new IllegalArgumentException("game: not a RetroArch build games start in");
         Map<String, String> x = new LinkedHashMap<>();
         x.put("ROM", romPath);
-        x.put("LIBRETRO", CORES + core + "_libretro_android.so");
-        x.put("CONFIGFILE", CONFIG);
+        x.put("LIBRETRO", "/data/user/0/" + pkg + "/cores/" + core + "_libretro_android.so");
+        x.put("CONFIGFILE", "/storage/emulated/0/Android/data/" + pkg + "/files/retroarch.cfg");
         return x;
     }
 }
