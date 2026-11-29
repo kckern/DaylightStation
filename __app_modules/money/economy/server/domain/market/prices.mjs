@@ -145,7 +145,12 @@ export function evaluateSource(id, ctx, stack = []) {
     default:
       throw new PriceError('UNKNOWN_SOURCE', `source ${id} has unknown kind ${s.kind}`);
   }
-  if (Array.isArray(s.clamp)) value = Math.min(Math.max(value, s.clamp[0]), s.clamp[1]);
+  // A clamp may be one-sided: [min, null] or [null, max].
+  if (Array.isArray(s.clamp)) {
+    const [lo, hi] = s.clamp;
+    if (lo != null) value = Math.max(value, lo);
+    if (hi != null) value = Math.min(value, hi);
+  }
   if (!Number.isFinite(value)) throw new PriceError('BAD_FORMULA', `source ${id} produced no number`);
   return { source: id, value, unit, at, inputs };
 }

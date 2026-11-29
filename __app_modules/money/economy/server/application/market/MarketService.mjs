@@ -531,6 +531,7 @@ export class MarketService {
 
   /** Free entitlement granted by a parent (no coins move; recorded as an override). */
   async grantFree({ person, product, units, authorizedBy, note }) {
+    this.#ledger.assertWritable(); // time granted while the market is off would sit unused
     const id = this.#newId('ent');
     const e = { id, owner: person, product, offer: null, kind: this.#cfg().products[product]?.kind, units, remaining: units, escrowLeft: 0, price: { currency: null, amount: 0 }, state: 'active', createdAt: new Date(this.#now()).toISOString(), expiresAt: null, free: true, grantedBy: authorizedBy, note };
     await this.#store().updateState(ENT, (s) => ({ ...s, [id]: e }));

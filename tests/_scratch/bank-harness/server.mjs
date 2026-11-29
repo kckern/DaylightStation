@@ -22,8 +22,17 @@ for (const o of Object.values(market.offers || {})) o.policies = (o.policies || 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bank-harness-'));
 const PEOPLE = { 'kid-one': 'Robin', 'kid-two': 'Sam', 'grown-up': 'Parent' };
 const printed = [];
+// The Admin's settings editor writes a real config file: a temp copy, never the household's.
+const configFile = path.join(dir, 'economy-config.yml');
+fs.writeFileSync(configFile, `# harness copy of the household economy config\nledger: journal\n${yaml.dump({ market: { ...market, parents: ['grown-up'] } })}`);
+let economyConfig = yaml.load(fs.readFileSync(configFile, 'utf8'));
 const rt = createMarketRuntime({
-  configService: { getHouseholdAppConfig: (_h, app) => (app === 'economy' ? { market: { ...market, parents: ['grown-up'] } } : null), getHouseholdPath: (rel) => path.join(dir, rel) },
+  configService: {
+    getHouseholdAppConfig: (_h, app) => (app === 'economy' ? economyConfig : null),
+    reloadHouseholdAppConfig: (_h, app) => { if (app === 'economy') economyConfig = yaml.load(fs.readFileSync(configFile, 'utf8')); return economyConfig; },
+    getHouseholdAppConfigPath: () => configFile,
+    getHouseholdPath: (rel) => path.join(dir, rel),
+  },
   logger: { info() {}, warn: (e, d) => console.warn('warn', e, JSON.stringify(d)), error: (e, d) => console.error('error', e, JSON.stringify(d)), debug() {} },
   timezone: 'America/Los_Angeles',
 });
@@ -35,6 +44,14 @@ rt.bind({
   identityRelay: relay,
 });
 rt.quotes.pollOnce();
+rt.bindAdmin({
+  earnRules: { describe: async () => ({ ruleset: { revision: 1, rules: [], makeup: {} }, kinds: [] }), replace: async ({ doc, actorId }) => ({ ...doc, by: actorId }), history: async () => [] },
+  weekOwed: async (person) => ({ silver: person === 'kid-one' ? 60 : 30 }),
+  ledgerStore: () => process.env.LEDGER_STORE || 'journal', // LEDGER_STORE=per-user shows the deployed state's banners
+  gamesConfig: () => ({ arcade_sessions: { mode: 'observe-only' } }),
+  emulatorSettings: () => ({ paidPlay: false }),
+  fitnessNav: () => [],
+});
 
 const seed = async (person, currency, amount, tranche = 'earned') => rt.ledger.post({ type: 'payout', ref: `seed:${person}:${currency}`, authorizedBy: { kind: 'system', job: 'harness' },
   lines: [{ account: houseId('mint', currency), delta: -amount }, { account: walletId(person, currency), delta: amount, tranche }] });
@@ -47,4 +64,6 @@ app.use(express.json());
 app.post('/__touch', (req, res) => res.json({ expected: relay.fn ? relay.fn({ userId: req.body.userId, at: Date.now() }) : false }));
 app.get('/__printed', (_req, res) => res.json(printed));
 app.use('/api/v1/economy/market', rt.router);
+// The Admin API as a signed-in admin (the real app puts it behind the admin permission gate).
+app.use('/api/v1/admin/economy', (req, _res, next) => { req.user = { id: 'grown-up' }; next(); }, rt.adminRouter);
 app.listen(PORT, '127.0.0.1', () => console.log(`market harness API on ${PORT}, data ${dir}`));

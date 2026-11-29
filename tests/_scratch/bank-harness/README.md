@@ -13,3 +13,23 @@ node_modules/.bin/vite --config tests/_scratch/bank-harness/vite.harness.config.
 node tests/_scratch/shoot-bank.mjs                                     # drives door → buy → week → cash out → grown-up
 ```
 PNGs land in `tests/_scratch/out/bank/`. Stop both servers afterwards.
+
+## Economy Admin
+
+The same servers also serve the real Admin economy pages inside the real
+`AdminLayout` (header, nav, `Admin.scss`) at `/admin/economy/*`, against the real
+admin API (`rt.adminRouter`, mounted as a fake signed-in admin `grown-up`; the
+real app puts it behind the admin permission gate). The settings editor writes
+a temp copy of the household economy config (`economy-config.yml` in the temp
+dir), never the household's own; earn rules are a stub with no rules.
+
+```
+node tests/_scratch/shoot-economy-admin.mjs            # tour + price + correct + why
+ONLY=price,correct node tests/_scratch/shoot-economy-admin.mjs
+```
+Flows: tour of every page; a Store price factor edited, previewed and saved,
+then the Bank catalogue price checked; an adjust correction applied and undone
+with the balance checked each way; the Why table with a trace opened. Prints
+`no errors` or the failures (page errors, console errors, 5xx responses). PNGs
+land in `tests/_scratch/out/economy-admin/`. Vite runs without a watcher:
+restart it after editing pages.

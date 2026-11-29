@@ -710,6 +710,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/personal/gratitude/server/print-presentation.mjs': 'application',
   '__app_modules/personal/gratitude/browser/public.mjs': null,
   '__app_modules/money/economy/browser/public.mjs': null,
+  '__app_modules/money/economy/browser/admin.mjs': null,
   '__app_modules/personal/gratitude/browser/admin.mjs': null,
   '__app_modules/personal/gratitude/browser/assets.mjs': null,
   '__capabilities/household-identity/server/public.mjs': 'application',

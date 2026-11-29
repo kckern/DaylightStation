@@ -14,6 +14,18 @@ const MAP = {
   convert: ['conversion', 'mint', 'earned'],
 };
 
+/**
+ * Who a legacy entry was authorized by. A payout an Admin correction batch
+ * made (`meta.correction`, PayoutService.settle) names the grown-up, the
+ * batch and the school week it paid for, so the batch can find its own
+ * transactions and the week's paid figure counts them in that week.
+ */
+function authorizedByOf(txn) {
+  const c = txn.meta?.correction;
+  if (c?.batch) return { kind: 'admin', person: c.actor ?? null, batch: c.batch, week: c.week ?? null, job: 'economy', source: txn.source || null };
+  return { kind: 'system', job: 'economy', source: txn.source || null };
+}
+
 export function legacyToJournalSpec(userId, txn, { trancheBalances = {}, spendOrder } = {}) {
   const currency = txn.currency || 'silver';
   const [type, house, tranche] = MAP[txn.kind] || ['adjust', 'adjust', 'earned'];
@@ -44,7 +56,7 @@ export function legacyToJournalSpec(userId, txn, { trancheBalances = {}, spendOr
   return {
     id: txn.id, at: txn.at, type,
     ref: `legacy:${userId}:${txn.id}`,
-    authorizedBy: { kind: 'system', job: 'economy', source: txn.source || null },
+    authorizedBy: authorizedByOf(txn),
     lines,
     meta: { legacy: { ...txn, currency } },
   };

@@ -116,7 +116,8 @@ export class MarketLedger {
       throw new MarketError('NOT_REVERSIBLE', `Undo this through its ${stateful || t.type} (refund, void or dissolve), not a reversal.`);
     }
     const r = reversalOf(t, { id: undefined, at: new Date(this.now()).toISOString(), authorizedBy, note }, currencyTable(this.config().config));
-    return this.post({ ...r, id: undefined });
+    // reversalOf returns a built txn (authorized_by); post takes a spec (authorizedBy).
+    return this.post({ type: r.type, ref: r.ref, lines: r.lines, links: r.links, note: r.note, authorizedBy });
   }
 
   /** Integrity problems over the whole journal (spec §15). */

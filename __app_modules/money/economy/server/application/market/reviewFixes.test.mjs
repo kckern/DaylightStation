@@ -122,6 +122,15 @@ describe('I7/I10 approvals and reversals', () => {
     const { txn } = await t.market.purchase({ person: 'k1', quote: q, intentId: 'v1', authorizedBy: fp('k1') });
     await expect(t.ledger.reverse(txn.id, { authorizedBy: { kind: 'parent', person: 'mom' } })).rejects.toMatchObject({ code: 'NOT_REVERSIBLE' });
   });
+
+  it('a plain payout reverses into its exact negation', async () => {
+    const t = setup();
+    await t.fund('k1', 'silver', 20);
+    const paid = t.ledger.transactions()[0];
+    const { txns: [r] } = await t.ledger.reverse(paid.id, { authorizedBy: { kind: 'parent', person: 'mom' }, note: 'double paid' });
+    expect(r).toMatchObject({ type: 'reversal', ref: `reverse:${paid.ref}`, links: { reverses: paid.id }, note: 'double paid', authorized_by: { kind: 'parent', person: 'mom' } });
+    expect(t.ledger.balance(walletId('k1', 'silver'))).toBe(0);
+  });
 });
 
 describe('I9 parent proof', () => {

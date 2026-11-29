@@ -10,10 +10,18 @@ import {
   IconUsers, IconDevices,
   IconPlugConnected, IconClock, IconFileCode,
   IconRobot, IconDeviceGamepad2, IconBroadcast, IconPhoto, IconBell, IconPrinter,
-  IconChecklist, IconHistory, IconBooks, IconShieldHalf, IconMusic
+  IconChecklist, IconHistory, IconBooks, IconShieldHalf, IconMusic,
+  IconBuildingBank, IconMoodKid, IconHourglass, IconListDetails, IconAdjustmentsHorizontal,
+  IconArrowBackUp, IconHelpCircle, IconRocket
 } from '@tabler/icons-react';
 
-const navSections = [
+/** A section's overview (`exact`) is active only on its own path, not under its children. */
+export function isNavItemActive(item, pathname) {
+  if (item.exact) return pathname === item.to || pathname === `${item.to}/`;
+  return pathname.startsWith(item.to);
+}
+
+export const navSections = [
   {
     label: 'CONTENT',
     items: [
@@ -34,6 +42,19 @@ const navSections = [
       { label: 'Finance', icon: IconCoin, to: '/admin/apps/finance' },
       { label: 'Gratitude', icon: IconHeart, to: '/admin/apps/gratitude' },
       { label: 'Shopping', icon: IconShoppingCart, to: '/admin/apps/shopping' },
+    ]
+  },
+  {
+    label: 'ECONOMY',
+    items: [
+      { label: 'Overview', icon: IconBuildingBank, to: '/admin/economy', exact: true },
+      { label: 'Kids', icon: IconMoodKid, to: '/admin/economy/kids' },
+      { label: 'Waiting', icon: IconHourglass, to: '/admin/economy/waiting' },
+      { label: 'Ledger', icon: IconListDetails, to: '/admin/economy/ledger' },
+      { label: 'Settings', icon: IconAdjustmentsHorizontal, to: '/admin/economy/settings' },
+      { label: 'Corrections', icon: IconArrowBackUp, to: '/admin/economy/corrections' },
+      { label: 'Why', icon: IconHelpCircle, to: '/admin/economy/why' },
+      { label: 'Rollout', icon: IconRocket, to: '/admin/economy/rollout' },
     ]
   },
   {
@@ -130,11 +151,12 @@ function AdminNav({ opened, onDismiss }) {
             {section.label}
           </Text>
           {section.items.map(item => {
-            const isActive = location.pathname.startsWith(item.to);
+            const isActive = isNavItemActive(item, location.pathname);
             return (
               <NavLink
                 key={item.to}
                 component={RouterNavLink}
+                end={!!item.exact}
                 to={item.to}
                 label={
                   <Text size="13px" fw={isActive ? 500 : 400} ff="var(--admin-font-body)">

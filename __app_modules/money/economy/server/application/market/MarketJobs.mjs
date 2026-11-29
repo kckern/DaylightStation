@@ -5,7 +5,7 @@
  * catches up on the next tick.
  */
 export class MarketJobs {
-  #ledger; #market; #money; #savings; #intents; #logger; #events; #scheduler; #calendar; #bank; #isParent; #cancels = []; #running = false;
+  #ledger; #market; #money; #savings; #intents; #logger; #events; #scheduler; #calendar; #bank; #isParent; #lastIntegrity = null; #cancels = []; #running = false;
 
   /** scheduler: IApplicationScheduler ({ every(ms, task) → cancel, after(ms, task) → cancel }) */
   constructor({ ledger, market, money, savings, intents, scheduler = null, calendar = null, bank = null, isParent = null, logger = null, events = null }) {
@@ -124,8 +124,19 @@ export class MarketJobs {
     return cal.weekCloseMs(this.#ledger.now()) - 7 * 86400000;
   }
 
+  /**
+   * The last integrity result without running the check again (the overview
+   * reads this; the hourly job and `integrity()` refresh it). Runs once when
+   * nothing has been checked yet.
+   */
+  lastIntegrity() {
+    if (!this.#lastIntegrity) this.integrity();
+    return this.#lastIntegrity;
+  }
+
   integrity() {
     const problems = this.#ledger.integrity({ escrowExpected: this.#expectedEscrow() });
+    this.#lastIntegrity = { problems, checkedAt: new Date(this.#ledger.now()).toISOString() };
     if (problems.length) {
       this.#logger?.error?.('economy.integrity.mismatch', { count: problems.length, problems: problems.slice(0, 20) });
       this.#events?.publish?.('economy.integrity.mismatch', { count: problems.length });

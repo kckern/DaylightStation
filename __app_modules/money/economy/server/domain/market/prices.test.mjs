@@ -36,6 +36,17 @@ describe('price sources', () => {
     expect(f.inputs).toEqual({ spy: 500, base: 1 });
     expect(feedsOf('fund', sources)).toEqual(['spy']);
   });
+  it('a one-sided clamp bounds only its side', () => {
+    const one = (clamp, median) => evaluateSource('x', ctx({
+      sources: { x: { kind: 'formula', expr: '0.02 * earnings.median_weekly_silver', clamp } },
+      facts: { earnings: { median_weekly_silver: median } },
+    })).value;
+    expect(one([0.5, null], 10)).toBe(0.5);
+    expect(one([0.5, null], 500)).toBe(10);
+    expect(one([null, 2], 10)).toBe(0.2);
+    expect(one([null, 2], 500)).toBe(2);
+    expect(one([null, null], 500)).toBe(10);
+  });
   it('rejects loops, unknowns and bad syntax', () => {
     expect(() => evaluateSource('loopA', ctx())).toThrow(PriceError);
     expect(() => evaluateSource('nope', ctx())).toThrow(/unknown price source/);
