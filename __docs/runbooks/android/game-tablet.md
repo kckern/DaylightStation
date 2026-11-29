@@ -122,12 +122,24 @@ again. Touch and hold a row for Play now and Remove from this tablet (which dele
 and cover; battery saves in `/sdcard/RetroArch/saves` stay). No adb is needed. A game added
 to the library at home shows in the tab the next time it is opened.
 
-The older form still works: a `game:<system>:<rom file>` line in `devices/gametab.yml`
-(`RetroArchGame.java`: system to `/sdcard/Games` folder and core) is listed in its system
-as "Set up on this tablet", with its icon art from `files/boxart/<action id>.jpg`, which
-adb can write. Sonic is one (`actions.15`), so the library's own Sonic the Hedgehog is
-listed beside it and could be downloaded as a second copy: the line has no library id to
-match it by.
+The older form, a `game:<system>:<rom file>` line in `devices/gametab.yml`
+(`RetroArchGame.java`: system to `/sdcard/Games` folder and core), still works but the
+tablet uses none: such a line has no library id, so the library's copy of the same game
+would be listed beside it and could be downloaded a second time. The Sonic line was removed
+in shell 11 for that reason.
+
+**One copy of each game.** The games copied from the Shield into `/sdcard/Games` that are
+also in the library were moved into the app's store on 2026-11-28 (registered in the
+payload's `state/downloaded-games.json`, so the Games tab shows them as on this tablet),
+and their battery saves in `/sdcard/RetroArch/saves/<core>/` renamed to the new ROM name
+(`<game id>.srm`): RetroArch names a save after the ROM file, so a ROM renamed without its
+save starts the game from nothing. Shield saves left in the saves root (where RetroArch,
+sorting saves by core, never looks) went to the core's folder; an older duplicate went to
+`saves/_backups/`. RetroArch's own playlists point at the moved files. The rest of
+`/sdcard/Games` (games not in the library) is reached from RetroArch's menu only. To add one
+of them to the Games tab, add it to the library at home first, then move it the same way
+(the script's steps: move the ROM to `files/roms/<system>/<game id>.<ext>`, rename its saves
+and states, add the entry, fix the playlist path) rather than downloading a second copy.
 
 **Switching games.** RetroArch runs one game per process and cannot swap it: started on
 a second game while the first is open, it stays on its splash screen (the old activity

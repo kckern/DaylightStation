@@ -1034,7 +1034,21 @@ public class PhoneHomeActivity extends Activity {
     }
 
     /** Whether this device has game actions: this run's answer, else the last one kept. */
+    /**
+     * The Games tab is there where games can be played: RetroArch is installed, or a game:
+     * line is configured. Never only "a game: line", which hid the tab on a tablet whose games
+     * all come from the library (the tab is where the first one is downloaded).
+     */
     private boolean gamesOnDevice() {
+        if (retroArchInstalled == null) {
+            try {
+                getPackageManager().getPackageInfo(RETROARCH, 0);
+                retroArchInstalled = true;
+            } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
+                retroArchInstalled = false;
+            }
+        }
+        if (retroArchInstalled) return true;
         JSONArray actions = configuredActions;
         if (actions.length() == 0) {
             try {
@@ -1047,6 +1061,11 @@ public class PhoneHomeActivity extends Activity {
         }
         return false;
     }
+
+    /** The RetroArch build the game actions start (RetroArchGame.PACKAGE in the payload). */
+    private static final String RETROARCH = "com.retroarch.ra32";
+    /** Asked once per activity: installing RetroArch while the app is open shows on the next open. */
+    private Boolean retroArchInstalled;
 
     private static final String BROWSE = "net.kckern.daylight.cap.mediaservice.shell.BrowseActivity";
 

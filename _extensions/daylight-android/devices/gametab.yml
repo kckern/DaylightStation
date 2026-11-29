@@ -12,7 +12,7 @@ abis: []
 # Somebody's own device: neither the control API nor the lifeline listens. The inbox token
 # (Play on, Keep) is this device's own entry in the private tokens file.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 10, versionName: "0.1-gametab.10" }
+shell: { versionCode: 11, versionName: "0.1-gametab.11" }
 # The household site's host, so an https link to it can open in the app. Private.
 appLinks: { host: "{gametab_link_host}" }
 theme: { mode: system }
@@ -61,12 +61,10 @@ defaults:
   actions.11: "lifelog|Lifelog|lifelog|bookmark:lifelog"
   actions.13: "capture-status|Capture status|note|input:status"
   actions.14: "now-playing|Now playing|play|player:"
-  # Games: one-tap-actions starts RetroArch (com.retroarch.ra32) on /sdcard/Games/<folder>/<rom>.
-  # Placed from the app's Games tab; the icon is Android/data/<package>/files/boxart/<id>.jpg.
-  # Any other game of the household's library is downloaded and placed from the Games tab
-  # itself (no line here): see __docs/runbooks/android/game-tablet.md.
-  # Games run in RetroArch only: the web arcade is too slow on this tablet (27 fps at best).
-  actions.15: "sonic|Sonic|game|game:genesis:Sonic the Hedgehog (JUE) [!].bin"
+  # Games: no lines here. Every game comes from the household's library through the Games
+  # tab (downloaded into the app's own files, placed with its box art), so each game is on
+  # the tablet once: see __docs/runbooks/android/game-tablet.md. They run in RetroArch only:
+  # the web arcade is too slow on this tablet (27 fps at best).
   actions.shortcuts: "journal,meal,journal-note,now-playing"
   actions.tiles: "journal,meal,journal-note,meal-note"
   widgets.actions: "journal,meal,journal-note,media"

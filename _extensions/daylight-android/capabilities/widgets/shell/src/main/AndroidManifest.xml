@@ -5,6 +5,8 @@
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
     <queries>
         <package android:name="com.anddoes.launcher" />
+        <!-- The Games tab shows where RetroArch is installed (PhoneHomeActivity.gamesOnDevice). -->
+        <package android:name="com.retroarch.ra32" />
     </queries>
     <application>
         <!-- Not exported: only the system's job scheduler binds it. Sends the phone's held

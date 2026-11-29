@@ -406,8 +406,9 @@ as the action's id and its outcome.
 
 ### Games tab
 
-A device with a `game:` action (the game tablet) has a Games tab in the bottom bar, after
-Play. It lists the household's game library (`GET /api/v1/emulator/library`) on the
+A device with RetroArch (`com.retroarch.ra32`) installed, or with a `game:` action, has a
+Games tab in the bottom bar (the rail in a wide window), after Play; the game tablet has it,
+the phone has not. It lists the household's game library (`GET /api/v1/emulator/library`) on the
 systems RetroArch here has a core for (nes, snes, genesis, gb, gbc, gba; others, such as
 n64 or gamegear, are left out), grouped by system, as tiles of box art (two across in a
 compact window, five on the tablet in landscape; the art is fitted whole, never cropped). The `game:`
