@@ -376,7 +376,10 @@ export const buildSegments = (beats = [], zones = [], active = [], options = {})
         gapStartPoint = { ...lastPoint };
       }
       inGap = true;
-      // Don't add to current segment - skip this point as it's during dropout
+      // Don't add to current segment - skip this point as it's during dropout.
+      // End the solid run at the drop point: left open, a return in the SAME
+      // zone appended to it and drew a solid line straight across the gap.
+      pushCurrent();
       continue;
     }
     

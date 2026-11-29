@@ -43,6 +43,18 @@ describe('buildSegments recorded ring totals', () => {
     expect(segments.at(-1).points).toEqual([{ i: 4, v: 2 }, { i: 4, v: 7 }, { i: 5, v: 7 }]);
   });
 
+  it('a return in the SAME zone draws no solid line across the dropout', () => {
+    const segments = buildSegments(
+      [0, 2, 2, 2, 7, 7],
+      ['active', 'active', 'active', 'active', 'active', 'active'],
+      [true, true, false, false, true, true],
+    );
+    expect(segments.map(segment => segment.isGap)).toEqual([false, true, false]);
+    expect(segments[0].points).toEqual([{ i: 0, v: 0 }, { i: 1, v: 2 }]);
+    expect(segments[1].points).toEqual([{ i: 1, v: 2 }, { i: 4, v: 2 }]);
+    expect(segments[2].points).toEqual([{ i: 4, v: 2 }, { i: 4, v: 7 }, { i: 5, v: 7 }]);
+  });
+
   it('ends a permanent dropout at the last active recorded total', () => {
     const segments = buildSegments(
       [0, 2, 2, 2],
