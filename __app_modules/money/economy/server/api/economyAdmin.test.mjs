@@ -62,7 +62,7 @@ beforeEach(() => {
   });
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { req.user = { id: 'grown-up' }; next(); });
+  app.use((req, _res, next) => { req.user = { sub: 'grown-up', hid: 'default', roles: ['sysadmin'] }; next(); });
   app.use('/a', rt.adminRouter);
   http = request(app);
   const bare = express(); bare.use(express.json()); bare.use('/a', rt.adminRouter);
@@ -89,6 +89,23 @@ const ROUTES = [
 ];
 
 describe('economy Admin API', () => {
+  it('reads the signed-in admin the way the token resolver writes it ({ sub }), and refuses roles alone', async () => {
+    const asUser = (user, roles) => {
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => { if (user) req.user = user; req.roles = roles; next(); });
+      app.use('/a', rt.adminRouter);
+      return request(app);
+    };
+    // tokenResolver.mjs: req.user = { sub, hid, sid, roles }
+    expect((await asUser({ sub: 'grown-up', hid: 'default', sid: 's1', roles: ['admin'] }, ['admin']).get('/a/overview')).status).toBe(200);
+    // Network trust (a LAN caller) grants roles but no user: still not an admin session.
+    const lan = await asUser(null, ['sysadmin']).get('/a/overview');
+    expect([lan.status, lan.body.code]).toEqual([401, 'NO_ADMIN']);
+    // A user object without `sub` is not a signed-in admin.
+    expect((await asUser({ id: 'grown-up' }, ['admin']).get('/a/overview')).status).toBe(401);
+  });
+
   it('refuses every route without a signed-in admin, and changes nothing', async () => {
     for (const [method, url] of ROUTES) {
       const r = await anon[method](url).send({});
@@ -276,7 +293,7 @@ describe('economy Admin that cannot be built', () => {
     expect(() => runtime.bindAdmin({ weekOwed: async () => ({ silver: 0 }) })).not.toThrow();
     expect(runtime.ledger).toBeTruthy();
     const app = express();
-    app.use((req, _res, next) => { req.user = { id: 'grown-up' }; next(); });
+    app.use((req, _res, next) => { req.user = { sub: 'grown-up', hid: 'default', roles: ['sysadmin'] }; next(); });
     app.use('/a', runtime.adminRouter);
     const r = await request(app).get('/a/overview').expect(503);
     expect(r.body.code).toBe('ADMIN_UNAVAILABLE');

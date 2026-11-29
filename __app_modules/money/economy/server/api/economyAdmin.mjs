@@ -6,7 +6,7 @@ import { STATUS as MARKET_STATUS } from './market.mjs';
  * Economy Admin API, mounted at /api/v1/admin/economy behind the admin
  * role/app gate: `req.user` is the signed-in grown-up, and every handler
  * refuses without one (401 NO_ADMIN). The actor recorded on settings saves,
- * correction batches and earn-rule changes is `req.user.id`; market actions
+ * correction batches and earn-rule changes is `req.user.sub` (the signed-in username); market actions
  * record the parent as `admin:<id>` (a fingerprint would record the bare id).
  *
  *   GET    /overview                          parent overview + last integrity result + ledger store
@@ -58,7 +58,7 @@ const refusal = (code, message) => Object.assign(new Error(message), { code });
 
 const route = (fn) => asyncHandler(async (req, res) => {
   try {
-    const actor = req.user?.id;
+    const actor = req.user?.sub; // tokenResolver sets { sub, hid, sid, roles }
     if (!actor) throw refusal('NO_ADMIN', 'Sign in as an admin to use the economy Admin.');
     res.set('Cache-Control', 'no-store').json(await fn(req, { actor, parent: `admin:${actor}` }));
   } catch (err) {

@@ -65,5 +65,5 @@ app.post('/__touch', (req, res) => res.json({ expected: relay.fn ? relay.fn({ us
 app.get('/__printed', (_req, res) => res.json(printed));
 app.use('/api/v1/economy/market', rt.router);
 // The Admin API as a signed-in admin (the real app puts it behind the admin permission gate).
-app.use('/api/v1/admin/economy', (req, _res, next) => { req.user = { id: 'grown-up' }; next(); }, rt.adminRouter);
+app.use('/api/v1/admin/economy', (req, _res, next) => { req.user = { sub: 'grown-up', hid: 'default', roles: ['sysadmin'] }; next(); }, rt.adminRouter);
 app.listen(PORT, '127.0.0.1', () => console.log(`market harness API on ${PORT}, data ${dir}`));
