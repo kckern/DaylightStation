@@ -57,7 +57,11 @@ The server also publishes these APKs and the RetroArch settings for a handheld t
 install without adb: `handheld.yml` and `GET /api/v1/emulator/handheld`, see
 [Handheld setup](../../reference/gaming/emulator-resilience.md#handheld-setup).
 
-**Cores** go into RetroArch's private folder, which ADB can't write, so they come from
+**Cores** are packed into the Daylight APK (`gameCores:` in `devices/gametab.yml`, the
+32-bit set) and handed to RetroArch at each game start from Daylight's library folder, so a
+game from the Games tab needs no core inside RetroArch (verified 2026-11-29: RetroArch's
+history names the packed `core_path` and `core_name: Snes9x`). RetroArch's own playlists
+still use its own cores, which come from
 the in-app **Online Updater → Core Downloader**: FCEUmm, Snes9x (the plain "Snes9x", not
 2002/2005/2010), Genesis Plus GX (not "Wide"), Gambatte, mGBA. RetroArch's search box
 garbles typed capitals, so search in lower case.
