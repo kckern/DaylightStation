@@ -1,20 +1,20 @@
 // tests/unit/fitness/VibrationActivityTracker.test.mjs
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(),
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-    sampled: jest.fn()
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(),
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-    sampled: jest.fn()
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    sampled: vi.fn()
   })
 }));
 
@@ -342,7 +342,7 @@ describe('VibrationActivityTracker', () => {
 
   describe('setOnStateChange()', () => {
     it('fires callback on idle → active transition', () => {
-      const cb = jest.fn();
+      const cb = vi.fn();
       tracker.setOnStateChange(cb);
 
       const ts = Date.now();
@@ -356,7 +356,7 @@ describe('VibrationActivityTracker', () => {
       const t0 = 1000000;
       tracker.ingest(makeEvent(300, 300, 200, true, t0));
 
-      const cb = jest.fn();
+      const cb = vi.fn();
       tracker.setOnStateChange(cb);
 
       tracker.tick(t0 + 6000);
@@ -366,7 +366,7 @@ describe('VibrationActivityTracker', () => {
     });
 
     it('does not fire on repeated events that stay in the same state', () => {
-      const cb = jest.fn();
+      const cb = vi.fn();
       tracker.setOnStateChange(cb);
 
       const ts = Date.now();
@@ -381,7 +381,7 @@ describe('VibrationActivityTracker', () => {
     });
 
     it('does not fire on below-threshold events that keep state idle', () => {
-      const cb = jest.fn();
+      const cb = vi.fn();
       tracker.setOnStateChange(cb);
 
       const ts = Date.now();

@@ -1,8 +1,8 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
-  default: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn() }),
-  getLogger: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn() })
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
+  default: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() }),
+  getLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() })
 }));
 
 const { GovernanceEngine } = await import("../../../../__app_modules/wellness/fitness/browser/hooks/fitness/GovernanceEngine.js");
@@ -17,7 +17,7 @@ describe('Cycle phaseProgressPct unit consistency', () => {
     engine._latestInputs = {
       activeParticipants: ['user_1'],
       userZoneMap: { user_1: 'hot' },
-      equipmentCadenceMap: { bike_b: { rpm: 90, connected: true } }
+      equipmentCadenceMap: { bike_b: { rpm: 90, connected: true, ts: Date.now() } }
     };
     engine.challengeState = {
       activeChallenge: {

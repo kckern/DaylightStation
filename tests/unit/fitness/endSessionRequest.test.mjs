@@ -1,5 +1,5 @@
 // tests/unit/fitness/endSessionRequest.test.mjs
-import { describe, it, expect, beforeAll } from '@jest/globals';
+import { describe, it, expect, beforeAll } from 'vitest';
 
 let buildEndSessionRequest;
 

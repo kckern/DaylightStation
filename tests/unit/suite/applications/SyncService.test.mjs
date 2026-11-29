@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SyncService } from "../../../../__capabilities/content-catalog/server/application/services/SyncService.mjs";
 import { EntityNotFoundError, ValidationError } from '#domains/core/errors/index.mjs';
 
@@ -8,12 +8,12 @@ describe('SyncService', () => {
 
   beforeEach(() => {
     mockSyncSource = {
-      sync: jest.fn().mockResolvedValue({ synced: 30, errors: 0 }),
-      getStatus: jest.fn().mockResolvedValue({ lastSynced: '2026-02-23T10:00:00Z', itemCount: 30 })
+      sync: vi.fn().mockResolvedValue({ synced: 30, errors: 0 }),
+      getStatus: vi.fn().mockResolvedValue({ lastSynced: '2026-02-23T10:00:00Z', itemCount: 30 })
     };
 
     service = new SyncService({
-      logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
     });
   });
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { IDeviceLauncher, isDeviceLauncher } from '#apps/devices/ports/IDeviceLauncher.mjs';
 
 describe('IDeviceLauncher', () => {

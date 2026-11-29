@@ -1,30 +1,30 @@
-import { describe, it, expect, jest, beforeAll } from '@jest/globals';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 
 // Mock the Logger to prevent side effects
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   })
 }));
 
 // Mock DaylightAPI (imported by PersistenceManager)
-jest.unstable_mockModule('#frontend/lib/api.mjs', () => ({
-  DaylightAPI: { post: jest.fn() }
+vi.doMock('#frontend/lib/api.mjs', () => ({
+  DaylightAPI: { post: vi.fn() }
 }));
 
 // Mock SessionSerializerV3
-jest.unstable_mockModule('#frontend/hooks/fitness/SessionSerializerV3.js', () => ({
+vi.doMock('#frontend/hooks/fitness/SessionSerializerV3.js', () => ({
   SessionSerializerV3: class { serialize() { return {}; } }
 }));
 
 // Mock buildSessionSummary
-jest.unstable_mockModule('#frontend/hooks/fitness/buildSessionSummary.js', () => ({
-  buildSessionSummary: jest.fn(() => ({}))
+vi.doMock('#frontend/hooks/fitness/buildSessionSummary.js', () => ({
+  buildSessionSummary: vi.fn(() => ({}))
 }));
 
 let PersistenceManager;
@@ -483,10 +483,12 @@ describe('PersistenceManager — validation', () => {
         endTime: Date.now(),
         roster: [{ profileId: 'alice', name: 'Alice' }],
         deviceAssignments: [],
+        // A full minute of HR (MIN_HR_READINGS at the 5s tick), so the
+        // stray-strap junk gate does not decide this case for it.
         timeline: {
-          timebase: { tickCount: 6 },
+          timebase: { tickCount: 12 },
           series: {
-            'user:alice:heart_rate': [80, 85, 90, 88, 92, 95],
+            'user:alice:heart_rate': [80, 85, 90, 88, 92, 95, 96, 98, 97, 99, 101, 100],
           }
         }
       };

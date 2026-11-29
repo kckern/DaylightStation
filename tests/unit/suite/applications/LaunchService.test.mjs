@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { LaunchService } from "../../../../__capabilities/device-dispatch/server/application/LaunchService.mjs";
 import { ValidationError } from '#domains/core/errors/index.mjs';
 
@@ -10,7 +10,7 @@ describe('LaunchService', () => {
 
   beforeEach(() => {
     mockAdapter = {
-      getItem: jest.fn().mockResolvedValue({
+      getItem: vi.fn().mockResolvedValue({
         id: 'retroarch:n64/mario-kart-64',
         title: 'Mario Kart 64',
         launchIntent: {
@@ -21,7 +21,7 @@ describe('LaunchService', () => {
     };
 
     mockCatalog = {
-      resolve: jest.fn().mockReturnValue({
+      resolve: vi.fn().mockReturnValue({
         source: 'retroarch',
         localId: 'n64/mario-kart-64'
       }),
@@ -29,14 +29,14 @@ describe('LaunchService', () => {
     };
 
     mockLauncher = {
-      canLaunch: jest.fn().mockResolvedValue(true),
-      launch: jest.fn().mockResolvedValue({ ok: true })
+      canLaunch: vi.fn().mockResolvedValue(true),
+      launch: vi.fn().mockResolvedValue({ ok: true })
     };
 
     service = new LaunchService({
       contentCatalog: mockCatalog,
       deviceLauncher: mockLauncher,
-      logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
     });
   });
 
@@ -77,13 +77,13 @@ describe('LaunchService', () => {
         contentCatalog: mockCatalog,
         deviceLauncher: mockLauncher,
         prepareLaunch,
-        logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }
+        logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
       });
     }
 
     it('runs before the device launch with the resolved item', async () => {
       const order = [];
-      const prepareLaunch = jest.fn(async () => { order.push('prepare'); });
+      const prepareLaunch = vi.fn(async () => { order.push('prepare'); });
       mockLauncher.launch.mockImplementation(async () => { order.push('launch'); return { ok: true }; });
       await withPrepare(prepareLaunch).launch({ contentId: 'retroarch:n64/mario-kart-64', targetDeviceId: 'shield-tv' });
       expect(prepareLaunch).toHaveBeenCalledWith(expect.objectContaining({ title: 'Mario Kart 64' }));
@@ -91,13 +91,13 @@ describe('LaunchService', () => {
     });
 
     it('runs before an FKB intent is handed back', async () => {
-      const prepareLaunch = jest.fn().mockResolvedValue(undefined);
+      const prepareLaunch = vi.fn().mockResolvedValue(undefined);
       await withPrepare(prepareLaunch).resolveIntent('retroarch:n64/mario-kart-64');
       expect(prepareLaunch).toHaveBeenCalledTimes(1);
     });
 
     it('a throwing hook never blocks the launch', async () => {
-      const prepareLaunch = jest.fn().mockRejectedValue(new Error('adb down'));
+      const prepareLaunch = vi.fn().mockRejectedValue(new Error('adb down'));
       const result = await withPrepare(prepareLaunch).launch({ contentId: 'retroarch:n64/mario-kart-64', targetDeviceId: 'shield-tv' });
       expect(result.success).toBe(true);
       expect(mockLauncher.launch).toHaveBeenCalled();

@@ -1,5 +1,5 @@
 // tests/unit/api/handlers/nutribot/directInput.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { directUPCHandler } from "../../../../../__app_modules/wellness/nutribot/server/api/handlers/directInput.mjs";
 
 describe('directUPCHandler', () => {
@@ -9,19 +9,19 @@ describe('directUPCHandler', () => {
 
   function mockRes() {
     const res = {};
-    res.status = jest.fn().mockReturnValue(res);
-    res.json = jest.fn().mockReturnValue(res);
+    res.status = vi.fn().mockReturnValue(res);
+    res.json = vi.fn().mockReturnValue(res);
     return res;
   }
 
   beforeEach(() => {
-    executeMock = jest.fn().mockResolvedValue({ success: true });
+    executeMock = vi.fn().mockResolvedValue({ success: true });
     nutribotApi = {
-      userContext: jest.fn().mockReturnValue({ userId: 'user_1', conversationId: 'telegram:1_2' }),
+      userContext: vi.fn().mockReturnValue({ userId: 'user_1', conversationId: 'telegram:1_2' }),
       logUpc: executeMock,
     };
     handler = directUPCHandler(nutribotApi, {
-      logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
   });
 

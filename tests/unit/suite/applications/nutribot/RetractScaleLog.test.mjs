@@ -1,17 +1,17 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RetractScaleLog } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/RetractScaleLog.mjs";
 
 describe('RetractScaleLog', () => {
   let messagingGateway, foodLogStore, stateStore, logger, uc;
   beforeEach(() => {
-    messagingGateway = { deleteMessage: jest.fn().mockResolvedValue(true) };
+    messagingGateway = { deleteMessage: vi.fn().mockResolvedValue(true) };
     foodLogStore = {
-      findByUuid: jest.fn().mockResolvedValue({ status: 'pending', metadata: { source: 'scale' } }),
-      updateStatus: jest.fn().mockResolvedValue(true),
+      findByUuid: vi.fn().mockResolvedValue({ status: 'pending', metadata: { source: 'scale' } }),
+      updateStatus: vi.fn().mockResolvedValue(true),
     };
     stateStore = {
-      get: jest.fn().mockResolvedValue({ flowState: { pendingLogUuid: 'log1' } }),
-      clear: jest.fn().mockResolvedValue(true),
+      get: vi.fn().mockResolvedValue({ flowState: { pendingLogUuid: 'log1' } }),
+      clear: vi.fn().mockResolvedValue(true),
     };
     logger = { debug() {}, info() {}, warn() {} };
     uc = new RetractScaleLog({ messagingGateway, foodLogStore, conversationStateStore: stateStore, logger });

@@ -5,10 +5,11 @@
  * Uses the real application-layer NotificationService (intent normalization +
  * preference routing) with fake channel adapters.
  */
-import { describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { CeremonyScheduler } from "../../../__app_modules/personal/life/server/application/services/CeremonyScheduler.mjs";
 import { NotificationService } from '#apps/notification/NotificationService.mjs';
 import { NotificationPreference } from '#domains/notification/entities/NotificationPreference.mjs';
+import { NotificationIntent } from '#domains/notification/entities/NotificationIntent.mjs';
 
 describe('CeremonyScheduler — ceremony delivery (integrated)', () => {
   let scheduler;
@@ -108,7 +109,8 @@ describe('CeremonyScheduler — ceremony delivery (integrated)', () => {
     expect(cycleIntent.category).toBe('ceremony');
     expect(cycleIntent.metadata.username).toBe('test-user');
     expect(cycleIntent.metadata.periodId).toBe('2025-W23');
-    expect(typeof cycleIntent.toJSON).toBe('function');
+    // Normalized by the service into the domain entity (it never had a toJSON).
+    expect(cycleIntent).toBeInstanceOf(NotificationIntent);
     expect(cycleIntent.title).toBeDefined();
     expect(cycleIntent.body).toContain('cycle retro');
   });

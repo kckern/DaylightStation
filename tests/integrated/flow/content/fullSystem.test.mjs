@@ -2,8 +2,8 @@
 // This flow never reads audio metadata. Keep Jest's CommonJS resolver from
 // trying to require music-metadata's import-only package export while loading
 // the concrete local-content adapter.
-import { jest } from '@jest/globals';
-jest.unstable_mockModule('music-metadata', () => ({ parseFile: jest.fn() }));
+import { vi } from 'vitest';
+vi.doMock('music-metadata', () => ({ parseFile: vi.fn() }));
 
 import express from 'express';
 import request from 'supertest';

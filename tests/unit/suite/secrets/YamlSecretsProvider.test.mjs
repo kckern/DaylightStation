@@ -1,6 +1,6 @@
 // tests/unit/suite/secrets/YamlSecretsProvider.test.mjs
 
-import { jest } from '@jest/globals';
+import { vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';

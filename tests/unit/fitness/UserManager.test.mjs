@@ -1,27 +1,27 @@
 // tests/unit/fitness/UserManager.test.mjs
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock the Logger module before importing User
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(),
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-    sampled: jest.fn()
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(),
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-    sampled: jest.fn()
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    sampled: vi.fn()
   })
 }));
 
 // Import User after mocking
 const { User } = await import("../../../__app_modules/wellness/fitness/browser/hooks/fitness/UserManager.js");
-const { UserManager } = await import("../../../__app_modules/wellness/fitness/browser/hooks/fitness/UserManager.js");
+const { UserManager, HR_LOSS_GRACE_MS } = await import("../../../__app_modules/wellness/fitness/browser/hooks/fitness/UserManager.js");
 
 // Zone config: cool (min:60), active (min:100), warm (min:130)
 const TEST_ZONES = [
@@ -118,21 +118,34 @@ describe('User hrInactive flag', () => {
     expect(user.currentData.hrInactive).toBe(false);
   });
 
-  it('should set hrInactive true when HR drops to 0', () => {
-    const user = createTestUser();
-    sendHeartRate(user, 120);
-    expect(user.currentData.hrInactive).toBe(false);
-    sendHeartRate(user, 0);
-    expect(user.currentData.hrInactive).toBe(true);
-  });
+  // A no-reading spell only turns into hrInactive once it outlasts
+  // HR_LOSS_GRACE_MS (a strap blip must not drop a rider out of governance).
+  describe('after the HR loss grace', () => {
+    const T0 = 1_700_000_000_000;
+    beforeEach(() => { vi.useFakeTimers({ now: T0 }); });
+    afterEach(() => { vi.useRealTimers(); });
 
-  it('should clear hrInactive when valid HR returns after 0', () => {
-    const user = createTestUser();
-    sendHeartRate(user, 120);
-    sendHeartRate(user, 0);
-    expect(user.currentData.hrInactive).toBe(true);
-    sendHeartRate(user, 105);
-    expect(user.currentData.hrInactive).toBe(false);
+    it('should set hrInactive true when HR drops to 0', () => {
+      const user = createTestUser();
+      sendHeartRate(user, 120);
+      expect(user.currentData.hrInactive).toBe(false);
+      sendHeartRate(user, 0);
+      // Inside the grace the last reading still stands.
+      expect(user.currentData.hrInactive).toBe(false);
+      vi.setSystemTime(T0 + HR_LOSS_GRACE_MS + 1);
+      sendHeartRate(user, 0);
+      expect(user.currentData.hrInactive).toBe(true);
+    });
+
+    it('should clear hrInactive when valid HR returns after 0', () => {
+      const user = createTestUser();
+      sendHeartRate(user, 120);
+      vi.setSystemTime(T0 + HR_LOSS_GRACE_MS + 1);
+      sendHeartRate(user, 0);
+      expect(user.currentData.hrInactive).toBe(true);
+      sendHeartRate(user, 105);
+      expect(user.currentData.hrInactive).toBe(false);
+    });
   });
 
   it('should include hrInactive in summary getter', () => {

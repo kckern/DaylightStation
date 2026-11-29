@@ -1,224 +1,182 @@
-import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock the Logger to prevent side effects
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   })
 }));
 
+// The final save and the live-session lease release are network calls.
+vi.doMock('#frontend/lib/api.mjs', () => ({
+  DaylightAPI: vi.fn(() => Promise.resolve({})),
+  default: vi.fn(() => Promise.resolve({})),
+}));
+
 /**
- * Test the 5-second debounce between session end and next session start.
+ * The session-end cooldown between an automatic session end and the next
+ * auto-start from the pre-session HR buffer.
  *
- * After a session ends, `_lastSessionEndTime` records when it ended.
- * `_maybeStartSessionFromBuffer()` must refuse to start a new session
- * if fewer than 5 seconds have elapsed since the last session ended.
- * This prevents the 14-sessions-in-10-minutes ghost session loop.
+ * History: this began as a 5 s per-instance debounce (`_lastSessionEndTime`).
+ * 2026-03-17 replaced it with a configurable cooldown
+ * (`FITNESS_TIMEOUTS.sessionEndCooldown`, default 10 min) kept at MODULE scope
+ * so it survives the FitnessSession being recreated on a remount: a strap left
+ * on after a workout must not start a duplicate session when the screen is
+ * re-entered. A deliberate end (manual, user_initiated, force_break) does not
+ * arm it, so a genuinely new workout may begin straight away.
+ *
+ * `_maybeStartSessionFromBuffer()` must refuse to buffer or start while the
+ * cooldown runs, and start as normal once it has passed.
  */
 
 let FitnessSession;
-beforeAll(async () => {
+let setFitnessTimeouts;
+let getFitnessTimeouts;
+
+// The cooldown timestamp is module state, so every test gets a fresh module.
+beforeEach(async () => {
+  vi.resetModules();
   const mod = await import("../../../__app_modules/wellness/fitness/browser/hooks/fitness/FitnessSession.js");
   FitnessSession = mod.FitnessSession;
+  setFitnessTimeouts = mod.setFitnessTimeouts;
+  getFitnessTimeouts = mod.getFitnessTimeouts;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 /**
- * Build a minimal stub with fields that _maybeStartSessionFromBuffer relies on,
- * then bind the real prototype method to it.
+ * A minimal stub holding the fields _maybeStartSessionFromBuffer relies on,
+ * with the real prototype method bound to it. The resume check is the start
+ * path; the stub records that it ran and starts a session.
  */
-function createBufferDebounceStub() {
+function createBufferStub() {
   const stub = {
-    sessionId: null, // No active session (required for buffer check)
+    sessionId: null,
     _preSessionBuffer: [],
     _bufferThresholdMet: false,
     _preSessionThreshold: 3,
     _lastPreSessionLogAt: 0,
     _lastRejectionLogAt: 0,
-    // Debounce fields (the NEW fields we're testing)
-    _lastSessionEndTime: 0,
-    _sessionEndDebounceMs: 5000,
-    // Stubs for methods called by _maybeStartSessionFromBuffer
-    _isValidPreSessionSample: jest.fn(() => true),
-    ensureStarted: jest.fn(() => true),
-    _log: jest.fn(),
+    _isValidPreSessionSample: vi.fn(() => true),
+    _startWithResumeCheck: vi.fn(function () { stub.sessionId = 'fs_new'; }),
+    _log: vi.fn(),
   };
-
-  // Bind the real prototype method
-  stub._maybeStartSessionFromBuffer =
-    FitnessSession.prototype._maybeStartSessionFromBuffer.bind(stub);
-
+  stub._maybeStartSessionFromBuffer = FitnessSession.prototype._maybeStartSessionFromBuffer.bind(stub);
   return stub;
 }
 
-describe('Session buffer debounce after end', () => {
-  // ----------------------------------------------------------------
-  // Constructor defaults
-  // ----------------------------------------------------------------
-  describe('constructor defaults', () => {
-    it('_lastSessionEndTime defaults to 0', () => {
-      const stub = createBufferDebounceStub();
-      expect(stub._lastSessionEndTime).toBe(0);
-    });
+const SAMPLE = { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } };
 
-    it('_sessionEndDebounceMs defaults to 5000', () => {
-      const stub = createBufferDebounceStub();
-      expect(stub._sessionEndDebounceMs).toBe(5000);
-    });
+/** Two buffered samples, so the next valid sample meets the threshold of 3. */
+function primeBuffer(stub, now) {
+  stub._preSessionBuffer = [
+    { deviceId: 'd1', timestamp: now - 2000 },
+    { deviceId: 'd1', timestamp: now - 1000 },
+  ];
+}
+
+/** Arm (or not) the module cooldown through the real endSession path. */
+function endARealSession(reason, at) {
+  vi.useFakeTimers({ now: at, toFake: ['Date'] });
+  const session = new FitnessSession();
+  session.sessionId = 'fs_previous';
+  session.startTime = at - 20 * 60 * 1000;
+  expect(session.endSession(reason)).toBe(true);
+  expect(session.sessionId).toBeNull();
+  vi.useRealTimers();
+}
+
+describe('Session-end cooldown before the next buffer auto-start', () => {
+  it('defaults to ten minutes', () => {
+    expect(getFitnessTimeouts().sessionEndCooldown).toBe(600000);
   });
 
-  // ----------------------------------------------------------------
-  // Debounce behavior
-  // ----------------------------------------------------------------
-  describe('debounce prevents rapid session restarts', () => {
-    it('returns false when _lastSessionEndTime is within 5 seconds of timestamp', () => {
-      const stub = createBufferDebounceStub();
-      const now = Date.now();
+  it('starts a session when no session has ended yet', () => {
+    const now = Date.now();
+    const stub = createBufferStub();
+    primeBuffer(stub, now);
 
-      // Session ended 2 seconds ago
-      stub._lastSessionEndTime = now - 2000;
-
-      // Pre-fill buffer to meet threshold so debounce is the only reason to block
-      stub._preSessionBuffer = [
-        { deviceId: 'd1', timestamp: now - 2000 },
-        { deviceId: 'd1', timestamp: now - 1000 },
-      ];
-      stub._preSessionThreshold = 3;
-
-      // This call would add a 3rd sample and meet threshold,
-      // but debounce should block it
-      const result = stub._maybeStartSessionFromBuffer(
-        { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } },
-        now
-      );
-
-      expect(result).toBe(false);
-      // ensureStarted should NOT have been called
-      expect(stub.ensureStarted).not.toHaveBeenCalled();
-    });
-
-    it('returns false when exactly at the debounce boundary (4999ms)', () => {
-      const stub = createBufferDebounceStub();
-      const now = Date.now();
-
-      // Session ended 4999ms ago (just under 5s)
-      stub._lastSessionEndTime = now - 4999;
-
-      // Pre-fill buffer to exceed threshold
-      stub._preSessionBuffer = [
-        { deviceId: 'd1', timestamp: now - 3000 },
-        { deviceId: 'd1', timestamp: now - 2000 },
-      ];
-      stub._preSessionThreshold = 3;
-
-      const result = stub._maybeStartSessionFromBuffer(
-        { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } },
-        now
-      );
-
-      expect(result).toBe(false);
-      expect(stub.ensureStarted).not.toHaveBeenCalled();
-    });
-
-    it('allows session start when _lastSessionEndTime is older than 5 seconds', () => {
-      const stub = createBufferDebounceStub();
-      const now = Date.now();
-
-      // Session ended 6 seconds ago — beyond debounce window
-      stub._lastSessionEndTime = now - 6000;
-
-      // Pre-fill buffer so threshold is met on next sample
-      stub._preSessionBuffer = [
-        { deviceId: 'd1', timestamp: now - 2000 },
-        { deviceId: 'd1', timestamp: now - 1000 },
-      ];
-      stub._preSessionThreshold = 3;
-
-      const result = stub._maybeStartSessionFromBuffer(
-        { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } },
-        now
-      );
-
-      // Should proceed to start session
-      expect(result).toBe(true);
-      expect(stub.ensureStarted).toHaveBeenCalled();
-    });
-
-    it('allows session start when _lastSessionEndTime is 0 (no prior session)', () => {
-      const stub = createBufferDebounceStub();
-      const now = Date.now();
-
-      // No prior session — _lastSessionEndTime is 0
-      stub._lastSessionEndTime = 0;
-
-      // Pre-fill buffer so threshold is met on next sample
-      stub._preSessionBuffer = [
-        { deviceId: 'd1', timestamp: now - 2000 },
-        { deviceId: 'd1', timestamp: now - 1000 },
-      ];
-      stub._preSessionThreshold = 3;
-
-      const result = stub._maybeStartSessionFromBuffer(
-        { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } },
-        now
-      );
-
-      expect(result).toBe(true);
-      expect(stub.ensureStarted).toHaveBeenCalled();
-    });
-
-    it('allows session start at exactly 5000ms (boundary inclusive)', () => {
-      const stub = createBufferDebounceStub();
-      const now = Date.now();
-
-      // Session ended exactly 5000ms ago
-      stub._lastSessionEndTime = now - 5000;
-
-      // Pre-fill buffer so threshold is met on next sample
-      stub._preSessionBuffer = [
-        { deviceId: 'd1', timestamp: now - 2000 },
-        { deviceId: 'd1', timestamp: now - 1000 },
-      ];
-      stub._preSessionThreshold = 3;
-
-      const result = stub._maybeStartSessionFromBuffer(
-        { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } },
-        now
-      );
-
-      // At exactly 5000ms, (now - _lastSessionEndTime) == 5000, which is NOT < 5000
-      // so debounce does NOT block
-      expect(result).toBe(true);
-      expect(stub.ensureStarted).toHaveBeenCalled();
-    });
+    expect(stub._maybeStartSessionFromBuffer(SAMPLE, now)).toBe(true);
+    expect(stub._startWithResumeCheck).toHaveBeenCalledWith('buffer_threshold_met');
+    expect(stub._preSessionBuffer).toHaveLength(0);
   });
 
-  // ----------------------------------------------------------------
-  // Debounce still buffers samples (doesn't reject them)
-  // ----------------------------------------------------------------
-  describe('debounce buffers samples without starting', () => {
-    it('still adds valid samples to buffer during debounce window', () => {
-      const stub = createBufferDebounceStub();
-      const now = Date.now();
+  it('refuses to start within the cooldown after an automatic end', () => {
+    const endedAt = 1_800_000_000_000;
+    endARealSession('inactivity', endedAt);
+    const stub = createBufferStub();
+    const now = endedAt + 2000;
+    primeBuffer(stub, now);
 
-      // Session ended 1 second ago — within debounce
-      stub._lastSessionEndTime = now - 1000;
-      stub._preSessionBuffer = [];
-      stub._preSessionThreshold = 3;
+    expect(stub._maybeStartSessionFromBuffer(SAMPLE, now)).toBe(false);
+    expect(stub._startWithResumeCheck).not.toHaveBeenCalled();
+    expect(stub.sessionId).toBeNull();
+  });
 
-      stub._maybeStartSessionFromBuffer(
-        { deviceId: 'd1', heartRate: 120, data: { ComputedHeartRate: 120 } },
-        now
-      );
+  it('still refuses 1 ms before the cooldown ends', () => {
+    const endedAt = 1_800_000_000_000;
+    endARealSession('empty_roster', endedAt);
+    const stub = createBufferStub();
+    const now = endedAt + getFitnessTimeouts().sessionEndCooldown - 1;
+    primeBuffer(stub, now);
 
-      // The sample should NOT have been added to the buffer because
-      // the debounce returns false before buffer logic runs
-      // (debounce guard is right after sessionId check, before buffer push)
-      expect(stub._preSessionBuffer).toHaveLength(0);
-    });
+    expect(stub._maybeStartSessionFromBuffer(SAMPLE, now)).toBe(false);
+    expect(stub._startWithResumeCheck).not.toHaveBeenCalled();
+  });
+
+  it('starts once exactly the cooldown has elapsed (boundary inclusive)', () => {
+    const endedAt = 1_800_000_000_000;
+    endARealSession('inactivity', endedAt);
+    const stub = createBufferStub();
+    const now = endedAt + getFitnessTimeouts().sessionEndCooldown;
+    primeBuffer(stub, now);
+
+    expect(stub._maybeStartSessionFromBuffer(SAMPLE, now)).toBe(true);
+    expect(stub._startWithResumeCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not buffer samples during the cooldown', () => {
+    const endedAt = 1_800_000_000_000;
+    endARealSession('inactivity', endedAt);
+    const stub = createBufferStub();
+
+    stub._maybeStartSessionFromBuffer(SAMPLE, endedAt + 1000);
+
+    // The cooldown guard returns before the buffer push, so leftover HR from
+    // the strap that was just taken off never counts toward a new session.
+    expect(stub._preSessionBuffer).toHaveLength(0);
+    expect(stub._isValidPreSessionSample).not.toHaveBeenCalled();
+  });
+
+  it('a deliberate end does not arm the cooldown', () => {
+    const endedAt = 1_800_000_000_000;
+    endARealSession('manual', endedAt);
+    const stub = createBufferStub();
+    const now = endedAt + 2000;
+    primeBuffer(stub, now);
+
+    expect(stub._maybeStartSessionFromBuffer(SAMPLE, now)).toBe(true);
+    expect(stub._startWithResumeCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('honours a configured cooldown length', () => {
+    setFitnessTimeouts({ sessionEndCooldown: 5000 });
+    const endedAt = 1_800_000_000_000;
+    endARealSession('inactivity', endedAt);
+
+    const early = createBufferStub();
+    primeBuffer(early, endedAt + 4999);
+    expect(early._maybeStartSessionFromBuffer(SAMPLE, endedAt + 4999)).toBe(false);
+
+    const late = createBufferStub();
+    primeBuffer(late, endedAt + 5000);
+    expect(late._maybeStartSessionFromBuffer(SAMPLE, endedAt + 5000)).toBe(true);
   });
 });

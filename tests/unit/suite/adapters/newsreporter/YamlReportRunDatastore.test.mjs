@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { YamlReportRunDatastore } from "../../../../../__app_modules/media/newsreporter/server/adapters/persistence/YamlReportRunDatastore.mjs";
 import { isReportRunHistory } from "../../../../../__app_modules/media/newsreporter/server/application/ports/IReportRunHistory.mjs";
 

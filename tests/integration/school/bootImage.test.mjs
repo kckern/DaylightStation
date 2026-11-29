@@ -29,25 +29,23 @@
 //      subsystem come up".
 //   2. It is also the only way to get REAL Node module resolution. This
 //      repo's `#composition/*` subpath import (package.json `imports`) is
-//      resolved by Node natively — jest's own `moduleNameMapper` in
-//      `tests/_infrastructure/config/jest.config.cjs` does not mirror it, so an in-process `import` of
+//      resolved by Node natively, but an in-process `import` goes through
+//      the test runner's resolver (Vite's aliases under vitest), so importing
 //      `schoolLifecycle.mjs` from inside this test would resolve
 //      differently than production does anyway.
 //
 // `node_modules` is symlinked into the copy rather than reinstalled — swap
 // its target if this ever needs to run somewhere without a pre-built tree.
-import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// `import.meta.url` -> `__dirname` needs babel's CJS `require()` shim, which
-// is absent when jest runs this file as real ESM (the harness invokes jest
-// with NODE_OPTIONS=--experimental-vm-modules). `process.cwd()` is simpler
-// and correct here: both the harness (`spawn(..., { cwd: rootDir })`) and a
-// bare `npx jest` from the repo root run with cwd == repo root.
-const repoRoot = process.cwd();
+// The checkout this file lives in (tests/integration/school -> repo root),
+// independent of the directory the runner was started from.
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 // The probe file itself. Written into the copy's root (beside its own
 // `package.json`) so Node resolves `#composition/*` etc. against THAT

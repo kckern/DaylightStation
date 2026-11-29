@@ -1,8 +1,8 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
-  default: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn() }),
-  getLogger: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn() })
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
+  default: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() }),
+  getLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() })
 }));
 
 const { FitnessSimulationController } = await import("../../../__app_modules/wellness/fitness/browser/nav/FitnessSimulationController.js");
@@ -23,8 +23,8 @@ describe('FitnessSimulationController cycling', () => {
         ]
       },
       governanceEngine: {
-        triggerChallenge: jest.fn().mockReturnValue({ success: true, challengeId: 'cyc_1' }),
-        swapCycleRider: jest.fn().mockReturnValue({ success: true }),
+        triggerChallenge: vi.fn().mockReturnValue({ success: true, challengeId: 'cyc_1' }),
+        swapCycleRider: vi.fn().mockReturnValue({ success: true }),
         policies: [{
           id: 'default',
           challenges: [{

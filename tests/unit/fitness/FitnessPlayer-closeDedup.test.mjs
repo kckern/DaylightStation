@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 
 const { makeCloseGuard } = await import("../../../__app_modules/wellness/fitness/browser/player/closeGuard.js");
 

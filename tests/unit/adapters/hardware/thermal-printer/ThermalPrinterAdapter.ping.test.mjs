@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 
-const mockCreateConnection = jest.fn();
-jest.unstable_mockModule('net', () => ({
+const mockCreateConnection = vi.fn();
+vi.doMock('net', () => ({
   default: { createConnection: mockCreateConnection },
   createConnection: mockCreateConnection,
 }));
@@ -13,10 +13,10 @@ const { ThermalPrinterAdapter } = await import(
 
 function fakeSocket() {
   const sock = new EventEmitter();
-  sock.end = jest.fn();
-  sock.destroy = jest.fn();
-  sock.setTimeout = jest.fn();
-  sock.write = jest.fn();
+  sock.end = vi.fn();
+  sock.destroy = vi.fn();
+  sock.setTimeout = vi.fn();
+  sock.write = vi.fn();
   return sock;
 }
 

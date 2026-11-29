@@ -1,5 +1,5 @@
 // tests/unit/fitness/legend-hydration.test.mjs
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { resolveHistoricalParticipant } from "../../../__app_modules/wellness/fitness/browser/widgets/FitnessChart/resolveHistoricalParticipant.js";
 
 describe('resolveHistoricalParticipant', () => {

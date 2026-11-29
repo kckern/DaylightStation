@@ -4,7 +4,7 @@
  * Tests that the plex.libraryName filter parameter works correctly
  * through the /api/v1/content/query/list endpoint.
  */
-import { describe, it, expect, beforeAll } from '@jest/globals';
+import { describe, it, expect, beforeAll } from 'vitest';
 
 describe('Content Query - Plex Library Filter', () => {
   // These tests require a running backend with Plex configured

@@ -1,5 +1,5 @@
 // tests/unit/suite/applications/nutribot/LogFoodFromUPC.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { LogFoodFromUPC } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/LogFoodFromUPC.mjs";
 
 describe('LogFoodFromUPC', () => {
@@ -12,13 +12,13 @@ describe('LogFoodFromUPC', () => {
   beforeEach(() => {
     savedLog = null;
     mockMessaging = {
-      sendMessage: jest.fn().mockResolvedValue({ messageId: '100' }),
-      sendPhoto: jest.fn().mockResolvedValue({ messageId: '101' }),
-      updateMessage: jest.fn().mockResolvedValue({}),
-      deleteMessage: jest.fn().mockResolvedValue({}),
+      sendMessage: vi.fn().mockResolvedValue({ messageId: '100' }),
+      sendPhoto: vi.fn().mockResolvedValue({ messageId: '101' }),
+      updateMessage: vi.fn().mockResolvedValue({}),
+      deleteMessage: vi.fn().mockResolvedValue({}),
     };
     mockUpcGateway = {
-      lookup: jest.fn().mockResolvedValue({
+      lookup: vi.fn().mockResolvedValue({
         name: 'Test Product',
         brand: 'TestBrand',
         serving: { size: 100, unit: 'g' },
@@ -26,7 +26,7 @@ describe('LogFoodFromUPC', () => {
       }),
     };
     mockFoodLogStore = {
-      save: jest.fn().mockImplementation((log) => {
+      save: vi.fn().mockImplementation((log) => {
         savedLog = log;
         return Promise.resolve();
       }),
@@ -36,7 +36,7 @@ describe('LogFoodFromUPC', () => {
       messagingGateway: mockMessaging,
       upcGateway: mockUpcGateway,
       foodLogStore: mockFoodLogStore,
-      logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
   });
 

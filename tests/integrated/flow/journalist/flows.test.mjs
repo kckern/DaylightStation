@@ -10,7 +10,7 @@
  * These tests verify the integration between use cases and state persistence.
  */
 
-import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
@@ -59,48 +59,48 @@ describe('Journalist Flow Integration', () => {
 
     // Mock messaging gateway - captures sent messages
     mockMessagingGateway = {
-      sendMessage: jest.fn().mockImplementation(async (chatId, text, options) => {
+      sendMessage: vi.fn().mockImplementation(async (chatId, text, options) => {
         const messageId = `msg-${messageIdCounter++}`;
         sentMessages.push({ chatId, text, options, messageId });
         return { messageId };
       }),
-      sendPhoto: jest.fn().mockResolvedValue({ messageId: 'photo-123' }),
-      editMessage: jest.fn().mockResolvedValue(undefined),
-      deleteMessage: jest.fn().mockResolvedValue(undefined),
+      sendPhoto: vi.fn().mockResolvedValue({ messageId: 'photo-123' }),
+      editMessage: vi.fn().mockResolvedValue(undefined),
+      deleteMessage: vi.fn().mockResolvedValue(undefined),
     };
 
     // Mock AI gateway - returns test responses
     mockAIGateway = {
-      chat: jest.fn(),
-      complete: jest.fn(),
-      transcribe: jest.fn(),
+      chat: vi.fn(),
+      complete: vi.fn(),
+      transcribe: vi.fn(),
     };
 
     // Mock journal entry repository - stores message history
     mockJournalEntryRepository = {
-      saveMessage: jest.fn().mockImplementation(async (message) => {
+      saveMessage: vi.fn().mockImplementation(async (message) => {
         messageHistory.push(message);
       }),
-      getMessageHistory: jest.fn().mockImplementation(async () => {
+      getMessageHistory: vi.fn().mockImplementation(async () => {
         return messageHistory;
       }),
-      getUsername: jest.fn().mockReturnValue('testuser'),
+      getUsername: vi.fn().mockReturnValue('testuser'),
     };
 
     // Mock message queue repository
     mockMessageQueueRepository = {
-      add: jest.fn().mockResolvedValue(undefined),
-      peek: jest.fn().mockResolvedValue(null),
-      remove: jest.fn().mockResolvedValue(undefined),
-      clearQueue: jest.fn().mockResolvedValue(undefined),
+      add: vi.fn().mockResolvedValue(undefined),
+      peek: vi.fn().mockResolvedValue(null),
+      remove: vi.fn().mockResolvedValue(undefined),
+      clearQueue: vi.fn().mockResolvedValue(undefined),
     };
 
     // Mock logger
     mockLogger = {
-      info: jest.fn(),
-      debug: jest.fn(),
-      warn: jest.fn(),
-      error: jest.fn(),
+      info: vi.fn(),
+      debug: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
     };
 
     // Create container with all dependencies
@@ -113,12 +113,12 @@ describe('Journalist Flow Integration', () => {
         journalEntryRepository: mockJournalEntryRepository,
         messageQueueRepository: mockMessageQueueRepository,
         debriefRepository: {
-          getDebriefByDate: jest.fn().mockResolvedValue(null),
-          getRecentDebriefs: jest.fn().mockResolvedValue([]),
-          appendDebrief: jest.fn().mockResolvedValue(undefined),
+          getDebriefByDate: vi.fn().mockResolvedValue(null),
+          getRecentDebriefs: vi.fn().mockResolvedValue([]),
+          appendDebrief: vi.fn().mockResolvedValue(undefined),
         },
         lifelogAggregator: {
-          aggregate: jest.fn().mockResolvedValue({
+          aggregate: vi.fn().mockResolvedValue({
             _meta: { date: '2026-08-28', sources: [], hasEnoughData: false },
             summaries: [],
           }),

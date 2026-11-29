@@ -1,14 +1,14 @@
-import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock the Logger to prevent side effects
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   })
 }));
 
@@ -40,15 +40,15 @@ function createTimerStub() {
     _tickIntervalMs: 5000,
     _tickTimerStartedAt: null,
     _tickTimerTickCount: 0,
-    // Rate limiter & generation counter (the NEW fields we're testing)
+    // Generation counter and last-start stamp
     _timerGeneration: 0,
     _lastTimerStartAt: 0,
     // Timeline stub (so interval resolution works)
     timeline: null,
     // Stubs for methods called inside the interval callback
-    _collectTimelineTick: jest.fn(),
-    _checkEmptyRosterTimeout: jest.fn(),
-    _logTickTimerHealth: jest.fn(),
+    _collectTimelineTick: vi.fn(),
+    _checkEmptyRosterTimeout: vi.fn(),
+    _logTickTimerHealth: vi.fn(),
   };
 
   // Bind the real prototype methods
@@ -60,17 +60,20 @@ function createTimerStub() {
 
 describe('Tick timer rate limiter + generation counter', () => {
   beforeEach(() => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
   });
 
   afterEach(() => {
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   // ----------------------------------------------------------------
-  // Rate limiter tests
+  // Restart guard. The 4 s rate limiter was replaced on 2026-02-25 by a
+  // guard: a running timer is never restarted, however long it has run,
+  // because every snapshot update used to stop and restart it (~730 timer
+  // events per 30-minute session). Only an explicit stop allows a new start.
   // ----------------------------------------------------------------
-  describe('rate limiting', () => {
+  describe('restart guard', () => {
     it('allows the first _startTickTimer call', () => {
       const stub = createTimerStub();
       stub._startTickTimer();
@@ -79,7 +82,7 @@ describe('Tick timer rate limiter + generation counter', () => {
       expect(stub._lastTimerStartAt).toBeGreaterThan(0);
     });
 
-    it('blocks a second _startTickTimer call within 4 seconds (rate limited)', () => {
+    it('ignores a second _startTickTimer call while the timer runs', () => {
       const stub = createTimerStub();
 
       // First call — should start normally
@@ -87,24 +90,36 @@ describe('Tick timer rate limiter + generation counter', () => {
       const firstTimer = stub._tickTimer;
       const firstGeneration = stub._timerGeneration;
 
-      // Second call within 4s — should be a no-op
+      // Second call while running — should be a no-op
       stub._startTickTimer();
       expect(stub._tickTimer).toBe(firstTimer); // same timer reference
       expect(stub._timerGeneration).toBe(firstGeneration); // generation unchanged
     });
 
-    it('allows restart after 4+ seconds have elapsed', () => {
+    it('still ignores a start after 4+ seconds while the timer runs', () => {
       const stub = createTimerStub();
 
-      // First call
       stub._startTickTimer();
       const firstTimer = stub._tickTimer;
+      const firstGeneration = stub._timerGeneration;
 
-      // Advance time past the 4-second rate limit
-      jest.advanceTimersByTime(4001);
+      vi.advanceTimersByTime(4001);
 
-      // Second call — should create a new timer
       stub._startTickTimer();
+      expect(stub._tickTimer).toBe(firstTimer);
+      expect(stub._timerGeneration).toBe(firstGeneration);
+    });
+
+    it('starts a new timer after an explicit stop', () => {
+      const stub = createTimerStub();
+
+      stub._startTickTimer();
+      const firstTimer = stub._tickTimer;
+      stub._stopTickTimer();
+      expect(stub._tickTimer).toBeNull();
+
+      stub._startTickTimer();
+      expect(stub._tickTimer).not.toBeNull();
       expect(stub._tickTimer).not.toBe(firstTimer);
     });
   });
@@ -145,7 +160,7 @@ describe('Tick timer rate limiter + generation counter', () => {
       stub._timerGeneration = 999;
 
       // Advance so the interval fires
-      jest.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(5000);
 
       // The callback should have detected the mismatch and cleared itself
       expect(stub._tickTimer).toBeNull();
@@ -160,16 +175,18 @@ describe('Tick timer rate limiter + generation counter', () => {
       stub._startTickTimer();
       // _stopTickTimer is called inside, which bumps generation,
       // then _startTickTimer does ++this._timerGeneration again
-      // Net: generation should be > 0
-      expect(stub._timerGeneration).toBeGreaterThan(0);
+      expect(stub._timerGeneration).toBe(2);
 
       const genAfterFirst = stub._timerGeneration;
 
-      // Advance past rate limit
-      jest.advanceTimersByTime(4001);
-
+      // A stop (+1) followed by a fresh start (inner stop +1, own +1)
+      stub._stopTickTimer();
       stub._startTickTimer();
-      expect(stub._timerGeneration).toBeGreaterThan(genAfterFirst);
+      expect(stub._timerGeneration).toBe(genAfterFirst + 3);
+
+      // The live timer belongs to the newest generation and still ticks.
+      vi.advanceTimersByTime(5000);
+      expect(stub._collectTimelineTick).toHaveBeenCalledTimes(1);
     });
   });
 

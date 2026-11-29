@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { ISource, isSource } from "../../../../../__app_modules/media/newsreporter/server/application/ports/ISource.mjs";
 import { ISink, isSink } from "../../../../../__app_modules/media/newsreporter/server/application/ports/ISink.mjs";
 import { IReportRunHistory, isReportRunHistory } from "../../../../../__app_modules/media/newsreporter/server/application/ports/IReportRunHistory.mjs";

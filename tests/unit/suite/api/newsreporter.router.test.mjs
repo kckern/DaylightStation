@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createNewsReporterRouter } from "../../../../__app_modules/media/newsreporter/server/api/newsreporter.mjs";
@@ -10,7 +10,7 @@ describe('POST /api/v1/newsreporter/:id/run', () => {
 
   beforeEach(() => {
     mockService = {
-      run: jest.fn().mockResolvedValue({
+      run: vi.fn().mockResolvedValue({
         status: 'ok',
         sourceCounts: { matches: 3 },
         sinkResults: [{ status: 'ok' }],
@@ -21,7 +21,7 @@ describe('POST /api/v1/newsreporter/:id/run', () => {
     app.use(express.json());
     app.use('/api/v1/newsreporter', createNewsReporterRouter({
       newsReporterService: mockService,
-      logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     }));
   });
 

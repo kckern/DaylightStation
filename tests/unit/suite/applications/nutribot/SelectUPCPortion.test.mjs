@@ -1,5 +1,5 @@
 // tests/unit/suite/applications/nutribot/SelectUPCPortion.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SelectUPCPortion } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/SelectUPCPortion.mjs";
 
 describe('SelectUPCPortion', () => {
@@ -14,13 +14,13 @@ describe('SelectUPCPortion', () => {
     findByUuidCalledWith = null;
 
     mockMessaging = {
-      sendMessage: jest.fn().mockResolvedValue({ messageId: '100' }),
-      updateMessage: jest.fn().mockResolvedValue({}),
-      deleteMessage: jest.fn().mockResolvedValue({}),
+      sendMessage: vi.fn().mockResolvedValue({ messageId: '100' }),
+      updateMessage: vi.fn().mockResolvedValue({}),
+      deleteMessage: vi.fn().mockResolvedValue({}),
     };
 
     mockFoodLogStore = {
-      findByUuid: jest.fn().mockImplementation((uuid, userId) => {
+      findByUuid: vi.fn().mockImplementation((uuid, userId) => {
         findByUuidCalledWith = { uuid, userId };
         return Promise.resolve({
           id: uuid,
@@ -30,21 +30,21 @@ describe('SelectUPCPortion', () => {
           meal: { date: '2026-01-30' },
         });
       }),
-      updateStatus: jest.fn().mockResolvedValue({}),
-      findPending: jest.fn().mockResolvedValue([]),
+      updateStatus: vi.fn().mockResolvedValue({}),
+      findPending: vi.fn().mockResolvedValue([]),
     };
 
     mockNutriListStore = {
-      saveMany: jest.fn().mockResolvedValue({}),
+      saveMany: vi.fn().mockResolvedValue({}),
     };
 
-    receipts = { refresh: jest.fn().mockResolvedValue({}) };
+    receipts = { refresh: vi.fn().mockResolvedValue({}) };
     useCase = new SelectUPCPortion({
       receipts: () => receipts,
       messagingGateway: mockMessaging,
       foodLogStore: mockFoodLogStore,
       nutriListStore: mockNutriListStore,
-      logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
   });
 
@@ -65,7 +65,7 @@ describe('SelectUPCPortion', () => {
 
     it('passes userId (not conversationId) to nutriListStore.saveMany', async () => {
       let savedItems = null;
-      mockNutriListStore.saveMany = jest.fn().mockImplementation((items) => {
+      mockNutriListStore.saveMany = vi.fn().mockImplementation((items) => {
         savedItems = items;
         return Promise.resolve();
       });
@@ -87,7 +87,7 @@ describe('SelectUPCPortion', () => {
 
   describe('message handling on accept', () => {
     it('updates message in-place with caption instead of deleting and resending', async () => {
-      mockFoodLogStore.findByUuid = jest.fn().mockResolvedValue({
+      mockFoodLogStore.findByUuid = vi.fn().mockResolvedValue({
         id: 'abc123',
         userId: 'user_1',
         status: 'pending',
@@ -117,7 +117,7 @@ describe('SelectUPCPortion', () => {
     it('leaves retries to the publisher without creating a replacement message', async () => {
       receipts.refresh.mockResolvedValue({ retry: true });
 
-      mockFoodLogStore.findByUuid = jest.fn().mockResolvedValue({
+      mockFoodLogStore.findByUuid = vi.fn().mockResolvedValue({
         id: 'abc123',
         userId: 'user_1',
         status: 'pending',

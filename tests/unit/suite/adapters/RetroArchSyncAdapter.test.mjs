@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/RetroArchSyncAdapter.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RetroArchSyncAdapter } from "../../../../__capabilities/content-catalog/server/adapters/providers/retroarch/RetroArchSyncAdapter.mjs";
 
 const MOCK_PLAYLIST = {
@@ -27,7 +27,7 @@ describe('RetroArchSyncAdapter', () => {
 
   beforeEach(() => {
     mockHttpClient = {
-      get: jest.fn(async (url) => {
+      get: vi.fn(async (url) => {
         if (url.endsWith('/playlists?cmd=list')) {
           return { data: { files: [{ n: 'Nintendo 64.lpl', type: 'file' }] } };
         }
@@ -37,13 +37,13 @@ describe('RetroArchSyncAdapter', () => {
       })
     };
 
-    mockReadCatalog = jest.fn().mockReturnValue({
+    mockReadCatalog = vi.fn().mockReturnValue({
       sync: {},
       games: {},
       overrides: { 'n64/mario-kart-64': { title: 'MK64 Custom' } }
     });
 
-    mockWriteCatalog = jest.fn();
+    mockWriteCatalog = vi.fn();
 
     adapter = new RetroArchSyncAdapter({
       sourceConfig: { host: '10.20.30.11', port: 1111, playlists_path: '/storage/emulated/0/RetroArch/playlists' },
@@ -54,8 +54,8 @@ describe('RetroArchSyncAdapter', () => {
       httpClient: mockHttpClient,
       readCatalog: mockReadCatalog,
       writeCatalog: mockWriteCatalog,
-      downloadThumbnail: jest.fn().mockResolvedValue(true),
-      logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }
+      downloadThumbnail: vi.fn().mockResolvedValue(true),
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
     });
   });
 

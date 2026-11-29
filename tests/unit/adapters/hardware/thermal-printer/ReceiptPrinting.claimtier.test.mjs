@@ -17,12 +17,12 @@
  *
  * NOTE ON MOCKING: the transport is INJECTED via `options.createTransport`,
  * never module-mocked. `escpos-network` is CJS, so this ESM adapter's import of
- * it resolves through interop and neither `jest.mock` nor
- * `jest.unstable_mockModule` intercepts it — the mock factory is never invoked
+ * it resolves through interop and (measured under Jest) neither `jest.mock`
+ * nor `jest.unstable_mockModule` intercepted it — the mock factory is never invoked
  * and the adapter opens a REAL socket to the configured printer IP and prints
  * physical paper. The double must expose `read(cb)`, NOT `on('data')`.
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 import { ReceiptRendererAdapter } from "../../../../../__capabilities/printing/server/adapters/ReceiptRendererAdapter.mjs";
 import { ReceiptPrinting } from "../../../../../__capabilities/printing/server/receipt.mjs";
@@ -33,7 +33,7 @@ const PAPER_OUT = [0x16, 0x12, 0x12, 0x72]; // bits 5+6 of DLE EOT 4 = roll end
 
 const ESC_AT = Buffer.from([0x1b, 0x40]); // ESC @ — job init
 
-const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
 
 const DOCUMENT = { id: 'agenda-learner4', target: ['receipt'] };
 const JOB = { items: [{ type: 'text', content: 'Your list', align: 'left' }] };
@@ -90,7 +90,7 @@ function wire(createTransport, logger = quietLogger()) {
     { logger, createTransport, statusSettleMs: 5 },
   );
   const renderer = new ReceiptRendererAdapter({
-    renderer: { render: jest.fn(async () => ({ ...JOB })) },
+    renderer: { render: vi.fn(async () => ({ ...JOB })) },
   });
   return { receipts: new ReceiptPrinting({ renderer, printer, logger }), logger };
 }

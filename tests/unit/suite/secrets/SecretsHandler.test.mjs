@@ -1,6 +1,6 @@
 // tests/unit/suite/secrets/SecretsHandler.test.mjs
 
-import { jest } from '@jest/globals';
+import { vi } from 'vitest';
 import { SecretsHandler } from '#backend/src/0_system/secrets/SecretsHandler.mjs';
 
 describe('SecretsHandler', () => {
@@ -9,16 +9,16 @@ describe('SecretsHandler', () => {
 
   beforeEach(() => {
     mockProvider = {
-      initialize: jest.fn().mockResolvedValue(undefined),
-      flush: jest.fn().mockResolvedValue(undefined),
-      getSecret: jest.fn(),
-      setSecret: jest.fn(),
-      getSystemAuth: jest.fn(),
-      setSystemAuth: jest.fn(),
-      getUserAuth: jest.fn(),
-      setUserAuth: jest.fn(),
-      getHouseholdAuth: jest.fn(),
-      setHouseholdAuth: jest.fn(),
+      initialize: vi.fn().mockResolvedValue(undefined),
+      flush: vi.fn().mockResolvedValue(undefined),
+      getSecret: vi.fn(),
+      setSecret: vi.fn(),
+      getSystemAuth: vi.fn(),
+      setSystemAuth: vi.fn(),
+      getUserAuth: vi.fn(),
+      setUserAuth: vi.fn(),
+      getHouseholdAuth: vi.fn(),
+      setHouseholdAuth: vi.fn(),
     };
     handler = new SecretsHandler(mockProvider);
   });

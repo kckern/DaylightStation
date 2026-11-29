@@ -1,8 +1,8 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SelectScaleDensity } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/SelectScaleDensity.mjs";
 import { normalizeScaleNutribotConfig } from '../../../../../__app_modules/wellness/health/server/scale-config.mjs';
 
-const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 function makeLog(grams) {
   return { id: 'log1', userId: 'kckern', status: 'pending',
@@ -14,14 +14,14 @@ function makeLog(grams) {
 describe('SelectScaleDensity', () => {
   let messaging, foodLogStore, stateStore, useCase, savedLog, receipts;
   beforeEach(() => {
-    messaging = { updateMessage: jest.fn().mockResolvedValue({}) };
+    messaging = { updateMessage: vi.fn().mockResolvedValue({}) };
     savedLog = null;
     foodLogStore = {
-      findByUuid: jest.fn().mockResolvedValue(makeLog(240)),
-      save: jest.fn().mockImplementation((l) => { savedLog = l; return Promise.resolve(); }),
+      findByUuid: vi.fn().mockResolvedValue(makeLog(240)),
+      save: vi.fn().mockImplementation((l) => { savedLog = l; return Promise.resolve(); }),
     };
-    stateStore = { clear: jest.fn().mockResolvedValue({}) };
-    receipts = { refresh: jest.fn().mockResolvedValue({}) };
+    stateStore = { clear: vi.fn().mockResolvedValue({}) };
+    receipts = { refresh: vi.fn().mockResolvedValue({}) };
     useCase = new SelectScaleDensity({
       receipts: () => receipts,
       messagingGateway: messaging, foodLogStore, conversationStateStore: stateStore,

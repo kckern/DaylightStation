@@ -1,12 +1,12 @@
 // tests/unit/fitness/ParticipantRoster.test.mjs
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn()
   })
 }));
 
@@ -66,7 +66,7 @@ describe('ParticipantRoster.getRoster — dual-device aggregation', () => {
 
     expect(roster).toHaveLength(2);
     const names = roster.map(e => e.name).sort();
-    expect(names).toEqual(['User_4', 'User_2']);
+    expect(names).toEqual(['User_2', 'User_4']);
   });
 
   it('collapses two devices owned by the same user into ONE entry', () => {
@@ -126,9 +126,9 @@ describe('ParticipantRoster.getRoster — dual-device aggregation', () => {
 
   it('anonymous-rider device (no user, no ledger) still renders as its own entry', () => {
     // resolveUserForDevice returns null for unmapped devices. A ledger-less,
-    // user-less device must be silently dropped per the CURRENT contract —
-    // _buildRosterEntry returns null when participantName is absent (line 363).
-    // This test locks in the drop-anon behavior (it is NOT new behavior).
+    // user-less device above the anonymous HR floor renders as a tappable
+    // `#<deviceId>` card keyed `device:<id>`, so an unrecognised strap can be
+    // assigned from the sidebar (__docs/reference/fitness/unknown-hr-monitors.md).
     const user_4 = makeUser({ id: 'user_4', name: 'User_4', hrDeviceIds: ['20991'], currentHR: 110 });
     const devices = [
       makeDevice({ id: '20991', heartRate: 110 }),
@@ -137,8 +137,9 @@ describe('ParticipantRoster.getRoster — dual-device aggregation', () => {
     const userByDevice = new Map([['20991', user_4]]); // 99999 not mapped
     const roster = newRoster(devices, userByDevice).getRoster();
 
-    expect(roster).toHaveLength(1);
+    expect(roster).toHaveLength(2);
     expect(roster[0].name).toBe('User_4');
+    expect(roster[1]).toMatchObject({ name: '#99999', id: 'device:99999' });
   });
 
   it('anonymous rider with a ledger assignment still renders as its own entry', () => {

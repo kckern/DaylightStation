@@ -1,58 +1,40 @@
-import { describe, it, expect, beforeAll } from '@jest/globals';
-import { getDataPath } from '../../../../_lib/configHelper.mjs';
+import { describe, it, expect, beforeAll } from 'vitest';
+import { getDataPath } from '../../../_lib/configHelper.mjs';
 
+// Plex connectivity smoke check against the configured household. It talks to
+// the real Plex server, so it fails (never skips) when Plex is not configured:
+// a missing URL or token is the thing this file exists to catch.
 describe('Plex connectivity', () => {
   let plexUrl;
   let plexToken;
 
   beforeAll(async () => {
-    // Dynamic import to handle ESM config loading
-    // Use new config infrastructure from src/0_system/config
     const { createConfigService } = await import('#backend/src/0_system/config/index.mjs');
+    const { createSecretsProvider } = await import('#adapters/secrets/createSecretsProvider.mjs');
 
-    // Create a config service instance with the data path from config helper (SSOT)
-    const dataDir = getDataPath();
-    let configService;
-    try {
-      configService = createConfigService(dataDir);
-    } catch (e) {
-      // Config may not be available in test environment
-      console.warn('SKIP: Could not load config:', e.message);
-      return;
-    }
+    // Data path from the config helper (SSOT), loaded the way the server
+    // loads it (serverMain.mjs); throws if the path is unset or unreadable.
+    const configService = await createConfigService(getDataPath(), { secretsProviderFactory: createSecretsProvider });
 
-    // Get Plex config from household auth or environment
+    // Plex URL from the services map, token from household auth; or the environment
     const plexAuth = configService.getHouseholdAuth('plex');
-    plexUrl = plexAuth?.url || process.env.PLEX_URL;
+    plexUrl = configService.resolveServiceUrl('plex') || plexAuth?.url || process.env.PLEX_URL;
     plexToken = plexAuth?.token || process.env.PLEX_TOKEN;
   });
 
-  it('has Plex URL configured (or skips)', () => {
-    if (!plexUrl) {
-      console.warn('SKIP: Plex URL not configured');
-      return;
-    }
-    expect(plexUrl).not.toBe('');
+  it('has a Plex URL configured', () => {
+    expect(plexUrl, 'Plex URL missing: no services.yml entry for this DAYLIGHT_ENV, no household auth url, no PLEX_URL').toBeTruthy();
   });
 
-  it('has Plex token configured (or skips)', () => {
-    if (!plexToken) {
-      console.warn('SKIP: Plex token not configured');
-      return;
-    }
-    expect(plexToken).not.toBe('');
+  it('has a Plex token configured', () => {
+    expect(plexToken, 'Plex token missing from household auth and PLEX_TOKEN').toBeTruthy();
   });
 
   it('can reach Plex server identity endpoint', async () => {
-    if (!plexUrl || !plexToken) {
-      console.warn('SKIP: Plex not fully configured');
-      return;
-    }
-
+    expect(plexUrl && plexToken, 'Plex not configured').toBeTruthy();
     const response = await fetch(`${plexUrl}/identity`, {
       headers: { 'X-Plex-Token': plexToken }
     });
-
     expect(response.ok).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { resolvePlaceholders, toCalendarDate } from "../../../../../__app_modules/media/newsreporter/server/application/placeholders.mjs";
 
 const ctx = { referenceDate: new Date('2026-06-21T06:50:00Z'), timezone: 'America/Denver' };

@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/AdbLauncher.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AdbLauncher } from '#adapters/devices/AdbLauncher.mjs';
 import { ValidationError } from '#domains/core/errors/index.mjs';
 
@@ -10,20 +10,20 @@ describe('AdbLauncher', () => {
 
   beforeEach(() => {
     mockAdb = {
-      connect: jest.fn().mockResolvedValue({ ok: true }),
-      amStart: jest.fn().mockResolvedValue({ ok: true, output: 'Starting: Intent' })
+      connect: vi.fn().mockResolvedValue({ ok: true }),
+      amStart: vi.fn().mockResolvedValue({ ok: true, output: 'Starting: Intent' })
     };
 
     mockConfigService = {
-      getDeviceConfig: jest.fn().mockReturnValue({
+      getDeviceConfig: vi.fn().mockReturnValue({
         content_control: { fallback: { provider: 'adb', host: '10.20.30.11', port: 5555 } }
       })
     };
 
     launcher = new AdbLauncher({
       configService: mockConfigService,
-      createAdb: jest.fn().mockReturnValue(mockAdb),
-      logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }
+      createAdb: vi.fn().mockReturnValue(mockAdb),
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
     });
   });
 

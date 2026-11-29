@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { createSourceRegistry } from "../../../../../__app_modules/media/newsreporter/server/adapters/sources/sourceRegistry.mjs";
 import { createSinkRegistry } from "../../../../../__app_modules/media/newsreporter/server/application/sinks/sinkRegistry.mjs";
 import { HttpSourceAdapter } from "../../../../../__app_modules/media/newsreporter/server/adapters/sources/HttpSourceAdapter.mjs";

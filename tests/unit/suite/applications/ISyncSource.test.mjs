@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { ISyncSource, isSyncSource } from "../../../../__capabilities/content-catalog/server/application/ports/ISyncSource.mjs";
 
 describe('ISyncSource', () => {

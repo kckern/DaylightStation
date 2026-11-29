@@ -1,5 +1,5 @@
 // tests/unit/suite/applications/auth/AuthService.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthService } from '#apps/auth/AuthService.mjs';
 import { DataServiceAuthAccountRepository } from '#adapters/auth/DataServiceAuthAccountRepository.mjs';
 import { NodeAuthenticationPrimitives } from '#adapters/auth/NodeAuthenticationPrimitives.mjs';
@@ -12,29 +12,29 @@ describe('AuthService', () => {
   beforeEach(() => {
     mockDataService = {
       user: {
-        read: jest.fn().mockReturnValue(null),
-        write: jest.fn(),
-        resolvePath: jest.fn().mockReturnValue('/data/users/test/auth/login.yml')
+        read: vi.fn().mockReturnValue(null),
+        write: vi.fn(),
+        resolvePath: vi.fn().mockReturnValue('/data/users/test/auth/login.yml')
       },
       system: {
-        read: jest.fn().mockReturnValue(null),
-        write: jest.fn()
+        read: vi.fn().mockReturnValue(null),
+        write: vi.fn()
       },
       household: {
-        read: jest.fn().mockReturnValue(null),
-        write: jest.fn()
+        read: vi.fn().mockReturnValue(null),
+        write: vi.fn()
       }
     };
     mockConfigService = {
-      getHouseholdUsers: jest.fn().mockReturnValue([]),
-      getAllUserProfiles: jest.fn().mockReturnValue(new Map()),
-      getDefaultHouseholdId: jest.fn().mockReturnValue('default')
+      getHouseholdUsers: vi.fn().mockReturnValue([]),
+      getAllUserProfiles: vi.fn().mockReturnValue(new Map()),
+      getDefaultHouseholdId: vi.fn().mockReturnValue('default')
     };
 
     service = new AuthService({
       accounts: new DataServiceAuthAccountRepository({ dataService: mockDataService, configService: mockConfigService }),
       authentication: new NodeAuthenticationPrimitives(),
-      logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
     });
   });
 

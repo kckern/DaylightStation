@@ -30,10 +30,10 @@
  * See the header of ThermalPrinterAdapter.flush.test.mjs for the full story.
  *
  * FAKE TIMERS: a real 20s (or even 2.5s) wait is flaky wall-clock time and
- * risks jest's default per-test timeout, so every test here drives the clock
- * with `jest.useFakeTimers()` / `advanceTimersByTimeAsync`.
+ * risks the per-test timeout, so every test here drives the clock
+ * with `vi.useFakeTimers()` / `advanceTimersByTimeAsync`.
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import {
   ThermalPrinterAdapter,
   DEFAULT_CONNECT_TIMEOUT_MS,
@@ -42,7 +42,7 @@ import {
 
 const HEALTHY = [0x16, 0x12, 0x12, 0x12]; // online, cover closed, no errors, paper present
 
-const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
 const textJob = { items: [{ type: 'text', content: 'hi', align: 'left' }] };
 
 /**
@@ -89,7 +89,7 @@ function makeHangOnSecondConnectionTransport({ onConnectionOpened } = {}) {
 
 describe('ThermalPrinterAdapter post-job status timeout', () => {
   it('gives up the post-job status read in seconds, not the 20s connect guard, and still reports dispatched/unverified', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const { factory, connections } = makeHangOnSecondConnectionTransport();
       const adapter = new ThermalPrinterAdapter(
@@ -98,19 +98,19 @@ describe('ThermalPrinterAdapter post-job status timeout', () => {
         { logger: quietLogger(), createTransport: factory },
       );
 
-      const settled = jest.fn();
+      const settled = vi.fn();
       const printing = adapter.print(textJob).then(settled);
 
       // Well short of a bound that would require the 20s connect guard to
       // have elapsed even once (job connect 500ms queue-delay + ~600ms
       // preflight + ~520ms drain + 1000ms settle + 20000ms status connect
       // would be ~22.6s). At 3s nothing resembling that could have fired yet.
-      await jest.advanceTimersByTimeAsync(3000);
+      await vi.advanceTimersByTimeAsync(3000);
       expect(settled).not.toHaveBeenCalled();
 
       // Comfortably past job-dispatch overhead (~2.1s) + POST_JOB_STATUS_TIMEOUT_MS
       // (2.5s) with margin, but still far short of the old 20s-per-attempt cost.
-      await jest.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(5000);
       await printing;
 
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({
@@ -124,12 +124,12 @@ describe('ThermalPrinterAdapter post-job status timeout', () => {
       expect(connections).toHaveLength(2);
       expect(connections[1].opened).toBe(true);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('does not retry the post-job status read — only one connection is opened after the job', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const openedIndexes = [];
       const { factory, connections } = makeHangOnSecondConnectionTransport({
@@ -141,7 +141,7 @@ describe('ThermalPrinterAdapter post-job status timeout', () => {
       );
 
       const printing = adapter.print(textJob);
-      await jest.advanceTimersByTimeAsync(10000);
+      await vi.advanceTimersByTimeAsync(10000);
       await printing;
 
       // Index 0 = job's own connection, index 1 = the single post-job status
@@ -151,12 +151,12 @@ describe('ThermalPrinterAdapter post-job status timeout', () => {
       expect(openedIndexes).toEqual([0, 1]);
       expect(connections).toHaveLength(2);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('getStatus() with NO explicit timeout still honours the adapter-configured connect timeout — the post-destroy lockout guard is untouched', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       // A transport whose connect never completes on its own.
       const device = { open(cb) { this.cb = cb; return this; }, close(cb) { cb && cb(null, null); return this; } };
@@ -165,26 +165,26 @@ describe('ThermalPrinterAdapter post-job status timeout', () => {
         { logger: quietLogger(), createTransport: () => device },
       );
 
-      const settled = jest.fn();
+      const settled = vi.fn();
       const statusPromise = adapter.getStatus().then(settled);
 
       // Still waiting just short of the full 20s guard.
-      await jest.advanceTimersByTimeAsync(DEFAULT_CONNECT_TIMEOUT_MS - 100);
+      await vi.advanceTimersByTimeAsync(DEFAULT_CONNECT_TIMEOUT_MS - 100);
       expect(settled).not.toHaveBeenCalled();
 
       // Past it now.
-      await jest.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(200);
       await statusPromise;
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({
         success: false, error: 'Connection timeout',
       }));
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('an explicit short timeoutMs on getStatus() overrides the connect guard — this is the seam the post-job path uses', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const device = { open(cb) { this.cb = cb; return this; }, close(cb) { cb && cb(null, null); return this; } };
       const adapter = new ThermalPrinterAdapter(
@@ -192,19 +192,19 @@ describe('ThermalPrinterAdapter post-job status timeout', () => {
         { logger: quietLogger(), createTransport: () => device },
       );
 
-      const settled = jest.fn();
+      const settled = vi.fn();
       const statusPromise = adapter.getStatus(POST_JOB_STATUS_TIMEOUT_MS).then(settled);
 
-      await jest.advanceTimersByTimeAsync(POST_JOB_STATUS_TIMEOUT_MS - 100);
+      await vi.advanceTimersByTimeAsync(POST_JOB_STATUS_TIMEOUT_MS - 100);
       expect(settled).not.toHaveBeenCalled();
 
-      await jest.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(200);
       await statusPromise;
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({
         success: false, error: 'Connection timeout',
       }));
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 

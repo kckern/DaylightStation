@@ -5,7 +5,7 @@
  * Verifies job listing, status retrieval, and manual job triggering.
  */
 
-import { jest, describe, it, expect, beforeAll, beforeEach } from '@jest/globals';
+import { vi, describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { SchedulerService } from '#domains/scheduling/services/SchedulerService.mjs';
@@ -70,26 +70,26 @@ describe('scheduling integration', () => {
   beforeAll(() => {
     // Create mock job store
     mockJobStore = {
-      loadJobs: jest.fn().mockResolvedValue(testJobs),
-      getJob: jest.fn().mockImplementation(async (jobId) => {
+      loadJobs: vi.fn().mockResolvedValue(testJobs),
+      getJob: vi.fn().mockImplementation(async (jobId) => {
         return testJobs.find(j => j.id === jobId) || null;
       }),
-      getAllJobs: jest.fn().mockResolvedValue(testJobs)
+      getAllJobs: vi.fn().mockResolvedValue(testJobs)
     };
 
     // Create mock state store
     mockStateStore = {
-      loadStates: jest.fn().mockResolvedValue(testStates),
-      getJobState: jest.fn().mockImplementation(async (jobId) => {
+      loadStates: vi.fn().mockResolvedValue(testStates),
+      getJobState: vi.fn().mockImplementation(async (jobId) => {
         return testStates.get(jobId) || new JobState({ jobId });
       }),
-      saveState: jest.fn().mockResolvedValue(undefined),
-      backup: jest.fn().mockResolvedValue(undefined)
+      saveState: vi.fn().mockResolvedValue(undefined),
+      backup: vi.fn().mockResolvedValue(undefined)
     };
 
     // Create mock scheduler (the cron scheduler)
     mockScheduler = {
-      getStatus: jest.fn().mockReturnValue({
+      getStatus: vi.fn().mockReturnValue({
         enabled: true,
         running: true,
         tickIntervalMs: 60000
@@ -98,13 +98,13 @@ describe('scheduling integration', () => {
 
     // Create mock logger
     mockLogger = {
-      info: jest.fn(),
-      warn: jest.fn(),
-      error: jest.fn(),
-      child: jest.fn().mockReturnValue({
-        info: jest.fn(),
-        warn: jest.fn(),
-        error: jest.fn()
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      child: vi.fn().mockReturnValue({
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn()
       })
     };
 
@@ -138,7 +138,7 @@ describe('scheduling integration', () => {
   });
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   describe('GET /scheduling/jobs', () => {

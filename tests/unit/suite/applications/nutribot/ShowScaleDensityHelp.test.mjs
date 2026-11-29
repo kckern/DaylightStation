@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ShowScaleDensityHelp } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/ShowScaleDensityHelp.mjs";
 import { normalizeScaleNutribotConfig } from '../../../../../__app_modules/wellness/health/server/scale-config.mjs';
 
@@ -8,12 +8,12 @@ describe('ShowScaleDensityHelp', () => {
   let foodLogStore, messagingGateway, uc;
   beforeEach(() => {
     foodLogStore = {
-      findByUuid: jest.fn().mockResolvedValue({
+      findByUuid: vi.fn().mockResolvedValue({
         id: 'log1', status: 'pending',
         items: [{ grams: 340, toJSON() { return { grams: 340 }; } }],
       }),
     };
-    messagingGateway = { updateMessage: jest.fn().mockResolvedValue(true) };
+    messagingGateway = { updateMessage: vi.fn().mockResolvedValue(true) };
     uc = new ShowScaleDensityHelp({
       messagingGateway, foodLogStore,
       scaleConfig: normalizeScaleNutribotConfig({}), logger,

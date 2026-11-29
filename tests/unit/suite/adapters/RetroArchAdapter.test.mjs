@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/RetroArchAdapter.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RetroArchAdapter } from "../../../../__capabilities/content-catalog/server/adapters/providers/retroarch/RetroArchAdapter.mjs";
 
 // Minimal fixture data matching catalog.yml + config.yml shapes
@@ -39,7 +39,7 @@ describe('RetroArchAdapter', () => {
     adapter = new RetroArchAdapter({
       config: mockConfig,
       catalog: mockCatalog,
-      logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
     });
   });
 

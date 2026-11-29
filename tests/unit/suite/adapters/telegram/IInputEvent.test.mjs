@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/telegram/IInputEvent.test.mjs
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { toInputEvent } from '#adapters/telegram/IInputEvent.mjs';
 
 describe('toInputEvent', () => {

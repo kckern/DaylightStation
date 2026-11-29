@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/nutribot/WebNutribotAdapter.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { WebNutribotAdapter } from "../../../../../__app_modules/wellness/nutribot/server/adapters/WebNutribotAdapter.mjs";
 
 describe('WebNutribotAdapter', () => {
@@ -8,10 +8,10 @@ describe('WebNutribotAdapter', () => {
 
   beforeEach(() => {
     inputRouter = {
-      handleText: jest.fn().mockResolvedValue({ ok: true }),
-      handleVoice: jest.fn().mockResolvedValue({ ok: true }),
-      handleImage: jest.fn().mockResolvedValue({ ok: true }),
-      handleUpc: jest.fn().mockResolvedValue({ ok: true, result: {} }),
+      handleText: vi.fn().mockResolvedValue({ ok: true }),
+      handleVoice: vi.fn().mockResolvedValue({ ok: true }),
+      handleImage: vi.fn().mockResolvedValue({ ok: true }),
+      handleUpc: vi.fn().mockResolvedValue({ ok: true, result: {} }),
     };
     adapter = new WebNutribotAdapter({ inputRouter });
   });

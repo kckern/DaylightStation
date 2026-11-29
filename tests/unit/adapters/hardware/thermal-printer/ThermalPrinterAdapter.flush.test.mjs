@@ -20,13 +20,13 @@
  *
  * NOTE ON MOCKING: the transport is INJECTED via `options.createTransport`,
  * not module-mocked. `escpos-network` is CJS, so this ESM adapter's import of
- * it resolves through interop and neither `jest.mock` (unavailable — these test
- * files are native ESM) nor `jest.unstable_mockModule` intercepts it. Measured
+ * it resolves through interop and, when these ran under Jest, neither
+ * `jest.mock` nor `jest.unstable_mockModule` intercepted it. Measured
  * 2026-08-22: the mock factory is never even invoked, and the adapter opens a
  * REAL socket to the configured printer IP and prints. Do not "simplify" this
  * back to a module mock — the failure is silent and it wastes paper.
  */
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 
 const mockWriteCalls = [];
@@ -50,7 +50,7 @@ class MockNetwork {
 }
 
 const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-const quietLogger = () => ({ info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() });
 
 function makeAdapter(logger) {
   return new ThermalPrinterAdapter(

@@ -1,5 +1,5 @@
 // tests/unit/fitness/postEpisodeRedirect.test.mjs
-import { describe, it, expect, beforeAll } from '@jest/globals';
+import { describe, it, expect, beforeAll } from 'vitest';
 
 let resolvePostEpisodeRedirect;
 
@@ -21,8 +21,18 @@ describe('resolvePostEpisodeRedirect', () => {
     });
   });
 
-  it('returns null when no session is active', () => {
-    expect(resolvePostEpisodeRedirect({ hasActiveSession: false })).toBeNull();
+  // Since 2026-06-02 the close always lands on home; without an active
+  // session there is simply nothing to pre-select.
+  it('still lands on home, with no session pre-selected, when no session is active', () => {
+    const result = resolvePostEpisodeRedirect({ hasActiveSession: false, sessionId: 'fs_stale' });
+    expect(result).toEqual({
+      view: 'screen',
+      screenId: 'home',
+      sessionId: null,
+      clearActiveModule: true,
+      clearActiveCollection: true,
+      clearSelectedShow: true,
+    });
   });
 
   it('still routes to home when sessionId is missing (no highlight)', () => {
@@ -32,19 +42,21 @@ describe('resolvePostEpisodeRedirect', () => {
     expect(result.sessionId).toBeNull();
   });
 
-  it('treats missing input conservatively — returns null', () => {
-    expect(resolvePostEpisodeRedirect({})).toBeNull();
+  it('returns null only when there is no input object at all', () => {
     expect(resolvePostEpisodeRedirect()).toBeNull();
     expect(resolvePostEpisodeRedirect(null)).toBeNull();
+    expect(resolvePostEpisodeRedirect('fs_123')).toBeNull();
+    // An empty object is a close with no session: home, nothing selected.
+    expect(resolvePostEpisodeRedirect({})).toMatchObject({ view: 'screen', screenId: 'home', sessionId: null });
   });
 
   it('coerces truthy non-boolean hasActiveSession to "active"', () => {
     expect(resolvePostEpisodeRedirect({ hasActiveSession: 'some-session-id' })?.view).toBe('screen');
   });
 
-  it('coerces 0/"" falsy hasActiveSession to "no session"', () => {
-    expect(resolvePostEpisodeRedirect({ hasActiveSession: 0 })).toBeNull();
-    expect(resolvePostEpisodeRedirect({ hasActiveSession: '' })).toBeNull();
+  it('coerces 0/"" falsy hasActiveSession to "no session" (nothing pre-selected)', () => {
+    expect(resolvePostEpisodeRedirect({ hasActiveSession: 0, sessionId: 'fs_123' }).sessionId).toBeNull();
+    expect(resolvePostEpisodeRedirect({ hasActiveSession: '', sessionId: 'fs_123' }).sessionId).toBeNull();
   });
 
   it('flags returnToShow with a stringified showId on a short browse-out', () => {

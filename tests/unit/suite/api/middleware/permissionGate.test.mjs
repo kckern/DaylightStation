@@ -1,6 +1,15 @@
 // tests/unit/suite/api/middleware/permissionGate.test.mjs
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { permissionGate, expandRolesToApps, resolveRouteApp } from '#api/middleware/permissionGate.mjs';
+
+// Runs an Express-style middleware and resolves once it calls next().
+// A middleware that never calls next() leaves the promise pending, so the
+// test times out and fails, the same verdict the old `done` callback gave.
+function callNext(middleware, req, res) {
+  return new Promise((resolve, reject) => {
+    try { middleware(req, res, resolve); } catch (err) { reject(err); }
+  });
+}
 
 const roles = {
   sysadmin: { apps: ['*'] },
@@ -69,20 +78,20 @@ describe('permissionGate middleware', () => {
 
   const gate = permissionGate({ roles, appRoutes });
 
-  it('allows sysadmin to access any route', (done) => {
+  it('allows sysadmin to access any route', async () => {
     const req = mockReq('/admin/household', ['sysadmin'], { sub: 'user_1' });
-    gate(req, mockRes(), () => { done(); });
+    await callNext(gate, req, mockRes());
   });
 
-  it('allows kiosk to access tv routes', (done) => {
+  it('allows kiosk to access tv routes', async () => {
     const req = mockReq('/list/menus', ['kiosk']);
-    gate(req, mockRes(), () => { done(); });
+    await callNext(gate, req, mockRes());
   });
 
   it('blocks kiosk from admin routes with 401 (no user)', () => {
     const req = mockReq('/admin/household', ['kiosk']);
     const res = mockRes();
-    const next = jest.fn();
+    const next = vi.fn();
     gate(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(401);
@@ -91,14 +100,14 @@ describe('permissionGate middleware', () => {
   it('blocks parent from admin routes with 403 (has user)', () => {
     const req = mockReq('/admin/household', ['parent'], { sub: 'user_1' });
     const res = mockRes();
-    const next = jest.fn();
+    const next = vi.fn();
     gate(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(403);
   });
 
-  it('allows unmapped routes (no app mapping)', (done) => {
+  it('allows unmapped routes (no app mapping)', async () => {
     const req = mockReq('/ping', []);
-    gate(req, mockRes(), () => { done(); });
+    await callNext(gate, req, mockRes());
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeEach } from 'vitest';
 
 const { FitnessSession } = await import("../../../../__app_modules/wellness/fitness/browser/hooks/fitness/FitnessSession.js");
 const { applyEquipmentCatalogFromConfig } = await import("../../../../__app_modules/wellness/fitness/browser/context/fitnessConfigBridge.js");

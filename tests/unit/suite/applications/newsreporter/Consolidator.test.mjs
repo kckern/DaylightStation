@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { Consolidator } from "../../../../../__app_modules/media/newsreporter/server/application/Consolidator.mjs";
 
 const fakeRuntime = (outputs) => {

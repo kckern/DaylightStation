@@ -1,7 +1,7 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { LogScaleFoodFromText } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/LogScaleFoodFromText.mjs";
 
-const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 function makeLog(grams) {
   return { id: 'log1', userId: 'kckern', status: 'pending',
@@ -13,15 +13,15 @@ function makeLog(grams) {
 describe('LogScaleFoodFromText', () => {
   let messaging, aiGateway, foodLogStore, stateStore, useCase, savedLog, receipts;
   beforeEach(() => {
-    messaging = { updateMessage: jest.fn().mockResolvedValue({}), deleteMessage: jest.fn().mockResolvedValue({}) };
-    aiGateway = { chat: jest.fn().mockResolvedValue('{"label":"Lasagna","density_kcal_per_g":1.7,"protein_per_g":0.08,"carbs_per_g":0.14,"fat_per_g":0.08}') };
+    messaging = { updateMessage: vi.fn().mockResolvedValue({}), deleteMessage: vi.fn().mockResolvedValue({}) };
+    aiGateway = { chat: vi.fn().mockResolvedValue('{"label":"Lasagna","density_kcal_per_g":1.7,"protein_per_g":0.08,"carbs_per_g":0.14,"fat_per_g":0.08}') };
     savedLog = null;
     foodLogStore = {
-      findByUuid: jest.fn().mockResolvedValue(makeLog(350)),
-      save: jest.fn().mockImplementation((l) => { savedLog = l; return Promise.resolve(); }),
+      findByUuid: vi.fn().mockResolvedValue(makeLog(350)),
+      save: vi.fn().mockImplementation((l) => { savedLog = l; return Promise.resolve(); }),
     };
-    stateStore = { clear: jest.fn().mockResolvedValue({}) };
-    receipts = { refresh: jest.fn().mockResolvedValue({}) };
+    stateStore = { clear: vi.fn().mockResolvedValue({}) };
+    receipts = { refresh: vi.fn().mockResolvedValue({}) };
     useCase = new LogScaleFoodFromText({ receipts: () => receipts, messagingGateway: messaging, aiGateway, foodLogStore, conversationStateStore: stateStore, logger });
   });
 

@@ -3,7 +3,7 @@
  *
  * Uses real YamlLifeplanMetricsStore with tmp directory.
  */
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
