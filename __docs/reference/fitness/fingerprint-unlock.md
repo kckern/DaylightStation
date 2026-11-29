@@ -39,6 +39,15 @@ The relay never sends template uuids to the browser; the frontend sees only the 
 `unrecognized` identity event (matched: false) so the UI can distinguish "wrong finger"
 from "no scan."
 
+### Backend consumers of matches
+
+`identityRelay.onMatched(fn)` registers a backend consumer of every recognized
+match (`{userId, finger, admin, at, deviceId}`); it returns an unsubscribe. The
+household market uses it to confirm fingerprint intents (purchases, gifts,
+paid play). A consumer returns `true` when it was waiting for that person: such
+a scan is legitimate even when the person holds no locks, so a child confirming
+their own purchase never counts toward the scanner-abuse lockdown.
+
 ### Authorization facts
 
 For each matched touch the relay computes, from the lock policy (below):

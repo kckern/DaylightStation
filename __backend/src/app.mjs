@@ -21,7 +21,7 @@ import { createLifelogWeightService } from "../../__app_modules/wellness/health/
 import { registerFeedHeadlineHarvester } from "../../__app_modules/media/feed/server/composition/harvester.mjs";
 import { installAutomotiveRelay } from "../../__app_modules/household/auto/server/composition/ingress.mjs";
 import {createEconomyEarningsRuntime,startEconomyPayouts,startWeekClose} from "../../__app_modules/money/economy/server/composition/earnings.mjs";
-import {studyDayFor,isInWindow} from "../../__app_modules/learning/school/server/study-calendar.mjs";
+import {studyDayFor,isInWindow,dayOffTier as schoolDayOffTier} from "../../__app_modules/learning/school/server/study-calendar.mjs";
 import {createChessRuntime} from "../../__app_modules/games/chess/server/composition/runtime.mjs";
 import {createEmulatorRuntime} from "../../__app_modules/games/emulator/server/composition/runtime.mjs";
 import { createHomeEvents } from "../../__app_modules/household/home/server/composition/events.mjs";
@@ -2552,6 +2552,12 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       parents: () => loadFitnessConfig(householdId)?.users?.admin || [],
       listUsers: () => [...(configService.getAllUserProfiles?.() ?? new Map()).keys()],
       identityRelay: fitnessIdentityRelay,
+      // A school day off (any day-off tier) prices and gates like the weekend:
+      // the market's `holiday` day type.
+      dayTypeFor: (day) => {
+        const schedule = configService.getHouseholdAppConfig(householdId, 'school')?.calendar ?? null;
+        return schedule && schoolDayOffTier(day, schedule) ? 'holiday' : null;
+      },
     });
     economyApi.market.start();
   } catch (error) {

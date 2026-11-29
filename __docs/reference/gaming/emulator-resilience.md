@@ -74,6 +74,18 @@ week; GamePlayer re-reads the library every 6 hours while the grid is showing.
 tap on its cover would: the Fitness admin fingerprint still applies. It used to
 launch past the gate, which opened every game to any browser that typed the URL.
 
+### Session hooks (paid play)
+
+A host may also take part in the session (`gameHost.js`): `admission.admit(game,
+{ settings })` may resolve `{ matched, perLaunch, notice }` (per-launch = admit
+every game; a refusal shows `notice`), `onPlayState(state)` hears every
+playing/paused change, `onStopRequest(stop)` lets the host end the running game
+(GamePlayer saves what it can, then stops, even if the save fails), and
+`onLaunchEnded(reason)` hears every end. `sessionTimer` replaces the server
+budget clock on the badge. The Fitness host uses them for paid play
+(`settings.paidPlay: true`): a touch at the reader opens a self-metered
+household-market grant; see `__docs/reference/economy/market.md`.
+
 ## The standalone page: `/games/play/:system/:game`
 
 `games/emulator/browser/standalone.mjs` → `player/StandaloneGamePage.jsx`, its

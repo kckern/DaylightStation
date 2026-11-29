@@ -239,6 +239,9 @@ export function loadEmulatorConfig({
     autosaveSeconds: num(rawSettings.autosaveSeconds, 15),
     idleRelockMinutes: num(rawSettings.idleRelockMinutes, 10),
     adminGate: rawSettings.adminGate !== false,
+    // Paid play (household market): a child's prepaid game time, confirmed at
+    // the reader, replaces the admin gate in the browser arcade. Off unless set.
+    paidPlay: rawSettings.paidPlay === true,
     // Declared fleet screens (devices.yml ids) with a fingerprint reader: a
     // scan there lets that screen read and write the scanned player's saves for
     // a while (EmulatorAccessPolicy). Absent = no screen writes anyone's saves.

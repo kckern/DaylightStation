@@ -9,6 +9,7 @@ import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
 import CoinIcon from '@/lib/icons/CoinIcon.jsx';
 import { useBankIdentity } from '../identityContext.js';
+import { marketApi } from '../../market/marketApi.js';
 import { Face } from '../components.jsx';
 
 export default function Door({ people = [], nameOf, onOpen }) {
@@ -27,6 +28,24 @@ export default function Door({ people = [], nameOf, onOpen }) {
     return () => { live = false; identity.clearUnlock?.(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identity?.registerIdentify]);
+
+  // Tell the backend a finger is expected here: an identify-anyone intent held
+  // while the door is open (renewed as it expires). Without it, a child who
+  // holds no fitness locks would count as a failed scan toward the reader's
+  // abuse lockdown when opening their own bank.
+  useEffect(() => {
+    let live = true; let current = null; let timer = null;
+    const open = async () => {
+      const r = await marketApi.openIntent({ owner: '*', action: 'identify', details: { device: 'bank-door' } });
+      if (!live) { if (r.ok) marketApi.cancelIntent(r.value.id); return; }
+      if (!r.ok) { logger.warn('bank.door.expect-failed', { code: r.code }); return; }
+      current = r.value.id;
+      const ttl = Math.min(55000, Math.max(5000, Date.parse(r.value.expiresAt) - Date.now() - 2000));
+      timer = setTimeout(open, ttl);
+    };
+    open();
+    return () => { live = false; clearTimeout(timer); if (current) marketApi.cancelIntent(current); };
+  }, [logger]);
 
   const state = identity?.unlockState;
   return (

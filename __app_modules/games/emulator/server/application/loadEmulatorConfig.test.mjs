@@ -263,16 +263,16 @@ describe('loadEmulatorConfig', () => {
 describe('settings', () => {
   it('defaults when readSettings returns null', () => {
     const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => [], readSettings: () => null });
-    expect(cfg.settings).toEqual({ autosaveSeconds: 15, idleRelockMinutes: 10, adminGate: true, identityScreens: [] });
+    expect(cfg.settings).toEqual({ autosaveSeconds: 15, idleRelockMinutes: 10, adminGate: true, paidPlay: false, identityScreens: [] });
   });
 
   it('takes provided values and coerces adminGate:false', () => {
     const cfg = loadEmulatorConfig({
       emulationDir: '/x',
       readManifests: () => [],
-      readSettings: () => ({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false }),
+      readSettings: () => ({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false, paidPlay: true }),
     });
-    expect(cfg.settings).toEqual({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false, identityScreens: [] });
+    expect(cfg.settings).toEqual({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false, paidPlay: true, identityScreens: [] });
   });
 
   it('keeps identityScreens as trimmed screen ids and drops anything else', () => {

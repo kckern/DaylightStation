@@ -11,6 +11,12 @@ School and piano surfaces that read them.
 `ops:docs/superpowers/specs/2026-10-19-school-economy-slice-1-design.md` and
 `ops:docs/superpowers/plans/2026-10-19-school-economy-slice-1.md`.
 
+> **The spending side** (the market: game time on both arcades, the Fitness
+> Bank, gifts, pools, savings, investing, cash-out certificates, and the
+> household journal the earning side can move onto) is
+> [market.md](market.md); turning it on is
+> `__docs/runbooks/economy/market-rollout.md`.
+
 ## Overview
 
 Kids earn household coins for schoolwork, piano lessons and fitness rings, and
@@ -1598,6 +1604,7 @@ the price of ordinary responsibility.
 
 ## Not yet built (later phases)
 
-Tickets and the play clock, TV/screen-framework metered spend, cash-out + parent-mobile approval, PIN/NFC/
-biometric auth (passes are `trust` only), bank route authentication, parent
-dashboard, deposit admin UI (deposits are API-only).
+TV/screen-framework metered spend (the market's `metered` products and grants
+are ready for a consumer; none is wired besides the arcades), parent-mobile
+approval and a parent dashboard screen (the parent API exists: approvals,
+redemption, cash-in, overrides — see [market.md](market.md)).

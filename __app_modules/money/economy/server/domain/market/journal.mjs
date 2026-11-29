@@ -133,6 +133,27 @@ export function foldJournal(txns, currencies) {
   return out;
 }
 
+/**
+ * Fold `txns` onto existing balances (in place, returns them): the
+ * incremental form of foldJournal, so posting one transaction is O(lines).
+ */
+export function applyToBalances(balances, txns, currencies) {
+  for (const t of txns || []) {
+    for (const l of t.lines || []) {
+      const { currency } = parseAccountId(l.account);
+      const p = currencies?.[currency]?.precision ?? 0;
+      const b = balances[l.account] || (balances[l.account] = { total: 0, tranches: {} });
+      b.total = fromUnits(toUnits(b.total, p) + toUnits(l.delta, p), p);
+      if (carriesTranches(l.account)) {
+        const tr = l.tranche || 'earned';
+        const v = fromUnits(toUnits(b.tranches[tr] || 0, p) + toUnits(l.delta, p), p);
+        if (v === 0) delete b.tranches[tr]; else b.tranches[tr] = v;
+      }
+    }
+  }
+  return balances;
+}
+
 export const balanceOf = (balances, accountId) => balances?.[accountId]?.total ?? 0;
 
 /**

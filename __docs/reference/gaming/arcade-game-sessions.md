@@ -196,6 +196,20 @@ At zero the game is stopped and the screen returns to its kiosk. A stop that
 fails does not settle the session, because the game is still running and
 recording it as finished would stop the meter while a child keeps playing.
 
+### Market-priced time
+
+The household market (`__docs/reference/economy/market.md`) is the grants port
+the backend wires (`grants: economyApi.market.arcadeGrants`). It answers first;
+a session it has no answer for (market not live, or `market.arcade.unpaid:
+allow`) falls back to the arcade's own grant ledger. A grant carries its own
+warning rungs (`ladderMs`, from `market.metered.warnings`), so the spoken and
+on-film warnings follow the market's config. After a blind spot every rung at
+or above the one announced counts as said, so "twenty seconds" is never
+followed by "one minute". When a session ends the port is told
+(`sessionEnded`): a game switch keeps the paid sitting, an expiry closes it.
+The browser emulator meters its own market grant (`meter: self`), so the
+arcade enforcer never tries to stop it.
+
 ## The countdown overlay
 
 A device shows a countdown only if its configuration declares one. The overlay is

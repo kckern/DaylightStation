@@ -8,7 +8,7 @@
  * Legacy balances are folded raw (no floor at 0) so a difference is real.
  */
 import { legacyToJournalSpec } from '../../domain/market/legacyMapping.mjs';
-import { buildTransaction, foldJournal, walletId } from '../../domain/market/journal.mjs';
+import { buildTransaction, applyToBalances, walletId } from '../../domain/market/journal.mjs';
 import { currencyTable } from '../../domain/market/config.mjs';
 import { sumOn } from '../../domain/market/amounts.mjs';
 
@@ -27,18 +27,18 @@ export class LegacyLedgerMigration {
       .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
     const cfg = this.#ledger.config().config;
     const cur = this.#currencies();
-    const running = [];
+    const folded = {};
     const specs = []; const markers = [];
     for (const e of entries) {
       if (e.kind === 'pass' || !e.delta) { markers.push(e); continue; }
       const currency = e.currency || 'silver';
       if (!cur[currency]) { this.#logger?.warn?.('economy.migration.unknown-currency', { userId, id: e.id, currency }); continue; }
-      const bal = foldJournal(running, cur)[walletId(userId, currency)]?.tranches || {};
-      const spec = legacyToJournalSpec(userId, e, { trancheBalances: bal, spendOrder: cfg.tranches.spend_order });
+      const bal = folded[walletId(userId, currency)]?.tranches || {};
+      const spec = legacyToJournalSpec(userId, e, { trancheBalances: { ...bal }, spendOrder: cfg.tranches.spend_order });
       specs.push(spec);
-      running.push(buildTransaction({ ...spec, id: spec.id || `m_${specs.length}` }, cur));
+      applyToBalances(folded, [buildTransaction({ ...spec, id: spec.id || `m_${specs.length}` }, cur)], cur);
     }
-    return { entries, specs, markers, folded: foldJournal(running, cur) };
+    return { entries, specs, markers, folded };
   }
 
   plan() {

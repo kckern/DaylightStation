@@ -4,7 +4,7 @@
  * cache, honours the market mode (dry-run computes and logs but never
  * writes; off and invalid config refuse writes), emits economy.txn.posted.
  */
-import { buildTransaction, foldJournal, balanceOf, integrityProblems, parseAccountId, reversalOf } from '../../domain/market/journal.mjs';
+import { buildTransaction, foldJournal, applyToBalances, balanceOf, integrityProblems, parseAccountId, reversalOf } from '../../domain/market/journal.mjs';
 import { currencyTable } from '../../domain/market/config.mjs';
 
 export class MarketError extends Error {
@@ -92,7 +92,7 @@ export class MarketLedger {
       const c = this.#cache;
       c.txns.push(...txns);
       for (const t of txns) c.byRef.set(t.ref, t);
-      c.balances = foldJournal(c.txns, cur);
+      applyToBalances(c.balances, txns, cur);
       try { this.#store.writeBalances({ as_of: at, accounts: c.balances }); } catch (e) { this.#logger?.warn?.('economy.market.balances-cache-failed', { error: e.message }); }
       for (const t of txns) {
         this.#logger?.info?.('economy.txn.posted', { id: t.id, type: t.type, ref: t.ref, accounts: t.lines.map((l) => l.account) });
