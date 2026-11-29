@@ -6,7 +6,7 @@
  *
  * Steps: power_on -> verify_display -> set_volume -> prepare_content -> load_content
  *
- * Events published on `homeline:<deviceId>` carry a `dispatchId` correlator
+ * Progress events for a screen carry a `dispatchId` correlator
  * (per technical spec §9.9). Callers may pass their own via the `dispatchId`
  * option on `execute`/`run`; otherwise a UUID is generated and used for every
  * event belonging to that run plus the final result.
@@ -17,10 +17,13 @@
  * `adopt-snapshot` command dispatched through SessionControlService. Requires
  * `sessionControlService` injection.
  *
+ * Wire topics, command envelopes, acknowledgement correlation and delivery
+ * belong to the injected `screenGateway` (IDeviceTransportGateway); this
+ * service holds only the workflow policy.
+ *
  * @module applications/devices/services
  */
 
-import { buildCommandEnvelope } from '#shared-contracts/media/envelopes.mjs';
 import { decodeItemAction } from '#shared-contracts/media/item-action.mjs';
 import { isLoadContentQueueOp } from '#shared-contracts/media/commands.mjs';
 import { isEndOfQueueMode } from '#shared-contracts/media/sessionControls.mjs';
@@ -109,8 +112,7 @@ const DEFAULT_PREWARM_DEADLINE_MS = 10_000;
 export class WakeAndLoadService {
   #deviceService;
   #readinessPolicy;
-  #broadcast;
-  #eventBus;
+  #screenGateway;
   #prewarmService;
   #sessionControlService;
   #sendPush;
@@ -126,8 +128,9 @@ export class WakeAndLoadService {
    * @param {Object} deps
    * @param {Object} deps.deviceService - DeviceService for device lookup
    * @param {Object} deps.readinessPolicy - DisplayReadinessPolicy instance
-   * @param {Function} deps.broadcast - broadcastEvent(payload) function
-   * @param {Object} [deps.eventBus] - EventBus instance for WS-first delivery (optional)
+   * @param {Object} [deps.screenGateway] - IDeviceTransportGateway: screen commands,
+   *   acknowledgements, progress events and device-state observation (optional;
+   *   without it there is no WS-first delivery and no progress)
    * @param {Object} [deps.prewarmService] - TranscodePrewarmService (optional)
    * @param {Object} [deps.sessionControlService] - ISessionControl for adopt-snapshot (optional)
    * @param {Object} [deps.commandHandlerLivenessService] - CommandHandlerLivenessService for WS-first liveness gate (optional)
@@ -151,8 +154,7 @@ export class WakeAndLoadService {
     this.#contentRequiresCamera=deps.contentRequiresCamera;
     this.#deviceService = deps.deviceService;
     this.#readinessPolicy = deps.readinessPolicy;
-    this.#broadcast = typeof deps.broadcast === 'function' ? deps.broadcast : () => {};
-    this.#eventBus = deps.eventBus || null;
+    this.#screenGateway = deps.screenGateway || null;
     this.#prewarmService = deps.prewarmService || null;
     this.#sessionControlService = deps.sessionControlService || null;
     // ({title, message, data, haNotifyService}) => Promise — a push through
@@ -245,7 +247,6 @@ export class WakeAndLoadService {
 
   async #executeInner(deviceId, query = {}, options = {}) {
     const startTime = this.#clock.now();
-    const topic = `homeline:${deviceId}`;
     // A caller that supplies its own dispatchId can correlate the whole cast
     // in its own logs; one that doesn't gets a server-minted id and is
     // invisible from the client side. Record WHICH, so "the app logged the
@@ -311,7 +312,7 @@ export class WakeAndLoadService {
     // the Step 4b block at ~line 294 has never executed; see the plan's Known Issue.)
     const canPowerOn = device.hasCapability('deviceControl');
 
-    this.#emitProgress(topic, dispatchId, 'power', 'running');
+    this.#emitProgress(deviceId, dispatchId, 'power', 'running');
     this.#logger.info?.('wake-and-load.power.start', {
       deviceId,
       dispatchId,
@@ -332,7 +333,7 @@ export class WakeAndLoadService {
     //      gets a second chance via DisplayReadinessPolicy.isReady().
     //   3. ok:true -> proceed normally.
     if (!powerResult.ok && !powerResult.verifyFailed) {
-      this.#emitProgress(topic, dispatchId, 'power', 'failed', { error: powerResult.error });
+      this.#emitProgress(deviceId, dispatchId, 'power', 'failed', { error: powerResult.error });
       this.#logger.error?.('wake-and-load.power.failed', { deviceId, dispatchId, error: powerResult.error });
       result.error = powerResult.error;
       result.failedStep = 'power';
@@ -341,12 +342,12 @@ export class WakeAndLoadService {
     }
 
     if (!powerResult.ok && powerResult.verifyFailed) {
-      this.#emitProgress(topic, dispatchId, 'power', 'unverified', { error: powerResult.error });
+      this.#emitProgress(deviceId, dispatchId, 'power', 'unverified', { error: powerResult.error });
       this.#logger.warn?.('wake-and-load.power.unverified', {
         deviceId, dispatchId, error: powerResult.error, elapsedMs: powerResult.elapsedMs
       });
     } else {
-      this.#emitProgress(topic, dispatchId, 'power', 'done', { verified: powerResult.verified });
+      this.#emitProgress(deviceId, dispatchId, 'power', 'done', { verified: powerResult.verified });
       this.#logger.info?.('wake-and-load.power.done', {
         deviceId, dispatchId, verified: powerResult.verified, elapsedMs: powerResult.elapsedMs
       });
@@ -365,18 +366,18 @@ export class WakeAndLoadService {
 
     if (alreadyVerified || noSensor) {
       const skipReason = alreadyVerified ? 'power_on_verified' : 'no_sensor';
-      this.#emitProgress(topic, dispatchId, 'verify', 'done', { skipped: skipReason });
+      this.#emitProgress(deviceId, dispatchId, 'verify', 'done', { skipped: skipReason });
       this.#logger.info?.('wake-and-load.verify.skipped', { deviceId, dispatchId, reason: skipReason });
       result.steps.verify = { ready: true, skipped: skipReason };
     } else {
-      this.#emitProgress(topic, dispatchId, 'verify', 'running');
+      this.#emitProgress(deviceId, dispatchId, 'verify', 'running');
       this.#logger.info?.('wake-and-load.verify.start', { deviceId, dispatchId });
 
       const readiness = await this.#readinessPolicy.isReady(deviceId);
       result.steps.verify = readiness;
 
       if (!readiness.ready) {
-        this.#emitProgress(topic, dispatchId, 'verify', 'failed', { reason: readiness.reason });
+        this.#emitProgress(deviceId, dispatchId, 'verify', 'failed', { reason: readiness.reason });
         this.#logger.warn?.('wake-and-load.verify.failed', { deviceId, dispatchId, reason: readiness.reason });
         result.failedStep = 'verify';
         result.error = 'Display did not turn on';
@@ -388,7 +389,7 @@ export class WakeAndLoadService {
         return result;
       }
 
-      this.#emitProgress(topic, dispatchId, 'verify', 'done');
+      this.#emitProgress(deviceId, dispatchId, 'verify', 'done');
       this.#logger.info?.('wake-and-load.verify.done', { deviceId, dispatchId });
     }
 
@@ -398,7 +399,7 @@ export class WakeAndLoadService {
     const volumeLevel = query.volume != null ? Number(query.volume) : device.defaultVolume;
 
     if (volumeLevel != null && device.hasCapability('volume')) {
-      this.#emitProgress(topic, dispatchId, 'volume', 'running');
+      this.#emitProgress(deviceId, dispatchId, 'volume', 'running');
       this.#logger.info?.('wake-and-load.volume.start', { deviceId, dispatchId, level: volumeLevel });
 
       try {
@@ -407,11 +408,11 @@ export class WakeAndLoadService {
           errorFactory: () => new Error('timeout'),
         });
         result.steps.volume = volumeResult;
-        this.#emitProgress(topic, dispatchId, 'volume', 'done', { level: volumeLevel });
+        this.#emitProgress(deviceId, dispatchId, 'volume', 'done', { level: volumeLevel });
         this.#logger.info?.('wake-and-load.volume.done', { deviceId, dispatchId, level: volumeLevel, ok: volumeResult.ok });
       } catch (err) {
         result.steps.volume = { ok: false, error: err.message };
-        this.#emitProgress(topic, dispatchId, 'volume', 'done', { warning: err.message });
+        this.#emitProgress(deviceId, dispatchId, 'volume', 'done', { warning: err.message });
         this.#logger.warn?.('wake-and-load.volume.failed', { deviceId, dispatchId, level: volumeLevel, error: err.message });
       }
     } else {
@@ -453,7 +454,7 @@ export class WakeAndLoadService {
     }
 
     // --- Step 4: Prepare Content ---
-    this.#emitProgress(topic, dispatchId, 'prepare', 'running');
+    this.#emitProgress(deviceId, dispatchId, 'prepare', 'running');
     // Camera check (~4s on cold trigger) only matters for camera-using flows.
     const skipCameraCheck = !this.#contentRequiresCamera(contentQuery);
     this.#logger.info?.('wake-and-load.prepare.start', { deviceId, dispatchId, skipCameraCheck });
@@ -463,7 +464,7 @@ export class WakeAndLoadService {
     if (stopIfCancelled('prepare')) return result;
 
     if (!prepResult.ok) {
-      this.#emitProgress(topic, dispatchId, 'prepare', 'failed', { error: prepResult.error });
+      this.#emitProgress(deviceId, dispatchId, 'prepare', 'failed', { error: prepResult.error });
       this.#logger.error?.('wake-and-load.prepare.failed', { deviceId, dispatchId, error: prepResult.error });
       result.error = prepResult.error;
       result.failedStep = 'prepare';
@@ -471,7 +472,7 @@ export class WakeAndLoadService {
       return result;
     }
 
-    this.#emitProgress(topic, dispatchId, 'prepare', 'done');
+    this.#emitProgress(deviceId, dispatchId, 'prepare', 'done');
     this.#logger.info?.('wake-and-load.prepare.done', { deviceId, dispatchId });
 
     const coldWake = !!prepResult.coldRestart;
@@ -533,7 +534,7 @@ export class WakeAndLoadService {
     // A device that streams on its own (the phone app) has nothing to prewarm.
     const prewarmWanted = typeof device.wantsPrewarm !== 'function' || device.wantsPrewarm();
     if (!isAdopt && this.#prewarmService && prewarmRef && !isCameraRef && prewarmWanted) {
-      this.#emitProgress(topic, dispatchId, 'prewarm', 'running');
+      this.#emitProgress(deviceId, dispatchId, 'prewarm', 'running');
       this.#logger.info?.('wake-and-load.prewarm.start', { deviceId, dispatchId, contentRef: prewarmRef });
 
       const deadlineMs = this.#prewarmDeadlineMs;
@@ -598,7 +599,7 @@ export class WakeAndLoadService {
           });
 
           if (prewarmResult.permanent) {
-            this.#emitProgress(topic, dispatchId, 'prewarm', 'failed', {
+            this.#emitProgress(deviceId, dispatchId, 'prewarm', 'failed', {
               reason: prewarmResult.reason,
               permanent: true,
             });
@@ -626,12 +627,12 @@ export class WakeAndLoadService {
         this.#logger.warn?.('wake-and-load.prewarm.failed', { deviceId, dispatchId, error: err.message });
       }
       if (result.steps.prewarm?.ok !== false) {
-        this.#emitProgress(topic, dispatchId, 'prewarm', 'done');
+        this.#emitProgress(deviceId, dispatchId, 'prewarm', 'done');
       } else if (!result.steps.prewarm?.permanent) {
         // Transient failure: emit done with warning so the frontend
         // wake-progress hook doesn't leave the step stuck on 'running'.
         // Permanent failures already emitted 'failed' above and short-circuited.
-        this.#emitProgress(topic, dispatchId, 'prewarm', 'done', {
+        this.#emitProgress(deviceId, dispatchId, 'prewarm', 'done', {
           warning: result.steps.prewarm.reason || result.steps.prewarm.error,
         });
       }
@@ -650,10 +651,10 @@ export class WakeAndLoadService {
     if (stopIfCancelled('prewarm')) return result;
 
     if (isAdopt) {
-      this.#emitProgress(topic, dispatchId, 'load', 'running', { method: 'adopt-snapshot' });
+      this.#emitProgress(deviceId, dispatchId, 'load', 'running', { method: 'adopt-snapshot' });
       this.#logger.info?.('wake-and-load.adopt.start', { deviceId, dispatchId });
 
-      const envelope = buildCommandEnvelope({
+      const envelope = this.#screenGateway.buildCommand({
         targetDevice: deviceId,
         command: 'adopt-snapshot',
         commandId: dispatchId,
@@ -665,11 +666,11 @@ export class WakeAndLoadService {
       const adoptResult = await this.#sessionControlService.sendCommand(envelope);
       if (adoptResult && adoptResult.ok === true) {
         result.steps.load = { ok: true, method: 'adopt-snapshot', commandId: dispatchId };
-        this.#emitProgress(topic, dispatchId, 'load', 'done', { method: 'adopt-snapshot' });
+        this.#emitProgress(deviceId, dispatchId, 'load', 'done', { method: 'adopt-snapshot' });
         this.#logger.info?.('wake-and-load.adopt.done', { deviceId, dispatchId });
       } else {
         const errMsg = adoptResult?.error || 'adopt-snapshot failed';
-        this.#emitProgress(topic, dispatchId, 'load', 'failed', {
+        this.#emitProgress(deviceId, dispatchId, 'load', 'failed', {
           error: errMsg,
           code: adoptResult?.code,
         });
@@ -704,7 +705,7 @@ export class WakeAndLoadService {
       const adoptedContentId = adoptSnapshot?.currentItem?.contentId ?? null;
       if (adoptedContentId && adoptSnapshot?.state !== 'paused') {
         this.#armReceiverOutcomeWatchdog({
-          deviceId, dispatchId, topic,
+          deviceId, dispatchId,
           contentQuery: { contentId: adoptedContentId },
           outcomeBaseline: adoptBaseline,
           commandAcknowledged: true,
@@ -713,7 +714,7 @@ export class WakeAndLoadService {
       return result;
     }
 
-    this.#emitProgress(topic, dispatchId, 'load', 'running');
+    this.#emitProgress(deviceId, dispatchId, 'load', 'running');
     this.#logger.info?.('wake-and-load.load.start', { deviceId, dispatchId, query: contentQuery });
 
     const screenName = screenPath.replace(/^\/screen\//, '');
@@ -727,8 +728,8 @@ export class WakeAndLoadService {
     // Subscriber count alone trusts stale subscribers; liveness adds positive
     // proof a useCommandAckPublisher is actually running on the screen.
     const liveness = this.#commandHandlerLivenessService;
-    const warmPrepare = !coldWake && hasContentQuery && !!this.#eventBus;
-    const subscriberCount = warmPrepare ? this.#eventBus.getTopicSubscriberCount(topic) : 0;
+    const warmPrepare = !coldWake && hasContentQuery && !!this.#screenGateway;
+    const subscriberCount = warmPrepare ? this.#screenGateway.screenSubscriberCount(deviceId) ?? 0 : 0;
     const handlerFresh = liveness ? liveness.isFresh(deviceId) : false;
     let wsDelivered = false;
     let wsSkipReason = null;
@@ -741,7 +742,7 @@ export class WakeAndLoadService {
 
     if (warmPrepare) {
       this.#logger.info?.('wake-and-load.load.ws-check', {
-        deviceId, dispatchId, topic, subscriberCount, handlerFresh,
+        deviceId, dispatchId, subscriberCount, handlerFresh,
       });
 
       if (subscriberCount === 0) {
@@ -769,25 +770,21 @@ export class WakeAndLoadService {
           // here cannot be clobbered by stray query keys.
           // Reuse dispatchId as commandId — matches the adopt-snapshot pattern
           // a few lines up and keeps all correlated logs tied to one id.
-          const envelope = buildCommandEnvelope({
+          const envelope = this.#screenGateway.buildCommand({
             targetDevice: deviceId,
             command: 'queue',
             commandId: dispatchId,
             params: itemActionParams(contentQuery) ?? { ...passThroughOpts, op: requestedOp, contentId: resolvedContentId },
             origin: commandOrigin,
           });
-          this.#broadcast({ topic, ...envelope });
+          this.#screenGateway.publishScreenCommand(deviceId, envelope);
 
           // Wait for device-ack from useCommandAckPublisher (frontend emits
           // this once the command reaches a handler).
           const ackStart = this.#clock.now();
-          const ack = await this.#eventBus.waitForMessage(
-            (msg) =>
-              msg?.topic === 'device-ack' &&
-              msg?.deviceId === deviceId &&
-              msg?.commandId === dispatchId,
-            4000
-          );
+          const pendingAck = this.#screenGateway.awaitCommandAck(deviceId, dispatchId, 4000);
+          if (!pendingAck) throw new Error('screen gateway cannot await acknowledgements');
+          const ack = await pendingAck;
           if (ack?.ok !== true) {
             throw new Error(ack?.error || ack?.code || 'receiver rejected command');
           }
@@ -800,7 +797,7 @@ export class WakeAndLoadService {
           result.steps.load = { ok: true, method: 'websocket', ackMs, ...(receiverAppliedAs ? { appliedAs: receiverAppliedAs } : {}) };
           if (receiverAppliedAs) result.appliedAs = receiverAppliedAs;
           wsDelivered = true;
-          this.#emitProgress(topic, dispatchId, 'load', 'done', { method: 'websocket', ...(receiverAppliedAs ? { appliedAs: receiverAppliedAs } : {}) });
+          this.#emitProgress(deviceId, dispatchId, 'load', 'done', { method: 'websocket', ...(receiverAppliedAs ? { appliedAs: receiverAppliedAs } : {}) });
         } catch (err) {
           this.#logger.warn?.('wake-and-load.load.ws-failed', { deviceId, dispatchId, error: err.message });
           wsSkipReason = 'ws-error';
@@ -829,13 +826,11 @@ export class WakeAndLoadService {
       // poll runs in the background and just logs the outcome.
       // Arm before loadURL: the page can parse the URL and publish its applied
       // ack before the device adapter's HTTP call returns.
-      const urlAckPromise = hasAcknowledgedContent && this.#eventBus?.waitForMessage
-        ? this.#eventBus.waitForMessage(
-          (msg) => msg?.topic === 'device-ack'
-            && msg?.deviceId === deviceId
-            && msg?.commandId === dispatchId,
-          URL_RECEIVER_ACK_TIMEOUT_MS,
-        ).catch((error) => ({ ok: false, error: error?.message ?? String(error) }))
+      const pendingUrlAck = hasAcknowledgedContent
+        ? this.#screenGateway?.awaitCommandAck(deviceId, dispatchId, URL_RECEIVER_ACK_TIMEOUT_MS) ?? null
+        : null;
+      const urlAckPromise = pendingUrlAck
+        ? pendingUrlAck.catch((error) => ({ ok: false, error: error?.message ?? String(error) }))
         : null;
       // DeviceContentDispatchService correctly lifts dispatchId out of the
       // content query into execute options. Put it back only at the receiver
@@ -865,7 +860,7 @@ export class WakeAndLoadService {
             // A queued command no one collected in time (the phone): take it back and
             // say not delivered, so it never starts late and no retry sends it twice.
             if (typeof device.cancelPendingContent === 'function' && device.cancelPendingContent(dispatchId)) {
-              this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: 'Not picked up' });
+              this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: 'Not picked up' });
               this.#logger.warn?.('wake-and-load.load.not-picked-up', { deviceId, dispatchId });
               result.error = ack?.ok === false && ack?.error && !/timeout/i.test(ack.error) ? ack.error : 'Not picked up';
               result.failedStep = 'load';
@@ -881,11 +876,11 @@ export class WakeAndLoadService {
           ...(isFkbFallback ? { method: 'fkb-fallback', wsSkipped: wsSkipReason } : {}),
           ...(wsSkipReason === 'ws-error' ? { wsError: wsErrorMessage ?? 'ack-timeout' } : {}),
         };
-        this.#emitProgress(topic, dispatchId, 'load', 'done');
+        this.#emitProgress(deviceId, dispatchId, 'load', 'done');
       } else if (loadResult.final === true) {
         // The adapter says nothing else can reach this device (two phones live and
         // none picked): no page load or socket fallback, the person must choose.
-        this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: loadResult.error, code: loadResult.code ?? null });
+        this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: loadResult.error, code: loadResult.code ?? null });
         this.#logger.warn?.('wake-and-load.load.final-refusal', { deviceId, dispatchId, code: loadResult.code ?? null });
         result.error = loadResult.error;
         if (loadResult.code) result.code = loadResult.code;
@@ -900,7 +895,7 @@ export class WakeAndLoadService {
         // reached nothing is not delivered (PR-10, RELY.6a). A zero subscriber
         // count ALONE is not this: a cold FKB screen has none until its page
         // loads, which is exactly what the fallback below does.
-        this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
+        this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
         this.#logger.warn?.('wake-and-load.load.no-receiver', {
           deviceId, dispatchId, wsSkipReason, urlError: loadResult.error ?? null,
         });
@@ -917,7 +912,7 @@ export class WakeAndLoadService {
         this.#logger.warn?.('wake-and-load.load.urlFailed-tryingWsFallback', {
           deviceId, dispatchId, error: loadResult.error, contentQuery
         });
-        this.#emitProgress(topic, dispatchId, 'load', 'retrying', { method: 'websocket' });
+        this.#emitProgress(deviceId, dispatchId, 'load', 'retrying', { method: 'websocket' });
 
         // Ensure the screen has time to load the base URL before sending WS.
         // A brief is the one command that must not be fired into the void, so
@@ -928,11 +923,11 @@ export class WakeAndLoadService {
         const baseLoadResult = await device.loadContent(screenPath, {});
         if (baseLoadResult.ok) {
           this.#logger.info?.('wake-and-load.load.baseUrlLoaded', { deviceId, dispatchId });
-        } else if (this.#eventBus?.getTopicSubscriberCount?.(topic) === 0) {
+        } else if (this.#screenGateway?.screenSubscriberCount(deviceId) === 0) {
           // The base page could not be loaded either (e.g. FKB unreachable) and
           // still nothing is subscribed: a fallback broadcast would reach no
           // one and then report ok. Not delivered (PR-10, re-verify 2).
-          this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
+          this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
           this.#logger.warn?.('wake-and-load.load.no-receiver', {
             deviceId, dispatchId, urlError: loadResult.error ?? null, baseError: baseLoadResult.error ?? null,
           });
@@ -947,9 +942,9 @@ export class WakeAndLoadService {
           // Show briefly (RQ-PLAY-11) goes out once, over the programme: poll
           // for a real subscriber (bounded, injected clock/scheduler) rather
           // than guess with a fixed wait, and report a miss as a failed load.
-          const subscribed = await this.#awaitSubscriber(topic, deviceId);
+          const subscribed = await this.#awaitSubscriber(deviceId);
           if (!subscribed) {
-            this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
+            this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
             this.#logger.warn?.('wake-and-load.load.brief-no-subscriber', {
               deviceId, dispatchId, waitedMs: BRIEF_SUBSCRIBE_TIMEOUT_MS,
             });
@@ -978,14 +973,14 @@ export class WakeAndLoadService {
           // op and contentId are stripped from `options` above; the canonical values
           // here cannot be clobbered by stray query keys.
           // Reuse dispatchId as commandId (same rationale as the WS-first path).
-          const fbEnvelope = buildCommandEnvelope({
+          const fbEnvelope = this.#screenGateway.buildCommand({
             targetDevice: deviceId,
             command: 'queue',
             commandId: dispatchId,
             params: itemActionParams(contentQuery) ?? { ...fbPassThrough, op: fbOp, contentId: fbContentId },
             origin: commandOrigin,
           });
-          this.#broadcast({ topic, ...fbEnvelope });
+          this.#screenGateway.publishScreenCommand(deviceId, fbEnvelope);
           this.#logger.info?.('wake-and-load.load.wsFallbackSent', {
             deviceId, dispatchId, contentId: fbContentId,
           });
@@ -1009,7 +1004,7 @@ export class WakeAndLoadService {
               const rejected = ack && ack.ok === false && typeof ack.code === 'string';
               if (rejected) {
                 const error = ack.error || 'The screen refused the request';
-                this.#emitProgress(topic, dispatchId, 'load', 'failed', { error, code: ack.code });
+                this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error, code: ack.code });
                 result.error = error;
                 result.failedStep = 'load';
                 result.totalElapsedMs = this.#clock.now() - startTime;
@@ -1017,7 +1012,7 @@ export class WakeAndLoadService {
               }
               if (briefOnly || noUrlPath) {
                 // A brief goes out once; with no handler ack it reached no one.
-                this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
+                this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: 'Screen not connected' });
                 result.error = 'Screen not connected';
                 result.failedStep = 'load';
                 result.totalElapsedMs = this.#clock.now() - startTime;
@@ -1033,10 +1028,10 @@ export class WakeAndLoadService {
           urlError: loadResult.error,
           note: 'URL load failed; content delivered via WebSocket command'
         };
-        this.#emitProgress(topic, dispatchId, 'load', 'done', { method: 'websocket-fallback' });
+        this.#emitProgress(deviceId, dispatchId, 'load', 'done', { method: 'websocket-fallback' });
       } else {
         // No content query — just a plain screen load that failed
-        this.#emitProgress(topic, dispatchId, 'load', 'failed', { error: loadResult.error });
+        this.#emitProgress(deviceId, dispatchId, 'load', 'failed', { error: loadResult.error });
         this.#logger.error?.('wake-and-load.load.failed', { deviceId, dispatchId, error: loadResult.error });
         result.error = loadResult.error;
         result.failedStep = 'load';
@@ -1061,7 +1056,7 @@ export class WakeAndLoadService {
     // result waits for a later state from this exact target and owner.
     if (result.ok && !isAdopt) {
       this.#armReceiverOutcomeWatchdog({
-        deviceId, dispatchId, topic, contentQuery, outcomeBaseline,
+        deviceId, dispatchId, contentQuery, outcomeBaseline,
         commandAcknowledged: outcomeCommandAcknowledged,
         appliedAs: receiverAppliedAs,
         resolvedQueueContentIds,
@@ -1121,25 +1116,22 @@ export class WakeAndLoadService {
   }
 
   /**
-   * Emit a progress event over WebSocket.
-   * @private
+   * Wait (bounded) until something is subscribed to the screen.
+   * Uses the injected clock and scheduler. A gateway that cannot count
+   * subscribers (null) falls back to the fixed settle the other fallbacks use.
    */
-  /**
-   * Wait (bounded) until something is subscribed to the screen's topic.
-   * Uses the injected clock and scheduler. A bus that cannot count
-   * subscribers falls back to the fixed settle the other fallbacks use.
-   */
-  async #awaitSubscriber(topic, deviceId) {
-    const count = this.#eventBus?.getTopicSubscriberCount;
+  async #awaitSubscriber(deviceId) {
+    const subscribers = () => this.#screenGateway?.screenSubscriberCount(deviceId) ?? null;
+    const canCount = subscribers() !== null;
     const liveness = this.#commandHandlerLivenessService;
-    if (typeof count !== 'function' && !liveness) {
+    if (!canCount && !liveness) {
       await this.#scheduler.wait(5000);
       return true;
     }
     // The raw count includes '*' (wildcard) subscribers — a phone's Media app
     // makes a cold TV look subscribed at once — so a real command handler
     // (fresh liveness for this device) is required as well.
-    const ready = () => (typeof count !== 'function' || this.#eventBus.getTopicSubscriberCount(topic) > 0)
+    const ready = () => (!canCount || subscribers() > 0)
       && (!liveness || liveness.isFresh(deviceId));
     const deadline = this.#clock.now() + BRIEF_SUBSCRIBE_TIMEOUT_MS;
     for (;;) {
@@ -1149,10 +1141,13 @@ export class WakeAndLoadService {
     }
   }
 
-  #emitProgress(topic, dispatchId, step, status, extra = {}) {
-    this.#broadcast({
-      topic,
-      type: 'wake-progress',
+  /**
+   * Emit a wake-progress event for the screen.
+   * @private
+   */
+  #emitProgress(deviceId, dispatchId, step, status, extra = {}) {
+    this.#screenGateway?.publishProgress({
+      deviceId,
       dispatchId,
       step,
       status,
@@ -1173,11 +1168,11 @@ export class WakeAndLoadService {
    * @private
    */
   #armReceiverOutcomeWatchdog({
-    deviceId, dispatchId, topic, contentQuery, outcomeBaseline,
+    deviceId, dispatchId, contentQuery, outcomeBaseline,
     commandAcknowledged, appliedAs = null, timeoutMs = 90_000,
     resolvedQueueContentIds = [], prewarmTimedOut = false,
   }) {
-    if (!this.#eventBus || typeof this.#eventBus.subscribe !== 'function') return;
+    if (!this.#screenGateway?.canObserveDeviceState?.()) return;
 
     // Extract content identifiers for watchdog matching. We accept a match
     // against ANY of: prewarmContentId (concrete first playable resolved by
@@ -1255,7 +1250,7 @@ export class WakeAndLoadService {
     const contentMatches = (incoming) => expectedContentIds.some((expected) =>
       incoming === expected || incoming?.startsWith?.(`${expected}:`) || expected.startsWith(`${incoming}:`));
 
-    unsubscribe = this.#eventBus.subscribe(`device-state:${deviceId}`, (payload) => {
+    unsubscribe = this.#screenGateway.subscribeDeviceState(deviceId, (payload) => {
       if (resolved) return;
       if (!commandAcknowledged || payload?.deviceId !== deviceId) return;
       const snapshot = payload?.snapshot;
@@ -1266,7 +1261,7 @@ export class WakeAndLoadService {
         if (brief && contentMatches(brief.contentId)) {
           cleanup();
           this.#logger.info?.('wake-and-load.playback.confirmed', { deviceId, dispatchId, contentId: expectedContentId, appliedAs: 'brief' });
-          this.#emitProgress(topic, dispatchId, 'playback', 'confirmed', {
+          this.#emitProgress(deviceId, dispatchId, 'playback', 'confirmed', {
             operation: 'brief', contentId: brief.contentId, sessionId: snapshot.sessionId ?? null, ownerId: snapshot.meta?.ownerId ?? null,
           });
         }
@@ -1338,7 +1333,7 @@ export class WakeAndLoadService {
           expectedContentId,
           ...(operation === 'add' ? {} : { basis, matchedBy }),
         });
-        this.#emitProgress(topic, dispatchId, resultStep, 'confirmed', {
+        this.#emitProgress(deviceId, dispatchId, resultStep, 'confirmed', {
           operation,
           contentId: operation === 'add' ? expectedContentId : snapshot.currentItem?.contentId ?? expectedContentId,
           sessionId: snapshot.sessionId,
@@ -1361,7 +1356,7 @@ export class WakeAndLoadService {
         basis: operation === 'add' ? 'queue-revision' : basis,
         resolvedCandidates: resolvedSet.size, commandAcknowledged,
       });
-      this.#emitProgress(topic, dispatchId, resultStep, 'timeout', {
+      this.#emitProgress(deviceId, dispatchId, resultStep, 'timeout', {
         operation, expectedContentId, timeoutMs,
       });
     });

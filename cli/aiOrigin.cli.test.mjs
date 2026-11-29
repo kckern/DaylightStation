@@ -9,6 +9,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (relative) => readFileSync(path.join(here, relative), 'utf8');
+
+// The stable `cli/<name>` entry only delegates to its owner's implementation;
+// the wiring under test lives there.
+const FINANCE_JEV_REPLAY = '../__app_modules/money/finance/cli/finance-jev-replay.cli.mjs';
+const HEALTH_RECONCILIATION_PREVIEW = '../__app_modules/wellness/health/cli/health-reconciliation-preview.cli.mjs';
 
 describe.each([
   ['journalist-debrief-preview.cli.mjs', 'cli:journalist-debrief-preview', 'journalist'],
@@ -34,7 +40,10 @@ describe.each([
 });
 
 describe('finance-jev-replay.cli.mjs', () => {
-  const source = readFileSync(path.join(here, 'finance-jev-replay.cli.mjs'), 'utf8');
+  const source = read(FINANCE_JEV_REPLAY);
+  it('the stable entry delegates to the finance implementation', () => {
+    expect(read('finance-jev-replay.cli.mjs')).toContain(`from "${FINANCE_JEV_REPLAY}"`);
+  });
   it('records its Jev calls in the usage ledger as finance/cli', () => {
     expect(source).toContain('createCliAiUsageLedger(configService)');
     expect(source).toContain("new JevAdapter({ apiKey }, { httpClient: axios, logger, aiUsageLedger })");
@@ -44,7 +53,10 @@ describe('finance-jev-replay.cli.mjs', () => {
 
 
 describe('health-reconciliation-preview.cli.mjs', () => {
-  const source = readFileSync(path.join(here, 'health-reconciliation-preview.cli.mjs'), 'utf8');
+  const source = read(HEALTH_RECONCILIATION_PREVIEW);
+  it('the stable entry delegates to the health implementation', () => {
+    expect(read('health-reconciliation-preview.cli.mjs')).toContain(`import "${HEALTH_RECONCILIATION_PREVIEW}"`);
+  });
   it('records its live-model agent turns in the usage ledger as health/reconciliation-preview', () => {
     expect(source).toContain("createAgentUsageRecorder({ ledger: createCliAiUsageLedger(await getConfigService(), logger), logger, attribution: PREVIEW_ATTRIBUTION })");
     expect(source).toContain("PREVIEW_ATTRIBUTION = Object.freeze({ app: 'health', feature: 'reconciliation-preview' })");

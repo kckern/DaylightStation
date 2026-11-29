@@ -1,6 +1,8 @@
 import {contentRequiresCamera} from '../../../../__backend/src/5_composition/policies/contentRequiresCamera.mjs';
 import { describe, it, expect, vi } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
+import { idleScreenGateway } from '../../../_lib/idleScreenGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -17,8 +19,7 @@ function makeSvc(sendCommand) {
     ...testApplicationRuntime(),
     deviceService: { get: vi.fn().mockReturnValue(device) },
     readinessPolicy: { isReady: vi.fn() },
-    broadcast: () => {},
-    screenGateway: { publishProgress: vi.fn(), screenSubscriberCount: () => 0 },
+    screenGateway: idleScreenGateway({ publishProgress: vi.fn() }),
     sessionControlService: { sendCommand },
     logger: logger(),
   });
@@ -58,8 +59,7 @@ describe('WakeAndLoadService adopt mode confirms playback from the screen', () =
       ...testApplicationRuntime(),
       deviceService: { get: vi.fn().mockReturnValue(device) },
       readinessPolicy: { isReady: vi.fn() },
-      broadcast, eventBus,
-      screenGateway: { publishProgress: vi.fn(), screenSubscriberCount: () => 0 },
+      screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
       sessionControlService: { sendCommand },
       logger: logger(),
     });

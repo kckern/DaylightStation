@@ -30,7 +30,6 @@ function setup({ subscribers = 0, loadResult = { ok: false, error: 'Screen not c
     ...runtime,
     deviceService: { get: vi.fn().mockReturnValue(device) },
     readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-    broadcast, eventBus,
     screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
     logger: logger(),
   });

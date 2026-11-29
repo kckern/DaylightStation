@@ -42,6 +42,8 @@ describe('RecordPlaybackProgress', () => {
         playCount: 1,
         lastPlayed: '2026-08-28 12:00:00',
         watchTime: 15,
+        // The first report opens a listening run; nothing is counted yet.
+        listenedSec: 0,
         completedAt: null,
       }),
       'watchlist/family-night',
@@ -67,6 +69,7 @@ describe('RecordPlaybackProgress', () => {
         playCount: 1,
         lastPlayed: '2026-08-28 12:00:00',
         watchTime: 15,
+        listenedSec: 0,
         userProgress: undefined,
       },
     });

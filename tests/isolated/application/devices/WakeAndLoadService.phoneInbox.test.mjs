@@ -5,6 +5,7 @@
 import { contentRequiresCamera } from '../../../../__backend/src/5_composition/policies/contentRequiresCamera.mjs';
 import { describe, it, expect, vi } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -31,12 +32,13 @@ function service(device, ack) {
     ...testApplicationRuntime(),
     deviceService: { get: vi.fn().mockReturnValue(device) },
     readinessPolicy: { isReady: vi.fn() },
-    broadcast: () => {},
-    screenGateway: { publishProgress: vi.fn(), screenSubscriberCount: () => 0 },
-    eventBus: {
-      getTopicSubscriberCount: () => 0,
-      waitForMessage: vi.fn(() => (ack ? Promise.resolve(ack) : Promise.reject(new Error('timeout waiting for message')))),
-    },
+    screenGateway: new EventBusDeviceTransportGateway({
+      eventBus: {
+        getTopicSubscriberCount: () => 0,
+        waitForMessage: vi.fn(() => (ack ? Promise.resolve(ack) : Promise.reject(new Error('timeout waiting for message')))),
+      },
+      broadcastEvent: () => {},
+    }),
     logger: logger(),
   });
 }

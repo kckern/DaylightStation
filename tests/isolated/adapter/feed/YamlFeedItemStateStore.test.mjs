@@ -21,6 +21,12 @@ function createDataService() {
           const file = resolvePath(relative, username);
           return fs.existsSync(file) ? yaml.load(fs.readFileSync(file, 'utf8')) : null;
         },
+        // DataService envelope: absent -> { found: false }; a present file carries its parsed value.
+        readStrictEntry(relative, username) {
+          const file = resolvePath(relative, username);
+          if (!fs.existsSync(file)) return { found: false, value: null };
+          return { found: true, value: yaml.load(fs.readFileSync(file, 'utf8')) };
+        },
         write(relative, value, username) {
           const file = resolvePath(relative, username);
           fs.mkdirSync(path.dirname(file), { recursive: true });

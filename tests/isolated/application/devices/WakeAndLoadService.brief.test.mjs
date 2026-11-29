@@ -5,6 +5,7 @@ import {contentRequiresCamera} from '../../../../__backend/src/5_composition/pol
 // a camera ref (`camera:<id>`) is never sent to the transcode prewarm.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -43,7 +44,7 @@ describe('WakeAndLoadService — Show briefly', () => {
       ...testApplicationRuntime(),
       deviceService: { get: () => device },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast, eventBus, prewarmService: prewarm,
+      screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), prewarmService: prewarm,
       commandHandlerLivenessService: { isFresh: () => true },
       deviceLivenessService: { getLastSnapshot: () => ({ snapshot: film() }) },
       logger: logger(),
@@ -99,7 +100,7 @@ describe('WakeAndLoadService — Show briefly', () => {
         loadContent,
       }) },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast, eventBus, prewarmService: prewarm,
+      screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), prewarmService: prewarm,
       commandHandlerLivenessService: { isFresh: () => true },
       deviceLivenessService: { getLastSnapshot: () => null },
       logger: logger(),
@@ -131,7 +132,7 @@ describe('WakeAndLoadService — Show briefly', () => {
         loadContent: vi.fn().mockResolvedValue({ ok: true }),
       }) },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast, eventBus, prewarmService: prewarm,
+      screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), prewarmService: prewarm,
       commandHandlerLivenessService: { isFresh: () => true },
       deviceLivenessService: { getLastSnapshot: () => null },
       logger: logger(),
@@ -152,7 +153,7 @@ describe('WakeAndLoadService — Show briefly', () => {
       loadContent: vi.fn().mockResolvedValue({ ok: true }),
     }) },
     readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-    broadcast, eventBus, prewarmService: prewarm,
+    screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), prewarmService: prewarm,
     commandHandlerLivenessService: liveness,
     deviceLivenessService: { getLastSnapshot: () => null },
     logger: logger(),

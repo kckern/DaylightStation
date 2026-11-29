@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { createHash } from 'crypto';
 import { YamlConfigFileService } from '#apps/admin/YamlConfigFileService.mjs';
 import { EDITABLE_CONFIG_FILES as ALLOWED_FILES } from '#adapters/persistence/yaml/YamlAdminConfigStore.mjs';
 import { YamlAdminConfigStore } from '#adapters/persistence/yaml/YamlAdminConfigStore.mjs';
@@ -25,6 +26,20 @@ function write(rel, content) {
   const abs = path.join(dataRoot, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, content, 'utf8');
+}
+
+// Writes name the revision they were made from (stale-overwrite guard). An
+// editor gets it from readFile; for a path the service refuses to read, this is
+// the revision the file really has on disk, so the refusal under test is the
+// only thing that can stop the write.
+function diskRevision(rel) {
+  const abs = path.resolve(dataRoot, rel);
+  return fs.existsSync(abs) ? createHash('sha256').update(fs.readFileSync(abs, 'utf8')).digest('hex') : null;
+}
+
+/** Write as the admin editor does: read, then save against that read's revision. */
+function saveAfterRead(rel, content) {
+  return service.writeFile(rel, { ...content, expectedRevision: service.readFile(rel).revision });
 }
 
 beforeEach(() => {
@@ -77,7 +92,7 @@ describe('YamlConfigFileService — path traversal', () => {
 
   it('rejects a "../" traversal on WRITE (does not create/modify outside the data root)', () => {
     const before = fs.readFileSync(path.join(tmpRoot, 'outside-secret.yml'), 'utf8');
-    expect(() => service.writeFile('../outside-secret.yml', { raw: 'hacked: true\n' })).toThrow();
+    expect(() => service.writeFile('../outside-secret.yml', { raw: 'hacked: true\n', expectedRevision: diskRevision('../outside-secret.yml') })).toThrow();
     const after = fs.readFileSync(path.join(tmpRoot, 'outside-secret.yml'), 'utf8');
     expect(after).toBe(before);
   });
@@ -89,7 +104,7 @@ describe('YamlConfigFileService — allow-list', () => {
   });
 
   it('blocks writing a YAML file outside the allowed dirs', () => {
-    expect(() => service.writeFile('other/notallowed.yml', { raw: 'nope: false\n' })).toThrow();
+    expect(() => service.writeFile('other/notallowed.yml', { raw: 'nope: false\n', expectedRevision: diskRevision('other/notallowed.yml') })).toThrow();
     expect(fs.readFileSync(path.join(dataRoot, 'other/notallowed.yml'), 'utf8')).toBe('nope: true\n');
   });
 });
@@ -118,7 +133,7 @@ describe('YamlConfigFileService — auth dir masking', () => {
   });
 
   it('blocks WRITING a masked auth file (leaves it unchanged)', () => {
-    expect(() => service.writeFile('household/auth/plex.yml', { raw: 'token: HIJACKED\n' })).toThrow();
+    expect(() => service.writeFile('household/auth/plex.yml', { raw: 'token: HIJACKED\n', expectedRevision: diskRevision('household/auth/plex.yml') })).toThrow();
     expect(fs.readFileSync(path.join(dataRoot, 'household/auth/plex.yml'), 'utf8')).toBe(authSecret);
   });
 });
@@ -144,7 +159,7 @@ describe('YamlConfigFileService — happy path', () => {
   // household/config/household.yml and prove it EDITABLE).
   it('DENIES reading and writing anything under the retired household/config/', () => {
     expect(() => service.readFile('household/config/household.yml')).toThrow();
-    expect(() => service.writeFile('household/config/household.yml', { raw: 'name: Hacked\n' })).toThrow();
+    expect(() => service.writeFile('household/config/household.yml', { raw: 'name: Hacked\n', expectedRevision: diskRevision('household/config/household.yml') })).toThrow();
     // The planted file must be untouched by the refused write.
     expect(fs.readFileSync(path.join(dataRoot, 'household/config/household.yml'), 'utf8'))
       .toBe('name: TestHome\nusers:\n  - alice\n');
@@ -161,14 +176,14 @@ describe('YamlConfigFileService — happy path', () => {
   // allowed dir) to a file in system/config/ — the round-trip is what these
   // two cases are about, not the specific path.
   it('writes an allowed file and round-trips the content', () => {
-    const res = service.writeFile('system/config/scratch.yml', { raw: 'name: Updated\nusers:\n  - bob\n' });
+    const res = saveAfterRead('system/config/scratch.yml', { raw: 'name: Updated\nusers:\n  - bob\n' });
     expect(res.ok).toBe(true);
     const readback = service.readFile('system/config/scratch.yml');
     expect(readback.parsed).toEqual({ name: 'Updated', users: ['bob'] });
   });
 
   it('writes from a parsed object (dump) and round-trips', () => {
-    service.writeFile('system/config/scratch.yml', { parsed: { name: 'FromObject', count: 2 } });
+    saveAfterRead('system/config/scratch.yml', { parsed: { name: 'FromObject', count: 2 } });
     const readback = service.readFile('system/config/scratch.yml');
     expect(readback.parsed).toEqual({ name: 'FromObject', count: 2 });
   });
@@ -178,11 +193,51 @@ describe('YamlConfigFileService — happy path', () => {
   });
 
   it('rejects invalid YAML on write', () => {
-    expect(() => service.writeFile('system/config/system.yml', { raw: 'foo: [unclosed\n' })).toThrow();
+    let caught;
+    try { saveAfterRead('system/config/system.yml', { raw: 'foo: [unclosed\n' }); } catch (err) { caught = err; }
+    expect(caught?.name).toBe('ValidationError');
+    expect(caught?.code).toBe('INVALID_YAML');
+    expect(service.readFile('system/config/system.yml').parsed).toEqual({ port: 3111, host: 'localhost' });
   });
 
   it('returns not-found for a missing allowed file', () => {
     expect(() => service.readFile('system/config/does-not-exist.yml')).toThrow();
+  });
+});
+
+// Stale-overwrite guard (2026-11-21): a save names the revision it was made
+// from. No revision is refused; a revision the file has moved past is a conflict.
+describe('YamlConfigFileService — expected revision', () => {
+  const rel = 'system/config/scratch.yml';
+  const original = 'name: TestHome\nusers:\n  - alice\n';
+
+  it('refuses a write that names no expected revision, and leaves the file alone', () => {
+    let caught;
+    try { service.writeFile(rel, { raw: 'name: Blind\n' }); } catch (err) { caught = err; }
+    expect(caught?.name).toBe('ValidationError');
+    expect(caught?.code).toBe('PRECONDITION_REQUIRED');
+    expect(fs.readFileSync(path.join(dataRoot, rel), 'utf8')).toBe(original);
+  });
+
+  it('refuses a write from a stale read with ConflictError, and keeps the newer file', () => {
+    const stale = service.readFile(rel).revision;
+    expect(service.writeFile(rel, { raw: 'name: Newer\n', expectedRevision: stale }).ok).toBe(true);
+    let caught;
+    try { service.writeFile(rel, { raw: 'name: FromStaleRead\n', expectedRevision: stale }); } catch (err) { caught = err; }
+    expect(caught?.name).toBe('ConflictError');
+    expect(fs.readFileSync(path.join(dataRoot, rel), 'utf8')).toBe('name: Newer\n');
+  });
+
+  it('returns the written revision, which matches the next read', () => {
+    const res = saveAfterRead(rel, { raw: 'name: Next\n' });
+    expect(res.revision).toBe(service.readFile(rel).revision);
+  });
+
+  it('creates a missing allowed file only when the expected revision is null', () => {
+    const fresh = 'household/livestream/config.yml';
+    fs.mkdirSync(path.join(dataRoot, 'household/livestream'), { recursive: true });
+    expect(service.writeFile(fresh, { parsed: { marker: 'new' }, expectedRevision: null }).ok).toBe(true);
+    expect(service.readFile(fresh).parsed).toEqual({ marker: 'new' });
   });
 });
 
@@ -223,7 +278,7 @@ describe('YamlConfigFileService — colocated file allowlist (task-13)', () => {
   });
 
   it.each(colocated)('allows writing %s', (rel) => {
-    const res = service.writeFile(rel, { parsed: { marker: 'updated' } });
+    const res = saveAfterRead(rel, { parsed: { marker: 'updated' } });
     expect(res.ok).toBe(true);
     expect(service.readFile(rel).parsed).toEqual({ marker: 'updated' });
   });
@@ -233,7 +288,7 @@ describe('YamlConfigFileService — colocated file allowlist (task-13)', () => {
   });
 
   it('DENIES writing a sibling telemetry file inside the same domain folder as an allowed file', () => {
-    expect(() => service.writeFile('household/fitness/log/2026-08-16/session-abc123.yml', { raw: 'heartRate: 999\n' }))
+    expect(() => service.writeFile('household/fitness/log/2026-08-16/session-abc123.yml', { raw: 'heartRate: 999\n', expectedRevision: diskRevision('household/fitness/log/2026-08-16/session-abc123.yml') }))
       .toThrow();
     expect(fs.readFileSync(path.join(dataRoot, 'household/fitness/log/2026-08-16/session-abc123.yml'), 'utf8'))
       .toBe('heartRate: 140\n');
@@ -273,7 +328,7 @@ describe('YamlConfigFileService — .yaml registry entries are allowlisted (task
     write(rel, 'marker: yaml-extension\n');
 
     expect(service.readFile(rel).parsed).toEqual({ marker: 'yaml-extension' });
-    expect(service.writeFile(rel, { parsed: { marker: 'updated' } }).ok).toBe(true);
+    expect(saveAfterRead(rel, { parsed: { marker: 'updated' } }).ok).toBe(true);
     expect(service.readFile(rel).parsed).toEqual({ marker: 'updated' });
   });
 
@@ -316,7 +371,7 @@ describe('YamlConfigFileService — integrations.yml allowlist (I3)', () => {
     const result = service.readFile('household/integrations.yml');
     expect(result.parsed).toEqual({ plex: { enabled: true } });
 
-    const res = service.writeFile('household/integrations.yml', { parsed: { plex: { enabled: false } } });
+    const res = saveAfterRead('household/integrations.yml', { parsed: { plex: { enabled: false } } });
     expect(res.ok).toBe(true);
     expect(service.readFile('household/integrations.yml').parsed).toEqual({ plex: { enabled: false } });
   });

@@ -1,6 +1,7 @@
 import {contentRequiresCamera} from '../../../../__backend/src/5_composition/policies/contentRequiresCamera.mjs';
 import { describe, it, expect, vi } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { idleScreenGateway } from '../../../_lib/idleScreenGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 function makeLogger() {
@@ -28,8 +29,7 @@ function makeSvc(device, readinessPolicy) {
     ...testApplicationRuntime(),
     deviceService: { get: vi.fn().mockReturnValue(device) },
     readinessPolicy,
-    broadcast: () => {},
-    screenGateway: { publishProgress: vi.fn(), screenSubscriberCount: () => 0 },
+    screenGateway: idleScreenGateway({ publishProgress: vi.fn() }),
     haGateway: undefined,
     logger: makeLogger(),
   });

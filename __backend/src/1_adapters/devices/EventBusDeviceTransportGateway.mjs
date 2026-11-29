@@ -114,7 +114,32 @@ export class EventBusDeviceTransportGateway {
   subscribeScreenDisconnections(listener) {
     return this.#eventBus.onClientDisconnection((clientId) => listener(clientId));
   }
-  screenSubscriberCount(deviceId) { return this.#eventBus?.getTopicSubscriberCount?.(HOMELINE_TOPIC(deviceId)) ?? 0; }
+  /** Subscribers on the screen's topic; null when the bus cannot count them. */
+  screenSubscriberCount(deviceId) {
+    if (typeof this.#eventBus?.getTopicSubscriberCount !== 'function') return null;
+    return this.#eventBus.getTopicSubscriberCount(HOMELINE_TOPIC(deviceId));
+  }
+  /** Deliver an already-built command envelope to the screen's topic. */
+  publishScreenCommand(deviceId, envelope) {
+    const emit = this.#broadcastEvent ?? ((payload) => this.#eventBus.broadcast(payload.topic, payload));
+    emit({ topic: HOMELINE_TOPIC(deviceId), ...envelope });
+  }
+  /**
+   * The raw inbound device-ack frame for one command (wake-and-load correlates
+   * this frame, which is not necessarily republished on the per-device ack
+   * topic SessionControl uses). Resolves with the ack; null when the bus
+   * cannot wait for messages.
+   */
+  awaitCommandAck(deviceId, commandId, timeoutMs) {
+    if (typeof this.#eventBus?.waitForMessage !== 'function') return null;
+    return this.#eventBus.waitForMessage((message) => message?.topic === 'device-ack'
+      && message?.deviceId === deviceId && message?.commandId === commandId, timeoutMs);
+  }
+  canObserveDeviceState() { return typeof this.#eventBus?.subscribe === 'function'; }
+  /** One device's state broadcasts ({ deviceId, snapshot, ... }); returns the unsubscribe. */
+  subscribeDeviceState(deviceId, listener) {
+    return this.#eventBus.subscribe(DEVICE_STATE_TOPIC(deviceId), listener);
+  }
   async deliverQueue({ deviceId, commandId, params, awaitAck = false, timeoutMs = 4000 }) {
     const envelope = this.buildCommand({ targetDevice: deviceId, command: 'queue', commandId, params });
     const emit = this.#broadcastEvent ?? ((payload) => this.#eventBus.broadcast(payload.topic, payload));

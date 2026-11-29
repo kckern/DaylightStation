@@ -7,6 +7,7 @@
 import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { WakeAndLoadService } from '../../../../src/3_applications/devices/services/WakeAndLoadService.mjs';
+import { idleScreenGateway } from '../../../../../tests/_lib/idleScreenGateway.mjs';
 
 function makeLogger() {
   const records = { info: [], warn: [], error: [], debug: [] };
@@ -57,7 +58,7 @@ function makeService({ device, readyResult = { ready: true }, logger }) {
     ...runtime,
     deviceService: { get: () => device },
     readinessPolicy: { isReady: async () => readyResult },
-    screenGateway: { screenSubscriberCount: () => 0, publishProgress() {} },
+    screenGateway: idleScreenGateway(),
     logger,
   });
 }

@@ -1,6 +1,7 @@
 import {contentRequiresCamera} from '../../../../__backend/src/5_composition/policies/contentRequiresCamera.mjs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { idleScreenGateway } from '../../../_lib/idleScreenGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 import { findPushTextDefects } from '#domains/notification/push/pushText.mjs';
 
@@ -34,8 +35,7 @@ function makeSvc({ device, readinessPolicy, haGateway } = {}) {
     ...testApplicationRuntime(),
     deviceService: { get: vi.fn().mockReturnValue(device) },
     readinessPolicy,
-    broadcast: () => {},
-    screenGateway: { publishProgress: vi.fn(), screenSubscriberCount: () => 0 },
+    screenGateway: idleScreenGateway({ publishProgress: vi.fn() }),
     // The injected push, recorded as the HA call it becomes with no phone connected.
     sendPush: haGateway
       ? ({ title, message, data, haNotifyService }) => haGateway.callService('notify', haNotifyService, { title, message, data })
