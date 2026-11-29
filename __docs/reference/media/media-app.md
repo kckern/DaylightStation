@@ -84,7 +84,9 @@ whichever control started it. Each record is one attempt at one screen, keyed
   device and what plays instead. The mini player shows a problem sign until
   playback is moving again. A file the server refuses to read is waited out
   first: after 3 s a notice reads "Waiting for <title> — the file is being
-  repaired" (Skip now, Retry); it resumes if the file comes back, or after 60 s
+  repaired" (Skip now, Retry) — those words only for a refused source; a video
+  held for any other reason (the stall ladder gave up) reads "<title> stopped
+  loading"; it resumes if the file comes back, or after 60 s
   is skipped as "file unavailable". If the next item also waits within 60 s,
   Media holds on it with one "Library unavailable" notice instead of skipping
   through the queue.
@@ -911,6 +913,10 @@ whether the aim, learning or a one-off choice decided it), `habit.pick-recorded`
   shared with `DetailView`): amber **▶ Play on <dest>**, Play here, Play on…,
   and More ⋯ from `actions/itemMenuTable.js` (Shuffle and Add to Queue live
   there). When ▶ itself asks where ("Play on…"), the second Play on… is left out.
+  With a saved spot PLAY names it — **Resume on <dest> · 42:10**, or **Continue
+  S3E7 on <dest>** for a show under way — and **From the start** moves into More
+  (`itemMenuTable.resumeLabel`). Play here shows whenever PLAY goes to a screen,
+  including an item already playing there (PLAY then reads Start over on it).
   A collection plays whole and replaces the queue (`playContainerAsQueue`).
 - **The page reads its own info** (`GET /api/v1/info/:source/:id`), so a page
   opened by its address gets the same header. Plex containers carry

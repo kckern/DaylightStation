@@ -469,6 +469,13 @@ All routes take the optional `?household=<id>` used by the rest of
 (they contain `:` and often `/`). Without the service wired, every route
 answers **501**.
 
+**Ephemeral items are never remembered.** A shared or pasted external video
+(`share:<job>`, `share:pl-<id>:<i>`; `isEphemeralContentId` in
+`__capabilities/playback/server/ephemeral-content.mjs`) writes no spot, ledger
+row, recent, Continue entry, risk-memory outcome or suggestion; a watched mark
+or favourite on it is refused (`EPHEMERAL`)
+([`../core/share.md`](../core/share.md), "A shared item is ephemeral everywhere").
+
 #### Where the data comes from
 
 | Data | Written by | Stored |
@@ -758,6 +765,19 @@ See [content-progress.md](../content/content-progress.md) for what a mark
 writes. No undo field: undo is the opposite mark, which cannot restore the
 screens' previous spots.
 
+#### `POST /household/playlists`
+
+Saves a player's queue as a household list (the phone's Queue → Save as
+playlist). Body `{ title: string (1-80 chars), items: [{ id: "<source>:<id>",
+title? }] }` (1 to 1000 items, in queue order). It creates a `menus` list
+through the same list management service as Admin, with the items in that order
+and `fixed_order: true`; a name already taken gets a number ("Queue 2"). **201**
+`{ ok: true, id: "menu:<name>", title, count }`; **400** for a missing title, an
+empty or oversized list, or an item without a content id; **409** when no free
+name is found. Mounted from the media module's composition
+(`mountHouseholdPlaylists`, `server/api/householdPlaylists.mjs`) once the list
+service exists. Logs `media.household.playlist.created` (`list`, `count`).
+
 #### Log events
 
 `media.favourite.added|removed`, `media.household-list.removed|restored`,
@@ -771,6 +791,7 @@ screens' previous spots.
 `__backend/src/3_applications/media/{HouseholdMediaMemoryService,PlayLedgerRecorder,LivenessNowPlayingReader}.test.mjs`,
 `__backend/src/3_applications/content/usecases/{MarkContentWatched,RecordPlaybackProgress.spots}.test.mjs`,
 `__backend/src/4_api/v1/routers/{media.household,play.spots}.test.mjs`,
+`__app_modules/media/media/server/api/householdPlaylists.test.mjs`,
 `tests/isolated/adapter/persistence/{YamlMediaProgressMemory.spots,YamlHouseholdMediaListsDatastore,YamlPlayLedgerDatastore}.test.mjs`.
 
 
@@ -1327,7 +1348,10 @@ an image, a composite, an app, a game, a reader, an embed: "Playback speed
 can't change for this item"); no Player answers `PLAYBACK_OWNER_UNAVAILABLE`. The applied
 rate is published as `snapshot.config.playbackRate` (§9.2). The Media app's
 Remote offers Speed when `capabilities.speed.available` (an on-demand item
-that is not live and whose format has a native renderer). The Remote sends this
+that is not live and whose format has a native renderer). The browser's own
+player (`LocalSessionController.capabilities`) gives the same verdict for what
+plays here, and with nothing playing it keeps Speed available (this device's
+setting for what plays next). The Remote sends this
 transport `rate`; `PUT /session/rate` (config setting `playbackRate`, §4.x
 table) sets the same session rate with no live or renderer check and acks on
 receipt, for senders that already know the item takes a speed.
@@ -1483,8 +1507,10 @@ time; a late result or rejection is logged as `wake-and-load.prewarm.late` and
 never touches the query already sent to the screen. A permanent prewarm failure
 (unresolvable content) still fails the dispatch at `prewarm`.
 
-**Receiver-outcome watchdog.** After a successful non-adopt load, the service
-watches `device-state:<deviceId>` for 90 s. Nothing counts until the receiver
+**Receiver-outcome watchdog.** After a successful load, the service
+watches `device-state:<deviceId>` for 90 s (an adopt load too when it plays on
+arrival, so a hand-off reads started only once the screen reports the adopted
+item playing; a paused adopt is not watched). Nothing counts until the receiver
 acknowledged this `dispatchId` (`device-ack`), and the snapshot must carry an
 owner (`sessionId`, `ownerId`, `playbackOwner` with integer revisions). Add
 (requested, or `appliedAs: 'add'` under Add only) confirms the `queue` step from
