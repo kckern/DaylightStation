@@ -15,7 +15,12 @@ describe('JsonlFeedHistoryStore', () => {
     dataService = {
       user: {
         read: (key, username) => values.get(`${username}:${key}`) || null,
+        // DataService envelope: a missing document is { found: false }, a present one carries its value.
+        readStrictEntry: (key, username) => (values.has(`${username}:${key}`)
+          ? { found: true, value: structuredClone(values.get(`${username}:${key}`)) }
+          : { found: false, value: null }),
         write: (key, value, username) => { values.set(`${username}:${key}`, structuredClone(value)); return true; },
+        writeAtomic: (key, value, username) => { values.set(`${username}:${key}`, structuredClone(value)); return true; },
         resolveDir: (key, username) => path.join(root, username, key),
       },
     };
