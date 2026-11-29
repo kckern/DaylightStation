@@ -83,6 +83,8 @@ export function shownIsJob(shown, job) {
 
 export class PlaySharedVideo {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
+  /** provider -> what an untitled video of it is called, as its source names it (providerLabel). */
+  #labels = new Map();
   #thumbs = new Map();
   #thumbFlight = new Map();
   #displayName;
@@ -133,7 +135,11 @@ export class PlaySharedVideo {
   #recognize(url) {
     for (const source of this.#sources) {
       const found = source.recognize(url);
-      if (found) return { source, ...found };
+      if (found) {
+        // Every job and playlist starts here, so a provider's label is known before anything asks for it.
+        if (found.provider && typeof source.label === 'string' && source.label) this.#labels.set(found.provider, source.label);
+        return { source, ...found };
+      }
     }
     return null;
   }
@@ -172,7 +178,7 @@ export class PlaySharedVideo {
     if (found.sourceId) {
       const at = items.findIndex((i) => i.sourceId === found.sourceId);
       // From this video on; one that is past the first 50 starts a list of its own, followed by what follows nothing.
-      items = at >= 0 ? items.slice(at) : [{ sourceId: found.sourceId, title: null, durationSec: null, thumbnail: null }];
+      items = at >= 0 ? items.slice(at) : [{ sourceId: found.sourceId, url, title: null, durationSec: null, thumbnail: null }];
     }
     const id = `pl-${[...globalThis.crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
     const record = {
@@ -265,6 +271,16 @@ export class PlaySharedVideo {
     }
   }
 
+  /**
+   * What an untitled video of this provider is called ("YouTube video"), from its source; "Video" for one no source
+   * names. The content source asks this rather than knowing any service.
+   * @param {string} provider
+   * @returns {string}
+   */
+  providerLabel(provider) {
+    return this.#labels.get(provider) || 'Video';
+  }
+
   /** The job for one item, created now if it has none (never loads a screen: the queue plays it). */
   #playlistItemJob(record, index) {
     const item = record.items[index];
@@ -272,7 +288,8 @@ export class PlaySharedVideo {
     const existing = item.jobId ? this.#jobs.get(item.jobId) : null;
     if (existing && existing.state !== 'failed') return existing;
     const out = this.#acceptOne({
-      url: `https://www.youtube.com/watch?v=${item.sourceId}`, found: { source: record.source, provider: record.provider, sourceId: item.sourceId },
+      // The item's own link, as its source named it: the use case never builds a service's URL.
+      url: item.url ?? null, found: { source: record.source, provider: record.provider, sourceId: item.sourceId },
       target: record.target, username: record.username, inputId: null, origin: record.origin, load: false,
       playlist: { id: record.id, index, count: record.items.length, title: record.title },
     });

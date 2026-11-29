@@ -3,7 +3,9 @@ import { ShareContentSource } from './ShareContentSource.mjs';
 import { PlayResponseService } from '../../../../../../__capabilities/playback/server/application/services/PlayResponseService.mjs';
 import { readContentPosition } from '../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js';
 
-const handler = (job) => ({ item: async (id) => (job && id === job.id ? job : null) });
+// The handler names a provider's untitled video from its source (PlaySharedVideo.providerLabel); this adapter names none.
+const LABELS = { youtube: 'YouTube video' };
+const handler = (job) => ({ item: async (id) => (job && id === job.id ? job : null), providerLabel: (p) => LABELS[p] || 'Video' });
 const job = (state, extra = {}) => ({ id: 's000000000001', state, provider: 'example', title: 'A video', duration: 30, streamContentId: null, ...extra });
 const source = (j, resolveItem) => new ShareContentSource({ jobs: handler(j), resolveItem, logger: { warn() {} } });
 
@@ -97,6 +99,9 @@ describe('ShareContentSource', () => {
       const item = await source(job('downloading', { title: null, provider: 'youtube' })).getItem('share:s000000000001');
       expect(item.title).toBe('YouTube video');
       expect((await source(job('downloading', { title: null, provider: 'other' })).getItem('share:s000000000001')).title).toBe('Video');
+      // A handler that names nothing (an older one) still gives a word, never "Shared video".
+      const bare = new ShareContentSource({ jobs: { item: async () => job('downloading', { title: null, provider: 'youtube' }) }, logger: { warn() {} } });
+      expect((await bare.getItem('share:s000000000001')).title).toBe('Video');
     });
     it('is the real title as soon as the job has it', async () => {
       const item = await source(job('ready', { title: 'The real title', provider: 'youtube' })).getItem('share:s000000000001');

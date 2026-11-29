@@ -16,6 +16,7 @@
  */
 import { YouTubeVideoId } from "../../../../../../__capabilities/content-catalog/server/domain/value-objects/YouTubeVideoId.mjs";
 import { ISharedVideoSource } from "../../../../../../__app_modules/media/media/server/application/share/ports/ISharedVideoSource.mjs";
+import { isPrivateHost } from '#system/utils/privateHost.mjs';
 
 /** The provider id the scene's logo and accent are looked up by (provenance config). */
 export const YOUTUBE_PROVIDER = 'youtube';
@@ -105,20 +106,8 @@ export function storedThumbnail(raw, videoId) {
   } catch { return ytimgThumbnail(videoId); }
 }
 
-/** A host the phone cannot reach from outside the house: loopback, private ranges, `.local`, a bare name, an IPv6 literal. */
-export function isPrivateHost(hostname) {
-  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
-  if (!host || host.startsWith('[') || host.includes(':')) return true;
-  if (!host.includes('.')) return true;
-  if (/\.(local|localdomain|internal|lan|home|intranet|corp)$/.test(host)) return true;
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  return false;
-}
+/** A host the phone cannot reach from outside the house (kept here for this adapter's own callers). */
+export { isPrivateHost };
 
 /**
  * Keep a source's thumbnail only when the phone can load it: https, and not on an
@@ -137,6 +126,11 @@ export function safeThumbnail(raw, videoId) {
 }
 
 export class YouTubeSharedVideoSource extends ISharedVideoSource {
+  /** An untitled video from this source, until its title is known. */
+  get label() { return 'YouTube video'; }
+  /** The hosts this source's thumbnails come from (the relay fetches nothing else for it). */
+  get imageHosts() { return ['i.ytimg.com', 'ytimg.com', 'img.youtube.com']; }
+
   #fetcher;
   #running = new Map();
   #probeImage; #stills = new Map(); #oembed; #piped; #ytdlp; #clock; #fillGraceMs; #budgetMs; #negativeTtlMs; #maxProbes; #logger;
@@ -396,7 +390,8 @@ export class YouTubeSharedVideoSource extends ISharedVideoSource {
     try {
       const out = await this.#ytdlp.describePlaylist(`https://www.youtube.com/playlist?list=${listId}`, { limit, timeoutMs });
       const items = (out?.items ?? []).map((i) => ({
-        sourceId: i.id, title: clean(i.title), durationSec: seconds(i.duration), thumbnail: i.id ? ytimgThumbnail(i.id) : null,
+        sourceId: i.id, url: i.id ? `https://www.youtube.com/watch?v=${i.id}` : null,
+        title: clean(i.title), durationSec: seconds(i.duration), thumbnail: i.id ? ytimgThumbnail(i.id) : null,
       })).filter((i) => idOrNull(i.sourceId));
       if (!items.length) return null;
       return {

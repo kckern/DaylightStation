@@ -3,14 +3,15 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { isPrivateHost } from '../youtube/YouTubeSharedVideoSource.mjs';
+import { isPrivateHost } from '#system/utils/privateHost.mjs';
 
 const IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 3000;
-/** The hosts a stored thumbnail may come from; the configured Piped proxy host is added by the caller. */
-export const SHARE_IMAGE_HOSTS = Object.freeze(['i.ytimg.com', 'ytimg.com', 'img.youtube.com']);
-
-const hostAllowed = (hostname, hosts) => hosts.some((h) => hostname === h || hostname.endsWith(`.${h}`));
+/**
+ * Hosts are the caller's: each shared-video source names its own (`imageHosts`) and composition adds any proxy it
+ * configured. This relay knows no service; with no hosts it fetches nothing.
+ */
+const hostAllowed = (hostname, hosts) => hosts.some((h) => { const x = String(h).toLowerCase(); return hostname === x || hostname.endsWith(`.${x}`); });
 
 /**
  * One image from an allow-listed public https host, for the thumbnail relay: no
@@ -19,14 +20,14 @@ const hostAllowed = (hostname, hosts) => hosts.some((h) => hostname === h || hos
  * the cap, never buffered whole). null for anything else. Only ever called with a
  * job's own stored URL.
  * @param {string} url
- * @param {{ allowHosts?: string[] }} [options] - hosts added to the ytimg ones
+ * @param {{ allowHosts?: string[] }} [options] - the only hosts it may fetch from
  * @returns {Promise<{ contentType: string, body: Buffer }|null>}
  */
 export async function fetchShareImage(url, { allowHosts = [] } = {}) {
   let parsed;
   try { parsed = new URL(String(url ?? '')); } catch { return null; }
   const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol !== 'https:' || isPrivateHost(host) || !hostAllowed(host, [...SHARE_IMAGE_HOSTS, ...allowHosts.map((h) => String(h).toLowerCase())])) return null;
+  if (parsed.protocol !== 'https:' || isPrivateHost(host) || !hostAllowed(host, allowHosts)) return null;
   let reader = null;
   try {
     const res = await fetch(parsed, { redirect: 'error', signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS), headers: { Accept: 'image/*' } });
@@ -52,18 +53,18 @@ export async function fetchShareImage(url, { allowHosts = [] } = {}) {
 }
 
 /**
- * Whether a ytimg still exists (HEAD, 1 s): `maxresdefault` is not made for every video, and a
- * missing one answers 404. true: it exists; false: a definite 404/410; null: could not tell (a
- * timeout, a network error, another status). Only ytimg hosts over https; anything else is false.
+ * Whether a still exists (HEAD, 1 s): a source may name a size its service did not make (a missing
+ * one answers 404). true: it exists; false: a definite 404/410; null: could not tell (a timeout, a
+ * network error, another status). Only the given hosts over https; anything else is false.
  * @param {string} url
- * @param {{ signal?: AbortSignal }} [options]
+ * @param {{ signal?: AbortSignal, allowHosts?: string[] }} [options]
  * @returns {Promise<boolean|null>}
  */
-export async function probeShareImage(url, { signal } = {}) {
+export async function probeShareImage(url, { signal, allowHosts = [] } = {}) {
   let parsed;
   try { parsed = new URL(String(url ?? '')); } catch { return false; }
   const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol !== 'https:' || isPrivateHost(host) || !SHARE_IMAGE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return false;
+  if (parsed.protocol !== 'https:' || isPrivateHost(host) || !hostAllowed(host, allowHosts)) return false;
   try {
     const timeout = AbortSignal.timeout(1000);
     const res = await fetch(parsed, { method: 'HEAD', redirect: 'error', signal: signal ? AbortSignal.any([timeout, signal]) : timeout });

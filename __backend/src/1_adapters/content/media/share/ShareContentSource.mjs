@@ -23,11 +23,13 @@
  */
 import { PlayableItem, ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 
-/** What a video with no known title is called: its service, never "Shared video". */
-const PROVIDER_TITLES = Object.freeze({ youtube: 'YouTube video' });
-export const providerTitle = (provider) => PROVIDER_TITLES[provider] || 'Video';
-
 export class ShareContentSource {
+  /**
+   * What a video with no known title is called: its service's own word ("YouTube video", from its source through
+   * the share handler), never "Shared video". This adapter names no service itself.
+   */
+  #untitled(provider) { return this.#jobs.providerLabel?.(provider) || 'Video'; }
+
   #jobs; #resolveItem; #mediaPrefix; #logger;
 
   /**
@@ -61,10 +63,10 @@ export class ShareContentSource {
     const status = m ? this.#jobs.playlistStatus?.(m[1]) : null;
     if (!status || status.supersededBy) return null;
     return status.items.map((item) => new PlayableItem({
-      id: item.contentId, source: 'share', title: item.title || providerTitle('youtube'), type: 'video',
+      id: item.contentId, source: 'share', title: item.title || this.#untitled(status.provider), type: 'video',
       duration: item.durationSec ?? null, thumbnail: item.thumbnail ?? null, resumable: false,   // already the relay path (the handler's status)
       mediaType: 'video', mediaUrl: `${this.#mediaPrefix.replace(/\/jobs$/, '/playlists')}/${status.id}/items/${item.index}/media`,
-      metadata: { contentFormat: 'video', format: 'video', ephemeral: true, provider: 'youtube', shareState: 'queued', playlist: { id: status.id, index: item.index, count: status.count, title: status.title } },
+      metadata: { contentFormat: 'video', format: 'video', ephemeral: true, provider: status.provider ?? null, shareState: 'queued', playlist: { id: status.id, index: item.index, count: status.count, title: status.title } },
     }));
   }
 
@@ -77,10 +79,10 @@ export class ShareContentSource {
     const status = m ? this.#jobs.playlistStatus?.(m[1]) : null;
     if (!status || status.supersededBy) return null;
     return new ListableItem({
-      id: `share:${status.id}`, source: 'share', title: status.title || providerTitle('youtube'),
+      id: `share:${status.id}`, source: 'share', title: status.title || this.#untitled(status.provider),
       itemType: 'container', childCount: status.count, mediaType: 'video',
       thumbnail: status.count ? `${this.#mediaPrefix.replace(/\/jobs$/, '/playlists')}/${status.id}/items/0/thumbnail` : null,
-      metadata: { contentFormat: 'video', ephemeral: true, provider: 'youtube', playlist: { id: status.id, count: status.count, title: status.title } },
+      metadata: { contentFormat: 'video', ephemeral: true, provider: status.provider ?? null, playlist: { id: status.id, count: status.count, title: status.title } },
     });
   }
 
@@ -102,7 +104,7 @@ export class ShareContentSource {
     const base = {
       id: inPlaylist ? `share:${inPlaylist.playlistId}:${inPlaylist.index}` : `share:${job.id}`,
       source: 'share',
-      title: job.title || listed?.title || providerTitle(job.provider),
+      title: job.title || listed?.title || this.#untitled(job.provider),
       type: 'video',
       duration: job.duration ?? null,
       // The backend's own path (relayed from the job's thumbnail): the phone takes only

@@ -45,6 +45,33 @@ function build({ src = source(), stop = vi.fn(async () => {}), schedule = () => 
   return { useCase, src, load, jobs, notify, advance: (ms) => { now += ms; } };
 }
 
+describe('a playlist from any source (the use case names no service)', () => {
+  /** A source for another service: its own provider, its own word for an untitled video, its own item links. */
+  function otherSource() {
+    const base = source({ count: 3 });
+    return {
+      ...base,
+      label: 'Clip',
+      recognize: vi.fn((url) => (url.startsWith('https://clips.example/list/') ? { provider: 'clips', sourceId: null, playlistId: url.split('/').pop() } : null)),
+      playlist: vi.fn(async () => ({
+        title: 'Clips', channel: null, thumbnail: null, count: 3,
+        items: ['a1', 'b2', 'c3'].map((id) => ({ sourceId: id, url: `https://clips.example/v/${id}`, title: null, durationSec: 10, thumbnail: null })),
+      })),
+    };
+  }
+
+  it("keeps the source's provider, names untitled videos in its word, and gives each item job the link the source named", async () => {
+    const { useCase, jobs } = build({ src: otherSource() });
+    const out = await useCase.accept({ url: 'https://clips.example/list/PLclips', target: 'tv', username: 'u' });
+    expect(out).toMatchObject({ kind: 'playlist', provider: 'clips' });
+    expect(useCase.playlistStatus(out.playlistId).provider).toBe('clips');
+    expect(useCase.providerLabel('clips')).toBe('Clip');
+    expect(useCase.providerLabel('nobody')).toBe('Video');
+    const { jobId } = useCase.playlistItem(out.playlistId, 1);
+    expect(jobs.get(jobId)).toMatchObject({ provider: 'clips', sourceId: 'b2', sourceUrl: 'https://clips.example/v/b2' });
+  });
+});
+
 describe('a playlist link', () => {
   it('loads the target with the playlist as its queue and starts the first TWO items\' jobs only', async () => {
     const { useCase, src, load } = build({ src: source({ count: 8 }) });

@@ -492,8 +492,16 @@ describe('YouTube playlist links', () => {
     expect(out).toMatchObject({ title: 'Mix tape', channel: 'A channel', count: 120 });
     expect(out.items.map((i) => [i.sourceId, i.durationSec])).toEqual([['dQw4w9WgXcQ', 200], ['aaaaaaaaaaa', null]]);
     expect(out.items[0].thumbnail).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+    // The item's own link is this adapter's to make: the use case never builds a YouTube URL.
+    expect(out.items[0].url).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     const failing = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { ytdlp: { describePlaylist: async () => { throw new Error('private'); } } }, logger: { info() {}, warn() {}, debug() {} } });
     expect(await failing.playlist(PL)).toBeNull();
     expect(await source.playlist('RDabc')).toBeNull();
+  });
+
+  it('names its own untitled video and the hosts its stills come from (no one else knows them)', () => {
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, logger: { info() {}, warn() {}, debug() {} } });
+    expect(source.label).toBe('YouTube video');
+    expect(source.imageHosts).toEqual(expect.arrayContaining(['i.ytimg.com', 'img.youtube.com']));
   });
 });

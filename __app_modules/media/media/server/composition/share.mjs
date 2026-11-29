@@ -101,9 +101,15 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     return Boolean(item?.mediaUrl) && item.mediaType !== 'webview' && ['video', 'hls_video'].includes(format);
   };
 
-  // Thumbnails may come from ytimg and from the configured Piped host; nowhere else.
+  // Thumbnails may come from the hosts each source names and from the configured Piped host; nowhere else.
   let pipedImageHosts = [];
   try { pipedImageHosts = pipedHost ? [new URL(pipedHost).hostname] : []; } catch { pipedImageHosts = []; }
+  const sources = [];
+  const imageHosts = () => [...sources.flatMap((s) => s.imageHosts ?? []), ...pipedImageHosts];
+  sources.push(new YouTubeSharedVideoSource({
+    fetcher, probeImage: (url, options) => probeShareImage(url, { ...options, allowHosts: imageHosts() }),
+    metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger,
+  }));
 
   // `share/config.yml` `quickstart.minDurationSec`: a video at least this long starts from the stream.
   const configured = Number(configService.getHouseholdAppConfig?.(null, 'share')?.quickstart?.minDurationSec);
@@ -112,7 +118,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
   const handler = new PlaySharedVideo({
     quickstartMinSec,
     jobs: new ShareJobs(),
-    sources: [new YouTubeSharedVideoSource({ fetcher, probeImage: probeShareImage, metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger })],
+    sources,
     screens,
     notify,
     presentation,
@@ -123,7 +129,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
       const profile = configService.getUserProfile?.(username);
       return profile?.display_name || profile?.name || null;
     },
-    fetchImage: (url) => fetchShareImage(url, { allowHosts: pipedImageHosts }),
+    fetchImage: (url) => fetchShareImage(url, { allowHosts: imageHosts() }),
   });
 
   contentRegistry.register(

@@ -20,6 +20,30 @@ export class ISharedVideoSource {
    */
   // eslint-disable-next-line no-unused-vars
   recognize(url) { throw new Error('ISharedVideoSource.recognize must be implemented'); }
+  /**
+   * What an untitled video of this source is called ("YouTube video"), until its own title is known. The use case
+   * and the content source never name a service themselves.
+   * @returns {string}
+   */
+  get label() { return 'Video'; }
+  /**
+   * The hosts this source's thumbnails come from: the only hosts the share image relay will fetch for it.
+   * @returns {string[]}
+   */
+  get imageHosts() { return []; }
+  /**
+   * Optional: the items of a playlist the link named (`recognize` returned a `playlistId`), read flat (no video is
+   * fetched), or null when it cannot be read. Each item names its own video (`sourceId`) and the link that video
+   * has on its service (`url`), so the use case never builds a service's URL.
+   * Not defined here: the use case asks `typeof source.playlist === 'function'`, so only a source that reads
+   * playlists has one.
+   * @name ISharedVideoSource#playlist
+   * @function
+   * @param {string} playlistId
+   * @param {{ limit?: number, timeoutMs?: number }} [options]
+   * @returns {Promise<{ title: string|null, channel: string|null, thumbnail: string|null, count: number,
+   *   items: Array<{ sourceId: string, url: string|null, title: string|null, durationSec: number|null, thumbnail: string|null }> }|null>}
+   */
 
   /**
    * Fetch the video under `name` (the share job id), reporting real progress.
