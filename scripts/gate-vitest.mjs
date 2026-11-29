@@ -45,6 +45,8 @@
  *   node scripts/gate-vitest.mjs            # check: exit 1 if a NEW file fails
  *   node scripts/gate-vitest.mjs --update   # rewrite the baseline (only after
  *                                            # a change legitimately fixes files)
+ *   node scripts/gate-vitest.mjs --update --from-report
+ *                                            # the same, from the last run's report
  * The baseline is the SET of currently-failing files. A file failing that is
  * not in the baseline = regression (exit 1). A baseline file that now passes is
  * fine; run --update to drop it so it is protected going forward.
@@ -362,6 +364,27 @@ function runVitest(files) {
   return { report, failed };
 }
 
+/** The last run's merged report, checked against the current population. */
+function reportFromDisk(files) {
+  if (!existsSync(GATE_REPORT)) {
+    console.error(`gate-vitest: --from-report: no report at ${path.relative(ROOT, GATE_REPORT)}.`);
+    process.exit(2);
+  }
+  const report = JSON.parse(readFileSync(GATE_REPORT, 'utf8'));
+  const ran = report.testResults.map((t) => path.relative(ROOT, t.name)).sort();
+  const want = [...files].sort();
+  if (ran.length !== want.length || ran.some((f, i) => f !== want[i])) {
+    console.error(`gate-vitest: --from-report: the report covers ${ran.length} files, the population is `
+      + `${want.length}; it is from another tree or commit. Run without --from-report.`);
+    process.exit(2);
+  }
+  const failed = report.testResults
+    .filter((t) => t.status === 'failed')
+    .map((t) => path.relative(ROOT, t.name))
+    .sort();
+  return { report, failed };
+}
+
 function readBaseline() {
   if (!existsSync(BASELINE)) return null;
   return new Set(
@@ -429,7 +452,7 @@ function writeBaseline(failed, report) {
     '# GATE-VITEST baseline — the SET of vitest files currently failing.',
     `# Population: *.test.{js,jsx,mjs} under ${ROOTS.join(', ')} that vitest`,
     '# OWNS (explicit vitest import, or bare globals with no runner import),',
-    '# minus suite/ (jest) and node:test files.',
+    '# minus node:test files (self-contained packages keep their own runner).',
     '# A file failing that is NOT listed here is a REGRESSION (gate exits 1).',
     `# Captured: ${report.numTotalTests} tests, ${report.numPassedTests} pass, `
       + `${report.numFailedTests} fail, ${report.numPendingTests} skipped.`,
@@ -466,7 +489,16 @@ if (process.argv.includes('--list')) {
   process.exit(0);
 }
 console.log(`gate-vitest: ${files.length} vitest files in population`);
-const { report, failed } = runVitest(files);
+// --update --from-report rewrites the baseline from the LAST run's report
+// (tests/output/results.gate-vitest.json) instead of running ~6k files again:
+// the nightly run takes ~90 min, and refreshing the baseline from it should not
+// cost a second one. Refused unless that report covers exactly this population.
+const fromReport = process.argv.includes('--from-report');
+if (fromReport && !update) {
+  console.error('gate-vitest: --from-report only rewrites the baseline; pass --update with it.');
+  process.exit(2);
+}
+const { report, failed } = fromReport ? reportFromDisk(files) : runVitest(files);
 if (COVERAGE) {
   const coverage = await writeCoverageAreas();
   console.log(coverage
