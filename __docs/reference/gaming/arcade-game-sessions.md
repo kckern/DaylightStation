@@ -129,7 +129,10 @@ history, the median session stops writing 28 seconds in, and most stop within a
 minute. So a session the meter missed is reported as a gap with a known
 beginning and an unknown duration. The device log filename is persisted as
 reconciliation evidence, so the same missed session alarms once rather than on
-every backend restart. Unseen time is surfaced, never invented.
+every backend restart. Unseen time is surfaced, never invented. This comparison
+reads the logs over ADB, so it runs in the background once the trackers have
+started, with every device read in parallel: an unreachable kiosk costs tens of
+seconds of ADB timeouts and must not hold backend startup.
 
 ## Attribution
 
