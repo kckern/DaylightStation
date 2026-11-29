@@ -23,7 +23,7 @@ describe('MarketCalendar', () => {
 
 describe('MarketQuoteFeed', () => {
   it('polls configured feeds and keeps the last good reading', async () => {
-    const cfg = { config: { price_sources: { spy: { kind: 'feed', provider: 'stooq', symbol: 'spy.us' }, krw: { kind: 'feed', provider: 'frankfurter', pair: 'USD/KRW' }, f: { kind: 'fixed', value: 1 } } } };
+    const cfg = { config: { mode: 'live', price_sources: { spy: { kind: 'feed', provider: 'stooq', symbol: 'spy.us' }, krw: { kind: 'feed', provider: 'frankfurter', pair: 'USD/KRW' }, f: { kind: 'fixed', value: 1 } } } };
     let fail = false;
     const fetchImpl = async (url) => {
       if (fail) throw new Error('offline');
@@ -37,6 +37,10 @@ describe('MarketQuoteFeed', () => {
     fail = true;
     await feed.pollOnce();
     expect(feed.snapshot().spy.value).toBe(600.5);
+    let calls = 0;
+    const off = new MarketQuoteFeed({ getConfig: () => ({ config: { ...cfg.config, mode: 'off' } }), fetchImpl: async () => { calls++; throw new Error('x'); } });
+    await off.pollOnce();
+    expect(calls).toBe(0);
   });
 });
 

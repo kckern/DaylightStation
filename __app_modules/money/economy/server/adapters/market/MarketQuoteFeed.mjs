@@ -24,6 +24,8 @@ export class MarketQuoteFeed {
   }
 
   async pollOnce() {
+    // An off market reaches out to nobody.
+    if ((this.#getConfig()?.config?.mode ?? 'off') === 'off') return this.#values;
     for (const [id, s] of this.#feeds()) {
       try {
         const q = await this.#quote(s);
@@ -65,7 +67,8 @@ export class MarketQuoteFeed {
 
   start(everyMs = 5 * 60000) {
     if (this.#timer) return;
-    if (!this.#feeds().length) return;
+    // Started even while off (the mode can change without a restart);
+    // each poll checks the mode first.
     this.pollOnce();
     this.#timer = setInterval(() => this.pollOnce(), everyMs);
     this.#timer.unref?.();
