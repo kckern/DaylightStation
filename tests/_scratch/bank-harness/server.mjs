@@ -47,7 +47,7 @@ rt.quotes.pollOnce();
 rt.bindAdmin({
   earnRules: { describe: async () => ({ ruleset: { revision: 1, rules: [], makeup: {} }, kinds: [] }), replace: async ({ doc, actorId }) => ({ ...doc, by: actorId }), history: async () => [] },
   weekOwed: async (person) => ({ silver: person === 'kid-one' ? 60 : 30 }),
-  ledgerStore: () => 'journal',
+  ledgerStore: () => process.env.LEDGER_STORE || 'journal', // LEDGER_STORE=per-user shows the deployed state's banners
   gamesConfig: () => ({ arcade_sessions: { mode: 'observe-only' } }),
   emulatorSettings: () => ({ paidPlay: false }),
   fitnessNav: () => [],

@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Avatar, Button, Group, Stack, Table, Text } from '@mantine/core';
+import { Alert, Anchor, Avatar, Button, Group, Stack, Table, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import CoinIcon from '@/lib/icons/CoinIcon.jsx';
 import GemIcon from '@/lib/icons/GemIcon.jsx';
@@ -96,7 +96,7 @@ export function LedgerNotSwitchedBanner({ ledgerStore }) {
   return (
     <Alert color="orange" title="Not the children's real coins yet" data-testid="ledger-not-switched">
       Children's coins are still in the per-user ledgers. These figures are the journal's until the ledger switch;
-      see <Link to="/admin/economy/rollout">Rollout</Link>.
+      see <Anchor component={Link} to="/admin/economy/rollout" c="var(--ds-text-high)" td="underline" fw={600}>Rollout</Anchor>.
     </Alert>
   );
 }
