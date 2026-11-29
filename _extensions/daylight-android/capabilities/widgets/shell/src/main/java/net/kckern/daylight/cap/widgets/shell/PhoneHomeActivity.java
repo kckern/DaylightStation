@@ -755,7 +755,7 @@ public class PhoneHomeActivity extends Activity {
             }
         }
         if (bySystem.isEmpty()) {
-            column.addView(label("Home's game library has no games for this tablet's systems yet.", Type.BODY, t.ink));
+            column.addView(label("Home's game library has no games for this device's systems yet.", Type.BODY, t.ink));
             return;
         }
         for (java.util.Map.Entry<String, List<JSONObject>> group : bySystem.entrySet()) {
@@ -765,7 +765,7 @@ public class PhoneHomeActivity extends Activity {
             java.util.Collections.sort(rows, (a, b) -> gameRank(a) - gameRank(b));
             for (JSONObject g : rows) gameTile(g);
         }
-        TextView foot = label("Games play in RetroArch. A downloaded game stays on this tablet until you remove it: "
+        TextView foot = label("Games play in RetroArch. A downloaded game stays on this device until you remove it: "
                 + "touch and hold it.", Type.LABEL, t.inkMuted);
         foot.setPadding(0, dp(Space.XL), 0, 0);
         column.addView(foot);
@@ -780,7 +780,7 @@ public class PhoneHomeActivity extends Activity {
     }
 
     /**
-     * One game as a tile in the system's grid (shell-kit AdaptiveGrid: two across a phone, five
+     * One game as a tile in the system's grid (shell-kit AdaptiveGrid: three across a phone, six
      * on the tablet): the box art whole in a frame of the system's box shape (fitted, never cropped or stretched),
      * the title and what a tap does under it, the ✓, › or + in the art's corner. Its tag is the
      * cue and its line is kept, so a download's progress updates it in place.
@@ -870,7 +870,7 @@ public class PhoneHomeActivity extends Activity {
             text = "Downloaded · tap to put it on your home screen";
             glyph = "›";
         } else if ("set-up".equals(state)) {
-            text = "Set up on this tablet · tap to put it on your home screen";
+            text = "Set up on this device · tap to put it on your home screen";
             glyph = "›";
         } else {
             text = "Tap to download and put it on your home screen";
@@ -886,7 +886,7 @@ public class PhoneHomeActivity extends Activity {
     private static String shortGameLine(String text) {
         if (text.startsWith("Tap to download")) return "Tap to add";
         if (text.startsWith("Downloaded")) return "Downloaded";
-        if (text.startsWith("Set up on this tablet")) return "On this tablet";
+        if (text.startsWith("Set up on this device")) return "On this device";
         return text;
     }
 
@@ -932,7 +932,7 @@ public class PhoneHomeActivity extends Activity {
         String state = g.optString("state");
         if ("available".equals(state)) { tapGame(g); return; }
         Sheet sheet = new Sheet(this).heading(g.optString("title", label),
-                "home".equals(state) ? "On your home screen" : "set-up".equals(state) ? "Set up on this tablet" : "Downloaded");
+                "home".equals(state) ? "On your home screen" : "set-up".equals(state) ? "Set up on this device" : "Downloaded");
         sheet.button("Play now", Sheet.Style.PRIMARY, () -> call(GAMES_PORT, request("play", "id", id).toString(), r -> { }));
         if ("home".equals(state)) {
             sheet.note("To take it off Home, touch and hold its icon and choose Remove.");
@@ -940,12 +940,12 @@ public class PhoneHomeActivity extends Activity {
             sheet.button("Put on home screen", Sheet.Style.TONAL, () -> confirmShortcut(id, label));
         }
         if (!"set-up".equals(state)) {
-            sheet.button("Remove from this tablet", Sheet.Style.DANGER, () -> new Sheet(this)
+            sheet.button("Remove from this device", Sheet.Style.DANGER, () -> new Sheet(this)
                     .heading("Remove " + label + "?", "")
-                    .note("Its file and cover are deleted from this tablet and its home screen icon stops working. "
+                    .note("Its file and cover are deleted from this device and its home screen icon stops working. "
                             + "It stays in home's library, so it can be downloaded again.")
                     .button("Remove", Sheet.Style.DANGER, () -> call(GAMES_PORT, request("remove", "id", id).toString(),
-                            removed -> { toast(label + " was removed from this tablet"); loadGames(); }))
+                            removed -> { toast(label + " was removed from this device"); loadGames(); }))
                     .button("Keep it", Sheet.Style.TONAL, () -> { })
                     .show());
         }
@@ -2728,8 +2728,8 @@ public class PhoneHomeActivity extends Activity {
      * The grid the next row goes into: the open one when it holds the same kind, else a new one
      * under what is on the page (shell-kit AdaptiveGrid; the column count follows the width).
      * Boxed choices are at least 180 dp, up to four across; flat list items at least 320 dp, up
-     * to three (one on a phone, so a list never stretches across a tablet); game tiles at least
-     * 180 dp, up to six; playlist covers at least 104 dp.
+     * to three (one on a phone, so a list never stretches across a tablet); game tiles and
+     * playlist covers at least 104 dp (three box arts across a phone), game tiles up to six.
      */
     private AdaptiveGrid gridFor(int kind) {
         if (grid != null && gridKind == kind && grid.getParent() == column) return grid;
@@ -2747,7 +2747,7 @@ public class PhoneHomeActivity extends Activity {
                 lp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
                 break;
             case GRID_TILES:
-                grid = new AdaptiveGrid(this, 180, 6);
+                grid = new AdaptiveGrid(this, 104, 6).gutter(Space.S);
                 lp.topMargin = dp(Space.S);
                 break;
             default:

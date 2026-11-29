@@ -195,18 +195,22 @@ final class AndroidSurfaces implements SurfaceSink {
     }
 
     /**
-     * A game's box art: boxart/<action id>.jpg or .png in this app's external files folder
-     * (Android/data/<package>/files/boxart/), where adb can put it and the app reads it
-     * without a storage permission. Null when there is none, or it does not decode.
+     * A game's box art: boxart/<action id>.jpg, .png or .webp in the games folder, where the
+     * Games tab saves a downloaded game's cover (gameFilesDir), else in this app's external
+     * files folder (Android/data/<package>/files/boxart/), where adb puts a configured game's.
+     * Neither needs a storage permission. Null when there is none, or it does not decode.
      */
     private Bitmap boxArt(Action a) {
-        File dir = context.getExternalFilesDir("boxart");
-        if (dir == null) return null;
-        for (String ext : new String[] { ".jpg", ".png", ".webp" }) {
-            File f = new File(dir, a.id + ext);
-            if (f.isFile()) {
-                Bitmap b = BitmapFactory.decodeFile(f.getPath());
-                if (b != null) return b;
+        File games = gameFilesDir();
+        File[] dirs = { games == null ? null : new File(games, "boxart"), context.getExternalFilesDir("boxart") };
+        for (File dir : dirs) {
+            if (dir == null) continue;
+            for (String ext : new String[] { ".jpg", ".png", ".webp" }) {
+                File f = new File(dir, a.id + ext);
+                if (f.isFile()) {
+                    Bitmap b = BitmapFactory.decodeFile(f.getPath());
+                    if (b != null) return b;
+                }
             }
         }
         return null;

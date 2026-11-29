@@ -155,7 +155,7 @@ final class GameShelf {
                 offline = "Home answered with an error (" + reply.status + ")";
             }
         } catch (IllegalStateException notSet) {
-            offline = "The household site is not set on this tablet";
+            offline = "The household site is not set on this device";
         } catch (IOException down) {
             offline = "No connection to home";
         }
@@ -360,7 +360,7 @@ final class GameShelf {
     JSONObject play(String id) throws Exception {
         boolean game = store().find(id) != null;
         for (Action a : host.configuredGames()) game |= a.id.equals(id);
-        if (!game) throw new IllegalArgumentException("This game is not on this tablet");
+        if (!game) throw new IllegalArgumentException("This game is not on this device");
         host.play(id);
         return new JSONObject().put("started", id);
     }
@@ -374,7 +374,7 @@ final class GameShelf {
         if (e instanceof IllegalStateException && "full".equals(e.getMessage())) return "Too many games are downloaded; remove one first";
         if (e instanceof java.net.SocketTimeoutException) return "Home stopped answering";
         if (e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException) return "No connection to home";
-        if (e instanceof IOException && String.valueOf(e.getMessage()).contains("ENOSPC")) return "Not enough space on this tablet";
+        if (e instanceof IOException && String.valueOf(e.getMessage()).contains("ENOSPC")) return "Not enough space on this device";
         if (e instanceof IOException) return "The download stopped part-way";
         return "The game could not be saved";
     }

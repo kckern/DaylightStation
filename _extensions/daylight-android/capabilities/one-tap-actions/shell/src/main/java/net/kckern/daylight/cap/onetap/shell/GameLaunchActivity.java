@@ -23,8 +23,9 @@ import android.widget.Toast;
  * Not exported: only this app, and the shortcuts it pinned (which the launcher starts as
  * this app), reach it. Only the three extras RetroArch reads are passed on, to RetroArch's
  * game activity alone. The RetroArch is the build whose folder the LIBRETRO extra names
- * (com.retroarch.ra32 or com.retroarch.aarch64), so a shortcut starts the build its core
- * path was made for; a shortcut with neither starts ra32.
+ * (com.retroarch.ra32 or com.retroarch.aarch64) when that one is installed; else the other,
+ * with the core and config paths moved to its folders, so a shortcut made for one build
+ * still starts the game where only the other is installed.
  */
 public final class GameLaunchActivity extends Activity {
     static final String RETROARCH = "com.retroarch.ra32";
@@ -39,6 +40,7 @@ public final class GameLaunchActivity extends Activity {
         try {
             launch(getIntent());
         } catch (RuntimeException notStarted) {
+            android.util.Log.w("DaylightGame", "game not started", notStarted);
             Toast.makeText(this, "Could not start the game: RetroArch did not open", Toast.LENGTH_LONG).show();
         }
         finish();
@@ -50,26 +52,64 @@ public final class GameLaunchActivity extends Activity {
         if (rom == null || rom.isEmpty()) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean sameGame = sameGame(prefs.getString(LAST, null), rom);
-        String retroArch = retroArchFor(from.getStringExtra("LIBRETRO"));
+        String named = retroArchFor(from.getStringExtra("LIBRETRO"));
+        String retroArch = null;
+        for (String pkg : preferring(named)) {
+            if (installed(pkg)) { retroArch = pkg; break; }
+        }
+        if (retroArch == null) {
+            Toast.makeText(this, "RetroArch is not installed", Toast.LENGTH_LONG).show();
+            return;
+        }
         Intent game = new Intent(Intent.ACTION_MAIN).setClassName(retroArch, GAME_ACTIVITY);
         for (String key : EXTRAS) {
             String v = from.getStringExtra(key);
-            if (v != null) game.putExtra(key, v);
-        }
-        if (game.resolveActivity(getPackageManager()) == null) {
-            Toast.makeText(this, "RetroArch (" + retroArch + ") is not installed", Toast.LENGTH_LONG).show();
-            return;
+            if (v != null) game.putExtra(key, "ROM".equals(key) ? v : moved(v, named, retroArch));
         }
         if (sameGame) {
             // Back to where it was left; a RetroArch no longer running starts it again from the extras.
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         } else {
             ActivityManager am = getSystemService(ActivityManager.class);
-            if (am != null) am.killBackgroundProcesses(retroArch);
+            // Where this app may not end another app's process (a refusal, not a game left running),
+            // the start goes ahead; CLEAR_TASK still replaces the game shown.
+            try {
+                if (am != null) am.killBackgroundProcesses(retroArch);
+            } catch (RuntimeException refused) {
+                android.util.Log.w("DaylightGame", "RetroArch in the background not ended", refused);
+            }
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
         startActivity(game);
         prefs.edit().putString(LAST, rom).apply();
+    }
+
+    /**
+     * Whether that build is installed. The package manager, not resolveActivity: on a Samsung
+     * phone resolveActivity answered for ra32 while it was not installed, and the start failed.
+     */
+    private boolean installed(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException absent) {
+            return false;
+        }
+    }
+
+    /** The builds in the order to try: the one named first. Pure. */
+    static String[] preferring(String named) {
+        String[] order = new String[RETROARCHES.length];
+        order[0] = named;
+        int i = 1;
+        for (String pkg : RETROARCHES) if (!pkg.equals(named)) order[i++] = pkg;
+        return order;
+    }
+
+    /** A core or config path of one build's folders, in the other's. Pure. */
+    static String moved(String path, String from, String to) {
+        if (path == null || from.equals(to)) return path;
+        return path.replace("/" + from + "/", "/" + to + "/");
     }
 
     /** The RetroArch build whose private folder the core path is in; ra32 for any other. Pure. */

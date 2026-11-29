@@ -24,4 +24,14 @@ public class GameLaunchActivityTest {
         assertEquals("com.retroarch.ra32", GameLaunchActivity.retroArchFor("/data/user/0/com.evil/cores/x.so"));
         assertEquals("com.retroarch.ra32", GameLaunchActivity.retroArchFor(null));
     }
+
+    @Test public void aShortcutForOneBuildStartsTheOtherWithItsFolders() {
+        assertArrayEquals(new String[] { "com.retroarch.aarch64", "com.retroarch.ra32" }, GameLaunchActivity.preferring("com.retroarch.aarch64"));
+        assertArrayEquals(new String[] { "com.retroarch.ra32", "com.retroarch.aarch64" }, GameLaunchActivity.preferring("com.retroarch.ra32"));
+        assertEquals("/data/user/0/com.retroarch.aarch64/cores/snes9x_libretro_android.so",
+                GameLaunchActivity.moved("/data/user/0/com.retroarch.ra32/cores/snes9x_libretro_android.so", "com.retroarch.ra32", "com.retroarch.aarch64"));
+        assertEquals("/storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+                GameLaunchActivity.moved("/storage/emulated/0/Android/data/com.retroarch.ra32/files/retroarch.cfg", "com.retroarch.ra32", "com.retroarch.aarch64"));
+        assertEquals("/x/y", GameLaunchActivity.moved("/x/y", "com.retroarch.ra32", "com.retroarch.ra32"));
+    }
 }

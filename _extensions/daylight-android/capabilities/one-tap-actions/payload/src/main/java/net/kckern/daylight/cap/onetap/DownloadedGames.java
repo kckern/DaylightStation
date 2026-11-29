@@ -13,11 +13,10 @@ import java.util.regex.Pattern;
 /**
  * The games downloaded from the household's library (the Games tab's +), oldest first, at
  * most MAX. Pure: the capability persists toJson() in the payload's state directory
- * (downloaded-games.json) and reads it back with fromJson(); the ROMs are roms/<system>/<game
- * id>.<ext> under the games folder (SurfaceSink.gameFilesDir: this app's external files folder
- * up to Android 10, Download/Daylight from Android 11, where RetroArch can still read them),
- * and the covers boxart/<action id>.<ext> in this app's external files folder. Neither needs a
- * storage permission.
+ * (downloaded-games.json) and reads it back with fromJson(); the files are roms/<system>/<game
+ * id>.<ext> and boxart/<action id>.<ext> under the games folder (SurfaceSink.gameFilesDir: this
+ * app's external files folder up to Android 10, Download/Daylight from Android 11, where
+ * RetroArch can still read them). Neither needs a storage permission.
  *
  * Each one joins the action catalog as a GAME action ("<system>:<absolute ROM path>"), so it
  * pins, refreshes and launches through the same paths as a configured game: line.

@@ -414,20 +414,20 @@ game shortcut starts the build its core path was made for.
 
 Downloaded ROMs are `roms/<system>/<game id>.<ext>` in this app's external files folder up to
 Android 10 (the game tablet). From Android 11 no other app can read that folder, so they go
-to `Download/Daylight/roms/` in shared storage instead: the app creates and deletes its own
-files there without a permission, and RetroArch (targetSdk 28, storage granted at install
-with `adb install -g`) reads them. Covers stay in the app's own folder. A reinstall that
+to `Download/Daylight/roms/` in shared storage instead, covers to `Download/Daylight/boxart/`:
+the app creates and deletes its own files there without a permission, and RetroArch
+(targetSdk 28, storage granted at install with `adb install -g`) reads them. A reinstall that
 changes the signing key leaves the old files there unowned; delete them by hand. It lists the household's game library (`GET /api/v1/emulator/library`) on the
 systems RetroArch here has a core for (nes, snes, genesis, gb, gbc, gba; others, such as
-n64 or gamegear, are left out), grouped by system, as tiles of box art (two across in a
-compact window, five on the tablet in landscape; the art is fitted whole, never cropped). The `game:`
+n64 or gamegear, are left out), grouped by system, as tiles of box art (at least 104 dp
+each: three across a phone, six on the tablet in landscape; the art is fitted whole, never cropped). The `game:`
 lines of the device's settings are listed in their system too.
 
 | Tile | Tap | Long press |
 |---|---|---|
 | On your home screen (✓) | Play now, or how to take it off Home | The same |
-| Downloaded (›) | Android's Add dialog, to put it on Home again | Play now, Put on home screen, Remove from this tablet |
-| Set up on this tablet (a `game:` line) | Android's Add dialog | Play now, Put on home screen |
+| Downloaded (›) | Android's Add dialog, to put it on Home again | Play now, Put on home screen, Remove from this device |
+| Set up on this device (a `game:` line) | Android's Add dialog | Play now, Put on home screen |
 | In the library (+) | Downloads the ROM and cover, then Android's Add dialog | (the tap) |
 
 - **Download.** The payload (`GameShelf`, PayloadPort `phone-games`) downloads
