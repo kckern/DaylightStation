@@ -366,7 +366,9 @@ with no change to the app.
 A press is not provenance: no "started by" stamp and no screen note, but it marks human
 input. It is acked with `remote:input-delivered` once delivered. The sender is
 `POST /api/v1/device/:id/input` (media-app-technical.md §4.6); the phone's pad is in
-`__docs/reference/android/phone.md` ("Now playing and the screen remote").
+`__docs/reference/android/phone.md` ("Now playing and the screen remote"), and a
+Garmin watch can send the same request over Wi-Fi
+(`__docs/reference/integrations/garmin-watch-remote.md`).
 
 **Two trigger sources for overlays:**
 - **Screen-level (subscriptions):** External events (MIDI keyboard, doorbell) auto-invoke overlays per YAML config
