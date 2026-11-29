@@ -152,6 +152,8 @@ export const PREFIX_REGISTRY = Object.freeze(Object.assign(Object.create(null), 
   'cmd': 'command',
   'nut': 'nutrition',
   'sch': 'school',
+  // Household market instruments (cash-out certificates, vouchers): `dsx:<kind>:<id>`.
+  'dsx': 'economy',
 }));
 
 /**

@@ -3450,6 +3450,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
   const scanDispatch = createScanDispatch({
     schoolLifecycle,
     book: bookScans,
+    economy: { redeemScan: (args) => economyApi.market.redeemScan(args) },
     schoolCalcResultImporter: schoolCalc.resultImporter,
     triggerDispatchService,
     relayInstances: barcodeRelayInstances,

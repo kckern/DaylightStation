@@ -70,7 +70,7 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
   const savings = new SavingsService({ ledger, market, facts, events, logger: log });
   const intents = new IntentService({ ledger, market, money, savings, people, events, logger: log });
   const bank = new BankReadModel({ ledger, market, money, savings, intents, people });
-  const jobs = new MarketJobs({ ledger, market, money, savings, intents, scheduler: new NodeApplicationScheduler(), logger: log, events });
+  const jobs = new MarketJobs({ ledger, market, money, savings, intents, scheduler: new NodeApplicationScheduler(), calendar, logger: log, events });
   let migration = null;
   let unsubscribeIdentity = null;
   let relay = null;
@@ -92,6 +92,14 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
 
   return {
     store, ledger, market, money, savings, intents, bank, jobs, quotes, getConfig, router, arcadeGrants,
+    /** A grown-up's barcode scan of a printed certificate or voucher (only from listed scanners). */
+    async redeemScan({ token, device }) {
+      const scanners = getConfig().config.redemption?.scanners || [];
+      if (!scanners.includes(device)) {
+        const e = new Error('This scanner cannot pay out certificates.'); e.code = 'NOT_PARENT'; throw e;
+      }
+      return money.redeem({ token, parent: `scanner:${device}` });
+    },
     bind({ stateGates, householdId, printerRegistry, userService, parents, listUsers, dayTypeFor, identityRelay, legacyDatastore } = {}) {
       if (stateGates) ports.stateGates = stateGates;
       if (householdId) ports.householdId = householdId;

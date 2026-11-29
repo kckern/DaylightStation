@@ -12,7 +12,7 @@ const TOP_KEYS = new Set([
   'mode', 'currencies', 'tranches', 'price_sources', 'quote_ttl_ms', 'price_rounding', 'products', 'offers',
   'policies', 'policy_check_at', 'entitlement', 'metered', 'multiplayer', 'transfers', 'pools', 'cash_in',
   'cash_out', 'deposit_offers', 'assets', 'investing', 'reserve', 'identity', 'certificate', 'week', 'gates',
-  'jobs', 'surfaces', 'parents', 'arcade',
+  'jobs', 'surfaces', 'parents', 'arcade', 'redemption',
 ]);
 const PRODUCT_KINDS = new Set(['metered', 'unit', 'voucher', 'collective', 'cash-out', 'asset', 'deposit']);
 const SOURCE_KINDS = new Set(['fixed', 'schedule', 'formula', 'feed', 'peg']);
@@ -61,6 +61,10 @@ export function resolveMarketConfig(raw = {}) {
       if (c[k] === undefined) { used.push(`currencies.${code}.${k}`); cur[k] = structuredClone(v); } else cur[k] = c[k];
     }
     for (const k of Object.keys(c)) if (!(k in D.currency) && !['types'].includes(k)) err(`currencies.${code}.${k}`, `unknown key "${k}"`);
+    for (const [tid, ty] of Object.entries(c.types || {})) {
+      const to = ty?.value?.settle_to;
+      if (to && !(rawCur?.[to])) err(`currencies.${code}.types.${tid}.value.settle_to`, `settles to unknown currency ${to}`);
+    }
     if (c.types !== undefined) cur.types = c.types;
     if (!Number.isInteger(cur.precision) || cur.precision < 0 || cur.precision > 9) err(`currencies.${code}.precision`, 'precision must be a whole number 0–9');
     currencies[code] = cur;
@@ -141,6 +145,7 @@ export function resolveMarketConfig(raw = {}) {
     surfaces: section(raw, 'surfaces', used),
     parents: take(raw, 'parents', used),
     arcade: section(raw, 'arcade', used),
+    redemption: section(raw, 'redemption', used),
   };
   if (config.cash_out.enabled && config.cash_out.currency && !currencies[config.cash_out.currency]) err('cash_out.currency', `unknown currency ${config.cash_out.currency}`);
   if (config.cash_in.enabled && config.cash_in.currency && !currencies[config.cash_in.currency]) err('cash_in.currency', `unknown currency ${config.cash_in.currency}`);

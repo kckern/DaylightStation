@@ -5,10 +5,11 @@
  * catches up on the next tick.
  */
 export class MarketJobs {
-  #ledger; #market; #money; #savings; #intents; #logger; #events; #scheduler; #cancels = []; #running = false;
+  #ledger; #market; #money; #savings; #intents; #logger; #events; #scheduler; #calendar; #cancels = []; #running = false;
 
   /** scheduler: IApplicationScheduler ({ every(ms, task) → cancel, after(ms, task) → cancel }) */
-  constructor({ ledger, market, money, savings, intents, scheduler = null, logger = null, events = null }) {
+  constructor({ ledger, market, money, savings, intents, scheduler = null, calendar = null, logger = null, events = null }) {
+    this.#calendar = calendar;
     this.#ledger = ledger; this.#market = market; this.#money = money; this.#savings = savings; this.#intents = intents; this.#scheduler = scheduler;
     this.#logger = logger; this.#events = events;
   }
@@ -33,6 +34,7 @@ export class MarketJobs {
       await step('instruments', () => this.#money.sweepInstruments());
       await step('deposits', () => this.#savings.accrueAndMature());
       await step('reserve', () => this.fundReserveIfDue());
+      await step('gems', () => this.settleGems());
     } finally { this.#running = false; }
     return out;
   }
@@ -45,6 +47,58 @@ export class MarketJobs {
     if (d.getUTCDate() < (config.jobs.reserve_funding_day ?? 1)) return null;
     const ref = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
     return this.#money.fundReserve({ periodRef: ref });
+  }
+
+  /**
+   * Gem settlement (spec §4.2): a gem type whose value says `settle_to` turns
+   * into that currency once the week it was earned has closed. A gem's type
+   * is its earn rule (`meta.legacy.ruleId`), matched by type key or by
+   * `match.rule`. A type with no value (the fallback) is a badge: nothing moves.
+   */
+  async settleGems() {
+    const { config } = this.#cfg();
+    const types = config.currencies?.gems?.types || {};
+    const rules = Object.entries(types).filter(([, t]) => t?.value?.settle_to);
+    if (!rules.length) return 0;
+    const lastClose = this.#lastWeekCloseMs();
+    if (!lastClose) return 0;
+    let n = 0;
+    for (const t of this.#ledger.transactions()) {
+      if (!['payout', 'prize'].includes(t.type) || Date.parse(t.at) >= lastClose) continue;
+      const ruleId = t.meta?.legacy?.ruleId ?? t.links?.ruleId ?? null;
+      const typeEntry = rules.find(([key, ty]) => key === ruleId || ty.match?.rule === ruleId);
+      if (!typeEntry) continue;
+      const [typeId, ty] = typeEntry;
+      for (const l of t.lines) {
+        if (!l.account.startsWith('acct:') || !l.account.endsWith(':gems') || !(l.delta > 0)) continue;
+        const ref = `gem-settle:${t.id}:${l.account}`;
+        if (this.#ledger.findByRef(ref)) continue;
+        const person = l.account.split(':')[1];
+        const to = ty.value.settle_to;
+        const prec = config.currencies[to]?.precision ?? 0;
+        const amount = Math.round(l.delta * (ty.value.rate ?? 1) * 10 ** prec) / 10 ** prec;
+        if (!(amount > 0)) continue;
+        await this.#ledger.post({
+          type: 'gem-settlement', ref, authorizedBy: { kind: 'system', job: 'gem-settlement' },
+          links: { gemType: typeId, source: t.id, gems: l.delta },
+          lines: [
+            { account: l.account, delta: -l.delta, tranche: 'earned' },
+            { account: `house:mint:gems`, delta: l.delta },
+            { account: `house:mint:${to}`, delta: -amount },
+            { account: `acct:${person}:wallet:${to}`, delta: amount, tranche: 'earned' },
+          ],
+        });
+        n++;
+      }
+    }
+    if (n) this.#logger?.info?.('economy.gems.settled', { count: n });
+    return n;
+  }
+
+  #lastWeekCloseMs() {
+    const cal = this.#calendar;
+    if (!cal?.weekCloseMs) return null;
+    return cal.weekCloseMs(this.#ledger.now()) - 7 * 86400000;
   }
 
   integrity() {

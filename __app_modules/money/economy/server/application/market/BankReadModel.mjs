@@ -70,6 +70,15 @@ export class BankReadModel {
       products,
       catalogue: r.valid && cfg.mode !== 'off' ? await this.#market.catalogue(person) : [],
       grants: this.#market.openGrants({ person }).map((g) => this.#market.grantStatus(g)),
+      // Every game running in the house, for "join" and "pay for their time".
+      openGames: this.#market.openGrants().filter((g) => !g.unlimited).map((g) => {
+        const st = this.#market.grantStatus(g);
+        return {
+          id: g.id, device: g.device, host: g.host, hostName: names[g.host] || g.host,
+          participants: st.participants.map((p) => ({ person: p.person, name: names[p.person] || p.person, remainingMs: p.remainingMs })),
+          coverAsked: g.coverAsked || null,
+        };
+      }),
       pools: this.#money.poolsFor(person).filter((p) => p.state === 'open').map((p) => ({ ...p, balance: this.#ledger.balance(`pool:${p.id}:${p.currency}`) })),
       deposits: this.#savings.accountsFor(person).filter((a) => a.kind === 'deposit' && a.state === 'open').map((a) => ({ ...a, balance: this.#ledger.balance(`deposit:${a.id}:${a.currency}`) })),
       depositOffers: Object.entries(cfg.deposit_offers || {}).map(([id, d]) => ({ id, label: d.label || id, currency: d.currency, term: d.term, min: d.amount?.min ?? null, max: d.amount?.max ?? null })),

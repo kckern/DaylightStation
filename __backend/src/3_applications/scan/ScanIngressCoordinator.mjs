@@ -327,6 +327,7 @@ const DEP_CONTRACT = Object.freeze({
  */
 const OPTIONAL_DEPS = Object.freeze({
   book: { ok: v => v === null || typeof v?.receive === 'function', want: 'null or a book scan service with receive()' },
+  economy: { ok: v => v === null || typeof v?.redeemScan === 'function', want: 'null or { redeemScan({ token, device }) }' },
   commandNames:  { ok: Array.isArray, want: 'an array of command names' },
   routeFallback: { ok: isObject, want: 'an object mapping reader route -> namespace' },
   now: { ok: v => typeof v === 'function', want: 'a () => epoch-ms clock' },
@@ -482,6 +483,9 @@ export function createScanDispatch(deps = {}) {
   const {
     schoolLifecycle,
     book = null,
+    // Household market: a grown-up's scan of a printed certificate or voucher
+    // redeems it ({ redeemScan({ token, device }) } or null).
+    economy = null,
     schoolCalcResultImporter,
     triggerDispatchService,
     relayInstances,
@@ -718,6 +722,19 @@ export function createScanDispatch(deps = {}) {
       { namespace: 'content', handle: trigger },
       { namespace: 'command', handle: trigger },
       { namespace: 'school', handle: handleSchool },
+      { namespace: 'economy', handle: async ({ raw, device }) => {
+        if (typeof economy?.redeemScan !== 'function') {
+          return { status: 'unwired', ok: false, message: 'certificate scans are not wired' };
+        }
+        try {
+          const r = await economy.redeemScan({ token: raw, device });
+          emit(barcodeLogger, 'info', 'economy.certificate.scan-redeemed', { device, kind: r?.instrument?.kind ?? null });
+          return { status: 'redeemed', ok: true, effect: { instrument: r?.instrument?.id ?? null, usd: r?.instrument?.amount?.usd ?? null } };
+        } catch (error) {
+          emit(barcodeLogger, 'warn', 'economy.certificate.scan-refused', { device, code: error?.code ?? null, error: errText(error) });
+          return { status: 'refused', ok: false, message: errText(error) };
+        }
+      } },
       { namespace: 'nutrition', handle: handleNutrition },
       { namespace: 'product', handle: scan => handleProduct({ ...scan, operationId: eventId ? `scan:${scan.device}:${eventId}` : null }) },
       { namespace: 'book', handle: async ({ raw, device }) => {
