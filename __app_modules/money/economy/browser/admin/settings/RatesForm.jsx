@@ -84,6 +84,7 @@ function Source({ source, setSource, path, id, sourceIds }) {
         <>
           <Row>
             <SelF label="Provider" data={FEED_PROVIDERS} {...b('provider')} />
+            {source.provider === 'yahoo' && <TextF label="Symbol" placeholder="SPY" {...b('symbol')} />}
             {source.provider === 'stooq' && <TextF label="Symbol" placeholder="spy.us" {...b('symbol')} />}
             {source.provider === 'frankfurter' && <TextF label="Pair" placeholder="USD/KRW" {...b('pair')} />}
             {source.provider === 'static' && <NumF label="Value" {...b('value')} />}

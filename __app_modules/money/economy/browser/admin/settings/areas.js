@@ -21,7 +21,7 @@ export const areaById = (id) => AREAS.find((a) => a.id === id) || null;
 /** Vocabularies from the market's config and engines (domain/market/*). */
 export const PRODUCT_KINDS = ['metered', 'unit', 'voucher', 'collective', 'cash-out', 'asset', 'deposit'];
 export const SOURCE_KINDS = ['fixed', 'schedule', 'formula', 'feed', 'peg'];
-export const FEED_PROVIDERS = ['stooq', 'frankfurter', 'static'];
+export const FEED_PROVIDERS = ['yahoo', 'stooq', 'frankfurter', 'static'];
 export const TRANCHES = ['purchased', 'gift', 'migrated', 'returns', 'earned'];
 export const DAYS = [
   { value: 'sun', label: 'Sun' }, { value: 'mon', label: 'Mon' }, { value: 'tue', label: 'Tue' }, { value: 'wed', label: 'Wed' },

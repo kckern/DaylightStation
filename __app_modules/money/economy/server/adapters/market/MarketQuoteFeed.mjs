@@ -5,7 +5,11 @@
  * stale (the market then refuses offers that depend on it).
  *
  * Providers (config price_sources.<id>.provider):
- *   stooq       equities/ETFs, `symbol: spy.us` (no key; CSV quote endpoint)
+ *   yahoo       equities/ETFs, `symbol: SPY` (no key; the v8 chart endpoint;
+ *               it refuses requests without a User-Agent, so one is sent)
+ *   stooq       equities/ETFs, `symbol: spy.us` (no key; CSV quote endpoint).
+ *               Stooq removed that endpoint (404 since 2026-11); kept for
+ *               configs that still name it, which then go stale.
  *   frankfurter FX, `pair: USD/KRW`
  *   static      `value:` (for tests and household-defined pegs)
  */
@@ -44,6 +48,23 @@ export class MarketQuoteFeed {
 
   async #quote(s) {
     if (s.provider === 'static') return { value: s.value, open: true };
+    if (s.provider === 'yahoo') {
+      const sym = encodeURIComponent(String(s.symbol || '').toUpperCase());
+      const res = await this.#fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?range=1d&interval=1d`, {
+        headers: { 'User-Agent': 'market-quotes/1.0', Accept: 'application/json' },
+      });
+      if (!res.ok) throw new Error(`yahoo ${res.status}`);
+      const meta = (await res.json())?.chart?.result?.[0]?.meta;
+      const value = Number(meta?.regularMarketPrice);
+      if (!Number.isFinite(value)) throw new Error('yahoo returned no price');
+      const atMs = Number(meta?.regularMarketTime) * 1000;
+      const ageMs = this.#clock() - atMs;
+      return {
+        value,
+        open: Number.isFinite(ageMs) ? ageMs < 30 * 60000 : null,
+        quoteDate: Number.isFinite(atMs) ? new Date(atMs).toISOString().slice(0, 10) : undefined,
+      };
+    }
     if (s.provider === 'stooq') {
       const sym = encodeURIComponent(String(s.symbol || '').toLowerCase());
       const res = await this.#fetch(`https://stooq.com/q/l/?s=${sym}&f=sd2t2c&h&e=csv`);

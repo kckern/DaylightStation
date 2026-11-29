@@ -42,6 +42,39 @@ describe('MarketQuoteFeed', () => {
     await off.pollOnce();
     expect(calls).toBe(0);
   });
+
+  it('reads a yahoo chart quote, sending a User-Agent (yahoo refuses requests without one)', async () => {
+    const cfg = { config: { mode: 'live', price_sources: { sp500: { kind: 'feed', provider: 'yahoo', symbol: 'spy' } } } };
+    const seen = [];
+    const at = Date.parse('2026-11-25T21:00:00Z');
+    const fetchImpl = async (url, init) => {
+      seen.push({ url, ua: init?.headers?.['User-Agent'] });
+      return { ok: true, json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: 728.32, regularMarketTime: at / 1000 } }] } }) };
+    };
+    const feed = new MarketQuoteFeed({ getConfig: () => cfg, fetchImpl, clock: () => at + 10 * 60000 });
+    await feed.pollOnce();
+    expect(seen[0].url).toBe('https://query1.finance.yahoo.com/v8/finance/chart/SPY?range=1d&interval=1d');
+    expect(seen[0].ua).toBeTruthy();
+    expect(feed.snapshot().sp500).toMatchObject({ value: 728.32, open: true, quoteDate: '2026-11-25' });
+    // A quote hours old reads as a closed market, not a failure.
+    const later = new MarketQuoteFeed({ getConfig: () => cfg, fetchImpl, clock: () => at + 5 * 3600000 });
+    await later.pollOnce();
+    expect(later.snapshot().sp500).toMatchObject({ value: 728.32, open: false });
+  });
+
+  it('keeps the last yahoo reading when yahoo refuses or returns no price', async () => {
+    const cfg = { config: { mode: 'live', price_sources: { sp500: { kind: 'feed', provider: 'yahoo', symbol: 'SPY' } } } };
+    const warns = [];
+    let reply = { ok: true, json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: 700, regularMarketTime: 1 } }] } }) };
+    const feed = new MarketQuoteFeed({ getConfig: () => cfg, fetchImpl: async () => reply, logger: { warn: (e, d) => warns.push([e, d]) }, clock: () => 2000 });
+    await feed.pollOnce();
+    reply = { ok: false, status: 429 };
+    await feed.pollOnce();
+    reply = { ok: true, json: async () => ({ chart: { result: null, error: { code: 'Not Found' } } }) };
+    await feed.pollOnce();
+    expect(feed.snapshot().sp500.value).toBe(700);
+    expect(warns.filter(([e]) => e === 'economy.feed.poll-failed').map(([, d]) => d.error)).toEqual(['yahoo 429', 'yahoo returned no price']);
+  });
 });
 
 describe('MarketPrinter', () => {

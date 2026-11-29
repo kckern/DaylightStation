@@ -168,7 +168,7 @@ evaluation is a **reading** stored on the transaction, so moving prices never
 change the past. A purchase shows a quote that holds for `quote_ttl_ms`
 (fallback 2 min); the fingerprint confirms that quote.
 
-Feeds (`MarketQuoteFeed`): `provider: stooq` (`symbol: spy.us`),
+Feeds (`MarketQuoteFeed`): `provider: yahoo` (`symbol: SPY`; the v8 chart endpoint, no key, sent with a User-Agent because it refuses requests without one), `provider: stooq` (`symbol: spy.us`; Stooq removed its CSV quote endpoint in 2026-11, so a stooq feed only goes stale),
 `frankfurter` (`pair: USD/KRW`), `static` (`value:`). Only configured feeds are
 polled (`jobs.feed_poll_every_ms`). A feed older than its `max_age_ms` makes
 every offer that depends on it unsellable (`FEED_STALE`); a stale price is
