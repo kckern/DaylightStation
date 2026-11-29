@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHrBeatGate, WAKE_SILENCE_MS, BEAT_FROZEN_MS, WAKE_ADVANCES_REQUIRED } from '../src/hrBeatGate.mjs';
+import { createHrBeatGate, WAKE_SILENCE_MS, BEAT_FROZEN_MS, WAKE_ADVANCES_REQUIRED, SHORT_GAP_MS } from '../src/hrBeatGate.mjs';
 import { BleHeartRateDecoder } from '../src/decoders/heart_rate.mjs';
 
 const hrOf = (r) => r.hr;
@@ -9,6 +9,7 @@ test('thresholds are named constants with the intended values', () => {
   assert.equal(WAKE_SILENCE_MS, 5000);
   assert.equal(BEAT_FROZEN_MS, 3000);
   assert.equal(WAKE_ADVANCES_REQUIRED, 2);
+  assert.equal(SHORT_GAP_MS, 60000);
 });
 
 test('wake-up replay: pre-sleep 161 then zeros on a frozen beat count stay null until the count advances twice', () => {
@@ -108,4 +109,51 @@ test('BLE decoder: contact supported but not detected -> null HR', () => {
   assert.equal(d.processPacket(Buffer.from([0b110, 120])).hr, 120);
   // contact not supported -> passes (strap cannot tell us)
   assert.equal(d.processPacket(Buffer.from([0b000, 120])).hr, 120);
+});
+
+// 2026-11-28: a wrist watch dropped its packets for 5-12s about once a minute.
+test('short radio gap with beats counted through it keeps the gate open', () => {
+  const g = createHrBeatGate();
+  const id = 'watch';
+  let count = 100;
+  for (let t = 0; t <= 2000; t += 500) g.gate(id, { heartRate: 110, beatCount: count++, beatTime: t, now: t });
+  // 9s of silence; ~16 beats happened meanwhile.
+  const back = g.gate(id, { heartRate: 112, beatCount: count + 16, beatTime: 0, now: 11000 });
+  assert.equal(back.hr, 112);
+  assert.equal(back.resumedAfterMs, 9000);
+  assert.equal(back.openedAfterMs, undefined);
+  assert.equal(hrOf(g.gate(id, { heartRate: 113, beatCount: count + 17, beatTime: 0, now: 11500 })), 113);
+});
+
+test('short gap on a frozen beat count is treated as a wake', () => {
+  const g = createHrBeatGate();
+  const id = 'watch-frozen';
+  let count = 50;
+  for (let t = 0; t <= 2000; t += 500) g.gate(id, { heartRate: 110, beatCount: count++, beatTime: t, now: t });
+  assert.equal(hrOf(g.gate(id, { heartRate: 110, beatCount: count - 1, beatTime: 0, now: 11000 })), null);
+});
+
+test('a gap longer than SHORT_GAP_MS is a wake even if the count moved', () => {
+  const g = createHrBeatGate();
+  const id = 'watch-long';
+  let count = 5;
+  for (let t = 0; t <= 2000; t += 500) g.gate(id, { heartRate: 110, beatCount: count++, beatTime: t, now: t });
+  assert.equal(hrOf(g.gate(id, { heartRate: 161, beatCount: count + 40, beatTime: 0, now: 2000 + SHORT_GAP_MS + 1 })), null);
+});
+
+test('a gate that never opened does not resume across a short gap', () => {
+  const g = createHrBeatGate();
+  const id = 'never-open';
+  g.gate(id, { heartRate: 161, beatCount: 7, beatTime: 0, now: 0 });
+  assert.equal(hrOf(g.gate(id, { heartRate: 161, beatCount: 9, beatTime: 0, now: 8000 })), null);
+});
+
+test('a strap already frozen before the gap does not resume, even if the count moved', () => {
+  const g = createHrBeatGate();
+  const id = 'frozen-then-gap';
+  let count = 20;
+  for (let t = 0; t <= 2000; t += 500) g.gate(id, { heartRate: 120, beatCount: count++, beatTime: t, now: t });
+  // Count frozen for 4s with packets arriving (contact lost), then 8s silence.
+  g.gate(id, { heartRate: 120, beatCount: count - 1, beatTime: 0, now: 6000 });
+  assert.equal(hrOf(g.gate(id, { heartRate: 161, beatCount: count + 3, beatTime: 0, now: 14000 })), null);
 });

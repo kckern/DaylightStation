@@ -58,7 +58,7 @@ The garage bridge reports no HR (the packet is dropped, or `ComputedHeartRate` i
 
 - **BLE:** the strap supports skin-contact sensing (flag bit 1) and reports no contact (flag bit 2 clear). A strap off the chest is not reading a heart.
 - **BLE and ANT+:** the value is outside 50–230 bpm.
-- **ANT+ only — beat gate** (`satellites/fitness-controller/src/hrBeatGate.mjs`): a strap waking from sleep replays its pre-sleep HR and then sends zeros on a frozen `BeatCount`. After a strap is first seen or has been silent more than 5 s, HR is withheld until `BeatCount` (8-bit, wraps) has advanced twice; while streaming, HR is withheld whenever the count has not advanced for more than 3 s. The bridge logs one `HR beat-gate open after <ms>` line per wake.
+- **ANT+ only — beat gate** (`satellites/fitness-controller/src/hrBeatGate.mjs`): a strap waking from sleep replays its pre-sleep HR and then sends zeros on a frozen `BeatCount`. After a strap is first seen or has been silent more than 5 s, HR is withheld until `BeatCount` (8-bit, wraps) has advanced twice; while streaming, HR is withheld whenever the count has not advanced for more than 3 s. The bridge logs one `HR beat-gate open after <ms>` line per wake. Exception: a strap back within 60 s (`SHORT_GAP_MS`) whose `BeatCount` moved on during the silence kept counting real beats while packets were missed (a wrist watch does this every minute or so), so the gate stays open and logs `HR beat-gate kept open across a <ms> gap`. A sleeping strap's replay sits on the count it fell asleep with, so it is still withheld.
 
 ## Configuration
 

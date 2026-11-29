@@ -65,15 +65,88 @@ describe('GovernanceEngine — unattended child policy', () => {
     expect(h.engine.challengeState.nextChallengeAt).toBeNull();
   });
 
-  it('starts a fresh hot gate when the parent leaves', () => {
+  it('starts a fresh hot gate once the parent has been gone past the hold', () => {
     const h = harness();
     h.evaluate({ parent: 'active', child: 'active' });
     expect(h.engine.phase).toBe('unlocked');
 
+    h.advance(120_000);
     h.evaluate({ child: 'active' });
 
     expect(h.engine.phase).toBe('pending');
     expect(h.engine.meta.satisfiedOnce).toBe(false);
+  });
+
+  // 2026-11-28 garage: the parent's wrist HR dropped 12 times in 18 minutes
+  // (5-16s each). Every drop engaged the kids-alone hot gate and locked the video.
+  it('holds a confirmed parent through a short reading drop', () => {
+    const h = harness();
+    h.evaluate({ parent: 'active', child: 'active' });
+    expect(h.engine.phase).toBe('unlocked');
+
+    h.advance(15_000);
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('unlocked');
+    expect(h.engine.requirementSummary.requirements.some((r) => r.type === 'unattended_startup')).toBe(false);
+
+    h.advance(100_000); // 115s gone: still held
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('unlocked');
+
+    h.evaluate({ parent: 'active', child: 'active' }); // back: the hold restarts from now
+    h.advance(119_000);
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('unlocked');
+  });
+
+  it('re-evaluates on its own when the hold runs out', () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      h.evaluate({ parent: 'active', child: 'active' });
+      h.evaluate({ child: 'active' });
+      const pulse = vi.spyOn(h.engine, '_triggerPulse').mockImplementation(() => {});
+      vi.advanceTimersByTime(119_000);
+      expect(pulse).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(2_000);
+      expect(pulse).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('records a pending challenge dropped by a policy with no challenges', () => {
+    const h = harness();
+    h.evaluate({ parent: 'active', child: 'active' });
+    h.engine.challengeState.activeChallenge = { id: 'manual-1', type: 'zone', status: 'pending', zone: 'warm', startedAt: 0 };
+    h.evaluate({ parent: 'active', child: 'active' });
+    expect(h.engine.challengeState.activeChallenge).toBeNull();
+    expect(h.engine.challengeState.challengeHistory).toEqual([
+      expect.objectContaining({ id: 'manual-1', status: 'cancelled', cancelReason: 'policy_has_no_challenges' }),
+    ]);
+  });
+
+  it('honours unattended_policy.supervisor_hold_seconds', () => {
+    const h = harness({ unattended_policy: { ...CONFIG.unattended_policy, supervisor_hold_seconds: 0 } });
+    h.evaluate({ parent: 'active', child: 'active' });
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('pending');
+  });
+
+  it('never starts a hold for a parent picked as a guest', () => {
+    const h = harness();
+    h.evaluate({ parent: 'active', child: 'active' }, ['parent']);
+    expect(h.engine.phase).toBe('pending');
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('pending');
+  });
+
+  it('forgets the parent at session end', () => {
+    const h = harness();
+    h.evaluate({ parent: 'active', child: 'active' });
+    h.engine.resetSessionAlarms();
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('pending');
   });
 
   it('alternates all-child warm and hot challenges after startup unlock', () => {
@@ -373,5 +446,67 @@ describe('GovernanceEngine — start state and holds in the composed state', () 
     expect(challenge.holding).toEqual(['child-a']);
     expect(challenge.holdRemainingMs).toBe(6_000);
     expect(challenge.missingUsers).toContain('child-b');
+  });
+});
+
+// 2026-11-28 garage: a cycle challenge in its maintain phase vanished with no
+// cancel, fail or history entry when the parent's strap dropped and the
+// kids-alone policy engaged (activeChallenge was nulled outright).
+describe('GovernanceEngine — challenges across the unattended switch', () => {
+  const WITH_CHALLENGES = { policies: { default: { base_requirement: [{ active: 'all' }], challenges: [{
+    interval: [600, 600], min_participants: 0, selections: [{ zone: 'warm', participants: 'all', time_allowed: 90 }],
+  }] } } };
+  const inject = (h, extra = {}) => {
+    const now = h.engine._now();
+    const challenge = {
+      id: 'ride-1', policyId: 'default', configId: 'default_challenge_0', type: 'zone', status: 'pending',
+      zone: 'warm', rule: 'all', requiredCount: 2, startedAt: now, expiresAt: now + 90_000,
+      timeLimitSeconds: 90, pausedAt: null, pausedRemainingMs: null, ...extra,
+    };
+    h.engine.challengeState.activeChallenge = challenge;
+    return challenge;
+  };
+
+  it('does not touch a challenge in progress while the parent is only briefly gone', () => {
+    const h = harness(WITH_CHALLENGES);
+    h.evaluate({ parent: 'active', child: 'active' });
+    inject(h);
+    h.advance(10_000);
+    h.evaluate({ child: 'active' });
+    expect(h.engine.challengeState.activeChallenge?.id).toBe('ride-1');
+    expect(h.engine.challengeState.challengeHistory).toEqual([]);
+  });
+
+  it('records a challenge ended by the kids-alone policy as cancelled', () => {
+    const h = harness(WITH_CHALLENGES);
+    h.evaluate({ parent: 'active', child: 'active' });
+    inject(h);
+    h.advance(120_000);
+    h.evaluate({ child: 'active' });
+    expect(h.engine.phase).toBe('pending');
+    expect(h.engine.challengeState.activeChallenge).toBeNull();
+    expect(h.engine.challengeState.challengeHistory).toEqual([
+      expect.objectContaining({ id: 'ride-1', status: 'cancelled', cancelReason: 'unattended_engaged' }),
+    ]);
+  });
+
+  it('keeps an ordinary challenge in progress when the parent arrives', () => {
+    const h = harness(WITH_CHALLENGES);
+    h.evaluate({ child: 'hot' }); // kids alone, opened by a child
+    const challenge = inject(h);
+    h.evaluate({ parent: 'active', child: 'active' });
+    expect(h.engine.challengeState.activeChallenge).toBe(challenge);
+    expect(h.engine.challengeState.challengeHistory).toEqual([]);
+  });
+
+  it('cancels a kids-alone challenge when the parent arrives, on the record', () => {
+    const h = harness(WITH_CHALLENGES);
+    h.evaluate({ child: 'hot' });
+    inject(h, { id: 'kids-1', configId: '__unattended_zone_cycle' });
+    h.evaluate({ parent: 'active', child: 'active' });
+    expect(h.engine.challengeState.activeChallenge).toBeNull();
+    expect(h.engine.challengeState.challengeHistory).toEqual([
+      expect.objectContaining({ id: 'kids-1', status: 'cancelled', cancelReason: 'unattended_stood_down' }),
+    ]);
   });
 });

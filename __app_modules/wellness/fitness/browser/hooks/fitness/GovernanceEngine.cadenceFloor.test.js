@@ -42,11 +42,11 @@ const REQ = (engine) => engine._normalizePolicies(config.policies)[0].requiremen
   .find((r) => r.type === 'cadence_floor');
 
 /** Drive the evaluator directly — the latch is time-based, not tick-based. */
-const run = (engine, requirement, { rpm, connected = true, transportStalled = false, rider = 'rider_a', hrInactive = [], at }) =>
+const run = (engine, requirement, { rpm, connected = true, transportStalled = false, rider = 'rider_a', onRoster = true, hrInactive = [], at }) =>
   engine._evaluateCadenceFloorRequirement(requirement, {
     equipmentCadenceMap: { tricycle: { rpm, connected, ...(transportStalled ? { transportStalled: true } : {}) } },
     equipmentRiderMap: rider ? { tricycle: rider } : {},
-    activeParticipants: rider ? [rider] : [],
+    activeParticipants: rider && onRoster ? [rider] : [],
     hrInactiveUsers: hrInactive,
     timestamp: at,
   });
@@ -133,6 +133,39 @@ describe('GovernanceEngine — cadence_floor', () => {
     expect(run(engine, requirement, { rpm: 0, connected: false, hrInactive: ['rider_a'], at: 33_000 })).toBeNull();
     // Evidence is gone: stopping for well past the trip window trips nothing.
     expect(run(engine, requirement, { rpm: 0, connected: false, at: 90_000 })).toBeNull();
+  });
+
+  it('with require_rider_hr on, never arms for a claimed rider who is not on the roster', () => {
+    expect(pedal(engine, requirement, 0, 31_000, { onRoster: false })).toBeNull();
+    expect(run(engine, requirement, { rpm: 0, connected: false, onRoster: false, at: 60_000 })).toBeNull();
+  });
+
+  // 2026-11-28 garage: the tricycle's rider rode with no strap, got off, and
+  // nothing happened — the floor stood down as 'rider_absent' on every tick.
+  describe('require_rider_hr: false — the ride is the evidence', () => {
+    const noHr = (engine) => engine._normalizePolicies({
+      default: { requirements: [{ ...config.policies.default.requirements[1], require_rider_hr: false }] },
+    })[0].requirements[0];
+
+    it('arms for a strapless rider off the roster, then trips when he gets off', () => {
+      const req = noHr(engine);
+      expect(req.requireRiderHr).toBe(false);
+      expect(pedal(engine, req, 0, 31_000, { onRoster: false }).satisfied).toBe(true);
+      const tripped = run(engine, req, { rpm: 0, connected: false, onRoster: false, at: 43_500 });
+      expect(tripped).toMatchObject({ satisfied: false, missingUsers: ['rider_a'] });
+    });
+
+    it('stays dormant until the rider has really ridden', () => {
+      const req = noHr(engine);
+      expect(pedal(engine, req, 0, 20_000, { onRoster: false })).toBeNull();
+      expect(run(engine, req, { rpm: 0, connected: false, onRoster: false, at: 60_000 })).toBeNull();
+    });
+
+    it('still never arms for a guest rider', () => {
+      const req = noHr(engine);
+      engine._captureLatestInputs({ activeParticipants: [], guestIds: ['visitor'] });
+      expect(pedal(engine, req, 0, 35_000, { rider: 'visitor', onRoster: false })).toBeNull();
+    });
   });
 
   it('disarms when the equipment is unclaimed', () => {

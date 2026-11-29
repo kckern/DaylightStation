@@ -17,6 +17,15 @@
  *  - While open, if the count has not advanced for more than BEAT_FROZEN_MS the
  *    strap has lost contact or frozen, and HR is withheld until it advances again.
  *
+ *  - Exception, a SHORT radio gap: if the gate was open and the strap is back
+ *    within SHORT_GAP_MS, was still counting beats when it went quiet (not
+ *    already frozen), and comes back with a BeatCount that moved on, the
+ *    strap kept counting real beats while the receiver missed its packets, so
+ *    the gate stays open. A sleeping strap cannot do that: its replay sits on
+ *    the count it fell asleep with. (2026-11-28: a wrist watch went silent
+ *    5-12s about once a minute, and each return was withheld a further 2-7s
+ *    waiting for two new beats, which turned every gap into a governance drop.)
+ *
  * Any change in BeatCount counts as an advance, so 255 -> 0 is handled the same
  * way the cadence gate handles a 16-bit revolution wrap. BeatEventTime (1/1024 s,
  * wraps at 65536) is tracked for diagnostics only; the count is the signal.
@@ -28,6 +37,8 @@
 export const WAKE_SILENCE_MS = 5000;
 /** No new beat for longer than this while packets keep arriving = contact lost / frozen. */
 export const BEAT_FROZEN_MS = 3000;
+/** A gap this short, with the beat count moved on, is missed packets, not sleep. */
+export const SHORT_GAP_MS = 60000;
 /** New beats that must be seen after a wake before HR is trusted. */
 export const WAKE_ADVANCES_REQUIRED = 2;
 
@@ -37,7 +48,8 @@ const BEAT_TIME_MOD = 65536;
 export function createHrBeatGate({
   wakeSilenceMs = WAKE_SILENCE_MS,
   beatFrozenMs = BEAT_FROZEN_MS,
-  wakeAdvancesRequired = WAKE_ADVANCES_REQUIRED
+  wakeAdvancesRequired = WAKE_ADVANCES_REQUIRED,
+  shortGapMs = SHORT_GAP_MS
 } = {}) {
   // deviceId -> { lastSeen, wakeTs, open, advances, lastBeatCount, lastBeatTime, lastBeatChangeTs }
   const state = new Map();
@@ -47,7 +59,8 @@ export function createHrBeatGate({
      * @param {string} deviceId
      * @param {{heartRate: number|null, beatCount: number|null|undefined, beatTime: number|null|undefined, now: number}} sample
      * @returns {{hr: number|null, openedAfterMs?: number}} hr to use (null = withheld);
-     *   `openedAfterMs` is set only on the packet that opens the gate after a wake.
+     *   `openedAfterMs` is set only on the packet that opens the gate after a wake;
+     *   `resumedAfterMs` only on a packet that kept it open across a short gap.
      */
     gate(deviceId, { heartRate, beatCount, beatTime, now }) {
       const hr = Number.isFinite(heartRate) ? heartRate : null;
@@ -59,7 +72,18 @@ export function createHrBeatGate({
       const time = Number.isFinite(beatTime) ? beatTime % BEAT_TIME_MOD : null;
 
       let s = state.get(deviceId);
-      if (!s || now - s.lastSeen > wakeSilenceMs) {
+      const gapMs = s ? now - s.lastSeen : null;
+      if (s && gapMs > wakeSilenceMs && gapMs <= shortGapMs
+          && s.open && s.lastSeen - s.lastBeatChangeTs <= beatFrozenMs
+          && count !== s.lastBeatCount) {
+        // Beats were counted through the gap: missed packets, not a sleep.
+        s.lastSeen = now;
+        s.lastBeatCount = count;
+        s.lastBeatTime = time;
+        s.lastBeatChangeTs = now;
+        return { hr, resumedAfterMs: gapMs };
+      }
+      if (!s || gapMs > wakeSilenceMs) {
         // First sight or wake: whatever the strap is saying now may be a replay.
         s = {
           lastSeen: now,
