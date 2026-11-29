@@ -216,6 +216,17 @@ public class ShareClientTest {
         assertFalse(share.has("jobId"));
     }
 
+    @Test public void theSharesOwnContentIdIsPassedOnAndALegacyOneIsNot() throws Exception {
+        body = receipt(false, "{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\",\"canonicalContentId\":\"youtube:qr0f6t2UbOo\"}");
+        assertEquals("youtube:qr0f6t2UbOo", client.send(SCREEN, VIDEO, ID).getJSONObject("share").getString("canonicalContentId"));
+        body = receipt(false, "{\"kind\":\"playlist\",\"provider\":\"youtube\",\"target\":\"screen-a\",\"playlistId\":\"pl-0a1b2c3d\",\"canonicalContentId\":\"youtube:list/PLabc_-1\"}");
+        assertEquals("youtube:list/PLabc_-1", client.send(SCREEN, VIDEO, ID).getJSONObject("share").getString("canonicalContentId"));
+        body = receipt(false, "{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\",\"canonicalContentId\":\"share:s0123456789ab\"}");
+        assertFalse(client.send(SCREEN, VIDEO, ID).getJSONObject("share").has("canonicalContentId"));
+        body = receipt(false, "{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\",\"canonicalContentId\":\"<script>\"}");
+        assertFalse(client.send(SCREEN, VIDEO, ID).getJSONObject("share").has("canonicalContentId"));
+    }
+
     @Test public void aPlaylistIdThatIsNotOursIsDropped() throws Exception {
         body = receipt(false, "{\"kind\":\"playlist\",\"provider\":\"youtube\",\"target\":\"screen-a\",\"playlistId\":\"../x\"}");
         assertTrue(client.send(SCREEN, VIDEO, ID).isNull("share"));

@@ -30,7 +30,12 @@ final class ScreenSnapshot {
         /** The item's format as the screen says it: video, hls_video, dash_video, audio… or "". */
         final String format;
         /** A film, an episode or a shared video: it shows a picture, never music's controls. */
-        final boolean video;
+        boolean video;
+        /**
+         * The share the item carries ({@code currentItem.share}, or the queue item's {@code share}): a shared video plays
+         * under its own id, and this says which share brought it. Null for none.
+         */
+        ShareRef share;
         /** What the snapshot says about who made it and where it is from; "" when it does not. */
         final String channel, provider;
         /** The item's landscape art when the snapshot carries it ("backdrop"); "" when it does not. */
@@ -55,6 +60,15 @@ final class ScreenSnapshot {
             this.channel = channel == null ? "" : channel;
             this.provider = provider == null ? "" : provider;
         }
+
+        /** Sets the item's share; a shared video is a video whatever its format says. */
+        void share(ShareRef s) {
+            share = s;
+            if (s != null) video = true;
+        }
+
+        /** The item's share: its metadata, else the share a legacy id names ("share:<job>", "share:pl-<id>:<i>"); null for none. */
+        ShareRef shareOf() { return share != null ? share : ShareRef.ofLegacy(contentId); }
     }
 
     final Reach reach;
@@ -159,6 +173,7 @@ final class ScreenSnapshot {
                 made.playlistIndex = pl.optInt("index", 0);
                 made.playlistCount = pl.optInt("count", 0);
             }
+            made.share(ShareRef.parse(best.optJSONObject("share") != null ? best.optJSONObject("share") : item.optJSONObject("share")));
             entries.add(made);
             if (playing) currentIndex = entries.size() - 1;
         }
@@ -171,10 +186,12 @@ final class ScreenSnapshot {
         // A screen may play an item that is not in its queue (a brief, a direct load).
         if (currentIndex < 0 && currentItem != null) {
             String id = currentItem.optString("queueItemId", "");
-            entries.add(0, new Entry(id.isEmpty() ? "current:" + currentItem.optString("contentId", "") : id,
+            Entry made = new Entry(id.isEmpty() ? "current:" + currentItem.optString("contentId", "") : id,
                     currentItem.optString("contentId", ""), title(currentItem, null),
                     currentItem.optString("thumbnail", ""), seconds(currentItem.opt("duration"), -1),
-                    first(currentItem, null, "format"), first(currentItem, null, "channel"), first(currentItem, null, "provider")));
+                    first(currentItem, null, "format"), first(currentItem, null, "channel"), first(currentItem, null, "provider"));
+            made.share(ShareRef.parse(currentItem.optJSONObject("share")));
+            entries.add(0, made);
             currentIndex = 0;
         }
 
@@ -290,7 +307,7 @@ final class ScreenSnapshot {
 
     /** {@code sharer}: the name the backend gives for who shared it, when it does. */
     static String noteWords(String label, String noteKind, Entry current, boolean startedHere, String sharer) {
-        if ("replaced".equals(noteKind) && current != null && current.contentId.startsWith("share:")) {
+        if ("replaced".equals(noteKind) && current != null && current.shareOf() != null) {
             if (startedHere) return "Shared from this phone";
             return sharer == null || sharer.isEmpty() ? "Shared from a phone" : "Shared from " + sharer + "\u2019s phone";
         }

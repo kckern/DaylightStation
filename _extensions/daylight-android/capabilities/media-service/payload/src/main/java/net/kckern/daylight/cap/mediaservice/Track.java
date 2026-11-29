@@ -50,6 +50,14 @@ final class Track {
         return t.video("hls_video");
     }
 
+    /** This track under another content id (a share's own job id over the video's answer), everything else kept. */
+    Track withId(String newId) {
+        Track t = new Track(newId, url, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm);
+        if (video) t.video(format);
+        t.mime = mime;
+        return t;
+    }
+
     Track longForm(boolean longForm) {
         this.longForm = longForm;
         return this;

@@ -3437,7 +3437,7 @@ words beside the title):
 | Fetching, no progress yet | "Fetching…" | status line, bar |
 | Fetching | "Fetching 40%" (never above 99 until ready; progress only moves forward) | same |
 | Ready, this phone | "Starting…", then the video plays in the stage | same |
-| Ready, a screen | "Starting on <screen>…" until the screen reports the item (the remote's current item is `share:<job>`) or 45 s after the first ready. The backend says `stage:"play"` for every ready job, so the stage never ends the watch; a late `screen-unreachable` failure inside the 45 s is shown with its words | same |
+| Ready, a screen | "Starting on <screen>…" until the screen reports the share (its current item is the video's own id with `currentItem.share` naming this job, or the legacy `share:<job>`; see "Shares play the video's own id" below) or 45 s after the first ready. The backend says `stage:"play"` for every ready job, so the stage never ends the watch; a late `screen-unreachable` failure inside the 45 s is shown with its words | same |
 | Streaming (the fetch fell back) | "Streaming instead" | same |
 | Home not answering | "Can't reach home · trying again" | same |
 | Failed `unavailable` | "This video isn't available" | frame keeps title and cover; Try again, Play on another |
@@ -3495,6 +3495,82 @@ home, no recent list (`RecentLists`), no Continue hide or card (`ContinueHides`,
 `AutoKeepRules.eligible`, `KeepStore.keep`), not restored with a saved queue (`QueueState`), and
 never offered as "Resume what played last". The server marks the item `ephemeral` too, so the
 household watched list does not take it.
+
+**Shares play the video's own id (shell 277).** A screen now plays a shared video as itself
+(`youtube:<id>`, a playlist as `youtube:list/<id>` whose items are `youtube:<videoId>`), with the
+share as metadata: the session's `currentItem.share = { jobId|null, playlist?: {id, index}, state?,
+progress?, upgrade? }` (`__docs/reference/core/share.md`, "Shares play the video's own id"). The
+phone follows the screen by that, and keeps the old ids working:
+
+- **The hand-off carries the share's own id.** `share-send`'s summary passes the server's
+  `canonicalContentId` (`ShareClient.withContent`; never a `share:` id), `ShareAnswers.Send.contentId`,
+  `ShareSender` and `ShareHandoff.EXTRA_SHARE_CONTENT_ID` take it to Now playing (`ShareStart.canonicalId`).
+  An older server names none; the run then learns it from the status (`canonicalContentId` of a job,
+  `playlistContentId` of a playlist, `ShareRun.learnCanonical`). It is saved with an unsettled run.
+- **The screen's item carries its share.** `ScreenSnapshot` reads `currentItem.share` (and a queue
+  item's `share`) into `Entry.share` (`ShareRef`, read defensively: anything malformed is no share); a
+  shared item is a video whatever its format. `ScreenPlayer` puts it on the remote item's metadata
+  extras (`daylight.share.job`, `.playlist`, `.index`, `.upgrade`, `.upgradeProgress`), and Now
+  playing reads it back (`NowPlayingActivity.shareOf`). An item under a legacy id names its share in
+  the id (`ShareRef.ofLegacy`).
+- **Landing.** A share lands when the player's current item is the share (`ShareMatch.holds`): for a
+  single share, the item's share metadata names the job and its id is the share's own (when known);
+  for a playlist, the metadata names the playlist (any of its items); or the legacy id (`share:<job>`,
+  `share:pl-<id>[:<i>]`: an older screen, and this phone's own player). The same video from a menu
+  carries no share and never lands a share. `Starting.shareMatch` holds the match; with none (a frame
+  from before) the legacy rule stands. A screen on an older bundle shows the id with no share: the
+  frame stays until the 45 s watch hands over, as before.
+- **Following a playlist.** The status op is asked with the screen's `currentItem.share.playlist.index`
+  (`heldIndex`) and the video it shows (`heldContentId`), beside the legacy `held`. The payload
+  (`SharePlaylistFollow.current`) picks the item whose own id is the shown video (nearest the index
+  when listed twice), else the item at the index, else the legacy id, else the first with a job. Its
+  answer adds the item's `canonicalContentId`, the playlist's `playlistContentId` and `unavailable`
+  (the ids, own and legacy, of the items the backend knows are refused). `ItemStartingFrame` follows
+  an item by `share.playlist` under the video's own id, or by the legacy id.
+- **Refused playlist items are greyed out.** Every playlist status answer the phone reads feeds
+  `ShareUnavailable`; the queue (a screen's, or this phone's) draws such an item at 45% with "Not
+  available" in place of its by-line (`QueueStage`). The screen skips them itself.
+- **The phone's hint and note.** This phone's cover and "channel · Provider" for its share
+  (`ScreenShareHint`) are found by the share (`keyOf`: `share:<job>` for a single share, under either
+  id), and "Shared from this phone" names a share under its own id too.
+- **A share played on this phone** is still asked of home as `p:share:<job>`: the share source serves
+  the stream, then the file, and the `share:` id is what keeps it ephemeral here (no progress, place,
+  recents, keeps). The payload remembers each job's own id from the status (`ShareCanonical`, 32,
+  memory only); when home no longer knows the job (`/play share:<job>` is a 404 after a restart),
+  `Resolver` asks `/play <its own id>` (home's `youtube:` source: the fetched file when its file index
+  has it, else the stream) and keeps the track under the share's id.
+
+**The HD upgrade mark (shell 277).** A long share starts from the service's stream (often 360p)
+while its 1080p file downloads (`quickstart` and not `fileReady`), then swaps to the file
+(ops:docs/superpowers/specs/2026-11-28-share-upgrade-indicator.md, requirement 6). Now playing
+says the picture is provisional (`ShareUpgrade`, pure; drawn by `NowPlayingActivity.drawUpgrade`):
+
+- **The look.** A small dark pill at the bottom-start of the picture: "HD 42%" (Roboto Condensed
+  bold, 12 sp, white) and a thin 32 dp bar (determinate with the percent; indeterminate while the
+  progress is not known, "HD" alone). It fades in (150 ms) and out (300 ms); a screen reader hears
+  "Getting the HD version, 42 percent". It is not drawn under the video's error overlay.
+- **Mirroring a screen.** The mark is exactly what the screen shows: its session's
+  `currentItem.share.upgrade = { progress: 0..1 | null }`, present while the screen shows its
+  provisional frame (absent: no mark, an older screen too). Nothing is polled for it. It clears when
+  the screen drops `upgrade` (its swap, or a fetch given up), or the item changes.
+- **On this phone.** The job is asked every 3 s (`share-status`, the same `/share/jobs/<job>`) while
+  it could show. The picture is inset (`UpgradeInset`): scaled to 88% (6% of the width each side) on
+  black, lifted so most of the freed height is under the picture, where the mark sits. When the job
+  reads `fileReady`, the swap: the same item is asked again at its place (`p:share:<job>`, which home
+  now answers with the file), paused stays paused; once the player is ready on the file (or 8 s), the
+  picture grows back to full-bleed in 300 ms and the mark fades. The inset covers the reload's cut. A
+  stream that failed to play is replaced by the file the same way. The phone never swaps a playlist
+  item (its media route hands it the stream or the file once), so a playlist item on this phone shows
+  no mark. In fullscreen the mark moves into the fullscreen layer with the picture.
+- **No mark** when no upgrade is coming: the file ready before playback, a download-first share, a
+  stream after a failed fetch (`quickstart` false), the stream as tall as the file (`streamHeight >=
+  fileHeight`, both known), or the background fetch failed or was cancelled (the mark goes, no
+  failure is shown).
+- **Logs** (UiTelemetry, screen `NowPlaying`): `share.upgrade.shown {item, percent, inset}`,
+  `share.upgrade.swap {item, positionMs, paused}` (`share.upgrade.swap-skipped {item, why}`), and
+  `share.upgrade.cleared {item, reason, shownMs}`, the reason one of `file-ready`, `screen-swapped`,
+  `moved`, `gone`, `failed`, `fetch-failed`, `fetch-cancelled`, `stream-as-tall-as-file`. `item` is the
+  job, or `<playlist>:<index>`.
 
 **What the phone needs from the server**: the status route with `channel`, `thumbnail`,
 `failure`, `target` and `stage` (task C1/C2), the retry route (C2) and the `share:` play item

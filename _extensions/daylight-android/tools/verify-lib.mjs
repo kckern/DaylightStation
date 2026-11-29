@@ -302,6 +302,8 @@ export const EXPECTED_COMPONENTS = {
   // Reached only through the immutable PendingIntent the payload gives requestPinShortcut:
   // the system sends it when the owner has pinned a media shortcut, with a single-use token.
   'receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver': { exported: false, permission: null },
+  // Where a game's pinned shortcut lands (no window, its own task): the launcher starts a pinned shortcut as this app.
+  'activity net.kckern.daylight.cap.onetap.shell.GameLaunchActivity': { exported: false, permission: null },
   // Exported with no permission: a car (Android Auto), the system's media controls and
   // Bluetooth reach it by binding it, and no permission exists that only they hold. Who is
   // accepted is decided per connection (ControllerPolicy), and a controller hands over

@@ -84,11 +84,22 @@ final class ShareAnswers {
     static final class Send {
         final Kind kind;
         final String jobId, target, reason;
+        /**
+         * The share's own content id ("youtube:abc", "youtube:list/PL…"): what the screen plays for it, so Now playing
+         * knows the share when it lands; null when the server named none (an older server: the job id is enough).
+         */
+        String contentId;
         Send(Kind kind, String jobId, String target, String reason) {
             this.kind = kind;
             this.jobId = jobId;
             this.target = target;
             this.reason = reason;
+        }
+
+        Send withContent(JSONObject share) {
+            String id = share == null ? "" : share.optString("canonicalContentId", "");
+            if (jobId != null && !id.startsWith("share:") && id.length() <= 300 && id.matches("[a-z][a-z0-9-]{0,31}:[A-Za-z0-9_./-]{1,260}")) contentId = id;
+            return this;
         }
     }
 
@@ -110,12 +121,12 @@ final class ShareAnswers {
                     String pl = share.optString("playlistId", "");
                     String pt = share.optString("target", "");
                     boolean okPl = pl.matches("pl-[0-9a-f]{8}") && pt.matches("[a-z0-9][a-z0-9-]{0,31}");
-                    return new Send(Kind.SENT, okPl ? pl : null, okPl ? pt : null, null);
+                    return new Send(Kind.SENT, okPl ? pl : null, okPl ? pt : null, null).withContent(share);
                 }
                 String job = share == null ? null : share.optString("jobId", "");
                 String target = share == null ? null : share.optString("target", "");
                 boolean ours = job != null && job.matches("s[0-9a-f]{12}") && target != null && target.matches("[a-z0-9][a-z0-9-]{0,31}");
-                return new Send(Kind.SENT, ours ? job : null, ours ? target : null, null);
+                return new Send(Kind.SENT, ours ? job : null, ours ? target : null, null).withContent(share);
             }
             String reason = reply.optString("reason", "");
             if (!ok && "refused".equals(state) && !reason.isEmpty()) return new Send(Kind.REFUSED, null, null, reason);

@@ -413,7 +413,10 @@ public final class MediaServiceCapability implements Capability {
     private Outcome shareStatus(JSONObject request) throws Exception {
         String job = Json.str(request, "jobId");
         String playlist = SharePlaylistFollow.idOf(job);
-        if (!playlist.isEmpty()) return playlistStatus(playlist, Json.str(request, "held"));
+        // The screen's session names the item it is on by its share (currentItem.share.playlist.index) and its own id.
+        if (!playlist.isEmpty()) {
+            return playlistStatus(playlist, request.optInt("heldIndex", -1), Json.str(request, "heldContentId"), Json.str(request, "held"));
+        }
         if (!SHARE_JOB.matcher(job).matches()) return failure(400, "bad_request");
         ShareReply r = api.shareStatus(job);
         health.answered();
@@ -422,15 +425,19 @@ public final class MediaServiceCapability implements Capability {
         if (r.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
         JSONObject body = r.status >= 200 && r.status < 300 ? parseObject(r.body) : null;
         if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", r.status));
+        // The video's own id, kept so a play of this share on the phone still resolves after home forgets the job.
+        ShareCanonical.note(job, SharePlaylistFollow.canonical(Json.str(body, "canonicalContentId")));
         return new Outcome(200, Replies.ok().put("result", "ok").put("job", body));
     }
 
     /**
      * A YouTube playlist share, for the same poll: the playlist's status picks the CURRENT item (the one the screen
-     * holds: {@code held}), and the answer is that item's own job, annotated with its place in the playlist; an item
-     * whose job the screen has not created yet reads as still starting. A gone playlist is "gone".
+     * is on: by {@code heldIndex} and {@code heldContentId}, the screen session's share and id; else the legacy
+     * {@code held} id), and the answer is that item's own job, annotated with its place in the playlist, the item's
+     * and the playlist's own ids, and the items known refused; an item whose job the screen has not created yet reads
+     * as still starting. A gone playlist is "gone".
      */
-    private Outcome playlistStatus(String playlist, String held) throws Exception {
+    private Outcome playlistStatus(String playlist, int heldIndex, String heldContentId, String held) throws Exception {
         ShareReply pr = api.sharePlaylist(playlist);
         health.answered();
         if (pr.status == 429) return limited(pr);
@@ -438,7 +445,7 @@ public final class MediaServiceCapability implements Capability {
         JSONObject body = pr.status >= 200 && pr.status < 300 ? parseObject(pr.body) : null;
         if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", pr.status));
         org.json.JSONArray items = body.optJSONArray("items");
-        int pos = SharePlaylistFollow.current(items, playlist, held);
+        int pos = SharePlaylistFollow.current(items, playlist, heldIndex, heldContentId, held);
         if (pos < 0) return new Outcome(200, Replies.ok().put("result", "ok").put("job", SharePlaylistFollow.statusFor(body, 0, null)));
         String itemJob = SharePlaylistFollow.jobOf(items, pos);
         JSONObject job = null;

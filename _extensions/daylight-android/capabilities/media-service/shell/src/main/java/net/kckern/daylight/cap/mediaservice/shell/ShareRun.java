@@ -41,11 +41,14 @@ final class ShareRun {
     private boolean announcedReady, announcedFailure;
     /** A local failure code (home silent, too slow); "" otherwise. */
     private String localFailure = "";
+    /** The share's own content id (the hand-off's, else the status's): what a screen plays for it; "" until known. */
+    private String canonicalId;
 
     ShareRun(ShareStart start, long now) {
         this.start = start;
         this.jobId = start.jobId;
         this.target = start.target;
+        this.canonicalId = start.canonicalId;
         this.poll = new SharePoll(!start.onThisPhone());
         this.poll.begin(now);
     }
@@ -80,8 +83,21 @@ final class ShareRun {
     boolean isPlaylist() { return jobId.startsWith("pl-"); }
     String target() { return target; }
     boolean onThisPhone() { return NowPlayingActivity.LOCAL.equals(target); }
+    /** The share's legacy id: what this phone's own player plays it under (Ephemeral), and what an older screen shows. */
     String contentId() { return "share:" + jobId; }
     String mediaId() { return "p:" + contentId(); }
+
+    /** The share's own content id ("youtube:abc", "youtube:list/PL…"), "" until the hand-off or the status names it. */
+    String canonicalId() { return canonicalId; }
+
+    /** What says a player holds this share: its job or playlist, and its own id once known (ShareMatch). */
+    ShareMatch match() { return ShareMatch.of(jobId, canonicalId); }
+
+    /**
+     * Whether the player's current item ({@code heldId}, with the share its metadata names, or null) is this share: a
+     * screen's video under its own id with this share's metadata, or the legacy id.
+     */
+    boolean holds(String heldId, ShareRef heldShare) { return match().holds(heldId, heldShare); }
     ShareJobState state() { return state; }
 
     String title() {
@@ -170,6 +186,7 @@ final class ShareRun {
             return new Step(Act.NONE, Math.max(1000, reply.optLong("retryAfterMs", 60_000)));
         }
         state = state.next(reply, now);
+        learnCanonical(reply);
         if (state.terminal()) return new Step(Act.FAILED, SharePoll.STOP);
         if (poll.unreachableTooLong(state, now)) { localFailure = ShareWords.UNREACHABLE; return new Step(Act.FAILED, SharePoll.STOP); }
         if (poll.tooSlow(state, now)) { localFailure = ShareWords.SLOW; return new Step(Act.FAILED, SharePoll.STOP); }
@@ -189,6 +206,18 @@ final class ShareRun {
             }
         }
         return new Step(Act.NONE, delay);
+    }
+
+    /**
+     * The status names the share's own id: a video's job its {@code canonicalContentId}, a playlist its
+     * {@code playlistContentId} (its items' own ids change as the screen moves on). The hand-off's id stands when given.
+     */
+    private void learnCanonical(JSONObject reply) {
+        JSONObject job = reply == null || !"ok".equals(reply.optString("result", "")) ? null : reply.optJSONObject("job");
+        if (job == null || !canonicalId.isEmpty()) return;
+        String id = net.kckern.daylight.shellkit.ShareHandoff.contentId(isPlaylist()
+                ? job.optString("playlistContentId", "") : job.optString("canonicalContentId", ""));
+        if (!id.isEmpty()) canonicalId = id;
     }
 
     /** "Check again" after home was silent or the fetch was slow: ask again with fresh budgets. */

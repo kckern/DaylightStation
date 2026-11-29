@@ -64,6 +64,8 @@ final class ShareClient {
     private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}");
     private static final Pattern PLAYLIST = Pattern.compile("pl-[0-9a-f]{8}");
     private static final Pattern WORD = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
+    /** The video's (or playlist's) own content id, what a screen plays for the share: "youtube:abc", "youtube:list/PL…". */
+    private static final Pattern CONTENT = Pattern.compile("[a-z][a-z0-9-]{0,31}:[A-Za-z0-9_./-]{1,260}");
     private static final Pattern STAMPED = Pattern.compile("^([0-9]{13})-.*");
     private static final String TRAILING = ".,;:!?";
 
@@ -289,13 +291,20 @@ final class ShareClient {
         if ("playlist".equals(kind)) {
             String pl = s.optString("playlistId", "");
             if (!PLAYLIST.matcher(pl).matches() || !WORD.matcher(target).matches()) return JSONObject.NULL;
-            return new JSONObject().put("kind", "playlist").put("provider", WORD.matcher(provider).matches() ? provider : "")
-                    .put("playlistId", pl).put("target", target);
+            return withContent(new JSONObject().put("kind", "playlist").put("provider", WORD.matcher(provider).matches() ? provider : "")
+                    .put("playlistId", pl).put("target", target), s);
         }
         if (!JOB.matcher(job).matches() || !WORD.matcher(target).matches()) return JSONObject.NULL;
-        return new JSONObject().put("kind", WORD.matcher(kind).matches() ? kind : "video")
+        return withContent(new JSONObject().put("kind", WORD.matcher(kind).matches() ? kind : "video")
                 .put("provider", WORD.matcher(provider).matches() ? provider : "")
-                .put("jobId", job).put("target", target);
+                .put("jobId", job).put("target", target), s);
+    }
+
+    /** The share's own content id when the server named one (a legacy "share:" id never: that is the job's). */
+    static JSONObject withContent(JSONObject out, JSONObject share) throws JSONException {
+        String id = share.optString("canonicalContentId", "");
+        if (id.length() <= 300 && !id.startsWith("share:") && CONTENT.matcher(id).matches()) out.put("canonicalContentId", id);
+        return out;
     }
 
     private static String failureOf(String body) {
