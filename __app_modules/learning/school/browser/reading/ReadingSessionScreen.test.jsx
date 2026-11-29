@@ -242,30 +242,49 @@ describe('ReadingSessionScreen', () => {
     expect(screen.getByTestId('reading-streak-today')).toBe(cells[2]);
   });
 
-  it('picking: the cover, the title, a visible countdown and how to change your mind', async () => {
-    render(<ReadingSessionScreen />);
-    await deliver({ event: 'session-open', learnerId: 'user_5', location: 'livingroom' });
-    await deliver({ event: 'book-selected', learnerId: 'user_5', contentId: 'plex:620681' });
+  // The countdown is frame-driven: every animation frame sets the remaining
+  // time. On a real clock each of those updates lands inside `deliver`'s act(),
+  // which keeps draining until the countdown has run out and the story is up —
+  // so a real-clock test can never see the picking view at all. The clock is
+  // held still here, as in the countdown block below, to look at it mid-pick.
+  describe('mid-countdown', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date',
+          'requestAnimationFrame', 'cancelAnimationFrame'],
+      });
+    });
+    afterEach(() => { vi.useRealTimers(); });
 
-    expect(screen.getByTestId('reading-session')).toHaveAttribute('data-view', 'picking');
-    expect(screen.getByTestId('reading-countdown')).toBeInTheDocument();
-    expect(screen.getByText('Tap another book to change your mind')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Frog and Toad')).toBeInTheDocument());
-    expect(screen.getByRole('img', { name: 'Frog and Toad' })).toHaveAttribute('src', '/img/frog.jpg');
-  });
+    it('picking: the cover, the title, a visible countdown and how to change your mind', async () => {
+      render(<ReadingSessionScreen />);
+      await deliver({ event: 'session-open', learnerId: 'user_5', location: 'livingroom' });
+      await deliver({ event: 'book-selected', learnerId: 'user_5', contentId: 'plex:620681' });
+      // A second of the change-your-mind window goes by; the pick is still open.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
 
-  it('a different card during the countdown is refused and keeps the pick', async () => {
-    render(<ReadingSessionScreen />);
-    await deliver({ event: 'session-open', learnerId: 'user_5', location: 'livingroom' });
-    await deliver({ event: 'book-selected', learnerId: 'user_5', contentId: 'plex:620681' });
-    await deliver({
-      event: 'session-switch-refused', learnerId: 'user_3', currentLearnerId: 'user_5',
-      currentSessionId: 'rs-1', state: 'confirm', location: 'livingroom',
+      expect(h.overlay.shown).toHaveLength(0);
+      expect(screen.getByTestId('reading-session')).toHaveAttribute('data-view', 'picking');
+      expect(screen.getByTestId('reading-countdown')).toBeInTheDocument();
+      expect(screen.getByText('Tap another book to change your mind')).toBeInTheDocument();
+      expect(screen.getByText('Frog and Toad')).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Frog and Toad' })).toHaveAttribute('src', '/img/frog.jpg');
     });
 
-    expect(screen.getByTestId('reading-session')).toHaveAttribute('data-view', 'picking');
-    expect(screen.getByTestId('reading-pick')).toBeInTheDocument();
-    expect(screen.getByTestId('reading-notice')).toHaveTextContent('Finish this first');
+    it('a different card during the countdown is refused and keeps the pick', async () => {
+      render(<ReadingSessionScreen />);
+      await deliver({ event: 'session-open', learnerId: 'user_5', location: 'livingroom' });
+      await deliver({ event: 'book-selected', learnerId: 'user_5', contentId: 'plex:620681' });
+      await deliver({
+        event: 'session-switch-refused', learnerId: 'user_3', currentLearnerId: 'user_5',
+        currentSessionId: 'rs-1', state: 'confirm', location: 'livingroom',
+      });
+
+      expect(h.overlay.shown).toHaveLength(0);
+      expect(screen.getByTestId('reading-session')).toHaveAttribute('data-view', 'picking');
+      expect(screen.getByTestId('reading-pick')).toBeInTheDocument();
+      expect(screen.getByTestId('reading-notice')).toHaveTextContent('Finish this first');
+    });
   });
 
   // D5, assignment mode. The tap was claimed by the backend precisely so that
