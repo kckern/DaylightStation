@@ -36,6 +36,13 @@ describe('ingestFrontendLogs', () => {
       expect(dispatchedEvents[0].context).toMatchObject({ source: 'frontend', component: 'PlayerOverlayLoading' });
     });
 
+    test('a headless browser is tagged as a harness; a kiosk is not', () => {
+      ingestFrontendLogs({ event: 'a', level: 'info' }, { userAgent: 'Mozilla/5.0 HeadlessChrome/147.0' });
+      ingestFrontendLogs({ event: 'b', level: 'info' }, { userAgent: 'Mozilla/5.0 Firefox/160.0' });
+      expect(dispatchedEvents[0].context.harness).toBe(true);
+      expect(dispatchedEvents[1].context).not.toHaveProperty('harness');
+    });
+
     test('a client kind is kept, and an existing component is not overwritten', () => {
       ingestFrontendLogs({ event: 'bridge.wifi', level: 'info', context: { source: 'piano-bridge' } });
       ingestFrontendLogs({ event: 'x', level: 'info', context: { source: 'FitnessContext', component: 'roster' } });

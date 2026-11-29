@@ -121,6 +121,9 @@ async function writeCoverageAreas() {
 const ROOTS = ['tests', '__backend', 'frontend', 'shared', '__app_modules', '__capabilities', 'cli', 'scripts'];
 const EXCLUDE = [
   /\/node_modules\//, /\/\.claude\//, /\/\.worktrees\//, /\/_deleteme\//,
+  // Stray root-owned copies in the main checkout (byte-identical duplicates
+  // that would run twice; ops:docs/runbooks/2026-11-12-main-checkout-root-owned-paths.md).
+  /\.root-owned\//,
   /^\/tests\/live\//, /^\/tests\/integrated\//, /^\/tests\/integration\//, /^\/tests\/_archive\//, /^\/tests\/_scratch/, /^\/tests\/_investigations\//,
 ];
 

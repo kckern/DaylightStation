@@ -132,8 +132,11 @@ describe('requestLoggerMiddleware', () => {
     await new Promise((resolve) => {
       const req = http.get({ port, path: '/never' }, () => {});
       req.on('error', () => {});
-      setTimeout(() => { req.destroy(); setTimeout(resolve, 60); }, 30);
+      setTimeout(() => { req.destroy(); resolve(); }, 30);
     });
+    // Wait for the server to see the close, not a fixed 60 ms: on a loaded host
+    // the 'close' event can land later, and the fixed wait failed intermittently.
+    await vi.waitFor(() => expect(responses(logger).length).toBeGreaterThan(0), { timeout: 5000, interval: 20 });
     await new Promise((resolve) => server.close(resolve));
 
     const lines = responses(logger);
@@ -236,5 +239,19 @@ describe('requestLoggerMiddleware — full paths and polls', () => {
     expect(logger.sampled).toHaveBeenCalledWith('http.response.poll', expect.objectContaining({ path: '/api/v1/supervision/bootstrap' }),
       expect.objectContaining({ maxPerMinute: 0, aggregateOmit: ['status'] }));
     expect(logger.sampled.mock.calls.filter(([e]) => e === 'http.response')).toHaveLength(0);
+  });
+});
+
+describe('requestLoggerMiddleware — harness traffic', () => {
+  test('a headless browser request is tagged harness; a screen request is not', async () => {
+    const logger = { sampled: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const app = express();
+    app.use(requestLoggerMiddleware({ logger }));
+    app.get('/x', (req, res) => res.status(404).end());
+    await request(app).get('/x').set('User-Agent', 'Mozilla/5.0 HeadlessChrome/147.0');
+    await request(app).get('/x').set('User-Agent', 'Mozilla/5.0 Firefox/160.0');
+    const [a, b] = logger.warn.mock.calls.map(([, d]) => d);
+    expect(a.harness).toBe(true);
+    expect(b).not.toHaveProperty('harness');
   });
 });
