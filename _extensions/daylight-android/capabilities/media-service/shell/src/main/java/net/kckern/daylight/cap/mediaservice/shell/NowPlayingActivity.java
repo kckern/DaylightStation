@@ -1672,10 +1672,15 @@ public class NowPlayingActivity extends Activity {
         final ShareRun run = share;
         if (run == null || !run.polling() || !started || shareAsked || io == null) return;
         final String job = run.jobId();
+        // Read on the main thread: heldContentId() asks the MediaController, which throws off it (every playlist poll
+        // threw "wrong thread" on the io thread, read as "Can't reach home", and the hand-off gave up).
+        final String held = run.isPlaylist() ? heldContentId() : "";
         shareAsked = true;
         io.execute(() -> {
             JSONObject reply = null;
-            try { reply = new JSONObject(media.shareStatus(job, run.isPlaylist() ? heldContentId() : "", 6000)); } catch (Exception unreachable) { /* the run counts it */ }
+            try { reply = new JSONObject(media.shareStatus(job, held, 6000)); }
+            catch (Exception unreachable) { Log.w(TAG, "share status " + job + ": " + unreachable); /* the run counts it */ }
+            if (reply != null && !"ok".equals(reply.optString("result", ""))) Log.w(TAG, "share status " + job + ": " + reply.optString("result", "?"));
             final JSONObject answer = reply;
             main.post(() -> onShareReply(run, job, answer));
         });
