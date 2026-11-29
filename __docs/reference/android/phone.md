@@ -761,11 +761,12 @@ from the phone, under 2 s from home).
   three threads, each dropped before it is sent when the track has changed; a song
   under 20 minutes is not asked for chapters. The lyrics stay up across a track change
   with "Loading lyrics…" and go back to the cover only when the new track has none.
-- **Ahead of the next track** the phone's service asks for its loudness level and
-  loads its cover into memory, so a new track starts at its own level and its cover
-  draws at once. A track whose level is not known yet keeps the level playing until its
-  answer comes. A swipe to skip slides in the next item's cover (from memory, or a
-  plain box), never the old one.
+- **Ahead of the next track** the queue is prepared (see **The queue prepared ahead**
+  below): the next items' covers in memory, the start of their sound (whole songs) on the
+  phone and their loudness levels, so a new track starts at its own level, its cover
+  draws at once and its sound needs no trip home. A track whose level is not known yet
+  keeps the level playing until its answer comes. A swipe to skip slides in the next
+  item's cover (from memory, or a plain box), never the old one.
 - **Screen commands settle on the screen's answer** (`CommandSettle`). The command goes
   out on the commands thread and the reads that follow on the reads thread, so a second
   tap is not held behind them. The pressed button keeps its new state until a read
@@ -869,6 +870,82 @@ of your queued items, so queued music never plays inside a book. Spec:
   to}, `queue.clear` {scope}, `queue.undo` {verb}, `queue.replace` {kept}, `queue.shuffle`
   {on}, `queue.repeat` {mode}, `queue.end` {choice}, `queue.restore` {items, ms},
   `queue.save_playlist` {count}, `queue.handoff` {with}. Log tag `Daylight-Queue`.
+
+### The queue prepared ahead
+
+While something plays on this phone, the next items of the queue are prepared, so Next,
+Previous and a natural track change find their cover, title and sound on the phone
+(ops:docs/superpowers/specs/2026-11-28-phone-queue-preload.md). There are no controls: it
+shows only as speed. One preloader (`Preloader`, one per process) serves local playback
+(and so the lock screen, the notification and Android Auto, which drive the same session)
+and the screen remote.
+
+- **The window** (`PreloadPlan`, pure) follows the player's own order: ExoPlayer's next
+  index with its shuffle and repeat (Repeat One navigates as Off, Repeat All wraps once,
+  the playing item is never in it). The kind of the item playing sets its size, and each
+  item in it is prepared by its own kind:
+
+  | Playing | Media prepared ahead | Covers ahead |
+  |---|---|---|
+  | Music | the next `media.preloadMusic` tracks (5), each whole when the file is at most 40 MB, else its first two minutes | the same tracks (at least 3) |
+  | A book, talk or course (long-form) | the next part only, its first `media.preloadLongFormMin` minutes (3) | 3 |
+  | Video | the next item's first `media.preloadVideoSec` seconds (30) when it is a progressive file; nothing of a Plex HLS stream, whose opening starts a transcode at home | 3 |
+
+  A start is scaled from the item's length (bytes × wanted time ÷ duration), never under
+  256 KB, never more than the file, and never more than a quarter of the cache. A share
+  item (a YouTube playlist share, `PlaylistItemGate`) gets its cover only.
+- **Recomputed at every change**: a new item, a queue change (add, reorder, remove, a new
+  source), shuffle or repeat. What fell out of the window is cancelled; a fetch already
+  running for an item still in it is not restarted (`PreloadJobs`). Levels
+  (`track-levels`) are asked for the same tracks.
+- **One cache, bounded.** Prepared media goes to its own Media3 `SimpleCache` in the app's
+  cache directory (`media-preload`, a file index of its own), least recently used out at
+  `media.preloadCacheMb` (512 MB). The limit shrinks so the cache never eats into the last
+  1 GB of free storage (`PreloadEvictor.budget`), and the items in the window now are
+  evicted last. The Keep store is another cache (its own directory, its own database and
+  `NoOpCacheEvictor`): kept items are never fetched here, never counted and never evicted
+  by it. Covers go to the one cover cache (`PlaylistArtwork`) at Now playing's size (900)
+  and the mini player's (160); a queue row's 144 is served from those.
+- **How the player reads it.** The player's source is the Keep store first, then the
+  preload cache, then the network (`KeepStore.playback(Preloader.readThrough(...))`).
+  The player only reads the preload cache; only the preloader writes it, so the item
+  playing never pushes the prepared ones out. A partly prepared item plays its start from
+  the phone and the rest from home. A song prepared whole plays with no network: the
+  queue's offline skip counts it as playable (`QueueController.playsOffline`).
+- **What "resolve ahead" is here.** Every queue item already carries its stream address
+  from the resolve that made the queue (`NodeItems.tracks`), so preparing an item is
+  opening that address ahead: home's stream proxy asks Plex then, not after the tap.
+- **Never slows the item playing.** One media fetch at a time, on a background-priority
+  thread, and none until the item playing has played for 1.5 s; a fetch pauses while the
+  item playing is buffering. Nothing is fetched while paused. A failed fetch costs nothing:
+  the player opens the stream as before.
+- **Conditions** (`PreloadPlan.mode`, read at most every 30 s and at once on a network
+  change): no network, nothing; storage under 1 GB, covers only; a metered link with the
+  data saver on, covers only; a metered link otherwise, `media.preloadMetered` (`full`,
+  `lean` or `covers`; full by default, since those bytes are fetched on play anyway); low
+  battery (15 % or less, not charging) or battery saver, lean. Lean is two music tracks'
+  first 30 s, the next part's first minute and no video.
+- **The screen remote** (`RemoteControlService`) asks the preloader for covers only: the
+  screen's next items' covers (and a video's backdrop) at both sizes whenever the
+  screen's queue or item changes, so its Next and queue view draw at once. The screen
+  preloads its own media.
+- **Browse** keeps its neighbour prefetch (`BrowseActivity.prefetchNeighbours`) under the
+  same rules: none with no network, and no row covers when the preload is held to covers.
+- **Measured.** Each transition logs whether the item was ready and the time from the tap
+  (Next, Previous, a queue row; or the natural change) to sound (`PreloadMeter`), in
+  logcat (`Daylight-Media`: `preload: next hit (whole, cover ready), tap to sound 205 ms;
+  4 of 5 hit`) and the household log store (`UiTelemetry`, screen `Media`,
+  `media.transition` {how, ready: kept|whole|start|miss, hit, cover, ms, kind, hits,
+  count}; no titles or ids). Each fetch logs `preload: prepared +<index> music 4018 KB in
+  288 ms; cache 4 of 512 MB`, a mode change `preload: mode covers (metered, data saver)`.
+  A music Next includes the 150 ms fade-out of the cut (`CrossfadeEngine.cut`).
+- **Limits** are `media.preloadMusic` (0 to 20), `media.preloadLongFormMin` (0 to 30),
+  `media.preloadVideoSec` (0 to 300), `media.preloadCacheMb` (16 to 8192) and
+  `media.preloadMetered` in `devices/phone.yml`; the payload passes them with the player
+  rules (`playerRules`) and the shell keeps the last answer (prefs `daylight.preload`).
+- Media3 here is 1.1.1, which has no `DefaultPreloadManager` (1.4): the preloader writes
+  the cache itself through a `CacheDataSource`, and ExoPlayer still buffers the next item
+  near the end of the current one as before, now from the phone.
 
 ### The screen remote
 

@@ -453,9 +453,11 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         say("Nothing left here plays without a connection");
     }
 
+    /** Kept on this phone, or prepared whole ahead by the preloader (a song): it plays with no network. */
     boolean playsOffline(MediaItem item) {
-        try { return KeepStore.get(context).where(item.mediaId) == PlaybackRecovery.ON_PHONE; }
-        catch (RuntimeException broken) { return false; }
+        try { if (KeepStore.get(context).where(item.mediaId) == PlaybackRecovery.ON_PHONE) return true; }
+        catch (RuntimeException broken) { /* not kept */ }
+        return Preloader.get(context).readiness(item) == PreloadMeter.Ready.WHOLE;
     }
 
     boolean online() {

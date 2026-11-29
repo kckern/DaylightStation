@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 272, versionName: "0.1-phone.272" }
+shell: { versionCode: 273, versionName: "0.1-phone.273" }
 # The household site's host, so an https link to it (in a relayed push, say) can open in
 # the app. Private: resolved from `placeholders:` when this device's manifest is built.
 appLinks: { host: "{phone_link_host}" }
@@ -122,6 +122,18 @@ defaults:
   # window, pause pauses it, audio lets the sound go on with no picture. Where the phone
   # cannot float it, pip pauses.
   media.videoBackground: pip
+  # The queue prepared ahead while something plays (covers, the start of the sound), so Next
+  # and a track change need no trip home. Music: this many tracks ahead, whole files when
+  # small. A book or talk: only the next part, its first minutes. A video: the next item's
+  # first seconds (never a Plex HLS stream, whose opening starts a transcode at home). One
+  # cache of at most preloadCacheMb, least recently used out; kept items are never in it.
+  # On metered data: full (as on Wi-Fi), lean (starts only) or covers (no media); the data
+  # saver, low storage and low battery shrink it whatever this says.
+  media.preloadMusic: 5
+  media.preloadLongFormMin: 3
+  media.preloadVideoSec: 30
+  media.preloadCacheMb: 512
+  media.preloadMetered: full
   # The apps that may connect to the media session beside this app and the system (a
   # car, an assistant): "package=sha256 of its signing certificate", comma-separated.
   # Signer verified on the Play-installed Android Auto app. The package must also

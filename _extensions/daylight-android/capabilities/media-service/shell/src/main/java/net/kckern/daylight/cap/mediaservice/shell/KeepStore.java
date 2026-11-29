@@ -386,12 +386,21 @@ final class KeepStore {
     }
 
     /** The player's data source: the download cache first (read only), then the network. */
-    DataSource.Factory playback() {
+    DataSource.Factory playback() { return playback(new DefaultDataSource.Factory(app, http())); }
+
+    /** The same over {@code upstream} (the preload cache, then the network: Preloader.readThrough). */
+    DataSource.Factory playback(DataSource.Factory upstream) {
         return new CacheDataSource.Factory()
                 .setCache(cache)
-                .setUpstreamDataSourceFactory(new DefaultDataSource.Factory(app, http()))
+                .setUpstreamDataSourceFactory(upstream)
                 .setCacheWriteDataSinkFactory(null)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+    }
+
+    /** Whether the first {@code bytes} of the play key {@code key} are in the download cache (in memory; any thread). */
+    boolean cachedStart(String key, long bytes) {
+        try { return key != null && !key.isEmpty() && cache.isCached(key, 0, bytes); }
+        catch (RuntimeException broken) { return false; }
     }
 
     private Requirements requirements(boolean cellular) {

@@ -114,6 +114,10 @@ public class RemoteControlService extends MediaSessionService {
             @Override public void onEvents(Player p, Player.Events events) {
                 if (p.getPlayWhenReady()) markActive();
                 note(p);
+                // The screen's next items: their covers in memory, so its Next and queue view draw at once (the screen preloads its own media).
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    Preloader.get(RemoteControlService.this).screenAhead(p);
+                }
             }
         });
 

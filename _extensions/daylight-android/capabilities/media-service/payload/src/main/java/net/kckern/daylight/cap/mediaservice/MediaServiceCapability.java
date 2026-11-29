@@ -57,6 +57,14 @@ public final class MediaServiceCapability implements Capability {
     static final String CROSSFADE_SEC = "media.crossfadeSec";
     /** Leaving Now playing while a video plays: pip (float it, the default), pause, or audio (sound only). */
     static final String VIDEO_BACKGROUND = "media.videoBackground";
+    /** The queue prepared ahead (the shell's Preloader): music tracks ahead, a book's next part's first minutes, a video's first seconds. */
+    static final String PRELOAD_MUSIC = "media.preloadMusic";
+    static final String PRELOAD_LONG_FORM_MIN = "media.preloadLongFormMin";
+    static final String PRELOAD_VIDEO_SEC = "media.preloadVideoSec";
+    /** The preload cache's size cap (MB; least recently used out). Kept items are never in it. */
+    static final String PRELOAD_CACHE_MB = "media.preloadCacheMb";
+    /** On metered data: full (as on Wi-Fi), lean (starts only) or covers (no media). The data saver always means covers. */
+    static final String PRELOAD_METERED = "media.preloadMetered";
     static final String DOWNLOAD_ON_CELLULAR = "media.downloadOnCellular";
     /** A kept book is removed a day after it is finished (with Undo for a day). Off by default. */
     static final String REMOVE_FINISHED = "media.removeFinished";
@@ -154,6 +162,12 @@ public final class MediaServiceCapability implements Capability {
         core.settings().declare(VIDEO_BACKGROUND, SettingsRegistry.Type.STRING, "pip",
                 value -> "pip".equals(value) || "pause".equals(value) || "audio".equals(value) ? null : "media.videoBackground: pip, pause or audio");
         core.settings().declare(DOWNLOAD_ON_CELLULAR, SettingsRegistry.Type.BOOLEAN, false, null);
+        core.settings().declare(PRELOAD_MUSIC, SettingsRegistry.Type.INTEGER, 5, SettingsRegistry.range(0, 20));
+        core.settings().declare(PRELOAD_LONG_FORM_MIN, SettingsRegistry.Type.INTEGER, 3, SettingsRegistry.range(0, 30));
+        core.settings().declare(PRELOAD_VIDEO_SEC, SettingsRegistry.Type.INTEGER, 30, SettingsRegistry.range(0, 300));
+        core.settings().declare(PRELOAD_CACHE_MB, SettingsRegistry.Type.INTEGER, 512, SettingsRegistry.range(16, 8192));
+        core.settings().declare(PRELOAD_METERED, SettingsRegistry.Type.STRING, "full",
+                value -> "full".equals(value) || "lean".equals(value) || "covers".equals(value) ? null : "media.preloadMetered: full, lean or covers");
         core.settings().declare(REMOVE_FINISHED, SettingsRegistry.Type.BOOLEAN, false, null);
         core.settings().declare(REMOVE_FINISHED_AFTER, SettingsRegistry.Type.INTEGER, 1440, SettingsRegistry.range(1, 100_000));
         core.settings().declare(AUTO_KEEP, SettingsRegistry.Type.BOOLEAN, true, null);
@@ -577,7 +591,12 @@ public final class MediaServiceCapability implements Capability {
             }
             if ("playerRules".equals(op)) {
                 return new Outcome(200, Replies.ok().put("crossfadeSec", (Integer) core.settings().get(CROSSFADE_SEC))
-                        .put("videoBackground", (String) core.settings().get(VIDEO_BACKGROUND)));
+                        .put("videoBackground", (String) core.settings().get(VIDEO_BACKGROUND))
+                        .put("preloadMusic", (Integer) core.settings().get(PRELOAD_MUSIC))
+                        .put("preloadLongFormMin", (Integer) core.settings().get(PRELOAD_LONG_FORM_MIN))
+                        .put("preloadVideoSec", (Integer) core.settings().get(PRELOAD_VIDEO_SEC))
+                        .put("preloadCacheMb", (Integer) core.settings().get(PRELOAD_CACHE_MB))
+                        .put("preloadMetered", (String) core.settings().get(PRELOAD_METERED)));
             }
             if ("downloadRules".equals(op)) {
                 return new Outcome(200, Replies.ok().put("capMb", (Integer) core.settings().get(DOWNLOAD_CAP_MB))

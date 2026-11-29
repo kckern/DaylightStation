@@ -150,21 +150,29 @@ public class DaylightMediaService extends MediaLibraryService {
         fetchLevel(id, true);
     }
 
-    /** The next item's level and cover, fetched now so both are in hand when it starts. */
+    /**
+     * The window ahead, prepared now (Preloader): the next items' covers, the start of their
+     * sound (whole songs), and their loudness levels, so Next and a natural change need no
+     * round trip. Recomputed at every change of item, queue, shuffle or repeat; what fell out
+     * of the window is cancelled.
+     */
     private void prefetchNext() {
         ExoPlayer p = player;
-        if (p == null) return;
-        int next = p.getNextMediaItemIndex();
-        if (next == C.INDEX_UNSET || next < 0 || next >= p.getMediaItemCount()) return;
-        MediaItem item = p.getMediaItemAt(next);
-        if (item.mediaId != null && item.mediaId.indexOf(':') > 0 && !levels.containsKey(item.mediaId)) fetchLevel(item.mediaId, false);
-        Uri art = item.mediaMetadata.artworkUri;
-        ExecutorService pool = io;
-        // Now playing's size: its cover is drawn from memory the moment the track changes (or a swipe shows it).
-        if (art != null && pool != null && PlaylistArtwork.cached(art.toString(), 900) == null) {
-            try { pool.execute(() -> PlaylistArtwork.load(art.toString(), 900)); } catch (RuntimeException stopping) { /* going */ }
+        if (p == null || preloader == null) return;
+        preloader.plan(p, this::prefetchNext);
+        // Levels for the tracks ahead (one small ask each, remembered per item).
+        if (p.getCurrentMediaItemIndex() < 0) return;
+        for (int next : PreloadPlan.order(p.getCurrentMediaItemIndex(), Preloader.nextOf(p),
+                Math.max(1, preloader.limits().musicCount), p.getMediaItemCount())) {
+            MediaItem item = p.getMediaItemAt(next);
+            if (item.mediaId != null && item.mediaId.indexOf(':') > 0 && !levels.containsKey(item.mediaId)) fetchLevel(item.mediaId, false);
         }
     }
+
+    /** The queue's preloader (one per process; the screen remote uses its covers). */
+    private Preloader preloader;
+    /** Hit or miss and tap to sound, per transition (PreloadMeter). Main thread. */
+    private final PreloadMeter meter = new PreloadMeter();
 
     private final java.util.Set<String> levelsAsked = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -383,6 +391,7 @@ public class DaylightMediaService extends MediaLibraryService {
                         androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder),
                         info -> info.softwareOnly, preferSoftwareDecoders));
         VideoHeal.publish(videoLadder);
+        preloader = Preloader.get(this);
         PayloadMedia.meteredLink = () -> {
             try { return KeepStore.get(this).meteredNow(); } catch (RuntimeException noStore) { return false; }
         };
@@ -410,6 +419,7 @@ public class DaylightMediaService extends MediaLibraryService {
         io.execute(() -> {
             try {
                 org.json.JSONObject rules = new org.json.JSONObject(media.playerRules(5000));
+                if (rules.optBoolean("ok", false)) Preloader.remember(this, rules);
                 if (rules.optBoolean("ok", false) && rules.has("crossfadeSec")) {
                     CrossfadeEngine.rememberDefault(this, rules.optInt("crossfadeSec", Crossfade.DEFAULT_SEC));
                 }
@@ -445,11 +455,21 @@ public class DaylightMediaService extends MediaLibraryService {
                 level(item);
                 loadChapters(item);
                 recovery.moved();
+                // Measured from the tap (or the natural change) to sound: how ready the item was now.
+                meter.transition(item == null ? "" : item.mediaId,
+                        reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+                        preloader.readiness(item), Preloader.coverReady(item), SystemClock.elapsedRealtime());
+                preloader.itemChanged();
                 prefetchNext();
                 warmPlaylistItem(item);
             }
 
+            @Override public void onShuffleModeEnabledChanged(boolean on) { prefetchNext(); }
+
+            @Override public void onRepeatModeChanged(int mode) { prefetchNext(); }
+
             @Override public void onPlaybackStateChanged(int state) {
+                preloader.playing(player.isPlaying(), state);
                 if (state == Player.STATE_ENDED) stopPlexSessions(plexSessions.all());
                 else if (state == Player.STATE_READY) observePlexSession();
             }
@@ -505,7 +525,11 @@ public class DaylightMediaService extends MediaLibraryService {
 
             @Override public void onIsPlayingChanged(boolean playing) {
                 if (playing) videoLadder.onPlaying(); else videoLadder.onNotPlaying();
+                preloader.playing(playing, player.getPlaybackState());
                 if (playing) {
+                    MediaItem now = player.getCurrentMediaItem();
+                    PreloadMeter.Record measured = meter.playing(now == null ? "" : now.mediaId, SystemClock.elapsedRealtime());
+                    if (measured != null) Preloader.report(DaylightMediaService.this, Preloader.kindOf(now), measured);
                     // The moment sound starts, for the tap-to-sound budget (compare with the tap's own log line).
                     Log.i(TAG, "playing " + (player.getCurrentMediaItem() == null ? "" : player.getCurrentMediaItem().mediaId)
                             + " at " + SystemClock.elapsedRealtime());
@@ -575,12 +599,18 @@ public class DaylightMediaService extends MediaLibraryService {
             @Override public void seekToNextMediaItem() { if (!skip("next-item", true)) crossfade.cut(() -> super.seekToNextMediaItem(), videoNow()); }
             @Override public void seekToPrevious() { if (!skip("previous", false)) crossfade.cut(() -> super.seekToPrevious(), videoNow()); }
             @Override public void seekToPreviousMediaItem() { if (!skip("previous-item", false)) crossfade.cut(() -> super.seekToPreviousMediaItem(), videoNow()); }
+            // A queue row tapped: measured from the tap like Next (PreloadMeter).
+            @Override public void seekTo(int mediaItemIndex, long positionMs) {
+                if (mediaItemIndex != player.getCurrentMediaItemIndex()) meter.tap("row", SystemClock.elapsedRealtime());
+                super.seekTo(mediaItemIndex, positionMs);
+            }
             @Override public void seekBack() { Log.i(TAG, "transport back-10"); super.seekBack(); }
             @Override public void seekForward() { Log.i(TAG, "transport forward-10"); super.seekForward(); }
 
             /** True when a skip was turned into a 10s jump. Every skip is logged: it is how a car's wheel buttons show up. */
             private boolean skip(String kind, boolean forward) {
                 boolean jump = longForm();
+                if (!jump) meter.tap(kind, SystemClock.elapsedRealtime());
                 Log.i(TAG, "transport " + kind + (jump ? (forward ? " -> forward-10" : " -> back-10") : " -> track"));
                 if (!jump) return false;
                 if (forward) player.seekForward(); else player.seekBack();
@@ -900,6 +930,7 @@ public class DaylightMediaService extends MediaLibraryService {
         updateTrackArtwork(null, null);
         clearListener();
         if (crossfade != null) { crossfade.release(); crossfade = null; }
+        if (preloader != null) preloader.stop();
         if (queue != null) queue.release();
         if (events != null) { events.detach(); events = null; }
         if (callback != null) { callback.sleep.release(); callback = null; }
@@ -917,12 +948,15 @@ public class DaylightMediaService extends MediaLibraryService {
      * player still streams: a keep failure never stops playback.
      */
     private androidx.media3.datasource.DataSource.Factory playbackSource() {
+        // Kept copy, then what the preloader prepared (its own bounded cache), then the network.
+        Preloader pre = Preloader.get(this);
+        androidx.media3.datasource.DataSource.Factory ahead = pre.readThrough(pre.network());
         try {
-            return KeepStore.get(this).playback();
+            return KeepStore.get(this).playback(ahead);
         } catch (RuntimeException broken) {
             android.util.Log.w("Daylight-Media", "keep: the download store did not open; streaming only ("
                     + broken.getClass().getSimpleName() + ")");
-            return new androidx.media3.datasource.DefaultDataSource.Factory(this);
+            return ahead;
         }
     }
 

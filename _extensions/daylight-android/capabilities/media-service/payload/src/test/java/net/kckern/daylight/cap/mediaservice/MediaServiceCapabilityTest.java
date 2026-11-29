@@ -82,6 +82,24 @@ public class MediaServiceCapabilityTest {
         assertEquals("p:plex:11", browse("recent", 0, 50).getJSONArray("items").getJSONObject(0).getString("id"));
     }
 
+    @Test public void thePlayerRulesCarryThePreloadLimits() throws Exception {
+        JSONObject d = cap.call(new JSONObject().put("op", "playerRules")).body;
+        assertEquals(5, d.getInt("preloadMusic"));
+        assertEquals(3, d.getInt("preloadLongFormMin"));
+        assertEquals(30, d.getInt("preloadVideoSec"));
+        assertEquals(512, d.getInt("preloadCacheMb"));
+        assertEquals("full", d.getString("preloadMetered"));
+        core.settings().set("media.preloadMusic", 8);
+        core.settings().set("media.preloadMetered", "covers");
+        d = cap.call(new JSONObject().put("op", "playerRules")).body;
+        assertEquals(8, d.getInt("preloadMusic"));
+        assertEquals("covers", d.getString("preloadMetered"));
+        try { core.settings().set("media.preloadMetered", "always"); fail("the rule lets a bad value through"); }
+        catch (RuntimeException expected) { }
+        try { core.settings().set("media.preloadMusic", 50); fail("the range lets a bad value through"); }
+        catch (RuntimeException expected) { }
+    }
+
     @Test public void aLevelIsServedFromMemoryWhileItIsFreshAndWhenTheBackendIsOutOfReach() throws Exception {
         api.responses.put("recent 30", "{\"items\":[{\"contentId\":\"plex:11\",\"title\":\"So What\",\"type\":\"track\"}]}");
         browse("recent", 0, 50);

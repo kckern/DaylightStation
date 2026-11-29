@@ -1891,6 +1891,11 @@ public final class BrowseActivity extends Activity {
     /** Both neighbours' pages (and covers), fetched as this one opens: a swipe lands on a drawn page. */
     private void prefetchNeighbours() {
         if (!neighbours.pages()) return;
+        // The queue preloader's rules (Preloader): nothing with no network; the page and its cover
+        // but not its rows' covers when the data saver or low storage holds the preload to covers.
+        Preloader rules = Preloader.get(this);
+        if (!rules.neighboursAllowed()) return;
+        final boolean rows = rules.neighbourRowsAllowed();
         for (int d : new int[] { 1, -1 }) {
             Neighbours.Entry e = neighbours.at(d);
             if (e == null) continue;
@@ -1904,7 +1909,7 @@ public final class BrowseActivity extends Activity {
                             JSONArray items = a.optJSONArray("items");
                             prefs().edit().putString(key, items.toString()).apply();
                             // The first rows' covers too: the page lands drawn.
-                            for (int i = 0; i < items.length() && i < 8; i++) {
+                            for (int i = 0; rows && i < items.length() && i < 8; i++) {
                                 String u = items.optJSONObject(i) == null ? "" : items.optJSONObject(i).optString("artUrl", "");
                                 if (!u.isEmpty()) net.kckern.daylight.shellkit.PlaylistArtwork.load(u, 144);
                             }
