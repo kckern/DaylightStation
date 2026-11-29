@@ -545,6 +545,7 @@ export function ScreenRenderer({ screenId: propScreenId }) {
             outputCeiling={config.volume?.outputCeiling}
             curveExponent={config.volume?.curveExponent}
             curve={config.volume?.curve}
+            rangeDb={config.volume?.rangeDb}
             fixed={config.volume?.fixed}
           >
             <MasterVolumeToast />

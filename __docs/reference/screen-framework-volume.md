@@ -46,6 +46,10 @@ Props (all optional):
 | `defaultMaster` | `0.5` | Initial master used when no value is stored in localStorage (and the only value in `fixed` mode) |
 | `stepSize` | `0.1` | Delta per vol-up / vol-down action |
 | `fixed` | `false` | If `true`: lock master at `defaultMaster`, skip localStorage, and make `setMaster` / `step` / `toggleMute` no-ops |
+| `rangeDb` | none | A decibel dial: the master maps to gain `10^(-(1 - master) * rangeDb / 20)`, so every step is the same loudness change (40 dB with a 0.1 step: 4 dB a press, lowest step -36 dB, 0 is silent, 1 is full). Wins over `curve` and `curveExponent`. The office and the Portal use `rangeDb: 40` |
+| `curve` | none | `{ in, out }` control points, piecewise linear. Uneven in dB (a 0 / 0.5→0.1 / 1 knee jumps 9 dB at the knee); prefer `rangeDb` |
+| `curveExponent` | `1` | `master ** curveExponent` when neither `rangeDb` nor `curve` is set (1 = linear) |
+| `outputCeiling` | `1` | Multiplies the shaped gain: caps the loudest output |
 
 In the default (non-fixed) mode:
 
@@ -60,8 +64,9 @@ Optional `volume:` block in `data/household/screens/{screen}.yml`:
 ```yaml
 # Office — software master is the volume knob (numpad steps it, persisted)
 volume:
-  defaultMaster: 0.5      # initial value on a fresh screen (overridden by localStorage)
+  defaultMaster: 0.5      # initial value on a fresh screen (overridden by localStorage); -20 dB on a 40 dB dial
   stepSize: 0.1           # how much each vol-up / vol-down moves the master
+  rangeDb: 40             # a decibel dial: every press is the same loudness change (4 dB)
 
 # Living room — TV remote drives hardware volume via HDMI-CEC, so the
 # software master is locked at 100% and nothing scales the audio in software

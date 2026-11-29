@@ -357,6 +357,19 @@ describe('ScreenVolumeProvider', () => {
     });
   });
 
+  describe('rangeDb (a decibel dial)', () => {
+    it('maps the dial to equal dB steps and wins over a curve', () => {
+      const onValue = vi.fn();
+      render(
+        <ScreenVolumeProvider defaultMaster={0.5} rangeDb={40} curve={[{ in: 0, out: 0 }, { in: 0.5, out: 0.1 }, { in: 1, out: 1 }]}>
+          <Probe onValue={onValue} />
+        </ScreenVolumeProvider>
+      );
+      // 0.5 on a 40 dB dial is -20 dB: 10^(-1) = 0.1
+      expect(onValue.mock.calls.at(-1)[0].effectiveMaster).toBeCloseTo(0.1, 3);
+    });
+  });
+
   describe('curveExponent', () => {
     it('exposes effectiveMaster = master ** curveExponent when ceiling = 1', () => {
       const onValue = vi.fn();

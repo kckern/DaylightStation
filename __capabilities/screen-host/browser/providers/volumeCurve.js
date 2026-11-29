@@ -29,4 +29,21 @@ export function volumeCurve(master, curve) {
   return clampUnit(last.out);
 }
 
+/**
+ * A decibel dial: equal loudness steps. master 1 is 0 dB (full), master 0 is silent, and each step in between is the
+ * same number of dB: gain = 10^(-(1 - master) * rangeDb / 20). With rangeDb 40 and a 0.1 step, every press is 4 dB
+ * and the lowest step is -36 dB. A dial is heard logarithmically; a linear or piecewise-linear one has uneven steps.
+ * @param {number} master  [0,1]
+ * @param {number} rangeDb  dB between the lowest non-silent end of the dial and full (e.g. 40)
+ * @returns {number} gain [0,1]
+ */
+export function decibelGain(master, rangeDb) {
+  const n = Number(master);
+  const m = Number.isFinite(n) ? clampUnit(n) : 0;
+  const range = Number(rangeDb);
+  if (m <= 0) return 0;
+  if (!Number.isFinite(range) || range <= 0) return m;
+  return clampUnit(10 ** (-(1 - m) * range / 20));
+}
+
 export default volumeCurve;
