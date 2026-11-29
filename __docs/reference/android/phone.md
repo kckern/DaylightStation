@@ -3556,18 +3556,55 @@ says the picture is provisional (`ShareUpgrade`, pure; drawn by `NowPlayingActiv
 - **On this phone.** The job is asked every 3 s (`share-status`, the same `/share/jobs/<job>`) while
   it could show. The picture is inset (`UpgradeInset`): scaled to 88% (6% of the width each side) on
   black, lifted so most of the freed height is under the picture, where the mark sits. When the job
-  reads `fileReady`, the swap: the same item is asked again at its place (`p:share:<job>`, which home
-  now answers with the file), paused stays paused; once the player is ready on the file (or 8 s), the
-  picture grows back to full-bleed in 300 ms and the mark fades. The inset covers the reload's cut. A
-  stream that failed to play is replaced by the file the same way. The phone never swaps a playlist
-  item (its media route hands it the stream or the file once), so a playlist item on this phone shows
-  no mark. In fullscreen the mark moves into the fullscreen layer with the picture.
+  reads `fileReady`, the swap is seamless (shell 278, below); the picture grows back to full-bleed in
+  300 ms as the file takes over and the mark fades. A stream that failed to play (an error on the
+  stream) is replaced by the file the same way. The phone never swaps a playlist item (its media route
+  hands it the stream or the file once), so a playlist item on this phone shows no mark. In fullscreen
+  the mark moves into the fullscreen layer with the picture; the small window shows neither mark nor
+  inset.
+- **The seamless swap (shell 278; the owner: "should be seamless, no spinner").** No reload, no new
+  item (`SeamlessUpgrade`, in the media service; reached from Now playing through
+  `DaylightMediaService.upgradeShare`):
+  1. The share's own item is resolved again (`p:share:<job>`: home answers the file now) and the file
+     is prepared in a second ExoPlayer, muted and with no picture (a cache key of its own,
+     `<key>#file`), 1.5 s ahead of the playing stream (`SwapTiming.LEAD_MS`), while the stream plays on.
+     Paused, or a stream that is not moving, the file is prepared at the stream's own place.
+  2. When the stream reaches that place, the file's player starts there, still muted and with no
+     picture, and 300 ms later (`WARM_MS`, both moving together) takes over in one main-thread step:
+     Now playing's surface moves to it, its volume becomes the main player's (loudness level, sleep
+     fade), it takes audio focus and the noisy-headphones pause, and the stream's player pauses. A
+     paused share hands over at once and stays paused. A stream that runs past the place is met again
+     further on.
+  3. From then the file's player presents in the session player's place (`QueuePlayer.bridgeTo`): the
+     controllers' listeners (the session, the notification, the lock screen, the car) move to it
+     through `BridgeListener`, which passes on playback only (state, play/pause, position jumps,
+     speed, volume, errors, the picture), never items or timelines; the session's getters and transport
+     commands go to it; and the state is announced once (`QueuePlayer.announcePlayback`), so a
+     controller that last heard a failed stream reads the file playing. The item, the timeline, the
+     queue, the preload and progress stay the real player's: nobody sees a new item. The media service's
+     own listeners on the real player ignore it meanwhile (its error ladder and retries do not run under
+     the file; the bar's note follows the file).
+  4. Anything else to play (a new source, another item, a previous item, Stop, Clear) ends the bridge:
+     the file's player is released, the surface goes back, the real player is the one again. The file's
+     player failing hands back to the stream at its place.
+  5. Not ready within 15 s (`SwapTiming.BUDGET_MS`), home not answering, or the item gone: the stream
+     stays, the mark and the inset stay, and the job is asked again in 30 s (`ShareUpgrade.RETRY_MS`);
+     its next `fileReady` swaps again.
+  Measured on the emulator (2026-11-28): playing, `gapMs` 98 (warm) and 117 (not warm) from the
+  hand-over to the file's first frame on the surface, `jumpMs` 62 and -10 (the stream against the
+  file at the hand-over); paused, `jumpMs` 0, still paused, first frame 803 ms later. The emulator's
+  decoder takes the new surface by `setOutputSurface` with no new codec. No spinner: the session never
+  reports buffering. During the gap the surface should keep the stream's last frame (a short hold, not
+  a blank); that was not checked frame by frame.
 - **No mark** when no upgrade is coming: the file ready before playback, a download-first share, a
   stream after a failed fetch (`quickstart` false), the stream as tall as the file (`streamHeight >=
   fileHeight`, both known), or the background fetch failed or was cancelled (the mark goes, no
   failure is shown).
 - **Logs** (UiTelemetry, screen `NowPlaying`): `share.upgrade.shown {item, percent, inset}`,
-  `share.upgrade.swap {item, positionMs, paused}` (`share.upgrade.swap-skipped {item, why}`), and
+  `share.upgrade.swap {item, how, gapMs, jumpMs, positionMs, paused, preparedMs}` (`how`:
+  `bridge-player-warm`, `bridge-player` (paused), `bridge-player-no-surface` (no picture attached), or
+  `already-file`), `share.upgrade.swap-skipped {item, why, retryMs, waitedMs}` (`why`: `not-ready`,
+  `unreachable`, `not-resolved`, `moved`, `file-error`, `busy`, `no-service`, `not-a-share`), and
   `share.upgrade.cleared {item, reason, shownMs}`, the reason one of `file-ready`, `screen-swapped`,
   `moved`, `gone`, `failed`, `fetch-failed`, `fetch-cancelled`, `stream-as-tall-as-file`. `item` is the
   job, or `<playlist>:<index>`.

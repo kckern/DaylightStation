@@ -131,7 +131,21 @@ final class ShareUpgrade {
         return Event.NONE;
     }
 
-    /** The swap was made (the item reloaded at its place, on the file): the mark goes. */
+    /** After a swap that could not be made (the file not ready in time), the next try. */
+    static final long RETRY_MS = 30_000;
+
+    /**
+     * The swap could not be made (the file was not ready in time, home did not answer): the stream plays on, the mark
+     * and the inset stay, and the job is asked again in {@link #RETRY_MS}; its next "file ready" answer swaps again.
+     */
+    void swapFailed(long now) {
+        if (!swapping) return;
+        swapping = false;
+        done = false;
+        nextAskAt = now + RETRY_MS;
+    }
+
+    /** The swap was made (the file presents at the same place): the mark goes. */
     Event swapped(long now) {
         if (!swapping) return Event.NONE;
         swapping = false;
