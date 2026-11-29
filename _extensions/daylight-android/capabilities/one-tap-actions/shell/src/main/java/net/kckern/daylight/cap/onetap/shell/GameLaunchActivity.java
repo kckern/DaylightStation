@@ -44,19 +44,29 @@ public final class GameLaunchActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        boolean waiting = false;
         try {
-            launch(getIntent());
+            waiting = launch(getIntent());
         } catch (RuntimeException notStarted) {
-            android.util.Log.w("DaylightGame", "game not started", notStarted);
-            Toast.makeText(this, "Could not start the game: RetroArch did not open", Toast.LENGTH_LONG).show();
+            notStarted(notStarted);
         }
+        if (!waiting) done();
+    }
+
+    private void done() {
         finish();
         overridePendingTransition(0, 0);
     }
 
-    private void launch(Intent from) {
+    private void notStarted(RuntimeException e) {
+        android.util.Log.w("DaylightGame", "game not started", e);
+        Toast.makeText(this, "Could not start the game: RetroArch did not open", Toast.LENGTH_LONG).show();
+    }
+
+    /** True when the start waits on another game's RetroArch quitting; this activity finishes then. */
+    private boolean launch(Intent from) {
         String rom = from == null ? null : from.getStringExtra("ROM");
-        if (rom == null || rom.isEmpty()) return;
+        if (rom == null || rom.isEmpty()) return false;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean sameGame = sameGame(prefs.getString(LAST, null), rom);
         String named = retroArchFor(from.getStringExtra("LIBRETRO"));
@@ -66,7 +76,7 @@ public final class GameLaunchActivity extends Activity {
         }
         if (retroArch == null) {
             Toast.makeText(this, "RetroArch is not installed", Toast.LENGTH_LONG).show();
-            return;
+            return false;
         }
         Intent game = new Intent(Intent.ACTION_MAIN).setClassName(retroArch, GAME_ACTIVITY);
         for (String key : EXTRAS) {
@@ -80,19 +90,36 @@ public final class GameLaunchActivity extends Activity {
         if (sameGame) {
             // Back to where it was left; a RetroArch no longer running starts it again from the extras.
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        } else {
+            startActivity(game);
+            prefs.edit().putString(LAST, rom).apply();
+            return false;
+        }
+        // Another game may be open: RetroArch ignores a new game while one runs, so it is asked
+        // to quit first (its command port, which home's config opens; quitting writes the
+        // battery save), and, where Android still allows it (up to Android 13), its process
+        // is ended too. Off the main thread: the quit takes up to a few seconds.
+        final String pkg = retroArch;
+        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        new Thread(() -> {
+            boolean quit = RetroArchCommand.quitAndWait(RetroArchCommand.PORT, 4000);
             ActivityManager am = getSystemService(ActivityManager.class);
-            // Where this app may not end another app's process (a refusal, not a game left running),
-            // the start goes ahead; CLEAR_TASK still replaces the game shown.
             try {
-                if (am != null) am.killBackgroundProcesses(retroArch);
+                if (am != null) am.killBackgroundProcesses(pkg);
             } catch (RuntimeException refused) {
                 android.util.Log.w("DaylightGame", "RetroArch in the background not ended", refused);
             }
-            game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        }
-        startActivity(game);
-        prefs.edit().putString(LAST, rom).apply();
+            android.util.Log.i("DaylightGame", "starting " + new java.io.File(rom).getName() + (quit ? " after the open game quit" : ""));
+            runOnUiThread(() -> {
+                try {
+                    startActivity(game);
+                    prefs.edit().putString(LAST, rom).apply();
+                } catch (RuntimeException e) {
+                    notStarted(e);
+                }
+                done();
+            });
+        }, "Daylight-game-switch").start();
+        return true;
     }
 
     /**
