@@ -120,6 +120,11 @@ public class DesignSystemTest {
         assertEquals(AdaptiveSheet.Form.BOTTOM_CAPPED, AdaptiveSheet.formFor(WindowClass.MEDIUM));
         assertEquals(AdaptiveSheet.Form.DIALOG, AdaptiveSheet.formFor(WindowClass.EXPANDED));
         assertEquals(AdaptiveSheet.Form.DIALOG, AdaptiveSheet.formFor(WindowClass.LARGE));
+        // An anchored menu stays a card over its control up to MEDIUM; wider, it is the 560 dp dialog.
+        assertEquals(AdaptiveSheet.Form.CARD, AdaptiveSheet.shownAs(AdaptiveSheet.Form.CARD, 800));
+        assertEquals(AdaptiveSheet.Form.DIALOG, AdaptiveSheet.shownAs(AdaptiveSheet.Form.CARD, 960));
+        assertEquals(AdaptiveSheet.Form.DIALOG, AdaptiveSheet.shownAs(AdaptiveSheet.Form.CARD, 1280));
+        assertEquals(AdaptiveSheet.Form.BOTTOM, AdaptiveSheet.shownAs(AdaptiveSheet.Form.BOTTOM, 1280));
         assertEquals(-1, AdaptiveSheet.widthDp(AdaptiveSheet.Form.BOTTOM, 411));
         assertEquals(640, AdaptiveSheet.widthDp(AdaptiveSheet.Form.BOTTOM_CAPPED, 800));
         assertEquals(600, AdaptiveSheet.widthDp(AdaptiveSheet.Form.BOTTOM_CAPPED, 600));

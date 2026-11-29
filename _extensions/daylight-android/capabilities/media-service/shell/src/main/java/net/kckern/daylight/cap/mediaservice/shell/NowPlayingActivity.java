@@ -43,16 +43,20 @@ import androidx.media3.session.SessionToken;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import net.kckern.daylight.shellkit.Buttons;
 import net.kckern.daylight.shellkit.CoverColor;
 import net.kckern.daylight.shellkit.CoverFace;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
+import net.kckern.daylight.shellkit.ListItem;
 import net.kckern.daylight.shellkit.NowPlayingNote;
 import net.kckern.daylight.shellkit.ShareHandoff;
 import net.kckern.daylight.shellkit.PayloadReady;
 import net.kckern.daylight.shellkit.PlaylistArtwork;
+import net.kckern.daylight.shellkit.Space;
 import net.kckern.daylight.shellkit.ThemeColors;
 import net.kckern.daylight.shellkit.UiTelemetry;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -262,6 +266,13 @@ public class NowPlayingActivity extends Activity {
     private LinearLayout player, pad;
     /** Under the stage: the seek bar, names, transport and icon row (gone while the queue is open). */
     private LinearLayout deck;
+    /**
+     * The supporting pane of a wide window (EXPANDED and up, the cover stage): the deck, or the
+     * queue's strip, beside the stage instead of under it (NowPlayingPanes). Empty otherwise.
+     */
+    private LinearLayout side;
+    /** The stage and the deck side by side (NowPlayingPanes.twoPane). */
+    private boolean twoPane;
     /** The queue's strip: progress, the item, play/pause, next, and the queue button to close it. */
     private LinearLayout strip;
     private android.widget.ProgressBar stripProgress;
@@ -1083,7 +1094,64 @@ public class NowPlayingActivity extends Activity {
         applyTheme();
         note("player.configuration", "landscape", isLandscape());
         applyLayout();
+        applyPanes();
         render();
+    }
+
+    /**
+     * The window's arrangement (NowPlayingPanes): one column up to MEDIUM, no wider than 720 dp and
+     * centred between the window class's margins; from EXPANDED up the stage and the deck side by
+     * side. Only for the cover stage: fullscreen, the small window and the controls over a picture
+     * keep the column as applyMode sets it. Moves only the deck and the strip, between the column
+     * and the supporting pane; called from applyMode (before its own layout of the deck) and on
+     * every configuration change, so a resize that keeps the mode re-arranges too.
+     */
+    private void applyPanes() {
+        if (root == null || side == null) return;
+        Configuration cfg = getResources().getConfiguration();
+        int windowDp = cfg.screenWidthDp;
+        WindowClass wc = WindowClass.of(windowDp);
+        boolean portraitStage = layoutMode == VideoLayout.Mode.PORTRAIT_STAGE && !inPip;
+        boolean want = NowPlayingPanes.twoPane(wc, portraitStage);
+        int sideDp = NowPlayingPanes.sideDp(windowDp, wc, want);
+        if (portraitStage) col.setPadding(dp(sideDp), dp(Space.XS), dp(sideDp), dp(Space.M));
+        if (want != twoPane) {
+            twoPane = want;
+            note("player.panes", "two", want, "windowDp", windowDp, "class", wc.name().toLowerCase(Locale.ROOT));
+            LinearLayout.LayoutParams stripLp = (LinearLayout.LayoutParams) strip.getLayoutParams();
+            ((ViewGroup) deck.getParent()).removeView(deck);
+            ((ViewGroup) strip.getParent()).removeView(strip);
+            if (want) {
+                player.setOrientation(LinearLayout.HORIZONTAL);
+                player.setGravity(Gravity.CENTER_VERTICAL);
+                stageBox.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1));
+                side.addView(deck, new LinearLayout.LayoutParams(-1, -2));
+                side.addView(strip, stripLp);
+                player.addView(side, new LinearLayout.LayoutParams(0, -1));
+            } else {
+                player.removeView(side);
+                player.setOrientation(LinearLayout.VERTICAL);
+                player.setGravity(Gravity.NO_GRAVITY);
+                stageBox.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
+                player.addView(deck, new LinearLayout.LayoutParams(-1, -2));
+                player.addView(strip, stripLp);
+            }
+            if (!layoutMode.hidesAllChrome()) {
+                QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, twoPane);
+                deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
+                strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
+            }
+        }
+        if (twoPane) {
+            // The supporting pane a column wide, the class's gutter between it and the stage.
+            LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) side.getLayoutParams();
+            int width = dp(NowPlayingPanes.supportingDp(windowDp - 2 * sideDp)), gap = dp(wc.gutterDp());
+            if (slp.width != width || slp.getMarginStart() != gap) {
+                slp.width = width;
+                slp.setMarginStart(gap);
+                side.setLayoutParams(slp);
+            }
+        }
     }
 
     /** Picks the stage's geometry for the window and applies it when it changed. Main thread; every render. */
@@ -1162,18 +1230,23 @@ public class NowPlayingActivity extends Activity {
         VideoLayout.Mode m = layoutMode;
         note("player.video-layout", "mode", m.name().toLowerCase(Locale.ROOT));
         boolean full = m != VideoLayout.Mode.PORTRAIT_STAGE;
+        // One column or two panes first: the deck is back in the column before it is laid over a picture.
+        applyPanes();
         hideSystemBars(m.immersive());
         blackout.setVisibility(full ? View.VISIBLE : View.GONE);
         setFullscreenLayer(m == VideoLayout.Mode.LANDSCAPE_FULL && !remote());
         topBar.setVisibility(m.hidesAllChrome() ? View.GONE : View.VISIBLE);
         if (m.hidesAllChrome()) { deck.setVisibility(View.GONE); strip.setVisibility(View.GONE); }
         else {
-            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE);
+            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, twoPane);
             deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
             strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         }
-        int side = m == VideoLayout.Mode.PIP ? 0 : full ? dp(24) : dp(20);
-        col.setPadding(side, full ? 0 : dp(4), side, full ? 0 : dp(12));
+        // The cover stage's margins are the window class's (applyPanes); over a picture 24 dp, none in the small window.
+        if (full) {
+            int inset = m == VideoLayout.Mode.PIP ? 0 : dp(Space.XL);
+            col.setPadding(inset, 0, inset, 0);
+        }
         // The deck over the bottom of the picture: its own height pulled back out of the stage's.
         LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deck.getLayoutParams();
         LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) topBar.getLayoutParams();
@@ -1192,15 +1265,15 @@ public class NowPlayingActivity extends Activity {
         player.setLayoutParams(plp);
         topBar.setLayoutParams(tlp);
         View seekRow = deck.getChildAt(0);
-        ((LinearLayout.LayoutParams) seekRow.getLayoutParams()).topMargin = over ? dp(4) : dp(16);
-        ((LinearLayout.LayoutParams) transport.getLayoutParams()).topMargin = over ? dp(2) : dp(16);
-        ((LinearLayout.LayoutParams) bottom.getLayoutParams()).topMargin = over ? 0 : dp(12);
+        ((LinearLayout.LayoutParams) seekRow.getLayoutParams()).topMargin = over ? dp(Space.XS) : dp(Space.L);
+        ((LinearLayout.LayoutParams) transport.getLayoutParams()).topMargin = over ? 0 : dp(Space.L);
+        ((LinearLayout.LayoutParams) bottom.getLayoutParams()).topMargin = over ? 0 : dp(Space.M);
         restyleOverlay();
         overlayShown = true;
         for (View v : new View[] { deck, topBar, fullscreenButton }) { v.animate().cancel(); v.setAlpha(1f); }
         // The deck's own height is not known in the new window until it has been laid out once (deckFit): no flash before.
         if (over) { deckFitted = false; deck.setAlpha(0f); }
-        if (!m.hidesAllChrome() && !(stage == Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
+        if (!m.hidesAllChrome() && (twoPane || stage != Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
         if (!over) main.removeCallbacks(hideOverlay);
         hidePosted = false;
         artFrame.setBackground(null);
@@ -2745,8 +2818,9 @@ public class NowPlayingActivity extends Activity {
         crossfade(artFrame, s == Stage.ART);
         crossfade(lyricsView, s == Stage.LYRICS);
         crossfade(queueBox, s == Stage.QUEUE);
-        // The queue has the whole stage: the deck gives way to the strip, and comes back when it closes.
-        QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE);
+        // The queue has the whole stage: the deck gives way to the strip, and comes back when it closes
+        // (in two panes the deck stays beside it).
+        QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE, twoPane);
         deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
         strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         if (s == Stage.LYRICS) lyricsCover.setImageDrawable(art.getDrawable());
@@ -2884,21 +2958,16 @@ public class NowPlayingActivity extends Activity {
         for (int i = 0; i < chapters.count(); i++) {
             final int index = i;
             boolean now = i == current;
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(48));
-            row.setBackground(theme.pressable(null));
+            // A flat one-line ListItem: the number leading, the name, the length trailing; a numbered
+            // list stays at 48 dp a line (as Browse's parts do), the current one in the accent.
             TextView num = theme.text(this, String.valueOf(i + 1), Type.LABEL, now ? theme.primary : theme.inkMuted, now);
-            num.setGravity(Gravity.END);
-            row.addView(num, new LinearLayout.LayoutParams(dp(32), -2));
+            num.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             String name = chapters.nameOf(i);
-            TextView label = theme.text(this, name.isEmpty() ? "Chapter " + (i + 1) : name, Type.BODY, now ? theme.primary : theme.ink, now);
-            label.setMaxLines(1);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setPaddingRelative(dp(12), 0, dp(8), 0);
-            row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(theme.text(this, chapters.lengthOf(i), Type.LABEL, theme.inkMuted, false));
-            row.setContentDescription((now ? "Playing: " : "Go to ") + (name.isEmpty() ? "chapter " + (i + 1) : name));
+            ListItem row = new ListItem(this, theme).leading(num, 32).headline(name.isEmpty() ? "Chapter " + (i + 1) : name)
+                    .trailing(theme.text(this, chapters.lengthOf(i), Type.LABEL, theme.inkMuted, false));
+            theme.style(row.headlineView(), Type.BODY, now ? theme.primary : theme.ink, now);
+            row.setMinimumHeight(dp(48));
+            row.describe((now ? "Playing: " : "Go to ") + (name.isEmpty() ? "chapter " + (i + 1) : name));
             UiTelemetry.tag(row, "chapters.row");
             row.setOnClickListener(v -> {
                 if (controller == null) return;
@@ -2989,22 +3058,23 @@ public class NowPlayingActivity extends Activity {
                 "Its own menu, with the phone as the remote", "start.browse", () -> showPad(true), null));
     }
 
+    /** The start panel's covers: a two-line item's 56 dp image (M3; Browse's rows). */
+    private static final int START_COVER_DP = 56;
+
     private static String contentOf(String mediaId) {
         return mediaId != null && mediaId.startsWith("c:") ? mediaId.substring(2) : mediaId == null ? "" : mediaId;
     }
 
+    /** A section heading over the start panel's rows, its words over the rows' words. */
     private TextView startHeading(String words) {
         TextView h = theme.text(this, words, Type.LABEL, theme.inkMuted, true);
-        h.setPadding(dp(4), dp(14), 0, dp(6));
+        h.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.L), dp(ListItem.FLAT_INSET_DP), dp(Space.XS));
+        if (android.os.Build.VERSION.SDK_INT >= 28) h.setAccessibilityHeading(true);   // API 28+; minSdk is 26
         return h;
     }
 
+    /** A start panel row: M3's two-line list item with a 56 dp cover (or the action's icon on a tile). */
     private View startRow(int icon, String title, String sub, String tag, Runnable tap, String art) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(60));
-        row.setPadding(dp(8), dp(6), dp(8), dp(6));
-        row.setBackground(theme.pressable(null));
         ImageView cover = new ImageView(this);
         cover.setScaleType(icon != 0 ? ImageView.ScaleType.CENTER_INSIDE : ImageView.ScaleType.CENTER_CROP);
         cover.setClipToOutline(true);
@@ -3012,30 +3082,17 @@ public class NowPlayingActivity extends Activity {
         if (icon != 0) {
             cover.setImageResource(icon);
             cover.setImageTintList(ColorStateList.valueOf(theme.ink));
-            cover.setPadding(dp(12), dp(12), dp(12), dp(12));
+            cover.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
         }
-        row.addView(cover, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        ListItem row = new ListItem(this, theme).leading(cover, START_COVER_DP).headline(title);
         Bitmap seenCover = art == null || art.isEmpty() ? null : PlaylistArtwork.cached(art, 144);
         if (seenCover != null) cover.setImageBitmap(seenCover);
         else if (art != null && !art.isEmpty() && io != null) io.execute(() -> {
             Bitmap b = net.kckern.daylight.shellkit.PlaylistArtwork.load(art, 144);
             if (b != null) main.post(() -> cover.setImageBitmap(b));
         });
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPaddingRelative(dp(12), 0, 0, 0);
-        TextView t = theme.text(this, title, Type.BODY, theme.ink, true);
-        t.setMaxLines(1);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(t);
-        if (!TextUtils.isEmpty(sub)) {
-            TextView s = theme.text(this, sub, Type.LABEL, theme.inkMuted, false);
-            s.setMaxLines(1);
-            s.setEllipsize(TextUtils.TruncateAt.END);
-            words.addView(s);
-        }
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        row.setContentDescription(title);
+        if (!TextUtils.isEmpty(sub)) row.supporting(sub, 1);
+        row.describe(title);
         UiTelemetry.tag(row, tag);
         row.setOnClickListener(v -> tap.run());
         return row;
@@ -3260,23 +3317,20 @@ public class NowPlayingActivity extends Activity {
 
     /** Off or a length; kept on this phone and wins over the household default. Songs only, never books. */
     private void chooseCrossfade() {
+        // A choice among lengths is a sheet (the design system: a bottom sheet on a phone, a dialog
+        // on a wide window), the chosen one checked as the Progress bar sheet does.
         int now = crossfadeSeconds();
-        String[] labels = new String[Crossfade.CHOICES.length];
-        int checked = -1;
-        for (int i = 0; i < labels.length; i++) {
-            labels[i] = crossfadeLabel(Crossfade.CHOICES[i]);
-            if (Crossfade.CHOICES[i] == now) checked = i;
+        net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "NowPlaying")
+                .heading("Crossfade between songs", "Kept on this phone");
+        for (int choice : Crossfade.CHOICES) {
+            final int sec = choice;
+            sheet.row(sec == now ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_check : net.kckern.daylight.shellkit.R.drawable.daylight_ic_tune,
+                    crossfadeLabel(sec), sec == now ? "Chosen" : null, () -> {
+                        getSharedPreferences(CrossfadeEngine.PREFS, MODE_PRIVATE).edit().putInt(CrossfadeEngine.KEY_CHOSEN, sec).apply();
+                        note("player.crossfade", "seconds", sec);
+                    });
         }
-        new AlertDialog.Builder(this, DaylightTheme.alert())
-                .setTitle("Crossfade between songs")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    int sec = Crossfade.CHOICES[which];
-                    getSharedPreferences(CrossfadeEngine.PREFS, MODE_PRIVATE).edit().putInt(CrossfadeEngine.KEY_CHOSEN, sec).apply();
-                    note("player.crossfade", "seconds", sec);
-                    d.dismiss();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        sheet.show();
     }
 
     private void chooseSleep() {
@@ -3590,7 +3644,8 @@ public class NowPlayingActivity extends Activity {
         root.addView(blackout, new FrameLayout.LayoutParams(-1, -1));
         col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(20), dp(4), dp(20), dp(12));
+        // The window class's margins, the column centred past 720 dp, or two panes (applyPanes, below).
+        col.setPadding(dp(Space.L), dp(Space.XS), dp(Space.L), dp(Space.M));
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
         fsLayer = new FullscreenLayer(this, new FullscreenLayer.Host() {
             @Override public MediaController controller() { return controller; }
@@ -3616,7 +3671,7 @@ public class NowPlayingActivity extends Activity {
         targetIcon = new ImageView(this);
         pick.addView(targetIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
         targetLabel = new TextView(this);
-        targetLabel.setPaddingRelative(dp(8), 0, dp(2), 0);
+        targetLabel.setPaddingRelative(dp(Space.S), 0, dp(Space.XS), 0);
         targetLabel.setMaxLines(1);
         targetLabel.setEllipsize(TextUtils.TruncateAt.END);
         pick.addView(targetLabel);
@@ -3648,8 +3703,11 @@ public class NowPlayingActivity extends Activity {
         pad.setVisibility(View.GONE);
         col.addView(pad, new LinearLayout.LayoutParams(-1, -2));
 
-        // The stage: the cover (swipe to skip), the lyrics or the queue.
+        // The stage: the cover (swipe to skip), the lyrics or the queue. Its lists reach into the page
+        // margin by a flat list item's padding (ListItem.FLAT_INSET_DP), so their words line up with
+        // the deck while a row's ripple runs to the window's edge on a phone: nothing clips them.
         stageBox = new FrameLayout(this);
+        stageBox.setClipChildren(false);
         stageBox.setMinimumHeight(dp(96));
         artFrame = new AspectFrame(this);
         // The frame is clipped to its rounded corners, so the surface behind the cover never shows a square corner.
@@ -3683,15 +3741,10 @@ public class NowPlayingActivity extends Activity {
         errorWords.setText("Couldn\u2019t play this video");
         errorWords.setTextColor(0xffffffff);
         errorWords.setGravity(Gravity.CENTER);
-        errorWords.setTextSize(16);
+        errorWords.setPadding(dp(Space.L), 0, dp(Space.L), 0);
         videoError.addView(errorWords);
-        errorRetry = new TextView(this);
-        errorRetry.setText("Try again");
-        errorRetry.setTextColor(0xffffffff);
-        errorRetry.setTypeface(errorRetry.getTypeface(), android.graphics.Typeface.BOLD);
-        errorRetry.setPaintFlags(errorRetry.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
-        errorRetry.setGravity(Gravity.CENTER);
-        errorRetry.setMinHeight(dp(48));
+        // A text button (Buttons.text), white over the picture's dark overlay (applyTheme).
+        errorRetry = Buttons.text(this, "Try again");
         errorRetry.setMinWidth(dp(96));
         errorRetry.setContentDescription("Try playing this video again");
         errorRetry.setOnClickListener(v -> retryVideo());
@@ -3702,19 +3755,19 @@ public class NowPlayingActivity extends Activity {
         fullscreenButton.setVisibility(View.GONE);
         UiTelemetry.tag(fullscreenButton, "video.fullscreen");
         FrameLayout.LayoutParams fsLp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
-        fsLp.setMargins(0, 0, dp(2), dp(2));
+        fsLp.setMargins(0, 0, dp(Space.XS), dp(Space.XS));
         artFrame.addView(fullscreenButton, fsLp);
         lyricsBadge = new TextView(this);
         lyricsBadge.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.daylight_np_lyrics, 0, 0, 0);
         lyricsBadge.setGravity(Gravity.CENTER_VERTICAL);
-        lyricsBadge.setPadding(dp(10), dp(6), dp(14), dp(6));
-        lyricsBadge.setCompoundDrawablePadding(dp(6));
+        lyricsBadge.setPadding(dp(Space.M), dp(Space.S), dp(Space.L), dp(Space.S));
+        lyricsBadge.setCompoundDrawablePadding(dp(Space.S));
         lyricsBadge.setVisibility(View.GONE);
         lyricsBadge.setContentDescription("Show the lyrics");
         lyricsBadge.setOnClickListener(v -> setStage(Stage.LYRICS));
         UiTelemetry.tag(lyricsBadge, "cover.lyrics-badge");
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, dp(36), Gravity.BOTTOM | Gravity.END);
-        badgeLp.setMargins(0, 0, dp(10), dp(10));
+        badgeLp.setMargins(0, 0, dp(Space.M), dp(Space.M));
         artFrame.addView(lyricsBadge, badgeLp);
         swipeToSkip(artFrame);
         stageBox.addView(artFrame, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
@@ -3734,17 +3787,18 @@ public class NowPlayingActivity extends Activity {
         lyricsCover.setOnClickListener(v -> setStage(Stage.ART));
         UiTelemetry.tag(lyricsCover, "lyrics.cover");
         FrameLayout.LayoutParams thumbLp = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP | Gravity.END);
-        thumbLp.setMargins(0, dp(4), 0, 0);
+        thumbLp.setMargins(0, dp(Space.XS), 0, 0);
         stageBox.addView(lyricsCover, thumbLp);
         queueBox = new LinearLayout(this);
         queueBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        // The heading's words over the rows' words; Clear's words end at the page margin.
+        head.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), 0, dp(ListItem.FLAT_INSET_DP - Space.M), 0);
         queueHeading = new TextView(this);
+        if (android.os.Build.VERSION.SDK_INT >= 28) queueHeading.setAccessibilityHeading(true);   // API 28+; minSdk is 26
         head.addView(queueHeading, new LinearLayout.LayoutParams(0, -2, 1));
-        clearButton = new TextView(this);
-        clearButton.setText("Clear");
-        clearButton.setPadding(dp(12), dp(10), dp(4), dp(10));
+        clearButton = Buttons.text(this, "Clear");
         clearButton.setOnClickListener(v -> confirmClear());
         head.addView(clearButton);
         queueBox.addView(head);
@@ -3757,14 +3811,14 @@ public class NowPlayingActivity extends Activity {
         queueStage = new QueueStage(this, () -> theme);
         queueBox.addView(queueStage.view(), new LinearLayout.LayoutParams(-1, 0, 1));
         queueBox.setVisibility(View.GONE);
-        stageBox.addView(queueBox, new FrameLayout.LayoutParams(-1, -1));
+        stageBox.addView(queueBox, intoMargin());
         startBox = new ScrollView(this);
         startBox.setVerticalScrollBarEnabled(false);
         startList = new LinearLayout(this);
         startList.setOrientation(LinearLayout.VERTICAL);
         startBox.addView(startList);
         startBox.setVisibility(View.GONE);
-        stageBox.addView(startBox, new FrameLayout.LayoutParams(-1, -1));
+        stageBox.addView(startBox, intoMargin());
         player.addView(stageBox, new LinearLayout.LayoutParams(-1, 0, 1));
 
         // Under the stage, the player's deck (seek bar, names, transport, the icon row). The
@@ -3772,6 +3826,12 @@ public class NowPlayingActivity extends Activity {
         deck = new LinearLayout(this);
         deck.setOrientation(LinearLayout.VERTICAL);
         player.addView(deck, new LinearLayout.LayoutParams(-1, -2));
+        // The supporting pane of a wide window: the deck (or the strip) moves into it (applyPanes).
+        side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setGravity(Gravity.CENTER_VERTICAL);
+        side.setClipChildren(false);
+        side.setClipToPadding(false);
         deck.setElevation(dp(2));
         player.setClipChildren(false);
         player.setClipToPadding(false);
@@ -3796,7 +3856,7 @@ public class NowPlayingActivity extends Activity {
         remaining.setContentDescription("Switch between time left and length");
         wave = new WaveformBar(this);
         wave.setTag(R.id.daylight_np_own_drag, Boolean.TRUE);
-        wave.setPadding(dp(8), dp(6), dp(8), dp(6));
+        wave.setPadding(dp(Space.S), dp(Space.XS), dp(Space.S), dp(Space.XS));
         wave.setListener(new WaveformBar.Listener() {
             @Override public void onScrub(float fraction, boolean done) {
                 MediaController c = controller;
@@ -3824,12 +3884,12 @@ public class NowPlayingActivity extends Activity {
         seekRow.addView(wave, new LinearLayout.LayoutParams(0, -2, 1));
         seekRow.addView(remaining);
         LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(-1, -2);
-        seekLp.topMargin = dp(16);
+        seekLp.topMargin = dp(Space.L);
         deck.addView(seekRow, seekLp);
         // Under a chapter-scoped bar, one segment per chapter (ChapterRail); a tap goes there.
         rail = new ChapterRailView(this);
         rail.setTag(R.id.daylight_np_own_drag, Boolean.TRUE);
-        rail.setPadding(dp(8), 0, dp(8), 0);
+        rail.setPadding(dp(Space.S), 0, dp(Space.S), 0);
         rail.setVisibility(View.GONE);
         rail.setListener(this::railTo);
         UiTelemetry.tag(rail, "chapters.rail");
@@ -3856,18 +3916,18 @@ public class NowPlayingActivity extends Activity {
         UiTelemetry.tag(artistLine, "player.artist");
         UiTelemetry.tag(albumLine, "player.album");
         chapterLine = centred();
-        chapterLine.setPadding(0, dp(4), 0, 0);
+        chapterLine.setPadding(0, dp(Space.XS), 0, 0);
         chapterLine.setVisibility(View.GONE);
         chapterLine.setOnClickListener(v -> { if (!chapters.isEmpty()) { note("chapters.open", "from", "line"); setStage(Stage.QUEUE); } });
         UiTelemetry.tag(chapterLine, "chapters.open");
         deck.addView(chapterLine);
         qualityLine = centred();
-        qualityLine.setPadding(0, dp(8), 0, 0);
+        qualityLine.setPadding(0, dp(Space.S), 0, 0);
         deck.addView(qualityLine);
         status = centred();
         // A failed start's line is its retry (this phone only).
         status.setOnClickListener(v -> { if (failedStart != null && !remote()) retryStarting(); });
-        status.setPadding(0, dp(8), 0, 0);
+        status.setPadding(0, dp(Space.S), 0, 0);
         status.setMaxLines(1);
         status.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         deck.addView(status);
@@ -3883,22 +3943,22 @@ public class NowPlayingActivity extends Activity {
             if (active(controller)) controller.pause();
             else { if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare(); controller.play(); }
         });
-        playPause.setPadding(dp(22), dp(22), dp(22), dp(22));
+        playPause.setPadding(dp(Space.XL), dp(Space.XL), dp(Space.XL), dp(Space.XL));
         next = icon(R.drawable.daylight_np_next, "Next", 0, () -> { skipNext(); clock.reset(); });
-        prev.setPadding(dp(14), dp(14), dp(14), dp(14));
-        next.setPadding(dp(14), dp(14), dp(14), dp(14));
+        prev.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
+        next.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
         // Only the play disc is a fixed size; the others share what is left, so the row fits
         // any width (a 411 dp phone spilled the ±10 buttons off both edges).
         transport.addView(leftEdgeBox, new LinearLayout.LayoutParams(0, dp(52), 1));
         transport.addView(prev, new LinearLayout.LayoutParams(0, dp(64), 1.2f));
         LinearLayout.LayoutParams discLp = new LinearLayout.LayoutParams(dp(84), dp(84));
-        discLp.setMarginStart(dp(6));
-        discLp.setMarginEnd(dp(6));
+        discLp.setMarginStart(dp(Space.S));
+        discLp.setMarginEnd(dp(Space.S));
         transport.addView(playPause, discLp);
         transport.addView(next, new LinearLayout.LayoutParams(0, dp(64), 1.2f));
         transport.addView(rightEdgeBox, new LinearLayout.LayoutParams(0, dp(52), 1));
         LinearLayout.LayoutParams transportLp = new LinearLayout.LayoutParams(-1, -2);
-        transportLp.topMargin = dp(16);
+        transportLp.topMargin = dp(Space.L);
         deck.addView(transport, transportLp);
 
         // One row of icons: queue, lyrics, shuffle, more, repeat, output.
@@ -3925,18 +3985,27 @@ public class NowPlayingActivity extends Activity {
             bottom.addView(slot, new LinearLayout.LayoutParams(0, dp(52), 1));
         }
         LinearLayout.LayoutParams bottomLp = new LinearLayout.LayoutParams(-1, -2);
-        bottomLp.topMargin = dp(12);
+        bottomLp.topMargin = dp(Space.M);
         deck.addView(bottom, bottomLp);
 
         strip = buildStrip();
         strip.setVisibility(View.GONE);
         LinearLayout.LayoutParams stripLp = new LinearLayout.LayoutParams(-1, -2);
-        stripLp.topMargin = dp(8);
+        stripLp.topMargin = dp(Space.S);
         player.addView(strip, stripLp);
 
         setContentView(root);
+        applyPanes();
         applyTheme();
         render();
+    }
+
+    /** A stage list's place: the stage's, widened into the page margin by a flat list item's padding. */
+    private FrameLayout.LayoutParams intoMargin() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1);
+        lp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
+        lp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+        return lp;
     }
 
     /** Back and forward 10 s for long items: the icon with "10" over it. */
@@ -4091,6 +4160,10 @@ public class NowPlayingActivity extends Activity {
         t.style(lyricsBadge, Type.LABEL, 0xffffffff, true);
         lyricsBadge.setBackground(t.pressable(DaylightTheme.round(0xa0000000, dp(18))));
         lyricsBadge.setCompoundDrawableTintList(ColorStateList.valueOf(0xffffffff));
+        // Over the picture's dark overlay, whatever the theme: white words in the theme's roles.
+        t.style(errorWords, Type.BODY, 0xffffffff, false);
+        t.style(errorRetry, Type.LABEL, 0xffffffff, true);
+        errorRetry.setBackground(t.pressable(null));
         lyricsCover.setBackground(t.round(t.tile, DaylightTheme.Radius.SMALL));
         close.setImageTintList(ColorStateList.valueOf(t.ink));
         targetIcon.setImageTintList(ColorStateList.valueOf(t.inkMuted));
@@ -4133,7 +4206,6 @@ public class NowPlayingActivity extends Activity {
         stripProgress.setProgressBackgroundTintList(ColorStateList.valueOf(t.trackBuffered));
         for (TextView n : new TextView[] { leftEdgeNumber, rightEdgeNumber }) {
             t.style(n, Type.CAPTION, t.ink, true);
-            n.setTextSize(9);
         }
         for (ImageButton b : new ImageButton[] { queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, padToggle, close }) {
             b.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
@@ -4144,7 +4216,9 @@ public class NowPlayingActivity extends Activity {
         t.style(queueHeading, Type.TITLE, t.ink, true);
         t.style(speedButton, Type.BODY, t.ink, true);
         speedButton.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
-        t.style(clearButton, Type.LABEL, t.primary, true);
+        // A text button: ink, never the accent (Buttons.text).
+        t.style(clearButton, Type.LABEL, t.ink, true);
+        clearButton.setBackground(t.pressable(null));
         lyricsView.setTheme(t);
         // The pad.
         for (View k : padSurfaces) {

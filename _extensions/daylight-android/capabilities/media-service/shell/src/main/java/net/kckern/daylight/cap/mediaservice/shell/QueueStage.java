@@ -32,6 +32,9 @@ import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.ItemSheet;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import net.kckern.daylight.shellkit.DrivingRadioSettings;
+import net.kckern.daylight.shellkit.Buttons;
+import net.kckern.daylight.shellkit.ListItem;
+import net.kckern.daylight.shellkit.Space;
 import net.kckern.daylight.shellkit.UiTelemetry;
 
 import org.json.JSONArray;
@@ -91,9 +94,13 @@ final class QueueStage {
         DaylightTheme t = theme.get();
         root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
+        // Now playing lays the queue into the page margin by a flat item's padding: the heading,
+        // the status and the section lines take that padding, the rows are flat ListItems.
         LinearLayout head = new LinearLayout(activity);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), 0, dp(ListItem.FLAT_INSET_DP - Space.M), 0);
         title = t.text(activity, "Queue", Type.TITLE, t.ink, true);
+        if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);   // API 28+; minSdk is 26
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         more = new ImageButton(activity);
         more.setImageResource(R.drawable.daylight_np_more);
@@ -106,7 +113,7 @@ final class QueueStage {
         root.addView(head);
         status = t.text(activity, "", Type.LABEL, t.inkMuted, false);
         status.setVisibility(View.GONE);
-        status.setPadding(0, 0, 0, dp(6));
+        status.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), 0, dp(ListItem.FLAT_INSET_DP), dp(Space.S));
         root.addView(status);
         FrameLayout frame = new FrameLayout(activity);
         list = new ListView(activity);
@@ -240,8 +247,10 @@ final class QueueStage {
         DaylightTheme t = theme.get();
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(r.region == Region.HISTORY ? 4 : 14), 0, dp(2));
+        row.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(r.region == Region.HISTORY ? Space.XS : Space.L),
+                dp(ListItem.FLAT_INSET_DP - Space.M), dp(Space.XS));
         TextView h = t.text(activity, r.text, Type.LABEL, t.inkMuted, true);
+        if (android.os.Build.VERSION.SDK_INT >= 28) h.setAccessibilityHeading(true);   // API 28+; minSdk is 26
         h.setMaxLines(1);
         h.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(h, new LinearLayout.LayoutParams(0, -2, 1));
@@ -261,15 +270,18 @@ final class QueueStage {
             ImageView mark = new ImageView(activity);
             mark.setImageResource(R.drawable.daylight_q_radio);
             mark.setImageTintList(ColorStateList.valueOf(t.inkMuted));
-            row.addView(mark, new LinearLayout.LayoutParams(dp(18), dp(18)));
+            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(dp(18), dp(18));
+            ml.setMarginEnd(dp(Space.M));
+            row.addView(mark, ml);
         }
         return row;
     }
 
+    /** A section's action (Show, Clear queued): a text button in the cover's theme. */
     private TextView textAction(String words, String tag, Runnable run) {
         DaylightTheme t = theme.get();
-        TextView b = t.text(activity, words, Type.LABEL, t.ink, true);
-        b.setPadding(dp(12), dp(10), dp(4), dp(10));
+        TextView b = Buttons.text(activity, words);
+        t.style(b, Type.LABEL, t.ink, true);
         b.setBackground(t.pressable(null));
         UiTelemetry.tag(b, tag);
         b.setOnClickListener(v -> run.run());
@@ -282,11 +294,11 @@ final class QueueStage {
         QueueController q = queue();
         boolean isNow = r.region == Region.NOW;
         boolean upcoming = r.index > (q != null ? q.model().nowIndex() : controller == null ? 0 : controller.getCurrentMediaItemIndex());
-        LinearLayout row = new LinearLayout(activity);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(60));
-        row.setBackground(t.pressable(null));
+        // A flat ListItem: the state mark leading (empty for most rows, so the names line up), the
+        // name, its by-line, then the row's own controls (kept glyph, drag handle, ⋮) trailing.
+        ListItem row = new ListItem(activity, t);
         ImageView mark = new ImageView(activity);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (isNow) {
             boolean playing = controller != null && controller.isPlaying();
             mark.setImageResource(playing ? R.drawable.daylight_np_play : R.drawable.daylight_np_pause);
@@ -297,32 +309,29 @@ final class QueueStage {
             mark.setImageTintList(ColorStateList.valueOf(t.inkMuted));
             mark.setContentDescription("Radio");
         }
-        row.addView(mark, new LinearLayout.LayoutParams(dp(28), dp(20)));
-        LinearLayout words = new LinearLayout(activity);
-        words.setOrientation(LinearLayout.VERTICAL);
+        mark.setPadding(dp(2), dp(2), dp(2), dp(2));
+        row.leading(mark, 24);
         CharSequence name = item == null ? "" : item.mediaMetadata.title != null ? item.mediaMetadata.title : item.mediaId;
-        TextView label = t.text(activity, name, Type.BODY, isNow ? t.primary : t.ink, isNow);
-        label.setMaxLines(1);
-        label.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(label);
+        row.headline(name);
+        t.style(row.headlineView(), Type.BODY, isNow ? t.primary : t.ink, isNow);
         boolean kept = q != null && item != null && playsOffline(item);
         boolean needsNet = q != null && !online && !kept && !isNow;
         CharSequence by = item == null ? null : item.mediaMetadata.artist;
         String byLine = needsNet ? "Needs a connection" : r.region == Region.RADIO
                 ? (TextUtils.isEmpty(by) ? "Radio" : "Radio · " + by) : by == null ? "" : by.toString();
-        if (!byLine.isEmpty()) {
-            TextView who = t.text(activity, byLine, Type.LABEL, t.inkMuted, false);
-            who.setMaxLines(1);
-            who.setEllipsize(TextUtils.TruncateAt.END);
-            words.addView(who);
-        }
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!byLine.isEmpty()) row.supporting(byLine, 1);
+        LinearLayout controls = new LinearLayout(activity);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
         if (kept) {
             ImageView off = new ImageView(activity);
             off.setImageResource(R.drawable.daylight_q_offline);
             off.setImageTintList(ColorStateList.valueOf(t.inkMuted));
             off.setContentDescription("On this phone");
-            row.addView(off, new LinearLayout.LayoutParams(dp(18), dp(18)));
+            // Read with the row's words (describe, below), not as a stop of its own.
+            off.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(dp(18), dp(18));
+            ol.setMarginEnd(dp(Space.XS));
+            controls.addView(off, ol);
         }
         if (needsNet) row.setAlpha(0.45f);
         if (q != null && upcoming && !isNow) {
@@ -334,7 +343,7 @@ final class QueueStage {
             UiTelemetry.tag(handle, "queue.drag");
             handle.setOnTouchListener((v, e) -> drag(e, position, r));
             handle.setTag(R.id.daylight_np_own_drag, Boolean.TRUE);
-            row.addView(handle, new LinearLayout.LayoutParams(dp(44), dp(48)));
+            controls.addView(handle, new LinearLayout.LayoutParams(dp(44), dp(48)));
         }
         ImageButton menu = new ImageButton(activity);
         menu.setImageResource(R.drawable.daylight_np_more);
@@ -343,29 +352,32 @@ final class QueueStage {
         menu.setContentDescription("More for this row");
         UiTelemetry.tag(menu, "queue.row-more");
         menu.setOnClickListener(v -> rowSheet(r));
-        if (!isNow || q == null) row.addView(menu, new LinearLayout.LayoutParams(dp(40), dp(48)));
+        if (!isNow || q == null) controls.addView(menu, new LinearLayout.LayoutParams(dp(40), dp(48)));
+        // The handle and the ⋮ stay their own buttons to TalkBack (the row's words are one).
+        if (controls.getChildCount() > 0) row.trailingAction(controls);
+        StringBuilder spoken = new StringBuilder();
+        if (mark.getContentDescription() != null) spoken.append(mark.getContentDescription()).append(": ");
+        spoken.append(name);
+        if (!byLine.isEmpty()) spoken.append(", ").append(byLine);
+        if (kept) spoken.append(", On this phone");
+        row.describe(spoken);
         UiTelemetry.tag(row, isNow ? "queue.current" : r.region == Region.HISTORY ? "queue.history-row" : "queue.row");
         row.setOnTouchListener(new SwipeTap(row, r));
+        // TalkBack's double-tap is a click (touch goes to SwipeTap): the same as a tap on the row.
+        row.setOnClickListener(v -> tap(r));
         net.kckern.daylight.shellkit.MoreOptions.attach(row, String.valueOf(name), () -> rowSheet(r));
         return row;
     }
 
     private View group(Row r) {
         DaylightTheme t = theme.get();
-        LinearLayout row = new LinearLayout(activity);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(60));
-        row.setBackground(t.pressable(null));
-        row.addView(new View(activity), new LinearLayout.LayoutParams(dp(28), 1));
-        TextView label = t.text(activity, r.text, Type.BODY, t.ink, false);
-        label.setMaxLines(1);
-        label.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         ImageView expand = new ImageView(activity);
         expand.setImageResource(R.drawable.daylight_np_expand);
         expand.setImageTintList(ColorStateList.valueOf(t.inkMuted));
-        row.addView(expand, new LinearLayout.LayoutParams(dp(40), dp(24)));
-        row.setContentDescription("Show the " + r.count + " tracks");
+        expand.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        ListItem row = new ListItem(activity, t).leading(new View(activity), 24).headline(r.text).trailing(expand);
+        t.style(row.headlineView(), Type.BODY, t.ink, false);
+        row.describe("Show the " + r.count + " tracks");
         UiTelemetry.tag(row, "queue.group");
         row.setOnClickListener(v -> { openGroups.add(r.group); fill(controller, remote); });
         return row;
@@ -376,22 +388,17 @@ final class QueueStage {
         DaylightTheme t = theme.get();
         QueueController q = queue();
         MediaItem item = itemAt(r.index);
-        LinearLayout row = new LinearLayout(activity);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(64));
+        // A passive ListItem: it shows where the book is, the rows above and below are the places to go.
         ImageView mark = new ImageView(activity);
         boolean playing = controller != null && controller.isPlaying();
         mark.setImageResource(playing ? R.drawable.daylight_np_play : R.drawable.daylight_np_pause);
         mark.setImageTintList(ColorStateList.valueOf(t.primary));
-        row.addView(mark, new LinearLayout.LayoutParams(dp(28), dp(20)));
-        LinearLayout words = new LinearLayout(activity);
-        words.setOrientation(LinearLayout.VERTICAL);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mark.setPadding(dp(2), dp(2), dp(2), dp(2));
         CharSequence album = item == null ? null : item.mediaMetadata.albumTitle;
         CharSequence name = !TextUtils.isEmpty(album) ? album : item == null ? "" : item.mediaMetadata.title;
-        TextView label = t.text(activity, name, Type.BODY, t.primary, true);
-        label.setMaxLines(1);
-        label.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(label);
+        ListItem row = new ListItem(activity, t).leading(mark, 24).headline(name).passive();
+        t.style(row.headlineView(), Type.BODY, t.primary, true);
         if (q != null && item != null) {
             int parts = Math.max(r.count, q.model().sourceAll().size());
             int part = Math.max(1, q.model().at(r.index).order + 1);
@@ -400,9 +407,8 @@ final class QueueStage {
             StringBuilder s = new StringBuilder();
             if (parts > 1) s.append("Part ").append(part).append(" of ").append(parts);
             if (left > 0) s.append(s.length() > 0 ? " · " : "").append(QueueRows.left(left));
-            if (s.length() > 0) words.addView(t.text(activity, s.toString(), Type.LABEL, t.inkMuted, false));
+            if (s.length() > 0) row.supporting(s.toString(), 1);
         }
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         UiTelemetry.tag(row, "queue.book");
         return row;
     }
@@ -414,14 +420,14 @@ final class QueueStage {
         QueueController q = queue();
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(0, dp(14), 0, dp(24));
+        card.setPadding(0, dp(Space.L), 0, dp(Space.XL));
         if (q == null) return card;
         QueueModel<MediaItem> m = q.model();
         if (q.ended()) {
-            card.addView(t.text(activity, "Finished", Type.LABEL, t.inkMuted, true));
+            card.addView(endHeading("Finished"));
             card.addView(choice(R.drawable.daylight_np_replay, "Play again", false, "queue.end.again", q::playAgainFromStart));
         }
-        card.addView(t.text(activity, "Then", Type.LABEL, t.inkMuted, true));
+        card.addView(endHeading("Then"));
         End end = q.end();
         card.addView(choice(R.drawable.daylight_q_stop, "Stop", end == End.STOP, "queue.end.stop", () -> choose(End.STOP)));
         if (m.sourceLong()) {
@@ -436,6 +442,15 @@ final class QueueStage {
         return card;
     }
 
+    /** The end card's section words, over the choices' words. */
+    private TextView endHeading(String words) {
+        DaylightTheme t = theme.get();
+        TextView h = t.text(activity, words, Type.LABEL, t.inkMuted, true);
+        h.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.S), dp(ListItem.FLAT_INSET_DP), dp(Space.XS));
+        if (android.os.Build.VERSION.SDK_INT >= 28) h.setAccessibilityHeading(true);   // API 28+; minSdk is 26
+        return h;
+    }
+
     private void choose(End e) {
         QueueController q = queue();
         if (q == null) return;
@@ -445,24 +460,20 @@ final class QueueStage {
 
     private View choice(int icon, String words, boolean selected, String tag, Runnable run) {
         DaylightTheme t = theme.get();
-        LinearLayout row = new LinearLayout(activity);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(52));
-        row.setBackground(t.pressable(null));
         ImageView i = new ImageView(activity);
         i.setImageResource(icon);
         i.setImageTintList(ColorStateList.valueOf(selected ? t.primary : t.inkMuted));
-        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(dp(24), dp(24));
-        il.setMargins(dp(2), 0, dp(16), 0);
-        row.addView(i, il);
-        row.addView(t.text(activity, words, Type.BODY, t.ink, selected), new LinearLayout.LayoutParams(0, -2, 1));
+        ListItem row = new ListItem(activity, t).leading(i, 24).headline(words);
+        t.style(row.headlineView(), Type.BODY, t.ink, selected);
         if (selected) {
             ImageView check = new ImageView(activity);
             check.setImageResource(R.drawable.daylight_np_check);
             check.setImageTintList(ColorStateList.valueOf(t.primary));
-            row.addView(check, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            row.trailing(check);
+            ((LinearLayout.LayoutParams) check.getLayoutParams()).width = dp(24);
+            ((LinearLayout.LayoutParams) check.getLayoutParams()).height = dp(24);
         }
-        row.setContentDescription(words + (selected ? ", chosen" : ""));
+        row.describe(words + (selected ? ", chosen" : ""));
         UiTelemetry.tag(row, tag);
         row.setOnClickListener(v -> run.run());
         return row;
@@ -539,7 +550,8 @@ final class QueueStage {
                             row.animate().translationX(0).setDuration(140).start();
                         }
                     } else if (!moved && !longDone) {
-                        tap(r);
+                        // The row's click (tap(r)), so TalkBack and a touch take one path.
+                        v.performClick();
                     }
                     return true;
                 }

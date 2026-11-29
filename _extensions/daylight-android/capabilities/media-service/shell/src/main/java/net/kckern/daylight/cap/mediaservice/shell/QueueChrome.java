@@ -14,6 +14,9 @@ final class QueueChrome {
 
     static QueueChrome of(boolean queueOpen) { return queueOpen ? new QueueChrome(false, true) : new QueueChrome(true, false); }
 
+    /** In two panes (NowPlayingPanes) the deck stays beside the open queue, so there is no strip. */
+    static QueueChrome of(boolean queueOpen, boolean twoPane) { return twoPane ? of(false) : of(queueOpen); }
+
     /** The strip's two lines: what plays, then who by (a book: the book). */
     static final class Line {
         final CharSequence title, by;

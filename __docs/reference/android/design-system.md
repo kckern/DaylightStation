@@ -246,10 +246,26 @@ On the system:
   `ListItem` with its ⋮; "Not on this phone" entries are passive `ListItem`s with Keep (again)
   as a text button; Allow background use is a text button. The ⋮ choices are the item sheet.
 
+- **Now playing** (`NowPlayingActivity`, media-service shell; `NowPlayingPanes`): prepared on
+  the branch `feature/design-system-nowplaying`, and lands after the phone video, share and
+  queue-preload work it was built on has merged (then rebased onto main). Up to MEDIUM one
+  column, no wider than 720 dp and centred between the window class's margins; from EXPANDED
+  up Material 3's supporting pane: the stage (cover, lyrics, queue) in the main pane and the
+  deck beside it, a column wide (40 % of the content, 360 to 480 dp) with the class's gutter
+  between, so the cover is as large as the window's height allows. With two panes the deck
+  stays beside the open queue and the queue's strip is not shown (`QueueChrome.of(open,
+  twoPane)`). Fullscreen video, the small window and the controls over a picture are
+  `VideoLayout`'s and never two panes. The queue's rows, the chapter list (48 dp one-line
+  items, the number leading) and the idle panel's rows (56 dp covers) are flat `ListItem`s
+  laid into the page margin by their own padding; section headings are TalkBack headings.
+  Clear and the video's Try again are text buttons, the crossfade choice is an `ItemSheet`
+  (the sleep timer keeps its themed dialog: it drives the session). Paddings and gaps are
+  `Space` steps; the "10" on the skip buttons is CAPTION. Every playback, session, share,
+  detail-fetch and speed-sheet method is byte-identical to the branch it was built on.
+
 Pending:
 
-- `NowPlayingActivity` (media-service): pending the feature/phone-video branch, which owns
-  it. `PlayActivity` draws nothing (it hands the item to Now playing).
+- `PlayActivity` draws nothing (it hands the item to Now playing).
 - The share sheet's screen (`ShareActivity`): pending the same branch's share work.
 - `GameLaunchActivity` (one-tap-actions) draws nothing of its own; `MainActivity` (shell) and
   `KioskActivity` (webview-host) are not native pages.

@@ -619,7 +619,9 @@ queue-add event's `kind` follows the same rule. What it changes:
   fullscreen is wanted (a reset straight after the turn would turn a phone held upright back);
   leaving asks for portrait and releases the request once the window is portrait. A tall video
   (width below height) fills a portrait window with the same icon, no turn. Music and spoken
-  word keep today's layout in every window. The queue, the lyrics and the D-pad also leave the
+  word keep the cover stage in every window; from 840 dp wide (EXPANDED: a phone or the tablet
+  in landscape) the stage and the deck sit side by side (`NowPlayingPanes`; see the design
+  system guide). The queue, the lyrics and the D-pad also leave the
   fullscreen layout (it is the cover stage's).
 - **Picture-in-picture** (`VideoLifecycle`, `PipParams`; `supportsPictureInPicture`). `media.videoBackground`
   says what leaving does to a video that is playing (home, recents): `pip` (default) floats it in

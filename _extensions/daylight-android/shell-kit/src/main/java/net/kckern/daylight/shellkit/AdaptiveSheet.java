@@ -171,6 +171,15 @@ public final class AdaptiveSheet {
         panel.setPadding(0, dp(sheet ? Space.S : Space.XL - Space.XS), 0, dp(Space.M));
     }
 
+    /**
+     * The form a sheet is shown in on a window this wide. An anchored card (a menu over its
+     * control) is the centred dialog from EXPANDED up: on a wide window a card the width of
+     * a bottom sheet floating over a far corner reads as neither a menu nor a dialog. Pure.
+     */
+    public static Form shownAs(Form form, int windowDp) {
+        return form == Form.CARD && WindowClass.of(windowDp).dialogSheets() ? Form.DIALOG : form;
+    }
+
     public void show() {
         Window w = dialog.getWindow();
         if (w != null) {
@@ -178,9 +187,10 @@ public final class AdaptiveSheet {
             w.setDimAmount(0.45f);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             int windowDp = activity.getResources().getConfiguration().screenWidthDp;
-            if (form == Form.CARD && anchor != null && anchor.isAttachedToWindow()) {
+            Form shown = shownAs(form, windowDp);
+            if (shown == Form.CARD && anchor != null && anchor.isAttachedToWindow()) {
                 placeOverAnchor(w);
-            } else if (form == Form.DIALOG) {
+            } else if (shown == Form.DIALOG) {
                 w.setWindowAnimations(android.R.style.Animation_Dialog);
                 w.setGravity(Gravity.CENTER);
                 w.setLayout(dp(widthDp(form, windowDp)), WindowManager.LayoutParams.WRAP_CONTENT);
