@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { MusicXmlRenderer } from "../../../../../../../__capabilities/music-notation/browser/renderers/MusicXmlRenderer.jsx";
 import { parseMusicXml } from "../../../../../../../__capabilities/music-notation/browser/parseMusicXml.js";
@@ -6,7 +6,7 @@ import NoteHighlightLayer from '../SheetMusic/NoteHighlightLayer.jsx';
 import { compileScoreExpectation } from '../../../performance/assessmentAttempt.js';
 import { excerptMusicXml, selectMusicXmlParts, firstSoundingOnsetQuarter } from './scorePassageXml.js';
 import { scaleScoreTempoMap, scaledScoreBpm } from './scoreTempo.js';
-import { resolvePassageLayout, systemForStep } from './passageLayout.js';
+import { naturalPassageHeight, resolvePassageLayout, systemForStep } from './passageLayout.js';
 import { paintWrongGhost } from './scoreWrongGhost.js';
 
 let _logger;
@@ -153,7 +153,7 @@ export function passageCursorBounds({ noteBounds = [], staffBoxes = [], activeSt
 export default function ScorePassage({
   musicXml, sourceId, measures = null, onExpectation, onUnrunnable, cursorIndex = 0, wrongMidi = null, showCursor = false,
   verdicts = null, windowOpen = undefined, activeParts: requestedParts = null, rangeIndices = null, tempoPercent = 100,
-  keepWholePassage = false, wrongNoteGhosts = false,
+  keepWholePassage = false, wrongNoteGhosts = false, onNaturalHeight = null,
 }) {
   const containerRef = useRef(null);
   const judged = verdicts instanceof Map;
@@ -415,6 +415,9 @@ export default function ScorePassage({
     () => resolvePassageLayout({ layout, viewport, cursorSystem, keepWholePassage }),
     [cursorSystem, keepWholePassage, layout, viewport],
   );
+  // How tall the music is at the card's width: the host fits the card to it (ExerciseRun --score-need).
+  const naturalHeight = useMemo(() => naturalPassageHeight(layout, viewport.width), [layout, viewport.width]);
+  useEffect(() => { onNaturalHeight?.(naturalHeight); }, [naturalHeight, onNaturalHeight]);
   const presentationLogRef = useRef(null);
   useLayoutEffect(() => {
     if (!presentation) return;

@@ -490,6 +490,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
    * none", which together are what `notFound` reads below.
    */
   const [scoreExpectation, setScoreExpectation] = useState(null);
+  const [scoreNeed, setScoreNeed] = useState(null);
   // Listen: the passage played to the child inside the run. Its keys start nothing while it lasts.
   const demo = useRunDemonstration({ expectation: scoreExpectation, active: Boolean(demonstration),
     playing: demonstration?.playing !== false, onDone: demonstration?.onDone });
@@ -2054,9 +2055,12 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     </div>
     : <p className="piano-exercise-run__next" data-ready={localRetry && resultArmed ? 'true' : undefined} aria-label={onwardName}>Play any key to {resultContinueLabel ?? 'try again'}</p>) : null;
 
+  // The engraved passage's height at the card's width (ScorePassage): the drill fits the score card to
+  // it and gives what is left to the keyboard (Exercises.scss, learn-lab with a keyboard).
   return (
     <section className={`piano-exercise-run is-${intent} is-${phase} is-tier-${runTier}${resolveHold ? ` is-resolve-held is-resolve-${resolveHold.outcome}${resolveHold.settled ? ' is-resolve-settled' : ''}` : ''}`} data-tier={runTier} data-stage={stage} data-surface={surface} data-rails={railSlot ? 'host' : undefined} data-keyboard={keyboardFooter ? 'true' : undefined} data-rhythm={rhythmOnly ? 'true' : undefined} data-phase={phase} data-listening={demo.active ? (demonstration?.playing === false ? 'paused' : 'playing') : undefined} data-count-style={learnCued ? 'up' : undefined} data-count-band={learnCued || learnPulse ? 'true' : undefined} data-entry-shift={entryShift ? String(entryShift.beats) : undefined} data-armed={runtime ? 'true' : undefined} data-expected-cursor={timeline?.expectedCursor ?? eventIndex} data-displayed-cursor={visualCursor.index} data-hunting={countingDown ? undefined : huntHelp ?? undefined}
-      data-beat-pulse={beatPulse ?? undefined} data-downbeat={beatPulse == null || timeline.downbeat == null ? undefined : String(timeline.downbeat)}>
+      data-beat-pulse={beatPulse ?? undefined} data-downbeat={beatPulse == null || timeline.downbeat == null ? undefined : String(timeline.downbeat)}
+      data-score-fit={scoreNeed != null ? 'music' : undefined} style={scoreNeed != null ? { '--score-need': `${scoreNeed}px` } : undefined}>
       <header className="piano-exercise-run__head">
         {/* WHY YOU ARE HERE, AND NOTHING ELSE, WHEN THERE IS CHROME.
             The sentence under the eyebrow is the run's second line of standing
@@ -2184,6 +2188,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             tempoPercent={score.tempoPercent ?? 100}
             keepWholePassage={scoreLayoutPolicy === 'whole-passage'}
             onExpectation={takeScoreExpectation}
+            onNaturalHeight={setScoreNeed}
             onUnrunnable={handleScoreUnrunnable}
             cursorIndex={demo.active ? sourceIndexOf(Math.max(0, demo.index)) : sourceIndexOf(visualCursor.index)}
             wrongMidi={countingDown || demo.active ? null : lastWrong?.midi ?? null}

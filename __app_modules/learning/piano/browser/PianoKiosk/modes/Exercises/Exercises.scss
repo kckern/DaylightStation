@@ -624,6 +624,18 @@
   padding-block-end: 0;
 }
 .piano-exercise-run[data-rails='host'] .piano-exercise-run__score:has(.piano-score-passage) { padding-top: 0.5rem; }
+/* The score card is the music plus headroom, not the whole column (owner, 2026-11-29: a one-staff jingle sat
+   in a card with ~350px of empty paper above and below it over a ~105px keyboard). The passage reports how
+   tall it engraves at the card's width (ScorePassage onNaturalHeight -> --score-need); the keyboard takes
+   what the music does not need, from its usual row up to a cap. Past the cap the card does not grow: the
+   score and the keyboard stay together, centred in the column. A dense passage that needs more than there
+   is keeps the keyboard at its usual row and the score has the rest, as before. */
+.piano-exercise-run[data-surface='learn-lab'][data-rails='host'][data-keyboard][data-score-fit] {
+  --run-keys-max: 11rem;
+  --score-headroom: 3rem;
+  grid-template-rows: 0 minmax(0, calc(var(--score-need) + var(--score-headroom))) clamp(var(--run-keys-row), calc(100% - var(--score-need) - var(--score-headroom) - 2 * var(--run-row-gap)), var(--run-keys-max));
+  align-content: center;
+}
 /* The rail's middle zone: the step pills, and the live count in a slot of its own beside them. */
 .piano-exercise-run__rail-steps { flex: 0 1 auto; min-width: 0; height: 100%; display: flex; align-items: center; overflow: hidden; }
 .piano-exercise-run__rail-tally { justify-self: end; display: flex; align-items: center; font-variant-numeric: tabular-nums; }

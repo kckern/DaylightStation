@@ -74,6 +74,17 @@ function contentBox(layout) {
   return { x: 0, y: 0, width: right, height: bottom };
 }
 
+/**
+ * The height the whole engraved passage needs when it is drawn `width` pixels wide: its content box
+ * scaled to the width. A host sizes the score's card from it (the drill gives the rest to the keyboard),
+ * so it is taken from the engraving alone, never from the card's own height, and cannot chase itself.
+ */
+export function naturalPassageHeight(layout, width) {
+  if (!layout || !finite(layout.width) || !finite(layout.height) || !(width > 0)) return null;
+  const box = contentBox(layout);
+  return box?.width > 0 && box?.height > 0 ? Math.ceil(width * (box.height / box.width)) : null;
+}
+
 export function resolvePassageLayout({ layout, viewport, cursorSystem = 0, minStaffSpacePx = MIN_STAFF_SPACE, keepWholePassage = false }) {
   if (!layout || !finite(layout.width) || !finite(layout.height) || !(viewport?.width > 0) || !(viewport?.height > 0)) return null;
   const systems = [...new Set((layout.staffBoxes ?? []).map((staff) => staff.system).filter(Number.isInteger))].sort((a, b) => a - b);

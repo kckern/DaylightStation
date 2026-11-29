@@ -279,7 +279,10 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
 // ── Two rails instead of five (2026-11-24, plan Task 5) ─────────────────────────────────────────────
 // A status line on top (64 CSS px here), the score, a coach rail at the bottom (72): coins | steps | ladder.
 const RAILS={status:'.piano-learn-lab__toolbar',prompt:'.piano-learn-lab__prompt',score:'.piano-exercise-run__stage',rail:'.piano-learn-lab__rail',keys:'.piano-exercise-run__keys',coins:'.piano-learn-lab__rail-start',steps:'.piano-learn-lab__rail-middle',ladder:'.piano-learn-lab__rail-end'};
-const rails=(page)=>page.evaluate((map)=>Object.fromEntries(Object.entries(map).map(([name,sel])=>{const el=document.querySelector(sel);const b=el?.getBoundingClientRect();return[name,b?[Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)]:null];})),RAILS);
+const railBoxes=(page)=>page.evaluate((map)=>Object.fromEntries(Object.entries(map).map(([name,sel])=>{const el=document.querySelector(sel);const b=el?.getBoundingClientRect();return[name,b?[Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)]:null];})),RAILS);
+// The prompt slot is as wide as what it shows (2026-11-29): its right edge, top and height hold in every state,
+// its width follows the cue or the count and the heading gives way. Every other box holds exactly.
+const rails=async(page)=>{const r=await railBoxes(page);return r.prompt?{...r,prompt:[r.prompt[0]+r.prompt[2],r.prompt[1],r.prompt[3]]}:r;};
 const within=(inner,outer)=>inner[0]>=outer[0]&&inner[1]>=outer[1]&&inner[0]+inner[2]<=outer[0]+outer[2]&&inner[1]+inner[3]<=outer[1]+outer[3];
 const overlaps=(a,b)=>a[0]<b[0]+b[2]&&b[0]<a[0]+a[2]&&a[1]<b[1]+b[3]&&b[1]<a[1]+a[3];
 const boxOf=(page,sel)=>page.locator(sel).first().evaluate(el=>{const b=el.getBoundingClientRect();return[Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)];});
