@@ -8,6 +8,9 @@
  *   2. the app's own yt-dlp, into container temp storage (never the media
  *      mount, which is a synced folder)
  *   3. when neither fetches it: the source's own stream (`youtube:<id>`)
+ * A share plays the video's own id (`youtube:<id>`, `youtube:list/<id>`): the file index
+ * (`<share dir>/index.json`) and the share's list reader are attached to the `youtube:`
+ * content source here, so that id resolves to the fetched file while it is on disk.
  * Everything above takes ports.
  *
  * Reference: __docs/reference/core/share.md
@@ -15,7 +18,10 @@
 import { HttpClient } from '#system/services/HttpClient.mjs';
 import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.mjs';
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
-import { YouTubeSharedVideoSource } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
+import { YouTubeSharedVideoSource, YOUTUBE_PROVIDER } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
+import { ShareFileIndex } from '#adapters/video/ShareFileIndex.mjs';
+import { shareQuery } from '../../../../../shared/contracts/media/shareRef.mjs';
+import path from 'node:path';
 import { fetchYouTubeOEmbed } from '#adapters/content/media/youtube/YouTubeOEmbed.mjs';
 import { fetchShareImage, probeShareImage } from '#adapters/content/media/share/ShareImageRelay.mjs';
 import { ShareContentSource } from '#adapters/content/media/share/ShareContentSource.mjs';
@@ -39,10 +45,17 @@ const SWEEP_EVERY_MS = 3600_000;
  */
 export function createShareScreens({ wakeAndLoadService, sessionControlService }) {
   return {
-    load: (deviceId, query, options = {}) => wakeAndLoadService.execute(deviceId, query, options),
+    // `options.share` ({ jobId } or { playlist }) rides on the load query as flat keys (shareRef.mjs), so a
+    // WebSocket command and a cold screen's URL both carry it; the rest of the options pass through.
+    load: (deviceId, query, { share = null, ...options } = {}) => wakeAndLoadService.execute(deviceId, { ...query, ...shareQuery(share) }, options),
     stop: (deviceId) => sessionControlService.transport(deviceId, { action: 'stop', commandId: `share-stop-${Date.now()}` }),
-    // What the screen's session says it is playing, so a stop (or an attach) reaches only a screen on this share.
-    current: (deviceId) => sessionControlService.getSnapshot(deviceId)?.snapshot?.currentItem?.contentId ?? null,
+    // What the screen's session says it is playing (its content id and `currentItem.share`), so a stop (or an
+    // attach) reaches only a screen on this share. null when it shows nothing.
+    current: (deviceId) => {
+      const item = sessionControlService.getSnapshot(deviceId)?.snapshot?.currentItem ?? null;
+      if (!item?.contentId) return null;
+      return { contentId: item.contentId, share: item.share ?? null };
+    },
   };
 }
 
@@ -66,11 +79,14 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
 
   const serviceUrl = fetchServiceUrl(configService, env);
   const fetchService = serviceUrl ? new YtDlpFetchServiceAdapter({ baseUrl: serviceUrl, logger }) : null;
+  const shareDir = env.SHARE_LOCAL_DIR || SHARE_LOCAL_DIR;
   const local = new LocalVideoFetcher({
     downloader: new YtDlpAdapter({ logger }),
-    dir: env.SHARE_LOCAL_DIR || SHARE_LOCAL_DIR,
+    dir: shareDir,
     logger,
   });
+  // Which fetched file holds which video (beside the files: never the synced media mount).
+  const fileIndex = new ShareFileIndex({ path: path.join(shareDir, 'index.json'), logger });
   const fetcher = new FailoverVideoFetcher({ fetchers: [fetchService, local], logger });
   logger.info('share.fetchers', { fetchers: fetcher.names, service: serviceUrl ? 'configured' : 'none' });
 
@@ -106,10 +122,11 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
   try { pipedImageHosts = pipedHost ? [new URL(pipedHost).hostname] : []; } catch { pipedImageHosts = []; }
   const sources = [];
   const imageHosts = () => [...sources.flatMap((s) => s.imageHosts ?? []), ...pipedImageHosts];
-  sources.push(new YouTubeSharedVideoSource({
+  const youtube = new YouTubeSharedVideoSource({
     fetcher, probeImage: (url, options) => probeShareImage(url, { ...options, allowHosts: imageHosts() }),
     metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger,
-  }));
+  });
+  sources.push(youtube);
 
   // `share/config.yml` `quickstart.minDurationSec`: a video at least this long starts from the stream.
   const configured = Number(configService.getHouseholdAppConfig?.(null, 'share')?.quickstart?.minDurationSec);
@@ -130,16 +147,38 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
       return profile?.display_name || profile?.name || null;
     },
     fetchImage: (url) => fetchShareImage(url, { allowHosts: imageHosts() }),
+    fileIndex,
   });
 
+  // `youtube:<id>` finds a share's fetched file (the media route the file is served on), and
+  // `youtube:list/<id>` reads its list through the same read and cache the share uses.
+  const mediaPrefix = '/api/v1/share/jobs';
+  const youtubeContent = contentRegistry.get?.('youtube') ?? null;
+  if (typeof youtubeContent?.attachShare === 'function') {
+    youtubeContent.attachShare({
+      localFiles: {
+        find: async (videoId) => {
+          const file = await handler.localFile(YOUTUBE_PROVIDER, videoId);
+          return file ? { mediaUrl: `${mediaPrefix}/${file.jobId}/media`, height: file.height, title: file.title, duration: file.duration } : null;
+        },
+      },
+      lists: { read: (listId, options) => youtube.playlist(listId, options) },
+    });
+  } else {
+    logger.warn('share.youtube-content.missing', {});
+  }
+
   contentRegistry.register(
-    new ShareContentSource({ jobs: handler, resolveItem, logger }),
+    new ShareContentSource({ jobs: handler, resolveItem, mediaPrefix, logger }),
     { category: 'media', provider: 'share' },
   );
 
   const sweep = () => {
     try { local.sweep({ maxAgeMs: SHARE_TEMP_MAX_AGE_MS }); } catch (error) {
       logger.warn('share.temp.sweep-failed', { error: error.message });
+    }
+    try { fileIndex.sweep({ maxAgeMs: SHARE_TEMP_MAX_AGE_MS }); } catch (error) {
+      logger.warn('share.file-index.sweep-failed', { error: error.message });
     }
   };
   sweep();

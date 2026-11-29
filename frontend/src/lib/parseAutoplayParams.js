@@ -1,5 +1,6 @@
 import { normalizePlaybackQuality, PLAYBACK_QUALITY_KEYS } from '../../../shared/contracts/media/playbackQuality.mjs';
 import { decodeItemAction } from '../../../shared/contracts/media/item-action.mjs';
+import { SHARE_PARAMS } from '../../../shared/contracts/media/shareRef.mjs';
 
 /**
  * Parse URL search params into an autoplay command.
@@ -30,6 +31,8 @@ const CONFIG_KEYS = [
   'prewarmToken', 'prewarmContentId',
   'endBehavior', 'endDeviceId', 'endLocation',
   ...PLAYBACK_QUALITY_KEYS, 'maxVideoResolution',
+  // The share a load came from (shareJob / sharePlaylist): metadata beside the video's own id.
+  ...SHARE_PARAMS,
 ];
 
 // Params that ride along in wake-and-load / trigger URLs but are NEVER

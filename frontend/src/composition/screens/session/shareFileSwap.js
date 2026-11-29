@@ -1,7 +1,8 @@
 /**
  * The screen's side of swapping a quickstart share from its stream to the file: re-adopt the SAME item
  * at its position through the session source's own `adopt` (the adoption path: it runs as a new recovery visit of the same item, not a resilience reload). That
- * goes through `/play`, which answers `/api/v1/share/jobs/<id>/media` once the job's file is ready: a
+ * goes through `/play`, which answers the fetched file once the job's file is ready (the video's own id, e.g.
+ * `youtube:<id>`, finds it through the share's file index; a legacy `share:<job>` id names it directly): a
  * fresh mount of the file, from the position, WITHOUT the media-resilience recovery (no ledger entry,
  * no recovering overlay, no debug trail) and with the viewer's play state kept (paused stays paused).
  *
@@ -25,14 +26,24 @@ function isFileSrc(src, jobId, contentId) {
 }
 
 /**
+ * Whether the screen shows THIS share: the current item's share metadata names the job (`currentItem.share.jobId`),
+ * or, for the legacy ids, the content id is `share:<job>` / the playlist item's queue id the intro asked with.
+ */
+function showsShare(currentItem, jobId, contentId) {
+  if (!currentItem) return false;
+  if (currentItem.share && typeof currentItem.share === 'object' && currentItem.share.jobId === jobId) return true;
+  const shownId = currentItem.contentId;
+  return shownId === `share:${jobId}` || (typeof contentId === 'string' && contentId.startsWith('share:') && shownId === contentId);
+}
+
+/**
  * @param {{ source: object, jobId: string }} args
  * @returns {{ swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: number, paused: boolean }
  *   | { swapped: false, retry: boolean, reason: string }}
  */
 export function swapShareToFile({ source, jobId, contentId = null, mountedSrc = mountedMediaSrc() }) {
   const current = source?.capture?.()?.snapshot ?? source?.getSnapshot?.() ?? null;
-  const shownId = current?.currentItem?.contentId;
-  if (!current?.currentItem || (shownId !== `share:${jobId}` && shownId !== contentId)) return { swapped: false, retry: false, reason: 'not-on-share' };
+  if (!showsShare(current?.currentItem, jobId, contentId)) return { swapped: false, retry: false, reason: 'not-on-share' };
   if (typeof source?.adopt !== 'function') return { swapped: false, retry: false, reason: 'unsupported' };
   // The player's own mount is the truth (not the job states the intro happened to observe): a file already playing has nothing to swap.
   if (isFileSrc(mountedSrc, jobId, contentId)) return { swapped: false, retry: false, reason: 'already-file' };

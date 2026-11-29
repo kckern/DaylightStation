@@ -54,8 +54,9 @@ export class LocalVideoFetcher {
       if (result?.kind !== 'downloaded') {
         return { kind: 'failed', error: result?.error || 'failed', reason: result?.reason || (result?.error === 'cancelled' ? 'cancelled' : 'error') };
       }
-      writeFile(this.#meta(name), JSON.stringify({ title: result.title ?? null, duration: result.duration ?? null }));
-      return { kind: 'downloaded', title: result.title ?? null, duration: result.duration ?? null, media: this.#media(name) };
+      const height = Number.isFinite(result.height) && result.height > 0 ? result.height : null;
+      writeFile(this.#meta(name), JSON.stringify({ title: result.title ?? null, duration: result.duration ?? null, height }));
+      return { kind: 'downloaded', title: result.title ?? null, duration: result.duration ?? null, height, media: this.#media(name) };
     } finally {
       signal?.removeEventListener?.('abort', onAbort);
       this.#running.delete(name);

@@ -469,12 +469,13 @@ All routes take the optional `?household=<id>` used by the rest of
 (they contain `:` and often `/`). Without the service wired, every route
 answers **501**.
 
-**Ephemeral items are never remembered.** A shared or pasted external video
+**Ephemeral items are never remembered.** A legacy shared or pasted external video id
 (`share:<job>`, `share:pl-<id>:<i>`; `isEphemeralContentId` in
 `__capabilities/playback/server/ephemeral-content.mjs`) writes no spot, ledger
 row, recent, Continue entry, risk-memory outcome or suggestion; a watched mark
 or favourite on it is refused (`EPHEMERAL`)
-([`../core/share.md`](../core/share.md), "A shared item is ephemeral everywhere").
+([`../core/share.md`](../core/share.md), "A legacy `share:` item is ephemeral everywhere"). A share now plays
+under the video's own id (`youtube:<id>`), which is recorded like any play of that id.
 
 #### Where the data comes from
 
@@ -2625,18 +2626,24 @@ plays at (the Player's effective rate: a remote's `rate`, else the item's or
 queue's own, else 1). A remote shows it as the current speed and sets it with
 transport `rate` (§4.3).
 
-**A shared video still being fetched.** While a screen's intro holds a
-`share:<job>` title's play request (the video is still downloading; see
-`__docs/reference/core/share.md`), the screen publishes `state: "loading"`,
-`position: 0` and an optional `currentItem.share`:
+**A shared video.** A share plays the video's own id (`youtube:<id>`) and its
+queue item carries the share (`item.share`, `shared/contracts/media/shareRef.mjs`).
+The screen publishes it as `currentItem.share` for as long as that item is
+current. While the intro holds the play request (the video is still
+downloading; see `__docs/reference/core/share.md`, "Shares play the video's own
+id"), the screen publishes `state: "loading"`, `position: 0`, and the share gains
+the job's state and progress:
 
 ```json
-"share": { "jobId": "<job>", "state": "pending" | "downloading" | "failed" | "gone" | "<job state>", "progress": <0..1> }
+"share": { "jobId": "<job>" | null, "playlist": { "id": "<pl>", "index": 2 }, "origin": { "kind": "share" },
+           "state": "pending" | "downloading" | "failed" | "gone" | "<job state>", "progress": <0..1> }
 ```
 
-The hold, not the media element, decides this: a Player reused from the
+`playlist` and `origin` are present only when known; `state` and `progress`
+only while held; `jobId` is null for a playlist item whose job is not known.
+The hold, not the media element, decides the loading state: a Player reused from the
 previous item can still expose that item's node, and it must not speak for the
-held title. `currentItem.share` is absent once the hold lifts; from then on
+held title. Once the hold lifts
 `state` and `position` are the element's own (the share's play response
 describes zero timeline origins, so native time is content time). Optional and
 validated only when present (`validatePlayableItem`), so older readers ignore

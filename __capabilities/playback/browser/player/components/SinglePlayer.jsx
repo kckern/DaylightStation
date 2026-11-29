@@ -17,6 +17,7 @@ import { SlideshowMetadataOverlay } from './SlideshowMetadataOverlay.jsx';
 import { useShaderDiagnostics } from '../hooks/useShaderDiagnostics.js';
 import { useIntroHost } from '../hooks/useIntroHost.js';
 import { useVideoIntro } from '../../presentation.mjs';
+import { shareOfItem } from '@shared-contracts/media/shareRef.mjs';
 import { REVIEW_GOTO } from '../../player-support/reviewParams.js';
 
 /** useVideoIntro arguments that ask for no intro. */
@@ -251,8 +252,11 @@ export function SinglePlayer(props = {}) {
   // Any video title may have an intro; the installed app decides which do
   // (its hook answers null for the rest). `isPlex` tells it a Plex rating key.
   const introEligible = introForVideo && Boolean(introContentId);
+  // `share`: the share this item came from (`item.share`, or a direct play's own shareJob; shareRef.mjs):
+  // the intro follows its job.
+  const itemShare = shareOfItem(play);
   const intro = useVideoIntro(introEligible
-    ? { media: { assetId: introContentId }, isPlex: PLEX_ID.test(String(introContentId)) }
+    ? { media: { assetId: introContentId, ...(itemShare ? { share: itemShare } : {}) }, isPlex: PLEX_ID.test(String(introContentId)) }
     : NO_INTRO_ARGS);
   // An intro whose title's source is still being prepared (a shared video
   // being fetched) holds the play request: the scene covers from the request

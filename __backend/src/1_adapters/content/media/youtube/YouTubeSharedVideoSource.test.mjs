@@ -505,3 +505,39 @@ describe('YouTube playlist links', () => {
     expect(source.imageHosts).toEqual(expect.arrayContaining(['i.ytimg.com', 'img.youtube.com']));
   });
 });
+
+describe('the ids a YouTube share plays (contentIdFor / listContentIdFor)', () => {
+  const PLID = 'PLr7z7yWqxWRDOwwLppQfiQBjc9k7h9utW';
+  const quietLog = { info() {}, warn() {}, debug() {} };
+
+  it('a video plays as youtube:<id>; a playlist as youtube:list/<id>, from a video on as youtube:list/<id>/<videoId>', () => {
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, logger: quietLog });
+    expect(source.contentIdFor('qr0f6t2UbOo')).toBe('youtube:qr0f6t2UbOo');
+    expect(source.contentIdFor('not an id')).toBeNull();
+    expect(source.listContentIdFor(PLID)).toBe(`youtube:list/${PLID}`);
+    expect(source.listContentIdFor(PLID, { from: 'qr0f6t2UbOo' })).toBe(`youtube:list/${PLID}/qr0f6t2UbOo`);
+    expect(source.listContentIdFor(PLID, { from: 'bad' })).toBe(`youtube:list/${PLID}`);
+    expect(source.listContentIdFor('RDqr0f6t2UbOo')).toBeNull();   // a mix is never a list
+  });
+
+  it('the share and the youtube:list content source read a list once (kept 60 s), concurrent reads share one run', async () => {
+    let now = 1_000_000;
+    const describePlaylist = vi.fn(async () => ({ title: 'L', channel: null, count: 1, items: [{ id: 'qr0f6t2UbOo', title: 'A', duration: 10 }] }));
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { ytdlp: { describePlaylist } }, clock: () => now, logger: quietLog });
+    const [a, b] = await Promise.all([source.playlist(PLID, { limit: 50 }), source.playlist(PLID, { limit: 50 })]);
+    expect(a).toBe(b);
+    expect(await source.playlist(PLID, { limit: 50 })).toBe(a);
+    expect(describePlaylist).toHaveBeenCalledTimes(1);
+    now += 61_000;
+    await source.playlist(PLID, { limit: 50 });
+    expect(describePlaylist).toHaveBeenCalledTimes(2);
+  });
+
+  it('a list that could not be read is not remembered', async () => {
+    const describePlaylist = vi.fn(async () => null);
+    const source = new YouTubeSharedVideoSource({ fetcher: { fetch: vi.fn() }, metadata: { ytdlp: { describePlaylist } }, logger: quietLog });
+    expect(await source.playlist(PLID)).toBeNull();
+    expect(await source.playlist(PLID)).toBeNull();
+    expect(describePlaylist).toHaveBeenCalledTimes(2);
+  });
+});

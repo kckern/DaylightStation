@@ -486,3 +486,81 @@ describe('the quickstart swap for a playlist item', () => {
     await waitFor(() => expect(asked).toEqual([['s000000000001', 'share:pl-0a1b2c3d:1']]));
   });
 });
+
+describe('a share under the video\'s own id (the item\'s share metadata, not a share: id)', () => {
+  const answerSeq = (...a) => { answers.length = 0; answers.push(...a); };
+  beforeEach(() => { answers.length = 0; resetFileSwapsForTests(); resetPlaylistJobsForTests(); resetActionBus(); vi.stubGlobal('Image', FakeImage); });
+  afterEach(() => vi.unstubAllGlobals());
+  const video = (share) => ({ media: { assetId: 'example:abc', share } });
+
+  it('keys on currentItem.share.jobId: holds and follows that job', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq(job('downloading', 0.4), job('ready', 1));
+    const { result } = renderHook(() => useShareIntro(video({ jobId: 's000000000001', playlist: null })));
+    expect(result.current).toMatchObject({ holdRequest: true, hold: { kind: 'share', jobId: 's000000000001' } });
+    expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/jobs/s000000000001');
+    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 3000 });
+  });
+
+  it('the same id with no share metadata (played from a menu) has no share intro', () => {
+    const { result } = renderHook(() => useShareIntro(video(undefined)));
+    expect(result.current).toBeNull();
+  });
+
+  it('a job the backend lost (a restart) lets go: no failed scene, no abandon, the id plays as itself', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      answerSeq({ status: 404, body: { state: 'gone' } });
+      const { result } = renderHook(() => useShareIntro(video({ jobId: 's000000000001', playlist: null })));
+      expect(result.current).toMatchObject({ holdRequest: true });
+      await vi.advanceTimersByTimeAsync(7000);
+      await waitFor(() => expect(result.current).toBeNull());
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      expect(result.current).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a failed job (not fetchable, nothing to stream) still shows the failed scene and abandons', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      answerSeq(job('failed', 0.2));
+      const { result } = renderHook(() => useShareIntro(video({ jobId: 's000000000001', playlist: null })));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      await vi.advanceTimersByTimeAsync(SHARE_FAILED_SHOW_MS + 50);
+      await waitFor(() => expect(result.current.abandon).toBe(true));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a playlist item asks its job just in time with the session\'s share (playlist id and index), then follows it', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq({ status: 200, body: { jobId: 's000000000001', index: 2, count: 3 } }, job('ready', 1));
+    const { result } = renderHook(() => useShareIntro({ media: { assetId: 'example:v3', share: { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 2 } } } }));
+    expect(result.current).toMatchObject({ holdRequest: true });
+    await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/2/job');
+    expect(daylightApiResponse.mock.calls[1][0]).toBe('/api/v1/share/jobs/s000000000001');
+    await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
+  });
+
+  it('a playlist the backend lost (a restart): the item and the rest of the queue play as themselves, no abandon', async () => {
+    const { daylightApiResponse } = await import('../../../../../frontend/src/lib/api.mjs');
+    daylightApiResponse.mockClear();
+    answerSeq({ status: 404, body: { state: 'gone' } });
+    const first = renderHook(() => useShareIntro({ media: { assetId: 'example:v2', share: { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 1 } } } }));
+    await waitFor(() => expect(first.result.current).toBeNull());
+    const asked = daylightApiResponse.mock.calls.length;
+    const next = renderHook(() => useShareIntro({ media: { assetId: 'example:v3', share: { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 2 } } } }));
+    expect(next.result.current).toBeNull();                       // no hold: Next plays the next item at once
+    expect(daylightApiResponse.mock.calls.length).toBe(asked);   // and does not ask again
+  });
+
+  it('the file swap asks with the job and the item\'s own id; the host matches it by currentItem.share', async () => {
+    const asked = [];
+    getActionBus().subscribe('media:share-file-ready', (req) => { asked.push([req.jobId, req.contentId]); req.result = { swapped: true, fromSrcKind: 'stream', toSrcKind: 'file', position: 3, paused: false }; });
+    answerSeq({ status: 200, body: { id: 's000000000001', state: 'streaming', quickstart: true, fileReady: true, backgroundFetch: 'ready', progress: 1, provenance: { provider: 'example', logo: '/api/v1/provenance/logo/example', accent: null } } });
+    renderHook(() => useShareIntro(video({ jobId: 's000000000001', playlist: null })));
+    await waitFor(() => expect(asked).toEqual([['s000000000001', 'example:abc']]), { timeout: 4000 });
+  });
+});

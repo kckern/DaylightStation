@@ -35,6 +35,26 @@ describe('createMediaShare', () => {
       expect(typeof wired.handler.retry).toBe('function');
     } finally { wired.stop(); }
   });
+
+  it('attaches the share\'s file lookup and list reader to the youtube: content source', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const youtube = { attachShare: vi.fn() };
+    const wired = createMediaShare({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: () => {}, resolve: () => null, get: (name) => (name === 'youtube' ? youtube : null) },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    try {
+      expect(youtube.attachShare).toHaveBeenCalledTimes(1);
+      const { localFiles, lists } = youtube.attachShare.mock.calls[0][0];
+      expect(typeof lists.read).toBe('function');
+      // Nothing fetched yet: no file for any video (and asking fetches nothing).
+      expect(await localFiles.find('dQw4w9WgXcQ')).toBeNull();
+    } finally { wired.stop(); }
+  });
 });
 
 describe('createShareScreens (what app.mjs hands the share handler)', () => {
@@ -46,13 +66,28 @@ describe('createShareScreens (what app.mjs hands the share handler)', () => {
     expect(wakeAndLoadService.execute).toHaveBeenCalledWith('tv', { play: 'share:s000000000001' }, { origin });
   });
 
+  it('puts the share metadata on the load query as flat keys (a cold screen\'s URL carries them too)', async () => {
+    const wakeAndLoadService = { execute: vi.fn(async () => ({ ok: true })) };
+    const screens = createShareScreens({ wakeAndLoadService, sessionControlService: { transport: vi.fn(), getSnapshot: vi.fn() } });
+    const origin = { kind: 'share', device: 'phone' };
+    await screens.load('tv', { play: 'youtube:qr0f6t2UbOo' }, { origin, share: { jobId: 's000000000001' } });
+    expect(wakeAndLoadService.execute).toHaveBeenLastCalledWith('tv', { play: 'youtube:qr0f6t2UbOo', shareJob: 's000000000001' }, { origin });
+    await screens.load('tv', { queue: 'youtube:list/PLx', clearRest: true }, { origin, share: { playlist: 'pl-0000aaaa' } });
+    expect(wakeAndLoadService.execute).toHaveBeenLastCalledWith('tv', { queue: 'youtube:list/PLx', clearRest: true, sharePlaylist: 'pl-0000aaaa' }, { origin });
+  });
+
   it('reads what a screen plays from its session snapshot, and stops through the transport', async () => {
     const sessionControlService = {
       transport: vi.fn(async () => ({ ok: true })),
-      getSnapshot: vi.fn((id) => (id === 'tv' ? { snapshot: { currentItem: { contentId: 'share:s000000000001' } } } : null)),
+      getSnapshot: vi.fn((id) => ({
+        tv: { snapshot: { currentItem: { contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001' } } } },
+        den: { snapshot: { currentItem: { contentId: 'plex:1' } } },
+      })[id] ?? null),
     };
     const screens = createShareScreens({ wakeAndLoadService: { execute: vi.fn() }, sessionControlService });
-    expect(screens.current('tv')).toBe('share:s000000000001');
+    // The content id AND the session's currentItem.share: a share is matched by its job, not by the id.
+    expect(screens.current('tv')).toEqual({ contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001' } });
+    expect(screens.current('den')).toEqual({ contentId: 'plex:1', share: null });
     expect(screens.current('office')).toBeNull();
     await screens.stop('tv');
     expect(sessionControlService.transport).toHaveBeenCalledWith('tv', expect.objectContaining({ action: 'stop' }));

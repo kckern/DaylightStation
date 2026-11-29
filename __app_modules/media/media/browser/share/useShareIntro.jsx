@@ -1,8 +1,18 @@
 /**
- * useShareIntro — the Media app's intro for a video shared from the phone
- * (`share:<jobId>`): the provider's provenance scene, following the real
- * fetch. The provider (and so the logo) comes from the server; nothing here
- * knows which service a share is from.
+ * useShareIntro — the Media app's intro for a video shared from the phone: the
+ * provider's provenance scene, following the real fetch. The provider (and so
+ * the logo) comes from the server; nothing here knows which service a share is
+ * from.
+ *
+ * Which share an item is keys on the item's share metadata (`media.share`, the
+ * queue item's `share`: `{ jobId }` or `{ playlist: { id, index } }`), never on
+ * its content id: a share plays the video's own id (`youtube:<id>`). The legacy
+ * ids (`share:<job>`, `share:pl-<id>:<index>`) are still understood.
+ *
+ * A share under its own id that the backend no longer knows (a restart) is not a
+ * failure: the id is still the video, so the intro lets go and the Player plays
+ * it (the fetched file when it is on disk, else the stream). Only a legacy id,
+ * which means nothing without its job, shows the failed scene and abandons.
  *
  * While the job is downloading the intro HOLDS the play request
  * (`holdRequest`): the Player fetches no play info, and the scene covers from
@@ -29,6 +39,7 @@ import { ShareAcknowledgement } from './ShareAcknowledgement.jsx';
 import { getActionBus } from '../../../../../__capabilities/screen-host/browser/input.mjs';
 import { dueForSwap, notDueReason, markStreamed, markSwapped, wasSwapped, wasRearmed, markRearmed, requestFileSwap, backgroundFetchOver } from './shareFileSwap.js';
 import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
+import { readItemShare } from '../../../../../shared/contracts/media/shareRef.mjs';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -237,10 +248,11 @@ const backoffMs = (n) => Math.min(8000, 1000 * 2 ** n);
 
 /**
  * The job of a playlist item the queue reached: asked of the backend (it creates it just in time, idempotently).
- * A 404 (the playlist is gone) or giving up after SHARE_FAILING_GIVE_UP_MS is `gone`: the failed scene, then abandon.
+ * A 404 (the playlist is gone) or giving up after SHARE_FAILING_GIVE_UP_MS is `gone`: for a legacy id the failed
+ * scene, then abandon; for an item under its own id the intro lets go and the item plays as itself.
+ * @param {{ playlistId: string, index: number }|null} item - from the item's `share.playlist`, or a legacy id
  */
-export function usePlaylistItemJob(contentId) {
-  const item = playlistItemOf(contentId);
+export function usePlaylistItemJob(item) {
   const key = item ? `${item.playlistId}:${item.index}` : null;
   const [resolved, setResolved] = useState(() => ({ key, jobId: key ? (playlistJobs.get(key) ?? null) : null, gone: item ? goneQueues.has(item.playlistId) : false, queueGone: item ? goneQueues.has(item.playlistId) : false }));
   useEffect(() => {
@@ -295,13 +307,33 @@ export function usePlaylistItemJob(contentId) {
   return { pending: Boolean(item), jobId: here.jobId, gone: here.gone, queueGone: here.queueGone === true };
 }
 
+/** Which share an item is: its `share` metadata first, else a legacy `share:` id. */
+export function shareRefOf(media) {
+  const share = readItemShare(media?.share);
+  const legacyJob = shareJobIdOf(media?.assetId);
+  const legacyItem = playlistItemOf(media?.assetId);
+  const playlist = share?.playlist ? { playlistId: share.playlist.id, index: share.playlist.index } : legacyItem;
+  return {
+    jobId: share?.jobId ?? legacyJob ?? null,
+    playlist,
+    // Under the video's own id: a share the backend lost still plays (the id is valid without its job).
+    canonical: Boolean(share) && !legacyJob && !legacyItem,
+  };
+}
+
 export function useShareIntro({ media }) {
-  const playlistItem = usePlaylistItemJob(media?.assetId);
-  const jobId = shareJobIdOf(media?.assetId) ?? playlistItem.jobId;
+  const ref = shareRefOf(media);
+  const playlistItem = usePlaylistItemJob(ref.playlist);
+  const jobId = ref.jobId ?? playlistItem.jobId;
   const { job, logo, gone } = useShareJob(jobId);
+  // A share under its own id that the backend no longer knows: nothing to wait for, the item plays as itself.
+  const released = ref.canonical && (gone || playlistItem.gone === true) && job?.state !== 'failed';
+  useEffect(() => {
+    if (released) logger().info('share-intro.released', { jobId, playlist: ref.playlist?.playlistId ?? null, reason: gone ? 'job-gone' : 'playlist-gone' });
+  }, [released]);   // eslint-disable-line react-hooks/exhaustive-deps
   useShareFileSwap(jobId, job, { contentId: media?.assetId ?? null });
-  const itemGone = playlistItem.gone === true;
-  const failed = gone || itemGone || job?.state === 'failed';
+  const itemGone = !released && playlistItem.gone === true;
+  const failed = !released && (gone || itemGone || job?.state === 'failed');
   // A quickstart share plays from the stream at once: its background download is not what the lines follow.
   const progress = job ? (job.quickstart ? 1 : Math.max(0, Math.min(1, Number(job.progress) || 0))) : 0;
   // Held until there is something to play: the fetched file, or the stream.
@@ -313,7 +345,7 @@ export function useShareIntro({ media }) {
   const [abandon, setAbandon] = useState(false);
   useEffect(() => {
     setAbandon(false);
-    if ((!jobId && !itemGone) || !failed) return undefined;
+    if (released || (!jobId && !itemGone) || !failed) return undefined;
     // A queue whose playlist is gone is cleared once (after this one failed scene), not advanced item by item.
     const queue = itemGone && playlistItem.queueGone;
     const t = setTimeout(() => {
@@ -321,7 +353,7 @@ export function useShareIntro({ media }) {
       setAbandon(queue ? 'queue' : true);
     }, SHARE_FAILED_SHOW_MS);
     return () => clearTimeout(t);
-  }, [jobId, failed, gone, itemGone, playlistItem.queueGone]);
+  }, [jobId, failed, gone, itemGone, playlistItem.queueGone, released]);
 
   // A lost job still shows the failed scene: with no logo from the server, none is drawn.
   const render = useCallback(
@@ -333,7 +365,7 @@ export function useShareIntro({ media }) {
   // (snapshot `currentItem.share`, media-app-technical §9.2).
   const jobState = gone ? 'gone' : (job?.state ?? 'pending');
   const hold = useMemo(() => (jobId ? { kind: 'share', jobId, state: jobState, progress } : null), [jobId, jobState, progress]);
-  return useMemo(() => ((jobId || playlistItem.pending) && !wasSwapped(jobId)
+  return useMemo(() => ((jobId || playlistItem.pending) && !wasSwapped(jobId) && !released
     ? { status, minHoldMs: SHARE_MIN_HOLD_MS, render, startSec: 0, resumeOk: false, holdRequest, abandon, hold }
-    : null), [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold]);
+    : null), [jobId, playlistItem.pending, status, render, holdRequest, abandon, hold, released]);
 }

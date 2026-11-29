@@ -121,7 +121,7 @@ on a filtered title it follows the scene instead of covering it.
 
 ### A shared video acknowledges what is loading
 
-For a video shared from the phone (`share:<job>`) the scene stays exactly as above (the logo
+For a video shared from the phone (an item whose `share` names its job; see `../core/share.md`) the scene stays exactly as above (the logo
 and the lines that follow the real fetch are the hero) and a secondary block sits at the bottom
 (`ShareAcknowledgement`, `browser/share/`): the thumbnail (the backend's own relay,
 `/api/v1/share/jobs/<job>/thumbnail`, never a third-party URL), the title (two lines at most,

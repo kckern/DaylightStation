@@ -1,6 +1,7 @@
 import { isSessionState, isRepeatMode } from './commands.mjs';
 import { validatePlaybackOwnerSessionSnapshot } from './playback-owner.mjs';
 import { validateSessionControls } from './sessionControls.mjs';
+import { shareShapeErrors } from './shareRef.mjs';
 
 const FORMATS = new Set([
   'video', 'dash_video', 'hls_video', 'audio', 'singalong', 'readalong',
@@ -29,16 +30,9 @@ export function validatePlayableItem(obj) {
   if (!isStr(obj.format) || !FORMATS.has(obj.format)) e.push('PlayableItem.format: invalid');
   if (obj.title != null && !isStr(obj.title)) e.push('PlayableItem.title: must be string');
   if (obj.duration != null && !isNum(obj.duration)) e.push('PlayableItem.duration: must be number');
-  // Optional: a shared video whose play request is held while it is fetched (§9.2).
-  if (obj.share !== undefined) {
-    const s = obj.share;
-    if (!s || typeof s !== 'object') e.push('PlayableItem.share: must be an object');
-    else {
-      if (!isStr(s.jobId)) e.push('PlayableItem.share.jobId: required string');
-      if (!isStr(s.state)) e.push('PlayableItem.share.state: required string');
-      if (!inRange(s.progress, 0, 1)) e.push('PlayableItem.share.progress: 0..1');
-    }
-  }
+  // Optional: the share this item came from (its job, or its place in a shared playlist), and while
+  // the intro holds the play request the job's state and progress (§9.2, shareRef.mjs).
+  if (obj.share !== undefined) e.push(...shareShapeErrors(obj.share));
   return result(e);
 }
 

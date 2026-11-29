@@ -3,6 +3,7 @@ import { createRecoveryIdentity, recoverySessionKey, sameRecoveryTarget } from '
 import { getRecoveryLedger } from './lib/recoveryLedger.js';
 import { createContentTimeline, toContentSeconds, readContentPosition, validateMovieCompletion } from './lib/recovery/contentTimeline.js';
 import { normalizePlaybackQuality, withPlaybackQuality, playbackQualityChange, supportsPlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
+import { shareFromParams, withItemShares, itemShare } from '@shared-contracts/media/shareRef.mjs';
 import React, { useRef, useCallback, useState, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle } from 'react';
 import PropTypes from 'prop-types';
 import './styles/Player.scss';
@@ -3054,7 +3055,12 @@ const Player = forwardRef(function Player(props, ref) {
     const controller = new AbortController();
     const { signal } = controller;
     pendingQueueLookupsRef.current.set(controller, op);
-    const resolved = await resolveQueueCommand(contentId, { clearRest: op === 'play-now' && payload.clearRest, quality, signal })
+    // A share's load (shareJob / sharePlaylist): each item it produced carries the share as metadata.
+    const share = shareFromParams(payload);
+    // A single shared video is not resolved here: its intro holds the play request until the fetch has
+    // something to play, and SinglePlayer asks /play then (resolving it now would only pick a stream).
+    const singleShare = Boolean(share?.jobId) && !share.playlist && !(op === 'play-now' && payload.clearRest);
+    const resolved = await (singleShare ? Promise.resolve({ info: { contentId } }) : resolveQueueCommand(contentId, { clearRest: op === 'play-now' && payload.clearRest, quality, signal }))
       .catch(() => null)
       .finally(() => pendingQueueLookupsRef.current.delete(controller));
     if (signal.aborted) {
@@ -3071,7 +3077,7 @@ const Player = forwardRef(function Player(props, ref) {
     if (resolvedQueue) {
       ownerStoppedRef.current = false;
       setQueueHasAdvanced(true);
-      replaceQueue(resolvedQueue.items, { audio: resolvedQueue.audio, startIndex: resolvedQueue.startIndex });
+      replaceQueue(withItemShares(resolvedQueue.items, share, payload.origin ?? null), { audio: resolvedQueue.audio, startIndex: resolvedQueue.startIndex });
       const aliased = SHADER_ALIASES[requestedShader] ?? requestedShader;
       if (aliased && classes.includes(aliased)) {
         setShader(aliased);
@@ -3089,6 +3095,7 @@ const Player = forwardRef(function Player(props, ref) {
       contentId,
       thumbnail: info.thumbnail || `/api/v1/display/${contentId}`,
       title: info.title || contentId,
+      ...(share ? { share: itemShare(share, 0, payload.origin ?? null) } : {}),
     };
 
     // Add mutates only the queue tail. In particular, it must not run the

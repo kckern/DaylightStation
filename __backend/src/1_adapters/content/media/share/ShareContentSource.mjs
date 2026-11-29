@@ -1,6 +1,10 @@
 /**
  * `share:<jobId>` content source — a video shared from the phone, as a
- * playable item.
+ * playable item, under the LEGACY id. A share now plays the video's own id
+ * (`youtube:<id>`, through its own content source); this source stays for the
+ * screens and phones that still hold `share:` ids, and for a source that has no
+ * canonical id (`ISharedVideoSource.contentIdFor` null). A job it no longer
+ * knows (a restart) is no item: a clean 404.
  *
  * The item exists from the moment of the share, while the video is still being
  * fetched: the screen resolves the id into a queue before its Player mounts,

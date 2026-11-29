@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SinglePlayer } from './SinglePlayer.jsx';
 import { fetchMediaInfo } from '../lib/api.js';
@@ -157,6 +157,17 @@ describe('SinglePlayer intro from the play request', () => {
   it('asks the installed intro about any video id, telling it whether it is a Plex key', () => {
     play({ contentId: 'share:s000000000001' });
     expect(introState.calls.at(-1)).toEqual({ media: { assetId: 'share:s000000000001' }, isPlex: false });
+  });
+
+  it('passes the item\'s share (its own, or a direct play\'s shareJob) to the intro, and none when it has none', () => {
+    play({ contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001', playlist: null } });
+    expect(introState.calls.at(-1)).toEqual({ media: { assetId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001', playlist: null } }, isPlex: false });
+    cleanup();
+    play({ contentId: 'youtube:qr0f6t2UbOo', shareJob: 's000000000002' });
+    expect(introState.calls.at(-1).media.share).toEqual({ jobId: 's000000000002', playlist: null });
+    cleanup();
+    play({ contentId: 'youtube:qr0f6t2UbOo' });
+    expect(introState.calls.at(-1).media).toEqual({ assetId: 'youtube:qr0f6t2UbOo' });
   });
 
   it('fetches no play info while the intro holds the request, and fetches once it lets go', () => {
