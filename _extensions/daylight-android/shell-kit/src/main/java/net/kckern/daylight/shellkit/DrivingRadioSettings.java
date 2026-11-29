@@ -23,6 +23,7 @@ public final class DrivingRadioSettings {
     private static final String LAST_SUBTITLE = "resume.subtitle";
     private static final String LAST_ART = "resume.art";
     private static final String LAST_LONG = "resume.long";
+    private static final String LAST_VIDEO = "resume.video";
     private static final String RADIO = "driving_radio.";
     public static final int DEFAULT = 0;
     private final SharedPreferences prefs;
@@ -90,13 +91,22 @@ public final class DrivingRadioSettings {
 
     /** @param longForm a book or a talk: Now playing's Starting frame is a book's from the first draw */
     public void rememberLast(String id, String title, String subtitle, String art, boolean longForm) {
+        rememberLast(id, title, subtitle, art, longForm, false);
+    }
+
+    public void rememberLast(String id, String title, String subtitle, String art, boolean longForm, boolean video) {
         if (id == null || id.isEmpty()) return;
+        // A shared video is ephemeral: it is never what "played last" offers to resume.
+        if (EphemeralIds.isShare(id)) return;
         prefs.edit().putString(LAST_ID, id).putString(LAST_TITLE, title == null ? "" : title)
                 .putString(LAST_SUBTITLE, subtitle == null ? "" : subtitle)
-                .putString(LAST_ART, art == null ? "" : art).putBoolean(LAST_LONG, longForm).apply();
+                .putString(LAST_ART, art == null ? "" : art).putBoolean(LAST_LONG, longForm).putBoolean(LAST_VIDEO, video).apply();
     }
 
     /** Whether the last item played was long (a book, a talk). */
+    /** Whether the last item played was a video (its resume tile shows a video glyph, not a blank). */
+    public boolean lastWasVideo() { return prefs.getBoolean(LAST_VIDEO, false); }
+
     public boolean lastWasLong() { return prefs.getBoolean(LAST_LONG, false); }
 
     /** {id, title, subtitle, art}, or null when nothing has played. */

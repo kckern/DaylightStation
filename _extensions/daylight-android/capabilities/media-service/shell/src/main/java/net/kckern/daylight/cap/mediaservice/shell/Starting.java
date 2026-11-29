@@ -24,6 +24,19 @@ final class Starting {
     static final String EXTRA_PLAY = "starting.play";
     /** With EXTRA_PLAY: the list is asked of home shuffled. */
     static final String EXTRA_SHUFFLE = "starting.shuffle";
+    /**
+     * With EXTRA_PLAY: the item is a film or an episode (Continue watching on the Play tab): the
+     * request carries the video flag (LibraryCallback.EXTRA_VIDEO), never a guess from the id.
+     */
+    static final String EXTRA_VIDEO = "starting.video";
+    /** With EXTRA_PLAY: start at this place, in milliseconds (0 = from the start); absent = where home says it was left. */
+    static final String EXTRA_AT = "starting.at";
+    /** A video tap plays as video; a video is never shuffled. */
+    static boolean playsAsVideo(boolean videoExtra, boolean shuffle) { return videoExtra && !shuffle; }
+
+    /** The place to start at in ms: 0 is "from the start" and is kept; absent (or negative) is -1, where home says. */
+    static long playAt(boolean hasExtra, long value) { return hasExtra && value >= 0 ? value : -1; }
+
     /** The tapped item is long (a book, a talk): its chapter line is reserved from the first frame. */
     static final String EXTRA_LONG = "starting.long";
     /**
@@ -53,6 +66,8 @@ final class Starting {
     long giveUpMs = GIVE_UP_MS;
     /** The tapped item is long: the chapter line keeps its place from the first frame. */
     boolean longForm;
+    /** The tapped item is a video: a retry asks for it as one (the audio-only profile would give an mp3 copy of it). */
+    boolean video;
     private boolean failed;
 
     Starting(String target, String mediaId, String title, String subtitle, String art, long askedAt) {
@@ -127,6 +142,18 @@ final class Starting {
     static void clearForTests() { last = null; }
 
     /**
+     * Whether a refused play request is still to be said ("Couldn't start … · tap to try again"). Two
+     * requests for one start can be in flight (a track alone and its list, a tap and a retry): the
+     * first answer wins, so a failure is not said when the same start was answered since this request
+     * began, or when the player already holds the item. {@code beganAtMs}: elapsedRealtime when it began.
+     */
+    static boolean refusalStands(String requestedId, long beganAtMs, boolean playerHoldsIt) {
+        if (playerHoldsIt) return false;
+        Answer a = last;
+        return a == null || !a.id.equals(bareId(cut(requestedId))) || a.at < beganAtMs;
+    }
+
+    /**
      * Whether the service answered this tap and the player's state was seen at or after that
      * ({@code seenAt}: the controller's last item change or its connection). Then what the
      * player holds is the answer, even the item that played before the tap: a re-tapped
@@ -168,7 +195,13 @@ final class Starting {
     boolean suppresses(String id) {
         String want = tappedId();
         if (want.isEmpty() || id == null) return true;
-        for (String part : id.split("\\|")) if (want.equals(bareId(part))) return false;
+        // A shared playlist starts as the playlist ("share:pl-<id>") and lands as one of its items ("share:pl-<id>:<i>").
+        boolean playlist = want.matches("share:pl-[0-9a-f]{8}");
+        for (String part : id.split("\\|")) {
+            String bare = bareId(part);
+            if (want.equals(bare)) return false;
+            if (playlist && bare.startsWith(want + ":") && bare.substring(want.length() + 1).matches("[0-9]{1,4}")) return false;
+        }
         return true;
     }
 
@@ -186,6 +219,8 @@ final class Starting {
     boolean landed(String currentId, String listId, boolean request, boolean changedSinceTap,
                    boolean nameMatches, boolean playingAWhile, boolean reloaded) {
         if (request) return false;
+        // A shared video lands only as that very item (never "something is playing").
+        if (isShare()) return currentId != null && !currentId.isEmpty() && !suppresses(currentId);
         if (reloaded && currentId != null && !currentId.isEmpty()) return true;
         if (currentId != null && !currentId.isEmpty() && !suppresses(currentId)) return true;
         if (listId != null && !listId.isEmpty() && mediaId.startsWith("c:") && !suppresses(listId)) return true;
@@ -281,6 +316,45 @@ final class Starting {
     /** The player reported an error, or refused the request, before it had the item. */
     void fail() { failed = true; }
 
+    // ── a shared video's start ───────────────────────────────────────────────
+
+    /** A share is never given up on by the clock: its own run says when it failed (ShareRun). */
+    static final long SHARE_NO_BUDGET_MS = Long.MAX_VALUE / 4;
+
+    private String live = "";
+    private String shareWords = "";
+    private ShareWords.Actions shareActions = ShareWords.Actions.NONE;
+    private boolean shareFailed;
+
+    /** A shared video's start: its title, the channel as the by-line, its cover, a live line instead of "Starting…". */
+    static Starting share(String target, long now, String mediaId, String title, String channel, String art) {
+        Starting s = new Starting(target, mediaId, title, channel, art, now);
+        s.giveUpMs = SHARE_NO_BUDGET_MS;
+        return s;
+    }
+
+    boolean isShare() { return tappedId().startsWith("share:"); }
+
+    /** What a share is doing now ("Fetching 40%"), shown in place of the generic line. */
+    void live(String line) { live = line == null ? "" : line; }
+
+    /** The share failed: the frame keeps the video and says these words, with these ways on. */
+    void shareFailed(String words, ShareWords.Actions actions) {
+        shareFailed = true;
+        shareWords = words == null ? "" : words;
+        shareActions = actions == null ? ShareWords.Actions.NONE : actions;
+    }
+
+    /** The share is being tried again: the failure goes, the frame is the start frame again. */
+    void shareRetrying() {
+        shareFailed = false;
+        shareWords = "";
+    }
+
+    boolean shareFailed() { return shareFailed; }
+    String shareWords() { return shareWords; }
+    ShareWords.Actions shareActions() { return shareActions; }
+
     /** Why it was refused, as the line says it ("" when not known). */
     private String why = "";
 
@@ -300,12 +374,14 @@ final class Starting {
     }
 
     Phase phase(long now) {
+        if (isShare()) return failed ? Phase.FAILED : Phase.STARTING;
         if (failed || now - askedAt >= giveUpMs) return Phase.FAILED;
         return now - askedAt >= SLOW_MS ? Phase.SLOW : Phase.STARTING;
     }
 
     /** The status line while starting; {@code where} is "" on this phone, or a screen's name. */
     String line(long now, String where) {
+        if (!live.isEmpty()) return live;
         if (phase(now) == Phase.SLOW) return where.isEmpty() ? "Still starting… home is slow" : "Still starting on " + where + "…";
         return where.isEmpty() ? "Starting…" : "Starting on " + where + "…";
     }

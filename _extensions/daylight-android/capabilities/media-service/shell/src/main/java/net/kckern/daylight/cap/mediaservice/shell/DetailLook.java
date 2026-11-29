@@ -27,6 +27,17 @@ final class DetailLook {
         return fill;
     }
 
+    /**
+     * A film's or episode's page: the app's accent as the Play disc (the cover-tinted dark one all but
+     * vanished on the dark page), lifted toward white or black until it stands 3:1 apart from the page.
+     */
+    static int videoPlayFill(int primary, int background) {
+        int fill = primary;
+        boolean darkPage = ThemeColors.contrast(background, BLACK) < ThemeColors.contrast(background, 0xffffffff);
+        for (int i = 1; i <= 10 && ThemeColors.contrast(fill, background) < 3.0; i++) fill = ThemeColors.mix(fill, darkPage ? 0xffffffff : BLACK, 0.15);
+        return fill;
+    }
+
     /** The glyph on {@link #playFill}: white or near-black, whichever reads. */
     static int playGlyph(int fill) { return ThemeColors.readableOn(fill); }
 
@@ -52,6 +63,8 @@ final class DetailLook {
         switch (MediaKind.normal(kind)) {
             case "book": noun = n == 1 ? "part" : "parts"; break;
             case "series": noun = n == 1 ? "lecture" : "lectures"; break;
+            case "show": noun = n == 1 ? "season" : "seasons"; break;
+            case "season": noun = n == 1 ? "episode" : "episodes"; break;
             default: noun = n == 1 ? "track" : "tracks";
         }
         String count = n + RowLine.NB + noun;

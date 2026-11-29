@@ -13,13 +13,14 @@ import android.widget.ImageView;
  * Set as the ImageView's background, so the cover draws over it when it comes.
  */
 public final class CoverGlyph {
-    public enum Kind { BOOK, ALBUM, PLAYLIST, PERSON, TRACK, DEVICE }
+    public enum Kind { BOOK, ALBUM, PLAYLIST, PERSON, TRACK, DEVICE, VIDEO }
 
     private CoverGlyph() { }
 
     /** The kind for home's words ("book", "author", "album", "playlist"…); album when unknown. */
     public static Kind of(String kind) {
         if (kind == null) return Kind.ALBUM;
+        if (CoverFace.isVideo(false, kind)) return Kind.VIDEO;
         switch (kind) {
             case "book": case "books": case "part": case "series": case "lecture": case "talks": case "library-books": case "library-talks":
                 return Kind.BOOK;
@@ -41,6 +42,7 @@ public final class CoverGlyph {
             case PLAYLIST: return R.drawable.daylight_ic_playlist;
             case TRACK: return R.drawable.daylight_ic_music;
             case DEVICE: return R.drawable.daylight_ic_tv;
+            case VIDEO: return R.drawable.daylight_ic_video;
             default: return R.drawable.daylight_ic_album;
         }
     }

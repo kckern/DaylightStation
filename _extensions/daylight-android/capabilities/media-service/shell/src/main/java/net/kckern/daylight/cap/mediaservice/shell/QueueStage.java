@@ -644,7 +644,7 @@ final class QueueStage {
         boolean spoken = NodeItems.longFormKind(item);
         // The shared item sheet (D17): the item first, 24 dp icons, the destructive row last.
         ItemSheet sheet = ItemSheet.of(activity, "Queue")
-                .item(cover, spoken ? CoverGlyph.Kind.BOOK : CoverGlyph.Kind.TRACK, name, by, r.region == Region.HISTORY ? "Played" : r.region == Region.NOW ? "Now playing" : QueueRows.header(r.region, q == null ? "" : q.model().label(), 0));
+                .item(cover, net.kckern.daylight.shellkit.CoverFace.glyphKind(NodeItems.isVideo(item), spoken ? CoverGlyph.Kind.BOOK : CoverGlyph.Kind.TRACK), name, by, r.region == Region.HISTORY ? "Played" : r.region == Region.NOW ? "Now playing" : QueueRows.header(r.region, q == null ? "" : q.model().label(), 0));
         if (q != null && r.region == Region.HISTORY) {
             sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Play again", () -> q.playAgain(r.index));
         } else if (q != null && r.region != Region.NOW && !spoken) {

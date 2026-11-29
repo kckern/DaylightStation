@@ -48,6 +48,23 @@ public final class PlaylistArtwork {
      */
     public static Bitmap load(String thumbnail, int maxSide) {
         if (thumbnail == null || !thumbnail.startsWith("https://")) return null;
+        if (YoutubeThumb.isYtimg(thumbnail)) {
+            // maxres is a true 16:9 but absent for some videos: fall back to sd, then hq (4:3, cropped to its centre 16:9).
+            for (String candidate : YoutubeThumb.candidates(thumbnail)) {
+                Bitmap b = loadOne(candidate, maxSide);
+                if (b == null) continue;
+                if (YoutubeThumb.letterboxed(candidate, b.getWidth(), b.getHeight())) {
+                    int[] box = YoutubeThumb.centreSixteenByNine(b.getWidth(), b.getHeight());
+                    b = Bitmap.createBitmap(b, box[0], box[1], box[2], box[3]);
+                }
+                return b;
+            }
+            return null;
+        }
+        return loadOne(thumbnail, maxSide);
+    }
+
+    private static Bitmap loadOne(String thumbnail, int maxSide) {
         Bitmap hit = cached(thumbnail, maxSide);
         if (hit != null) return hit;
         byte[] encoded = keptBytes(thumbnail);

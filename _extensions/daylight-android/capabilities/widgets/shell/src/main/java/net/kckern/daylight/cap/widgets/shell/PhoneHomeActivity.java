@@ -97,6 +97,9 @@ public class PhoneHomeActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(t.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ShellStart.ensure(this);
+        // The screens in the top row of the share sheet (Direct Share), refreshed on every start; absent in a build without quick-input.
+        try { Class.forName("net.kckern.daylight.cap.quickinput.shell.DirectSharePublisher").getMethod("refreshAsync", android.content.Context.class).invoke(null, this); }
+        catch (ReflectiveOperationException | RuntimeException absent) { /* no sharing in this build */ }
         draw();
         refresh();
     }
@@ -113,6 +116,7 @@ public class PhoneHomeActivity extends Activity {
             // again: a book marked finished or hidden elsewhere leaves at once, not minutes later.
             loadContinue(continueBox);
         }
+        if (watchingBox != null && watchingBox.getParent() != null) loadWatching(watchingBox);
         if (!launcherPicker) {
             observingPlacement = true;
             placements.prefs.registerOnSharedPreferenceChangeListener(placementChanged);
@@ -618,6 +622,12 @@ public class PhoneHomeActivity extends Activity {
             column.addView(continuing);
             continueBox = continuing;
             loadContinue(continuing);
+            // Continue watching: films and episodes, under Continue listening (never in it).
+            LinearLayout watching = new LinearLayout(this);
+            watching.setOrientation(LinearLayout.VERTICAL);
+            column.addView(watching);
+            watchingBox = watching;
+            loadWatching(watching);
             addKept();
             java.util.List<DrivingRadioSettings.Staple> mine = new DrivingRadioSettings(this).staged();
             if (!mine.isEmpty()) {
@@ -648,7 +658,7 @@ public class PhoneHomeActivity extends Activity {
      * they take against the cap. A tap plays a collection here. Redrawn every few seconds
      * while something is still downloading.
      */
-    private LinearLayout keptBox, continueBox;
+    private LinearLayout keptBox, continueBox, watchingBox;
     private final Runnable keptTick = this::fillKept;
 
     /** Each second the keep store publishes live bytes: the downloading cards redraw their words, bar and Retry, nothing else. */
@@ -1163,7 +1173,9 @@ public class PhoneHomeActivity extends Activity {
         String state = ContinueRow.progress(item);
         if (kept != null) state = net.kckern.daylight.shellkit.KeptIndex.describe(kept) + " · " + state;
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Home")
-                .item(item.optString("art"), net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK, title, item.optString("subtitle"), state)
+                .item(item.optString("art"), net.kckern.daylight.shellkit.CoverFace.glyphKind(
+                        net.kckern.daylight.shellkit.CoverFace.isVideo(item.optBoolean("video"), item.optString("kind")),
+                        net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK), title, item.optString("subtitle"), state)
                 .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_open, "Open", () -> {
                     if (ContinueRow.grouped(item)) openPage(cid, "book", title, item.optString("art"));
                     else openBookOf(cid, title, item.optString("art"));
@@ -1262,6 +1274,207 @@ public class PhoneHomeActivity extends Activity {
             if (finished) withoutCard(item, false);
         });
         if (finished) snack("Marked finished", () -> finishFromContinue(item, false));
+    }
+
+    // ── Continue watching (Phase B2 of the phone video plan) ────────────────────
+
+    /**
+     * "Continue watching": the films and episodes this household started and did not finish,
+     * newest first, from the payload's continue-watching op (home's carry-on read; Continue
+     * listening is another read with other rules and never holds video). Drawn only when it has
+     * rows and there is a connection: a video is not kept on the phone, so offline there is
+     * nothing to resume and nothing is drawn (never an empty heading, never an error line).
+     */
+    /** Rows taken out a moment ago, kept out of any refresh until home has surely heard (WatchingRows.Held). */
+    private final WatchingRows.Held watchingHeld = new WatchingRows.Held();
+    /** Where each taken-out row was, so an Undo or a revert puts it back there. */
+    private final java.util.Map<String, Integer> watchingWas = new java.util.HashMap<>();
+
+    private void loadWatching(LinearLayout into) {
+        android.content.SharedPreferences cache = getSharedPreferences("daylight.home", MODE_PRIVATE);
+        fillWatching(into, cache.getString("watching", ""));
+        String body;
+        try { body = new JSONObject().put("op", "continue-watching").put("limit", 6).toString(); }
+        catch (Exception impossible) { return; }
+        call("media", body, reply -> {
+            org.json.JSONArray items = reply.optJSONArray("items");
+            // A refusal is not "nothing to continue": what is drawn stays.
+            if (items == null || into.getParent() == null) return;
+            // Offline: nothing to play, nothing drawn, and the last answer is not kept as if it were fresh.
+            if (reply.optBoolean("offline", false)) {
+                cache.edit().remove("watching").apply();
+                fillWatching(into, "");
+                return;
+            }
+            // A refresh that crossed a mark or a remove still in flight must not bring that row back for a moment.
+            String now = watchingHeld.filter(items, android.os.SystemClock.elapsedRealtime()).toString();
+            cache.edit().putString("watching", now).apply();
+            fillWatching(into, now);
+        }, failure -> { /* nothing to continue is not an error: the last answer stays */ });
+    }
+
+    private void fillWatching(LinearLayout into, String json) {
+        boolean wasEmpty = into.getChildCount() == 0;
+        into.removeAllViews();
+        org.json.JSONArray items;
+        try { items = json == null || json.isEmpty() ? new org.json.JSONArray() : new org.json.JSONArray(json); }
+        catch (Exception unreadable) { return; }
+        if (!WatchingRows.drawn(online(), items)) return;
+        // The section arriving after the tab was drawn fades in rather than snapping the rows below it down.
+        if (wasEmpty) { into.setAlpha(0f); into.animate().alpha(1f).setDuration(180).start(); }
+        TextView heading = label("Continue watching", Type.TITLE, t.ink);
+        heading.setPadding(0, dp(10), 0, dp(4));
+        into.addView(heading);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null) into.addView(watchingCard(item));
+        }
+        net.kckern.daylight.shellkit.UiTelemetry.event("Home", "watching.shown", new JSONObject(java.util.Map.of("count", items.length())));
+    }
+
+    private View watchingCard(JSONObject item) {
+        final String title = item.optString("title"), line = item.optString("subtitle");
+        final boolean still = WatchingRows.still(item);
+        // A flat row (design sweep D4): cover (an episode's 16:9 still, a film's poster), title, line, thin bar.
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(dp(still ? 72 : 88));
+        card.setPadding(0, dp(8), 0, dp(8));
+        card.setBackground(t.pressable(null));
+        ImageView cover = new ImageView(this);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        final int w = still ? 96 : 52, h = still ? 54 : 78;
+        net.kckern.daylight.shellkit.CoverGlyph.behind(cover, t, net.kckern.daylight.shellkit.CoverFace.glyphKind(true,
+                net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK), dp(Math.min(w, h)), t.radius(Radius.SMALL));
+        cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(cover, new LinearLayout.LayoutParams(dp(w), dp(h)));
+        loadCover(cover, item.optString("art"));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(12), 0, 0, 0);
+        TextView name = t.listTitle(this, title);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(name);
+        if (!line.isEmpty()) {
+            TextView second = label(line, Type.LABEL, t.inkMuted);
+            second.setMaxLines(1);
+            second.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(second);
+        }
+        if (WatchingRows.hasBar(item)) {
+            android.widget.FrameLayout bar = new android.widget.FrameLayout(this);
+            bar.setBackground(DaylightTheme.round(t.outline, dp(2)));
+            View fill = new View(this);
+            fill.setBackground(DaylightTheme.round(t.primary, dp(2)));
+            fill.setPivotX(0);
+            fill.setScaleX(WatchingRows.fill(item));
+            bar.addView(fill, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(3));
+            barLp.topMargin = dp(6);
+            words.addView(bar, barLp);
+        }
+        card.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        card.setContentDescription("Continue watching " + item.optString("spoken", title));
+        net.kckern.daylight.shellkit.UiTelemetry.tag(card, "play.watching");
+        card.setOnClickListener(v -> {
+            if (!online()) { toast("Needs a connection: video is not kept on the phone"); return; }
+            playVideoHere(item, WatchingRows.resumeAtMs(item));
+        });
+        // Press and hold, and TalkBack's "More options": Play from the start · Play on… · Mark watched · Remove from list.
+        card.setOnLongClickListener(v -> watchingMenu(item));
+        net.kckern.daylight.shellkit.MoreOptions.attach(card, title, () -> watchingMenu(item));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(6);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    /**
+     * Opens Now playing on this phone and starts a film or an episode there as video (the
+     * explicit flag), resuming where home says it was left, or from {@code atMs} (0 = Play
+     * from the start). The Starting frame has the row's title and cover from the first frame.
+     */
+    private void playVideoHere(JSONObject item, long atMs) {
+        String id = item.optString("id");
+        if (!playGuard.admit(id, android.os.SystemClock.elapsedRealtime())) return;
+        playGuard.done();
+        net.kckern.daylight.shellkit.UiTelemetry.event("Home", "watching.play", new JSONObject(java.util.Map.of(
+                "kind", item.optString("kind"), "fromStart", atMs == 0, "upNext", item.optBoolean("upNext"))));
+        Intent now = new Intent().setClassName(this, NOW_PLAYING).putExtra("target", "local")
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("starting.id", id).putExtra("starting.title", item.optString("title"))
+                .putExtra("starting.subtitle", item.optString("label")).putExtra("starting.art", item.optString("art"))
+                .putExtra("starting.play", true).putExtra("starting.long", false).putExtra("starting.video", true);
+        if (atMs >= 0) now.putExtra("starting.at", atMs);
+        try { startActivity(now); }
+        catch (RuntimeException absent) { toast("Not available in this build"); }
+    }
+
+    private boolean watchingMenu(JSONObject item) {
+        final String cid = item.optString("contentId");
+        net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Home")
+                .item(item.optString("art"), net.kckern.daylight.shellkit.CoverFace.glyphKind(true,
+                        net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK), item.optString("title"), item.optString("subtitle"), "");
+        if (!item.optBoolean("upNext")) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Play from the start", () -> playVideoHere(item, 0));
+        else sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, "Play", () -> playVideoHere(item, -1));
+        sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_cast, "Play on…", () -> {
+            try {
+                startActivity(new Intent().setClassName(this, BROWSE).putExtra("mode", "level").putExtra("parent", item.optString("id"))
+                        .putExtra("kind", item.optString("kind", "movie")).putExtra("title", item.optString("title"))
+                        .putExtra("subtitle", item.optString("subtitle")).putExtra("art", item.optString("art")).putExtra("playOn", true));
+            } catch (RuntimeException absent) { toast("Not available in this build"); }
+        });
+        sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, "Mark watched", () -> watchedFromWatching(item))
+                .destructive(net.kckern.daylight.shellkit.R.drawable.daylight_ic_remove_circle, "Remove from list", () -> hideFromWatching(item, true))
+                .show();
+        return true;
+    }
+
+    /** The cards drawn and cached without (or, Undo and a revert, with again) {@code item}. */
+    private void withoutWatching(JSONObject item, boolean gone) {
+        android.content.SharedPreferences cache = getSharedPreferences("daylight.home", MODE_PRIVATE);
+        org.json.JSONArray all;
+        try { all = new org.json.JSONArray(cache.getString("watching", "[]")); } catch (Exception unreadable) { return; }
+        String cid = item.optString("contentId");
+        if (gone) {
+            watchingWas.put(cid, Math.max(0, WatchingRows.indexOf(all, cid)));
+            watchingHeld.hold(cid, android.os.SystemClock.elapsedRealtime());
+        } else {
+            watchingHeld.release(cid);
+        }
+        org.json.JSONArray now = gone ? WatchingRows.without(all, cid)
+                : WatchingRows.with(all, item, watchingWas.containsKey(cid) ? watchingWas.get(cid) : 0);
+        cache.edit().putString("watching", now.toString()).apply();
+        if (watchingBox != null) fillWatching(watchingBox, now.toString());
+    }
+
+    /** Remove from list (or Undo): gone here at once; home's removed list is told now, or when it answers (the payload keeps it). */
+    private void hideFromWatching(JSONObject item, boolean hidden) {
+        withoutWatching(item, hidden);
+        net.kckern.daylight.shellkit.UiTelemetry.event("Home", hidden ? "watching.hide" : "watching.unhide", new JSONObject());
+        JSONObject body;
+        try { body = new JSONObject().put("op", "continue-hide").put("contentId", item.optString("contentId")).put("hidden", hidden); }
+        catch (Exception impossible) { return; }
+        call("media", body.toString(), reply -> { }, failure -> {
+            // The payload did not take it: the row comes back rather than being gone on this screen alone.
+            if (hidden) { withoutWatching(item, false); toast("Can't remove it now: " + failure); }
+            else { withoutWatching(item, true); toast("Can't bring it back now: " + failure); }
+        });
+        if (hidden) snack("Removed from Continue watching", () -> hideFromWatching(item, false));
+    }
+
+    /** Mark watched: the row leaves at once and comes back with a note if home did not take the mark. */
+    private void watchedFromWatching(JSONObject item) {
+        withoutWatching(item, true);
+        net.kckern.daylight.shellkit.UiTelemetry.event("Home", "watching.watched", new JSONObject());
+        JSONObject body;
+        try { body = new JSONObject().put("op", "mark-finished").put("ids", new org.json.JSONArray().put(item.optString("contentId"))).put("finished", true); }
+        catch (Exception impossible) { return; }
+        call("media", body.toString(), reply -> {
+            if (reply.optInt("marked", 0) > 0) toast("Marked watched");
+            else { withoutWatching(item, false); toast("Could not mark it watched"); }
+        }, failure -> { withoutWatching(item, false); toast("Can't mark it watched now: " + failure); });
     }
 
     /** "Review 3 older items": the one-time row at the top of Continue (§13). */

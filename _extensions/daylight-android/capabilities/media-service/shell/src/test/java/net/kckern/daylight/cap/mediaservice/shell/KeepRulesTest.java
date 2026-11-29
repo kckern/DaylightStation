@@ -138,4 +138,16 @@ public class KeepRulesTest {
         assertEquals("What's Your Name?", KeepRules.keepingName("What's Your Name?", 1, "", "this"));
         assertEquals("this", KeepRules.keepingName("", 3, "", "this"));
     }
+
+    @Test public void aVideoIsNeverKept() {
+        assertFalse(KeepRules.mayKeep(true));
+        assertTrue(KeepRules.mayKeep(false));
+        assertEquals("Video plays from home and is not kept on this phone", KeepRules.VIDEO_NOT_KEPT);
+    }
+
+    @Test public void aRefusalThatSaysVideoGivesTheVideoWords() throws Exception {
+        assertTrue(KeepRules.videoOnly(new org.json.JSONObject().put("ok", false).put("error", "not_found").put("video", true)));
+        assertFalse(KeepRules.videoOnly(new org.json.JSONObject().put("ok", false).put("error", "not_found")));
+        assertFalse(KeepRules.videoOnly(null));
+    }
 }

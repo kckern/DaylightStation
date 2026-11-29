@@ -24,7 +24,7 @@ public class QueueMapperTest {
         core.settings().set(Backend.BASE_URL, "https://kiosk.example");
     }
 
-    @Test public void mapsAudioItemsAndLeavesVideoOut() throws Exception {
+    @Test public void mapsAudioItemsAndLeavesUnknownKindsOut() throws Exception {
         JSONObject response = new JSONObject("{\"count\":2,\"items\":["
                 + "{\"id\":\"plex:11\",\"contentId\":\"plex:11\",\"title\":\"So What\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/11\","
                 + "\"mediaType\":\"audio\",\"duration\":545,\"thumbnail\":\"/api/v1/proxy/plex/thumb/11\","
@@ -98,5 +98,52 @@ public class QueueMapperTest {
                 QueueMapper.resumeMs(new JSONObject("{\"mediaUrl\":\"/s/7\",\"duration\":100,\"resume_position\":100}")));
         assertEquals(0, QueueMapper.resumeMs(new JSONObject("{\"mediaUrl\":\"/s/7\",\"resume_position\":\"soon\"}")));
         assertEquals(0, QueueMapper.resumeMs(new JSONObject("{\"mediaUrl\":\"/s/7\",\"resume_position\":-4}")));
+    }
+
+    @Test public void aVideoItemCarriesItsKindAndTheHlsMime() throws Exception {
+        JSONObject hls = new JSONObject("{\"contentId\":\"plex:30\",\"title\":\"A film\",\"mediaType\":\"hls_video\",\"format\":\"hls_video\","
+                + "\"mediaUrl\":\"/api/v1/proxy/plex/stream/30?offset=600\",\"duration\":5400,\"resumable\":true,\"parentTitle\":\"Season 1\",\"grandparentTitle\":\"A Show\"}");
+        Track t = QueueMapper.fromItem(hls, backend, "s");
+        assertTrue(t.video);
+        assertEquals("application/x-mpegURL", t.mime);
+        assertEquals("hls_video", t.format);
+        assertEquals("the phone seeks itself: offset= is dropped", "https://kiosk.example/api/v1/proxy/plex/stream/30?session=s", t.url);
+        assertTrue(t.longForm);
+        assertEquals(5_400_000, t.durationMs);
+        JSONObject json = t.toJson();
+        assertTrue(json.getBoolean("video"));
+        assertEquals("application/x-mpegURL", json.getString("mime"));
+        assertEquals("hls_video", json.getString("format"));
+    }
+
+    @Test public void aVideoWhoseOnlyFormatIsInItsMetadataStillGetsTheHlsMimeFromItsMediaType() throws Exception {
+        // Not a share: no item.format, metadata.format says plain "video", the media type says HLS. HLS wins.
+        Track t = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"plex:33\",\"mediaType\":\"hls_video\","
+                + "\"metadata\":{\"format\":\"video\"},\"mediaUrl\":\"/api/v1/proxy/plex/stream/33\"}"), backend, "s");
+        assertEquals("hls_video", t.format);
+        assertEquals("application/x-mpegURL", t.mime);
+    }
+
+    @Test public void aProgressiveVideoHasNoMimeAndAnAudioItemHasNoVideoKeys() throws Exception {
+        Track mp4 = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"plex:31\",\"mediaType\":\"video\",\"format\":\"video\","
+                + "\"mediaUrl\":\"/api/v1/proxy/plex/library/parts/9/1/file.mp4\"}"), backend, "s");
+        assertTrue(mp4.video);
+        assertNull("progressive: let the player infer it from the URL", mp4.mime);
+        assertFalse(mp4.toJson().has("mime"));
+        Track song = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"plex:32\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/32\"}"), backend, "s");
+        assertFalse(song.video);
+        assertFalse(song.toJson().has("video"));
+    }
+
+    @Test public void aMixedContainerKeepsBothAndAudioOnlyFiltersTheVideoOut() throws Exception {
+        JSONObject response = new JSONObject("{\"items\":["
+                + "{\"contentId\":\"plex:1\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/1\"},"
+                + "{\"contentId\":\"plex:2\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/api/v1/proxy/plex/stream/2\"},"
+                + "{\"contentId\":\"plex:3\",\"mediaType\":\"video\",\"mediaUrl\":\"/s/3\"}]}");
+        List<Track> all = QueueMapper.fromQueue(response, backend, "s");
+        assertEquals(3, all.size());
+        List<Track> audio = QueueMapper.fromAudioQueue(response, backend, "s");
+        assertEquals("a kept collection and the car never get a video", 1, audio.size());
+        assertEquals("plex:1", audio.get(0).id);
     }
 }

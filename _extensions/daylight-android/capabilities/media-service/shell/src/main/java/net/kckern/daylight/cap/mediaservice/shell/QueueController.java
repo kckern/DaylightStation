@@ -88,7 +88,7 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         this.io = io;
         this.prefs = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         this.stateFile = new File(new File(this.context.getFilesDir(), "queue"), "state.json");
-        this.model = new QueueModel<>(item -> item.mediaId, NodeItems::longFormKind, new Random());
+        this.model = new QueueModel<>(item -> item.mediaId, NodeItems::longFormKind, NodeItems::isVideo, new Random());
         model.attach(this);
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item, int reason) {
@@ -156,7 +156,7 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         QueueModel.Added a = model.add(items, next, label);
         if (a == null) return null;
         if (a.started) player.prepare();
-        event("queue.add", "verb", next ? "next" : "end", "kind", NodeItems.longFormKind(items.get(0)) ? "spoken" : "music",
+        event("queue.add", "verb", next ? "next" : "end", "kind", MediaKind.kindOf(NodeItems.isVideo(items.get(0)), NodeItems.longFormKind(items.get(0))),
                 "count", items.size(), "position", a.position);
         changed();
         return a;
@@ -386,10 +386,11 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         int from = model.nowIndex();
         int to = player.getCurrentMediaItemIndex();
         if (model.size() != player.getMediaItemCount()) { checkInStep(); return; }
-        if (auto && model.pausesAt(from, to, endFor("spoken"))) {
-            // A book reached its end: your queued wait for a press (the end card says so).
+        String leaving = model.kind();   // the item being left decides: its kind's end choice ("end.video", "end.spoken")
+        if (auto && model.pausesAt(from, to, endFor(leaving))) {
+            // A book or a video season reached its end: your queued wait for a press (the end card says so).
             player.pause();
-            say("The book has finished. Your queued are next");
+            say(QueueModel.finishedLine(leaving));
         }
         if (!model.onTransition(to)) return;
         skipOffline();
@@ -452,9 +453,11 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         say("Nothing left here plays without a connection");
     }
 
+    /** Kept on this phone, or prepared whole ahead by the preloader (a song): it plays with no network. */
     boolean playsOffline(MediaItem item) {
-        try { return KeepStore.get(context).where(item.mediaId) == PlaybackRecovery.ON_PHONE; }
-        catch (RuntimeException broken) { return false; }
+        try { if (KeepStore.get(context).where(item.mediaId) == PlaybackRecovery.ON_PHONE) return true; }
+        catch (RuntimeException broken) { /* not kept */ }
+        return Preloader.get(context).readiness(item) == PreloadMeter.Ready.WHOLE;
     }
 
     boolean online() {

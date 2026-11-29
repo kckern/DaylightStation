@@ -64,6 +64,11 @@ final class QueueCache implements MediaApi {
         return fresh;
     }
 
+    /** Never cached: a video queue is long and keeps a place. */
+    @Override public JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        return home.queueUnfiltered(contentId, shuffle);
+    }
+
     private void refreshLater(String key, String contentId, boolean shuffle, File file) {
         if (!refreshing.add(key)) return;
         try {
@@ -133,6 +138,13 @@ final class QueueCache implements MediaApi {
     // ── everything else goes to home unchanged ─────────────────────────────
     @Override public JSONObject rootList() throws Exception { return home.rootList(); }
     @Override public JSONObject list(String contentId, int take, int skip) throws Exception { return home.list(contentId, take, skip); }
+    @Override public JSONObject listExpanded(String contentId, int take, int skip) throws Exception { return home.listExpanded(contentId, take, skip); }
+    @Override public JSONObject mediaSourceCheck(String contentId) throws Exception { return home.mediaSourceCheck(contentId); }
+    @Override public void stopPlexSession(String uuid) throws Exception { home.stopPlexSession(uuid); }
+    @Override public JSONObject carryOn(int limit) throws Exception { return home.carryOn(limit); }
+    @Override public JSONObject continueListening(int limit) throws Exception { return home.continueListening(limit); }
+    @Override public ShareReply shareStatus(String jobId) throws Exception { return home.shareStatus(jobId); }
+    @Override public ShareReply shareRetry(String jobId, String target) throws Exception { return home.shareRetry(jobId, target); }
     @Override public JSONObject recent(int limit) throws Exception { return home.recent(limit); }
     @Override public JSONObject audioSources() throws Exception { return home.audioSources(); }
     @Override public JSONObject audioLists(String source, int cursor) throws Exception { return home.audioLists(source, cursor); }

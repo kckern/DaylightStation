@@ -2,6 +2,7 @@ package net.kckern.daylight.shellkit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
@@ -164,5 +165,28 @@ public class KeptIndexTest {
         org.junit.Assert.assertTrue(KeptIndex.changing(KeptIndex.DOWNLOADING));
         org.junit.Assert.assertFalse(KeptIndex.changing(KeptIndex.READY));
         org.junit.Assert.assertFalse(KeptIndex.changing(KeptIndex.WAITING_WIFI));
+    }
+
+    @Test public void aBookKeptInPartSaysItsRestWaitsForWifi() throws Exception {
+        org.json.JSONObject ready = new org.json.JSONObject().put("state", "ready").put("auto", true).put("bytes", 22_000_000L).put("restWaiting", true);
+        assertEquals("Kept automatically · 22 MB · Rest waiting for Wi-Fi", KeptIndex.describe(ready));
+        org.json.JSONObject downloading = new org.json.JSONObject().put("state", "downloading").put("auto", true).put("done", 1).put("total", 1)
+                .put("bytes", 1_000_000L).put("restWaiting", true);
+        assertTrue(KeptIndex.describe(downloading).endsWith("Kept automatically · Rest waiting for Wi-Fi"));
+        org.json.JSONObject whole = new org.json.JSONObject().put("state", "ready").put("auto", true).put("bytes", 22_000_000L);
+        assertEquals("nothing waiting: the words as before", "Kept automatically · 22 MB", KeptIndex.describe(whole));
+    }
+
+    @Test public void aWaitingRowIsNeverTakenForAKeptItem() throws Exception {
+        java.util.List<org.json.JSONObject> index = new java.util.ArrayList<>();
+        // The row an automatic keep waiting for Wi-Fi is drawn as: its contentId is the track's own id.
+        index.add(new org.json.JSONObject().put("contentId", "plex:7").put("pendingAuto", true).put("state", "waiting-wifi")
+                .put("trackIds", new org.json.JSONArray()));
+        assertNull("the waiting row does not hold its own track", KeptIndex.holding(index, "plex:7"));
+        index.add(new org.json.JSONObject().put("contentId", "plex:9").put("state", "ready")
+                .put("trackIds", new org.json.JSONArray().put("plex:7").put("plex:8")));
+        assertEquals("plex:9", KeptIndex.holding(index, "plex:7").getString("contentId"));
+        assertEquals("plex:9", KeptIndex.holding(index, "plex:9").getString("contentId"));
+        assertNull(KeptIndex.holding(index, "plex:1"));
     }
 }

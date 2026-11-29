@@ -386,12 +386,21 @@ final class KeepStore {
     }
 
     /** The player's data source: the download cache first (read only), then the network. */
-    DataSource.Factory playback() {
+    DataSource.Factory playback() { return playback(new DefaultDataSource.Factory(app, http())); }
+
+    /** The same over {@code upstream} (the preload cache, then the network: Preloader.readThrough). */
+    DataSource.Factory playback(DataSource.Factory upstream) {
         return new CacheDataSource.Factory()
                 .setCache(cache)
-                .setUpstreamDataSourceFactory(new DefaultDataSource.Factory(app, http()))
+                .setUpstreamDataSourceFactory(upstream)
                 .setCacheWriteDataSinkFactory(null)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+    }
+
+    /** Whether the first {@code bytes} of the play key {@code key} are in the download cache (in memory; any thread). */
+    boolean cachedStart(String key, long bytes) {
+        try { return key != null && !key.isEmpty() && cache.isCached(key, 0, bytes); }
+        catch (RuntimeException broken) { return false; }
     }
 
     private Requirements requirements(boolean cellular) {
@@ -498,7 +507,7 @@ final class KeepStore {
                 applyRules();
                 JSONObject r = new JSONObject(media.keepMode(mediaId, "preview", 30_000));
                 if (!r.optBoolean("ok", false)) {
-                    out = notPreviewed(r.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(r));
+                    out = notPreviewed(r);
                 } else {
                     JSONArray tracks = r.optJSONArray("tracks");
                     int n = tracks == null ? 0 : tracks.length();
@@ -543,6 +552,15 @@ final class KeepStore {
      * offline, a home not answering and a start still running keep it waiting for home
      * ("away": KeepFlow then keeps it, and it is fetched when home answers).
      */
+    private JSONObject notPreviewed(JSONObject reply) {
+        // The payload says when a container was all video: that is the reason, not "home does not have it".
+        if (KeepRules.videoOnly(reply)) {
+            try { return new JSONObject().put("ok", false).put("away", false).put("words", KeepRules.VIDEO_NOT_KEPT).put("cause", "NOT_FOUND"); }
+            catch (Exception never) { return new JSONObject(); }
+        }
+        return notPreviewed(reply.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(reply));
+    }
+
     private JSONObject notPreviewed(String error, String reason) {
         net.kckern.daylight.shellkit.FailureWords.Cause cause = "bad_request".equals(error) || "not_found".equals(error)
                 ? net.kckern.daylight.shellkit.FailureWords.Cause.NOT_FOUND
@@ -574,6 +592,10 @@ final class KeepStore {
     void keep(String mediaId, Consumer<String> done) {
         event("keep.asked", null);
         checked(mediaId);
+        if (Ephemeral.isShare(mediaId)) {
+            if (done != null) done.accept(KeepRules.VIDEO_NOT_KEPT);
+            return;
+        }
         asks.execute(() -> {
             String line;
             boolean started = false;
@@ -583,7 +605,7 @@ final class KeepStore {
                 try { reply = new JSONObject(media.keepMode(mediaId, "keep", 30_000)); }
                 catch (Exception noAnswer) { reply = new JSONObject().put("ok", false).put("error", "unreachable"); }
                 if (!reply.optBoolean("ok", false)) {
-                    JSONObject not = notPreviewed(reply.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(reply));
+                    JSONObject not = notPreviewed(reply);
                     if (!not.optBoolean("away")) line = not.optString("words");
                     else {
                         addPending(mediaId);
@@ -596,6 +618,7 @@ final class KeepStore {
                     String kc = reply.optString("contentId");
                     prefs.edit().remove("autoDeclined." + kc).remove("autoFinishedAt." + kc).remove("autoSeries." + kc)
                             .remove("autoReady." + kc).apply();
+                    clearPendingDeclined(reply);
                     autoLog.clear(kc);
                     line = decide(reply);
                     started = prefs.getBoolean("admitted." + kc, false) && !prefs.contains("needroom." + kc)
@@ -671,6 +694,13 @@ final class KeepStore {
 
     /** Remove one: the payload records it (its tombstone is the second key), its released tracks are deleted. */
     void remove(String contentId, String reason, Consumer<String> done) {
+        // A waiting automatic keep (no kept copy yet): removing it is not asking again.
+        if (AutoKeepRules.removesWaiting(prefs.contains("autoPending." + contentId), keptHolding(contentId) != null)) {
+            prefs.edit().remove("autoPending." + contentId).putBoolean("autoPendingDeclined." + contentId, true).apply();
+            refreshSoon();
+            say(done, "Won't be kept automatically");
+            return;
+        }
         prefs.edit().putBoolean("removing." + contentId, true).apply();
         // The person removed something kept automatically: it is not kept automatically again
         // (until they keep it by hand).
@@ -702,6 +732,7 @@ final class KeepStore {
             boolean stays = reply.optBoolean("stays", false);
             synchronized (downloadsLock) {
             freed = deleteOrphaned(orphaned, reason);
+            dropWaitingFor(orphaned);
             if (stays) prefs.edit().remove("removing." + contentId).remove("unitOrder." + contentId).apply();
             else clearItem(contentId);
             }
@@ -714,6 +745,21 @@ final class KeepStore {
             if (waitingOnly) event("keep.removed", eventOf("reason", reason));
             return waitingOnly ? 0 : -1;
         }
+    }
+
+    /** A removed keep (the person's, the stale sweep's, a series window) takes the waiting record for its rest with it. */
+    private void dropWaitingFor(JSONArray orphaned) {
+        List<String> ids = idsOfStrings(orphaned);
+        if (ids.isEmpty()) return;
+        SharedPreferences.Editor e = prefs.edit();
+        for (String k : AutoKeepRules.pendingKeysFor(ids)) e.remove(k);
+        e.apply();
+    }
+
+    private static List<String> idsOfStrings(JSONArray a) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; a != null && i < a.length(); i++) out.add(a.optString(i));
+        return out;
     }
 
     /** Deletes the audio of tracks the payload says no keep holds any more (every version of each). */
@@ -819,9 +865,18 @@ final class KeepStore {
         refreshSoon();
     }
 
-    /** "Use mobile data once": what is waiting now goes on mobile data; the rule is back once it is all ready. */
-    void useMobileDataOnce() {
-        prefs.edit().putBoolean("cellularOnce", true).putLong("cellularOnceAt", android.os.SystemClock.elapsedRealtime()).apply();
+    /** From a manual keep's sheet: no item is chosen, so no automatic keep is added (and a row's choice is kept). */
+    void useMobileDataOnce() { useMobileDataOnce(""); }
+
+    /**
+     * "Use mobile data once": what is waiting now goes on mobile data; the rule is back once it is
+     * all ready. Chosen on a waiting automatic keep's row, it is that item's automatic keep only.
+     */
+    void useMobileDataOnce(String contentId) {
+        String forId = AutoKeepRules.onceFor(prefs.getString("cellularOnceFor", ""), contentId,
+                contentId != null && prefs.contains("autoPending." + contentId));
+        prefs.edit().putBoolean("cellularOnce", true).putLong("cellularOnceAt", android.os.SystemClock.elapsedRealtime())
+                .putString("cellularOnceFor", forId).apply();
         event("keep.mobile_once", null);
         boolean c = onCellular;
         main.post(() -> manager.setRequirements(requirements(c)));
@@ -874,7 +929,7 @@ final class KeepStore {
             case "cancel": cancelUnfinished(done); break;
             case "remove-all": removeAll("remove_all", done); break;
             case "remove-finished": removeFinished(done); break;
-            case "mobile-once": useMobileDataOnce(); if (then != null) then.run(); break;
+            case "mobile-once": useMobileDataOnce(contentId); if (then != null) then.run(); break;
             case "undo": keep("c:" + contentId, done); break;
             case "finished-check":
                 // A book marked finished from Continue listening: its removal clock (a day) starts now, not at the next re-sync.
@@ -960,7 +1015,7 @@ final class KeepStore {
             autoPendingOnWifi();
             if (prefs.getBoolean("cellularOnce", false)
                     && KeepChoices.mobileOnceDone(allReady(), prefs.getLong("cellularOnceAt", 0), android.os.SystemClock.elapsedRealtime())) {
-                prefs.edit().remove("cellularOnce").remove("cellularOnceAt").apply();
+                prefs.edit().remove("cellularOnce").remove("cellularOnceAt").remove("cellularOnceFor").apply();
                 boolean c = onCellular;
                 main.post(() -> manager.setRequirements(requirements(c)));
             }
@@ -1646,7 +1701,7 @@ final class KeepStore {
                 applyRules();
                 JSONObject r = new JSONObject(media.groupPreview(groupId, kind, 120_000));
                 if (!r.optBoolean("ok", false)) {
-                    out = notPreviewed(r.optString("error", ""), net.kckern.daylight.shellkit.FailureWords.reasonOf(r));
+                    out = notPreviewed(r);
                 } else {
                     boolean sized = networkAllowsNow();
                     JSONArray units = r.optJSONArray("units");
@@ -1732,6 +1787,7 @@ final class KeepStore {
         String kc = reply.optString("contentId");
         prefs.edit().remove("autoDeclined." + kc).remove("autoFinishedAt." + kc).remove("autoSeries." + kc)
                 .remove("autoReady." + kc).remove("autoPlayedAt." + kc).apply();
+        clearPendingDeclined(reply);
         autoLog.clear(kc);
         event("keep.group.unit_added", new JSONObject().put("reason", reason).put("tracks", count(reply)));
         return decide(reply);
@@ -1880,6 +1936,12 @@ final class KeepStore {
         } catch (RuntimeException unknown) { return new boolean[] { false, true }; }
     }
 
+    /** Whether the network the phone is on now is metered (a video is capped there, never elsewhere). */
+    boolean meteredNow() {
+        boolean[] link = network();
+        return link[0] && link[1];
+    }
+
     /** On Wi-Fi (connected, not metered): an item resumed from Continue listening is kept at once. */
     boolean onUnmeteredNetwork() {
         boolean[] n = network();
@@ -1905,51 +1967,68 @@ final class KeepStore {
      * Called again as a series moves on, it moves the window; with nothing to change it
      * changes nothing. Never touches a manual keep. No notification of its own.
      */
-    void autoKeep(String trackId, String listId, long heardMs, String trigger) {
+    /** As above; a video ({@code video}) is never kept, whatever its length or list. */
+    void autoKeep(boolean video, String trackId, String listId, long heardMs, String trigger, String title, String art) {
+        if (!KeepRules.mayKeep(trackId, video)) {
+            Log.i(TAG, "keep: a video is not kept automatically");
+            return;
+        }
         io.execute(() -> {
-            try { autoKeepNow(trackId, listId, heardMs, trigger); }
-            catch (Exception later) { Log.i(TAG, "keep: automatic keep not made now (" + later.getClass().getSimpleName() + ")"); }
+            try {
+                // Not settled (no network, home did not answer): kept waiting, shown, and tried again by the sync and the Wi-Fi job.
+                if (autoKeepNow(trackId, listId, heardMs, trigger, title, art) == AutoKeepRules.RETRY) rememberAutoPending(trackId, listId, heardMs, title, art);
+            }
+            catch (Exception later) {
+                Log.i(TAG, "keep: automatic keep not made now (" + later.getClass().getSimpleName() + "); will be tried again");
+                rememberAutoPending(trackId, listId, heardMs, title, art);
+            }
             refreshSoon();
         });
     }
 
-    private void autoKeepNow(String trackId, String listId, long heardMs, String trigger) throws Exception {
-        if (trackId == null || trackId.isEmpty() || KeepRules.SD_MISSING.equals(location)) return;
+    private int autoKeepNow(String trackId, String listId, long heardMs, String trigger, String title, String art) throws Exception {
+        if (trackId == null || trackId.isEmpty() || KeepRules.SD_MISSING.equals(location)) return autoNot(trackId, "no_card_or_id", true);
+        if (prefs.getBoolean("autoPendingDeclined." + trackId, false)) return autoNot(trackId, "declined_waiting", true);
         applyRules();
-        if (!autoKeepOn) return;
+        if (!autoKeepOn) return autoNot(trackId, "off", true);
         boolean series = AutoKeepRules.series(listId);
         boolean[] net = network();
-        if (!net[0]) return;   // offline: tried again while listening, or by the Wi-Fi job
-        if (net[1] && !onCellular) {
-            // Mobile data and not allowed for keeps: nothing now; kept when the phone is on Wi-Fi.
-            rememberAutoPending(trackId, listId, heardMs);
+        if (!net[0]) return autoNot(trackId, "offline", false);   // offline: tried again while listening, or by the Wi-Fi job
+        // "Mobile data this time" chosen on this item's row counts like the setting, for this item only.
+        boolean cellular = onCellular || AutoKeepRules.mobileOnceAppliesTo(prefs.getString("cellularOnceFor", ""), trackId) && mobileOnce();
+        if (AutoKeepRules.waitsForWifi(net[0], net[1], cellular)) {
+            // Mobile data and not allowed for keeps: nothing now, but shown as "Waiting for Wi-Fi"
+            // (a row in Downloads) and kept by itself when the phone is on Wi-Fi.
+            rememberAutoPending(trackId, listId, heardMs, title, art);
             if (prefs.getLong("autoSkippedMobile." + trackId, 0) == 0) {
                 prefs.edit().putLong("autoSkippedMobile." + trackId, System.currentTimeMillis()).apply();
                 event("keep.auto.skipped", eventOf("reason", "mobile_data"));
             }
-            return;
+            return autoNot(trackId, "waiting_wifi", false);
         }
         JSONObject preview = new JSONObject(media.keepMode(trackId, "preview", 30_000));
-        if (!preview.optBoolean("ok", false)) return;
+        if (!preview.optBoolean("ok", false)) return autoNot(trackId, "preview_failed", false);
         String cid = preview.optString("contentId"), kind = preview.optString("kind");
         if ("playlist".equals(kind)) {
             // A playlist is music: never kept automatically.
             event("keep.auto.skipped", eventOf("reason", "music"));
-            return;
+            return autoNot(trackId, "music", true);
         }
-        if (prefs.getBoolean("autoDeclined." + cid, false)) return;
+        if (prefs.getBoolean("autoDeclined." + cid, false)) return autoNot(trackId, "declined", true);
         JSONObject existing = null;
         for (JSONObject k : keptItemsOrEmpty()) if (k != null && cid.equals(k.optString("contentId"))) existing = k;
-        if (existing != null && !existing.optBoolean("auto")) return;   // a manual keep: left as it is
+        if (existing != null && !existing.optBoolean("auto")) return autoNot(trackId, "manual_keep", true);   // a manual keep: left as it is
         JSONArray all = preview.optJSONArray("tracks");
         List<String> ids = new ArrayList<>();
         for (int i = 0; all != null && i < all.length(); i++) ids.add(all.getJSONObject(i).optString("id"));
-        List<String> scope = AutoKeepRules.scope(series, ids, trackId, net[1], onCellular);
-        if (scope == null) return;
+        List<String> scope = AutoKeepRules.scope(series, ids, trackId, net[1], cellular);
+        if (scope == null) return autoNot(trackId, "no_scope", false);
         List<String> keptNow = existing == null ? new ArrayList<>() : idsOf(existing.optJSONArray("tracks"));
         if (existing != null && AutoKeepRules.sameParts(keptNow, scope)) {
             autoPlayed(cid);
-            return;
+            autoNot(trackId, "already_kept", true);
+            // On mobile data the scope is the part playing: the book's rest still waits for Wi-Fi.
+            return AutoKeepRules.keptOutcome(net[1], ids, scope);
         }
         // Room: what this keep adds, within the automatic share, nothing pushed out.
         JSONArray adding = new JSONArray();
@@ -1964,10 +2043,12 @@ final class KeepStore {
         if (!AutoKeepRules.fits(otherAuto, need, keptBytes(), limitBytes())) {
             autoLog.skipped(cid, preview.optString("title"), System.currentTimeMillis());
             event("keep.auto.skipped", new JSONObject().put("reason", "needs_room").put("bytes", need));
-            return;
+            return autoNot(trackId, "needs_room", true);
         }
+        // A Remove on the waiting row that raced this attempt wins.
+        if (prefs.getBoolean("autoPendingDeclined." + trackId, false)) return autoNot(trackId, "declined_waiting", true);
         JSONObject reply = new JSONObject(media.keepAuto(trackId, AutoKeepRules.payloadScope(ids, scope), 30_000));
-        if (!reply.optBoolean("ok", false) || reply.optBoolean("manual", false)) return;
+        if (!reply.optBoolean("ok", false) || reply.optBoolean("manual", false)) return autoNot(trackId, reply.optBoolean("manual", false) ? "manual_keep" : "keep_refused", reply.optBoolean("manual", false));
         long now = System.currentTimeMillis();
         autoLog.clear(cid);
         prefs.edit().remove("autoPending." + trackId).remove("autoSkippedMobile." + trackId).remove("needroom." + cid)
@@ -1977,7 +2058,7 @@ final class KeepStore {
         reply.put("first", trackId);
         start(reply);
         // On mobile data only this part was kept: the rest when the phone is on Wi-Fi.
-        if (net[1] && !AutoKeepRules.sameParts(ids, scope)) rememberAutoPending(trackId, listId, heardMs);
+        if (net[1] && !AutoKeepRules.sameParts(ids, scope)) rememberAutoPending(trackId, listId, heardMs, title, art);
         if (existing == null) {
             event("keep.auto.started", new JSONObject().put("kind", series ? "series" : Json.first(kind, "book"))
                     .put("minutes", heardMs / 60_000).put("trigger", trigger).put("tracks", scope.size()));
@@ -1988,6 +2069,21 @@ final class KeepStore {
         }
         // What the window let go is deleted by the sync (the payload released it).
         syncOnce(false);
+        // Part kept on mobile data: the rest still waits for Wi-Fi (its record was just written, and stays).
+        return AutoKeepRules.keptOutcome(net[1], ids, scope);
+    }
+
+    /** An automatic keep that did not happen: said in the log with its reason; {@code settled} false keeps it waiting to be tried again. */
+    private int autoNot(String trackId, String reason, boolean settled) {
+        Log.i(TAG, "keep: automatic keep not made: " + reason + (settled ? "" : " (will be tried again)"));
+        return settled ? AutoKeepRules.SETTLED : AutoKeepRules.RETRY;
+    }
+
+    /** A manual keep of these tracks: they are no longer "removed from the waiting row" for automatic keeps. */
+    private void clearPendingDeclined(JSONObject reply) {
+        SharedPreferences.Editor e = prefs.edit();
+        for (String k : AutoKeepRules.declinedKeysFor(idsOf(reply.optJSONArray("tracks")))) e.remove(k);
+        e.apply();
     }
 
     private static List<String> idsOf(JSONArray tracks) {
@@ -1999,24 +2095,33 @@ final class KeepStore {
         return out;
     }
 
-    private void rememberAutoPending(String trackId, String listId, long heardMs) {
-        try {
-            prefs.edit().putString("autoPending." + trackId, new JSONObject().put("listId", listId == null ? "" : listId)
-                    .put("heardMs", heardMs).put("at", System.currentTimeMillis()).toString()).apply();
-        } catch (Exception never) { return; }
+    private void rememberAutoPending(String trackId, String listId, long heardMs, String title, String art) {
+        if (prefs.getBoolean("autoPendingDeclined." + trackId, false)) return;   // removed from the waiting row
+        prefs.edit().putString("autoPending." + trackId, AutoKeepRules.pendingJson(listId, heardMs, System.currentTimeMillis(), title, art)).apply();
         KeepJob.scheduleOnWifi(app);
     }
 
-    /** Automatic keeps that waited for Wi-Fi (on mobile data, not allowed): kept now that the phone is on it. */
+    /**
+     * Automatic keeps that waited for Wi-Fi (on mobile data, not allowed): kept now that the
+     * phone can. Each is tried when the network allows it for that item (Wi-Fi, mobile data
+     * allowed, or "mobile data once" chosen on its row); one never settled for two weeks is let go.
+     */
     private void autoPendingOnWifi() {
-        if (!onUnmeteredNetwork() || !autoKeepOn) return;
+        long now = System.currentTimeMillis();
+        boolean[] link = network();
         for (String key : new ArrayList<>(prefs.getAll().keySet())) {
             if (!key.startsWith("autoPending.")) continue;
             String trackId = key.substring("autoPending.".length());
             try {
                 JSONObject p = new JSONObject(prefs.getString(key, "{}"));
-                prefs.edit().remove(key).apply();
-                autoKeepNow(trackId, p.optString("listId"), p.optLong("heardMs"), "wifi");
+                if (AutoKeepRules.pendingStale(p.optLong("at", 0), now)) { prefs.edit().remove(key).apply(); continue; }
+                if (!autoKeepOn) continue;
+                if (AutoKeepRules.skipRestOnMetered(link[1], keptHolding(trackId) != null)) continue;
+                boolean once = mobileOnce();
+                if (!AutoKeepRules.tryNow(link[0], link[1], onCellular, once ? prefs.getString("cellularOnceFor", "") : "", trackId)) continue;
+                int outcome = autoKeepNow(trackId, p.optString("listId"), p.optLong("heardMs"), "wifi", p.optString("title", ""), p.optString("art", ""));
+                // Removed when settled; a retry stays, and so does the record for the rest of a book kept in part on mobile data.
+                if (!AutoKeepRules.keepsPending(outcome)) prefs.edit().remove(key).apply();
             } catch (Exception later) { /* the next sync */ }
         }
     }
@@ -2131,14 +2236,7 @@ final class KeepStore {
 
     boolean isKept(String contentId) { return keptHolding(contentId) != null; }
 
-    JSONObject keptHolding(String contentId) {
-        for (JSONObject k : KeptIndex.read(app.getFilesDir())) {
-            if (contentId.equals(k.optString("contentId"))) return k;
-            JSONArray ids = k.optJSONArray("trackIds");
-            for (int i = 0; ids != null && i < ids.length(); i++) if (contentId.equals(ids.optString(i))) return k;
-        }
-        return null;
-    }
+    JSONObject keptHolding(String contentId) { return KeptIndex.holding(KeptIndex.read(app.getFilesDir()), contentId); }
 
     /** Whether this track plays from the phone (its file checked whole): Now playing says "Playing from this phone". */
     boolean playsFromPhone(String contentId) {
@@ -2248,6 +2346,14 @@ final class KeepStore {
                         .put("damaged", f.damaged).put("bytes", bytes).put("expectedBytes", size).put("state", state)
                         .put("finished", prefs.contains("finishedAt." + cid))
                         .put("needBytes", prefs.getLong("needroom." + cid, 0));
+                // A book kept in part on mobile data: its rest waits for Wi-Fi (a record under one of its tracks).
+                for (int j = 0; j < ids.length(); j++) {
+                    String rec = prefs.getString("autoPending." + ids.optString(j), null);
+                    if (rec == null) continue;
+                    long at = 0;
+                    try { at = new JSONObject(rec).optLong("at", 0); } catch (Exception unreadable) { /* a record without a time */ }
+                    if (autoKeepOn && !AutoKeepRules.pendingStale(at, System.currentTimeMillis())) { e.put("restWaiting", true); break; }
+                }
                 if (k.optBoolean("auto")) {
                     e.put("auto", true);
                     if (prefs.getBoolean("autoSeries." + cid, false)) e.put("series", true);
@@ -2294,6 +2400,27 @@ final class KeepStore {
                 JSONObject e = new JSONObject().put("contentId", cid).put("title", prefs.getString("title." + mid, ""))
                         .put("trackIds", new JSONArray())
                         .put("done", 0).put("total", 0).put("failed", 0).put("bytes", 0).put("state", KeptIndex.WAITING_HOME);
+                index.put(e);
+                report.put(reportItem(e, free, limit));
+            }
+            // An automatic keep waiting for Wi-Fi (mobile data, keeps held to Wi-Fi): a row, never nothing. The
+            // rows come from the waiting records and THIS pass's kept items only (AutoKeepRules.pendingRows):
+            // the index written before is not consulted, so every write gives the same rows.
+            boolean[] link = network();
+            Set<String> heldNow = new HashSet<>();
+            for (int i = 0; i < index.length(); i++) {
+                JSONObject kept = index.getJSONObject(i);
+                heldNow.add(kept.optString("contentId"));
+                JSONArray held = kept.optJSONArray("trackIds");
+                for (int j = 0; held != null && j < held.length(); j++) heldNow.add(held.optString(j));
+            }
+            Map<String, String> waiting = new HashMap<>();
+            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                if (entry.getKey().startsWith("autoPending.") && entry.getValue() instanceof String) waiting.put(entry.getKey(), (String) entry.getValue());
+            }
+            for (JSONObject e : AutoKeepRules.pendingRows(waiting, heldNow, autoKeepOn, System.currentTimeMillis(),
+                    id -> AutoKeepRules.waitsForWifi(link[0], link[1], onCellular
+                            || AutoKeepRules.mobileOnceAppliesTo(prefs.getString("cellularOnceFor", ""), id) && mobileOnce()))) {
                 index.put(e);
                 report.put(reportItem(e, free, limit));
             }

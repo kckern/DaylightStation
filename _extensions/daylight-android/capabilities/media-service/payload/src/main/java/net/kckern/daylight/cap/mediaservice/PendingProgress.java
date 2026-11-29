@@ -36,7 +36,7 @@ final class PendingProgress {
     /** Keeps {@code body} (a play/log body); a newer report for the same content replaces it. */
     synchronized void keep(JSONObject body) {
         String id = body.optString("assetId", "");
-        if (id.isEmpty()) return;
+        if (id.isEmpty() || Ephemeral.isShare(id)) return;
         JSONObject all = read();
         if (all == null) return;   // unreadable and could not be set aside: change nothing
         try {

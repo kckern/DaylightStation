@@ -472,8 +472,157 @@ staging and placement.
 ## `media-service`
 
 Native audio playback of household media: lock-screen and headset controls, a media
-notification, and browsing from a car. Audio only. A video item is not played
-natively and answers "Could not start playback"; it plays in the web view.
+notification, and browsing from a car. The car and the library browse stay audio only.
+Video is a third kind of item (a film, an episode or a clip) that the payload now
+resolves and the shell queues; it is shown in Now playing once the video stage lands
+(phone video plan, Phase A), and nowhere else yet.
+
+**Video items.** `QueueMapper` accepts `audio`, `video` and `hls_video`; any other
+media type (`dash_video`, a web view) is still not playable. A `Track` carries `video`,
+`format` and `mime`: `hls_video` (Plex's minted stream, no file extension) is given the
+MIME type `application/x-mpegURL`, a progressive `video` none (the player infers it
+from the URL). The shell sets it on the `MediaItem`
+(`media3-exoplayer-hls`) and marks the item with the `video` extra. A container is asked
+for with `profile=audio-only` first, exactly as before, and only its audio is mapped (a clip
+among songs is left out); the unfiltered queue is asked only when that holds nothing audible
+or is not found (a show's episodes), and when it cannot be had the original answer stands.
+A resolve request with `video: true` asks the unfiltered queue directly and keeps video
+(Phase B passes it from the library kind). Known gap until then: a show whose audio-only
+answer has extras but not the episodes plays only the extras. The saved queue keeps each
+item's `vd` and `mime`, so a restored HLS item still plays and is still known to be video.
+Kept collections and the car's lists never take video items. A car controller that asks to play a video is
+refused (`no_video_in_car`). A video already in the phone's own queue is not removed when a car connects.
+
+**Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
+kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or
+from `resumable`: a 40-second clip and a 3-hour film are both video, and a resumable film is
+not "spoken". `QueueModel.kind()` answers `video` while a video is the item playing (in a
+mixed queue the playing item decides), else `spoken` for a long source, else `music`; the
+queue-add event's `kind` follows the same rule. What it changes:
+
+- **Controls** (`MediaKind.controls(kind)`): a video has speed and the jumps (back and
+  forward) and no shuffle, repeat, lyrics or crossfade. Its speed is remembered per
+  collection under a `video:` key and starts at 1x; it never takes the audiobook default
+  (`LongForm.speedForVideo`). A resume after a pause steps back as for long audio, but never more than `LongForm.VIDEO_REWIND_MAX_MS` (5 s): intentional, so the picture picks up a little before where it stopped; a book keeps its 30 s.
+- **The queue**: a video source keeps its order like a book (no shuffle, no Repeat All, no
+  radio; a saved Repeat All does not survive a video), yet its rows are plain rows, never a
+  "book" row, and its end card defaults to Stop. A video queue (a season) advances in order.
+  A queue saved before the kind existed that holds a film is restored as video.
+- **Queue sheet and end choice for video.** A video source is ordered like a book
+  (`QueueModel.sourceLong`) but is not one (`sourceBook()`): its other episodes show as rows
+  under "Next from <season>"; only a book collapses into one row. A season followed by items you
+  queued pauses at its end when the "Then" choice for video is Stop (`pausesAt` counts a video
+  leaving its source), and the choice is read and stored per kind (`end.video`, `end.spoken`),
+  with the line "The video has finished. Your queued are next" (`QueueModel.finishedLine`).
+  Home is never asked to shuffle a video (`Resolver`), and a keep of a container that holds only
+  video answers `not_found` with `video: true`, which the phone words as "Video plays from home
+  and is not kept on this phone"; a mixed list keeps only its audio. A carried Repeat All set on
+  music returns after a film (the mode is not remembered per kind; documented in the tests).
+- **Never crossfaded** (`Crossfade.Skip.VIDEO`, on either side of a transition), and a
+  manual skip does not fade the audio out.
+- **Never long-form audio**: `CarControls.longForm(video, ...)` is false for a video, so the
+  session keeps real next and previous (a film from a household list or of 20 minutes does not
+  become a 10-second-jump transport). `Crossfade.longForm`, `LongForm` and the sleep timer
+  are otherwise unchanged; the sleep timer's last-minute fade lowers the sound only.
+- **Never kept**: `AutoKeepRules.eligible(video, ...)` is false for a video (a 2-hour film
+  or a 30-second clip), `KeepStore.autoKeep(video, ...)` returns without asking home, and
+  Now playing's item sheet has no Keep row for a video (`MediaKind.keepable`,
+  `KeepRules.mayKeep`; the words `KeepRules.VIDEO_NOT_KEPT` are for a path that reaches the
+  store anyway). Browse rows take no keep until the library shows video (Phase B).
+- **Audio attributes** (`AudioKind`): the player's content type is `MOVIE` while a video is
+  current and `MUSIC` otherwise, set on each item transition only when it changes; usage
+  stays `MEDIA` and focus handling stays on. (A spike found playback is the same with
+  `MUSIC`; this is for the system's sake.)
+- **The video stage** (this phone only; `VideoStage`, `Chrome`). A video's picture is a
+  `SurfaceView` in the cover's box, under the cover. The cover is the poster: it stays until
+  the player's first rendered frame, then fades away; the cover color and the soft backdrop
+  still come from it. The box takes the picture's shape (`VideoStage.aspect`: the video size
+  with its pixel ratio, 16:9 until known, clamped to 0.4 to 2.6). States: poster, playing,
+  buffering (only after a first frame; before one the poster covers the wait), error ("Couldn't
+  play this video" with a **Try again** text action that prepares the same item again) and
+  hidden (not a video, or a screen is the target: the thumbnail stage stays and no surface is
+  ever made). A new video starts at the poster again. A tap on the picture dims or restores the
+  deck (its controls stay in place); the bottom row and the seek bar are the ordinary ones.
+  Hidden for a video (`Chrome`): the waveform (the bar is the plain position bar and the levels
+  are not asked for), the quality line, the lyrics badge and button, chapters (a later task) and
+  swipe-the-cover-to-skip. A swipe down on the picture closes the sheet in the portrait stage only (not in
+  landscape, fullscreen or the small window).
+- **Landscape and fullscreen** (`VideoLayout`). The activity declares
+  `configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"`, so a
+  rotation does not recreate it: the controller, the surface and the position stay, and
+  `onConfigurationChanged` re-themes and lays out again. A video in a landscape window is
+  fullscreen at once (`LANDSCAPE_FULL`): the picture fills the window aspect-fitted on black, the
+  status and navigation bars go (`WindowInsetsController`, the system UI flags before Android 11;
+  a swipe from the edge shows them for a moment), and the top bar and the deck lie over the
+  picture on a fade of the page color, with the title lines and the status line left out. They
+  hide by themselves 3 s after the last touch while it plays; a tap on the picture brings them
+  back or hides them; paused, they stay. In portrait a flat fullscreen icon in the picture's
+  corner ("Fullscreen" / "Exit fullscreen") asks for sensor-landscape and keeps asking while
+  fullscreen is wanted (a reset straight after the turn would turn a phone held upright back);
+  leaving asks for portrait and releases the request once the window is portrait. A tall video
+  (width below height) fills a portrait window with the same icon, no turn. Music and spoken
+  word keep today's layout in every window. The queue, the lyrics and the D-pad also leave the
+  fullscreen layout (it is the cover stage's).
+- **Picture-in-picture** (`VideoLifecycle`, `PipParams`; `supportsPictureInPicture`). `media.videoBackground`
+  says what leaving does to a video that is playing (home, recents): `pip` (default) floats it in
+  the small window (the aspect ratio of the picture, clamped to 1:2.39 to 2.39:1; on Android 12 and
+  later auto-enter is on while a video plays under this setting), `pause` pauses it, `audio` lets the
+  sound go on and the picture detaches as before. Where the phone will not float it (before
+  Android 8, the feature off) `pip` pauses. A paused video, music and spoken word are left alone.
+  The window shows only the picture, with a Play/Pause action (its label and icon follow the
+  state) that broadcasts to a non-exported runtime receiver this screen registers in `onStart` and
+  drops in `onStop` (so no service has to start in time, and two quick presses never reach Media3's
+  double-tap skip). Before Android 13 a runtime receiver cannot be marked not exported, so the
+  window's action carries a token only this process knows (`PipToken`) and a broadcast without it is
+  ignored; from Android 13 the receiver is registered not exported; tapping the window returns to Now playing; closing it (the activity stops
+  while in the window and was never resumed) pauses the video. Android 12's auto-enter is armed
+  only while `PipParams.autoEnterArmed` holds (setting `pip`, a video playing, the cover stage up,
+  no D-pad) and fresh params are sent whenever that changes, so a stopped video, music or a screen
+  target never leaves it armed. However the window is entered, it switches the stage to the cover,
+  hides the D-pad and closes any open sheet; an alert dialog is not closed.
+- **Fullscreen details.** Back leaves fullscreen first. The exit button stays while fullscreen is
+  on, also over an error (so a failed video never locks the phone in landscape); the request ends
+  when the video is gone from a live controller (not between connections). The controls do not
+  hide while a finger is down on them, nor while TalkBack's touch exploration is on. The cutout
+  mode stays `DEFAULT` (the system letterboxes a landscape notch; no cutout insets are read). The
+  bars come back out when the window regains focus. With `media.videoBackground: pause` a screen
+  lock or call (the activity stops outside the window) also pauses a playing video; `pip` and `audio`
+  let the sound go on. The setting is read from the payload when the media service starts: a changed
+  `media.videoBackground` needs the service restarted, and an empty stored value means `pip`.
+- **Fullscreen height.** With the top bar overlaying the picture the player is given the whole column
+  height outright (`VideoLayout.overlaidPlayerHeight`; a negative margin adds nothing to a weighted
+  share, which left a 48 dp strip under the picture), and the corner button's alpha is reset with the
+  deck's when the layout changes. The idle Now playing "Resume <title>" tile of a video with no cover
+  shows the video glyph (`CoverFace`).
+- **Over the picture** the deck and top bar sit on a dark scrim in any theme, and their ink is white
+  with a soft shadow (`VideoLayout.overlayInk`, `overlayMuted`; the theme's colors come back outside
+  fullscreen). The close and fullscreen icons get a soft dark glow (no pill) so no frame hides
+  them. In fullscreen the error overlay's content is lifted by the deck's height
+  (`errorBottomInset`) so Try again is never on the seek bar. An error clears when the player
+  plays or is ready again, and a media-item transition starts from the poster, even with the same
+  id (`VideoStage.onPlaying`, `onReady`, `onTransition`). Every sheet header built from an item (the
+  more sheet, queue row, mini player, browse row, Continue row) takes its glyph from `CoverFace`
+  (`isVideo(flag, kind)`), as does `CoverGlyph.of` for a video kind.
+- **Testing without touching the household (debug builds only).** An emulator reaches the real
+  backend, and playback progress posts `/api/v1/play/log` for any id after 10 s. In a debuggable
+  build only, `ProgressGuard` makes the phone post none: set `noProgress` true in the
+  `daylight.player` prefs, or create the file `files/noprogress` in the app's data dir
+  (`adb shell run-as <package> touch files/noprogress`). A release build ignores both.
+- **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
+  in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
+- **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
+  (through the queue player) by `syncVideoSurface`: right after every successful connect and on
+  every render while a video is current, and only when the controller offers
+  `COMMAND_SET_VIDEO_SURFACE`. It is cleared (`clearVideoSurfaceView`) in `disconnect()` before the
+  controller is released (so `onStop` detaches it; the item goes on playing as audio), and when the
+  item stops being a video or the target becomes a screen. A surface binds to one controller at a
+  time. A rotation no longer recreates Now playing (see **Landscape and fullscreen**), but a
+  recreation for another reason (process death) builds a new activity and controller, so the new
+  surface attaches again after each connect. If the first-frame event is missed, a poster over a playing, sized video
+  gives way after 2 s (`VideoStage.ASSUME_FRAME_MS`).
+- **The mini player and the notification** carry a video's title and cover like any item;
+  `NowPlayingNote.Entry` has no lyrics or waveform fields, so there is nothing music-only to
+  claim.
 
 ### Who does what
 
@@ -612,11 +761,12 @@ from the phone, under 2 s from home).
   three threads, each dropped before it is sent when the track has changed; a song
   under 20 minutes is not asked for chapters. The lyrics stay up across a track change
   with "Loading lyrics…" and go back to the cover only when the new track has none.
-- **Ahead of the next track** the phone's service asks for its loudness level and
-  loads its cover into memory, so a new track starts at its own level and its cover
-  draws at once. A track whose level is not known yet keeps the level playing until its
-  answer comes. A swipe to skip slides in the next item's cover (from memory, or a
-  plain box), never the old one.
+- **Ahead of the next track** the queue is prepared (see **The queue prepared ahead**
+  below): the next items' covers in memory, the start of their sound (whole songs) on the
+  phone and their loudness levels, so a new track starts at its own level, its cover
+  draws at once and its sound needs no trip home. A track whose level is not known yet
+  keeps the level playing until its answer comes. A swipe to skip slides in the next
+  item's cover (from memory, or a plain box), never the old one.
 - **Screen commands settle on the screen's answer** (`CommandSettle`). The command goes
   out on the commands thread and the reads that follow on the reads thread, so a second
   tap is not held behind them. The pressed button keeps its new state until a read
@@ -720,6 +870,97 @@ of your queued items, so queued music never plays inside a book. Spec:
   to}, `queue.clear` {scope}, `queue.undo` {verb}, `queue.replace` {kept}, `queue.shuffle`
   {on}, `queue.repeat` {mode}, `queue.end` {choice}, `queue.restore` {items, ms},
   `queue.save_playlist` {count}, `queue.handoff` {with}. Log tag `Daylight-Queue`.
+
+### The queue prepared ahead
+
+While something plays on this phone, the next items of the queue are prepared, so Next,
+Previous and a natural track change find their cover, title and sound on the phone
+(ops:docs/superpowers/specs/2026-11-28-phone-queue-preload.md). There are no controls: it
+shows only as speed. One preloader (`Preloader`, one per process) serves local playback
+(and so the lock screen, the notification and Android Auto, which drive the same session)
+and the screen remote.
+
+- **The window** (`PreloadPlan`, pure) follows the player's own order: ExoPlayer's next
+  index with its shuffle and repeat (Repeat One navigates as Off, Repeat All wraps once,
+  the playing item is never in it). The kind of the item playing sets its size, and each
+  item in it is prepared by its own kind:
+
+  | Playing | Media prepared ahead | Covers ahead |
+  |---|---|---|
+  | Music | the next `media.preloadMusic` tracks (5), each whole when the file is at most 40 MB, else its first two minutes | the same tracks (at least 3) |
+  | A book, talk or course (long-form) | the next part only, its first `media.preloadLongFormMin` minutes (3) | 3 |
+  | Video | the next item's first `media.preloadVideoSec` seconds (30) when it is a progressive file; nothing of a Plex HLS stream, whose opening starts a transcode at home | 3 |
+
+  A start is scaled from the item's length (bytes × wanted time ÷ duration), never under
+  256 KB, never more than the file, and never more than a quarter of the cache. A share
+  item (a YouTube playlist share, `PlaylistItemGate`) gets its cover only.
+- **Recomputed at every change**: a new item, a queue change (add, reorder, remove, a new
+  source), shuffle or repeat. What fell out of the window is cancelled; a fetch already
+  running for an item still in it is not restarted (`PreloadJobs`). Levels
+  (`track-levels`) are asked for the same tracks.
+- **One cache, bounded.** Prepared media goes to its own Media3 `SimpleCache` in the app's
+  cache directory (`media-preload`, a file index of its own), least recently used out at
+  `media.preloadCacheMb` (512 MB). The limit shrinks so the cache never eats into the last
+  1 GB of free storage (`PreloadEvictor.budget`), and the items in the window now are
+  evicted last. The Keep store is another cache (its own directory, its own database and
+  `NoOpCacheEvictor`): kept items are never fetched here, never counted and never evicted
+  by it. Covers go to the one cover cache (`PlaylistArtwork`) at Now playing's size (900)
+  and the mini player's (160); a queue row's 144 is served from those.
+- **How the player reads it.** The player's source is the Keep store first, then the
+  preload cache, then the network (`KeepStore.playback(Preloader.readThrough(...))`).
+  The player only reads the preload cache; only the preloader writes it, so the item
+  playing never pushes the prepared ones out. A partly prepared item plays its start from
+  the phone and the rest from home. A song prepared whole plays with no network: the
+  queue's offline skip counts it as playable (`QueueController.playsOffline`).
+- **What "resolve ahead" is here.** Every queue item already carries its stream address
+  from the resolve that made the queue (`NodeItems.tracks`), so preparing an item is
+  opening that address ahead: home's stream proxy asks Plex then, not after the tap.
+- **Never slows the item playing.** One media fetch at a time, on a background-priority
+  thread, and none until the item playing has played for 1.5 s; a fetch pauses while the
+  item playing is buffering. Nothing is fetched while paused. A failed fetch costs nothing:
+  the player opens the stream as before.
+- **Conditions** (`PreloadPlan.mode`, read at most every 30 s and at once on a network
+  change): no network, nothing; storage under 1 GB, covers only; a metered link with the
+  data saver on, covers only; a metered link otherwise, `media.preloadMetered` (`full`,
+  `lean` or `covers`; full by default, since those bytes are fetched on play anyway); low
+  battery (15 % or less, not charging) or battery saver, lean. Lean is two music tracks'
+  first 30 s, the next part's first minute and no video.
+- **Now playing's detail ahead.** The waveform (and quality line) and the lyrics of the
+  tracks in the window (no video) are asked ahead on the cover thread, in every mode but
+  no network (they are small), each track at most once per 30 minutes (`DetailWarm`). The
+  payload keeps the answers (`DetailCache`: 64 entries, an hour; levels keyed by id and
+  sample count, lyrics by id; "none" and an older backend's 404 are answers and are kept;
+  a failure is not), and answers a kept one with `cached: true`. Now playing, the
+  service's loudness level and the warm-up all ask the same sample count
+  (`TrackDetail.WAVE_SAMPLES`, 96), so they are one answer. Logcat says which:
+  `now playing detail: waveform in 40 ms (cached)`; the warm-up logs `preload: detail
+  warmed 5 of 5 (waveform, lyrics) in 900 ms`.
+- **The screen remote** (`RemoteControlService`) asks the preloader for covers and
+  detail only: the screen's next items' covers (and a video's backdrop) at both sizes and
+  their waveform and lyrics whenever the screen's queue or item changes, so its Next and
+  queue view draw at once. The screen preloads its own media.
+- **Browse** keeps its neighbour prefetch (`BrowseActivity.prefetchNeighbours`) under the
+  same rules: none with no network, and no row covers when the preload is held to covers.
+- **Measured.** Each transition logs whether the item was ready and the time from the tap
+  (Next, Previous, a queue row; or the natural change) to sound (`PreloadMeter`), in
+  logcat (`Daylight-Media`: `preload: next hit (whole, cover ready), tap to sound 205 ms;
+  4 of 5 hit`) and the household log store (`UiTelemetry`, screen `Media`,
+  `media.transition` {how, ready: kept|whole|start|miss, hit, cover, ms, kind, hits,
+  count, and for a natural change gapless}; no titles or ids). A natural change (the
+  item ended, or Repeat) that the player goes through still playing never turns
+  `isPlaying` false, so it is watched for 1 s (`PreloadMeter.AUTO_WATCH_MS`): no
+  buffering in that time is `preload: auto hit (whole, cover ready), gapless` (ms 0);
+  buffering makes it a gap, measured from the change until sound resumes (`preload: auto
+  miss (miss, cover not ready), gap 340 ms`). Each fetch logs `preload: prepared +<index> music 4018 KB in
+  288 ms; cache 4 of 512 MB`, a mode change `preload: mode covers (metered, data saver)`.
+  A music Next includes the 150 ms fade-out of the cut (`CrossfadeEngine.cut`).
+- **Limits** are `media.preloadMusic` (0 to 20), `media.preloadLongFormMin` (0 to 30),
+  `media.preloadVideoSec` (0 to 300), `media.preloadCacheMb` (16 to 8192) and
+  `media.preloadMetered` in `devices/phone.yml`; the payload passes them with the player
+  rules (`playerRules`) and the shell keeps the last answer (prefs `daylight.preload`).
+- Media3 here is 1.1.1, which has no `DefaultPreloadManager` (1.4): the preloader writes
+  the cache itself through a `CacheDataSource`, and ExoPlayer still buffers the next item
+  near the end of the current one as before, now from the phone.
 
 ### The screen remote
 
@@ -1402,13 +1643,23 @@ anything the household has can be found in two taps; nothing is proposed. Audio 
 One screen, `BrowseActivity` (not exported), in three modes:
 
 - **Search**: the box at the top of the Play tab. Results as you type (250 ms after the
-  last key), grouped **Books · Talks and courses · Albums · Artists · Playlists ·
-  Tracks**, five each with "N more". Tracks is music only: a book part is under Books and
+  last key), grouped **Books · Movies · Shows · Talks and courses · Albums · Artists ·
+  Playlists · Tracks**, five each with "N more". Movies and Shows are the phone's alone
+  (the shell's `lookup` names `surface: phone`; a caller that names none, and the car's
+  voice search, stay audio only: `LibraryKinds.visibleIn`, and `BrowseTree.fromSearch`
+  drops shows and seasons as it drops films). A film (hub search's `metadata.type: movie`)
+  and a show (`show`) are video rows like the Movies and Shows levels': cover, title,
+  "year · library" (for example "2011 · Films"), and a tap opens its page, which has Play;
+  episodes and seasons are not listed, they are reached through their show; a film or show found in
+  a library the phone does not list as video (a concert video in Music) is not offered, since it
+  has no page to open (when home's libraries answer is unavailable, all are offered). Tracks is music only: a book part is under Books and
   a lecture under Talks and courses. An author is in Books (with their books first), a
   speaker in Talks and courses; Artists is music artists. The last ten searches show under
   an empty box (kept on the phone; Clear recent searches). No home: the kept collections
   whose title holds every word, under "Offline · searching what's on this phone" or
-  "Home isn't answering · searching what's on this phone". "&" and "and" are the same word
+  "Home isn't answering · searching what's on this phone", and the line ends "movies and
+  shows need a connection" (video is never kept, so the offline search holds none). The
+  `search.query` event carries `video`, the count of film and show results. "&" and "and" are the same word
   everywhere a search compares titles: home's relevance filter (`RelevanceScoringService`
   `normalizeText`, which used to drop "&" and score "Snakes & Arrows" 0 for "snakes and
   arrows" although Plex returned it), Plex playlist titles (`PlexAdapter` `andFold`) and the
@@ -1417,6 +1668,390 @@ One screen, `BrowseActivity` (not exported), in three modes:
   list sources (Plex's audio playlists as **Playlists**, programs, watchlists, custom
   lists). Offline: what is kept, "Offline · showing what's on this phone" (or "Home
   isn't answering · …").
+- **Continue watching** (Play tab, under Continue listening): the films and episodes this
+  household started and did not finish, from `GET /api/v1/media/household/carry-on` (the
+  payload's `continue-watching`; `/household/continue` is long audio only). Carry-on mixes
+  long-audio rows (they carry a `playContentId` and a part) and next-episode offers
+  (`reason: next-episode`, no place, ordered by when the episode before it was finished):
+  only `type` movie or episode is kept, finished rows (`finished`, `completedAt`) are
+  dropped, newest first (the latest spot's `lastPlayed`, else the row's). Each row is flat:
+  a cover (an episode's 16:9 still, a film's poster), the title (a film's, or an episode's
+  show), "S1 E3 · 42 min left" ("S1 E4 · Up next" for an offer, with no bar) and a thin bar
+  from `playhead/duration` (or `percent`). A tap resumes at the place home holds, as video
+  (the explicit `video` flag, the Starting frame with the row's title and cover); an episode
+  plays inside its season when home names it. Press and hold, or TalkBack's "More options":
+  **Play from the start** · **Play on…** (the film's or episode's page with the screen picker
+  up) · **Mark watched** (`POST /api/v1/media/household/watched`; the row leaves at once and
+  comes back with a note if home did not take it) · **Remove from list** (the household's
+  removed list, `continue-hide`, with Undo for 6 s; the phone keeps a hide home has not heard
+  and the row stays gone). The rules differ from Continue listening on purpose: no listened
+  time and no 20-minute minimum; video never appears in Continue listening and audio never
+  here. Details that matter: home sends an episode's season as a bare key (`parentId: 900`, maybe a
+  number), which the phone qualifies with the episode's source so the season queues
+  (`p:plex:7|plex:900`); a row is kept only when its library (`librarySectionID` / `librarySectionTitle`)
+  is one of the Plex video libraries (movie or show sections of the libraries answer), or, with that list
+  unavailable, when home's audio kinds do not name it music, books or talks (a concert video in Music
+  and a podcast typed episode stay out); the phone asks home for 60 rows (the route caps at 200) so a
+  shelf of open audiobooks does not crowd video out, and shows at most six; recency is parsed to a
+  time (ISO with an offset or `Z`, or the household store's "yyyy-MM-dd HH:mm:ss" read as UTC), never
+  compared as text. A hide or mark that lands while carry-on is being fetched is not remembered
+  (a generation count) and the row is kept out of answers for two minutes, and on the Play tab a
+  row just taken out is held out of a refresh for eight seconds, so it never flashes back; Undo and a
+  failed write put it back in its old place, and an Undo that fails says so and removes it again.
+  Marking an episode watched may surface the next episode as an "Up next" offer after the next
+  refresh. An offline reply clears the stored rows. The section fades in when it arrives after the
+  tab was drawn. Offline the section is not drawn at all (a video is not kept on the phone), and a
+  home older than the route draws none: never an empty heading and never an error line on
+  the Play tab.
+- **A video is never resolved through the audio-only profile.** Home's audio-only queue
+  (`?profile=audio-only`) answers a video season or film as **mp3 renditions** of its episodes
+  (`mediaType: audio`, `format: mp3`, `/proxy/audio/plex/<id>?stream=audio`, `resumable: false`, no
+  place). A request that did not say "video" (Play next, a Starting retry, a first tap) took that
+  answer: the episode played as music at the audiobook speed (23 minutes counts as long-form), Next
+  became a 10 s jump (`CarControls.longForm`), and its place was lost. Now the payload remembers every
+  id it listed as video (a Movies or Shows level, Continue watching rows and their seasons, search
+  results; `VideoIds`) and a request for one is video whatever it says; a Starting retry and the Browse
+  Play hand-off carry the flag as well. A video queue has real Next and Previous (a long video is not
+  long-form audio).
+- **Now playing is one instance** (`launchMode="singleTask"`): a film in the picture-in-picture
+  window lives in a task of its own, and under `singleTop` a launch from the app's task made a
+  second Now playing beside it (its old window stayed over later pages). The surface is detached
+  on every stop. A Continue watching tap starts at the place carry-on holds (`playhead`), not at
+  what the queue item happens to carry.
+- A direct HEVC stream with no transcode fallback is a device test item (an HEVC 1920x826 20 Mbps
+  film failed on an emulator's decoder with `MediaCodecVideoRenderer error, format_supported=YES`);
+  not a phone bug.
+- **Android Auto and video (D3).** A car is never given a video: a request for a queue holding one is
+  refused (`CarPolicy.REFUSED`), and a video already playing when a car connects is paused at connect
+  and the car's play, pause and seek commands are not taken while it is current
+  (`CarPolicy.pausesOnConnect`, `refusesCommand`). Only HLS (`hls_video`) and plain `video` are played;
+  Plex's `dash_video` is not.
+- **Sharing to This phone needs a connection now.** A send to This phone is never queued (offline, a
+  timeout or any non-200 answers `needs_connection`, "This phone needs a connection to play it"): sent
+  later, the server would fetch for a phone with no Now playing attached and the job would be orphaned.
+  A send to a screen that does not answer in 15 s is `unclear` (saved, "checking it went through"),
+  not `queued`. The sheet offers This phone only when a live `/targets` answer says `phone: true`
+  (an older server refuses it after the tap); a cached or offline list keeps it. The device file's
+  own "share" line is the "Default screen". Thumbnails are https only. The share's picture is a
+  backend path (`/api/v1/share/jobs/<id>/thumbnail`), loaded like any backend art. Against a server
+  with no retry route, the first "unsupported" is remembered for the run of the app and a failed share
+  shows only "Share it again from the app"; a gone job reads "That share is no longer there" ("too
+  old" is kept for `stale`); a retry with no screen says "Pick a screen to play it on" and opens the picker.
+- **A video's errors (the ladder, `VideoErrorLadder`)**, as the web player does
+  (`__docs/reference/player/media-source-healing.md`). The status the phone sees is the stream
+  proxy's: a 503 `source-unreadable` (with `Retry-After`) when Plex cannot read the file and home is
+  repairing it, or the proxy's own 502 (`ProxyService`, "Proxy error") when it cannot reach Plex at
+  all; Media3 reports both as `ERROR_CODE_IO_BAD_HTTP_STATUS` with the response code and headers. For
+  502, 503 and 504 the stage says **Fixing this video… · m:ss**, home is asked once to check the file
+  (`POST /api/v1/media-source/check {contentId}`, the payload's `media-source-check`; a check that
+  cannot be made is "unknown" and the wait goes on), and playback is prepared again after
+  `Retry-After` (5 s when it names none, at most 30 s), at the same place. A decoder error gets one
+  retry that prefers software decoders (`DecoderPreference`); a network error retries in 2 s; any other
+  (a 404, an unsupported format) is the plain error with Try again at once. At most 3 tries in a 90 s
+  budget, then the plain error; 30 s of stable play starts the count over, and a new item starts fresh.
+- **Plex transcode sessions are stopped.** The player notes the session uuid from the playlist it
+  resolved (`/api/v1/proxy/plex/video/:/transcode/universal/session/<uuid>/…` on this backend only,
+  `PlexSession.uuidOf`; a client id in a query string owns nothing) and, when its video is left, ends,
+  stops, or the service is destroyed, asks `GET /api/v1/proxy/plex/video/:/transcode/universal/stop?session=<uuid>`
+  (`plex-session-stop`), as the web's `plexHlsSessionCleanup.js` does.
+- **Mobile quality, only on a metered link.** On a metered network a Plex video is asked for at 720p
+  and 4000 kbps (`maxResolution`, `maxVideoBitrate`, shared/contracts/media/playbackQuality.mjs): a
+  stream mint gets the parameters, a direct file part is minted as a capped stream (HLS) instead, since
+  any cap makes the server transcode. On any other link nothing is added and the server keeps direct
+  play (`QualityParams`, from `KeepStore`'s metered signal, sent as `metered` on `resolve`). Audio is
+  never capped. Resume and progress for video are as built (a 5 s step back; the progress reporter's
+  debug guard).
+- **The picture-in-picture window never outlives its video.** Reopening the app while the window
+  floats (the launcher or an in-app intent reaches Now playing, which is `singleTask`) replaces the
+  window with the full screen and keeps the video playing (`VideoLifecycle.reopenLeavesPip`; the stop
+  that follows is not "the window was closed"). When playback stops (a `MEDIA_STOP` leaves the queue
+  idle), ends, or the item is no longer a video, the window is closed (`keepsPip`); a video being
+  repaired or showing its error keeps it.
+- **First answer wins for a start.** Two requests for one start can be in flight (a track alone and
+  its list, a tap and a retry); a failure of one is not said ("Couldn't start … · tap to try again")
+  when the same start was answered since it began, or the player already holds the item
+  (`Starting.refusalStands`).
+- A video's picture sits against the deck in a taller stage (`VideoLayout.frameGravity`), so the gap
+  is above the picture, not between it and the seek bar. A share retry the server answers 409 "not
+  playable on the phone" is `unplayable`: "That video can't play on this phone", with Play on another
+  still offered. The waveform, lyrics and chapters requests are not made at open when the tapped
+  item is known to be a video (`starting.video`).
+- **A screen's video on the phone's Now playing.** The remote item reads the snapshot's `format`
+  (`video`, `hls_video`, `dash_video`, or a `share:` id) and is a video: no shuffle, repeat or lyrics,
+  the picture's 16:9 frame with the poster (or the video glyph when it has none; never the music note),
+  a title wrapped to two lines. A share this phone started keeps what it knew of it: its cover (the
+  snapshot's thumbnail route may not serve it) and its by-line "channel · Provider" (`ScreenShareHint`;
+  the sheet's hand-off carries the provider), and a snapshot's own `channel`/`provider` are used when
+  present. A screen that reports `position: 0` while it plays no longer freezes the bar or is read as
+  stalled: it counts on from when playing was first seen (`RemoteProgress`). The backend's "Replaced by
+  Automation" note for a share reads "Shared from this phone" (`ScreenSnapshot.noteWords`).
+- **A share to a screen shows the screen's ceremony.** The share is not landed while the screen shows
+  its own intro: the job must be ready or streaming and the screen's position moving
+  (`ScreenShareLanding`; a screen stuck at 0 hands over 10 s after ready). Until then the Starting
+  frame keeps the title, channel and cover, the live line ("Getting the video · 40%", then "Starting on
+  Office…") and a bar that follows the job's progress. A session's own `share.progress` is not read yet.
+- **A seek on a screen holds.** After a seek the bar and time stay at the target while snapshots still
+  carry the old place (`PendingSeek`): released by a snapshot within 3 s of the target from a screen that
+  is not buffering; after 15 s (a buffering screen waits longer, at most 30 s) the screen's position is
+  shown again with "The screen didn't move to 1:20" for 4 s; a second seek replaces the target. The
+  status line says "Seeking to 1:20…" meanwhile. The local player's seek on an HLS stream was not checked.
+- **The share sheet.** The app's name in Android's share sheet is the application label (the phone's
+  device file says `label: Daylight`, the owner's choice for the application label only); its second line
+  is the share activity's own label, "HomePlay" (`share_target_label`), and the header inside the sheet
+  is set explicitly to "Play on…" (`share_header`), so it never inherits either.
+  While the preview loads the card is a skeleton; when it fails or times out it shows "YouTube video"
+  (or "Video") with the picture YouTube serves for the id (`https://i.ytimg.com/vi/<id>/hqdefault.jpg`,
+  `PreviewFallback`), never the link; a late preview still fills the card until Send.
+- **Direct Share: the screens in the top row of the share sheet.** `res/xml/share_shortcuts.xml` declares
+  a `share-target` for `text/plain` (category `net.kckern.daylight.phone.SHARE_TARGET`) on the launcher
+  activity; the app publishes one long-lived dynamic shortcut per playable target ("This phone" and every
+  screen the sheet lists, labelled with the screen's own name, at most 4, the most recently used first,
+  `DirectShare`) with the framework's `ShortcutManager` (the app has no androidx.core). They are
+  refreshed on every start of the Play tab, when the share sheet loads where shares may go, and after a
+  share (which also stamps the use and calls `reportShortcutUsed`). A tap arrives as the share with
+  `Intent.EXTRA_SHORTCUT_ID` ("send:<destination id>"): `ShareActivity` chooses that destination as soon
+  as the list is in and sends at once through the same fast path (the compact sending card, then the hand-off
+  to Now playing); an id that is not ours or a screen that is gone shows the full sheet. A screen that is
+  off is published too (a share wakes it), after the ones that are on when use is equal; only a target
+  the backend does not list for sharing is left out.
+- **Video fullscreen (landscape; spec ops:docs/superpowers/specs/2026-11-28-phone-video-fullscreen-redesign.md).**
+  Fullscreen is a real edge-to-edge layer (`FullscreenLayer`), not the portrait column stretched: the player's
+  `SurfaceView` moves into it while it lasts and the column steps aside. The picture's box comes from `VideoFit.place`
+  from the decoded `VideoSize` (pixel aspect ratio and unapplied rotation included; 16:9 when unknown) and is recomputed
+  on every size, rotation, fold and PiP-exit change. **Fit** (default) keeps the whole frame centred and out of the
+  display cutout (`layoutInDisplayCutoutMode` short edges while fullscreen, safe insets from the window); pinch out is
+  **Fill** (crop, centred, may go under the cutout), pinch in is Fit; a 1 s chip says "Zoomed to fill" / "Original"; the
+  choice is remembered per kind (`VideoFit.prefKey`: library films and shows, or shared clips), not per video. The
+  overlay is light: a top scrim (20%) and a bottom scrim (25%) only; back, title and subtitle, Play on and settings
+  (`⋮`, the existing sheet) on top; back 10, play/pause, forward 10 in the middle; the seek bar with buffered range, a
+  scrub time bubble, elapsed and remaining, and the exit icon at the bottom; the status line is a small pill at the top
+  centre. `OverlayTimer` hides it 3 s after the last touch, never while paused, scrubbing, a sheet is open, or TalkBack
+  touch exploration is on; a tap toggles it. Double-tap the left or right third steps 10 s with a label, repeated
+  double-taps add up (`DoubleTapSeek`); swipe down or Back leaves fullscreen. `FullscreenOrientation`: entering locks
+  either landscape for a wide video, a vertical clip stays in portrait. A screen's video (remote) has no fullscreen.
+- **Share to the Journal (`ShareDecision`).** The share sheet decides from the preview's `castable`: a castable video
+  shows the screens; anything else (a Plex link, an article, plain text; preview `kind: text`) shows a text card
+  (the page title, else the first line, a link as its host) and one action, "Save to Journal" (the preview's
+  `destination`, default `journal`), with no screens list. A journal send answers `{kind:'journal', ok:true}` and
+  closes with "Saved to Journal"; failure reads "Couldn't save to Journal . Try again"; a non-castable send to a screen
+  answers 422 `not-castable`. While the preview loads the skeleton stays; a failed preview with no YouTube link offers
+  the Journal too. Direct Share never sends text to a screen on its own: it falls back to the sheet. The hand-off
+  cover for a share is the preview's thumbnail, else the one derived from the shared link.
+- **Share failover wiring and thumbnails (shell 254).** The payload asks the backend's `GET /api/v1/share/preview` with
+  `?url=` for a link and `?text=` for plain text; a `castable:false` answer is passed on with its `destination`
+  (none named: the sheet says "Can't play this on a screen" and offers no Save). A journal send goes to
+  `POST /api/v1/share/to/journal/text` (`Destinations.journal()`, the id `journal`); a 200 whose `share.kind` is
+  `journal` is "Saved to Journal", a 503 reads "Couldn't save to Journal . Try again later" and is not queued, and a 422
+  `failure:'not-castable'` reads "That can't be played on a screen". A share's hand-off hints (cover and by-line, keyed
+  `share:<job>`) are kept in `files/share-hints.json` (cap 20), so they outlive the process. `YoutubeThumb` prefers
+  `maxresdefault.jpg` (16:9), falls back to `sddefault.jpg` then `hqdefault.jpg`, and crops a 4:3 ytimg picture to its
+  centre 16:9 (the sheet and `PlaylistArtwork`). `TimeScale.restLabels` gives a bar with no chapters up to five small
+  dim time labels under it at round times (30 s up to 2 min, 2 min to 10, 5 min to 30, 10 min to an hour, 30 min to 3
+  h, then hours), clear of the elapsed and remaining labels; chapter marks replace them.
+- **Fullscreen details (shell 255).** The surface is handed to the player only once the window's layout is decided
+  (`VideoLayout.surfaceMayAttach`), so it is attached once, in the layer. A black picture on the emulator was the
+  emulator's HEVC decoder failing (`c2.goldfish.hevc.decoder`) and the service's heal ladder re-preparing with a
+  software decoder (about ten seconds); the fullscreen status pill now says what is happening (the heal notice, or
+  "Couldn't play this video"), because the error overlay lives in the portrait column. The fullscreen seek bar has the
+  same labelled time marks as the portrait bar (`TimeScale.restLabels`); the scrub bubble sits above the thumb.
+  Share failover: preview is asked only for a link (shared text never goes into a URL; plain text decides from itself),
+  the Journal is the share target `share-journal`, a 429 `daily_limit` reads "Journal's daily limit reached · Try again
+  later", a 403 `device_not_allowed` reads "This phone can't save to the Journal". Speed on a screen: the snapshot's
+  `config.playbackRate`, steps of 0.05, locked for a live item or an embed (`isLive`), `RATE_UNSUPPORTED` shown as the
+  backend words it, `PLAYBACK_OWNER_UNAVAILABLE` as "<screen> isn't playing anything".
+- **Speed reaches the screen (shell 267).** The payload's `ScreenRemote` whitelists the transport actions it sends; `rate`
+  was missing, so a speed change was refused as a bad request before any call. `rate` is now a transport action with its
+  value checked (0.5 to 2.0 in steps of 0.05) and goes out as `POST /api/v1/device/<id>/session/transport`
+  `{action:'rate', value, commandId, origin}`; a value outside the range or step is refused before any call. Tested at the
+  HTTP call (method, path, body), with every other transport action (play, pause, skips, seeks) checked to still go out.
+- **Later playlist items on this phone, rate limits, queued shares (shell 266).** The player's data source is wrapped in a
+  `ResolvingDataSource` scoped to playlist item media addresses (`PlaylistItemGate`): a request for
+  `/api/v1/share/playlists/<pl>/items/<i>/media` is held while the gate asks home to play the item (`share-item-play`: it
+  creates the item's job and the next one's) and polls the job through `share-status`; it opens the address only when the job
+  is `ready`, or the stream address `/play` answered when it is `streaming` (a quickstart); a failed or gone job, or more than
+  three minutes, throws so the player's error ladder takes over; a ready item is not asked again for ten minutes. While it
+  waits the player is loading, so the item frame shows. Every other address passes through untouched. A 429 on a job or
+  playlist ask is `result: "limited"` with `retryAfterMs` (Retry-After, a minute when absent): not an error answer; the
+  share poll and the item frame pause for it. The share request headers come from one builder
+  (`ShareClient.withFeatures`), used by the preview, the send and the queued send.
+- **Playlist backend contract (shell 265).** The share preview and the share send carry
+  `X-Daylight-Share-Features: playlist` (without it the backend reads a playlist link as the single video for the phone, or
+  refuses a bare playlist link for it: the sheet says "This playlist can't be played here" or the backend's words). A
+  playlist item's media route is read-only and 404s until its job is ready, so the item `/play` answered (it creates that
+  item's job and the next) is the first track of a playlist queue (`Resolver`), and the service asks home to play each
+  playlist item it reaches (`share-item-play`, fire and forget). A screen's snapshot thumbnail that is a backend path
+  (`/api/v1/share/playlists/<pl>/items/<i>/thumbnail`) is made absolute in the payload (`ScreenThumbs`). Queued share
+  sends (the drafts queue) do not carry the header yet.
+- **The playlist item frame (shell 264, display only).** `ItemStartingFrame` is driven by what the player reports (a screen's
+  snapshot or this phone's controller): the current item `share:pl-<id>:<i>`, whether it plays, its position. It shows
+  while the item is not playing yet and drops when the position advances past 1.5 s while playing; a different item
+  starts a new frame, a landed item's frame does not return on a pause. While it shows it asks the playlist status op (with
+  the item as `held`) about once a second, one question at a time, and reads the item's job: "Getting the video · 40%" with
+  the bar, or "Starting on <screen>…" for a quickstart, then "3 of 24 · <playlist>". It never sends a command (no play, no
+  seek, nothing to a screen), unlike `beginShare`.
+- **Playlists on screens and on this phone (shell 263).** On This phone a playlist plays through the generic container
+  path, no new resolver: the play request `p:share:pl-<id>` makes the play route answer the playlist's first item, so
+  `Resolver` queues the whole container from `GET /api/v1/queue/share:pl-<id>` (every item `share:pl-<id>:<i>`, video,
+  each with its own `/share/playlists/<pl>/items/<i>/media` URL that the backend resolves when reached; a share is
+  ephemeral by its id). A screen's queue entry carries `playlist:{id,index,count,title}`: the remote's second line reads
+  "3 of 24 · <playlist title>" (`ScreenShareHint.byline`), and a skip to an item whose job is still loading reads
+  "Starting “<title>” · 3 of 24" on the status line (`ScreenSnapshot.playlistStarting`). Not done: a full Starting frame
+  (progress bar, landing on the position advancing) for a skip: the status line only.
+- **Following a playlist share (shell 262).** A playlist is `pl-` and eight hex digits; the send answer's
+  `share:{kind:'playlist', playlistId}` is the hand-off's id (`ShareStart` and `ShareHandoff` accept both `s<12hex>` and
+  `pl-<8hex>`, and `share:pl-<8hex>` as a content id). The payload's `share-status` op takes a playlist id (and `held`,
+  the content id the screen's player holds): `GET /api/v1/share/playlists/<pl>` picks the CURRENT item
+  (`SharePlaylistFollow.current`: the item the screen holds, else the first with a job, else the first), asks that
+  item's own `/share/jobs/<jobId>`, and answers it with a `playlist:{index, count, title}` place; an item whose job the
+  screen has not created yet reads as starting (quickstart wording, no download); `supersededBy` reads as a failed job
+  "Replaced by a newer share on <screen>". The Starting frame shows "1 of 24 · <playlist title>" on a second line.
+  Not built: the per-item Starting frame on a skip, and "This phone" playing `share:pl-<id>` as the local queue.
+- **YouTube playlist shares, the sheet (shell 261).** The preview's `kind: playlist` (count, `capped`, the backend's
+  note) or a video's `playlist:{title, count}` reaches the sheet. A playlist link's card reads "Playlist · 24 videos"
+  (and the note when capped); a video inside a playlist reads "From <playlist> · 24 videos" under its own card, with a
+  two-way switch, "Whole playlist" (the default) or "Just this video". "Just this video" sends the link with `list=` and
+  `index=` stripped (`PlaylistLink.strip`: every YouTube host form, other parameters and the fragment kept, only the first
+  link changed); the backend has no scope field. The switch is locked once sent. The remote queue, the per-item Starting
+  frame and "This phone" playing `share:pl-<id>` are not built yet: a playlist share to a screen is sent and the
+  hand-off falls back to the "Sent to <screen>" toast.
+- **Share sheet title follows the route (shell 257).** The sheet's question reads "Play on…" for a video and "Save to
+  Journal" for text no screen can play (`ShareDecision.saveWords`); a link shows as its host.
+- **Heal words, quickstart, plain-text preview (shell 256).** The heal ladder counts a decoder swap and a network
+  retry as working (`VideoErrorLadder.notice()` reads "Fixing this video… · m:ss"), and the fullscreen pill
+  (`FullscreenPill`) shows that notice; "Couldn't play this video" only once the ladder has given up. A quickstart
+  share (`job.quickstart`, kept once seen) reads "Starting on <screen>…" with no download percentage and no bar progress,
+  also while streaming; `fileReady` changes nothing on the phone (the screen swaps to the file at the same position).
+  Shared text with no link is asked as `GET /api/v1/share/preview?text=1` (the text never goes into a URL); the answer
+  names where text can go (the Journal), and the sheet's own decision (`ShareDecision`) stays the fallback. The Journal
+  is posted to `/api/v1/share/to/journal/text` (the destination id the server gave); `share-journal` is only the
+  phone's internal name for the queue.
+- **Evidence before a failure (`Intent`).** A gap is contradicted only by positive evidence: an acknowledged command
+  and a report that is real (a position that moved between two reports, or a paused screen on a nonzero place; a state
+  word) and differs. A reading of 0 or one that does not advance is an unverified clock, not evidence: after an
+  acknowledgement it ends the gap as arrived-unconfirmed (no cue, no failure line; the target stays shown and runs on
+  from there while the screen plays, `PendingSeek.shown`) until a report with evidence replaces it. A timeout with an
+  acknowledgement and no evidence ends the same way; a timeout with no acknowledgement reads "<screen> didn't answer".
+- **Speed on a screen.** `ScreenCommands.rate` sends `transport` action `rate` (0.5 to 2.0); the snapshot's
+  `playbackRate` is the screen's real rate. The speed control is offered only when the snapshot carries it
+  (`COMMAND_SET_SPEED_AND_PITCH`), runs through the speed intent ("Changing speed…", "<screen> didn't change speed"),
+  and is otherwise greyed with TalkBack "Speed, not available on this screen".
+- **Art frame (`ArtFrame`).** A video's art is never cropped: a landscape `backdrop` (the snapshot's optional
+  `backdrop` field, carried as the item extra `backdrop`) is preferred for the 16:9 frame; otherwise the art is
+  shown whole in a frame of its own measured shape, limited to 16:9 and 2:3, with the blurred page behind. Before the
+  bitmap is measured the frame is a placeholder of the expected shape (portrait for a film without a backdrop, 16:9 for
+  an episode or a share), so nothing jumps. Square art stays square. The screen note for a pause reads "Paused from
+  this phone" when this phone paused it and "Paused on <screen>" otherwise.
+- **A video's transport row** (local and on a screen, `TransportRow`): Previous (the item again, or
+  the previous item within its first 3 s when there is one), back 10 s, Play/Pause, forward 10 s, Next.
+  Next is greyed, not clickable and read "Next, unavailable" when nothing follows the current item (a
+  screen: nothing after it in the snapshot's queue, repeat-all of one item is nothing; a share: a
+  one-item queue); the media notification and lock screen offer Next for a video only when there is
+  one. A share's note reads "Shared from this phone", "Shared from a phone", or "Shared from <name>'s
+  phone" when the backend names the sharer (`meta.origin` of kind `share`), never "Automation" or
+  "Shared video". While a seek is held the elapsed time pulses softly and TalkBack hears "Seeking to
+  1:20" once (`SeekCue`), beside the status line.
+- **Intent versus actual (one machine per control, `Intent<T>`; the spec is
+  ops:docs/superpowers/specs/2026-11-28-player-intent-vs-actual.md).** The UI always shows what the person
+  last asked for; the player, here or on a screen, owns the outcome. A gap opens when a control is used
+  and shows the intent: no cue for the first 300 ms (**Sent**), then a quiet cue (**Pending**: "Seeking to
+  8:56…", "Starting…", "Setting volume to 40…", "Starting <title>…", "<target> · Connecting…"), a loading cue
+  while the screen buffers (**Catching up**), and the intent greyed with "Can't reach Office · trying" when
+  it cannot be reached (**Lost**: the clock waits for contact). A report matching within the control's
+  tolerance closes it (seek ±3 s, volume ±2, play/pause and speed equal, next/previous the item asked
+  for, a queue edit its revision); a report stamped before the intent can neither close nor contradict
+  it; the newest intent drops the older one silently. After 15 s (30 s while buffering), or a settled
+  report that differs after the screen took the command, the actual is shown with plain words for 4 s
+  ("Office didn't move to 8:56", "Office is still paused", "Office stayed on <title>", "Office's volume
+  didn't change", "Office didn't change speed", "<target> didn't answer", "Office didn't take that
+  change"); someone else's change (a note "by the TV remote") shows the actual and who ("Changed by the TV
+  remote"). Each cue is announced to TalkBack once per gap. Wired for a screen: seek and the 10 s steps, play/pause (a dashed ring turns on the play button while its gap is open, `PlayCue`),
+  volume, next/previous (the new item is shown as current, "Starting <title>…"), queue edits (the rows are
+  shown in their new order until the snapshot has it; if the screen does not take it the order goes back,
+  `PlayerIntents.afterRemove`/`afterMove`), the Play on… target switch ("<target> · Connecting…"), and the
+  share's landing (the Starting frame stays while its intent is open; `ScreenShareLanding` decides the
+  boolean it is fed). The screen's command reply (200 = the screen took it, `ScreenCommands.acked`) is fed
+  to the control's `acknowledged()`, so a settled report that differs 4 s later is a contradiction. The
+  local player's seek bar holds its place too (a scrub on this phone). Speed has its intent and words but no
+  command: the device session API has none to send, so a screen's speed is read, not set, from the phone.
+- **Movies and Shows** (the same Library, after the audio libraries and before the
+  lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
+  (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the
+  route that already lists the libraries; no config says which libraries are video, and
+  `play_on_demand.library_kinds` stays audio-only (a video word in it is not a kind).
+  `LibraryKinds.visibleIn(surface, kind)` is the rule: the `phone` surface lists every kind,
+  any other surface (the car, one not named, an unknown one) only audio. The shell's `library`
+  and `lookup` requests name `surface: phone`; a caller that names none gets audio only; Android Auto's tree is built from `media.roots` and `BrowseTree.fromList`,
+  which still drop video, so the car never sees a film. Home not listing its libraries costs
+  the video entries only; the audio ones and the lists stay.
+- **Video levels** (`BrowseTree.fromVideoList`, asked with the browse request's `kind`:
+  `library-movies`, `library-shows`, `show`, `season`): a library lists poster rows (52 x 78
+  dp cover, title, "2011 · 1 h 42 min", a check once watched); a show lists its seasons
+  ("Season 1", "12 episodes"); a season lists episodes with a 16:9 still ("S1 E3 · 42 min").
+  A show row says "2008 · 62 episodes": Plex's `childCount` on a show is its episodes
+  (`leafCount || childCount`), never its seasons. Watched and the place to resume are read from
+  what the list route really copies onto a row (`list.mjs` `toListItem`): `watchProgress` (a
+  percent; 90 and up is watched, the backend's own line), `watchSeconds` and `watchedDate`
+  (a hint only when there is no percent: a part-watched item has one too); `isWatched`,
+  `watched` and `playCount` above zero count when a source sets them (a Plex item has none).
+  The place is `watchSeconds`, else `watchProgress` of the duration. The Library lists the video
+  libraries in one run: Movies and TV Shows first, then the rest A to Z. A season's count is on
+  the count line only ("13 episodes · 5 h"), not repeated in the header. A video level waits at
+  most a few seconds for home when the phone knows it has no network, then says Needs a connection.
+  The Play disc on a film's or episode's page is the app's accent, lifted until it stands 3:1 off the page. The level is long: a
+  2,800-title library pages 50 at a time, and the A–Z strip works over the rows loaded so far. A season is asked with the
+  `expand` modifier (`GET /api/v1/list/plex/<season>/expand?take=&skip=`, as the media web
+  app does): without it the list route wraps a season as one show item
+  (`__capabilities/content-catalog/server/api/list.mjs`), so it would list itself. A movie is a
+  leaf with no container (playing it never queues its library); an episode is a leaf inside
+  its season (`p:<episode>|<season>`), so Play queues the season and starts at the episode.
+  Paging is the audio levels' (50 a page, **More**, the A–Z strip from 40 rows), read from
+  `take`/`skip`; the order is home's (Plex's). The first time a level is opened it shows the
+  fixed placeholders and "Loading <title>…", never an empty list.
+- **A movie, show, season or episode page** (`MediaKind` `movie`, `show`, `season`,
+  `episode`; the book page's layout): the name in the top bar, a poster (an episode's still)
+  left, the one line of year, runtime, content rating and rating (an episode's: show, "S1
+  E3", then those) beside it (a bare audience score is not shown; the content rating is), the round **Play** (**Resume** when home knows a place:
+  the place the row it was opened from holds (`watchSeconds` / `watchProgress`, passed to the page
+  with the tap; `GET /api/v1/info/plex/<id>` carries no watch state at all, so the page's own
+  about only overrides what it actually says), then
+  **Play on…** and ⋮. Under them the summary, three lines with **More**. ⋮ holds **Play from
+  the start** (a film or episode with a place) and **Mark watched** / **Mark unwatched**
+  (`POST /api/v1/media/household/watched`). A film or an episode lists no rows; a show lists
+  its seasons and a season its episodes, under the count ("3 seasons" counted from the season
+  rows, or home's `metadata.seasonCount` for the by-line; "12 episodes · 8 h 20 min"). Mark
+  watched is optimistic: the check and the word change at once and go back, with the place,
+  if home did not take the mark; the mark goes back to the level the page was opened from
+  and makes the payload's held video levels stale, and home's about is not asked again after it
+  (it would only overwrite the page). There is no Shuffle, no Keep, no speed or chapters on any of them, and no
+  "Next up" line on a show until Continue watching exists.
+- **A video row's sheet** (long-press, or TalkBack's "More options"): **Play**, **Play next**,
+  **Add to queue** (a video queue is ordered, never shuffled), **Play on…** (the screen
+  picker; a screen plays it through the existing remote path), and for a film or an episode
+  **Play from the start**, **Mark watched** and **Mark unwatched**. A show or season row has
+  the first four. Mark watched is shown on the row at once (the check and "Watched" in its
+  line) before home is asked again. A tap on any video row opens its page.
+- **Playing a video**: Play on a film or episode sends `video: true` to the payload's resolve
+  (`LibraryCallback.EXTRA_VIDEO` on the media request, read by `videoAsked`, then
+  `PayloadMedia.resolve(…, video, …)`), so home is asked for the unfiltered queue at once
+  and the first-tap race (an audio shortcut) is skipped. A film plays by `GET
+  /api/v1/play/plex:<id>`; an episode, a season or a show by `GET /api/v1/queue/plex/<id>`
+  with no `profile`, in home's own order (unwatched first, then watched by recency, no `startIndex`). A show or
+  season starts at the place home names. An episode (`p:<episode>|<season>`) queues its season
+  sorted by `parentIndex` then `itemIndex` (the queue items carry both; left as home sent it
+  when any has no number) and starts at itself, so it plays on through the later episodes and a
+  watched one reaches the next unwatched. Now playing
+  opens on the tapped item at once (the Starting frame from the title and cover the row
+  already holds) and plays it in the video stage. Play next and Add to queue resolve the
+  one item the older way (audio first, then the unfiltered queue, an extra round trip
+  that is accepted), which keeps video; a test covers an episode row's Add to queue.
+- **Offline**: a video is never kept (D6), so a Movies or Shows level that home cannot
+  answer says **Needs a connection** (with "· Home isn't answering" when the network is up
+  and home is not) and **Try again**, never an empty list and never the kept collections
+  (`VideoPage.state` decides it). A video level is not kept anywhere: the payload never serves
+  an old answer for a failed one (`BrowseCache`, `v|` keys) and the shell neither saves nor
+  replays it, so reopening one offline says Needs a connection. A level already drawn in this
+  visit stays under "Offline · showing the last answer · Retry". A mark (Mark watched) makes the
+  payload's held video levels stale at once.
 - **A level**: rows of a fixed 64 dp height, flat (no card behind them; covers carry
   their own 8 dp radius), the last answer drawn at once from the phone and updated in
   place row by row, fixed placeholders the first time; a long level ends in **More**,
@@ -1646,6 +2281,7 @@ reports its item again (`onStartCommand`), and the bar comes back.
 | `continue` `{limit}` | Continue listening (one row per book: `contentId` the book, `id` the play node of `playContentId`, `partIndex`/`partCount`, `remainingSec`, `legacy`) and `reviewCount`, without the phone's unsent hides | `GET /api/v1/media/household/continue` (an older home: `GET /api/v1/media/household/recent`) |
 | `continue-review` | The older entries (no listened time) to keep or clear | `GET /api/v1/media/household/continue/review` |
 | `continue-decide` `{contentId, decision: keep\|clear}` or `{all: true, decision: clear}` | One decision, or Clear all | `POST /api/v1/media/household/continue/review` |
+| `continue-watching` `{limit}` | Continue watching: the films and episodes of home's carry-on answer, newest first, as `{items:[{id, contentId, kind, video, title, subtitle, label?, episodeTitle?, left, leftSec, progress, playhead, duration, upNext, art?, spoken}], offline}`; no rows with `offline: true` when home is away (a transport failure or a 5xx), no rows and `offline: false` from a home without the route (404); answered from memory for a minute, and a hide or a mark makes the memory stale | `GET /api/v1/media/household/carry-on?limit=20` |
 | `continue-hide` `{contentId, hidden}` | `{hidden, sent}` | `POST`/`DELETE /api/v1/media/household/continue/hide` |
 | `book-finished` `{contentId, finished}` | `{marked, book, parts}` | `GET /api/v1/info`, `GET /api/v1/list`, `POST …/watched`, the hide |
 
@@ -1927,7 +2563,45 @@ removed.
     mobile data only the part playing is fetched, and only when mobile data is allowed; the
     rest follows on Wi-Fi (job 7213, unmetered). Automatic keeps share a quarter of the limit
     between them and never push out a manual keep; with no room the keep is skipped and On
-    this phone (and the book's page) say "Not kept automatically: needs room". Automatic
+    this phone (and the book's page) say "Not kept automatically: needs room".
+    **Waiting for Wi-Fi is shown (shell 215).** On mobile data with keeps held to Wi-Fi the ask is
+    kept (`autoPending.<track id>` in the keep prefs, with the book's title and cover) and drawn as
+    a row in On this phone: "Waiting for Wi-Fi · Kept automatically", with "Use mobile data once"
+    and "Remove" ("Won't be kept automatically": it is not asked again) in its menu; it was
+    invisible before (acceptance 214: asked at 10 minutes, nothing shown). It goes by itself when
+    the network allows it (Wi-Fi, or mobile data allowed or chosen this time), by the sync and the
+    Wi-Fi job. An ask that could not be made for a transient reason (offline, home not answering,
+    a refused keep) stays waiting ("Waiting for home" once the network allows) instead of
+    vanishing; only a settled outcome (kept, declined, music, a manual keep, needs room) clears it.
+    Every outcome is in the log: `keep: automatic keep not made: <reason>`. To check it on a
+    debug build, `files/autokeep-debug.json` `{"afterMin": 1}` shortens the minutes.
+    **Shell 216.** A book kept in part on mobile data keeps its waiting record for the rest
+    (the record is removed only when the outcome is settled: `AutoKeepRules.keepsPending`).
+    "Use mobile data once" on a waiting row lets that item's automatic keep go on mobile data and
+    no other (`cellularOnceFor`, `mobileOnceAppliesTo`); a manual keep's "this time" opens no
+    automatic keep. A waiting record older than 14 days is dropped, and with automatic keep off no
+    waiting row is drawn (no retry is coming). A manual keep clears `autoPendingDeclined` for its
+    tracks, and Remove on a row that a kept item holds removes the kept item for real.
+    **Shell 217.** The record for the rest of a book kept in part on mobile data now survives until
+    an unmetered link: on a metered link a record whose track a keep already holds is skipped
+    (`skipRestOnMetered`), and finding the part already kept returns "part" again on mobile data
+    (`keptOutcome`), so the re-entrant sync after the keep no longer settles it away. The kept row
+    says "Rest waiting for Wi-Fi" (`restWaiting` in the kept index, `KeptIndex.describe`). A manual
+    keep's "this time" never overwrites the row chosen for mobile data (`onceFor`). The mobile-data
+    window is global for the downloads themselves (the download manager's network requirement, as
+    for a manual keep) and per item for automatic keeps; scoping the requirement to the chosen
+    item's downloads was not done.
+    **Shell 218.** Waiting rows used to come and go. The kept index has one writer (`refreshOnce`),
+    but it decided "a kept item holds this track" from the index file written before, and that file
+    held the previous waiting row, whose `contentId` is the track's own id: so every other write
+    found the row "kept" and left it out, and the next wrote it again (a keep job's refresh, then
+    a restart's). Now the rows come only from the `autoPending.*` records and the kept items of the
+    pass being written (`AutoKeepRules.pendingRows`, pure); waiting rows carry `pendingAuto` and
+    `KeptIndex.holding` (used by `keptHolding`) never counts one as a kept item. A write, a keep
+    job's rewrite and a restart give the same rows. A keep removed for any reason (the person's, the
+    stale sweep, a series window) now takes the waiting record for its rest with it
+    (`pendingKeysFor`): nothing is left to complete, so a stale-removed part no longer comes back
+    as a waiting row for the whole book. Automatic
     keeps have no notification of their own; while their bytes move Android still requires
     the downloads notification, which then reads "Keeping <title> for offline".
   - **Shown as.** "Kept automatically" in the item's state everywhere the kept index is
@@ -2028,6 +2702,7 @@ removed.
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `media.videoBackground` | `pip` | What leaving Now playing does to a playing video: `pip` (float it in a small window; pauses where the phone cannot), `pause`, or `audio` (sound only, no picture) |
 | `media.crossfadeSec` | 4 | Crossfade between songs on this phone, seconds (0–12, 0 = off): the household default; the person's choice in Now playing's ⋮ wins |
 | `media.downloadCapMb` | 4096 | The most downloads may take, in MB (0 for no cap). The limit that applies is never more than the free space minus 2 GB |
 | `media.downloadOnCellular` | false | Whether downloads may use mobile data. Off: they wait for Wi-Fi (Use mobile data once lets what is waiting go now) |
@@ -2516,12 +3191,17 @@ the route, and the route in force when the input is sent is the one used. An
 input whose destination has since been removed is parked with "unknown
 destination" and kept.
 
-The phone's device file adds two share destinations (see "Sharing from other apps"):
+The phone's device file adds one share destination, the offline fallback (see
+"Sharing from other apps"; the live ones are not settings lines):
 
 | Slot | Destination id | Kind | Route | Label |
 |---|---|---|---|---|
-| 6 | `share-livingroom-tv` | text | `/api/v1/share/to/livingroom-tv/text` | Living room TV |
-| 7 | `share-office-tv` | text | `/api/v1/share/to/office-tv/text` | Office |
+| 6 | `share` | text | `/api/v1/share/text` | Share |
+
+A destination id of the form `share-<target id>` that no settings line names still
+resolves: `Destinations.find` gives it the text route `/api/v1/share/to/<target id>/text`
+(the target id limited to `[a-z0-9][a-z0-9-]*` so the id stays within 32 characters).
+A settings line for the same id wins. Nothing else is resolved this way.
 
 ### Who can start a capture
 
@@ -2593,29 +3273,247 @@ processed image and the capture timestamp kept separately.
 
 ### Sharing from other apps
 
-Daylight is in Android's share sheet for plain text (`SEND`, `text/plain`): a link
+The app is in Android's share sheet for plain text (`SEND`, `text/plain`): a link
 from YouTube, a browser or any other app, often with a title around it.
-`ShareActivity` opens over the sending app, shows the first line of what is shared
-and one big button, **Send to <first share destination>**, with the other share
-destinations below it and **Cancel**. Nothing is sent until the owner taps one.
-The tap writes the shared text into the same private queue as a typed note, for
-that destination. It is sent with this install's identity, retried, and shown in
-Capture status like any capture. The backend's [share router](../core/share.md)
-decides what to do with it. A video link plays on that screen, which shows the
-provider's scene following the real fetch.
+`ShareActivity` opens over the sending app as a bottom sheet (task C5):
 
-- **Share destinations** are the text destinations whose id is `share` or starts
-  with `share-`, in slot order. The first one is the big button. The screen asks the
-  payload for them (port op `share-targets`, ids and labels only) once the payload
-  has started. A cold start shows "Starting up…" and waits as long as the loader
-  gives the payload (`PayloadReady`), then up to 8 s for the account and the answer
-  (`READY_WAIT_MS`).
+1. **The preview.** The shared video's thumbnail, title, channel and length, from the
+   backend (`GET /api/v1/share/preview?url=`, through the payload's `share-preview` op).
+   Until it lands the sheet shows a skeleton (a grey thumbnail box and two bars), never an
+   empty sheet. With no preview (an older server answers 404 for the route, a link no
+   handler takes, nothing but a thumbnail, a failure, or no answer within 3.5 s) the sheet
+   shows the first line of the shared text, as before. A late preview still replaces that
+   line, until Send is tapped; after it, the preview is ignored.
+2. **Where it plays.** A list built like the Play on picker: **This phone** first, then
+   **Available** screens, then **Off · N** collapsed (an off screen stays choosable: a share
+   wakes it, and the row opens by itself when it is the chosen one). The destination used last
+   is already chosen and is the primary action, **Play on <label>** (**Play on this phone**
+   for the phone). Tapping a row chooses it; it never sends. The choice is kept by id when the
+   list changes under the owner. A list that came from the cache says "Can't reach home. This
+   list is from last time." Flat rows, no pills, no brand name in any text.
+3. **One tap sends.** The primary action sends once (it reads "Sending…" and nothing else
+   can be tapped while it is out).
+   - **Online fast path.** The shell writes the draft as it always did (so the draft's id is
+     the input id), then asks the payload to `share-send` it: a POST straight to the
+     destination's route (`/api/v1/share/to/<target>/text`; `…/to/phone/text` for This phone)
+     with the draft's input id, the install's identity and `X-Daylight-Recorded-At`. The
+     backend's once-only ledger holds: a repeat is answered `duplicate: true` with the same
+     `share`. On `200` the draft is deleted, the destination is remembered
+     (`share-remember`), Now playing opens on the job (hand-off below) and the sheet closes.
+   - **Offline or any trouble.** No network, a timeout (15 s), an answer that is not the
+     intake's receipt, or any status other than 200 and the two cases below: the payload
+     answers `queued` and the shell puts the draft in the quick-input queue exactly as before
+     (retried, backoff 5 s to 1 h, **Waiting to send** in Capture status). The sheet toasts
+     "Saved · sending when online", remembers the destination and closes; no hand-off.
+   - **Refused.** `422 unusable_input` is final and is **not queued**: the sheet stays open and
+     says why in plain words: "That link is too old to play" (older than 10 minutes by the
+     input id's time, or the server said `stale`) or "That isn't a video link". The owner may
+     choose another destination or cancel.
+   - **This phone on an older server.** The route does not exist there (404 that is not the
+     intake's own `unknown_user`): "This phone isn't supported by the server yet", not queued.
+     (A phone share that was queued while offline and later meets an older server is parked
+     like any rejected capture.)
+4. **A share that waited and is refused later.** A queued share the backend refuses with 422
+   after the 10 minutes it plays within reads **Share expired** in Capture status (state
+   `EXPIRED`, detail `HTTP 422 unusable_input stale`, no Replace or Retry); a fresh one that is
+   not a video reads "That isn't a video link". The queue row of an accepted share keeps the
+   job summary (`share: {kind, provider, jobId, target}`) from the receipt
+   (`InputUploader`, `InputQueue.finish`), for whatever shows a job later. "Sent · playing on
+   <label>" is not built yet.
+
+Nothing is sent until the owner taps. The text is written into the same private quick-input
+queue a typed note uses when it queues, sent with this install's identity, and shown in
+Capture status like any capture. The backend's [share router](../core/share.md) decides what
+to do with it. A video link plays on that screen, which shows the provider's scene following
+the real fetch.
+
+**The Now playing hand-off** (contract, `ShareHandoff` in shell-kit; Now playing reads it, see
+"A shared video in Now playing" below). After an online send that returned a job, the sheet starts the not-exported
+`NowPlayingActivity` by class name with `FLAG_ACTIVITY_NEW_TASK` and these extras (all strings
+except the duration):
+
+| Extra | Type | |
+|---|---|---|
+| `net.kckern.daylight.EXTRA_SHARE_JOB` | String | the job id, `s` and twelve hex digits. Required |
+| `net.kckern.daylight.EXTRA_SHARE_TARGET` | String | the backend's target id, or `phone`. Required |
+| `net.kckern.daylight.EXTRA_SHARE_TITLE` | String | the preview's title; absent when there was no preview |
+| `net.kckern.daylight.EXTRA_SHARE_ART` | String | the preview's thumbnail URL; optional |
+| `net.kckern.daylight.EXTRA_SHARE_CHANNEL` | String | the channel; optional |
+| `net.kckern.daylight.EXTRA_SHARE_DURATION_SEC` | int | the length in seconds; absent when unknown |
+
+With neither a job (an older ledger record answers without `share`) nor Now playing in the
+build, the sheet toasts "Sent to <label>" instead. An activity that does not know the extras
+opens as it always does.
+
+**A shared video in Now playing** (task C6). `NowPlayingActivity` reads the hand-off in `onCreate`
+(only when it was not restored) and `onNewIntent`, checks it (`ShareStart`: a job id is `s` and
+twelve hex digits, a target is a short lowercase id or `phone`, a cover must be a web address;
+anything else is no hand-off and the screen opens as always), removes the extras so a reopen
+does not redo it, and shows a Starting frame at once with the video's own title, the channel as
+the by-line and its cover; never the item that was playing (the R1 rules: `Starting.share`,
+`NowPlayingNote.starting`). The target is the hand-off's: `phone` is this phone, anything else
+is a screen, and Now playing switches to it as the Play on… picker does. The pure pieces are
+`ShareJobState` (one status answer folded in), `SharePoll` (the poll policy, clock passed in),
+`ShareWords` (every word) and `ShareRun` (the run: what to do on each answer).
+
+The payload has two ops so the shell never speaks HTTP:
+
+- `share-status {jobId}` -> `{ok:true, result:"ok", job:{the status route's body}}`,
+  `{ok:true, result:"gone"}` (a 404 only: an unknown or expired job; a 400, 429 or 5xx is `result:"error"` and the poll goes on), `{ok:true, result:"error",
+  http}` (any other answer, or one that is not a job), or `{ok:false, error:"unreachable"}`
+  (a 502) when home was not reached.
+- `share-retry {jobId, target?}` -> `{ok:true, result:"ok", jobId, target, reused, previousJobId}`
+  (a failed job answers a NEW id: poll that one; a live job keeps its id) or `result` one of
+  `gone` (+ `failure`), `unsupported` (an older server with no retry route), `refused` (+ `error`:
+  unknown target, bad job id, target required), `busy` (+ `error`, 429) or `error` (+ `http`).
+  Both refuse a job id that is not `s` and twelve hex digits, and a forged target, with a 400.
+
+What the person sees (the live line is the status line under the title; the bar shows the same
+words beside the title):
+
+| State | Words | Shown |
+|---|---|---|
+| Fetching, no progress yet | "Fetching…" | status line, bar |
+| Fetching | "Fetching 40%" (never above 99 until ready; progress only moves forward) | same |
+| Ready, this phone | "Starting…", then the video plays in the stage | same |
+| Ready, a screen | "Starting on <screen>…" until the screen reports the item (the remote's current item is `share:<job>`) or 45 s after the first ready. The backend says `stage:"play"` for every ready job, so the stage never ends the watch; a late `screen-unreachable` failure inside the 45 s is shown with its words | same |
+| Streaming (the fetch fell back) | "Streaming instead" | same |
+| Home not answering | "Can't reach home · trying again" | same |
+| Failed `unavailable` | "This video isn't available" | frame keeps title and cover; Try again, Play on another |
+| Failed `fetch-failed` | "Couldn't get that video" | same |
+| Failed `screen-unreachable` | "<screen> didn't start" | same |
+| Failed `other`, or no code (an older server) | "That didn't play" | same |
+| Failed `stale`, or the job is gone | "That share was too old" | no actions: "Share it again from the other app" |
+| Home silent for 60 s | "Can't reach home" | Check again (polls again; no retry call) |
+| Fetching for 10 min | "That's taking too long" | Check again |
+| Retry in flight | "Trying again…" | status line |
+| Retry refused | "Can't retry from here" (no route), "That share was too old", "Too many tries, wait a minute", "That screen isn't set up for sharing", "Couldn't try again", "Can't reach home" | the same frame, actions kept except for the first two |
+
+The server's own failure text is never shown: the words come from the `failure` code. Try
+again posts `share-retry` for the job's own target; Play on another opens the target picker and
+posts it for the pick (the activity switches to the pick only when the retry is accepted; a
+reply naming a new job is polled in place of the old one). The poll is every 2 s while fetching,
+2 then 4 then 8 s (no slower) while home is not answering, every 3 s on a screen after it is
+ready (to catch a wake that fails); it stops when the video is handed to playback, on a failure
+or a gone job, when the share has landed (or been handed to the player, or a screen has it: the run is then settled and is not saved, so a recreation of Now playing (process death, a font or locale change; a rotation does not recreate it) never replays the video from 0), and when the activity stops (Back or Home: the bar's line is taken away, the
+backend job is not cancelled and nothing plays behind the person's back). It starts again, with
+a fresh error streak, when the activity is back; a play that was asked for but never made (the controller was not connected when the person left) is asked for again then (`ShareRun.replayHere`), and the bar's "Starting…" is taken away whenever the share has not landed. A second share drops a play of the first that was still waiting. A failed share's frame is not restored by a recreation (the share's bar entry is already gone; the person shares again). A "Try again" that the backend answers with the same live job keeps its progress. The ready moment ("Ready. Starting on <screen>." for a screen) and a failure are announced once to a screen reader, never the progress. A frame is never drawn empty while waiting:
+the video's face and a live line are always up. An older server (no `channel`, `thumbnail`,
+`failure`, `target`, `stage`) works: the missing fields read as absent, a failure is "That didn't
+play", and with no retry route Try again says "Can't retry from here".
+
+**Payload ops** (all owner-checked like `share-destinations`; never throw to the shell):
+
+- `share-preview {text}` -> `{ok:true, preview:{provider?, title?, channel?, thumbnail?,
+  durationSec?}|null}`. The payload finds the first http(s) link in the text and asks the
+  backend with a 3 s budget; an older server, an unhandled link, junk or a slow answer is
+  `preview:null`.
+- `share-send {destinationId, text, inputId}` -> `{ok:true, state:'sent', duplicate, share:{kind,
+  provider, jobId, target}|null}`, `{ok:true, state:'queued'}` (the shell queues its draft),
+  `{ok:false, state:'refused', reason:'stale'|'no_video'|'unusable'}` or `{ok:false,
+  state:'failed', reason:'phone_unsupported'}`. `destinationId` must be a share destination
+  (`phone`, `share`, `share-<target>`); anything else is `bad_request`.
+
+**Share to this phone** (task C7). When the job reads ready or streaming and the target is this
+phone, Now playing asks the normal start path to play `p:share:<job>` (the Starting frame it
+already shows lands when the player reports that item). The payload resolves it like any leaf
+(`GET /api/v1/play/share/<job>`; it is asked for only once the status says ready or streaming):
+a ready job is the fetched mp4 (`mediaUrl` `/api/v1/share/jobs/<id>/media`, with Range), a
+streaming one is the stream item, with its MIME from the format (`hls_video` is HLS). A
+`mediaUrl` that is an object (a stream proxy's `{url}`, `{src}` or `{href}`) is read too; its
+shape was not seen against a live server. Title, cover and length come from the item. The
+queue is that one video (a video kind: no shuffle, repeat or crossfade); when it ends the
+player stops. A job that turns ready while the person is away plays nothing: the poll stops
+with the activity, and a pending play of a share is dropped when the activity stops.
+
+**`share:` is ephemeral on the phone.** `Ephemeral.isShare` (payload and shell, same rule) keeps
+a shared video out of everything that remembers: no progress report (`event` returns 0
+reports; `ProgressReporter`, `PendingProgress`, `HeardHere` ignore it), no place read from
+home, no recent list (`RecentLists`), no Continue hide or card (`ContinueHides`,
+`OfflineContinue`), no mark-finished call, never kept or auto-kept (`KeepRules.mayKeep`,
+`AutoKeepRules.eligible`, `KeepStore.keep`), not restored with a saved queue (`QueueState`), and
+never offered as "Resume what played last". The server marks the item `ephemeral` too, so the
+household watched list does not take it.
+
+**What the phone needs from the server**: the status route with `channel`, `thumbnail`,
+`failure`, `target` and `stage` (task C1/C2), the retry route (C2) and the `share:` play item
+(C3). Against an older server the phone still works: missing status fields read as absent, a
+failure is "That didn't play", the stage is unknown so a screen is watched for 45 s after ready,
+and Try again says "Can't retry from here".
+
+**The send does not depend on the sheet** (review of C4/C5). `ShareActivity` has `configChanges`
+like its siblings, so a rotation does not recreate it. The send itself is `ShareSender` (pure:
+draft, the payload's `share-send`, settle the draft) run on a send-only executor that is never
+interrupted, and its ending (remember the destination, open Now playing, or a toast) runs on the
+application's context, exactly once (`ShareSender.complete`), whether or not the sheet is still
+there; a sheet that is there is told by a watcher and closes. One send of one share at a time
+(`ShareSender.begin`, keyed by account and text): a second tap, or a sheet recreated while the
+first send is out, shows "Sending…" and makes no second draft. While sending, Cancel and Back do
+nothing and the sheet does not close on an outside tap. When the call does not come back (the
+request may have reached the server) the same draft is queued under the same input id so the
+server's ledger de-dupes it, and the toast says "Saved · checking it went through"; the
+household being unreachable says "Saved · sending when online". The destinations list can never
+be a dead end: the payload bounds its targets request to 3 s (then the cache, then the device
+file's `share` line); the sheet waits up to 12 s, asks once more on a failure, and on a timeout
+or an empty list shows This phone and the `share` line (the sheet says the list is from last
+time). The cache keeps the backend's default target, trusts a stamp up to a day ahead of the
+clock, and two targets with the same label are told apart by device type or id. A sheet asks
+for one preview, only for a text whose first link is http(s). A thumbnail over about 12 million
+pixels (any shape) is refused.
+
+**Not built (deferred).** **Play next** and **Add to queue** for a shared video: the backend's
+share route plays; queue verbs would need device-session queue operations first.
+
+- **Share destinations are live, not a settings list** (task C4). The screen asks the
+  payload (port op `share-destinations`) once the payload has started. A cold start shows
+  "Starting up…" and waits as long as the loader gives the payload (`PayloadReady`), then
+  up to 8 s for the account and the answer (`READY_WAIT_MS`). The payload builds the list
+  (`ShareDirectory`, merged by the pure `ShareDestinations`):
+  1. the backend's share targets (`GET /api/v1/share/targets`: `defaultTarget` and
+     `targets[{id,label}]`), intersected with
+  2. the live screens: the media service's `screens` op (the Play on… list, without this
+     phone) and, for each target that is a live screen, its `screen-session` (503 or 404 is
+     off, the same reading the Play on sheet files under "Off"). A screen with no share
+     route is never offered; a target that is not in the live list is **off**, not dropped
+     (a share wakes a screen, so an off one can still be chosen). A screen that does not
+     answer within 3 s counts as available; with no media service or no answer to
+     `screens`, every target is available.
+  3. **This phone** (`phone`) is always first, then available screens in the backend's
+     order, then the off ones.
+  4. The destination used last is remembered (`share-remember` after a send, kept with the
+     cache) and **preselected** while it is not off; else the backend's default target if
+     it is available; else the first available; else This phone. Exactly one entry is
+     preselected.
+  5. **Offline**: when the backend does not answer (no route, 404 from an older server, an
+     unreadable answer), the last fetched list is used, groups as they were, until it is
+     7 days old. With nothing cached, the device file's `share` line (the household's
+     default target) so a first-run offline share still queues. A live answer refreshes the
+     cache; a failed one never overwrites it. State file: `share-destinations.json` in the
+     payload's state directory.
+  6. A live destination's id is `share-<target id>`; the queue sends it to
+     `/api/v1/share/to/<target id>/text` (`Destinations.find`, above). Ids that cannot be
+     a destination id (more than 26 characters after `share-`, upper case, `_`) are left out.
+
+  The answer (ids, labels, never a route):
+  `{"ok":true,"source":"live|cache|fallback","offCount":N,"destinations":[{"id","target","label","type","group":"phone|available|off","preselected":bool}]}`.
+  `type` is the registry's device type (for an icon), `""` when unknown. The older op
+  `share-targets` still answers `{ok, targets:[{id,label}]}` from the same list (no This
+  phone; available before off). `ShareActivity` lists every entry (This phone included) as
+  rows; the preselected one is the primary action.
+- **Why the merge is in quick-input's payload.** `ShareActivity` lives in quick-input and
+  `screens` is a media-service op. The payload reaches the media service through its
+  `PayloadPort` ("media", in process; no capability dependency is added, and quick-input
+  still builds and works without media-service: the list is then the backend's targets,
+  all available). The alternative, a `share-destinations` op in the media service called by
+  the shell, would have made the share sheet depend on media-service being installed. The
+  media service's ops are used as they are: no new op there.
 - **No destination** ("Sharing has no destination on this phone") or **not set up**
   ("Sharing isn't set up on this phone yet"): nothing is queued.
 - **Text over the intake's 16 KB** keeps its start, where the link is.
 - Not over the lock screen, kept out of recents, no recents screenshot.
 - The backend refuses for good a share with no URL, or a URL nothing handles
-  (`422 unusable_input`). The capture is then parked, and Capture status shows it.
+  (`422 unusable_input`). On the fast path the sheet says so and queues nothing; a queued
+  one is parked, and Capture status shows it (see above).
 
 ### Capture status
 
@@ -3081,8 +3979,8 @@ From screenshot review of build 150 and the design sweep
 - **Capture screens** (D10): one full-width filled primary at the bottom (Send, Done), an
   8 dp rectangle (`CaptureUi.primary`); a capture's Try again, Replace and View are text
   buttons at the end of its row (`CaptureUi.textButton`); the capture list is flat rows;
-  links are muted ink. **Share** chooses its destination with choice chips (the default
-  chosen) and sends with one "Send to <destination>".
+  links are muted ink. **Share** is a bottom sheet: the video preview, then flat destination
+  rows (This phone, Available, Off · N) with the last one chosen, and one primary "Play on <destination>".
 - **Switches** (D11): the widgets sheet's on/off rows are flat rows with a standard
   `Switch` tinted from the theme (`Toggle.create`); its buttons are rectangles, not pills.
 - **On this phone** (D12, `DownloadsActivity`): a kept item is a flat row whose end icon
@@ -3094,7 +3992,8 @@ From screenshot review of build 150 and the design sweep
   aren't set up on this phone", "That link has expired. Try it again from the app",
   "Sharing isn't set up on this phone yet". Tiles and widget fallbacks are "Action 1–4",
   "Playlist" and "Open"; the widgets are "Actions" and "Playlist"; the notification channel
-  is "General". The device file's `label:` (default "Home", at most 30 characters; buildSrc
+  is "General". The device file's `label:` (default "Home", at most 30 characters, the phone's is "Daylight" by the
+  owner's choice, for the application label only; buildSrc
   `DeviceSpec.label`) is the manifest's `${appLabel}`: the application, the share target and
   the kiosk activity. At run time the notification channel group, the shell's notice and the
   car's title read the installed app's label. Code identifiers, `X-Daylight-*` headers, log

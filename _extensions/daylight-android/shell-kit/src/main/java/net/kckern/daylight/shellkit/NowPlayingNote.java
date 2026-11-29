@@ -48,6 +48,8 @@ public final class NowPlayingNote {
         public final String mediaId;
         /** The list the item plays from when the player knows it ("plex:50", "c:plex:50"); "" for none. */
         public final String listId;
+        /** The item shows a picture (a video): with no cover, the bar draws a video glyph, never a note. */
+        public final boolean video;
         final long at;
 
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
@@ -72,6 +74,14 @@ public final class NowPlayingNote {
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
                      boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
                      Transport transport, boolean starting, String detail, String mediaId, String listId) {
+            this(target, targetName, title, artist, artworkUrl, playing, canNext, positionMs, durationMs, reportedAt, transport, starting, detail,
+                    mediaId, listId, false);
+        }
+
+        public Entry(String target, String targetName, String title, String artist, String artworkUrl,
+                     boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
+                     Transport transport, boolean starting, String detail, String mediaId, String listId, boolean video) {
+            this.video = video;
             this.mediaId = mediaId == null ? "" : mediaId;
             this.listId = listId == null ? "" : listId;
             this.starting = starting;
@@ -172,6 +182,15 @@ public final class NowPlayingNote {
      */
     public static void starting(String target, String targetName, String title, String artist, String artworkUrl, long now,
                                 String mediaId) {
+        starting(target, targetName, title, artist, artworkUrl, now, mediaId, "");
+    }
+
+    /**
+     * As above, with a line to show beside the title while it starts ("Fetching 40%" for a
+     * shared video). A new line for the same start is an update, not a new start.
+     */
+    public static void starting(String target, String targetName, String title, String artist, String artworkUrl, long now,
+                                String mediaId, String line) {
         boolean changed;
         synchronized (NowPlayingNote.class) {
             Entry before = "local".equals(target) ? local : remote;
@@ -184,7 +203,7 @@ public final class NowPlayingNote {
             if (before != null && !before.starting) startedOver.put(target, new Over(before, id));
             else if (before == null) startedOver.put(target, new Over(NOTHING, id));
             else if (over != null) startedOver.put(target, new Over(over.held, id));
-            changed = apply(new Entry(target, targetName, t, artist, artworkUrl, false, false, 0, -1, now, null, true, ""));
+            changed = apply(new Entry(target, targetName, t, artist, artworkUrl, false, false, 0, -1, now, null, true, line == null ? "" : line));
         }
         if (changed) tell();
     }

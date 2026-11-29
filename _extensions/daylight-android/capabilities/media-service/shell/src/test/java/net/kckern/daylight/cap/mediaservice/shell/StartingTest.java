@@ -189,4 +189,80 @@ public class StartingTest {
         Starting later = new Starting("local", "c:plex:50", "The Album", "", "", 1_300);
         assertFalse("an answer to an earlier tap", later.reloadedSinceAnswer(1_400));
     }
+
+    // ── a share's start ──────────────────────────────────────────────────────────
+
+    @Test public void aPlaylistShareLandsOnAnyOfItsItems() {
+        // The start is the playlist; the screen holds an item of it. Exact match only, it never landed (48 s, live).
+        Starting s = Starting.share("office-tv", 5_000, "p:share:pl-0a1b2c3d", "A list", "", "");
+        assertFalse(s.suppresses("share:pl-0a1b2c3d:0"));
+        assertFalse(s.suppresses("share:pl-0a1b2c3d:12"));
+        assertTrue("another playlist's item", s.suppresses("share:pl-ffffffff:0"));
+        assertTrue("a prefix that is not an item", s.suppresses("share:pl-0a1b2c3d0"));
+        assertTrue(s.landed("share:pl-0a1b2c3d:0", "", false, false, false, false));
+    }
+
+    @Test public void aShareStartCarriesTheVideoAndItsLiveLine() {
+        Starting s = Starting.share("local", 5_000, "p:share:s0123456789ab", "A clip", "A channel", "https://x.example/t.jpg");
+        assertTrue(s.isShare());
+        assertEquals("A clip", s.title);
+        assertEquals("the channel is the by-line", "A channel", s.subtitle);
+        assertEquals("share:s0123456789ab", s.tappedId());
+        assertEquals("Starting…", s.line(5_000, ""));
+        s.live("Fetching 40%");
+        assertEquals("Fetching 40%", s.line(5_000, ""));
+        assertEquals("Fetching 40%", s.line(5_000, "Office"));
+    }
+
+    @Test public void aShareStartIsNeverGivenUpOnByTheClock() {
+        Starting s = Starting.share("local", 0, "p:share:s0123456789ab", "A clip", "", "");
+        assertEquals("a long fetch is not a slow start", Starting.Phase.STARTING, s.phase(30 * 60_000L));
+        s.fail();
+        assertEquals(Starting.Phase.FAILED, s.phase(1));
+    }
+
+    @Test public void aShareStartLandsWhenThePlayerHoldsThatShare() {
+        Starting s = Starting.share("local", 0, "p:share:s0123456789ab", "A clip", "", "");
+        s.previousAtTap("plex:5");
+        assertFalse("the previous item is not it", s.landed("plex:5", "", false, false, false, true));
+        assertTrue(s.landed("share:s0123456789ab", "", false, false, false, false));
+    }
+
+    @Test public void aFailedShareStartKeepsTheWordsAndNeverRetriesAsAPlayRequest() {
+        Starting s = Starting.share("local", 0, "p:share:s0123456789ab", "A clip", "", "");
+        s.shareFailed("That didn't play", ShareWords.Actions.RETRY_OR_MOVE);
+        assertTrue(s.shareFailed());
+        assertEquals("That didn't play", s.shareWords());
+        assertEquals(ShareWords.Actions.RETRY_OR_MOVE, s.shareActions());
+        assertEquals("A clip", s.title);
+        assertNotEquals("a share failure is not the player's failed phase", Starting.Phase.FAILED, s.phase(1));
+    }
+
+    /** The Play tab (another capability) sets these by name: the names are a contract, and the decisions behind them are pure. */
+    @Test public void theVideoAndPlaceExtrasAreTheNamesTheHomeTabSets() {
+        assertEquals("starting.video", Starting.EXTRA_VIDEO);
+        assertEquals("starting.at", Starting.EXTRA_AT);
+        assertEquals("starting.play", Starting.EXTRA_PLAY);
+    }
+
+    @Test public void aVideoTapIsVideoAndNeverShuffledAndAZeroPlaceIsKept() {
+        assertTrue(Starting.playsAsVideo(true, false));
+        assertFalse("a video is never shuffled", Starting.playsAsVideo(true, true));
+        assertFalse(Starting.playsAsVideo(false, false));
+        assertEquals("from the start is 0, not absent", 0, Starting.playAt(true, 0));
+        assertEquals(90_000, Starting.playAt(true, 90_000));
+        assertEquals("absent means where home says", -1, Starting.playAt(false, 0));
+        assertEquals(-1, Starting.playAt(true, -5));
+    }
+
+    /** Two requests for one start: a failure of the earlier one must not show once the later one was answered. */
+    @Test public void aRefusalStandsOnlyWhenNothingAnsweredTheSameStartSince() {
+        assertTrue("nothing answered: it stands", Starting.refusalStands("c:plex:1", 1_000, false));
+        Starting.answered("p:plex:7|plex:3", 2_000);
+        assertFalse("the same start was answered after this request began", Starting.refusalStands("p:plex:7|plex:3", 1_000, false));
+        assertFalse("also by its bare content id", Starting.refusalStands("p:plex:7", 1_000, false));
+        assertTrue("another start's answer says nothing", Starting.refusalStands("c:plex:9", 1_000, false));
+        assertTrue("an answer from before this request began does not hide its failure", Starting.refusalStands("p:plex:7|plex:3", 3_000, false));
+        assertFalse("the player already holds that item", Starting.refusalStands("c:plex:9", 1_000, true));
+    }
 }

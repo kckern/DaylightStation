@@ -89,4 +89,22 @@ public class DetailLookTest {
         assertEquals(0, s.bylineLines);
         assertEquals(0, s.keepLines);
     }
+
+    @Test public void aShowCountsSeasonsAndASeasonCountsEpisodes() {
+        assertEquals("3" + RowLine.NB + "seasons", DetailLook.countLine("show", 3, 0));
+        assertEquals("1" + RowLine.NB + "season", DetailLook.countLine("show", 1, 0));
+        assertEquals("12" + RowLine.NB + "episodes \u00b7 8 h 20 min", DetailLook.countLine("season", 12, 30_000));
+        assertEquals("1" + RowLine.NB + "episode", DetailLook.countLine("season", 1, 0));
+    }
+
+    /** On a film's or episode's page the Play disc is the app's accent, which must stand apart from the page and carry a readable glyph. */
+    @Test public void aVideoPagesPlayDiscStandsApartFromThePage() {
+        int primary = 0xff2e7d32;
+        for (int bg : new int[] { DARK_BG, 0xff000000, 0xffffffff }) {
+            int fill = DetailLook.videoPlayFill(primary, bg);
+            assertTrue("against " + Integer.toHexString(bg), ThemeColors.contrast(fill, bg) >= 3.0);
+            assertTrue(ThemeColors.contrast(fill, DetailLook.playGlyph(fill)) >= 4.5);
+        }
+        assertEquals("an accent that already stands apart is kept", primary, DetailLook.videoPlayFill(primary, 0xffffffff));
+    }
 }

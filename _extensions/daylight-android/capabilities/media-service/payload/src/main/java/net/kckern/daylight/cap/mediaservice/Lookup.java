@@ -20,8 +20,8 @@ final class Lookup {
     private Lookup() { }
 
     /** The search groups, in the order the phone shows them. */
-    static final String[] GROUPS = { "books", "talks", "albums", "artists", "playlists", "tracks" };
-    static final String[] GROUP_TITLES = { "Books", "Talks and courses", "Albums", "Artists", "Playlists", "Tracks" };
+    static final String[] GROUPS = { "books", "movies", "shows", "talks", "albums", "artists", "playlists", "tracks" };
+    static final String[] GROUP_TITLES = { "Books", "Movies", "Shows", "Talks and courses", "Albums", "Artists", "Playlists", "Tracks" };
 
     /** The kind of an album, an artist and a track in a library of {@code libraryKind}. */
     static String albumKind(String libraryKind) {
@@ -72,6 +72,55 @@ final class Lookup {
     }
 
     /**
+     * The video libraries of the Plex libraries answer (GET /api/v1/list/plex), each by its
+     * section type: movie is Movies, show is Shows, any other type (artist, photo) is left out.
+     * Each entry is {id: a browse media id, title, kind: library-movies | library-shows}, in
+     * home's order, and only for a surface that lists video (LibraryKinds.visibleIn).
+     */
+    static JSONArray videoLibraries(JSONObject libraries, String surface) throws JSONException {
+        JSONArray out = new JSONArray();
+        java.util.List<JSONObject> found = new java.util.ArrayList<>();
+        JSONArray libs = libraries == null ? null : libraries.optJSONArray("items");
+        for (int i = 0; libs != null && i < libs.length(); i++) {
+            JSONObject l = libs.optJSONObject(i);
+            if (l == null) continue;
+            JSONObject meta = l.optJSONObject("metadata");
+            String kind = LibraryKinds.ofSectionType(Json.first(meta == null ? "" : Json.str(meta, "type"), Json.str(l, "type")));
+            String id = Json.str(l, "id"), title = Json.str(l, "title");
+            if (kind == null || !LibraryKinds.visibleIn(surface, kind) || !ContentId.valid(id) || title.isEmpty()) continue;
+            found.add(new JSONObject().put("id", MediaId.container(id)).put("title", title).put("kind", LibraryKinds.libraryTag(kind)));
+        }
+        // One run: Movies and TV Shows first (Plex lists every movie library before any show one, so TV Shows sat mid-list), the rest A to Z.
+        found.sort((a, b) -> {
+            int ra = rank(a.optString("title")), rb = rank(b.optString("title"));
+            return ra != rb ? Integer.compare(ra, rb) : a.optString("title").compareToIgnoreCase(b.optString("title"));
+        });
+        for (JSONObject f : found) out.put(f);
+        return out;
+    }
+
+    private static int rank(String title) {
+        String t = title.trim().toLowerCase(Locale.ROOT);
+        return t.equals("movies") ? 0 : t.equals("tv shows") ? 1 : 2;
+    }
+
+    /** {@code root} with {@code video} put in before the first list source (audio libraries, video libraries, lists). */
+    static JSONArray withVideo(JSONArray root, JSONArray video) throws JSONException {
+        JSONArray out = new JSONArray();
+        boolean placed = false;
+        for (int i = 0; i < root.length(); i++) {
+            JSONObject e = root.getJSONObject(i);
+            if (!placed && "lists".equals(e.optString("kind"))) {
+                for (int v = 0; v < video.length(); v++) out.put(video.get(v));
+                placed = true;
+            }
+            out.put(e);
+        }
+        if (!placed) for (int v = 0; v < video.length(); v++) out.put(video.get(v));
+        return out;
+    }
+
+    /**
      * The kind of a search item (album, author, lecture…), or null when the phone does not
      * play it.
      */
@@ -115,6 +164,33 @@ final class Lookup {
      * {@code perGroup} items each; "more" says how many were left out.
      */
     static JSONObject groups(JSONObject response, Backend backend, int perGroup, LibraryKinds kinds) throws JSONException {
+        return groups(response, backend, perGroup, kinds, null);
+    }
+
+    /**
+     * The video kind of a search item the phone lists: movie (a leaf) or show (a container);
+     * null for anything else (a season or an episode is reached through its show).
+     */
+    static String videoKindOf(JSONObject item) {
+        String kind = VideoRows.kindOf(item);
+        return "movie".equals(kind) || "show".equals(kind) ? kind : null;
+    }
+
+    /**
+     * {@link #groups(JSONObject, Backend, int, LibraryKinds)} for a surface. The phone also gets
+     * Movies (a film plays or opens its page, p:) and Shows (a show opens its page, c:), after
+     * Books; any other surface, and none, is audio only (LibraryKinds.visibleIn).
+     */
+    static JSONObject groups(JSONObject response, Backend backend, int perGroup, LibraryKinds kinds, String surface) throws JSONException {
+        return groups(response, backend, perGroup, kinds, surface, null);
+    }
+
+    /**
+     * {@code videoLibraries}: when it lists any, a film or show found in another library (a concert
+     * video in Music) is not offered, since the phone has no page to open it in. Without it, all are.
+     */
+    static JSONObject groups(JSONObject response, Backend backend, int perGroup, LibraryKinds kinds, String surface, VideoSections videoLibraries) throws JSONException {
+        boolean video = LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES);
         JSONArray[] buckets = new JSONArray[GROUPS.length];
         int[] more = new int[GROUPS.length];
         for (int g = 0; g < GROUPS.length; g++) buckets[g] = new JSONArray();
@@ -123,12 +199,15 @@ final class Lookup {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
             String id = Json.str(item, "id"), title = Json.str(item, "title");
-            String kind = kindOf(item, kinds);
-            String group = groupOfKind(kind);
+            String videoKind = video ? videoKindOf(item) : null;
+            if (videoKind != null && videoLibraries != null && videoLibraries.any() && !videoLibraries.holds(item)) continue;
+            String kind = videoKind != null ? videoKind : kindOf(item, kinds);
+            String group = videoKind != null ? ("movie".equals(videoKind) ? "movies" : "shows") : groupOfKind(kind);
             if (group == null || !ContentId.valid(id) || title.isEmpty()) continue;
             int g = java.util.Arrays.asList(GROUPS).indexOf(group);
             if (buckets[g].length() >= perGroup) { more[g]++; continue; }
             JSONObject meta = item.optJSONObject("metadata");
+            if (videoKind != null) { buckets[g].put(videoResult(item, meta, id, title, videoKind, backend)); continue; }
             boolean track = !"container".equals(Json.str(item, "itemType"));
             JSONObject o = new JSONObject().put("contentId", id).put("title", title).put("kind", kind)
                     .put("id", track ? MediaId.leaf(id, null) : MediaId.container(id))
@@ -149,6 +228,26 @@ final class Lookup {
                     .put("items", buckets[g]).put("more", more[g]));
         }
         return new JSONObject().put("groups", groups).put("offline", false);
+    }
+
+    /** A film or show found by search: cover, title, "year · library", opened by its page (a video row, as the Movies and Shows levels draw it). */
+    private static JSONObject videoResult(JSONObject item, JSONObject meta, String id, String title, String kind, Backend backend) throws JSONException {
+        boolean show = "show".equals(kind);
+        String year = meta == null ? "" : Json.str(meta, "year");
+        if ("0".equals(year)) year = "";
+        String library = meta == null ? "" : Json.first(Json.str(meta, "librarySectionTitle"), Json.str(meta, "library"));
+        String sub = year.isEmpty() ? library : library.isEmpty() ? year : year + " · " + library;
+        JSONObject flat = new JSONObject();
+        if (!year.isEmpty()) flat.put("year", year);
+        JSONObject o = new JSONObject().put("contentId", id).put("title", title).put("kind", kind).put("video", true)
+                .put("id", show ? MediaId.container(id) : MediaId.leaf(id, null))
+                .put("browsable", show).put("playable", true).put("watched", false)
+                .put("spoken", VideoRows.spoken(kind, title, flat));
+        if (!year.isEmpty()) o.put("year", year);
+        if (!sub.isEmpty()) o.put("subtitle", sub);
+        String art = backend == null ? null : BrowseTree.art(backend, Json.str(item, "thumbnail"));
+        if (art != null) o.put("artUrl", art);
+        return o;
     }
 
     /**

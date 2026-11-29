@@ -114,4 +114,32 @@ public class QueueCacheTest {
         c.queue("plex:1", false);
         assertEquals("pass", c.last);
     }
+
+    /** Every call the cache does not cache goes to home: the default methods of MediaApi would otherwise answer 404 for it. */
+    @Test public void everyOtherCallIsPassedThroughToHome() throws Exception {
+        final List<String> seen = new ArrayList<>();
+        MediaApi home = new MediaApi() {
+            @Override public JSONObject rootList() { return null; }
+            @Override public JSONObject list(String c, int t, int s) { return null; }
+            @Override public JSONObject listExpanded(String c, int t, int s) { seen.add("listExpanded"); return new JSONObject(); }
+            @Override public JSONObject recent(int l) { return null; }
+            @Override public JSONObject audioSources() { return null; }
+            @Override public JSONObject audioLists(String s, int c) { return null; }
+            @Override public JSONObject queue(String c) { return null; }
+            @Override public JSONObject play(String c, boolean r) { return null; }
+            @Override public JSONObject search(String t, int n) { return null; }
+            @Override public JSONObject log(JSONObject b) { return null; }
+            @Override public JSONObject carryOn(int l) { seen.add("carryOn"); return new JSONObject(); }
+            @Override public JSONObject continueListening(int l) { seen.add("continueListening"); return new JSONObject(); }
+            @Override public ShareReply shareStatus(String j) { seen.add("shareStatus"); return new ShareReply(200, "{}"); }
+            @Override public ShareReply shareRetry(String j, String t) { seen.add("shareRetry"); return new ShareReply(200, "{}"); }
+        };
+        QueueCache c = new QueueCache(home, Files.createTempDirectory("queue-cache").toFile(), later::add, () -> now);
+        c.listExpanded("plex:1", 10, 0);
+        c.carryOn(5);
+        c.continueListening(5);
+        c.shareStatus("s0123456789ab");
+        c.shareRetry("s0123456789ab", null);
+        assertEquals(java.util.Arrays.asList("listExpanded", "carryOn", "continueListening", "shareStatus", "shareRetry"), seen);
+    }
 }

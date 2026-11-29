@@ -71,4 +71,15 @@ public class BackendMediaApiTest {
             assertFalse("the message names the route, never the query", e.getMessage().contains("x "));
         }
     }
+
+    @Test public void aQueueIsAudioOnlyAndTheVideoQueueSendsNoProfile() throws Exception {
+        api.queue("plex:7", false);
+        api.queueUnfiltered("plex:7", false);
+        api.queueUnfiltered("plex:7", true);
+        assertEquals("https://kiosk.example/api/v1/queue/plex/7?profile=audio-only", gets.get(0));
+        assertEquals("https://kiosk.example/api/v1/queue/plex/7", gets.get(1));
+        assertEquals("https://kiosk.example/api/v1/queue/plex/7?shuffle=true", gets.get(2));
+        api.audioSources(); api.rootList(); api.audioLibraries();
+        for (int i = 3; i < gets.size(); i++) assertTrue(gets.get(i), gets.get(i).contains("profile=audio-only"));
+    }
 }

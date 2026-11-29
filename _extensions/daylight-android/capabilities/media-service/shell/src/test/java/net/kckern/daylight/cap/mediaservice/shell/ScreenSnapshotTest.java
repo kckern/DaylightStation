@@ -81,6 +81,13 @@ public class ScreenSnapshotTest {
         assertEquals("Paused by Phone", s.statusLine("Office"));
     }
 
+    @Test public void aPauseFromThisPhoneReadsFromThisPhoneAndAnyOtherOnTheScreen() {
+        assertEquals("Paused from this phone", ScreenSnapshot.pausedWords("Paused by Phone", "paused", "Office Screen"));
+        assertEquals("Paused on Office Screen", ScreenSnapshot.pausedWords("Paused by the TV remote", "paused", "Office Screen"));
+        assertEquals("Shared from this phone", ScreenSnapshot.pausedWords("Shared from this phone", "replaced", "Office Screen"));
+        assertEquals("", ScreenSnapshot.pausedWords("", "paused", "Office Screen"));
+    }
+
     /** The player's playlist refuses a repeated id; the parser never hands it one. */
     @Test public void aRepeatedQueueItemIdIsOneEntry() throws Exception {
         ScreenSnapshot s = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
@@ -103,5 +110,86 @@ public class ScreenSnapshotTest {
         assertTrue(ScreenSnapshot.unreachable().failed());
         assertEquals("Daylight is starting", ScreenSnapshot.unreachable("Daylight is starting").statusLine("Office"));
         assertFalse(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":503}")).failed());
+    }
+
+    /** The office screen's session for a share started from the phone (2026-11-28): position 0 while playing, a routine origin. */
+    private static final String SHARE_NOW = "{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\",\"position\":0,"
+            + "\"currentItem\":{\"contentId\":\"share:sd640c2fb5e34\",\"format\":\"video\",\"title\":\"A Song (Official Video) (4K Remaster)\","
+            + "\"thumbnail\":\"https://home.example/api/v1/share/jobs/sd640c2fb5e34/thumbnail\",\"duration\":213,"
+            + "\"contentTimeline\":{\"expectedEndSeconds\":213}},"
+            + "\"queue\":{\"items\":[{\"contentId\":\"share:sd640c2fb5e34\",\"queueItemId\":\"q1\",\"title\":\"Shared video\"}],\"currentIndex\":0},"
+            + "\"meta\":{\"origin\":{\"kind\":\"routine\",\"name\":\"Automation\"}},"
+            + "\"config\":{\"shuffle\":false,\"repeat\":\"off\",\"volume\":40},"
+            + "\"controls\":{\"notes\":[{\"kind\":\"replaced\",\"at\":\"2026-11-28T10:00:00Z\",\"label\":\"Replaced by Automation\"}]}}}";
+
+    @Test public void aRemoteShareIsAVideoWhateverItsFormatCalledItself() throws Exception {
+        ScreenSnapshot.Entry e = ScreenSnapshot.parse(new JSONObject(SHARE_NOW)).currentEntry();
+        assertTrue(e.video);
+        assertEquals("video", e.format);
+        for (String format : new String[] { "hls_video", "dash_video" }) {
+            JSONObject r = new JSONObject(SHARE_NOW);
+            r.getJSONObject("snapshot").getJSONObject("currentItem").put("format", format);
+            assertTrue(format, ScreenSnapshot.parse(r).currentEntry().video);
+        }
+        JSONObject music = new JSONObject(SHARE_NOW);
+        music.getJSONObject("snapshot").getJSONObject("currentItem").put("format", "audio").put("contentId", "plex:5");
+        music.getJSONObject("snapshot").getJSONObject("queue").getJSONArray("items").getJSONObject(0).put("contentId", "plex:5");
+        assertFalse(ScreenSnapshot.parse(music).currentEntry().video);
+    }
+
+    @Test public void aSharedItemIsAVideoEvenWithNoFormat() throws Exception {
+        JSONObject r = new JSONObject(SHARE_NOW);
+        r.getJSONObject("snapshot").getJSONObject("currentItem").remove("format");
+        assertTrue(ScreenSnapshot.parse(r).currentEntry().video);
+    }
+
+    @Test public void aChannelAndProviderThatTheSnapshotCarriesAreRead() throws Exception {
+        JSONObject r = new JSONObject(SHARE_NOW);
+        r.getJSONObject("snapshot").getJSONObject("currentItem").put("channel", "A Channel").put("provider", "youtube");
+        ScreenSnapshot.Entry e = ScreenSnapshot.parse(r).currentEntry();
+        assertEquals("A Channel", e.channel);
+        assertEquals("youtube", e.provider);
+        assertEquals("", ScreenSnapshot.parse(new JSONObject(SHARE_NOW)).currentEntry().channel);
+    }
+
+    @Test public void theReplacedNoteOfAShareReadsAsTheShareNotAnInternalName() throws Exception {
+        ScreenSnapshot s = ScreenSnapshot.parse(new JSONObject(SHARE_NOW));
+        assertEquals("replaced", s.noteKind);
+        assertEquals("routine", s.originKind);
+        assertEquals("Shared from this phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), true));
+        assertEquals("a share from another phone", "Shared from a phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false));
+        assertEquals("with the sharer's name", "Shared from Sam\u2019s phone", ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false, "Sam"));
+        assertFalse(ScreenSnapshot.noteWords(s.note, s.noteKind, s.currentEntry(), false).contains("Automation"));
+        assertEquals("another note is its own label", "Paused by Phone", ScreenSnapshot.noteWords("Paused by Phone", "paused", s.currentEntry(), true));
+        ScreenSnapshot.Entry music = new ScreenSnapshot.Entry("q", "plex:5", "A song", "", 1000);
+        assertEquals("a replaced note on music is left as the backend words it", "Replaced by Automation", ScreenSnapshot.noteWords("Replaced by Automation", "replaced", music, true));
+    }
+
+    @Test public void aShareOriginsNameIsRead() throws Exception {
+        JSONObject r = new JSONObject(SHARE_NOW);
+        r.getJSONObject("snapshot").getJSONObject("meta").put("origin", new JSONObject().put("kind", "share").put("name", "Sam"));
+        ScreenSnapshot s = ScreenSnapshot.parse(r);
+        assertEquals("share", s.originKind);
+        assertEquals("Sam", s.originName);
+        assertEquals("Shared from Sam\u2019s phone", s.noteLine(false));
+        assertEquals("Shared from this phone", s.noteLine(true));
+    }
+
+    @Test public void theScreensPlaybackRateIsReadWhenItCarriesOne() throws Exception {
+        ScreenSnapshot with = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1,\"config\":{\"playbackRate\":1.25}}}"));
+        assertEquals(1.25f, with.rate, 0.001f);
+        ScreenSnapshot without = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1}}"));
+        assertTrue("no rate: speed is not offered", without.rate < 0);
+    }
+
+    @Test public void aLiveItemOrAnEmbedLocksTheSpeed() throws Exception {
+        ScreenSnapshot live = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex-live:x\",\"title\":\"A\",\"isLive\":true},\"position\":1,\"config\":{\"playbackRate\":1}}}"));
+        assertTrue(live.rateLocked);
+        ScreenSnapshot film = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"playing\","
+                + "\"currentItem\":{\"contentId\":\"plex:1\",\"title\":\"A\"},\"position\":1,\"config\":{\"playbackRate\":1}}}"));
+        assertFalse(film.rateLocked);
     }
 }

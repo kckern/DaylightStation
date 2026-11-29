@@ -8,4 +8,5 @@ dependencies {
     // A payload cannot carry a library: only its own classes are dexed. The shell
     // ships androidx.webkit and the payload half compiles against it.
     api 'androidx.webkit:webkit:1.6.1'
+    implementation project(':shell-kit')
 }

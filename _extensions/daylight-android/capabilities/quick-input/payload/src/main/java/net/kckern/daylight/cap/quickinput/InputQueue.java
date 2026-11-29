@@ -167,6 +167,11 @@ final class InputQueue {
     }
 
     synchronized boolean finish(String id, String state, String entryId, String entryDate) {
+        return finish(id, state, entryId, entryDate, null);
+    }
+
+    /** @param share a share's job summary from the receipt, kept in the row; null for anything else */
+    synchronized boolean finish(String id, String state, String entryId, String entryDate, JSONObject share) {
         Entry m = find(id);
         if (closed || m == null) return false;
         String owner = owner(m);
@@ -174,6 +179,7 @@ final class InputQueue {
             JSONObject receipt = row(m, state);
             try {
                 receipt.put("entryId", entryId).put("entryDate", entryDate);
+                if (share != null) receipt.put("share", share);
             } catch (JSONException invalid) {
                 throw new IllegalStateException(invalid);
             }
@@ -368,6 +374,7 @@ final class InputQueue {
 
     private String captureState(Entry entry, long nowMs) {
         if (entry.state == State.UPLOADING) return "PROCESSING";
+        if ("HTTP 422 unusable_input stale".equals(entry.lastError)) return "EXPIRED";
         if ("HTTP 422 unusable_input".equals(entry.lastError)) return "UNUSABLE";
         if ("HTTP 403 device_not_allowed".equals(entry.lastError)) return "DENIED";
         if (held(entry) > nowMs) return "WAIT";

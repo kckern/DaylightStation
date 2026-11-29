@@ -64,15 +64,23 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Daylight.Dialog" />
 
+        <!-- Direct Share: the launcher activity names the share-target file, so the screens published as
+             dynamic shortcuts (DirectSharePublisher) are offered in the top row of the share sheet. Merged
+             into the phone's launcher activity (the widgets capability's PhoneHomeActivity) only in builds that carry both. -->
+        <activity android:name="net.kckern.daylight.cap.widgets.shell.PhoneHomeActivity">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_shortcuts" />
+        </activity>
+
         <!-- Exported, no permission: Daylight in Android's share sheet. Another app's share
              (plain text: a link, a title around it) opens it; nothing is sent until the owner
              taps where it goes, and it is written into the private quick-input queue like a
              typed note. Not over the lock screen. See ShareActivity. -->
         <activity
             android:name="net.kckern.daylight.cap.quickinput.shell.ShareActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:label="${appLabel}"
+            android:label="@string/share_target_label"
             android:launchMode="standard"
             android:taskAffinity=""
             android:theme="@style/Theme.Daylight.Dialog">

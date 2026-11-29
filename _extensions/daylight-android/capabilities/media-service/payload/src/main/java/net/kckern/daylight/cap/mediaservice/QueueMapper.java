@@ -8,7 +8,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Maps queue items and play responses to tracks. Audio only. Pure. */
+/** Maps queue items and play responses to tracks. Audio and video. Pure. */
 final class QueueMapper {
     private static final String PLEX_STREAM = "/proxy/plex/stream/";
 
@@ -24,16 +24,26 @@ final class QueueMapper {
         return out;
     }
 
+    /** {@link #fromQueue}, without the video: a kept collection and a car never get a picture. */
+    static List<Track> fromAudioQueue(JSONObject response, Backend backend, String session) {
+        List<Track> out = new ArrayList<>();
+        for (Track t : fromQueue(response, backend, session)) if (!t.video) out.add(t);
+        return out;
+    }
+
     /**
-     * A queue item or a play response. Null when it is not audio, has no content id, or
+     * A queue item or a play response. Null when it is not audio or video, has no content id, or
      * has no stream on the backend's own origin: a stream URL is only ever one the
      * backend gave, on the backend.
      */
     static Track fromItem(JSONObject item, Backend backend, String session) {
-        if (item == null || !"audio".equals(Json.str(item, "mediaType"))) return null;
+        if (item == null) return null;
+        String kind = Json.str(item, "mediaType");
+        boolean video = "video".equals(kind) || "hls_video".equals(kind);
+        if (!video && !"audio".equals(kind)) return null;
         String id = id(item);
         String url;
-        String raw = Json.str(item, "mediaUrl");
+        String raw = mediaUrl(item);
         // A Plex stream's offset= starts it server-side; the phone seeks instead (resumeMs).
         if (raw.contains(PLEX_STREAM)) raw = withoutParam(raw, "offset");
         try { url = backend.absolute(raw); }
@@ -45,11 +55,32 @@ final class QueueMapper {
             url += (url.indexOf('?') >= 0 ? "&" : "?") + "session=" + ContentPath.encode(session);
         }
         JSONObject meta = item.optJSONObject("metadata");
-        return new Track(id, url, Json.first(Json.str(item, "title"), "Untitled"),
+        Track t = new Track(id, url, Json.first(Json.str(item, "title"), "Untitled"),
                 Json.first(Json.str(item, "artist"), Json.str(meta, "artist"), Json.str(item, "grandparentTitle")),
                 Json.first(Json.str(item, "album"), Json.str(meta, "album"), Json.str(item, "parentTitle")),
                 BrowseTree.art(backend, Json.str(item, "thumbnail")), Json.str(item, "listId"),
                 Json.seconds(item, "duration"), fileVersion(item)).longForm(item.optBoolean("resumable", false));
+        // The item's own format, else its media type (both say "hls_video" for Plex's HLS).
+        if (video) t.video(Json.first(Json.str(item, "format"), "hls_video".equals(kind) ? kind : "", Json.str(meta, "format"),
+                Json.str(meta, "contentFormat"), kind));
+        return t;
+    }
+
+    /**
+     * The media URL of an item: a string, or the object form some presenters give (a stream
+     * proxy's {url}, {src} or {href}). "" when it has none.
+     */
+    static String mediaUrl(JSONObject item) {
+        if (item == null) return "";
+        String plain = Json.str(item, "mediaUrl");
+        if (!plain.isEmpty()) return plain;
+        JSONObject o = item.optJSONObject("mediaUrl");
+        if (o == null) return "";
+        for (String key : new String[] { "url", "src", "href" }) {
+            String v = Json.str(o, key);
+            if (!v.isEmpty()) return v;
+        }
+        return "";
     }
 
     /**
@@ -98,7 +129,7 @@ final class QueueMapper {
         if (item == null) return 0;
         long at = Json.seconds(item, "resume_position");
         if (at == 0 && item.optBoolean("resumable", false)) at = Json.seconds(item, "resumePosition");
-        String mediaUrl = Json.str(item, "mediaUrl");
+        String mediaUrl = mediaUrl(item);
         // Another stream (a signed one) that starts at its offset is not sought again.
         if (at == 0 || (!mediaUrl.contains(PLEX_STREAM) && hasParam(mediaUrl, "offset"))) return 0;
         long duration = Json.seconds(item, "duration");

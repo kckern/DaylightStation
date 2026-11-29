@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- The same, for the downloads service (dataSync) from target 34. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Search's retry on the network's return and the queue's offline check read the network
+         (the shell declares it too; declared here so the capability says what it uses). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <queries>
         <package android:name="com.google.android.projection.gearhead" />
@@ -102,7 +105,9 @@
             android:name="net.kckern.daylight.cap.mediaservice.shell.NowPlayingActivity"
             android:exported="false"
             android:label="Now playing"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Daylight" />
 
         <!-- Not exported: started by this app only, when an older payload has accepted a

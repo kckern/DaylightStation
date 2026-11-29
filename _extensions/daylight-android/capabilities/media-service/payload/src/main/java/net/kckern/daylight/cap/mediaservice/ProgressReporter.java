@@ -77,6 +77,8 @@ final class ProgressReporter {
     synchronized List<Report> onEvent(String eventId, String eventTitle, String eventListId,
                                       long eventPositionMs, long eventDurationMs, String state, long nowMs) {
         List<Report> out = new ArrayList<>();
+        // A shared video is ephemeral: nothing is reported for it, and it is not tracked.
+        if (Ephemeral.isShare(eventId)) return out;
         boolean playing = "playing".equals(state);
         boolean ending = "ended".equals(state);
         boolean transition = "transition".equals(state);

@@ -163,7 +163,7 @@ final class CrossfadeEngine implements Player.Listener {
         if (duration == C.TIME_UNSET) duration = 0;
         CharSequence album = item.mediaMetadata.albumTitle, artist = item.mediaMetadata.artist;
         return new Crossfade.Side(Crossfade.longForm(NodeItems.longFormKind(item), NodeItems.listId(item), duration), duration,
-                album == null ? "" : album.toString(), artist == null ? "" : artist.toString());
+                album == null ? "" : album.toString(), artist == null ? "" : artist.toString(), NodeItems.isVideo(item));
     }
 
     private void cancelMessages() {

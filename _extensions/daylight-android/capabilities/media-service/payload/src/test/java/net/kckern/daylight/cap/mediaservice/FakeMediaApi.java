@@ -9,7 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-final class FakeMediaApi implements MediaApi {
+class FakeMediaApi implements MediaApi {
     final Map<String, String> responses = new HashMap<>();
     final List<String> calls = Collections.synchronizedList(new ArrayList<String>());
     final List<JSONObject> logged = Collections.synchronizedList(new ArrayList<JSONObject>());
@@ -26,12 +26,24 @@ final class FakeMediaApi implements MediaApi {
 
     @Override public JSONObject rootList() throws Exception { return answer("list", "rootList"); }
     @Override public JSONObject list(String contentId, int take, int skip) throws Exception { return answer("list", "list " + contentId + " " + take + " " + skip); }
+    @Override public JSONObject listExpanded(String contentId, int take, int skip) throws Exception {
+        return answer("list", "listExpanded " + contentId + " " + take + " " + skip);
+    }
+    @Override public JSONObject libraries() throws Exception { return answer("libraries", "libraries"); }
     @Override public JSONObject recent(int limit) throws Exception { return answer("recent", "recent " + limit); }
     @Override public JSONObject audioSources() throws Exception { return answer("audio list sources", "audioSources"); }
     @Override public JSONObject audioLists(String source, int cursor) throws Exception {
         return answer("audio list catalog", "audioLists " + source + " " + cursor);
     }
     @Override public JSONObject queue(String contentId) throws Exception { return answer("queue", "queue " + contentId); }
+    /** The shuffle flag of each unfiltered queue asked, in order. */
+    boolean interruptUnfiltered;
+    final List<Boolean> unfilteredShuffles = new java.util.ArrayList<>();
+    @Override public JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        unfilteredShuffles.add(shuffle);
+        if (interruptUnfiltered) throw new InterruptedException("test");
+        return answer("queue", "queueUnfiltered " + contentId);
+    }
     @Override public JSONObject play(String contentId, boolean resume) throws Exception {
         return answer("play", "play " + contentId + (resume ? "" : "?resume=false"));
     }
@@ -73,6 +85,27 @@ final class FakeMediaApi implements MediaApi {
         if (hideStatus != 200) throw new Refused("continue hide", hideStatus);
         hides.add((hidden ? "+" : "-") + contentId);
     }
+    volatile String checkAnswer = "{\"state\":\"readable\"}";
+    final List<String> checked = Collections.synchronizedList(new ArrayList<String>());
+    @Override public JSONObject mediaSourceCheck(String contentId) throws Exception {
+        if (down) throw new IOException("no route to host");
+        checked.add(contentId);
+        return new JSONObject(checkAnswer);
+    }
+    final List<String> stopped = Collections.synchronizedList(new ArrayList<String>());
+    @Override public void stopPlexSession(String uuid) throws Exception {
+        if (down) throw new IOException("no route to host");
+        stopped.add(uuid);
+    }
+    volatile int carryStatus;
+    /** Run while a carry-on answer is being fetched (a hide that lands mid-read). */
+    volatile Runnable duringCarryOn;
+    @Override public JSONObject carryOn(int limit) throws Exception {
+        Runnable during = duringCarryOn;
+        if (during != null) during.run();
+        if (carryStatus > 0) { calls.add("carryOn " + limit); throw new Refused("carry-on", carryStatus); }
+        return answer("carry-on", "carryOn " + limit);
+    }
     volatile int continueStatus;
     volatile boolean continueBoom;
     @Override public JSONObject continueListening(int limit) throws Exception {
@@ -99,5 +132,30 @@ final class FakeMediaApi implements MediaApi {
         if (logStatus != 200) throw new Refused("play/log", logStatus);
         logged.add(body);
         return logAnswer;
+    }
+
+    /** What the share status and retry routes answer: a status code and a body (text, so a non-JSON page can be tried). */
+    volatile int shareStatusCode = 200;
+    volatile String shareStatusBody = "{}";
+    volatile int shareRetryCode = 200;
+    volatile String shareRetryBody = "{}";
+    final List<String> shareRetries = Collections.synchronizedList(new ArrayList<String>());
+    volatile long shareRetryAfterMs;
+    volatile int sharePlaylistCode = 200;
+    volatile String sharePlaylistBody = "{}";
+    @Override public ShareReply sharePlaylist(String playlistId) throws Exception {
+        calls.add("sharePlaylist " + playlistId);
+        if (down) throw new IOException("no route to host");
+        return new ShareReply(sharePlaylistCode, sharePlaylistBody, shareRetryAfterMs);
+    }
+    @Override public ShareReply shareStatus(String jobId) throws Exception {
+        calls.add("shareStatus " + jobId);
+        if (down) throw new IOException("no route to host");
+        return new ShareReply(shareStatusCode, shareStatusBody, shareRetryAfterMs);
+    }
+    @Override public ShareReply shareRetry(String jobId, String target) throws Exception {
+        shareRetries.add(jobId + " " + target);
+        if (down) throw new IOException("no route to host");
+        return new ShareReply(shareRetryCode, shareRetryBody);
     }
 }

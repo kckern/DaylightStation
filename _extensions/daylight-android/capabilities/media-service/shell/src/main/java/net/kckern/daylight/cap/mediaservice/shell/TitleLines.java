@@ -23,6 +23,9 @@ final class TitleLines {
         this.by = by;
     }
 
+    /** The big line's lines: a video's (an episode's title is long) wraps to two, the rest are one line. */
+    static int titleMaxLines(boolean video) { return video ? 2 : 1; }
+
     /**
      * @param longForm  a book, talk or course
      * @param chapter   the current chapter's title ("" when the item has no chapters)

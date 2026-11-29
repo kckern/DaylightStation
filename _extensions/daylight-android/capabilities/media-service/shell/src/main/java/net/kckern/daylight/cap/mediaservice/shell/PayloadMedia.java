@@ -17,6 +17,12 @@ import java.util.List;
  * payload's answers.
  */
 final class PayloadMedia {
+    /**
+     * Whether the phone is on a metered link now (the service sets it from KeepStore): a video is then
+     * asked for at 720p and 4000 kbps (the payload's QualityParams), and only then.
+     */
+    static volatile java.util.function.BooleanSupplier meteredLink = () -> false;
+
     /** The payload's media-service capability attaches to a port of this name. */
     static final String PORT = "media";
 
@@ -24,8 +30,14 @@ final class PayloadMedia {
 
     /** @throws PayloadPort.NotReadyException when no payload attached within the wait */
     String browse(String parent, int page, int pageSize, long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "browse").put("parent", parent).put("page", page)
-                .put("pageSize", pageSize).toString(), waitMs);
+        return browse(parent, page, pageSize, waitMs, null);
+    }
+
+    /** {@code videoKind}: a Movies or Shows level (library-movies, library-shows, show, season), read as video; null for audio. */
+    String browse(String parent, int page, int pageSize, long waitMs, String videoKind) throws Exception {
+        JSONObject request = new JSONObject().put("op", "browse").put("parent", parent).put("page", page).put("pageSize", pageSize);
+        if (videoKind != null && !videoKind.isEmpty()) request.put("kind", videoKind);
+        return port.call(request.toString(), waitMs);
     }
 
     TrackAnswer resolveShortcut(String mediaId, long waitMs) throws Exception {
@@ -41,16 +53,33 @@ final class PayloadMedia {
     }
 
     String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, long waitMs) throws Exception {
+        return resolve(mediaIds, startIndex, explicitPosition, shuffle, false, waitMs);
+    }
+
+    /** {@code video}: the caller says "play this as video" (a Movies or Shows page): the payload asks for the unfiltered queue directly. */
+    String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, boolean video, long waitMs) throws Exception {
         JSONObject request = new JSONObject().put("op", "resolve").put("ids", new JSONArray(mediaIds));
         if (startIndex >= 0) request.put("startIndex", startIndex);
         if (explicitPosition) request.put("explicitPosition", true);
         if (shuffle) request.put("shuffle", true);
+        if (video) request.put("video", true);
+        if (meteredLink.getAsBoolean()) request.put("metered", true);
         return port.call(request.toString(), waitMs);
     }
 
-    /** The phone's search: results grouped by kind, audio only; offline, what is kept. */
+    /** The phone's search: results grouped by kind (music, books, talks, and for the phone Movies and Shows); offline, what is kept (audio only). */
     String lookup(String query, long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "lookup").put("query", query == null ? "" : query).toString(), waitMs);
+        return port.call(new JSONObject().put("op", "lookup").put("surface", "phone").put("query", query == null ? "" : query).toString(), waitMs);
+    }
+
+    /** Asks home to check (and repair) a media file: {ok, state: readable|unreadable|missing|unknown}. */
+    String mediaSourceCheck(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "media-source-check").put("contentId", contentId).toString(), waitMs);
+    }
+
+    /** Ends a Plex HLS transcode session this phone started. */
+    String plexSessionStop(String uuid, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "plex-session-stop").put("session", uuid).toString(), waitMs);
     }
 
     /** A track's album and artist as library pages: {parents:{album?, artist?}}. */
@@ -83,9 +112,14 @@ final class PayloadMedia {
         return port.call(new JSONObject().put("op", "about").put("id", contentId).put("books", books).toString(), waitMs);
     }
 
+    /** A film's, show's, season's or episode's page header: {about:{title, summary?, year?, runtime?, rating?, art?, resumeSec?, watched…}}. */
+    String aboutVideo(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "about").put("id", contentId).put("video", true).toString(), waitMs);
+    }
+
     /** The library's first level: the audio libraries and the household's list sources. */
     String library(long waitMs) throws Exception {
-        return port.call(new JSONObject().put("op", "library").toString(), waitMs);
+        return port.call(new JSONObject().put("op", "library").put("surface", "phone").toString(), waitMs);
     }
 
     /** A car's voice search. The query goes to the payload as it came; the payload cuts and cleans it. */
@@ -140,6 +174,31 @@ final class PayloadMedia {
     /** The screens this phone can be a remote for: {ok, items:[{id, name}]}. */
     String screens(long waitMs) throws Exception {
         return port.call(new JSONObject().put("op", "screens").toString(), waitMs);
+    }
+
+    /** A shared video's job: {ok, result:"ok", job} | {ok, result:"gone"} | {ok, result:"error"}; a 502 when home is not reached. */
+    String shareStatus(String jobId, long waitMs) throws Exception { return shareStatus(jobId, "", waitMs); }
+
+    /** Ask home to play one item of a playlist share (creates that item's job and the next): {ok, result:"ok"|"refused"}. */
+    String shareItemPlay(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "share-item-play").put("contentId", contentId).toString(), waitMs);
+    }
+
+    /** {@code held}: the content id the target's player holds, so a playlist follows the item the screen is on. */
+    String shareStatus(String jobId, String held, long waitMs) throws Exception {
+        JSONObject req = new JSONObject().put("op", "share-status").put("jobId", jobId);
+        if (held != null && !held.isEmpty()) req.put("held", held);
+        return port.call(req.toString(), waitMs);
+    }
+
+    /**
+     * Try a share again (target "phone" or a screen's id; null keeps the job's own):
+     * {ok, result:"ok", jobId, target, reused, previousJobId} or {ok, result:"gone"|"unsupported"|"refused"|"busy"|"error"}.
+     */
+    String shareRetry(String jobId, String target, long waitMs) throws Exception {
+        JSONObject r = new JSONObject().put("op", "share-retry").put("jobId", jobId);
+        if (target != null && !target.isEmpty()) r.put("target", target);
+        return port.call(r.toString(), waitMs);
     }
 
     /** What one screen is doing now: {ok, status, snapshot?, lastSeenAt?}. */

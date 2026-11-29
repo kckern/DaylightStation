@@ -95,10 +95,115 @@ public class MediaKindTest {
         assertTrue(music.shuffle && music.repeat && music.lyrics && music.crossfade);
     }
 
+    /** A video is a third kind: no shuffle, repeat, lyrics or crossfade; speed and jumps stay. Never music, never "spoken". */
+    @Test public void aVideoIsAThirdKind() {
+        MediaKind.Controls video = MediaKind.controls(MediaKind.VIDEO);
+        assertFalse(video.shuffle);
+        assertFalse(video.repeat);
+        assertFalse(video.lyrics);
+        assertFalse(video.crossfade);
+        assertTrue(video.speed);
+        assertTrue(video.jumps);
+        assertTrue(MediaKind.controls(MediaKind.SPOKEN).speed);
+        assertTrue(MediaKind.controls(MediaKind.MUSIC).shuffle);
+        assertFalse(MediaKind.spoken("video"));
+    }
+
+    @Test public void theKindComesFromTheVideoFlagNeverFromLength() {
+        assertEquals("video", MediaKind.kindOf(true, false));
+        assertEquals("video", MediaKind.kindOf(true, true));   // a resumable film is not "spoken"
+        assertEquals("spoken", MediaKind.kindOf(false, true));
+        assertEquals("music", MediaKind.kindOf(false, false));
+    }
+
+    @Test public void aVideoOffersNoKeep() {
+        assertFalse(MediaKind.keepable(MediaKind.VIDEO));
+        assertTrue(MediaKind.keepable(MediaKind.MUSIC));
+        assertTrue(MediaKind.keepable(MediaKind.SPOKEN));
+    }
+
     @Test public void childrenAndEdges() {
         assertEquals("speaker", MediaKind.childKind("library-talks", "c:plex:1"));
         assertEquals("series", MediaKind.childKind("speaker", "c:plex:2"));
         assertEquals("Last book", MediaKind.edgeWord("book", false));
         assertEquals("First author", MediaKind.edgeWord("author", true));
+    }
+
+    // ── video: movies, shows, seasons, episodes (Phase B1) ─────────────────────
+
+    @Test public void aMovieOrEpisodePlaysOrResumesAndIsNeverShuffledOrKept() {
+        for (String k : new String[] { "movie", "episode" }) {
+            MediaKind.ActionSet fresh = MediaKind.actions(k, false);
+            assertEquals(k, Action.PLAY, fresh.primary);
+            assertEquals(k, Collections.singletonList(Action.PLAY_ON), fresh.secondary);
+            assertEquals(k, Collections.singletonList(Action.MARK_FINISHED), fresh.overflow);
+            MediaKind.ActionSet started = MediaKind.actions(k, true);
+            assertEquals(k, Action.RESUME, started.primary);
+            assertEquals(k, Arrays.asList(Action.PLAY_FROM_START, Action.MARK_FINISHED), started.overflow);
+            for (MediaKind.ActionSet s : new MediaKind.ActionSet[] { fresh, started }) {
+                assertFalse(k + " has no Shuffle", s.has(Action.SHUFFLE) || s.has(Action.SHUFFLE_ARTIST));
+                assertFalse(k + " is never kept", s.has(Action.KEEP));
+                assertFalse(k + " has no speed or chapters", s.has(Action.SPEED) || s.has(Action.CHAPTERS));
+            }
+        }
+    }
+
+    @Test public void aShowOrSeasonPlaysItsQueueInOrder() {
+        for (String k : new String[] { "show", "season" }) {
+            MediaKind.ActionSet s = MediaKind.actions(k, false);
+            assertEquals(k, Action.PLAY, s.primary);
+            assertEquals(k, Collections.singletonList(Action.PLAY_ON), s.secondary);
+            assertFalse(k, s.has(Action.SHUFFLE) || s.has(Action.SHUFFLE_ARTIST) || s.has(Action.KEEP));
+            assertTrue(k, s.overflow.isEmpty());
+        }
+    }
+
+    @Test public void theVideoKindsArePagesAndNotSpokenWord() {
+        for (String k : new String[] { "movie", "show", "season", "episode" }) {
+            assertTrue(k, MediaKind.detail(k));
+            assertTrue(k, MediaKind.isVideo(k));
+            assertFalse(k, MediaKind.spoken(k));
+            assertFalse(k, MediaKind.aboutPerson(k));
+        }
+        assertTrue(MediaKind.isVideo("library-movies"));
+        assertTrue(MediaKind.isVideo("library-shows"));
+        assertFalse(MediaKind.isVideo("book"));
+        assertFalse(MediaKind.detail("library-movies"));
+    }
+
+    @Test public void aMovieOrEpisodePageListsNoRowsAndAShowOrSeasonDoes() {
+        assertFalse(MediaKind.listsRows("movie"));
+        assertFalse(MediaKind.listsRows("episode"));
+        assertTrue(MediaKind.listsRows("show"));
+        assertTrue(MediaKind.listsRows("season"));
+    }
+
+    @Test public void theVideoLevelsOpenTheNextKindDown() {
+        assertEquals("movie", MediaKind.childKind("library-movies", "p:plex:1"));
+        assertEquals("show", MediaKind.childKind("library-shows", "c:plex:2"));
+        assertEquals("season", MediaKind.childKind("show", "c:plex:3"));
+        assertEquals("episode", MediaKind.childKind("season", "p:plex:4|plex:3"));
+    }
+
+    @Test public void aVideoRowsSheetPlaysQueuesAndMarksButNeverShufflesOrKeeps() {
+        assertEquals(Arrays.asList(RowAction.PLAY, RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON,
+                RowAction.PLAY_FROM_START, RowAction.MARK_WATCHED, RowAction.MARK_UNWATCHED), MediaKind.videoRowMenu("movie"));
+        assertEquals(MediaKind.videoRowMenu("movie"), MediaKind.videoRowMenu("episode"));
+        for (String k : new String[] { "show", "season" }) {
+            assertEquals(k, Arrays.asList(RowAction.PLAY, RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON), MediaKind.videoRowMenu(k));
+        }
+        for (String k : new String[] { "movie", "episode", "show", "season" }) {
+            for (RowAction a : MediaKind.videoRowMenu(k)) assertFalse(k, a == RowAction.KEEP_TRACK || a == RowAction.KEEP_ALBUM);
+        }
+        assertTrue(MediaKind.videoRowMenu("album").isEmpty());
+    }
+
+    @Test public void everyVideoRowOpensItsPage() {
+        for (String k : new String[] { "movie", "show", "season", "episode" }) assertEquals(MediaKind.Tap.OPEN, MediaKind.videoTap(k));
+        assertEquals(MediaKind.Tap.NONE, MediaKind.videoTap("album"));
+    }
+
+    @Test public void aVideoIsNeverKeptOnThePhone() {
+        assertFalse(MediaKind.keepable(MediaKind.VIDEO));
     }
 }

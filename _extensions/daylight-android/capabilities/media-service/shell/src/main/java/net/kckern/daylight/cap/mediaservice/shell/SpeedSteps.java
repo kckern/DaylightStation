@@ -44,6 +44,13 @@ final class SpeedSteps {
 
     static String presetNote(int i) { return PRESETS[i] == 1f ? "Normal" : ""; }
 
-    /** The footnote: long items keep their speed for that book or series. */
-    static String footnote(boolean longItem) { return longItem ? "For this book · remembered" : ""; }
+    /** What the chosen speed is remembered for: a long item's book or series, or one video. */
+    enum Scope { NONE, BOOK, VIDEO }
+
+    /** The footnote: what keeps the speed. A screen, or music, remembers none, so it says nothing. */
+    static String footnote(Scope scope) {
+        if (scope == Scope.BOOK) return "For this book · remembered";
+        if (scope == Scope.VIDEO) return "For this video · remembered";
+        return "";
+    }
 }

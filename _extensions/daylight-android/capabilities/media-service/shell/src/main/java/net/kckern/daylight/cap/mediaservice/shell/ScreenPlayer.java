@@ -80,6 +80,42 @@ final class ScreenPlayer extends SimpleBasePlayer {
     private long snapAt;
     /** The screen says it plays but its position has not moved between two answers. */
     private boolean stalled;
+    /** A screen that reports position 0 for what it plays is carried forward, not frozen (RemoteProgress). */
+    private final RemoteProgress progress = new RemoteProgress();
+    /** A seek sent to the screen that it has not finished: the bar stays at the target meanwhile (PendingSeek). */
+    private final PendingSeek pendingSeek = new PendingSeek();
+    /** The other controls' intents against what the screen reports (Intent; the UI shows the intent, the screen owns the outcome). */
+    private final Intent<Boolean> playIntent = PlayerIntents.playPause(SystemClock::elapsedRealtime);
+    private final Intent<Float> speedIntent = PlayerIntents.speed(SystemClock::elapsedRealtime);
+    private final Intent<Integer> volumeIntent = PlayerIntents.volume(SystemClock::elapsedRealtime);
+    private final Intent<String> itemIntent = PlayerIntents.item(SystemClock::elapsedRealtime);
+    private final Intent<String> queueIntent = PlayerIntents.queueEdit(SystemClock::elapsedRealtime);
+    /** While a seek is held (and for the timeout line after it) the state and status are re-read every second. */
+    private final Runnable seekTick = new Runnable() {
+        @Override public void run() {
+            invalidateState();
+            publishStatus();
+            if (anyGap()) main.postDelayed(this, 500);
+        }
+    };
+
+    private boolean anyGap() {
+        long now = SystemClock.elapsedRealtime();
+        return pendingSeek.open(now) || !intentLine().isEmpty() || playIntent.isOpen() || volumeIntent.isOpen() || speedIntent.isOpen() || itemIntent.isOpen() || queueIntent.isOpen();
+    }
+
+    /** A control was used: re-read the state and status now and every half second while a gap is open (the cue appears after 300 ms). */
+    private void tickIntents() {
+        main.removeCallbacks(seekTick);
+        main.postDelayed(seekTick, 350);
+    }
+
+    private void askItem(int index) {
+        if (index < 0 || index >= snap.entries.size()) return;
+        ScreenSnapshot.Entry e = snap.entries.get(index);
+        itemIntent.ask(PlayerIntents.pack(e.queueItemId, e.title));
+        tickIntents();
+    }
     private long generation;
     private boolean reading;
     private String commandLine = "";
@@ -185,6 +221,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
             if (misses == 0) firstMissAt = SystemClock.elapsedRealtime();
             misses++;
             missLine = answer.statusLine(name);
+            reportIntents(snap, SystemClock.elapsedRealtime(), true);
             boolean keep = misses < MISS_LIMIT || SystemClock.elapsedRealtime() - firstMissAt < MISS_KEEP_MS;
             if (keep && !snap.failed() && snap.reach != ScreenSnapshot.Reach.NOT_ON && device != null) {
                 // Keep showing what the screen last said; commands wait until it answers again.
@@ -198,12 +235,72 @@ final class ScreenPlayer extends SimpleBasePlayer {
             missLine = "";
         }
         ScreenSnapshot.Entry before = snap.currentEntry(), now = answer.currentEntry();
-        stalled = "playing".equals(answer.state) && "playing".equals(snap.state) && before != null && now != null
-                && before.queueItemId.equals(now.queueItemId) && answer.positionMs == snap.positionMs;
         snap = answer;
         snapAt = SystemClock.elapsedRealtime();
+        pendingSeek.onSnapshot(answer.positionMs, answer.state, snapAt);
+        reportIntents(answer, snapAt, false);
+        progress.onAnswer(now == null ? "" : now.queueItemId, "playing".equals(answer.state) && answer.online(), answer.positionMs, snapAt);
+        stalled = "playing".equals(answer.state) && !progress.moving();
         invalidateState();
         publishStatus();
+    }
+
+    /** Whether the share on the screen is one this phone started (it has the hand-off's art and by-line). */
+    private boolean startedHere() {
+        ScreenSnapshot.Entry e = snap.currentEntry();
+        return e != null && ScreenShareHint.of(e.contentId) != null;
+    }
+
+    /** Feeds an answer (or the loss of contact) to each control's intent. */
+    private void reportIntents(ScreenSnapshot answer, long at, boolean lost) {
+        boolean buffering = "buffering".equals(answer.state) || "loading".equals(answer.state) || "stalled".equals(answer.state);
+        String by = overriddenBy(answer);
+        ScreenSnapshot.Entry e = answer.currentEntry();
+        playIntent.report(ScreenCommands.playWhenReady(answer), at, buffering, lost, by);
+        if (answer.rate > 0) speedIntent.report(answer.rate, at, false, lost, by);
+        if (answer.volume >= 0) volumeIntent.report(answer.volume, at, false, lost, by);
+        itemIntent.report(e == null ? "" : PlayerIntents.pack(e.queueItemId, e.title), at, buffering, lost, by);
+        queueIntent.report(queueOrder(answer), at, false, lost, by);
+    }
+
+    private static String queueOrder(ScreenSnapshot s) {
+        String[] ids = new String[s.entries.size()];
+        for (int i = 0; i < ids.length; i++) ids[i] = s.entries.get(i).queueItemId;
+        return PlayerIntents.order(ids);
+    }
+
+    /** The entries as the queue should read now: in the order a pending edit asked for (a moved row in its new place, a removed one gone), else the screen's. */
+    private java.util.List<ScreenSnapshot.Entry> shownEntries() {
+        String actual = queueOrder(snap);
+        String shown = queueIntent.shown(actual);
+        if (shown.equals(actual)) return snap.entries;
+        java.util.Map<String, ScreenSnapshot.Entry> byId = new java.util.LinkedHashMap<>();
+        for (ScreenSnapshot.Entry e : snap.entries) byId.put(e.queueItemId, e);
+        java.util.List<ScreenSnapshot.Entry> out = new java.util.ArrayList<>();
+        for (String id : shown.isEmpty() ? new String[0] : shown.split(",")) { ScreenSnapshot.Entry e = byId.remove(id); if (e != null) out.add(e); }
+        return out.isEmpty() && !shown.isEmpty() ? snap.entries : out;
+    }
+
+    /** Who changed it when the screen's note says someone else did ("Paused by the TV remote"); "" when it was this phone or nobody. */
+    static String overriddenBy(ScreenSnapshot s) {
+        String note = s.note == null ? "" : s.note;
+        boolean someoneElse = ("paused".equals(s.noteKind) || "stopped".equals(s.noteKind) || "replaced".equals(s.noteKind))
+                && !note.isEmpty() && !note.toLowerCase(java.util.Locale.ROOT).contains("phone");
+        if (!someoneElse) return "";
+        int by = note.toLowerCase(java.util.Locale.ROOT).indexOf(" by ");
+        return by < 0 ? note : note.substring(by + 4);
+    }
+
+    /** The words of whichever control has a gap open now: seek first, then play, volume, item. */
+    private String intentLine() {
+        long now = SystemClock.elapsedRealtime();
+        String line = pendingSeek.line(now);
+        if (line.isEmpty()) line = playIntent.line(name);
+        if (line.isEmpty()) line = volumeIntent.line(name);
+        if (line.isEmpty()) line = speedIntent.line(name);
+        if (line.isEmpty()) line = itemIntent.line(name);
+        if (line.isEmpty()) line = queueIntent.line(name);
+        return line;
     }
 
     /** What the screen is doing now (idle, off, …): the player shows a different stage for each. */
@@ -212,8 +309,9 @@ final class ScreenPlayer extends SimpleBasePlayer {
     private void publishStatus() {
         String line = unconfirmed ? "Checking " + name + "…"
                 : misses > 0 && !missLine.isEmpty() ? missLine
+                : !intentLine().isEmpty() ? intentLine()
                 : !commandLine.isEmpty() && SystemClock.elapsedRealtime() - commandLineAt < COMMAND_LINE_MS
-                ? commandLine : snap.statusLine(name);
+                ? commandLine : snap.statusLine(name, startedHere());
         if (line.equals(shownLine)) return;
         shownLine = line;
         status.changed(line);
@@ -225,12 +323,13 @@ final class ScreenPlayer extends SimpleBasePlayer {
         State.Builder b = new State.Builder()
                 .setAvailableCommands(commands())
                 .setDeviceInfo(new DeviceInfo(DeviceInfo.PLAYBACK_TYPE_REMOTE, 0, 100))
-                .setDeviceVolume(Math.max(0, snap.volume))
+                .setDeviceVolume(volumeIntent.shown(Math.max(0, snap.volume)))
+                .setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speedIntent.shown(snap.rate > 0 ? snap.rate : 1f)))
                 .setShuffleModeEnabled(snap.shuffle)
                 .setRepeatMode(ScreenCommands.repeatMode(snap.repeat))
                 .setSeekBackIncrementMs(CarControls.SEEK_STEP_MS)
                 .setSeekForwardIncrementMs(CarControls.SEEK_STEP_MS)
-                .setPlayWhenReady(ScreenCommands.playWhenReady(snap), Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
+                .setPlayWhenReady(playIntent.shown(ScreenCommands.playWhenReady(snap)), Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
                 .setPlaybackState(ScreenCommands.playbackState(snap));
         if ("error".equals(snap.state) && snap.online()) {
             b.setPlayerError(new PlaybackException(name + " could not play this", null,
@@ -238,18 +337,39 @@ final class ScreenPlayer extends SimpleBasePlayer {
         }
         if (!snap.entries.isEmpty()) {
             ImmutableList.Builder<MediaItemData> playlist = ImmutableList.builder();
-            for (ScreenSnapshot.Entry e : snap.entries) playlist.add(item(e));
+            java.util.List<ScreenSnapshot.Entry> shownList = shownEntries();
+            for (ScreenSnapshot.Entry e : shownList) playlist.add(item(e));
             b.setPlaylist(playlist.build());
-            b.setCurrentMediaItemIndex(Math.max(0, snap.current));
+            b.setCurrentMediaItemIndex(Math.max(0, shownIndex()));
             b.setContentPositionMs(position());
         }
         return b.build();
     }
 
+    /** The item to show as current: the one asked for while a next or previous is open, else the screen's. */
+    private int shownIndex() {
+        ScreenSnapshot.Entry e = snap.currentEntry();
+        String actual = e == null ? "" : PlayerIntents.pack(e.queueItemId, e.title);
+        String shown = itemIntent.shown(actual);
+        String id = shown.indexOf('|') < 0 ? shown : shown.substring(0, shown.indexOf('|'));
+        java.util.List<ScreenSnapshot.Entry> list = shownEntries();
+        for (int i = 0; i < list.size(); i++) if (list.get(i).queueItemId.equals(id)) return i;
+        return snap.current;
+    }
+
     private MediaItemData item(ScreenSnapshot.Entry e) {
+        String by = e.video ? ScreenShareHint.byline(e, name) : name;
         MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                .setTitle(e.title).setArtist(name).setDisplayTitle(e.title);
-        if (e.thumbnail.startsWith("https://")) meta.setArtworkUri(Uri.parse(e.thumbnail));
+                .setTitle(e.title).setArtist(by).setDisplayTitle(e.title);
+        // A video says so (Now playing then shows its poster, not music's controls); a share this phone started keeps its own art.
+        if (e.video) {
+            android.os.Bundle extras = new android.os.Bundle();
+            extras.putBoolean(NodeItems.EXTRA_VIDEO, true);
+            if (!e.backdrop.isEmpty()) extras.putString(NodeItems.EXTRA_BACKDROP, e.backdrop);
+            meta.setExtras(extras);
+        }
+        String art = ScreenShareHint.art(e);
+        if (art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art));
         MediaItem media = new MediaItem.Builder().setMediaId(e.contentId).setMediaMetadata(meta.build()).build();
         return new MediaItemData.Builder(e.queueItemId)
                 .setMediaItem(media)
@@ -260,13 +380,18 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     /** The screen's position carried forward while it plays; capped at the item's length. */
     private PositionSupplier position() {
-        long at = snap.positionMs;
-        // Carried forward only while the screen's own reports move; a screen stuck at one
-        // position is shown stuck, not ticking up and snapping back at every answer.
+        // Carried forward only while the screen's own reports move (or it says 0 while playing); a screen
+        // stuck at one position is shown stuck, not ticking up and snapping back at every answer.
         boolean moving = "playing".equals(snap.state) && snap.online() && !stalled;
-        if (moving) at += SystemClock.elapsedRealtime() - snapAt;
         ScreenSnapshot.Entry current = snap.currentEntry();
-        if (current != null && current.durationMs > 0) at = Math.min(at, current.durationMs);
+        long nowMs = SystemClock.elapsedRealtime();
+        if (pendingSeek.held(nowMs)) {
+            long at = pendingSeek.shown(snap.positionMs, nowMs);
+            // Arrived without proof (the screen's clock is not trusted): the target, then on from it while it plays.
+            return pendingSeek.unconfirmed(nowMs) && "playing".equals(snap.state)
+                    ? PositionSupplier.getExtrapolating(at, 1f) : PositionSupplier.getConstant(at);
+        }
+        long at = progress.positionAt(nowMs, snap.positionMs, snapAt, current == null ? 0 : current.durationMs);
         return moving ? PositionSupplier.getExtrapolating(at, 1f) : PositionSupplier.getConstant(at);
     }
 
@@ -282,11 +407,14 @@ final class ScreenPlayer extends SimpleBasePlayer {
                     COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS);
         }
         if (snap.entries.isEmpty()) return c.build();
-        c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
+        // Speed only when the screen reports its rate: a control that cannot show the real value is not offered.
+        if (snap.rate > 0 && !snap.rateLocked) c.addAll(COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM);
+        c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
                 COMMAND_SEEK_FORWARD, COMMAND_SEEK_TO_MEDIA_ITEM, COMMAND_SEEK_TO_DEFAULT_POSITION,
                 COMMAND_CHANGE_MEDIA_ITEMS, COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE);
         ScreenSnapshot.Entry current = snap.currentEntry();
+        // Next only when something follows the current item (a share is a one-item queue): never a live button that does nothing.
+        if (TransportRow.hasNext(snap.current, snap.entries.size(), snap.repeat)) c.addAll(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM);
         if (current != null && current.durationMs > 0) c.add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
         return c.build();
     }
@@ -294,6 +422,8 @@ final class ScreenPlayer extends SimpleBasePlayer {
     // ── what Media3 asks of it ───────────────────────────────────────────────
 
     @Override protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
+        playIntent.ask(playWhenReady);
+        tickIntents();
         return send(ScreenCommands.playWhenReady(device, playWhenReady), "play-pause");
     }
 
@@ -313,14 +443,30 @@ final class ScreenPlayer extends SimpleBasePlayer {
     }
 
     @Override protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
+        // Next and previous: the new item is shown at once ("Starting <title>…") until the screen reports it.
+        int cur = snap.current;
+        if (seekCommand == COMMAND_SEEK_TO_NEXT || seekCommand == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) askItem(cur + 1);
+        else if (seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM || (seekCommand == COMMAND_SEEK_TO_PREVIOUS && mediaItemIndex != cur)) askItem(cur - 1);
+        else if (seekCommand == COMMAND_SEEK_TO_MEDIA_ITEM && mediaItemIndex != cur) askItem(mediaItemIndex);
+        // A seek within the item: the bar stays at the target until the screen has really moved there.
+        if ((seekCommand == COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM || (seekCommand == COMMAND_SEEK_TO_MEDIA_ITEM && mediaItemIndex == getCurrentMediaItemIndex()))
+                && positionMs >= 0) {
+            pendingSeek.begin(positionMs, SystemClock.elapsedRealtime());
+            tickIntents();
+            publishStatus();
+        }
         return send(ScreenCommands.seek(device, shownIds(), getCurrentMediaItemIndex(), mediaItemIndex, positionMs, seekCommand));
     }
 
     @Override protected ListenableFuture<?> handleRemoveMediaItems(int fromIndex, int toIndex) {
+        queueIntent.ask(PlayerIntents.order(PlayerIntents.afterRemove(shownIds(), fromIndex, toIndex)));
+        tickIntents();
         return sendAll(ScreenCommands.remove(device, shownIds(), fromIndex, toIndex));
     }
 
     @Override protected ListenableFuture<?> handleMoveMediaItems(int fromIndex, int toIndex, int newIndex) {
+        queueIntent.ask(PlayerIntents.order(PlayerIntents.afterMove(shownIds(), fromIndex, toIndex, newIndex)));
+        tickIntents();
         return send(ScreenCommands.move(device, shownIds(), fromIndex, toIndex, newIndex));
     }
 
@@ -332,16 +478,28 @@ final class ScreenPlayer extends SimpleBasePlayer {
         return send(ScreenCommands.repeat(device, repeatMode));
     }
 
+    @Override protected ListenableFuture<?> handleSetPlaybackParameters(androidx.media3.common.PlaybackParameters parameters) {
+        speedIntent.ask(parameters.speed);
+        tickIntents();
+        return send(ScreenCommands.rate(device, parameters.speed), "speed");
+    }
+
     @Override protected ListenableFuture<?> handleSetDeviceVolume(int deviceVolume, int flags) {
+        volumeIntent.ask(deviceVolume);
+        tickIntents();
         return send(ScreenCommands.volume(device, deviceVolume), "volume");
     }
 
     @Override protected ListenableFuture<?> handleIncreaseDeviceVolume(int flags) {
+        volumeIntent.ask(Math.min(100, getDeviceVolume() + ScreenCommands.VOLUME_STEP));
+        tickIntents();
         // From what is shown (it already carries earlier presses), not the last answer.
         return send(ScreenCommands.volume(device, getDeviceVolume() + ScreenCommands.VOLUME_STEP), "volume");
     }
 
     @Override protected ListenableFuture<?> handleDecreaseDeviceVolume(int flags) {
+        volumeIntent.ask(Math.max(0, getDeviceVolume() - ScreenCommands.VOLUME_STEP));
+        tickIntents();
         return send(ScreenCommands.volume(device, getDeviceVolume() - ScreenCommands.VOLUME_STEP), "volume");
     }
 
@@ -409,7 +567,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
             }
             JSONObject answered = reply;
             long answeredAt = SystemClock.elapsedRealtime();
-            main.post(() -> { if (gen == generation) noteCommand(what, answered); });
+            main.post(() -> { if (gen == generation) { noteCommand(what, answered); acknowledge(request, answered); } });
             // The read is the reads' work: the next tap's command goes out meanwhile.
             settle(CommandSettle.of(request), gen, target, answeredAt, done);
         });
@@ -437,6 +595,20 @@ final class ScreenPlayer extends SimpleBasePlayer {
         });
     }
 
+    /** The screen took the command: its control's intent now expects the screen to move (Intent.acknowledged). */
+    private void acknowledge(JSONObject request, JSONObject reply) {
+        if (!ScreenCommands.acked(reply)) return;
+        switch (ScreenCommands.controlOf(request)) {
+            case "play": playIntent.acknowledged(); break;
+            case "volume": volumeIntent.acknowledged(); break;
+            case "speed": speedIntent.acknowledged(); break;
+            case "item": itemIntent.acknowledged(); break;
+            case "seek": pendingSeek.intent(SystemClock.elapsedRealtime()).acknowledged(); break;
+            case "queue": queueIntent.acknowledged(); break;
+            default: break;
+        }
+    }
+
     private void noteCommand(String what, JSONObject reply) {
         String line = commandLine(reply, name);
         Log.i(TAG, "remote command " + what.trim() + " -> "
@@ -449,11 +621,19 @@ final class ScreenPlayer extends SimpleBasePlayer {
     /** What the status line says about one command's answer; empty when it was done. */
     static String commandLine(JSONObject reply, String screen) {
         if (reply == null || "unreachable".equals(reply.optString("error"))) return "Can't reach home";
+        String rateCode = reply.optString("code", "");
+        // Speed: a live stream or an embedded page cannot change; a screen with nothing playing says so.
+        if ("RATE_UNSUPPORTED".equals(rateCode)) {
+            String why = reply.optString("message", "");
+            return why.isEmpty() ? "Playback speed cannot change on this item" : why;
+        }
+        if ("PLAYBACK_OWNER_UNAVAILABLE".equals(rateCode)) return screen + " isn\u2019t playing anything";
         if (!reply.optBoolean("ok", false)) return "Could not send that to " + screen;
         if (reply.optBoolean("accepted", false)) return "";
         if ("no_answer".equals(reply.optString("code"))) return screen + " did not answer in time; it may still happen";
         int status = reply.optInt("status", 0);
         String code = reply.optString("code", "");
+        if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) return "";
         if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) return "";
         if (status == 409) return screen + " is off";
         // DEVICE_NOT_FOUND is a screen not heard from; any other 404 is a route this

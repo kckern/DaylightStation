@@ -6,7 +6,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -42,9 +44,11 @@ import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import net.kckern.daylight.shellkit.CoverColor;
+import net.kckern.daylight.shellkit.CoverFace;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import net.kckern.daylight.shellkit.NowPlayingNote;
+import net.kckern.daylight.shellkit.ShareHandoff;
 import net.kckern.daylight.shellkit.PayloadReady;
 import net.kckern.daylight.shellkit.PlaylistArtwork;
 import net.kckern.daylight.shellkit.ThemeColors;
@@ -87,7 +91,7 @@ public class NowPlayingActivity extends Activity {
     /** Open with the D-pad shown (a screen target only): the Connect tab's remote rows. */
     static final String EXTRA_PAD = "pad";
     private static final String PREFS = "daylight.nowplaying";
-    private static final int WAVE_SAMPLES = 96;
+    private static final int WAVE_SAMPLES = TrackDetail.WAVE_SAMPLES;
 
     private enum Stage { ART, LYRICS, QUEUE }
 
@@ -149,6 +153,9 @@ public class NowPlayingActivity extends Activity {
     /** An item this screen was opened to start on this phone (Starting.EXTRA_PLAY); sent once a controller connects. */
     private String playId;
     private boolean playShuffle;
+    /** With playId: it plays as video (Starting.EXTRA_VIDEO) and, when playAt is 0 or more, from that place in ms. */
+    private boolean playVideo;
+    private long playAt = -1;
     /** A screen's last answer from the picker (ScreenMemory's encoding), sent with the TARGET command. */
     private String pickedSnapshot;
     /** The status line shows the sleep timer: it is refreshed with the clock. */
@@ -200,6 +207,44 @@ public class NowPlayingActivity extends Activity {
     /** On the cover when the track has lyrics: says so, and opens them. */
     private TextView lyricsBadge;
     private AspectFrame artFrame;
+    // The video stage (VideoStage has the states): the picture in the cover's box, the cover as its poster.
+    private final VideoStage videoStage = new VideoStage();
+    private android.view.SurfaceView videoSurface;
+    private android.widget.ProgressBar videoSpinner;
+    private LinearLayout videoError;
+    /** The error overlay's words and its Try again; the words become "Fixing this video… · m:ss" while home repairs the source. */
+    private TextView errorWords, errorRetry;
+    private String lastHealNotice = "";
+    /** The controller the surface is attached to (a surface binds to one at a time), or null. */
+    private MediaController surfaceOn;
+    // Fullscreen, rotation and picture-in-picture (VideoLayout and VideoLifecycle have the rules).
+    private static final String VIDEO_BACKGROUND_KEY = "videoBackground";
+    private LinearLayout col, topBar;
+    private View blackout;
+    private ImageButton fullscreenButton;
+    /** The stage's corner radius (px) while it is the portrait cover frame; 0 over the whole window. */
+    private float videoCorner;
+    private FullscreenLayer fsLayer;
+    private boolean fsActive;
+    /** The first applyLayout has run: the surface is attached once, where the window wants it (VideoLayout.surfaceMayAttach). */
+    private boolean layoutApplied;
+    private VideoLayout.Mode layoutMode = VideoLayout.Mode.PORTRAIT_STAGE;
+    /** The person asked for fullscreen (the corner button); the window follows when it has turned. */
+    private boolean fullscreenFlag;
+    private VideoLayout.Request orientationAsked = VideoLayout.Request.NONE;
+    private boolean touching;
+    private boolean inPip, resumedNow, overlayShown = true, hidePosted;
+    private String pipKey = "";
+    private final Runnable hideOverlay = () -> {
+        hidePosted = false;
+        if (!layoutMode.overlaysControls()) return;
+        if (touching) { armAutoHide(false); return; }
+        setOverlayShown(false);
+    };
+    /** The poster has faded away because the first frame came. */
+    private boolean posterGone;
+    /** The controls are dimmed so the picture has the page (a tap on the picture toggles it). */
+    private boolean controlsDim;
     private LinearLayout pick, transport, bottom;
     private WaveformBar wave;
     private LyricsView lyricsView;
@@ -261,14 +306,16 @@ public class NowPlayingActivity extends Activity {
         base = DaylightTheme.of(this);
         theme = base;
         timeDisplay = TrackDetail.TimeDisplay.of(prefs().getString("time", ""));
+        ScreenShareHint.persistTo(new java.io.File(getFilesDir(), "share-hints.json"));
         buildViews();
         chooseInitialTarget(getIntent(), saved);
         // A start this screen was opened for runs once: not again on a rotation, a recreation
         // after the process was stopped, or a reopen from Recents.
         boolean fromHistory = getIntent() != null
                 && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (saved == null && !fromHistory) takeStarting(getIntent());
-        else if (saved != null) starting = Starting.restore(saved);
+        if (saved == null && !fromHistory) { if (!takeShare(getIntent())) takeStarting(getIntent()); }
+        else if (saved != null) { starting = Starting.restore(saved); restoreShare(saved); }
+        else stripShare(getIntent());
         // The first frame: what the mini player (or a screen's last answer) already showed.
         if (saved == null && remote() && getIntent() != null && target.equals(getIntent().getStringExtra(EXTRA_TARGET))) {
             pickedSnapshot = getIntent().getStringExtra(RemoteControlService.EXTRA_SNAPSHOT);
@@ -325,13 +372,26 @@ public class NowPlayingActivity extends Activity {
         });
     }
 
+    /** Set while the window is being replaced by the full screen: the stop that follows is not "the window was closed". */
+    private boolean leavingPip;
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // The app was opened again while this floats in the picture-in-picture window: the window goes and the
+        // full screen takes its place (a new instance on the same intent), the video playing on.
+        if (intent != null && VideoLifecycle.reopenLeavesPip(inPip || isInPictureInPictureModeSafe())) {
+            note("player.pip-left", "why", "reopened");
+            leavingPip = true;
+            Intent again = new Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            finish();
+            try { startActivity(again); } catch (RuntimeException refused) { Log.w(TAG, "now playing: reopen failed: " + refused.getClass().getSimpleName()); }
+            return;
+        }
         setIntent(intent);
         String asked = intent == null ? "" : intent.getStringExtra(EXTRA_TARGET);
         if (asked != null && !asked.isEmpty() && !asked.equals(target)) switchTo(asked, namedIn(intent, asked), intent.getStringExtra(RemoteControlService.EXTRA_SNAPSHOT));
         else if (controller == null && pending == null && started) connect();
-        takeStarting(intent);
+        if (!takeShare(intent)) takeStarting(intent);
         if (intent != null && intent.getBooleanExtra(EXTRA_PAD, false) && remote()) showPad(true);
         openStageAsked(intent);
         openPickerAsked(intent);
@@ -361,6 +421,7 @@ public class NowPlayingActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putString(EXTRA_TARGET, target);
         if (starting != null) starting.save(out);
+        saveShare(out);
         out.putString("stage", stage.name());
     }
 
@@ -374,31 +435,69 @@ public class NowPlayingActivity extends Activity {
         if (want != Stage.ART) setStage(want);
     }
 
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // The bars come back after a dialog or a swipe: out again while the picture has the window.
+        if (hasFocus && layoutMode.immersive()) hideSystemBars(true);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumedNow = true;
+        applyLayout();
+    }
+
+    @Override protected void onPause() {
+        resumedNow = false;
+        super.onPause();
+        updateKeepScreenOn();
+    }
+
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        registerPipReceiver();
         reconnectMs = 1000;
         connect();
         main.post(ticker);
         if (screens.isEmpty() || !screensProblem.isEmpty()) loadScreens();
         if (queueStage != null) queueStage.onResume();
+        resumeShare();
     }
 
     @Override protected void onStop() {
+        // Stopped while in the picture-in-picture window and never resumed: the window was closed.
+        if (!leavingPip && VideoLifecycle.pausesOnPipClosed(inPip || isInPictureInPictureModeSafe(), isVideo(), resumedNow) && can(Player.COMMAND_PLAY_PAUSE)) {
+            controller.pause();
+            note("player.pip-closed");
+        }
+        // `pause`: a screen lock or a call stops a playing video here too (not when it is in the small window).
+        if (VideoLifecycle.pausesOnStop(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN, inPip || isInPictureInPictureModeSafe())
+                && can(Player.COMMAND_PLAY_PAUSE)) {
+            controller.pause();
+            note("player.stop-paused");
+        }
         started = false;
         startShown = false;
+        pauseShare();
         // Left before the controller connected (Back at once after a tap): the start still goes out.
-        if (playId != null && !remote()) handOff(playId, playShuffle);
+        // A shared video that turned ready as the person left is not played behind their back.
+        if (playId != null && ShareRun.isShareRequest(playId)) playId = null;
+        if (playId != null && !remote()) handOff(playId, playShuffle, playVideo, playAt);
         playId = null;
+        playVideo = false;
+        playAt = -1;
         main.removeCallbacks(ticker);
         main.removeCallbacks(reconnect);
         disconnect();
+        updateKeepScreenOn();
+        unregisterPipReceiver();
         super.onStop();
     }
 
     @Override public void finish() {
         // Closed while the tapped item still starts: the mini player below shows it, "Starting…".
-        if (starting != null) {
+        if (starting != null && !starting.isShare()) {
             NowPlayingNote.starting(starting.target, targetName, starting.title, starting.subtitle, starting.art, SystemClock.elapsedRealtime(),
                     starting.mediaId);
         }
@@ -407,6 +506,8 @@ public class NowPlayingActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        main.removeCallbacks(sharePoll);
+        main.removeCallbacks(hideOverlay);
         if (guardOff != null) { guardOff.run(); guardOff = null; }
         for (ExecutorService e : new ExecutorService[] { io, artIo, padIo, detailIo, startIo }) if (e != null) e.shutdownNow();
         super.onDestroy();
@@ -414,6 +515,7 @@ public class NowPlayingActivity extends Activity {
 
     /** Back leaves the lyrics or the queue for the cover before it leaves the screen. */
     @Override public void onBackPressed() {
+        if (VideoLayout.backExitsFullscreen(layoutMode)) { toggleFullscreen(); return; }
         if (padShown) { showPad(false); return; }
         if (stage != Stage.ART) { setStage(Stage.ART); return; }
         note("player.dismiss", "how", "back");
@@ -442,6 +544,12 @@ public class NowPlayingActivity extends Activity {
      * drag is a dismiss.
      */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        // Any touch while the controls are over the picture keeps them up a little longer.
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) touching = true;
+        else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) touching = false;
+        // Every touch event keeps the controls up (a seek drag over 3 s must not hide them under the finger).
+        if (layoutMode.overlaysControls() && overlayShown) armAutoHide(true);
         boolean mine = false;
         try { mine = dismissTouch(e); } catch (RuntimeException never) { /* the gesture never breaks the screen */ }
         return mine || super.dispatchTouchEvent(e);
@@ -508,6 +616,8 @@ public class NowPlayingActivity extends Activity {
 
     /** Whether a touch at this point may become a swipe down to close. */
     private boolean dismissMayStart(int x, int y) {
+        // A video fills the window (landscape, fullscreen, picture-in-picture): a drag there is not a close.
+        if (!layoutMode.allowsDismissSwipe()) return false;
         boolean ownDrag = false, scrolledList = false;
         for (View v : viewsAt(root, x, y, new ArrayList<>())) {
             if (v.getTag(R.id.daylight_np_own_drag) != null) ownDrag = true;
@@ -633,6 +743,8 @@ public class NowPlayingActivity extends Activity {
     /** @param snapshot the screen's answer the picker read (ScreenMemory's encoding), or null */
     private void switchTo(String id, String name, String snapshot) {
         Log.i(TAG, "now playing target " + id);
+        closeSpeedSheet();
+        if (!id.equals(target)) targetIntent.ask(name);
         note("player.target", "to", LOCAL.equals(id) ? "local" : id);
         disconnect();
         target = id;
@@ -739,6 +851,7 @@ public class NowPlayingActivity extends Activity {
                         @Override public void onDisconnected(MediaController c) {
                             if (c == controller) {
                                 controller = null;
+                                if (surfaceOn == c) surfaceOn = null;   // the controller is gone with its surface binding
                                 // The last state stays on screen, greyed, rather than "Nothing playing".
                                 frame = FirstFrame.lost(lastDrawn);
                                 lostPlayer("Reconnecting…");
@@ -765,7 +878,19 @@ public class NowPlayingActivity extends Activity {
                             }
                             render();
                         }
+                        @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); render(); }
+                        @Override public void onPlaybackStateChanged(int state) {
+                            videoStage.onBuffering(state == Player.STATE_BUFFERING);
+                            if (state == Player.STATE_READY) videoStage.onReady();
+                            render();
+                        }
+                        @Override public void onIsPlayingChanged(boolean isPlaying) { if (isPlaying) videoStage.onPlaying(); render(); }
+                        @Override public void onMediaItemTransition(MediaItem item, int reason) { closeSpeedSheet(); videoStage.onTransition(); render(); }
+                        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); render(); }
+                        @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) { render(); }
                     });
+                    // Every connect: a fresh controller has no surface (a rotation or onStart builds a new one).
+                    syncVideoSurface();
                     if (remote()) {
                         Bundle args = new Bundle();
                         args.putString(RemoteControlService.EXTRA_DEVICE, target);
@@ -800,9 +925,629 @@ public class NowPlayingActivity extends Activity {
         MediaController c = controller;
         controller = null;
         if (c == null) return;
+        // Detach the picture first: a surface must never stay attached to a released controller.
+        detachVideoSurface(c);
         // Releasing the controller does not stop anything: the session keeps its player.
         if (remote() && c.isConnected()) watch(c, false);
         c.release();
+    }
+
+    /**
+     * Attaches the picture to this phone's controller when a video is current, and takes it off
+     * when it is not (spike A0: setVideoSurfaceView through the queue player works as is; a
+     * surface binds to one controller at a time). A screen target never attaches. Idempotent:
+     * called after every connect and from every render.
+     */
+    private void syncVideoSurface() {
+        MediaController c = controller;
+        MediaItem item = c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        videoStage.setItem(item != null && NodeItems.isVideo(item), remote(), item == null ? "" : item.mediaId);
+        boolean want = VideoLayout.surfaceMayAttach(layoutApplied, videoStage.wantsSurface() && c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE));
+        if (want) {
+            if (surfaceOn != c) {
+                detachVideoSurface(surfaceOn);
+                try {
+                    c.setVideoSurfaceView(videoSurface);
+                    surfaceOn = c;
+                    videoStage.surfaceAttached(SystemClock.elapsedRealtime());
+                    note("player.video-surface", "attached", true);
+                } catch (RuntimeException refused) {
+                    Log.w(TAG, "now playing: video surface refused: " + refused.getClass().getSimpleName());
+                }
+            }
+        } else if (surfaceOn != null) {
+            detachVideoSurface(surfaceOn);
+        }
+    }
+
+    /** Takes the picture off {@code c} (a no-op for null or a controller it is not on). */
+    private void detachVideoSurface(MediaController c) {
+        if (c == null || surfaceOn != c) return;
+        surfaceOn = null;
+        try {
+            c.clearVideoSurfaceView(videoSurface);
+        } catch (RuntimeException gone) {
+            Log.w(TAG, "now playing: video surface clear failed: " + gone.getClass().getSimpleName());
+        }
+        note("player.video-surface", "attached", false);
+    }
+
+    /** The stage's view for the state: the picture's shape, the poster, the wait and the error. Main thread. */
+    /** The small window must not keep a stale frame once playback stopped or ended or the item is not a video. */
+    private void closePipWhenNothingToShow() {
+        MediaController c = controller;
+        if (!(inPip || isInPictureInPictureModeSafe()) || c == null || !c.isConnected() || leavingPip) return;
+        if (VideoLifecycle.keepsPip(isVideo(), c.getPlaybackState(), c.getPlayerError() != null, !VideoHeal.notice().isEmpty())) return;
+        note("player.pip-left", "why", "nothing-to-show");
+        finish();
+    }
+
+    /** A screen's video poster frame once its bitmap is measured (height over width); 0 until then (ArtFrame). */
+    private float remoteArtRatio;
+    private boolean remoteArtBackdrop;
+
+    /** The item's art: a video's landscape backdrop when it has one (ArtFrame.pick), else its cover. */
+    private Uri pickArt(androidx.media3.common.MediaMetadata meta) {
+        String backdrop = meta.extras == null ? "" : meta.extras.getString(NodeItems.EXTRA_BACKDROP, "");
+        remoteArtBackdrop = backdrop != null && backdrop.startsWith("https://");
+        String url = ArtFrame.pick(isVideo(), backdrop, meta.artworkUri == null ? "" : meta.artworkUri.toString());
+        return url == null || url.isEmpty() ? null : Uri.parse(url);
+    }
+
+    private float remoteArtPlaceholder() {
+        MediaController c = controller;
+        MediaItem item = c == null ? null : c.getCurrentMediaItem();
+        boolean film = item != null && item.mediaId != null && !item.mediaId.startsWith("share:");
+        return ArtFrame.placeholder(true, remoteArtBackdrop, film);
+    }
+
+    private void renderVideoStage() {
+        VideoStage.State state = videoStage.state();
+        // A screen's video has no surface here: its poster in the picture's 16:9 frame, never music's square cover.
+        boolean remoteVideo = remote() && isVideo();
+        boolean video = state != VideoStage.State.HIDDEN || remoteVideo;
+        MediaController c = controller;
+        androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
+        if (c != null) videoStage.onTick(c.isPlaying(), size.width > 0 && size.height > 0, SystemClock.elapsedRealtime());
+        state = videoStage.state();
+        // Gone while the error overlay is up: nothing of the picture shows round the overlay's corners.
+        videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
+        artFrame.setRatio(remoteVideo ? (remoteArtRatio > 0 ? remoteArtRatio : remoteArtPlaceholder())
+                : video ? VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio) : 1f);
+        FrameLayout.LayoutParams frameLp = (FrameLayout.LayoutParams) artFrame.getLayoutParams();
+        if (frameLp.gravity != VideoLayout.frameGravity(video)) { frameLp.gravity = VideoLayout.frameGravity(video); artFrame.setLayoutParams(frameLp); }
+        videoSpinner.setVisibility(state == VideoStage.State.BUFFERING ? View.VISIBLE : View.GONE);
+        // While home repairs a refused source the overlay says so, with the time and no Try again (VideoErrorLadder).
+        // No m:ss clock in the words: nothing re-renders the stage while a heal is waiting, so it would sit frozen.
+        String heal = FullscreenPill.withoutClock(VideoHeal.notice());
+        lastHealNotice = heal;
+        boolean healing = !heal.isEmpty() && video && !remoteVideo;
+        errorWords.setText(healing ? heal : "Couldn\u2019t play this video");
+        errorRetry.setVisibility(healing ? View.GONE : View.VISIBLE);
+        videoError.setVisibility(state == VideoStage.State.ERROR || healing ? View.VISIBLE : View.GONE);
+        boolean gone = videoStage.hidesPoster();
+        if (gone && !posterGone) {
+            posterGone = true;
+            art.animate().cancel();
+            art.animate().alpha(0f).setDuration(220).start();
+        } else if (!gone && posterGone) {
+            posterGone = false;
+            art.animate().cancel();
+            art.setAlpha(1f);
+        }
+        if (!video && controlsDim) setControlsDim(false);
+        artFrame.setContentDescription(video && !remoteVideo ? "Video. Tap to dim or show the controls"
+                : "Cover. Tap for lyrics; swipe left for next, right for previous");
+    }
+
+    /** Try again on the error: ask the player to prepare the same item again. */
+    private void retryVideo() {
+        MediaController c = controller;
+        if (c == null || !c.isConnected()) return;
+        note("player.video-retry");
+        videoStage.tryAgain();
+        c.prepare();
+        c.play();
+        render();
+    }
+
+    /** Dims the deck (its controls stay in place and live) so the picture has the page, or brings it back. */
+    private void setControlsDim(boolean dim) {
+        controlsDim = dim;
+        deck.animate().cancel();
+        deck.animate().alpha(dim ? 0.3f : 1f).setDuration(160).start();
+        note("player.video-controls", "dim", dim);
+    }
+
+    // ── fullscreen, rotation and picture-in-picture ────────────────────────────
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private boolean isInPictureInPictureModeSafe() {
+        try { return android.os.Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode(); } catch (RuntimeException e) { return false; }
+    }
+
+    private int[] videoSize() {
+        MediaController c = controller;
+        androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
+        return new int[] { size.width, size.height };
+    }
+
+    /** A rotation does not recreate this screen (the manifest says so): the layout follows, and the theme if the system's changed. */
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        base = DaylightTheme.of(this);
+        theme = base.withAccent(coverAccent);
+        applyTheme();
+        note("player.configuration", "landscape", isLandscape());
+        applyLayout();
+        render();
+    }
+
+    /** Picks the stage's geometry for the window and applies it when it changed. Main thread; every render. */
+    private void applyLayout() {
+        if (root == null) return;
+        VideoStage.State vs = videoStage.state();
+        boolean picture = VideoLayout.pictureShown(inPip, vs, stage == Stage.ART, padShown);
+        // The fullscreen request ends with the video (or with a screen taking over), judged only from a live controller:
+        // between connections the stage reads HIDDEN for a moment and that must not drop the request.
+        if (fullscreenFlag && vs == VideoStage.State.HIDDEN && !inPip && controller != null && controller.isConnected()) endFullscreenRequest();
+        if (orientationAsked != VideoLayout.Request.NONE && VideoLayout.releaseRequest(orientationAsked, isLandscape())) {
+            orientationAsked = VideoLayout.Request.NONE;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
+        int[] size = videoSize();
+        VideoLayout.Mode m = VideoLayout.of(picture ? MediaKind.VIDEO : MediaKind.MUSIC, isLandscape(), fullscreenFlag, inPip, size[0], size[1]);
+        if (m != layoutMode) {
+            layoutMode = m;
+            applyMode();
+        }
+        if (layoutMode == VideoLayout.Mode.LANDSCAPE_FULL) compactDeck();
+        if (!layoutApplied) { layoutApplied = true; syncVideoSurface(); }
+        syncFullscreenButton(vs);
+        syncFullscreenLayer();
+        syncOverlay();
+        updateKeepScreenOn();
+        updatePipParams();
+    }
+
+    /**
+     * True fullscreen: the picture's surface moves into the edge-to-edge layer (FullscreenLayer), the portrait
+     * column steps aside, and the window may extend under a cutout (Fill) while Fit keeps clear of it.
+     */
+    private void setFullscreenLayer(boolean on) {
+        if (on == fsActive) return;
+        fsActive = on;
+        detachVideoSurface(surfaceOn);
+        if (on) {
+            artFrame.removeView(videoSurface);
+            artFrame.removeView(videoSpinner);
+            fsLayer.adopt(videoSurface, videoSpinner);
+        } else {
+            ((ViewGroup) videoSurface.getParent()).removeView(videoSurface);
+            ((ViewGroup) videoSpinner.getParent()).removeView(videoSpinner);
+            artFrame.addView(videoSurface, 0, new FrameLayout.LayoutParams(-1, -1));
+            artFrame.addView(videoSpinner, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        }
+        col.setVisibility(on ? View.GONE : View.VISIBLE);
+        fsLayer.setActive(on);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowManager.LayoutParams wl = getWindow().getAttributes();
+            wl.layoutInDisplayCutoutMode = on ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            getWindow().setAttributes(wl);
+        }
+        syncVideoSurface();
+    }
+
+    /** Each render while fullscreen: the item's words, the decoded size and the status pill. */
+    private void syncFullscreenLayer() {
+        if (!fsActive || controller == null) return;
+        MediaController c = controller;
+        MediaItem item = c.getCurrentMediaItem();
+        if (item != null) {
+            CharSequence t = item.mediaMetadata.title, sub = item.mediaMetadata.artist;
+            fsLayer.setItem(item.mediaId == null ? "" : item.mediaId, t == null ? "" : t.toString(), sub == null ? "" : sub.toString());
+        }
+        fsLayer.setVideoSize(c.getVideoSize());
+        // While home repairs a refused source or a decoder is swapped, the pill says so (the error overlay sits in the hidden column).
+        String heal = VideoHeal.notice();
+        CharSequence line = FullscreenPill.text(heal, videoStage.state() == VideoStage.State.ERROR, status == null ? "" : status.getText().toString());
+        fsLayer.setStatus(line);
+    }
+
+    private void applyMode() {
+        VideoLayout.Mode m = layoutMode;
+        note("player.video-layout", "mode", m.name().toLowerCase(Locale.ROOT));
+        boolean full = m != VideoLayout.Mode.PORTRAIT_STAGE;
+        hideSystemBars(m.immersive());
+        blackout.setVisibility(full ? View.VISIBLE : View.GONE);
+        setFullscreenLayer(m == VideoLayout.Mode.LANDSCAPE_FULL && !remote());
+        topBar.setVisibility(m.hidesAllChrome() ? View.GONE : View.VISIBLE);
+        if (m.hidesAllChrome()) { deck.setVisibility(View.GONE); strip.setVisibility(View.GONE); }
+        else {
+            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE);
+            deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
+            strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
+        }
+        int side = m == VideoLayout.Mode.PIP ? 0 : full ? dp(24) : dp(20);
+        col.setPadding(side, full ? 0 : dp(4), side, full ? 0 : dp(12));
+        // The deck over the bottom of the picture: its own height pulled back out of the stage's.
+        LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deck.getLayoutParams();
+        LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) topBar.getLayoutParams();
+        LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) player.getLayoutParams();
+        boolean over = m.overlaysControls();
+        plp.height = 0;
+        plp.weight = 1;
+        dlp.topMargin = over ? -Math.max(0, deck.getHeight()) : 0;
+        plp.topMargin = over ? -dp(48) : 0;
+        if (over) {
+            // The stage and deck get the whole column (a negative margin adds nothing to a weighted share).
+            int whole = VideoLayout.overlaidPlayerHeight(col.getHeight(), col.getPaddingTop(), col.getPaddingBottom());
+            if (whole > 0) { plp.height = whole; plp.weight = 0; }
+        }
+        deck.setLayoutParams(dlp);
+        player.setLayoutParams(plp);
+        topBar.setLayoutParams(tlp);
+        View seekRow = deck.getChildAt(0);
+        ((LinearLayout.LayoutParams) seekRow.getLayoutParams()).topMargin = over ? dp(4) : dp(16);
+        ((LinearLayout.LayoutParams) transport.getLayoutParams()).topMargin = over ? dp(2) : dp(16);
+        ((LinearLayout.LayoutParams) bottom.getLayoutParams()).topMargin = over ? 0 : dp(12);
+        restyleOverlay();
+        overlayShown = true;
+        for (View v : new View[] { deck, topBar, fullscreenButton }) { v.animate().cancel(); v.setAlpha(1f); }
+        // The deck's own height is not known in the new window until it has been laid out once (deckFit): no flash before.
+        if (over) { deckFitted = false; deck.setAlpha(0f); }
+        if (!m.hidesAllChrome() && !(stage == Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
+        if (!over) main.removeCallbacks(hideOverlay);
+        hidePosted = false;
+        artFrame.setBackground(null);
+        artFrame.invalidateOutline();
+        applyTheme();
+        render();
+    }
+
+    /**
+     * Over the picture (fullscreen) the deck and the top bar sit on a dark scrim: their ink is
+     * white with a soft shadow whatever the theme (VideoLayout.overlayInk), and the lone icons
+     * (close, the fullscreen button) get a soft dark glow behind them so no frame hides them.
+     * Outside it the theme's colors stand (applyTheme and render set them).
+     */
+    private void applyOverlayInk() {
+        if (deck == null) return;
+        boolean over = layoutMode.overlaysControls();
+        int ink = VideoLayout.overlayInk(layoutMode, theme.ink), muted = VideoLayout.overlayMuted(layoutMode, theme.inkMuted);
+        TextView[] texts = { elapsed, remaining, title, artistLine, albumLine, chapterLine, qualityLine, status, speedButton, targetLabel };
+        for (TextView t : texts) {
+            if (t == null) continue;
+            if (over) {
+                t.setTextColor(t == title || t == speedButton ? ink : muted);
+                t.setShadowLayer(dp(3), 0, dp(1), 0xcc000000);
+            } else t.setShadowLayer(0, 0, 0, 0);
+        }
+        ImageButton[] icons = { prev, next, leftEdge, rightEdge, queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, close, padToggle };
+        if (over) for (ImageButton b : icons) if (b != null) b.setImageTintList(ColorStateList.valueOf(ink));
+        if (over && targetIcon != null) { targetIcon.setImageTintList(ColorStateList.valueOf(muted)); targetCaret.setImageTintList(ColorStateList.valueOf(muted)); }
+        if (over && leftEdgeNumber != null) { leftEdgeNumber.setTextColor(ink); rightEdgeNumber.setTextColor(ink); }
+        // A soft dark glow (no pill) behind the lone icons, so they read over any frame.
+        android.graphics.drawable.Drawable glow = over ? glow() : null;
+        close.setBackground(glow);
+        if (fullscreenButton != null) fullscreenButton.setBackground(glow());
+        syncErrorInset();
+    }
+
+    private final View.OnLayoutChangeListener errInset = (v, l, t, r, b, ol, ot, or, ob) -> syncErrorInset();
+
+    private android.graphics.drawable.Drawable glow() {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        g.setGradientRadius(dp(30));
+        g.setColors(new int[] { 0x80000000, 0x40000000, 0x00000000 });
+        return g;
+    }
+
+    /** The error overlay's message and Try again stay clear of the deck laid over the bottom of the stage. */
+    private void syncErrorInset() {
+        int inset = VideoLayout.errorBottomInset(layoutMode, deck.getHeight());
+        if (videoError.getPaddingBottom() != inset) videoError.setPadding(0, 0, 0, inset);
+    }
+
+    /** The fade behind the overlaid deck and top bar, in the page's colors (again on a theme or uiMode change). */
+    private void restyleOverlay() {
+        boolean over = layoutMode.overlaysControls();
+        // A dark scrim over the picture whatever the theme: the ink over it is light (applyOverlayInk).
+        int fade = 0xd8000000;
+        deck.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, fade, fade }) : null);
+        deck.setPadding(0, over ? dp(24) : 0, 0, 0);
+        topBar.setBackground(over ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { fade, 0x00000000 }) : null);
+    }
+
+    private boolean deckFitted = true;
+
+    /** Fullscreen: the lines under the title and the status give way; the seek bar, title, transport and icons stay. */
+    private void compactDeck() {
+        for (TextView v : new TextView[] { artistLine, albumLine, chapterLine, qualityLine, status }) v.setVisibility(View.GONE);
+        // The deck's own height is what it pulls back out of the stage: keep it exact after any change.
+        deck.removeOnLayoutChangeListener(deckFit);
+        deck.removeOnLayoutChangeListener(errInset);
+        deck.addOnLayoutChangeListener(errInset);
+        deck.addOnLayoutChangeListener(deckFit);
+        LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deck.getLayoutParams();
+        if (deck.getHeight() > 0 && dlp.topMargin != -deck.getHeight()) deckFit.onLayoutChange(deck, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    /** The column was laid out in a new size while the controls overlay the picture: the player's height follows it. */
+    private final View.OnLayoutChangeListener colFit = (v, l, t, r, b, ol, ot, or, ob) -> {
+        if (!layoutMode.overlaysControls()) return;
+        LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) player.getLayoutParams();
+        int whole = VideoLayout.overlaidPlayerHeight(col.getHeight(), col.getPaddingTop(), col.getPaddingBottom());
+        if (whole > 0 && (plp.height != whole || plp.weight != 0)) {
+            plp.height = whole;
+            plp.weight = 0;
+            main.post(() -> player.setLayoutParams(plp));
+        }
+    };
+
+    private final View.OnLayoutChangeListener deckFit = (v, l, t, r, b, ol, ot, or, ob) -> {
+        if (!layoutMode.overlaysControls() || deck.getHeight() <= 0) return;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) deck.getLayoutParams();
+        if (lp.topMargin == -deck.getHeight()) { revealDeck(); return; }
+        lp.topMargin = -deck.getHeight();
+        main.post(() -> { deck.setLayoutParams(lp); revealDeck(); });
+    };
+
+    /** The deck is where it belongs: show it (it was held at alpha 0 until its first fit). */
+    private void revealDeck() {
+        if (deckFitted) return;
+        deckFitted = true;
+        if (overlayShown) deck.setAlpha(1f);
+    }
+
+    /** The corner button: only over a picture that is (or is about to be) there, in the window it is useful in. */
+    private void syncFullscreenButton(VideoStage.State vs) {
+        boolean show = VideoLayout.showsFullscreenButton(layoutMode, fullscreenFlag, vs, stage == Stage.ART);
+        fullscreenButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        boolean out = layoutMode == VideoLayout.Mode.LANDSCAPE_FULL;
+        fullscreenButton.setImageResource(out ? R.drawable.daylight_np_fullscreen_exit : R.drawable.daylight_np_fullscreen);
+        fullscreenButton.setContentDescription(out ? "Exit fullscreen" : "Fullscreen");
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) fullscreenButton.getLayoutParams();
+        int gravity = out ? Gravity.TOP | Gravity.END : Gravity.BOTTOM | Gravity.END;
+        int top = out ? dp(56) : 0;
+        if (lp.gravity != gravity || lp.topMargin != top) {
+            lp.gravity = gravity;
+            lp.topMargin = top;
+            fullscreenButton.setLayoutParams(lp);
+        }
+    }
+
+    private void toggleFullscreen() {
+        int[] size = videoSize();
+        VideoLayout.Toggle t = VideoLayout.toggle(isLandscape(), fullscreenFlag, size[0], size[1]);
+        note("player.fullscreen", "action", t.name().toLowerCase(Locale.ROOT));
+        switch (t) {
+            case ENTER_LANDSCAPE:
+                fullscreenFlag = true;
+                orientationAsked = VideoLayout.Request.LANDSCAPE;
+                setRequestedOrientation(FullscreenOrientation.onEnter(size[0], size[1]) == FullscreenOrientation.Lock.SENSOR_LANDSCAPE
+                        ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                break;
+            case EXIT_LANDSCAPE:
+                fullscreenFlag = false;
+                orientationAsked = VideoLayout.Request.PORTRAIT;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+                break;
+            case ENTER_PORTRAIT_FULL: fullscreenFlag = true; break;
+            default: fullscreenFlag = false;
+        }
+        applyLayout();
+    }
+
+    /** The video is gone: the landscape lock goes with it (a request is set a moment ago never; here it is long held). */
+    private void endFullscreenRequest() {
+        fullscreenFlag = false;
+        if (orientationAsked == VideoLayout.Request.LANDSCAPE) {
+            orientationAsked = VideoLayout.Request.NONE;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
+    }
+
+    /** The system bars out of the way while the picture has the window, back when it does not. */
+    @SuppressWarnings("deprecation")
+    private void hideSystemBars(boolean on) {
+        Window w = getWindow();
+        // The cutout mode stays DEFAULT: in landscape the system letterboxes the notch or camera hole, so the
+        // overlaid controls and the seek bar never sit under it (no cutout insets are read).
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController ic = w.getInsetsController();
+            if (ic == null) return;
+            if (on) {
+                ic.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                ic.hide(android.view.WindowInsets.Type.systemBars());
+            } else {
+                ic.show(android.view.WindowInsets.Type.systemBars());
+            }
+        } else {
+            View decor = w.getDecorView();
+            int hide = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(on ? flags | hide : flags & ~hide);
+        }
+    }
+
+    /** The overlaid controls: shown at once (a pause, a tap), hidden by themselves 3 s after the last touch while playing. */
+    private void setOverlayShown(boolean on) {
+        overlayShown = on;
+        for (View v : new View[] { deck, topBar, fullscreenButton }) {
+            v.animate().cancel();
+            if (on) {
+                v.setVisibility(v == fullscreenButton ? (videoStage.state() == VideoStage.State.HIDDEN ? View.GONE : View.VISIBLE) : View.VISIBLE);
+                v.animate().alpha(1f).setDuration(160).start();
+            } else {
+                v.animate().alpha(0f).setDuration(200).withEndAction(() -> { if (!overlayShown) v.setVisibility(View.INVISIBLE); }).start();
+            }
+        }
+        if (!on) main.removeCallbacks(hideOverlay);
+        hidePosted = false;
+        note("player.video-controls", "shown", on);
+    }
+
+    private boolean touchExploring() {
+        android.view.accessibility.AccessibilityManager am = (android.view.accessibility.AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
+        return am != null && am.isTouchExplorationEnabled();
+    }
+
+    private void armAutoHide(boolean reset) {
+        if (reset) { main.removeCallbacks(hideOverlay); hidePosted = false; }
+        if (hidePosted || !overlayShown || !VideoLayout.autoHides(layoutMode, active(controller), touchExploring(), touching)) return;
+        hidePosted = true;
+        main.postDelayed(hideOverlay, VideoLayout.AUTO_HIDE_MS);
+    }
+
+    /** Called every render: a pause brings the controls back and keeps them; playing arms the hide. */
+    private void syncOverlay() {
+        if (!layoutMode.overlaysControls()) return;
+        boolean playing = active(controller);
+        if (!playing) {
+            main.removeCallbacks(hideOverlay);
+            hidePosted = false;
+            if (!overlayShown) setOverlayShown(true);
+        } else {
+            armAutoHide(false);
+        }
+    }
+
+    /** The screen stays awake while a video plays in view (in front or in the small window), and sleeps otherwise. */
+    private void updateKeepScreenOn() {
+        boolean inView = started && (resumedNow || inPip);
+        boolean on = VideoLifecycle.keepsScreenOn(active(controller), videoStage.state() != VideoStage.State.HIDDEN, inView);
+        if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private boolean pipAllowed() {
+        return PipParams.allowed(android.os.Build.VERSION.SDK_INT, getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE));
+    }
+
+    private String videoBackground() { return VideoLifecycle.setting(getSharedPreferences(CrossfadeEngine.PREFS, MODE_PRIVATE).getString(VIDEO_BACKGROUND_KEY, "")); }
+
+    /** The home screen button, recents or a swipe up while a video plays: float it, pause it, or let the sound go on. */
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        VideoLifecycle.Leave what = VideoLifecycle.onLeave(videoBackground(), active(controller),
+                videoStage.state() != VideoStage.State.HIDDEN, pipAllowed());
+        note("player.leave", "does", what.name().toLowerCase(Locale.ROOT));
+        if (what == VideoLifecycle.Leave.PAUSE && can(Player.COMMAND_PLAY_PAUSE)) controller.pause();
+        else if (what == VideoLifecycle.Leave.PIP && !isInPictureInPictureModeSafe()) enterPip();
+    }
+
+    private void enterPip() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return;
+        if (stage != Stage.ART) setStage(Stage.ART);
+        if (padShown) showPad(false);
+        try {
+            if (!enterPictureInPictureMode(pipParams())) Log.i(TAG, "now playing: picture-in-picture refused");
+        } catch (RuntimeException refused) {
+            Log.w(TAG, "now playing: picture-in-picture failed: " + refused.getClass().getSimpleName());
+        }
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        inPip = isInPictureInPictureMode;
+        note("player.pip", "in", inPip);
+        if (inPip) {
+            // Android 12's auto-enter does not pass through enterPip(): whichever way it was entered, the window shows the picture.
+            net.kckern.daylight.shellkit.BottomSheet.dismissAll(this);
+            if (padShown) showPad(false);
+            if (stage != Stage.ART) setStage(Stage.ART);
+        }
+        applyLayout();
+        render();
+    }
+
+    /** What the PiP window's play/pause sends: handled by the receiver registered while this screen is started (not exported). */
+    private static final String ACTION_PIP = "net.kckern.daylight.cap.mediaservice.shell.PIP_PLAY_PAUSE";
+
+    private final android.content.BroadcastReceiver pipReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null || !ACTION_PIP.equals(intent.getAction())) return;
+            // Before Android 13 this receiver is exported: only the window's own action (it carries this process's token) counts.
+            if (!PipToken.accepts(PipToken.current(), intent.getStringExtra(PipToken.EXTRA))) return;
+            MediaController c = controller;
+            if (c == null || !c.isConnected()) return;
+            try {
+                if (active(c)) c.pause();
+                else { if (c.getPlaybackState() == Player.STATE_IDLE) c.prepare(); c.play(); }
+                note("player.pip-action");
+            } catch (RuntimeException ignored) { /* the window's button does nothing this time */ }
+        }
+    };
+    private boolean pipReceiverOn;
+
+    private void registerPipReceiver() {
+        if (pipReceiverOn || android.os.Build.VERSION.SDK_INT < 26) return;
+        android.content.IntentFilter f = new android.content.IntentFilter(ACTION_PIP);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pipReceiver, f);
+        pipReceiverOn = true;
+    }
+
+    private void unregisterPipReceiver() {
+        if (!pipReceiverOn) return;
+        pipReceiverOn = false;
+        try { unregisterReceiver(pipReceiver); } catch (RuntimeException gone) { /* already */ }
+    }
+
+    private boolean pipArmedNow() {
+        return PipParams.autoEnterArmed(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN,
+                stage == Stage.ART, padShown, pipAllowed(), android.os.Build.VERSION.SDK_INT);
+    }
+
+    private android.app.PictureInPictureParams pipParams() {
+        int[] size = videoSize();
+        MediaController c = controller;
+        float par = c == null ? 1f : c.getVideoSize().pixelWidthHeightRatio;
+        int[] r = PipParams.ratio(size[0], size[1], par);
+        boolean playing = active(c);
+        android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(r[0], r[1]));
+        List<android.app.RemoteAction> actions = new ArrayList<>();
+        try {
+            // A broadcast to this screen's own receiver (alive while it is in the window): no service to start in time.
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 41,
+                    new Intent(ACTION_PIP).setPackage(getPackageName()).putExtra(PipToken.EXTRA, PipToken.current()),
+                    android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            String label = PipParams.actionLabel(playing);
+            actions.add(new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,
+                    playing ? R.drawable.daylight_np_pause : R.drawable.daylight_np_play), label, label, pi));
+        } catch (RuntimeException none) { /* the window still shows the picture */ }
+        b.setActions(actions);
+        if (android.os.Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipArmedNow());
+        return b.build();
+    }
+
+    private boolean pipArmed;
+
+    /**
+     * Keeps the window's shape, its play/pause and Android 12's auto-enter in step with the player.
+     * Fresh params go out whenever the arming changes, so a video that stopped (or a stage or D-pad
+     * that would be the window) never leaves auto-enter armed.
+     */
+    private void updatePipParams() {
+        if (android.os.Build.VERSION.SDK_INT < 26 || !pipAllowed()) return;
+        boolean video = videoStage.state() != VideoStage.State.HIDDEN;
+        boolean armed = pipArmedNow();
+        if (!video && !inPip && !armed && !pipArmed) return;
+        int[] size = videoSize();
+        String key = size[0] + "x" + size[1] + "|" + active(controller) + "|" + armed + "|" + video;
+        if (key.equals(pipKey)) return;
+        pipKey = key;
+        pipArmed = armed;
+        try { setPictureInPictureParams(pipParams()); } catch (RuntimeException ignored) { /* the next render tries again */ }
     }
 
     private boolean can(int command) {
@@ -822,8 +1567,18 @@ public class NowPlayingActivity extends Activity {
         if (c == null || c.getMediaItemCount() == 0) return false;
         long d = c.getDuration();
         if (remote() && d == C.TIME_UNSET) return true;
-        return CarControls.longForm(NodeItems.listId(c.getCurrentMediaItem()), d);
+        // A video is never long-form audio: it is the third kind (see kind()).
+        return CarControls.longForm(isVideo(), NodeItems.listId(c.getCurrentMediaItem()), d);
     }
+
+    /** Whether the item playing is a video (the payload's flag, never its length). */
+    private boolean isVideo() {
+        MediaController c = controller;
+        return c != null && c.getMediaItemCount() > 0 && NodeItems.isVideo(c.getCurrentMediaItem());
+    }
+
+    /** "video", "spoken" or "music": what the controls and the keep row follow. */
+    private String kind() { return MediaKind.kindOf(isVideo(), longForm()); }
 
     /**
      * Next for a long item on this phone: the session withholds track skips there (a car's
@@ -847,6 +1602,274 @@ public class NowPlayingActivity extends Activity {
         else controller.seekToNext();
     }
 
+    // ── a shared video (the share sheet's hand-off) ──────────────────────────────
+
+    /** The run of the share this screen was opened for; null when none. */
+    private ShareRun share;
+    private final Runnable sharePoll = this::pollShare;
+    private boolean shareAsked;
+    private String shareMoveName = "";
+
+    private static final String SAVED_SHARE = "share.";
+
+    private static void stripShare(Intent intent) {
+        if (intent == null) return;
+        for (String name : new String[] { ShareHandoff.EXTRA_SHARE_JOB, ShareHandoff.EXTRA_SHARE_TARGET, ShareHandoff.EXTRA_SHARE_TITLE,
+                ShareHandoff.EXTRA_SHARE_ART, ShareHandoff.EXTRA_SHARE_CHANNEL, ShareHandoff.EXTRA_SHARE_DURATION_SEC }) intent.removeExtra(name);
+    }
+
+    /**
+     * The share sheet's hand-off, once: the extras are checked (ShareStart), removed so a
+     * reopen does not redo it, and the Starting frame, with the video's own title and cover,
+     * is up at once. False when the intent carries no share (or a forged one).
+     */
+    private boolean takeShare(Intent intent) {
+        if (intent == null || !intent.hasExtra(ShareHandoff.EXTRA_SHARE_JOB)) return false;
+        ShareStart s = ShareStart.of(intent.getStringExtra(ShareHandoff.EXTRA_SHARE_JOB), intent.getStringExtra(ShareHandoff.EXTRA_SHARE_TARGET),
+                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_TITLE), intent.getStringExtra(ShareHandoff.EXTRA_SHARE_ART),
+                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_CHANNEL), intent.getIntExtra(ShareHandoff.EXTRA_SHARE_DURATION_SEC, 0));
+        stripShare(intent);
+        if (s == null) {
+            note("share.refused");
+            return false;
+        }
+        note("share.taken", "to", s.onThisPhone() ? "phone" : "screen");
+        beginShare(s);
+        return true;
+    }
+
+    private void beginShare(ShareStart s) {
+        // What this phone knows of its share goes to the screen's own view of it: the cover and "channel · Provider".
+        if (!s.onThisPhone()) ScreenShareHint.put(s.contentId(), s.art, s.channel);
+        if (!s.onThisPhone()) shareIntent.ask(true);
+        main.removeCallbacks(sharePoll);
+        shareAsked = false;
+        // A play of the previous share still waiting for the controller must not start under this one.
+        playId = ShareRun.supersede(playId);
+        if (playId == null) { playVideo = false; playAt = -1; }
+        long now = SystemClock.elapsedRealtime();
+        share = new ShareRun(s, now);
+        if (!s.target.equals(target)) switchTo(s.target, nameOf(s.target), null);
+        showShareStart(now);
+        pollShare();
+    }
+
+    /** The Starting frame for the share as it stands: the video's face, the live line, never the previous item. */
+    private void showShareStart(long now) {
+        ShareRun run = share;
+        if (run == null) return;
+        Starting s = Starting.share(target, now, run.mediaId(), run.title(), run.channel(), run.art());
+        s.previousFromNote(NowPlayingNote.forTarget(target));
+        s.live(run.line(targetName));
+        failedStart = null;
+        starting = s;
+        frame = null;
+        NowPlayingNote.starting(target, targetName, s.title, s.subtitle, s.art, now, run.mediaId(), s.line(now, ""));
+        render();
+    }
+
+    private void pollShare() {
+        final ShareRun run = share;
+        if (run == null || !run.polling() || !started || shareAsked || io == null) return;
+        final String job = run.jobId();
+        // Read on the main thread: heldContentId() asks the MediaController, which throws off it (every playlist poll
+        // threw "wrong thread" on the io thread, read as "Can't reach home", and the hand-off gave up).
+        final String held = run.isPlaylist() ? heldContentId() : "";
+        shareAsked = true;
+        io.execute(() -> {
+            JSONObject reply = null;
+            try { reply = new JSONObject(media.shareStatus(job, held, 6000)); }
+            catch (Exception unreachable) { Log.w(TAG, "share status " + job + ": " + unreachable); /* the run counts it */ }
+            if (reply != null && !"ok".equals(reply.optString("result", ""))) Log.w(TAG, "share status " + job + ": " + reply.optString("result", "?"));
+            final JSONObject answer = reply;
+            main.post(() -> onShareReply(run, job, answer));
+        });
+    }
+
+    private void onShareReply(ShareRun run, String job, JSONObject reply) {
+        shareAsked = false;
+        if (share != run || !run.jobId().equals(job) || !started) return;
+        ShareRun.Step step = run.onReply(reply, SystemClock.elapsedRealtime(), heldContentId());
+        // What the status knew of the video (a title, a cover) fills a frame that lacked it.
+        Starting s = starting;
+        if (s != null && s.isShare() && !s.shareFailed()) {
+            if (!run.title().equals(s.title) || (s.art.isEmpty() && !run.art().isEmpty())) showShareStart(s.askedAt);
+            s = starting;
+            if (s != null) s.live(run.liveWords(targetName));
+        }
+        switch (step.act) {
+            case PLAY_HERE:
+                note("share.play-here", "state", run.state().kind.name());
+                refreshShareNote();
+                playId = run.mediaId();
+                playShuffle = false;
+                playVideo = false;
+                playAt = -1;
+                playPending();
+                break;
+            case SCREEN_PLAYING:
+                note("share.screen-handed");
+                run.onScreenHandOver();
+                if (starting != null && starting.isShare()) starting = null;
+                NowPlayingNote.abandonStart(target, run.mediaId());
+                break;
+            case FAILED:
+                note("share.failed", "code", run.failureCode());
+                showShareFailure(run.failureWords(targetName), run.actions());
+                break;
+            default:
+                refreshShareNote();
+        }
+        // Said once on ready and once on a failure, never on progress.
+        String said = run.takeAnnouncement(targetName);
+        if (!said.isEmpty() && root != null) root.announceForAccessibility(said);
+        render();
+        if (step.delayMs >= 0 && run.polling()) main.postDelayed(sharePoll, step.delayMs);
+    }
+
+    /** The content id the controller's player holds now ("" for none): a video already in it is never played again. */
+    private String heldContentId() {
+        MediaController c = controller;
+        MediaItem item = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        return item == null ? "" : item.mediaId;
+    }
+
+    private void refreshShareNote() {
+        Starting s = starting;
+        if (share == null || s == null || !s.isShare() || s.shareFailed()) return;
+        NowPlayingNote.starting(target, targetName, s.title, s.subtitle, s.art, SystemClock.elapsedRealtime(), share.mediaId(), s.line(0, ""));
+    }
+
+    /** The share cannot go on: the frame keeps the video and says why, with the ways on; the bar is not left "Starting…". */
+    private void showShareFailure(String words, ShareWords.Actions actions) {
+        ShareRun run = share;
+        if (run == null) return;
+        if (starting == null || !starting.isShare()) {
+            Starting s = Starting.share(target, SystemClock.elapsedRealtime(), run.mediaId(), run.title(), run.channel(), run.art());
+            starting = s;
+            frame = null;
+        }
+        starting.shareFailed(words, actions);
+        startShownFor = "";
+        NowPlayingNote.abandonStart(target, run.mediaId());
+    }
+
+    private void showShareFailureRows(Starting s) {
+        startList.addView(startHeading(s.shareWords()));
+        ShareWords.Actions actions = s.shareActions();
+        if (actions == ShareWords.Actions.RETRY_OR_MOVE) {
+            startList.addView(startRow(0, "Try again", s.title, "share.retry", () -> retryShare(null), s.art));
+            startList.addView(startRow(R.drawable.daylight_np_cast, "Play on another", "Pick this phone or a screen", "share.move", this::openTargets, null));
+        } else if (actions == ShareWords.Actions.CHECK_AGAIN) {
+            startList.addView(startRow(0, "Check again", s.title, "share.check", this::checkShareAgain, s.art));
+        } else {
+            startList.addView(startHeading(ShareWords.SHARE_AGAIN));
+        }
+    }
+
+    /** Home was silent or the fetch slow: ask again, with fresh budgets (no retry call). */
+    private void checkShareAgain() {
+        if (share == null) return;
+        share.checkAgain(SystemClock.elapsedRealtime());
+        note("share.check-again");
+        startShownFor = "";
+        showShareStart(SystemClock.elapsedRealtime());
+        pollShare();
+    }
+
+    /**
+     * Try the share again: on its own target ({@code to} null) or another ("phone" or a screen).
+     * A failed job answers a new job (poll that one); a live job is reused. Words for every refusal.
+     */
+    private void retryShare(String to) {
+        final ShareRun run = share;
+        if (run == null || io == null) return;
+        final String job = run.jobId();
+        note("share.retry", "move", to != null);
+        if (starting != null && starting.isShare()) {
+            starting.shareRetrying();
+            starting.live("Trying again…");
+            startShownFor = "";
+        }
+        render();
+        io.execute(() -> {
+            JSONObject reply;
+            try { reply = new JSONObject(media.shareRetry(job, to, 8000)); }
+            catch (Exception unreachable) { reply = null; }
+            final JSONObject answer = reply;
+            main.post(() -> onRetryReply(run, answer));
+        });
+    }
+
+    private void onRetryReply(ShareRun run, JSONObject reply) {
+        if (share != run) return;
+        String result = reply == null || !reply.optBoolean("ok", false) ? ShareWords.UNREACHABLE : reply.optString("result", "error");
+        // A reply with no target keeps the run's own.
+        String newTarget = reply == null ? null : ShareStart.targetOr(reply.optString("target", ""), run.target());
+        String newJob = reply == null ? "" : reply.optString("jobId", "");
+        if ("ok".equals(result) && newJob.matches("s[0-9a-f]{12}") && newTarget != null) {
+            long now = SystemClock.elapsedRealtime();
+            String was = target;
+            run.retried(newJob, newTarget, now, reply.optBoolean("reused", false));
+            if (!newTarget.equals(was)) {
+                String name = !shareMoveName.isEmpty() ? shareMoveName : nameOf(newTarget);
+                switchTo(newTarget, name, null);
+            }
+            shareMoveName = "";
+            showShareStart(now);
+            if (started) pollShare();
+            return;
+        }
+        shareMoveName = "";
+        boolean stale = "gone".equals(result);
+        if ("unsupported".equals(result)) ShareWords.noteRetryUnsupported();
+        // No retry route (this server): just the frame and where to go from here; never actions that answer "Can't retry from here".
+        String words = "unsupported".equals(result) ? ShareWords.SHARE_AGAIN : ShareWords.retryProblem(result);
+        showShareFailure(words, stale || !ShareWords.retryKeepsMove(result) ? ShareWords.Actions.NONE : ShareWords.Actions.RETRY_OR_MOVE);
+        render();
+        if (ShareWords.retryOpensPicker(result)) openTargets();
+    }
+
+    /** Leaving: stop asking and take the bar's "Starting…" away. The share goes on where it is, and is not cancelled. */
+    private void pauseShare() {
+        main.removeCallbacks(sharePoll);
+        shareAsked = false;
+        // The bar's "Starting…" goes whenever the share has not landed (also a play asked for but never made).
+        Starting s = starting;
+        if (share != null && s != null && s.isShare() && !s.shareFailed() && share.onStop()) NowPlayingNote.abandonStart(target, share.mediaId());
+    }
+
+    /** Back: ask again at once, with a fresh error streak, and put the bar's line back. */
+    private void resumeShare() {
+        if (share == null) return;
+        // A play that was asked for while the controller was not there never happened: ask again.
+        share.replayHere();
+        if (!share.polling()) return;
+        share.returned();
+        if (starting != null && starting.isShare() && !starting.shareFailed()) refreshShareNote();
+        pollShare();
+    }
+
+    private void saveShare(Bundle out) {
+        // Only a share still on its way is saved: a landed, handed-over or failed one is not replayed by a recreation.
+        // (A failed share's frame is not restored: its bar entry is already gone and the person can share again.)
+        if (share == null || !share.savable()) return;
+        out.putString(SAVED_SHARE + "job", share.jobId());
+        out.putString(SAVED_SHARE + "target", share.onThisPhone() ? "phone" : share.target());
+        out.putString(SAVED_SHARE + "title", share.savedTitle());
+        out.putString(SAVED_SHARE + "art", share.art());
+        out.putString(SAVED_SHARE + "channel", share.channel());
+    }
+
+    private void restoreShare(Bundle saved) {
+        ShareStart s = ShareStart.of(saved.getString(SAVED_SHARE + "job"), saved.getString(SAVED_SHARE + "target"),
+                saved.getString(SAVED_SHARE + "title"), saved.getString(SAVED_SHARE + "art"), saved.getString(SAVED_SHARE + "channel"), 0);
+        if (s == null || !s.target.equals(target)) return;
+        share = ShareRun.restore(s, SystemClock.elapsedRealtime());
+        if (starting == null || !starting.isShare()) showShareStart(SystemClock.elapsedRealtime());
+        else starting.live(share.line(targetName));
+    }
+
     /** Shows what an opening intent says was just tapped, from the first frame (see Starting). */
     private void takeStarting(Intent intent) {
         Starting s = Starting.from(intent, target, SystemClock.elapsedRealtime());
@@ -857,6 +1880,7 @@ public class NowPlayingActivity extends Activity {
         NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
         boolean play = intent.getBooleanExtra(Starting.EXTRA_PLAY, false);
         boolean shuffle = intent.getBooleanExtra(Starting.EXTRA_SHUFFLE, false);
+        s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
         frame = null;
         if (play && remote()) {
             // Play on a screen: the load is sent from here, and this screen shows it starting there.
@@ -876,6 +1900,9 @@ public class NowPlayingActivity extends Activity {
         if (play && !s.mediaId.isEmpty() && !remote()) {
             playId = s.mediaId;
             playShuffle = shuffle;
+            // Continue watching's resume and Play from the start: the flag and the place come with the tap.
+            playVideo = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
+            playAt = Starting.playAt(intent.hasExtra(Starting.EXTRA_AT), intent.getLongExtra(Starting.EXTRA_AT, -1));
             playPending();
         }
         render();
@@ -890,15 +1917,22 @@ public class NowPlayingActivity extends Activity {
         if (playId == null || remote() || c == null || !c.isConnected()) return;
         String id = playId;
         boolean shuffle = playShuffle;
+        boolean video = playVideo;
+        long at = playAt;
         playId = null;
+        playVideo = false;
+        playAt = -1;
         // What the player holds before this screen's own request is, by definition, the previous item.
         if (starting != null) {
             MediaItem held = c.getCurrentMediaItem();
             starting.notePrevious(held == null || isRequest(held.mediaId) ? "" : held.mediaId, starting.askedAt);
         }
+        // The shared video goes to the player now: its run is done (a recreation does not replay it).
+        if (share != null) share.onPlayIssued(id);
         Log.i(TAG, "now playing: starting the tapped item here" + (shuffle ? ", shuffled" : ""));
         note("player.play-here", "shuffle", shuffle);
-        c.setMediaItem(playRequest(id, shuffle));
+        if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
+        else c.setMediaItem(playRequest(id, shuffle, video));
         c.prepare();
         c.play();
     }
@@ -907,7 +1941,7 @@ public class NowPlayingActivity extends Activity {
      * Sends a start on a controller of its own, for a screen closed before its controller
      * connected: the tap is never dropped because the person went Back at once.
      */
-    private void handOff(String id, boolean shuffle) {
+    private void handOff(String id, boolean shuffle, boolean video, long at) {
         Log.i(TAG, "now playing closed before connecting: the start goes out anyway");
         try {
             Context app = getApplicationContext();
@@ -916,7 +1950,8 @@ public class NowPlayingActivity extends Activity {
             f.addListener(() -> {
                 try {
                     MediaController c = f.get();
-                    c.setMediaItem(playRequest(id, shuffle));
+                    if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
+                    else c.setMediaItem(playRequest(id, shuffle, video));
                     c.prepare();
                     c.play();
                     // The commands are sent; releasing the controller does not stop the session's player.
@@ -934,11 +1969,15 @@ public class NowPlayingActivity extends Activity {
      * A play request for {@code mediaId}. A shuffled list is asked of home shuffled (the
      * session reads the flag), never by shuffling the queue that is there first.
      */
-    static MediaItem playRequest(String mediaId, boolean shuffle) {
+    static MediaItem playRequest(String mediaId, boolean shuffle) { return playRequest(mediaId, shuffle, false); }
+
+    /** {@code video}: a Movies or Shows page's play, resolved as video (LibraryCallback.EXTRA_VIDEO); a video is never shuffled. */
+    static MediaItem playRequest(String mediaId, boolean shuffle, boolean video) {
         MediaItem.Builder b = new MediaItem.Builder().setMediaId(mediaId);
-        if (shuffle) {
+        if (shuffle || video) {
             Bundle extras = new Bundle();
-            extras.putBoolean(LibraryCallback.EXTRA_SHUFFLE, true);
+            if (shuffle && !video) extras.putBoolean(LibraryCallback.EXTRA_SHUFFLE, true);
+            if (video) extras.putBoolean(LibraryCallback.EXTRA_VIDEO, true);
             b.setRequestMetadata(new MediaItem.RequestMetadata.Builder().setExtras(extras).build());
         }
         return b.build();
@@ -1003,7 +2042,8 @@ public class NowPlayingActivity extends Activity {
         starting = new Starting(s.target, s.mediaId, s.title, s.subtitle, s.art, SystemClock.elapsedRealtime());
         starting.giveUpMs = PlayBudget.giveUpMs(PayloadReady.now(PayloadMedia.PORT).ready());
         starting.longForm = s.longForm;
-        controller.setMediaItem(new MediaItem.Builder().setMediaId(s.mediaId).build());
+        starting.video = s.video;
+        controller.setMediaItem(playRequest(s.mediaId, false, s.video));
         controller.prepare();
         controller.play();
         main.postDelayed(this::render, Starting.SLOW_MS + 50);
@@ -1011,18 +2051,49 @@ public class NowPlayingActivity extends Activity {
         render();
     }
 
-    private void render() {
+    /**
+     * A share on a screen has not landed while the screen shows its own intro: the job must be ready and the
+     * screen's position moving (ScreenShareLanding). Anything else lands as before.
+     */
+    private boolean screenShareMayLand(MediaController c, long nowMs) {
+        if (starting == null || !starting.isShare() || share == null || share.onThisPhone() || !remote()) return true;
+        // The share's landing is an intent (landed = the job ready and the screen's position moving): the Starting frame stays while it is open.
+        shareIntent.report(ScreenShareLanding.landed(true, share.state().kind, Math.max(0, c.getCurrentPosition()), share.readyFor(nowMs)),
+                nowMs, false, false, "");
+        return !shareIntent.isOpen();
+    }
+
+    /** The new target reports an item: the Play on… switch has arrived. */
+    private void reportTargetArrived(MediaController c, boolean hasItem, long nowMs) {
+        if (c != null && hasItem) targetIntent.report(targetName, nowMs, false, false, "");
+    }
+
+    /**
+     * Every caller renders through the guard: a render asked for from inside a render (a listener the render itself
+     * set off, tickPosition) is posted, never run inline (RenderLoop). render -> tickPosition -> render used to
+     * recurse until the stack overflowed.
+     */
+    private final RenderLoop renderLoop = new RenderLoop(new RenderLoop.Poster() {
+        @Override public void post(Runnable r) { main.post(r); }
+        @Override public void postDelayed(Runnable r, long ms) { main.postDelayed(r, ms); }
+    }, this::renderNow);
+
+    private void render() { renderLoop.render(); }
+
+    private void renderNow() {
         MediaController c = controller;
         MediaMetadata meta = c == null ? MediaMetadata.EMPTY : c.getMediaMetadata();
         boolean hasItem = c != null && c.getMediaItemCount() > 0;
         long nowMs = SystemClock.elapsedRealtime();
         if (starting != null && !starting.target.equals(target)) starting = null;
         notePrevious(c);
-        if (starting != null && hasItem && startedNow(c, meta)) {
+        if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta) && screenShareMayLand(c, nowMs)) {
             note("player.started", "ms", nowMs - starting.askedAt);
+            // The shared video has landed: its run is done (no replay on a recreation, no more polling).
+            if (starting.isShare() && share != null) { share.onLanded(); main.removeCallbacks(sharePoll); }
             starting = null;
         }
-        if (starting != null && c != null && c.getPlayerError() != null) starting.fail();
+        if (starting != null && !starting.isShare() && c != null && c.getPlayerError() != null) starting.fail();
         if (starting != null && starting.phase(nowMs) == Starting.Phase.FAILED) {
             // Back to what is really there (the old item, a screen's start panel), with the failure said under it.
             note("player.start-failed", "ms", nowMs - starting.askedAt);
@@ -1046,10 +2117,11 @@ public class NowPlayingActivity extends Activity {
             title.setTextColor(begun.title.isEmpty() ? theme.inkMuted : theme.ink);
             show(artistLine, sf.by);
             show(albumLine, null);
-            showStart("");
+            showStart(begun.shareFailed() ? "share-failed" : "");
             statusIsSleep = false;
-            String line = begun.title.isEmpty() && begun.phase(nowMs) == Starting.Phase.STARTING ? ""
+            String line = begun.shareFailed() ? begun.shareWords() : begun.title.isEmpty() && begun.phase(nowMs) == Starting.Phase.STARTING ? ""
                     : begun.line(nowMs, remote() ? targetName : "");
+            status.setTextColor(begun.shareFailed() ? theme.attention : theme.inkMuted);
             status.setText(line);
             status.setVisibility(line.isEmpty() ? View.INVISIBLE : View.VISIBLE);
             status.setContentDescription(line);
@@ -1111,8 +2183,16 @@ public class NowPlayingActivity extends Activity {
         if (!volumeLine.isEmpty()) line = volumeLine;
         else if (c == null) line = pending != null ? "Connecting…" : connectionLine;
         else if (remote()) line = remoteStatus;
-        else line = c.getPlayerError() != null ? errorLine() : "";
+        // A video's error is said once, on its stage (the overlay); music and the rest keep the line.
+        else line = c.getPlayerError() != null ? VideoErrors.lineBelow(videoStage.state(), errorLine()) : "";
         if (failedStart != null) line = failedStart.failedLine(remote() ? targetName : "");
+        // Local gaps (a seek on this phone) and a target switch speak here; a screen's own are in remoteStatus.
+        reportTargetArrived(c, hasItem, nowMs);
+        String gap = !remote() ? localSeek.line("This phone") : "";
+        if (gap.isEmpty()) gap = targetIntent.line(targetName);
+        if (!gap.isEmpty() && c != null && volumeLine.isEmpty()) line = gap;
+        seekCue(remote() ? remoteStatus : gap);
+        playCue(remote() ? remoteStatus : "");
         statusIsSleep = false;
         if (line.isEmpty() && !remote()) { line = SleepTimer.describeNow(); statusIsSleep = !line.isEmpty(); }
         // A kept track says where it plays from (the spec's offline mark).
@@ -1137,8 +2217,12 @@ public class NowPlayingActivity extends Activity {
         MediaController cc = controller;
         boolean chapterNext = !chapters.isEmpty() && !remote() && cc != null && chapters.nextStart(cc.getCurrentPosition()) >= 0;
         enable(next, canSkipNext() || chapterNext);
+        // A video's Next that cannot be pressed says so to TalkBack.
+        if (isVideo()) next.setContentDescription(TransportRow.forVideo(canSkipNext(), remote()).nextDescription);
 
-        boolean jumps = longForm();
+        // Spoken word and video seek (±30 s, speed); music shuffles. The kind decides, not the length.
+        MediaKind.Controls set = MediaKind.controls(kind());
+        boolean jumps = set.jumps;
         leftEdgeBox.setVisibility(jumps ? View.VISIBLE : View.INVISIBLE);
         rightEdgeBox.setVisibility(jumps ? View.VISIBLE : View.INVISIBLE);
         enable(leftEdgeBox, jumps && can(Player.COMMAND_SEEK_BACK));
@@ -1153,8 +2237,9 @@ public class NowPlayingActivity extends Activity {
         speedButton.setVisibility(jumps ? View.VISIBLE : View.GONE);
         speedButton.setText(LongForm.speedLabel(speed));
         speedButton.setTextColor(Math.abs(speed - 1f) > 0.001f ? theme.primary : theme.ink);
-        speedButton.setContentDescription("Speed " + LongForm.speedLabel(speed));
-        enable(speedButton, jumps && can(Player.COMMAND_SET_SPEED_AND_PITCH));
+        boolean speedOk = jumps && can(Player.COMMAND_SET_SPEED_AND_PITCH);
+        speedButton.setContentDescription(speedOk || !remote() ? "Speed " + LongForm.speedLabel(speed) : "Speed, not available on this screen");
+        enable(speedButton, speedOk);
         repeatButton.setImageResource(mode == Player.REPEAT_MODE_ONE ? R.drawable.daylight_np_repeat_one : R.drawable.daylight_np_repeat);
         toggle(repeatButton, mode != Player.REPEAT_MODE_OFF, hasItem && can(Player.COMMAND_SET_REPEAT_MODE),
                 mode == Player.REPEAT_MODE_ONE ? "Repeat one" : mode == Player.REPEAT_MODE_ALL ? "Repeat all" : "Repeat, off");
@@ -1166,9 +2251,8 @@ public class NowPlayingActivity extends Activity {
         // Lyrics to be had read as ink, not the muted grey of a toggle that is off.
         if (stage != Stage.LYRICS && !lyrics.isEmpty()) lyricsButton.setImageTintList(ColorStateList.valueOf(theme.ink));
         lyricsBadge.setText(lyrics.synced ? "Lyrics" : "Lyrics (text)");
-        lyricsBadge.setVisibility(hasItem && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
-        // A book, a talk or a course (MediaKind.SPOKEN): no repeat and no lyrics; speed, chapters, ±30 s and sleep stay.
-        MediaKind.Controls set = MediaKind.controls(jumps);
+        lyricsBadge.setVisibility(hasItem && Chrome.showsLyrics(kind()) && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
+        // A book, a talk, a course or a video: no repeat and no lyrics; speed, ±30 s and sleep stay.
         repeatButton.setVisibility(set.repeat ? View.VISIBLE : View.GONE);
         lyricsButton.setVisibility(set.lyrics ? View.VISIBLE : View.GONE);
         toggle(outputButton, remote(), true, "Play on: " + targetName);
@@ -1186,11 +2270,16 @@ public class NowPlayingActivity extends Activity {
         if (padShown && SystemClock.elapsedRealtime() >= padLineUntil) padStatus.setText(line);
 
         loadDetail(hasItem ? c.getCurrentMediaItem() : null);
-        art.setAlpha(1f);
-        renderArtwork(hasItem ? meta.artworkUri : null, hasItem);
+        if (!posterGone) art.setAlpha(1f);
+        renderArtwork(hasItem ? pickArt(meta) : null, hasItem);
+        syncVideoSurface();
+        renderVideoStage();
+        closePipWhenNothingToShow();
+        applyLayout();
         renderTargets();
         if (stage == Stage.QUEUE) fillQueue();
         tickPosition();
+        applyOverlayInk();
     }
 
     /**
@@ -1266,6 +2355,12 @@ public class NowPlayingActivity extends Activity {
 
     /** The title, set only when it changed (a reset restarts the marquee). */
     private void setNameLine(CharSequence text) {
+        int lines = TitleLines.titleMaxLines(isVideo());
+        if (title.getMaxLines() != lines) {
+            title.setSingleLine(lines == 1);
+            if (lines > 1) { title.setMaxLines(lines); title.setEllipsize(TextUtils.TruncateAt.END); }
+            else { title.setEllipsize(TextUtils.TruncateAt.MARQUEE); title.setSelected(true); }
+        }
         if (!TextUtils.equals(title.getText(), text)) title.setText(text);
     }
 
@@ -1294,9 +2389,9 @@ public class NowPlayingActivity extends Activity {
         return b;
     }
 
-    /** The quality line is music's: a book, talk or course has none (and keeps no space for it). */
+    /** The quality line is music's: a book, talk, course or video has none (and keeps no space for it). */
     private void showQuality() {
-        if (longForm()) { qualityLine.setText(""); qualityLine.setVisibility(View.GONE); return; }
+        if (!Chrome.showsQuality(kind())) { qualityLine.setText(""); qualityLine.setVisibility(View.GONE); return; }
         show(qualityLine, quality);
     }
 
@@ -1327,14 +2422,54 @@ public class NowPlayingActivity extends Activity {
         enable(b, enabled);
     }
 
+    /** The display-only frame for a playlist item that is not playing yet (ItemStartingFrame): it only reads, never sends. */
+    private final ItemStartingFrame itemFrame = new ItemStartingFrame();
+    private boolean itemAsked;
+    private long itemAskedAt;
+
+    private void updateItemFrame(MediaController c) {
+        if (c == null || c.getMediaItemCount() == 0 || c.getCurrentMediaItem() == null) { itemFrame.onPlayer(null, false, false, 0); return; }
+        boolean was = itemFrame.active();
+        boolean active = itemFrame.onPlayer(ItemStartingFrame.contentIdOf(c.getCurrentMediaItem().mediaId), c.isPlaying(),
+                c.getPlaybackState() == Player.STATE_BUFFERING, Math.max(0, c.getCurrentPosition()));
+        if (!active) { itemAsked = false; return; }
+        long now = SystemClock.elapsedRealtime();
+        // Ask for the item's job about once a second, one question at a time; nothing is sent to the player or the screen.
+        if (!itemAsked && io != null && now - itemAskedAt >= 1000 && itemFrame.mayAsk(now)) {
+            itemAsked = true;
+            itemAskedAt = now;
+            final String playlist = itemFrame.pollPlaylist(), held = itemFrame.heldContentId();
+            io.execute(() -> {
+                JSONObject reply = null;
+                try { reply = new JSONObject(media.shareStatus(playlist, held, 6000)); } catch (Exception unreachable) { /* the frame keeps its words */ }
+                final JSONObject answer = reply;
+                main.post(() -> { itemAsked = false; if (held.equals(itemFrame.heldContentId())) itemFrame.onReply(answer, SystemClock.elapsedRealtime()); });
+            });
+        }
+        String words = itemFrame.words(remote() ? targetName : "this phone");
+        if (!words.isEmpty()) {
+            status.setText(words);
+            status.setContentDescription(words);
+            status.setVisibility(View.VISIBLE);
+        }
+        wave.setFraction(itemFrame.fraction(), "");
+        if (!was) note("player.item-starting", "held", itemFrame.heldContentId());
+    }
+
     private void tickPosition() {
         main.removeCallbacks(ticker);
+        updateItemFrame(controller);
+        if (!FullscreenPill.withoutClock(VideoHeal.notice()).equals(lastHealNotice)) renderVideoStage();
         MediaController c = controller;
-        if (starting != null && c != null && c.getMediaItemCount() > 0 && startedNow(c, c.getMediaMetadata())) { render(); return; }
+        // Landing is the render's job, on the next frame: only when it would land (a share still waiting on its landing
+        // intent keeps the Starting frame and the 200 ms tick below, never a render per tick).
+        if (starting != null && c != null && c.getMediaItemCount() > 0 && startedNow(c, c.getMediaMetadata())
+                && screenShareMayLand(c, SystemClock.elapsedRealtime())) { renderLoop.postRender(); return; }
         if (starting != null) {
             // Nothing of the old item's time shows under the new title.
             wave.setEnabled(false);
-            wave.setFraction(0f, "");
+            // A share's bar follows the job's fetch (the screen's intro shows the same fraction).
+            wave.setFraction(starting.isShare() && share != null ? share.fraction() : 0f, "");
             elapsed.setText("");
             remaining.setText("");
             main.postDelayed(ticker, 200);
@@ -1356,7 +2491,7 @@ public class NowPlayingActivity extends Activity {
         // A sleep timer's line counts down with the clock, not only when the player says something.
         if (statusIsSleep) {
             String sleep = SleepTimer.describeNow();
-            if (sleep.isEmpty()) render();
+            if (sleep.isEmpty()) renderLoop.postRender();
             else if (!sleep.contentEquals(status.getText())) { status.setText(sleep); status.setContentDescription(sleep); }
         }
         long duration = c == null ? C.TIME_UNSET : c.getDuration();
@@ -1367,6 +2502,11 @@ public class NowPlayingActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         if (c != null) clock.report(Math.max(0, c.getCurrentPosition()), c.isPlaying(), now);
         long position = clock.at(now);
+        // A seek on this phone holds its place until the stream has caught up (an HLS seek may briefly report the old place).
+        if (!remote() && c != null) {
+            localSeek.report(Math.max(0, c.getCurrentPosition()), now, c.getPlaybackState() == Player.STATE_BUFFERING, false, "");
+            if (localSeek.isOpen()) position = localSeek.intent();
+        }
         if (known) position = Math.min(position, duration);
         wave.setEnabled(known && can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM));
         wave.setDurationMs(known ? duration : 0);
@@ -1403,7 +2543,11 @@ public class NowPlayingActivity extends Activity {
         quality = "";
         showQuality();
         lyrics = TrackDetail.Lyrics.NONE;
-        lyricsLoading = !id.isEmpty();
+        // A video has no waveform, quality line, lyrics or (yet) chapters: none of them is asked for.
+        final boolean startingVideo = starting != null && starting.video;
+        final boolean asksDetail = Chrome.asksDetail(kind(), startingVideo);
+        final boolean asksChapters = Chrome.asksChapters(kind(), startingVideo);
+        lyricsLoading = !id.isEmpty() && asksDetail;
         if (lyricsLoading && stage == Stage.LYRICS) lyricsView.setLoading("Loading lyrics…");
         else lyricsView.setLyrics(lyrics);
         chapters = Chapters.NONE;
@@ -1413,15 +2557,19 @@ public class NowPlayingActivity extends Activity {
         final long started = SystemClock.elapsedRealtime();
         MediaController mc0 = controller;
         long knownMs = NodeItems.durationMs(item, mc0 == null ? C.TIME_UNSET : mc0.getDuration());
-        boolean askChapters = !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
+        boolean askChapters = asksChapters && !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
+        if (!asksDetail) return;
         detail(forId, () -> {
-            JSONObject levels = ask(() -> media.trackLevels(forId, WAVE_SAMPLES, 8000));
+            final boolean[] cached = { false };
+            JSONObject levels = ask(() -> cachedAnswer(media.trackLevels(forId, WAVE_SAMPLES, 8000), cached));
             main.post(() -> {
                 if (!forId.equals(detailFor)) return;
                 wave.setSamples(TrackDetail.samples(levels));
                 quality = TrackDetail.quality(levels);
                 showQuality();
-                Log.i(TAG, "now playing detail: waveform in " + (SystemClock.elapsedRealtime() - started) + " ms");
+                // "(cached)": the preloader asked ahead and the payload answered from memory (DetailCache).
+                Log.i(TAG, "now playing detail: waveform in " + (SystemClock.elapsedRealtime() - started) + " ms"
+                        + (cached[0] ? " (cached)" : ""));
             });
         });
         // A long item's chapters (spec: ops:docs/superpowers/specs/2026-11-26-phone-audiobook-chapters.md).
@@ -1442,16 +2590,17 @@ public class NowPlayingActivity extends Activity {
             });
         });
         detail(forId, () -> {
-            JSONObject words = ask(() -> media.trackLyrics(forId, 10000));
+            final boolean[] cached = { false };
+            JSONObject words = ask(() -> cachedAnswer(media.trackLyrics(forId, 10000), cached));
             main.post(() -> {
                 if (!forId.equals(detailFor)) return;
                 lyrics = TrackDetail.lyrics(words);
                 lyricsLoading = false;
                 lyricsView.setLyrics(lyrics);
                 Log.i(TAG, "now playing detail: lyrics " + (lyrics.isEmpty() ? "none" : lyrics.synced ? "synced" : "plain")
-                        + " in " + (SystemClock.elapsedRealtime() - started) + " ms");
+                        + " in " + (SystemClock.elapsedRealtime() - started) + " ms" + (cached[0] ? " (cached)" : ""));
                 note("player.detail", "lyrics", lyrics.isEmpty() ? "none" : lyrics.synced ? "synced" : "plain",
-                        "chapters", askChapters, "ms", SystemClock.elapsedRealtime() - started);
+                        "chapters", askChapters, "ms", SystemClock.elapsedRealtime() - started, "cached", cached[0]);
                 render();
             });
         });
@@ -1465,6 +2614,12 @@ public class NowPlayingActivity extends Activity {
     }
 
     private interface Call { String run() throws Exception; }
+
+    /** {@code reply} as it came, noting in {@code flag} whether the payload answered it from memory. */
+    private static String cachedAnswer(String reply, boolean[] flag) {
+        try { flag[0] = new JSONObject(reply).optBoolean("cached", false); } catch (Exception unreadable) { /* not cached */ }
+        return reply;
+    }
 
     /** A payload answer, or null when it failed or had none. Missing detail is never an error on screen. */
     private static JSONObject ask(Call call) {
@@ -1485,15 +2640,18 @@ public class NowPlayingActivity extends Activity {
      * and the target's icon when nothing plays.
      */
     private void renderArtwork(Uri uri, boolean hasItem) {
-        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target;
+        boolean video = hasItem && isVideo();
+        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target + "|" + video;
         if (key.equals(shownArtwork)) return;
         shownArtwork = key;
         String url = uri == null ? "" : uri.toString();
+        remoteArtRatio = 0f;
         // A cover a list or the Play tab just showed is in memory: it draws in this frame (a
         // smaller copy first when that is all there is), and the full size replaces it.
         Bitmap seen = url.isEmpty() ? null : PlaylistArtwork.cachedAny(url, 900);
         if (seen != null) showArtwork(seen);
-        else placeholder(hasItem ? R.drawable.daylight_np_note : targetIcon(target));
+        else placeholder(!hasItem ? targetIcon(target)
+                : CoverFace.forItem(video, false) == CoverFace.Face.VIDEO_GLYPH ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video : R.drawable.daylight_np_note);
         if (uri == null) { setAccent(CoverColor.NONE, null); return; }
         if (seen != null && PlaylistArtwork.cached(url, 900) == seen) return;
         artIo.execute(() -> {
@@ -1518,7 +2676,13 @@ public class NowPlayingActivity extends Activity {
         // The box is square from the first draw and stays so (no jump when a picture
         // arrives): a square cover fills it; a video's wide still sits letterboxed in it.
         boolean wide = bitmap.getWidth() > bitmap.getHeight() * 1.2f;
-        art.setScaleType(wide ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+        boolean pictureArt = isVideo();
+        // A video's art is measured, then shown whole in a frame of its own shape (ArtFrame): never cropped.
+        art.setScaleType(pictureArt || wide ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+        if (pictureArt && remote()) {
+            remoteArtRatio = ArtFrame.ratio(true, bitmap.getWidth(), bitmap.getHeight());
+            artFrame.setRatio(remoteArtRatio);
+        }
         art.setImageBitmap(bitmap);
         setAccent(accent, soft);
     }
@@ -1763,6 +2927,10 @@ public class NowPlayingActivity extends Activity {
         if (!on) return;
         startList.removeAllViews();
         note("player.start-panel", "mode", mode);
+        if (mode.equals("share-failed") && starting != null) {
+            showShareFailureRows(starting);
+            return;
+        }
         if (mode.equals("off")) {
             startList.addView(startRow(R.drawable.daylight_np_cast, "Play on this phone instead",
                     "Pick another player, or turn " + targetName + " on", "start.local", () -> switchTo(LOCAL, "This phone", null), null));
@@ -1776,7 +2944,10 @@ public class NowPlayingActivity extends Activity {
             String[] last = radio.last();
             if (last != null && !last[0].isEmpty()) {
                 String what = last[1].isEmpty() ? "what played last" : last[1];
-                startList.addView(startRow(0, "Resume " + what, last[2], "start.resume",
+                // A video with no cover shows the video glyph (CoverFace), never a blank tile.
+                int glyph = CoverFace.forItem(radio.lastWasVideo(), !last[3].isEmpty()) == CoverFace.Face.VIDEO_GLYPH
+                        ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video : 0;
+                startList.addView(startRow(glyph, "Resume " + what, last[2], "start.resume",
                         () -> playHereNow(last[0], false, last[1], last[2], last[3], radio.lastWasLong()), last[3]));
             }
         }
@@ -1882,6 +3053,8 @@ public class NowPlayingActivity extends Activity {
         main.postDelayed(this::render, s.giveUpMs + 50);
         playId = mediaId;
         playShuffle = shuffle;
+        playVideo = false;
+        playAt = -1;
         playPending();
         render();
     }
@@ -1946,6 +3119,12 @@ public class NowPlayingActivity extends Activity {
         if (screens.isEmpty()) targets.addAll(cachedScreens(getSharedPreferences("daylight.home", MODE_PRIVATE).getString("screens", "")));
         TargetPicker.show(this, base, targets, target, screens.isEmpty() ? "" : screensProblem, media, main,
                 (id, label, snapshot) -> {
+                    // After a failed share the pick is where to try it again, not a switch of this screen.
+                    if (starting != null && starting.shareFailed() && share != null) {
+                        shareMoveName = label;
+                        retryShare(LOCAL.equals(id) ? "phone" : id);
+                        return;
+                    }
                     if (id.equals(target)) return;
                     // This phone to a screen while it plays: the screen gets the source; this queue stays, paused.
                     if (!remote() && !LOCAL.equals(id)) QueueVerbs.handOff(this, id, media);
@@ -1977,13 +3156,14 @@ public class NowPlayingActivity extends Activity {
         String cover = md != null && md.artworkUri != null ? md.artworkUri.toString() : "";
         org.json.JSONObject kept = !remote() && current != null && !current.mediaId.isEmpty() ? KeepStore.get(this).keptHolding(current.mediaId) : null;
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "NowPlaying")
-                .item(cover, longForm() ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK,
+                .item(cover, CoverFace.glyphKind(isVideo(), longForm() ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
                         name, remote() ? "On " + targetName : by, kept == null ? "" : net.kckern.daylight.shellkit.KeptIndex.describeNow(kept));
         if (!remote() && (any || SleepTimer.isSet())) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_timer, "Sleep timer", SleepTimer.isSet() ? SleepTimer.describeNow() : "", this::chooseSleep);
         if (!remote() && !chapters.isEmpty()) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_progress_bar, "Progress bar",
                 barMode() == BarScope.Mode.BOOK ? "Whole book" : "Chapter", this::chooseBarMode);
         // Keep on this phone: the collection now playing (its list, or the track's album).
-        if (!remote() && current != null && !current.mediaId.isEmpty()) {
+        // A video is never kept (it streams from home): no Keep row, and nothing that says why.
+        if (!remote() && current != null && !current.mediaId.isEmpty() && MediaKind.keepable(kind())) {
             if (kept == null) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_download, "Keep on this phone", () -> keepHere(current));
             else {
                 if (net.kckern.daylight.shellkit.KeptIndex.retryable(kept)) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Retry", () -> {
@@ -1994,7 +3174,7 @@ public class NowPlayingActivity extends Activity {
             }
         }
         // Crossfade between songs: this phone's player only (a screen decides its own).
-        if (!remote() && MediaKind.controls(longForm()).crossfade)
+        if (!remote() && MediaKind.controls(kind()).crossfade)
             sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_tune, "Crossfade", crossfadeLabel(crossfadeSeconds()), this::chooseCrossfade);
         if (can(Player.COMMAND_STOP) && any) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_stop, remote() ? "Stop on " + targetName : "Stop", this::stop);
         if (can(Player.COMMAND_CHANGE_MEDIA_ITEMS) && any) sheet.destructive(net.kckern.daylight.shellkit.R.drawable.daylight_ic_clear_all, "Clear queue", this::confirmClear);
@@ -2007,7 +3187,7 @@ public class NowPlayingActivity extends Activity {
 
     /** Keeps the collection {@code item} belongs to: its household list when it came from one, its album otherwise. */
     private void keepHere(MediaItem item) {
-        if (item == null) return;
+        if (item == null || !KeepRules.mayKeep(NodeItems.isVideo(item))) return;
         String list = NodeItems.listId(item);
         String id = list.contains(":") ? "c:" + list : "p:" + item.mediaId;
         note("download.keep.tap", "fromList", !list.isEmpty());
@@ -2033,13 +3213,36 @@ public class NowPlayingActivity extends Activity {
      */
     private void chooseSpeed() {
         if (controller == null) return;
-        SpeedSheet.show(this, speedButton, controller.getPlaybackParameters().speed, longForm(), s -> {
+        closeSpeedSheet();
+        SpeedSheet sheet = SpeedSheet.show(this, speedButton, controller.getPlaybackParameters().speed, speedScope(), s -> {
             if (controller == null) return;
             controller.setPlaybackSpeed(s);
             note("player.speed", "speed", s);
             main.postDelayed(this::render, 150);
         });
+        speedSheet = sheet;
+        sheet.onClose(() -> { if (speedSheet == sheet) speedSheet = null; });
     }
+
+    /** What the session remembers the speed for: nothing on a screen (it keeps no speed memory), else the video or the book. */
+    private SpeedSteps.Scope speedScope() {
+        if (remote()) return SpeedSteps.Scope.NONE;
+        if (isVideo()) return SpeedSteps.Scope.VIDEO;
+        return longForm() ? SpeedSteps.Scope.BOOK : SpeedSteps.Scope.NONE;
+    }
+
+    /**
+     * An open speed sheet shows the speed of the player and item it opened on; when either changes
+     * (another target, the next item) it closes rather than show a value that is no longer playing.
+     */
+    private void closeSpeedSheet() {
+        SpeedSheet s = speedSheet;
+        speedSheet = null;
+        if (s != null) s.dismiss();
+    }
+
+    /** The speed sheet open now, if any (closed when the player or item changes). */
+    private SpeedSheet speedSheet;
 
     private static final int[] SLEEP_MINUTES = { 0, 15, 30, 45, 60, SleepTimer.END_OF_ITEM };
 
@@ -2381,13 +3584,28 @@ public class NowPlayingActivity extends Activity {
 
         // No outer scroll: the stage takes the height the rows below leave, so lyrics and a
         // long queue scroll inside it and the transport never leaves the screen.
-        LinearLayout col = new LinearLayout(this);
+        blackout = new View(this);
+        blackout.setBackgroundColor(0xff000000);
+        blackout.setVisibility(View.GONE);
+        root.addView(blackout, new FrameLayout.LayoutParams(-1, -1));
+        col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(20), dp(4), dp(20), dp(12));
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        fsLayer = new FullscreenLayer(this, new FullscreenLayer.Host() {
+            @Override public MediaController controller() { return controller; }
+            @Override public void exit() { if (layoutMode == VideoLayout.Mode.LANDSCAPE_FULL) toggleFullscreen(); }
+            @Override public void openSettings() { openMore(); }
+            @Override public void openTargets() { NowPlayingActivity.this.openTargets(); }
+            @Override public boolean touchExploration() { return touchExploring(); }
+            @Override public boolean sheetOpen() { return net.kckern.daylight.shellkit.BottomSheet.anyOpen(NowPlayingActivity.this); }
+            @Override public void note(String event, String key, Object value) { NowPlayingActivity.this.note(event, key, value); }
+        });
+        root.addView(fsLayer, new FrameLayout.LayoutParams(-1, -1));
 
         // Top: close, where it plays, and the D-pad for a screen.
         LinearLayout top = new LinearLayout(this);
+        topBar = top;
         top.setGravity(Gravity.CENTER_VERTICAL);
         close = icon(R.drawable.daylight_np_expand, "Close", 0, () -> dismiss("chevron"));
         close.setOnClickListener(v -> dismiss("chevron"));
@@ -2415,6 +3633,11 @@ public class NowPlayingActivity extends Activity {
         padSlot.addView(padToggle, new FrameLayout.LayoutParams(-1, -1));
         top.addView(padSlot, new LinearLayout.LayoutParams(dp(48), dp(48)));
         col.addView(top);
+        // The top bar and the deck are drawn over the picture in fullscreen: nothing clips them, and they sit above it.
+        col.addOnLayoutChangeListener(colFit);
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
+        top.setElevation(dp(2));
 
         // The player, and in its place the D-pad when a screen is driven by hand.
         player = new LinearLayout(this);
@@ -2429,11 +3652,58 @@ public class NowPlayingActivity extends Activity {
         stageBox = new FrameLayout(this);
         stageBox.setMinimumHeight(dp(96));
         artFrame = new AspectFrame(this);
+        // The frame is clipped to its rounded corners, so the surface behind the cover never shows a square corner.
+        artFrame.setClipToOutline(true);
+        artFrame.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), layoutMode == VideoLayout.Mode.PORTRAIT_STAGE ? videoCorner : 0f);
+            }
+        });
         art = new ImageView(this);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setClipToOutline(true);
         art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // The picture, under the cover (the poster): a SurfaceView, never a TextureView. It is gone
+        // until a video is current here; the cover fades away when the first frame is drawn.
+        videoSurface = new android.view.SurfaceView(this);
+        videoSurface.setVisibility(View.GONE);
+        artFrame.addView(videoSurface, new FrameLayout.LayoutParams(-1, -1));
         artFrame.addView(art, new FrameLayout.LayoutParams(-1, -1));
+        videoSpinner = new android.widget.ProgressBar(this);
+        videoSpinner.setIndeterminate(true);
+        videoSpinner.setIndeterminateTintList(ColorStateList.valueOf(0xffffffff));
+        videoSpinner.setVisibility(View.GONE);
+        artFrame.addView(videoSpinner, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        videoError = new LinearLayout(this);
+        videoError.setOrientation(LinearLayout.VERTICAL);
+        videoError.setGravity(Gravity.CENTER);
+        videoError.setBackgroundColor(0xb0000000);
+        videoError.setVisibility(View.GONE);
+        errorWords = new TextView(this);
+        errorWords.setText("Couldn\u2019t play this video");
+        errorWords.setTextColor(0xffffffff);
+        errorWords.setGravity(Gravity.CENTER);
+        errorWords.setTextSize(16);
+        videoError.addView(errorWords);
+        errorRetry = new TextView(this);
+        errorRetry.setText("Try again");
+        errorRetry.setTextColor(0xffffffff);
+        errorRetry.setTypeface(errorRetry.getTypeface(), android.graphics.Typeface.BOLD);
+        errorRetry.setPaintFlags(errorRetry.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        errorRetry.setGravity(Gravity.CENTER);
+        errorRetry.setMinHeight(dp(48));
+        errorRetry.setMinWidth(dp(96));
+        errorRetry.setContentDescription("Try playing this video again");
+        errorRetry.setOnClickListener(v -> retryVideo());
+        UiTelemetry.tag(errorRetry, "video.retry");
+        videoError.addView(errorRetry);
+        artFrame.addView(videoError, new FrameLayout.LayoutParams(-1, -1));
+        fullscreenButton = icon(R.drawable.daylight_np_fullscreen, "Fullscreen", 0xffffffff, this::toggleFullscreen);
+        fullscreenButton.setVisibility(View.GONE);
+        UiTelemetry.tag(fullscreenButton, "video.fullscreen");
+        FrameLayout.LayoutParams fsLp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
+        fsLp.setMargins(0, 0, dp(2), dp(2));
+        artFrame.addView(fullscreenButton, fsLp);
         lyricsBadge = new TextView(this);
         lyricsBadge.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.daylight_np_lyrics, 0, 0, 0);
         lyricsBadge.setGravity(Gravity.CENTER_VERTICAL);
@@ -2502,6 +3772,9 @@ public class NowPlayingActivity extends Activity {
         deck = new LinearLayout(this);
         deck.setOrientation(LinearLayout.VERTICAL);
         player.addView(deck, new LinearLayout.LayoutParams(-1, -2));
+        deck.setElevation(dp(2));
+        player.setClipChildren(false);
+        player.setClipToPadding(false);
         // The seek bar is the track's loudness, with the times at its ends.
         LinearLayout seekRow = new LinearLayout(this);
         // The times sit level with the bars, below the scale's band when there is one.
@@ -2534,6 +3807,7 @@ public class NowPlayingActivity extends Activity {
                 setTimes(to, d, c.getPlaybackParameters().speed);
                 if (done && can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
                     note("player.scrub", "fromPct", Math.round(100f * c.getCurrentPosition() / d), "toPct", Math.round(100f * fraction));
+                    if (!remote()) localSeek.ask(to);
                     c.seekTo(to);
                     clock.reset();
                 }
@@ -2694,6 +3968,24 @@ public class NowPlayingActivity extends Activity {
         final float[] downX = new float[1];
         final long[] downAt = new long[1];
         v.setOnTouchListener((view, e) -> {
+            // A video's picture does not skip on a swipe (Chrome.swipeSkips): a tap dims or shows the controls.
+            if (videoStage.state() != VideoStage.State.HIDDEN && !Chrome.swipeSkips(MediaKind.VIDEO)) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX[0] = e.getRawX();
+                        downAt[0] = e.getEventTime();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (Math.abs(e.getRawX() - downX[0]) < dp(8) && e.getEventTime() - downAt[0] < 400) {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                            if (layoutMode.overlaysControls()) { setOverlayShown(!overlayShown); armAutoHide(true); }
+                            else setControlsDim(!controlsDim);
+                        }
+                        return true;
+                    default:
+                        return true;
+                }
+            }
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX[0] = e.getRawX();
@@ -2790,7 +4082,12 @@ public class NowPlayingActivity extends Activity {
         flags = t.dark ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         decor.setSystemUiVisibility(flags);
 
+        restyleOverlay();
         art.setBackground(t.round(t.tile, DaylightTheme.Radius.MEDIUM));
+        // Fully opaque over the cover and the poster (nothing shows through), rounded like them.
+        videoError.setBackground(t.round(0xff000000 | ThemeColors.mix(t.background, 0xff000000, 0.6), DaylightTheme.Radius.MEDIUM));
+        videoCorner = t.radius(DaylightTheme.Radius.MEDIUM);
+        artFrame.invalidateOutline();
         t.style(lyricsBadge, Type.LABEL, 0xffffffff, true);
         lyricsBadge.setBackground(t.pressable(DaylightTheme.round(0xa0000000, dp(18))));
         lyricsBadge.setCompoundDrawableTintList(ColorStateList.valueOf(0xffffffff));
@@ -2891,6 +4188,61 @@ public class NowPlayingActivity extends Activity {
             try { action.run(); } catch (RuntimeException e) { Log.w(TAG, "now playing: " + e.getClass().getSimpleName()); }
         });
         return b;
+    }
+
+    /** The intents of the controls this screen owns (the screen player holds the screen's own): a seek here, the target switch, a share's landing. */
+    private final net.kckern.daylight.cap.mediaservice.shell.Intent<Long> localSeek = PlayerIntents.seek(SystemClock::elapsedRealtime);
+    private final net.kckern.daylight.cap.mediaservice.shell.Intent<String> targetIntent = PlayerIntents.target(SystemClock::elapsedRealtime);
+    private final net.kckern.daylight.cap.mediaservice.shell.Intent<Boolean> shareIntent = PlayerIntents.shareLanding(SystemClock::elapsedRealtime, () -> share == null ? "" : share.line(targetName));
+    private String lastSeekLine = "";
+    private android.animation.ValueAnimator playRing;
+    private android.graphics.drawable.RotateDrawable ring;
+
+    /** The play/pause button's ring: a dashed circle that turns while a play or pause gap is open (PlayCue). */
+    private void playCue(String line) {
+        boolean spin = PlayCue.spins(line);
+        if (spin && playRing == null) {
+            android.graphics.drawable.GradientDrawable dash = new android.graphics.drawable.GradientDrawable();
+            dash.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dash.setStroke(dp(3), 0xccffffff, dp(6), dp(6));
+            dash.setColor(0);
+            ring = new android.graphics.drawable.RotateDrawable();
+            ring.setDrawable(dash);
+            ring.setFromDegrees(0);
+            ring.setToDegrees(360);
+            playPause.setForeground(ring);
+            playRing = android.animation.ValueAnimator.ofInt(0, 10000);
+            playRing.setDuration(1200);
+            playRing.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            playRing.setInterpolator(new android.view.animation.LinearInterpolator());
+            playRing.addUpdateListener(a -> { if (ring != null) ring.setLevel((Integer) a.getAnimatedValue()); });
+            playRing.start();
+        } else if (!spin && playRing != null) {
+            playRing.cancel();
+            playRing = null;
+            ring = null;
+            playPause.setForeground(null);
+        }
+    }
+    private android.animation.ObjectAnimator seekPulse;
+
+    /** A seek held on a screen (PendingSeek): the elapsed time pulses softly and TalkBack hears the target once. */
+    private void seekCue(String line) {
+        boolean seeking = SeekCue.seeking(line);
+        if (seeking && seekPulse == null) {
+            seekPulse = android.animation.ObjectAnimator.ofFloat(elapsed, View.ALPHA, 1f, 0.35f);
+            seekPulse.setDuration(600);
+            seekPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            seekPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            seekPulse.start();
+        } else if (!seeking && seekPulse != null) {
+            seekPulse.cancel();
+            seekPulse = null;
+            elapsed.setAlpha(1f);
+        }
+        String say = SeekCue.announcement(lastSeekLine, line);
+        lastSeekLine = line == null ? "" : line;
+        if (say != null) wave.announceForAccessibility(say);
     }
 
     private static void enable(View v, boolean on) {

@@ -106,6 +106,11 @@ final class ScreenCommands {
         return with(base(device, "repeat"), "mode", word);
     }
 
+    /** Playback speed on the screen: {@code transport} action {@code rate}, 0.5 to 2.0 in steps of 0.05. */
+    static JSONObject rate(String device, float value) {
+        return transport(device, "rate", Math.max(0.5, Math.min(2.0, Math.round(value * 20) / 20.0)));
+    }
+
     static JSONObject volume(String device, int level) {
         return with(base(device, "volume"), "level", Math.max(0, Math.min(100, level)));
     }
@@ -136,6 +141,28 @@ final class ScreenCommands {
             default: return false;
         }
     }
+
+    /** Which control a command was for ("play", "seek", "item", "volume", "queue"), so its reply can acknowledge that control's intent; "" for others. */
+    static String controlOf(JSONObject request) {
+        if (request == null) return "";
+        String command = request.optString("command", "");
+        switch (command) {
+            case "volume": return "volume";
+            case "queue": return "jump".equals(request.optString("queueOp", "")) ? "item" : "queue";
+            case "transport": {
+                String action = request.optString("action", "");
+                if ("play".equals(action) || "pause".equals(action)) return "play";
+                if ("seekAbs".equals(action) || "seekRel".equals(action)) return "seek";
+                if ("skipNext".equals(action) || "skipPrev".equals(action)) return "item";
+                if ("rate".equals(action)) return "speed";
+                return "";
+            }
+            default: return "";
+        }
+    }
+
+    /** Whether a command's reply says the screen took it (the backend answers 200 when the screen has acked it). */
+    static boolean acked(JSONObject reply) { return reply != null && reply.optBoolean("ok", false) && reply.optInt("status", 0) == 200; }
 
     private static JSONObject transport(String device, String action) {
         return with(base(device, "transport"), "action", action);

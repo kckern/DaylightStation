@@ -4,7 +4,7 @@ id: phone
 package: net.kckern.daylight.phone
 # The name Android shows for the app: the launcher, Settings, the share sheet, the
 # notification group and the car. The app's own screens never name a brand.
-label: Home
+label: Daylight
 android: { minSdk: 26, targetSdk: 33 }
 abis: []
 # bind: none. A phone joins networks outside the house, and every app installed on it can
@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 214, versionName: "0.1-phone.214" }
+shell: { versionCode: 275, versionName: "0.1-phone.275" }
 # The household site's host, so an https link to it (in a relayed push, say) can open in
 # the app. Private: resolved from `placeholders:` when this device's manifest is built.
 appLinks: { host: "{phone_link_host}" }
@@ -61,11 +61,13 @@ defaults:
   # would replace the default of its slot.
   #
   #
-  # Shares from other apps (the share sheet, ShareActivity) go to the destinations whose id
-  # is "share" or starts with "share-", in slot order; the first is the big button. Each is a
-  # text route of the backend's share router: one per screen in the household's share/config.yml.
-  input.dest.6: "share-livingroom-tv|Living room TV|text|/api/v1/share/to/livingroom-tv/text"
-  input.dest.7: "share-office-tv|Office|text|/api/v1/share/to/office-tv/text"
+  # Shares from other apps (the share sheet, ShareActivity). Where a share may go is NOT listed
+  # here: the sheet asks the household's share router (and the screens that are on) every time
+  # it opens, and keeps the last list for offline. This one line is the fallback for a first
+  # run with no answer and no cached list: it sends to the household's default target, and
+  # the backend's own routing decides what plays. Each live target is a destination named
+  # "share-<target id>"; its route (/api/v1/share/to/<target id>/text) is made, not set.
+  input.dest.6: "share|Share|text|/api/v1/share/text"
   # One-tap actions, defined once here and shown as launcher shortcuts, tiles and the
   # widget. Each is "id|label|icon|target"; a target is input:<voice|text|photo>:<destination id>,
   # open:/page, bookmark:<id>, media:<content id> or api:/api/... (an empty POST to that
@@ -116,6 +118,22 @@ defaults:
   # Crossfade between songs (music only; never inside an album played in order, never for
   # books or talks), seconds; 0 is off. The person's choice in Now playing's menu wins.
   media.crossfadeSec: 4
+  # Leaving Now playing (home, recents) while a video plays: pip floats it in a small
+  # window, pause pauses it, audio lets the sound go on with no picture. Where the phone
+  # cannot float it, pip pauses.
+  media.videoBackground: pip
+  # The queue prepared ahead while something plays (covers, the start of the sound), so Next
+  # and a track change need no trip home. Music: this many tracks ahead, whole files when
+  # small. A book or talk: only the next part, its first minutes. A video: the next item's
+  # first seconds (never a Plex HLS stream, whose opening starts a transcode at home). One
+  # cache of at most preloadCacheMb, least recently used out; kept items are never in it.
+  # On metered data: full (as on Wi-Fi), lean (starts only) or covers (no media); the data
+  # saver, low storage and low battery shrink it whatever this says.
+  media.preloadMusic: 5
+  media.preloadLongFormMin: 3
+  media.preloadVideoSec: 30
+  media.preloadCacheMb: 512
+  media.preloadMetered: full
   # The apps that may connect to the media session beside this app and the system (a
   # car, an assistant): "package=sha256 of its signing certificate", comma-separated.
   # Signer verified on the Play-installed Android Auto app. The package must also

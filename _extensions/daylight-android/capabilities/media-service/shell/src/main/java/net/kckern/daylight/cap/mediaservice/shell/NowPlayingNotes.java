@@ -57,7 +57,8 @@ final class NowPlayingNotes {
                         return q != null && token instanceof StopUndo && q.restoreStopped((StopUndo<MediaItem>) token);
                     }
                 }, false, "", item == null ? "" : item.mediaId,
-                item == null ? "" : listOf(NodeItems.listId(item), item.localConfiguration == null ? null : item.localConfiguration.tag));
+                item == null ? "" : listOf(NodeItems.listId(item), item.localConfiguration == null ? null : item.localConfiguration.tag),
+                NodeItems.isVideo(item));
     }
 
     /**

@@ -25,7 +25,9 @@ final class MediaKind {
 
     enum Tap { PLAY_FROM_HERE, OPEN, NONE }
 
-    enum RowAction { PLAY_NEXT, ADD_TO_QUEUE, GO_TO_ALBUM, GO_TO_ARTIST, KEEP_TRACK, KEEP_ALBUM, PLAY_FROM_HERE, MARK_FINISHED_UP_TO_HERE, MARK_WATCHED, MARK_UNWATCHED }
+    enum RowAction { PLAY_NEXT, ADD_TO_QUEUE, GO_TO_ALBUM, GO_TO_ARTIST, KEEP_TRACK, KEEP_ALBUM, PLAY_FROM_HERE, MARK_FINISHED_UP_TO_HERE, MARK_WATCHED, MARK_UNWATCHED,
+        /** A video row's sheet (Phase B1): the verbs a film or an episode has that a track does not. */
+        PLAY, PLAY_ON, PLAY_FROM_START }
 
     static final int MAX_SECONDARY = 4;
 
@@ -78,6 +80,13 @@ final class MediaKind {
                         started ? Arrays.asList(Action.PLAY_FROM_START, Action.MARK_FINISHED) : Collections.singletonList(Action.MARK_FINISHED));
             case "series":
                 return new ActionSet(Action.RESUME, Arrays.asList(Action.PLAY_ON, Action.KEEP), Collections.emptyList());
+            // A film or an episode: play or resume, on this phone or a screen; never shuffled, never kept (D6).
+            case "movie": case "episode":
+                return new ActionSet(started ? Action.RESUME : Action.PLAY, Collections.singletonList(Action.PLAY_ON),
+                        started ? Arrays.asList(Action.PLAY_FROM_START, Action.MARK_FINISHED) : Collections.singletonList(Action.MARK_FINISHED));
+            // A show or a season plays its queue in order (the backend's: unwatched first).
+            case "show": case "season":
+                return new ActionSet(Action.PLAY, Collections.singletonList(Action.PLAY_ON), Collections.emptyList());
             default:
                 return NONE;
         }
@@ -87,6 +96,7 @@ final class MediaKind {
     static boolean detail(String kind) {
         switch (normal(kind)) {
             case "album": case "playlist": case "station": case "artist": case "author": case "speaker": case "book": case "series":
+            case "movie": case "show": case "season": case "episode":
                 return true;
             default:
                 return false;
@@ -116,8 +126,38 @@ final class MediaKind {
         }
     }
 
+    /** A video page's kind, or a video library's (Movies, Shows): never music, never spoken word. */
+    static boolean isVideo(String kind) {
+        switch (normal(kind)) {
+            case "movie": case "show": case "season": case "episode": case "library-movies": case "library-shows": return true;
+            default: return false;
+        }
+    }
+
+    /** A video row's ⋮ / long-press sheet: play, queue, play on a screen, mark; never Shuffle or Keep (D6). */
+    static List<RowAction> videoRowMenu(String rowKind) {
+        switch (normal(rowKind)) {
+            case "movie": case "episode":
+                return Arrays.asList(RowAction.PLAY, RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON,
+                        RowAction.PLAY_FROM_START, RowAction.MARK_WATCHED, RowAction.MARK_UNWATCHED);
+            case "show": case "season":
+                return Arrays.asList(RowAction.PLAY, RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON);
+            default:
+                return Collections.emptyList();
+        }
+    }
+
+    /** A video row's tap: its page (the page has Play), whatever the kind. */
+    static Tap videoTap(String rowKind) {
+        return isVideo(rowKind) ? Tap.OPEN : Tap.NONE;
+    }
+
     /** Whether a station's page lists its tracks: it does not (they are sequenced at home). */
-    static boolean listsRows(String kind) { return !"station".equals(normal(kind)); }
+    static boolean listsRows(String kind) {
+        String k = normal(kind);
+        // A film's or an episode's page is about the one thing; a station's songs are sequenced at home.
+        return !"station".equals(k) && !"movie".equals(k) && !"episode".equals(k);
+    }
 
     /** A row's tap on a page of {@code pageKind}. */
     static Tap rowTap(String pageKind, boolean rowBrowsable, boolean rowPlayable) {
@@ -148,20 +188,40 @@ final class MediaKind {
                 : Collections.emptyList();
     }
 
-    /** Now playing's controls: music has shuffle, repeat, lyrics and crossfade; spoken word has speed, chapters and ±30 s instead. */
+    /** The three kinds of what is playing: the video flag decides the third, never a length. */
+    static final String MUSIC = "music", SPOKEN = "spoken", VIDEO = "video";
+
+    /** What is playing: a video (by the payload's flag, whatever its length or resumability), else spoken word, else music. */
+    static String kindOf(boolean video, boolean longForm) {
+        return video ? VIDEO : longForm ? SPOKEN : MUSIC;
+    }
+
+    /** Kinds held in their own order (no shuffle, no repeat-all, no radio): spoken word and video. */
+    static boolean keepsOrder(String kind) { return SPOKEN.equals(kind) || VIDEO.equals(kind); }
+
+    /** Whether an item of this kind may be kept on the phone: a video is never kept (it streams from home). */
+    static boolean keepable(String kind) { return !VIDEO.equals(kind); }
+
+    /**
+     * Now playing's controls: music has shuffle, repeat, lyrics and crossfade; spoken word and
+     * video have speed and jumps instead (a video has no chapters or lyrics, and a film is not
+     * shuffled, repeated or crossfaded).
+     */
     static final class Controls {
         final boolean shuffle, repeat, lyrics, crossfade, speed, jumps;
-        Controls(boolean spoken) {
-            shuffle = !spoken;
-            repeat = !spoken;
-            lyrics = !spoken;
-            crossfade = !spoken;
-            speed = spoken;
-            jumps = spoken;
+        Controls(boolean seeks) {
+            shuffle = !seeks;
+            repeat = !seeks;
+            lyrics = !seeks;
+            crossfade = !seeks;
+            speed = seeks;
+            jumps = seeks;
         }
     }
 
     static Controls controls(boolean spoken) { return new Controls(spoken); }
+
+    static Controls controls(String kind) { return new Controls(!MUSIC.equals(kind)); }
 
     /** What a row opened from a level is: a library's authors or artists, their books or albums, a list source's playlists. */
     static String childKind(String parentKind, String id) {
@@ -173,6 +233,10 @@ final class MediaKind {
             case "library-books": return "author";
             case "library-talks": return "speaker";
             case "library": return "artist";
+            case "library-movies": return "movie";
+            case "library-shows": return "show";
+            case "show": return "season";
+            case "season": return "episode";
             case "author": return "book";
             case "speaker": return "series";
             case "artist": return "album";
@@ -188,6 +252,10 @@ final class MediaKind {
             case "speaker": what = "speaker"; break;
             case "book": what = "book"; break;
             case "series": what = "course"; break;
+            case "movie": what = "film"; break;
+            case "show": what = "show"; break;
+            case "season": what = "season"; break;
+            case "episode": what = "episode"; break;
             case "artist": what = "artist"; break;
             case "playlist": case "station": what = "playlist"; break;
             default: what = "album";

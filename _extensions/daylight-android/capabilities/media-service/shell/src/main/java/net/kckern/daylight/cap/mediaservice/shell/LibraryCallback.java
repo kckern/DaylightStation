@@ -55,6 +55,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * never shuffled or unshuffled in front of the person first.
      */
     static final String EXTRA_SHUFFLE = "daylight.shuffle";
+    /** A play request from a Movies or Shows page: resolved as video (the payload asks for the unfiltered queue). */
+    static final String EXTRA_VIDEO = "daylight.video";
     /** The track-alone question of a first tap (FirstTap), apart from the list's. */
     private final ExecutorService firstIo = java.util.concurrent.Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "Daylight-media-first");
@@ -99,6 +101,10 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         if (command == androidx.media3.common.Player.COMMAND_PLAY_PAUSE
                 || command == androidx.media3.common.Player.COMMAND_STOP
                 || command == androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS) cancelHandoff.run();
+        // D3: a video is current and this is a car: its play, pause and seeks are not taken.
+        if (CarPolicy.refusesCommand(isCar(controller), NodeItems.isVideo(session.getPlayer().getCurrentMediaItem()), command)) {
+            return SessionResult.RESULT_ERROR_NOT_SUPPORTED;
+        }
         return MediaLibrarySession.Callback.super.onPlayerCommandRequest(session, controller, command);
     }
 
@@ -133,6 +139,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             // digest: what the owner adds to media.controllerPins to allow a car.
             Log.w(TAG, decision.logLine(String.valueOf(controller.getPackageName())));
             return MediaSession.ConnectionResult.reject();
+        }
+        // D3: a video already playing is not for a car: paused at connect, and its transport refused below.
+        if (CarPolicy.pausesOnConnect(isCar(controller), NodeItems.isVideo(session.getPlayer().getCurrentMediaItem()))) {
+            session.getPlayer().pause();
+            Log.i(TAG, "a car connected while a video plays: paused");
         }
         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands())
@@ -321,7 +332,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         final SettableFuture<List<MediaItem>> future = SettableFuture.create();
         try {
             io.execute(() -> {
-                try { future.set(NodeItems.tracks(resolve(requested, C.INDEX_UNSET, C.TIME_UNSET).tracks)); }
+                try { future.set(NodeItems.tracks(forController(controller, resolve(requested, C.INDEX_UNSET, C.TIME_UNSET)).tracks)); }
                 catch (Throwable e) { future.setException(failure(e)); abandon(requested); }
             });
         } catch (RuntimeException stopping) {
@@ -339,6 +350,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         final SettableFuture<MediaSession.MediaItemsWithStartPosition> future = SettableFuture.create();
         final Boolean order = orderAsked(requested);
         final boolean shuffle = Boolean.TRUE.equals(order);
+        final boolean video = videoAsked(requested);
+        final long began = android.os.SystemClock.elapsedRealtime();
         List<String> ids = new ArrayList<>(), queries = new ArrayList<>();
         for (MediaItem item : requested) {
             ids.add(item.mediaId);
@@ -356,14 +369,14 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 if (p instanceof QueuePlayer) ((QueuePlayer) p).showStarting(requested.get(0));
             });
         }
-        if (!shuffle && FirstTap.races(ids, queries, startPositionMs)) {
-            race(session, ids.get(0), order != null, requested, future);
+        if (!shuffle && !video && FirstTap.races(ids, queries, startPositionMs)) {
+            race(session, ids.get(0), order != null, requested, future, isCar(controller));
             return future;
         }
         try {
             io.execute(() -> {
                 try {
-                    TrackAnswer r = resolve(requested, startIndex, startPositionMs, shuffle);
+                    TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle, video));
                     long defaultPosition = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
                     long position = r.selectionResolved && startPositionMs >= 0 ? startPositionMs : defaultPosition;
                     // The start item carries the source's name to the queue (QueueTag).
@@ -371,7 +384,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                             QueueTag.tag(NodeItems.tracks(r.tracks), r.startIndex, requested, shuffle), r.startIndex, position),
                             order != null);
                 } catch (Throwable e) {
-                    refused(session, future, e, requested);
+                    refused(session, future, e, requested, began);
                 }
             });
         } catch (RuntimeException stopping) {
@@ -387,6 +400,14 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         MediaItem.RequestMetadata m = requested.get(0).requestMetadata;
         Bundle extras = m == null ? null : m.extras;
         return extras == null || !extras.containsKey(EXTRA_SHUFFLE) ? null : extras.getBoolean(EXTRA_SHUFFLE);
+    }
+
+    /** Whether one of this app's pages asked for video (EXTRA_VIDEO): the explicit flag, never a guess from an id. */
+    static boolean videoAsked(List<MediaItem> requested) {
+        if (requested == null || requested.size() != 1) return false;
+        MediaItem.RequestMetadata m = requested.get(0).requestMetadata;
+        Bundle extras = m == null ? null : m.extras;
+        return extras != null && extras.getBoolean(EXTRA_VIDEO, false);
     }
 
     /** Hands the queue over; when the order was chosen, the player's shuffle goes off in the same step. */
@@ -421,6 +442,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     }
 
     private void refused(MediaSession session, SettableFuture<?> future, Throwable e, List<MediaItem> requested) {
+        refused(session, future, e, requested, 0);
+    }
+
+    /** {@code beganAt}: when this request began (0 = unknown: the failure is then always said, as before). */
+    private void refused(MediaSession session, SettableFuture<?> future, Throwable e, List<MediaItem> requested, long beganAt) {
         future.setException(failure(e));
         main.post(() -> {
             androidx.media3.common.Player p = session.getPlayer();
@@ -433,8 +459,17 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         // With the payload's code (unreachable, backend_refused, not_found...), so the line says why.
         String code = e instanceof BrowseAnswer.Failed && e.getMessage() != null ? e.getMessage().trim()
                 : e instanceof net.kckern.daylight.api.PayloadPort.NotReadyException ? "starting" : "";
-        SessionExtras.putLongAndString(session, Starting.EXTRA_REFUSED_AT, android.os.SystemClock.elapsedRealtime(),
-                Starting.EXTRA_REFUSED_WHY, code);
+        final String asked = requested == null || requested.isEmpty() ? "" : requested.get(0).mediaId;
+        final String why = code;
+        main.post(() -> {
+            // First answer wins: not said when the same start was answered since, or the player already holds it.
+            MediaItem held;
+            try { held = session.getPlayer().getCurrentMediaItem(); } catch (RuntimeException released) { return; }
+            boolean holds = held != null && !asked.isEmpty() && held.mediaId.equals(asked) && session.getPlayer().getPlaybackState() != androidx.media3.common.Player.STATE_IDLE;
+            if (beganAt > 0 && !Starting.refusalStands(asked, beganAt, holds)) { Log.i(TAG, "a refused request was superseded: not said"); return; }
+            SessionExtras.putLongAndString(session, Starting.EXTRA_REFUSED_AT, android.os.SystemClock.elapsedRealtime(),
+                    Starting.EXTRA_REFUSED_WHY, why);
+        });
     }
 
     /**
@@ -443,7 +478,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * other tracks are put around it as soon as the list is in.
      */
     private void race(MediaSession session, String leafId, boolean ownOrder, List<MediaItem> requested,
-                      SettableFuture<MediaSession.MediaItemsWithStartPosition> future) {
+                      SettableFuture<MediaSession.MediaItemsWithStartPosition> future, boolean car) {
         final FirstTap tap = new FirstTap();
         final long t0 = android.os.SystemClock.elapsedRealtime();
         final java.util.concurrent.atomic.AtomicReference<TrackAnswer> alone = new java.util.concurrent.atomic.AtomicReference<>();
@@ -451,7 +486,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             io.execute(() -> {
                 TrackAnswer list = null;
                 Throwable why = null;
-                try { list = resolveIds(Collections.singletonList(leafId), C.INDEX_UNSET, false, false); }
+                try { list = forCar(car, resolveIds(Collections.singletonList(leafId), C.INDEX_UNSET, false, false)); }
                 catch (Throwable e) { why = e; }
                 FirstTap.Use use = tap.full(list != null);
                 Log.i(TAG, "first tap: the list in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms -> " + use);
@@ -467,14 +502,14 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                         answer(session, future, items(alone.get(), requested), ownOrder);
                         break;
                     case FAIL:
-                        refused(session, future, why == null ? new IllegalStateException("nothing to play") : why, requested);
+                        refused(session, future, why == null ? new IllegalStateException("nothing to play") : why, requested, t0);
                         break;
                     default: break;
                 }
             });
             firstIo.execute(() -> {
                 TrackAnswer one = null;
-                try { one = resolveIds(Collections.singletonList(FirstTap.alone(leafId)), C.INDEX_UNSET, false, false); }
+                try { one = forCar(car, resolveIds(Collections.singletonList(FirstTap.alone(leafId)), C.INDEX_UNSET, false, false)); }
                 catch (Throwable notAlone) { /* the list's answer decides */ }
                 alone.set(one);
                 boolean music = one != null && !one.tracks.isEmpty()
@@ -483,7 +518,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 Log.i(TAG, "first tap: the track alone in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
                         + (music ? "" : " (long or with a place: waits for the list)") + " -> " + use);
                 if (use == FirstTap.Use.SINGLE) answer(session, future, items(one, requested), ownOrder);
-                else if (use == FirstTap.Use.FAIL) refused(session, future, new IllegalStateException("nothing to play"), requested);
+                else if (use == FirstTap.Use.FAIL) refused(session, future, new IllegalStateException("nothing to play"), requested, t0);
             });
         } catch (RuntimeException stopping) {
             future.setException(stopping);
@@ -534,11 +569,32 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * The one exception is a play-from-search (one item, no id, a search query): the
      * payload searches and names the item to play, which is then resolved like any id.
      */
+    private static boolean isCar(MediaSession.ControllerInfo controller) {
+        return controller != null && DrivingRadio.isCar(controller);
+    }
+
+    /** D3: Android Auto does not allow video; a queue with one is refused for a car controller. */
+    private static TrackAnswer forController(MediaSession.ControllerInfo controller, TrackAnswer answer) throws BrowseAnswer.Failed {
+        return forCar(isCar(controller), answer);
+    }
+
+    private static TrackAnswer forCar(boolean car, TrackAnswer answer) throws BrowseAnswer.Failed {
+        if (!CarPolicy.accepts(car, answer.tracks)) {
+            Log.w(TAG, "a car asked for a video: refused");
+            throw new BrowseAnswer.Failed(CarPolicy.REFUSED);
+        }
+        return answer;
+    }
+
     private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs) throws Exception {
         return resolve(requested, startIndex, startPositionMs, false);
     }
 
     private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle) throws Exception {
+        return resolve(requested, startIndex, startPositionMs, shuffle, false);
+    }
+
+    private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle, boolean video) throws Exception {
         List<String> ids = new ArrayList<>();
         List<String> queries = new ArrayList<>();
         for (MediaItem item : requested) {
@@ -565,7 +621,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         }
         int selected = startIndex >= 0 && startIndex < ids.size() ? startIndex : C.INDEX_UNSET;
         boolean explicitPosition = startPositionMs >= 0 && (startIndex == C.INDEX_UNSET || selected >= 0);
-        return resolveIds(ids, selected, explicitPosition, shuffle);
+        return resolveIds(ids, selected, explicitPosition, shuffle, video);
     }
 
     /**
@@ -573,13 +629,17 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
      * nothing for a few seconds: one more try after RETRY_MS rather than a failed play.
      */
     private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle) throws Exception {
+        return resolveIds(ids, selected, explicitPosition, shuffle, false);
+    }
+
+    private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle, boolean video) throws Exception {
         try {
-            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, PLAY_WAIT_MS));
+            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, PLAY_WAIT_MS));
         } catch (BrowseAnswer.Failed failed) {
             if (!RETRYABLE.contains(failed.getMessage())) throw failed;
             Log.i(TAG, "play request: " + failed.getMessage() + ", trying once more");
             Thread.sleep(RETRY_MS);
-            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, PLAY_WAIT_MS));
+            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, PLAY_WAIT_MS));
         }
     }
 

@@ -50,4 +50,9 @@ public class MiniPlayerStateTest {
         assertTrue(MiniPlayerState.playing(e("local", "Book", true, 300, false, ""), 200, false));
         assertTrue(MiniPlayerState.playing(playing, -1, false));
     }
+
+    @Test public void aShareStartSaysItsLiveLineInTheBar() {
+        assertEquals("Fetching 40%", MiniPlayerState.line(e("local", "A clip", false, 0, true, "Fetching 40%")));
+        assertEquals("Starting…", MiniPlayerState.line(e("local", "A clip", false, 0, true, "")));
+    }
 }

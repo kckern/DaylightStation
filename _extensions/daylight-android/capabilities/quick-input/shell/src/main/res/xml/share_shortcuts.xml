@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct Share: the dynamic shortcuts this app publishes (DirectShare, DirectSharePublisher) carry the
+     category below and open the share sheet for one screen; a text share (a link) lands on ShareActivity. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="net.kckern.daylight.cap.quickinput.shell.ShareActivity">
+        <data android:mimeType="text/plain" />
+        <category android:name="net.kckern.daylight.phone.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

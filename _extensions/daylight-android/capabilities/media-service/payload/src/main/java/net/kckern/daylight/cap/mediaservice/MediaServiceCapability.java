@@ -55,6 +55,16 @@ public final class MediaServiceCapability implements Capability {
     static final String DOWNLOAD_CAP_MB = "media.downloadCapMb";
     /** Crossfade between songs on this phone, seconds (0 = off): the household default; the person's choice in Now playing wins. */
     static final String CROSSFADE_SEC = "media.crossfadeSec";
+    /** Leaving Now playing while a video plays: pip (float it, the default), pause, or audio (sound only). */
+    static final String VIDEO_BACKGROUND = "media.videoBackground";
+    /** The queue prepared ahead (the shell's Preloader): music tracks ahead, a book's next part's first minutes, a video's first seconds. */
+    static final String PRELOAD_MUSIC = "media.preloadMusic";
+    static final String PRELOAD_LONG_FORM_MIN = "media.preloadLongFormMin";
+    static final String PRELOAD_VIDEO_SEC = "media.preloadVideoSec";
+    /** The preload cache's size cap (MB; least recently used out). Kept items are never in it. */
+    static final String PRELOAD_CACHE_MB = "media.preloadCacheMb";
+    /** On metered data: full (as on Wi-Fi), lean (starts only) or covers (no media). The data saver always means covers. */
+    static final String PRELOAD_METERED = "media.preloadMetered";
     static final String DOWNLOAD_ON_CELLULAR = "media.downloadOnCellular";
     /** A kept book is removed a day after it is finished (with Undo for a day). Off by default. */
     static final String REMOVE_FINISHED = "media.removeFinished";
@@ -149,7 +159,15 @@ public final class MediaServiceCapability implements Capability {
         core.settings().declare(PLAY_ON_TARGET, SettingsRegistry.Type.BOOLEAN, false, null);
         core.settings().declare(DOWNLOAD_CAP_MB, SettingsRegistry.Type.INTEGER, 4096, SettingsRegistry.range(0, 512_000));
         core.settings().declare(CROSSFADE_SEC, SettingsRegistry.Type.INTEGER, 4, SettingsRegistry.range(0, 12));
+        core.settings().declare(VIDEO_BACKGROUND, SettingsRegistry.Type.STRING, "pip",
+                value -> "pip".equals(value) || "pause".equals(value) || "audio".equals(value) ? null : "media.videoBackground: pip, pause or audio");
         core.settings().declare(DOWNLOAD_ON_CELLULAR, SettingsRegistry.Type.BOOLEAN, false, null);
+        core.settings().declare(PRELOAD_MUSIC, SettingsRegistry.Type.INTEGER, 5, SettingsRegistry.range(0, 20));
+        core.settings().declare(PRELOAD_LONG_FORM_MIN, SettingsRegistry.Type.INTEGER, 3, SettingsRegistry.range(0, 30));
+        core.settings().declare(PRELOAD_VIDEO_SEC, SettingsRegistry.Type.INTEGER, 30, SettingsRegistry.range(0, 300));
+        core.settings().declare(PRELOAD_CACHE_MB, SettingsRegistry.Type.INTEGER, 512, SettingsRegistry.range(16, 8192));
+        core.settings().declare(PRELOAD_METERED, SettingsRegistry.Type.STRING, "full",
+                value -> "full".equals(value) || "lean".equals(value) || "covers".equals(value) ? null : "media.preloadMetered: full, lean or covers");
         core.settings().declare(REMOVE_FINISHED, SettingsRegistry.Type.BOOLEAN, false, null);
         core.settings().declare(REMOVE_FINISHED_AFTER, SettingsRegistry.Type.INTEGER, 1440, SettingsRegistry.range(1, 100_000));
         core.settings().declare(AUTO_KEEP, SettingsRegistry.Type.BOOLEAN, true, null);
@@ -322,16 +340,30 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "id");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         int samples = Math.max(16, Math.min(400, request.optInt("samples", 120)));
+        String key = levels ? DetailCache.levelsKey(id, samples) : DetailCache.lyricsKey(id);
+        // Asked ahead by the preloader for the tracks coming up: a change of track paints from memory.
+        JSONObject kept = details.get(key);
+        if (kept != null) return detailReply(levels, kept, true);
+        JSONObject found;
         try {
-            JSONObject found = levels ? api.levels(id, samples) : api.lyrics(id);
-            if (found == null) return new Outcome(200, Replies.ok().put("none", true));
-            return new Outcome(200, Replies.ok().put(levels ? "levels" : "lyrics", found));
+            found = levels ? api.levels(id, samples) : api.lyrics(id);
         } catch (MediaApi.Refused refused) {
             // An older backend without the route answers 404: the same as having none.
-            if (refused.status == 404) return new Outcome(200, Replies.ok().put("none", true));
-            throw refused;
+            if (refused.status != 404) throw refused;
+            found = null;
         }
+        details.put(key, found);
+        return detailReply(levels, found == null ? DetailCache.NONE : found, false);
     }
+
+    private static Outcome detailReply(boolean levels, JSONObject found, boolean cached) throws Exception {
+        JSONObject reply = found == DetailCache.NONE ? Replies.ok().put("none", true) : Replies.ok().put(levels ? "levels" : "lyrics", found);
+        if (cached) reply.put("cached", true);
+        return new Outcome(200, reply);
+    }
+
+    /** Track levels and lyrics answered lately (DetailCache: 64, an hour), "none" included. */
+    private final DetailCache details = new DetailCache(() -> clock == null ? System.currentTimeMillis() : clock.getAsLong());
 
     /** Chapters answered this session, so a replay or a reopen of Now playing asks home once. */
     private final java.util.Map<String, JSONObject> chaptersSeen = java.util.Collections.synchronizedMap(
@@ -344,6 +376,125 @@ public final class MediaServiceCapability implements Capability {
      * {ok, none:true}. Home first; without home, the chapters kept with the track on this phone,
      * then the ones seen this session; never an error (spec: no chapters is just no chapter UI).
      */
+    private static final java.util.regex.Pattern SHARE_JOB = java.util.regex.Pattern.compile("s[0-9a-f]{12}");
+    private static final java.util.regex.Pattern SHARE_TARGET = java.util.regex.Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
+
+    /**
+     * A shared video's job, for Now playing's poll: {ok, result:"ok", job:{the status}},
+     * {ok, result:"gone"} (an unknown or expired job: a 404 only), or {ok, result:"error",
+     * http} (the server answered, but not with a job). Home being unreachable is the ordinary
+     * 502 unreachable.
+     */
+    /**
+     * Ask home to play one item of a playlist share ({@code contentId}: "share:pl-<id>:<i>"): the play route creates that
+     * item's job and the next one's. The answer is not used (the queue's read-only media route turns ready when the job
+     * is); {ok, result:"ok"} or "refused" (a bad id, or home said no).
+     */
+    private Outcome shareItemPlay(JSONObject request) throws Exception {
+        String id = Json.str(request, "contentId");
+        if (!SharePlaylistFollow.isItem(id)) return failure(400, "bad_request");
+        try {
+            JSONObject played = api.play(id, true);
+            health.answered();
+            // The play answer's own media address (a quickstart's stream); absolute, or "" when there is none.
+            String url = "";
+            try { url = BrowseTree.art(backend, played == null ? "" : played.optString("mediaUrl", "")); } catch (RuntimeException none) { url = null; }
+            return new Outcome(200, Replies.ok().put("result", "ok").put("url", url == null ? "" : url));
+        } catch (MediaApi.Refused refused) {
+            return new Outcome(200, Replies.ok().put("result", "refused").put("http", refused.status));
+        }
+    }
+
+    /** The backend's per-playlist ask bound (60 a minute): not an error, the poll pauses for Retry-After (a minute when it named none). */
+    private Outcome limited(ShareReply r) throws Exception {
+        return new Outcome(200, Replies.ok().put("result", "limited").put("retryAfterMs", r.retryAfterMs > 0 ? r.retryAfterMs : 60_000));
+    }
+
+    private Outcome shareStatus(JSONObject request) throws Exception {
+        String job = Json.str(request, "jobId");
+        String playlist = SharePlaylistFollow.idOf(job);
+        if (!playlist.isEmpty()) return playlistStatus(playlist, Json.str(request, "held"));
+        if (!SHARE_JOB.matcher(job).matches()) return failure(400, "bad_request");
+        ShareReply r = api.shareStatus(job);
+        health.answered();
+        if (r.status == 429) return limited(r);
+        // Only a 404 is a job that is gone; a 400 (or 429, 5xx) is the server not taking the question: an error, so the poll goes on.
+        if (r.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
+        JSONObject body = r.status >= 200 && r.status < 300 ? parseObject(r.body) : null;
+        if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", r.status));
+        return new Outcome(200, Replies.ok().put("result", "ok").put("job", body));
+    }
+
+    /**
+     * A YouTube playlist share, for the same poll: the playlist's status picks the CURRENT item (the one the screen
+     * holds: {@code held}), and the answer is that item's own job, annotated with its place in the playlist; an item
+     * whose job the screen has not created yet reads as still starting. A gone playlist is "gone".
+     */
+    private Outcome playlistStatus(String playlist, String held) throws Exception {
+        ShareReply pr = api.sharePlaylist(playlist);
+        health.answered();
+        if (pr.status == 429) return limited(pr);
+        if (pr.status == 404) return new Outcome(200, Replies.ok().put("result", "gone"));
+        JSONObject body = pr.status >= 200 && pr.status < 300 ? parseObject(pr.body) : null;
+        if (body == null) return new Outcome(200, Replies.ok().put("result", "error").put("http", pr.status));
+        org.json.JSONArray items = body.optJSONArray("items");
+        int pos = SharePlaylistFollow.current(items, playlist, held);
+        if (pos < 0) return new Outcome(200, Replies.ok().put("result", "ok").put("job", SharePlaylistFollow.statusFor(body, 0, null)));
+        String itemJob = SharePlaylistFollow.jobOf(items, pos);
+        JSONObject job = null;
+        if (SHARE_JOB.matcher(itemJob).matches()) {
+            ShareReply jr = api.shareStatus(itemJob);
+            if (jr.status == 429) return limited(jr);
+            JSONObject jb = jr.status >= 200 && jr.status < 300 ? parseObject(jr.body) : null;
+            if (jb != null) job = jb;
+        }
+        return new Outcome(200, Replies.ok().put("result", "ok").put("job", SharePlaylistFollow.statusFor(body, pos, job)));
+    }
+
+    /**
+     * Try a share again, on its own target or another ({target}: a configured id or "phone").
+     * {ok, result:"ok", jobId, target, reused, previousJobId} | "gone" (+failure) | "unsupported"
+     * (a home with no retry route) | "refused" (+error: unknown target, bad job id, target
+     * required) | "busy" (+error: too many retries, too many shares running) | "error".
+     */
+    private Outcome shareRetry(JSONObject request) throws Exception {
+        String job = Json.str(request, "jobId");
+        String target = Json.str(request, "target");
+        if (!SHARE_JOB.matcher(job).matches() || (!target.isEmpty() && !SHARE_TARGET.matcher(target).matches())) return failure(400, "bad_request");
+        ShareReply r = api.shareRetry(job, target);
+        health.answered();
+        JSONObject body = parseObject(r.body);
+        JSONObject out = Replies.ok();
+        if (r.status >= 200 && r.status < 300) {
+            String next = body == null ? "" : Json.str(body, "jobId");
+            if (!SHARE_JOB.matcher(next).matches()) return new Outcome(200, out.put("result", "error").put("http", r.status));
+            out.put("result", "ok").put("jobId", next).put("target", body.has("target") ? Json.str(body, "target") : target)
+                    .put("reused", body.optBoolean("reused")).put("previousJobId", Json.str(body, "previousJobId"));
+            return new Outcome(200, out);
+        }
+        if (r.status == 404) {
+            if (body != null && "gone".equals(Json.str(body, "state"))) {
+                out.put("result", "gone");
+                String failure = Json.str(body, "failure");
+                if (!failure.isEmpty()) out.put("failure", failure);
+            } else out.put("result", "unsupported");
+        } else if (r.status == 400) {
+            out.put("result", "refused").put("error", body == null ? "" : Json.str(body, "error"));
+        } else if (r.status == 409 && body != null && "not playable on the phone".equals(Json.str(body, "error"))) {
+            out.put("result", "unplayable");
+        } else if (r.status == 429) {
+            out.put("result", "busy").put("error", body == null ? "" : Json.str(body, "error"));
+        } else {
+            out.put("result", "error").put("http", r.status);
+        }
+        return new Outcome(200, out);
+    }
+
+    private static JSONObject parseObject(String text) {
+        try { return text == null || text.trim().isEmpty() ? null : new JSONObject(text); }
+        catch (org.json.JSONException notJson) { return null; }
+    }
+
     private Outcome trackChapters(JSONObject request) throws Exception {
         String id = Json.str(request, "id");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
@@ -389,7 +540,7 @@ public final class MediaServiceCapability implements Capability {
             if ("action".equals(op)) return action(request);
             if ("search".equals(op)) return search(request);
             if ("lookup".equals(op)) return lookup(request);
-            if ("library".equals(op)) return library();
+            if ("library".equals(op)) return library(request);
             if ("parents".equals(op)) {
                 String cid = Json.str(request, "id");
                 if (!ContentId.valid(cid)) return failure(400, "bad_request");
@@ -411,6 +562,10 @@ public final class MediaServiceCapability implements Capability {
                     api.markWatched(cid, finished);
                     done++;
                 }
+                for (int i = 0; ids != null && i < ids.length() && i < 200; i++) {
+                    if (ContentId.valid(ids.optString(i))) watchingChanged(ids.optString(i), finished);
+                }
+                cache.invalidatePrefix(BrowseCache.VIDEO_PREFIX);
                 return new Outcome(200, Replies.ok().put("marked", done));
             }
             if ("save-playlist".equals(op)) return savePlaylist(request);
@@ -449,7 +604,13 @@ public final class MediaServiceCapability implements Capability {
                         .put("homeDown", health.down(clock.getAsLong())));
             }
             if ("playerRules".equals(op)) {
-                return new Outcome(200, Replies.ok().put("crossfadeSec", (Integer) core.settings().get(CROSSFADE_SEC)));
+                return new Outcome(200, Replies.ok().put("crossfadeSec", (Integer) core.settings().get(CROSSFADE_SEC))
+                        .put("videoBackground", (String) core.settings().get(VIDEO_BACKGROUND))
+                        .put("preloadMusic", (Integer) core.settings().get(PRELOAD_MUSIC))
+                        .put("preloadLongFormMin", (Integer) core.settings().get(PRELOAD_LONG_FORM_MIN))
+                        .put("preloadVideoSec", (Integer) core.settings().get(PRELOAD_VIDEO_SEC))
+                        .put("preloadCacheMb", (Integer) core.settings().get(PRELOAD_CACHE_MB))
+                        .put("preloadMetered", (String) core.settings().get(PRELOAD_METERED)));
             }
             if ("downloadRules".equals(op)) {
                 return new Outcome(200, Replies.ok().put("capMb", (Integer) core.settings().get(DOWNLOAD_CAP_MB))
@@ -504,6 +665,9 @@ public final class MediaServiceCapability implements Capability {
                 for (int i = 0; i < items.length() && i < limit; i++) cut.put(items.get(i));
                 return new Outcome(200, Replies.ok().put("items", cut).put("reviewCount", going.reviewCount).put("offline", offline));
             }
+            if ("continue-watching".equals(op)) return continueWatching(request);
+            if ("media-source-check".equals(op)) return mediaSourceCheck(request);
+            if ("plex-session-stop".equals(op)) return plexSessionStop(request);
             if ("continue-review".equals(op)) {
                 JSONObject answer = api.continueReview();
                 health.answered();
@@ -526,8 +690,11 @@ public final class MediaServiceCapability implements Capability {
             if ("track-levels".equals(op)) return trackDetail(request, true);
             if ("track-lyrics".equals(op)) return trackDetail(request, false);
             if ("track-chapters".equals(op)) return trackChapters(request);
+            if ("share-status".equals(op)) return shareStatus(request);
+            if ("share-item-play".equals(op)) return shareItemPlay(request);
+            if ("share-retry".equals(op)) return shareRetry(request);
             if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), runningOnEmulator())));
-            if ("screen-session".equals(op)) return new Outcome(200, screens.session(Json.str(request, "device")));
+            if ("screen-session".equals(op)) return new Outcome(200, ScreenThumbs.absolutize(screens.session(Json.str(request, "device")), ref -> backend.absolute(ref)));
             if ("screen-command".equals(op)) return new Outcome(200, screens.command(request));
             return failure(400, "bad_request");
         } catch (IllegalArgumentException refused) {
@@ -585,11 +752,16 @@ public final class MediaServiceCapability implements Capability {
         final MediaId id = MediaId.parse(parent);
         if (id.kind == MediaId.Kind.LEAF) throw new IllegalArgumentException("unknown media id");
         final int pageSize = (Integer) core.settings().get(PAGE_SIZE);
+        final String videoKind = VideoLevels.of(Json.str(request, "kind"));
         List<MediaNode> nodes;
         // A level is one page and, in a long container, an entry that leads to the next.
         // A browser's own paging has nothing further to show.
         if (request.optInt("page", 0) > 0) {
             nodes = new ArrayList<>();
+        } else if (videoKind != null && id.kind == MediaId.Kind.CONTAINER) {
+            // Movies and Shows: the phone's own pages only (a car sends no kind). Video is never kept,
+            // so a level that cannot be read says so; it never shows what is kept instead.
+            nodes = cache.get(BrowseCache.VIDEO_PREFIX + videoKind + "|" + parent, clock.getAsLong(), () -> loadVideo(id, videoKind, pageSize));
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
         } else if (!BrowseCache.cacheable(id.kind)) {
@@ -600,6 +772,27 @@ public final class MediaServiceCapability implements Capability {
         JSONArray items = new JSONArray();
         for (MediaNode n : nodes) items.put(n.toJson());
         return new Outcome(200, Replies.ok().put("parent", parent).put("items", items));
+    }
+
+    /** A video level from home: a library's movies or shows, a show's seasons, a season's episodes (with expand). */
+    /** What the phone has listed as video, so a request for it that forgot to say so is still video (VideoIds). */
+    private final VideoIds videoIds = new VideoIds();
+
+    private List<MediaNode> loadVideo(MediaId id, String levelKind, int pageSize) throws Exception {
+        try {
+            JSONObject answer = "season".equals(levelKind) ? api.listExpanded(id.contentId, pageSize, id.skip) : api.list(id.contentId, pageSize, id.skip);
+            List<MediaNode> nodes = BrowseTree.paged(BrowseTree.fromVideoList(answer, id.contentId, levelKind, backend), id.contentId, id.skip, pageSize);
+            health.answered();
+            videoIds.note(id.contentId);
+            for (MediaNode n : nodes) {
+                try { videoIds.note(MediaId.parse(n.id).contentId); } catch (IllegalArgumentException notAnId) { /* a More row */ }
+            }
+            return nodes;
+        } catch (Exception unreachable) {
+            if (unreachable instanceof IllegalArgumentException) throw unreachable;
+            if (!(unreachable instanceof MediaApi.Refused) || ((MediaApi.Refused) unreachable).status >= 500) health.failed(clock.getAsLong());
+            throw unreachable;
+        }
     }
 
     private List<MediaNode> load(MediaId id, int pageSize) throws Exception {
@@ -790,7 +983,14 @@ public final class MediaServiceCapability implements Capability {
         if (memo != null && memo.cid.equals(cid)) {
             cut = memo.cut; tracks = memo.tracks; title = memo.title; art = memo.art; kind = memo.kind;
         } else {
-            List<Track> all = QueueMapper.fromQueue(api.queue(cid, false), backend, "daylight-" + core.deviceId());
+            JSONObject asked = api.queue(cid, false);
+            List<Track> all = QueueMapper.fromAudioQueue(asked, backend, "daylight-" + core.deviceId());
+            // A container of only video is not kept (plays from home): say so, and write nothing.
+            if (all.isEmpty() && !QueueMapper.fromQueue(asked, backend, "daylight-" + core.deviceId()).isEmpty()) {
+                Outcome none = failure(404, "not_found");
+                none.body.put("video", true);
+                return none;
+            }
             // Home's queue puts a book's heard parts last (its watched/unwatched order, for
             // shows). Kept, a book is in its own order: its first part first, its next part next
             // (a place offline moves on to the part after, never to one home has not heard).
@@ -918,7 +1118,7 @@ public final class MediaServiceCapability implements Capability {
         List<java.util.concurrent.Future<List<Track>>> queued = new ArrayList<>();
         for (JSONObject u : units) {
             String uid = u.optString("contentId");
-            queued.add(pool.submit(() -> QueueMapper.fromQueue(api.queue(uid, false), backend, "daylight-" + core.deviceId())));
+            queued.add(pool.submit(() -> QueueMapper.fromAudioQueue(api.queue(uid, false), backend, "daylight-" + core.deviceId())));
         }
         java.util.Set<String> allTracks = new java.util.HashSet<>();
         List<List<Track>> tracksOf = new ArrayList<>();
@@ -1220,6 +1420,7 @@ public final class MediaServiceCapability implements Capability {
      * null otherwise. A later answer is kept as the phone's place for the next play.
      */
     private Long homePlace(String contentId) {
+        if (Ephemeral.isShare(contentId)) return null;
         java.util.concurrent.CompletableFuture<Long> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
                 JSONObject recent = api.recent(100);
@@ -1324,6 +1525,8 @@ public final class MediaServiceCapability implements Capability {
             mediaIds.add(id instanceof String ? (String) id : null);
         }
         long began = android.os.SystemClock.elapsedRealtime();
+        // Asked as video, or an id this phone listed as video (the audio-only profile would give mp3 renditions of it).
+        final boolean asVideo = request.optBoolean("video") || videoIds.any(mediaIds);
         Resolver.Resolved r = null;
         Resolver.Resolved offline = mediaIds.size() == 1 ? Offline.resolve(mediaIds.get(0), kept(), positions()) : null;
         // A kept item plays from the phone first, always: home is asked only for its place
@@ -1332,7 +1535,8 @@ public final class MediaServiceCapability implements Capability {
         if (r == null) {
             try {
                 r = Resolver.resolve(mediaIds, request.optInt("startIndex", -1), request.optBoolean("explicitPosition"),
-                        queueCache(), backend, "daylight-" + core.deviceId(), request.optBoolean("shuffle"));
+                        queueCache(), backend, "daylight-" + core.deviceId(), request.optBoolean("shuffle"),
+                        asVideo);
                 health.answered();
                 r = newerUnsent(r, request.optBoolean("explicitPosition"));
                 flushSoon();
@@ -1345,6 +1549,15 @@ public final class MediaServiceCapability implements Capability {
                 if (offline == null) throw unreachable;
                 r = offline;
             }
+        }
+        // A metered link caps a Plex video (a cap makes the server transcode, so never on any other link).
+        if (request.optBoolean("metered")) {
+            List<Track> capped = new ArrayList<>();
+            for (Track t : r.tracks) {
+                String url = t.video ? QualityParams.rewrite(t.url, t.id, true, "daylight-" + core.deviceId()) : t.url;
+                capped.add(!t.video || url == null || url.equals(t.url) ? t : t.withHlsUrl(url));
+            }
+            r = new Resolver.Resolved(capped, r.startIndex, r.startPositionMs, r.selectionResolved);
         }
         JSONArray tracks = new JSONArray();
         for (Track t : r.tracks) tracks.put(t.toJson());
@@ -1535,7 +1748,7 @@ public final class MediaServiceCapability implements Capability {
 
     /** A list started playing: name it (its title and cover from the list route) and remember it, off the play path. */
     private void rememberList(String contentId) {
-        if (!ContentId.valid(contentId)) return;
+        if (!ContentId.valid(contentId) || Ephemeral.isShare(contentId)) return;
         listNamer.execute(() -> {
             try {
                 JSONObject l = api.list(contentId, 1, 0);
@@ -1580,10 +1793,12 @@ public final class MediaServiceCapability implements Capability {
         Object raw = request.opt("query");
         if (raw != null && raw != JSONObject.NULL && !(raw instanceof String)) throw new IllegalArgumentException("query must be text");
         final String text = BrowseTree.searchText(raw instanceof String ? (String) raw : "");
+        // Movies and Shows are the phone's alone: a caller that names no surface gets audio (LibraryKinds.visibleIn).
+        final String surface = Json.str(request, "surface");
         if (text.isEmpty()) return new Outcome(200, Replies.ok().put("groups", new JSONArray()).put("offline", false));
         JSONObject body;
         String reason = null, failure = null, branch = "search";
-        JSONObject remembered = lookups.get(text, clock.getAsLong());
+        JSONObject remembered = lookups.get(surface + "|" + text, clock.getAsLong());
         if (remembered != null) {
             // The same search a moment ago (typing back over a word, Back to the results): no new round trip.
             JSONObject out = Replies.ok();
@@ -1595,7 +1810,7 @@ public final class MediaServiceCapability implements Capability {
             branch = "kinds";
             LibraryKinds kinds = kinds();
             branch = "groups";
-            body = Lookup.groups(found, backend, 5, kinds);
+            body = Lookup.groups(found, backend, 5, kinds, surface, LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES) ? videoSections() : null);
             health.answered();
             // An author found by name shows their books too (at most two authors, eight books
             // each), the authors asked at once rather than one after the other (audit).
@@ -1612,7 +1827,14 @@ public final class MediaServiceCapability implements Capability {
                     if (listed != null) Lookup.prependBooks(body, Lookup.booksOf(listed, authors.get(i)[1], backend, 8));
                 } catch (Exception oneAuthor) { /* the author row still leads to them */ }
             }
-            lookups.put(text, body, clock.getAsLong());
+            lookups.put(surface + "|" + text, body, clock.getAsLong());
+            JSONArray listed = body.optJSONArray("groups");
+            for (int g = 0; listed != null && g < listed.length(); g++) {
+                JSONArray its = listed.getJSONObject(g).optJSONArray("items");
+                for (int i = 0; its != null && i < its.length(); i++) {
+                    if (its.getJSONObject(i).optBoolean("video")) videoIds.note(its.getJSONObject(i).optString("contentId"));
+                }
+            }
         } catch (IllegalArgumentException bad) {
             throw bad;
         } catch (Exception unreachable) {
@@ -1692,9 +1914,133 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "contentId");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         boolean hidden = request.optBoolean("hidden", true);
+        if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", true));
         if (hidden) hides().hide(id, clock.getAsLong()); else hides().unhide(id, clock.getAsLong());
+        watchingChanged(id, hidden);
         boolean sent = flushHides();
         return new Outcome(200, Replies.ok().put("hidden", hidden).put("sent", sent));
+    }
+
+    /**
+     * The video error ladder's call: ask home to check a file and repair it. Never an error for the
+     * ladder: a check that cannot be made is {state: "unknown"} and the ladder keeps waiting.
+     */
+    private Outcome mediaSourceCheck(JSONObject request) throws Exception {
+        String id = Json.str(request, "contentId");
+        if (!ContentId.valid(id)) return failure(400, "bad_request");
+        try {
+            JSONObject answer = api.mediaSourceCheck(id);
+            health.answered();
+            return new Outcome(200, Replies.ok().put("state", Json.first(Json.str(answer, "state"), "unknown")));
+        } catch (Exception cannot) {
+            return new Outcome(200, Replies.ok().put("state", "unknown"));
+        }
+    }
+
+    /** Ends a Plex HLS transcode session this phone started (the web does the same when a video is left). */
+    private Outcome plexSessionStop(JSONObject request) throws Exception {
+        String uuid = Json.str(request, "session");
+        if (!uuid.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) return failure(400, "bad_request");
+        try { api.stopPlexSession(uuid); } catch (Exception bestEffort) { /* the server's own timeout ends it */ }
+        return new Outcome(200, Replies.ok());
+    }
+
+    /** Home's last carry-on answer as video rows, for a minute (the Play tab asks on every open). */
+    static final class WatchingMemo {
+        static final long FRESH_MS = 60_000;
+        private JSONArray rows;
+        private long at;
+
+        synchronized void put(JSONArray rows, long now) { this.rows = rows; this.at = now; }
+
+        synchronized JSONArray get(long now) {
+            if (rows == null || now - at > FRESH_MS || now < at) { rows = null; return null; }
+            return rows;
+        }
+
+        synchronized void clear() { rows = null; }
+    }
+
+    static final int CARRY_ON_ASK = 60;
+    private final WatchingMemo watching = new WatchingMemo();
+    /** Bumped by every hide and mark: an answer fetched across one is not remembered (home may not have heard it yet). */
+    private final java.util.concurrent.atomic.AtomicLong watchingGen = new java.util.concurrent.atomic.AtomicLong();
+    /** Rows taken out here a moment ago (hidden or marked watched), kept out of the answer until home has surely heard. */
+    private final java.util.Map<String, Long> gone = new java.util.concurrent.ConcurrentHashMap<>();
+    static final long GONE_MS = 120_000;
+
+    private void watchingChanged(String contentId, boolean taken) {
+        watchingGen.incrementAndGet();
+        watching.clear();
+        if (taken) gone.put(contentId, clock.getAsLong()); else gone.remove(contentId);
+    }
+
+    /** The video libraries (movie and show sections) of home's libraries answer, for 10 minutes; null when home has not said. */
+    private volatile VideoSections videoSections;
+    private volatile long videoSectionsAt;
+
+    private VideoSections videoSections() {
+        long now = clock.getAsLong();
+        VideoSections v = videoSections;
+        if (v != null && now - videoSectionsAt < KINDS_MS) return v;
+        try {
+            v = VideoSections.of(api.libraries());
+            videoSections = v;
+            videoSectionsAt = now;
+            return v;
+        } catch (Exception unavailable) {
+            return v;   // the last answer, or none
+        }
+    }
+
+    /**
+     * Continue watching (Phase B2): the films and episodes left unfinished, from home's carry-on
+     * answer (ContinueWatching), newest first, minus what this phone hid and home has not heard.
+     * Video cannot play offline (D6), so offline, and on a 5xx, the answer is no rows with
+     * offline true (the page draws nothing); a home without the route is no rows, not offline.
+     * Anything else (a 4xx, a bug) is an error, never "nothing".
+     */
+    private Outcome continueWatching(JSONObject request) throws Exception {
+        int limit = Math.max(1, Math.min(12, request.optInt("limit", 6)));
+        flushHides();
+        JSONArray rows = watching.get(clock.getAsLong());
+        boolean offline = false;
+        if (rows == null) {
+            final long generation = watchingGen.get();
+            try {
+                // Home's cap is 200 and the answer is shared with long audio: ask for a good many so a shelf of open books does not crowd video out.
+                JSONObject answer = api.carryOn(CARRY_ON_ASK);
+                rows = ContinueWatching.rows(answer, backend, CARRY_ON_ASK, videoSections(), kinds());
+                health.answered();
+                // A hide or mark that happened while this was on its way is not in it yet: not remembered.
+                if (generation == watchingGen.get()) watching.put(rows, clock.getAsLong());
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row == null) continue;
+                    videoIds.note(row.optString("contentId"));
+                    try { videoIds.note(MediaId.parse(row.optString("id")).parent); } catch (IllegalArgumentException notAnId) { /* none */ }
+                }
+            } catch (MediaApi.Refused refused) {
+                if (refused.status == 404) rows = new JSONArray();
+                else if (refused.status >= 500) { health.failed(clock.getAsLong()); rows = new JSONArray(); offline = true; }
+                else throw refused;
+            } catch (java.io.IOException noHome) {
+                health.failed(clock.getAsLong());
+                rows = new JSONArray();
+                offline = true;
+            }
+        }
+        JSONArray shown = new JSONArray();
+        long nowMs = clock.getAsLong();
+        gone.values().removeIf(at -> nowMs - at > GONE_MS);
+        JSONArray visible = new JSONArray();
+        JSONArray notHidden = hides().filter(rows);
+        for (int i = 0; i < notHidden.length(); i++) {
+            JSONObject r = notHidden.optJSONObject(i);
+            if (r != null && !gone.containsKey(r.optString("contentId"))) visible.put(r);
+        }
+        for (int i = 0; i < visible.length() && i < limit; i++) shown.put(visible.get(i));
+        return new Outcome(200, Replies.ok().put("items", shown).put("offline", offline));
     }
 
     /** Sends the hides home has not heard, oldest first; false when one is still waiting. */
@@ -1751,6 +2097,10 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "id");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         JSONObject info = api.info(id);
+        if (request.optBoolean("video")) {
+            health.answered();
+            return new Outcome(200, Replies.ok().put("about", VideoAbout.of(info, backend)));
+        }
         JSONObject leaves = null, recent = null;
         if (request.optBoolean("books")) {
             String local = ContentId.local(id);
@@ -1793,6 +2143,7 @@ public final class MediaServiceCapability implements Capability {
         String id = Json.str(request, "contentId");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         boolean finished = request.optBoolean("finished", true);
+        if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("marked", 0));
         JSONObject info = api.info(id);
         JSONObject meta = info == null ? null : info.optJSONObject("metadata");
         String album = meta == null ? "" : Json.str(meta, "albumId");
@@ -1831,9 +2182,11 @@ public final class MediaServiceCapability implements Capability {
     }
 
     /** The library's first level: the audio Plex libraries, then the household's list sources; offline, what is kept. */
-    private Outcome library() throws Exception {
+    private Outcome library(JSONObject request) throws Exception {
+        // A caller that names no surface gets audio only (LibraryKinds.visibleIn); the phone names itself.
+        final String surface = Json.str(request, "surface");
         try {
-            JSONObject libraries;
+            JSONObject libraries, plexLibraries = null;
             try {
                 libraries = api.audioLibraries();
                 kinds = LibraryKinds.of(libraries);
@@ -1841,9 +2194,18 @@ public final class MediaServiceCapability implements Capability {
             } catch (MediaApi.Refused older) {
                 if (older.status != 404) throw older;
                 // A home older than the audio-libraries route: the list endpoint's libraries.
-                libraries = api.libraries();
+                libraries = plexLibraries = api.libraries();
             }
             JSONArray items = Lookup.libraryRoot(libraries, api.audioSources(), kinds());
+            // Movies and Shows (Phase B1): by the Plex section type, for the phone only. Home not
+            // listing its libraries costs the video entries, never the audio ones.
+            if (LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES)) {
+                try { items = Lookup.withVideo(items, Lookup.videoLibraries(plexLibraries != null ? plexLibraries : api.libraries(), surface)); }
+                catch (Exception noVideoNow) {
+                    // audio and lists as they are; said once at debug so a missing Movies entry has a reason in the log
+                    if (core != null) core.shell().note("MEDIA", "library: no video libraries now: " + noVideoNow.getClass().getSimpleName());
+                }
+            }
             health.answered();
             return new Outcome(200, Replies.ok().put("items", items).put("offline", false));
         } catch (Exception unreachable) {
@@ -1914,6 +2276,8 @@ public final class MediaServiceCapability implements Capability {
     private Outcome event(JSONObject e) throws Exception {
         String id = Json.str(e, "id");
         if (!ContentId.valid(id)) throw new IllegalArgumentException("event needs 'id'");
+        // A shared video is ephemeral: no report, no place kept, nothing heard (Ephemeral).
+        if (Ephemeral.isShare(id)) return new Outcome(200, Replies.ok().put("reports", 0));
         List<ProgressReporter.Report> reports = reporter.onEvent(id, Json.str(e, "title"), Json.str(e, "listId"),
                 e.optLong("positionMs", 0), e.optLong("durationMs", 0), Json.str(e, "state"), clock.getAsLong());
         long heard = clock.getAsLong();

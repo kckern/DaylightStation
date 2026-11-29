@@ -26,6 +26,10 @@ final class BackendMediaApi implements MediaApi {
         return get("list", ContentPath.of("list", contentId) + "?take=" + take + "&skip=" + skip);
     }
 
+    @Override public JSONObject listExpanded(String contentId, int take, int skip) throws Exception {
+        return get("list", ContentPath.of("list", contentId) + "/expand?take=" + take + "&skip=" + skip);
+    }
+
     @Override public JSONObject recent(int limit) throws Exception {
         return get("recent", "/api/v1/media/household/recent?limit=" + limit);
     }
@@ -45,6 +49,10 @@ final class BackendMediaApi implements MediaApi {
 
     @Override public JSONObject queue(String contentId, boolean shuffle) throws Exception {
         return get("queue", ContentPath.of("queue", contentId) + "?profile=audio-only" + (shuffle ? "&shuffle=true" : ""));
+    }
+
+    @Override public JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        return get("queue", ContentPath.of("queue", contentId) + (shuffle ? "?shuffle=true" : ""));
     }
 
     @Override public JSONObject play(String contentId, boolean resume) throws Exception {
@@ -133,6 +141,22 @@ final class BackendMediaApi implements MediaApi {
         return get("continue", "/api/v1/media/household/continue?limit=" + Math.max(1, Math.min(50, limit)));
     }
 
+    @Override public JSONObject carryOn(int limit) throws Exception {
+        return get("carry-on", "/api/v1/media/household/carry-on?limit=" + Math.max(1, Math.min(100, limit)));
+    }
+
+    @Override public JSONObject mediaSourceCheck(String contentId) throws Exception {
+        Http.Reply r = http.postJson(backend.url("/api/v1/media-source/check"), new JSONObject().put("contentId", ContentId.checked(contentId)).toString());
+        if (!r.ok()) throw new Refused("media-source check", r.status);
+        try { return new JSONObject(r.body); } catch (Exception notJson) { throw new Refused("media-source check", 502); }
+    }
+
+    @Override public void stopPlexSession(String uuid) throws Exception {
+        if (uuid == null || !uuid.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("session");
+        Http.Reply r = http.get(backend.url("/api/v1/proxy/plex/video/:/transcode/universal/stop?session=" + uuid));
+        if (!r.ok()) throw new Refused("plex session stop", r.status);
+    }
+
     @Override public JSONObject continueReview() throws Exception {
         return get("continue review", "/api/v1/media/household/continue/review");
     }
@@ -144,6 +168,23 @@ final class BackendMediaApi implements MediaApi {
         Http.Reply r = http.postJson(backend.url("/api/v1/media/household/continue/review"), body.toString());
         if (!r.ok()) throw new Refused("continue review", r.status);
         try { return new JSONObject(r.body); } catch (Exception notJson) { return new JSONObject(); }
+    }
+
+    @Override public ShareReply shareStatus(String jobId) throws Exception {
+        Http.Reply r = http.get(backend.url("/api/v1/share/jobs/" + ContentPath.encode(jobId)));
+        return new ShareReply(r.status, r.body, ShareReply.retryAfterMs(r.header("Retry-After")));
+    }
+
+    @Override public ShareReply sharePlaylist(String playlistId) throws Exception {
+        Http.Reply r = http.get(backend.url("/api/v1/share/playlists/" + ContentPath.encode(playlistId)));
+        return new ShareReply(r.status, r.body, ShareReply.retryAfterMs(r.header("Retry-After")));
+    }
+
+    @Override public ShareReply shareRetry(String jobId, String target) throws Exception {
+        JSONObject body = new JSONObject();
+        if (target != null && !target.isEmpty()) body.put("target", target);
+        Http.Reply r = http.postJson(backend.url("/api/v1/share/jobs/" + ContentPath.encode(jobId) + "/retry"), body.toString());
+        return new ShareReply(r.status, r.body);
     }
 
     private JSONObject get(String route, String path) throws Exception {

@@ -27,6 +27,8 @@ final class LongFormPolicy implements Player.Listener {
 
     private final Player player;
     private final BooleanSupplier longForm;
+    /** The item playing is a video: its own speed memory, and it seeks (resume rewind) without being long-form audio. */
+    private final BooleanSupplier video;
     private final SharedPreferences prefs;
     private final Supplier<String> speedKey;
     private final LongForm.SpeedMemory memory;
@@ -36,9 +38,10 @@ final class LongFormPolicy implements Player.Listener {
     /** The speed this policy set last: its own change, heard back later, is not a choice. */
     private float applied = 1f;
 
-    LongFormPolicy(Player player, BooleanSupplier longForm, Supplier<String> speedKey, SharedPreferences prefs, LongSupplier clock) {
+    LongFormPolicy(Player player, BooleanSupplier longForm, BooleanSupplier video, Supplier<String> speedKey, SharedPreferences prefs, LongSupplier clock) {
         this.player = player;
         this.longForm = longForm;
+        this.video = video;
         this.speedKey = speedKey;
         this.prefs = prefs;
         this.clock = clock;
@@ -50,12 +53,18 @@ final class LongFormPolicy implements Player.Listener {
 
     /** The speed this item should play at now. */
     void apply() {
-        float want = LongForm.speedFor(longForm.getAsBoolean(), speedKey.get(), memory);
+        float want = video.getAsBoolean() ? LongForm.speedForVideo(videoKey(), memory)
+                : LongForm.speedFor(longForm.getAsBoolean(), speedKey.get(), memory);
         if (Math.abs(player.getPlaybackParameters().speed - want) < 0.001f) return;
         applying = true;
         applied = want;
         try { player.setPlaybackSpeed(want); } finally { applying = false; }
         Log.i(TAG, "speed " + LongForm.speedLabel(want) + (want == 1f ? "" : " (long-form)"));
+    }
+
+    private String videoKey() {
+        String k = speedKey.get();
+        return k.isEmpty() ? "" : "video:" + k;
     }
 
     @Override public void onMediaItemTransition(MediaItem item, int reason) {
@@ -69,7 +78,9 @@ final class LongFormPolicy implements Player.Listener {
         // Media3 tells listeners later, so the flag alone does not catch the policy's own change.
         if (applying || Math.abs(p.speed - applied) < 0.001f) return;
         applied = p.speed;
-        if (longForm.getAsBoolean()) {
+        if (video.getAsBoolean()) {
+            LongForm.rememberVideo(videoKey(), p.speed, memory);
+        } else if (longForm.getAsBoolean()) {
             // Someone chose a speed for a long item: kept for this collection, and the default.
             LongForm.remember(speedKey.get(), p.speed, memory);
         } else if (Math.abs(p.speed - 1f) > 0.001f) {
@@ -81,8 +92,8 @@ final class LongFormPolicy implements Player.Listener {
         if (!playWhenReady) { pausedAt = clock.getAsLong(); return; }
         long was = pausedAt;
         pausedAt = 0;
-        if (was <= 0 || !longForm.getAsBoolean()) return;
-        long back = LongForm.resumeRewindMs(clock.getAsLong() - was);
+        if (was <= 0 || !(longForm.getAsBoolean() || video.getAsBoolean())) return;
+        long back = LongForm.resumeRewindMs(clock.getAsLong() - was, video.getAsBoolean());
         if (back <= 0) return;
         long to = Math.max(0, player.getCurrentPosition() - back);
         player.seekTo(to);

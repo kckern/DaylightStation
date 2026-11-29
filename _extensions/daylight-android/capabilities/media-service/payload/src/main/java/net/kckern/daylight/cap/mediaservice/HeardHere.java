@@ -21,7 +21,7 @@ final class HeardHere {
 
     /** A report sent for {@code contentId}: {seconds, ended (1/0), at}. */
     synchronized void heard(String contentId, long seconds, boolean ended, long now) {
-        if (contentId == null || contentId.isEmpty()) return;
+        if (contentId == null || contentId.isEmpty() || Ephemeral.isShare(contentId)) return;
         parts.put(contentId, new long[] { seconds, ended ? 1 : 0, now });
     }
 

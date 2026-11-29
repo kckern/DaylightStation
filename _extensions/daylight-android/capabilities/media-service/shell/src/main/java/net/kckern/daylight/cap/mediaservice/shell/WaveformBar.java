@@ -194,8 +194,13 @@ final class WaveformBar extends View {
         invalidate();
     }
 
+    /** The room under the bars for the rest labels ("0:30", "1:00"): only for an item long enough to have them, with no chapter marks. */
+    private boolean hasRestLabels() { return marks.length == 0 && durationMs >= 60_000; }
+
+    private static final int REST_LABEL_DP = 12;
+
     @Override protected void onMeasure(int w, int h) {
-        int bars = Math.round(36 * density) + getPaddingTop() + getPaddingBottom();
+        int bars = Math.round(36 * density) + getPaddingTop() + getPaddingBottom() + (hasRestLabels() ? Math.round(REST_LABEL_DP * density) : 0);
         setMeasuredDimension(getDefaultSize(getSuggestedMinimumWidth(), w),
                 resolveSize(bars + (hasScale() ? Math.round(SCALE_DP * density) : 0), h));
     }
@@ -206,7 +211,7 @@ final class WaveformBar extends View {
     @Override protected void onDraw(Canvas c) {
         float w = getWidth() - getPaddingLeft() - getPaddingRight();
         float top = barsTop();
-        float h = getHeight() - top - getPaddingBottom();
+        float h = getHeight() - top - getPaddingBottom() - (hasRestLabels() ? REST_LABEL_DP * density : 0);
         float left = getPaddingLeft(), mid = top + h / 2f;
         float[] view = zoom == null ? base : zoom;
         float x = left + w * Math.max(0f, Math.min(1f, (fraction - view[0]) / (view[1] - view[0])));
@@ -282,6 +287,17 @@ final class WaveformBar extends View {
             }
         }
         drawScale(c, left, w, top, view);
+        // At rest with no chapters: small dim time labels under the bar at round times; chapter marks stay as they are.
+        if (zoom == null && !scrubbing && hasRestLabels()) {
+            markText.setColor((rest.getColor() & 0x00ffffff) | 0xb0000000);
+            markText.setTextSize(9 * density);
+            markText.setTextAlign(Paint.Align.CENTER);
+            float reserve = 44 * density;
+            for (TimeScale.Mark m : TimeScale.restLabels(durationMs, w, 40 * density, reserve)) {
+                c.drawText(m.label, left + w * m.x, top + h + 10 * density, markText);
+            }
+            markText.setTextAlign(Paint.Align.LEFT);
+        }
         float hw = 1f * density;
         c.drawRoundRect(x - hw, top, x + hw, top + h, hw, hw, head);
     }

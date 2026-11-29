@@ -42,6 +42,15 @@ final class LongForm {
         return 30_000;
     }
 
+    /** A video steps back no further than this on resuming (a film's picture, not a book's sentence). */
+    static final long VIDEO_REWIND_MAX_MS = 5_000;
+
+    /** As above, capped at {@link #VIDEO_REWIND_MAX_MS} for a video. */
+    static long resumeRewindMs(long pausedMs, boolean video) {
+        long back = resumeRewindMs(pausedMs);
+        return video ? Math.min(back, VIDEO_REWIND_MAX_MS) : back;
+    }
+
     /** Time left as the listener will spend it: the media's remainder divided by the speed. */
     static long remainingAtSpeed(long positionMs, long durationMs, float speed) {
         long left = Math.max(0, durationMs - positionMs);
@@ -83,6 +92,19 @@ final class LongForm {
         if (!longForm) return 1f;
         float fallback = memory.get(DEFAULT_KEY, 1f);
         return clampSpeed(key.isEmpty() ? fallback : memory.get("speed:" + key, fallback));
+    }
+
+    /**
+     * A video's speed: remembered per collection (its show or film), else 1x. It never takes
+     * the audiobook default (a person who listens to books at 1.5x does not watch films at it).
+     */
+    static float speedForVideo(String key, SpeedMemory memory) {
+        return key.isEmpty() ? 1f : clampSpeed(memory.get("speed:" + key, 1f));
+    }
+
+    /** A speed chosen for a video: kept for its collection only, never as the default for audio. */
+    static void rememberVideo(String key, float speed, SpeedMemory memory) {
+        if (!key.isEmpty()) memory.put("speed:" + key, clampSpeed(speed));
     }
 
     /** A speed chosen for a long item: kept for its collection and as the new default. */

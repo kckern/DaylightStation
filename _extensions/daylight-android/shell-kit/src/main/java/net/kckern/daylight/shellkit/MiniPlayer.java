@@ -174,6 +174,12 @@ public final class MiniPlayer {
         next.setVisibility(e.canNext && e.transport != null ? View.VISIBLE : View.GONE);
         bar.setContentDescription((e.starting ? "Starting: " : playing ? "" : "Paused: ") + e.title
                 + (said.isEmpty() || e.starting ? "" : ", " + said) + ". Open Now playing");
+        // No cover: a video says so with a video glyph (CoverFace), everything else keeps the plain tile.
+        if (CoverFace.forItem(e.video, !e.artworkUrl.isEmpty()) == CoverFace.Face.VIDEO_GLYPH) {
+            CoverGlyph.behind(cover, t, CoverGlyph.Kind.VIDEO, dp(44), dp(8));
+        } else {
+            cover.setBackground(DaylightTheme.round(t.tile, dp(8)));
+        }
         if (!e.artworkUrl.equals(artUrl)) loadArt(e.artworkUrl);
         runProgress(e, playing, now);
         if (e.starting) main.postDelayed(this::draw, MiniPlayerState.STARTING_MS + 500);
@@ -240,7 +246,7 @@ public final class MiniPlayer {
         final NowPlayingNote.Transport transport = e.transport;
         final String target = e.target, targetName = e.targetName;
         ItemSheet sheet = ItemSheet.of(activity, screen)
-                .item(e.artworkUrl, CoverGlyph.Kind.ALBUM, e.title, MiniPlayerState.line(e),
+                .item(e.artworkUrl, CoverFace.glyphKind(e.video, CoverGlyph.Kind.ALBUM), e.title, MiniPlayerState.line(e),
                         e.starting ? "Starting…" : playing ? "Playing" : "Paused");
         for (String row : MiniPlayerMenu.rows(!e.starting && transport != null, target)) {
             String label = MiniPlayerMenu.label(row, targetName);

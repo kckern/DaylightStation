@@ -6,7 +6,7 @@ import org.junit.Test;
 
 public class CrossfadeTest {
     private static Crossfade.Side song(long ms, String album, String artist) {
-        return new Crossfade.Side(false, ms, album, artist);
+        return new Crossfade.Side(false, ms, album, artist, false);
     }
 
     private static final Crossfade.Side A1 = song(200_000, "Blue", "Joni Mitchell");
@@ -37,13 +37,13 @@ public class CrossfadeTest {
         assertTrue(Crossfade.longForm(true, "", 480_000));
         assertFalse("a song of the same length is music", Crossfade.longForm(false, "", 480_000));
         assertTrue("a household list (talks, a course) is long-form", Crossfade.longForm(false, "talks", 480_000));
-        Crossfade.Side chapter = new Crossfade.Side(Crossfade.longForm(true, "", 480_000), 480_000, "Book", "Author");
-        Crossfade.Side next = new Crossfade.Side(Crossfade.longForm(true, "", 500_000), 500_000, "Book 2", "Author");
+        Crossfade.Side chapter = new Crossfade.Side(Crossfade.longForm(true, "", 480_000), 480_000, "Book", "Author", false);
+        Crossfade.Side next = new Crossfade.Side(Crossfade.longForm(true, "", 500_000), 500_000, "Book 2", "Author", false);
         assertEquals(Crossfade.Skip.LONG_FORM, Crossfade.plan(4, chapter, next, true, false, false, 0).skip);
     }
 
     @Test public void longFormNeverFadesOnEitherSide() {
-        Crossfade.Side book = new Crossfade.Side(true, 3_600_000, "Book", "Author");
+        Crossfade.Side book = new Crossfade.Side(true, 3_600_000, "Book", "Author", false);
         assertEquals(Crossfade.Skip.LONG_FORM, Crossfade.plan(4, book, B1, false, false, false, 0).skip);
         assertEquals(Crossfade.Skip.LONG_FORM, Crossfade.plan(4, A1, book, false, false, false, 0).skip);
     }
@@ -113,5 +113,13 @@ public class CrossfadeTest {
         assertEquals(180, Crossfade.nextLead(180, 0));    // on time: stays
         assertEquals(0, Crossfade.nextLead(20, -100));    // ahead: never below 0
         assertEquals(Crossfade.MAX_LEAD_MS, Crossfade.nextLead(400, 2000));
+    }
+
+    @Test public void aVideoOnEitherSideNeverFades() {
+        Crossfade.Side clip = new Crossfade.Side(false, 200_000, "Show", "", true);
+        assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, clip, B1, false, false, false, 0).skip);
+        assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, A1, clip, false, false, false, 0).skip);
+        assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, clip, clip, false, false, false, 0).skip);
+        assertFalse(song(200_000, "Blue", "Joni Mitchell").video);
     }
 }

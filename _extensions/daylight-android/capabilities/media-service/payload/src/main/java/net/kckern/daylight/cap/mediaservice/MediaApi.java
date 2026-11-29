@@ -15,12 +15,25 @@ interface MediaApi {
 
     JSONObject rootList() throws Exception;
     JSONObject list(String contentId, int take, int skip) throws Exception;
+    /**
+     * GET /api/v1/list/&lt;source&gt;/&lt;id&gt;/expand: a season's real episodes. Without
+     * {@code expand} the list route wraps a season as one show item (list.mjs, the
+     * "season-as-show" wrapping); the media web app asks with it for the same reason.
+     */
+    default JSONObject listExpanded(String contentId, int take, int skip) throws Exception { return list(contentId, take, skip); }
     JSONObject recent(int limit) throws Exception;
     JSONObject audioSources() throws Exception;
     JSONObject audioLists(String source, int cursor) throws Exception;
     JSONObject queue(String contentId) throws Exception;
     default JSONObject queue(String contentId, boolean shuffle) throws Exception {
         return queue(contentId);
+    }
+    /**
+     * The queue with no profile: video items too (a show's episodes, a mixed folder). Asked only
+     * when the audio-only queue held nothing to play, so music and books resolve exactly as before.
+     */
+    default JSONObject queueUnfiltered(String contentId, boolean shuffle) throws Exception {
+        return queue(contentId, shuffle);
     }
     JSONObject play(String contentId, boolean resume) throws Exception;
     /** GET /api/v1/content/query/search?text=&take=. text is already cut and cleaned (BrowseTree.searchText). */
@@ -68,6 +81,24 @@ interface MediaApi {
      * route answers 404 (Refused).
      */
     default JSONObject continueListening(int limit) throws Exception { throw new Refused("continue", 404); }
+    /**
+     * GET /api/v1/media/household/carry-on?limit=N: what this household left unfinished on any
+     * device, video and long audio mixed ({items:[{contentId, type, title, playhead, duration,
+     * percent, lastPlayed, thumbnail, parentTitle, parentIndex, grandparentTitle, itemIndex,
+     * parentId, finished, completedAt, reason, spots}], nowOn}); a next-episode offer has reason
+     * "next-episode". Continue watching keeps the movies and episodes (ContinueWatching). A home
+     * older than the route answers 404 (Refused).
+     */
+    default JSONObject carryOn(int limit) throws Exception { throw new Refused("carry-on", 404); }
+    /**
+     * POST /api/v1/media-source/check {contentId}: asks home whether a media file is readable and, if
+     * not, to repair it (ops:docs media-source-healing). {state: readable|unreadable|missing|unknown, steps}.
+     */
+    default JSONObject mediaSourceCheck(String contentId) throws Exception { throw new Refused("media-source check", 404); }
+
+    /** GET /api/v1/proxy/plex/video/:/transcode/universal/stop?session=<uuid>: ends a Plex HLS transcode session. */
+    default void stopPlexSession(String uuid) throws Exception { throw new Refused("plex session stop", 404); }
+
     /** GET /api/v1/media/household/continue/review: the older entries (no listened time) still to decide. */
     default JSONObject continueReview() throws Exception { throw new Refused("continue review", 404); }
     /**
@@ -77,4 +108,16 @@ interface MediaApi {
     default JSONObject decideContinueReview(String contentId, boolean all, String decision) throws Exception {
         throw new Refused("continue review", 404);
     }
+
+    /**
+     * GET /api/v1/share/jobs/<id>: a shared video's job, whatever the status (a 404 says
+     * {state:"gone"}). Not thrown on a non-2xx; only a transport failure throws.
+     */
+    default ShareReply shareStatus(String jobId) throws Exception { throw new Refused("share", 404); }
+
+    /** GET /api/v1/share/playlists/<pl-id>: a YouTube playlist share (its items and their jobs), or 404 {state:'gone'}. */
+    default ShareReply sharePlaylist(String playlistId) throws Exception { throw new Refused("share", 404); }
+
+    /** POST /api/v1/share/jobs/<id>/retry {target?}: the new (or same) job, or why not. Same contract as {@link #shareStatus}. */
+    default ShareReply shareRetry(String jobId, String target) throws Exception { throw new Refused("share retry", 404); }
 }

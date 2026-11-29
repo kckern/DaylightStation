@@ -16,6 +16,10 @@ final class NodeItems {
     private static final String EXTRA_DURATION_MS = "durationMs";
     /** Set on a book's part, a talk or a lecture (TrackAnswer.Track.longForm). */
     static final String EXTRA_LONG_FORM = "longForm";
+    /** Set on a film, an episode or a clip (TrackAnswer.Track.video): the third kind, never music or spoken. */
+    static final String EXTRA_VIDEO = "video";
+    /** A video's landscape art (a backdrop, an episode's still), when the source has one. */
+    static final String EXTRA_BACKDROP = "backdrop";
 
     private NodeItems() { }
 
@@ -87,6 +91,11 @@ final class NodeItems {
         return out;
     }
 
+    /** Whether the payload said this item shows a picture. */
+    static boolean isVideo(MediaItem item) {
+        return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(EXTRA_VIDEO, false);
+    }
+
     /** A finite original can supply duration even if the encoded stream has no index. */
     /** Whether the payload called this item long-form by its kind (a book's part, a talk, a lecture). */
     static boolean longFormKind(MediaItem item) {
@@ -112,6 +121,7 @@ final class NodeItems {
             extras.putString(EXTRA_LIST_ID, t.listId);
             if (t.durationMs > 0) extras.putLong(EXTRA_DURATION_MS, t.durationMs);
             if (t.longForm) extras.putBoolean(EXTRA_LONG_FORM, true);
+            if (t.video) extras.putBoolean(EXTRA_VIDEO, true);
             MediaMetadata.Builder meta = new MediaMetadata.Builder()
                     .setTitle(t.title)
                     .setIsBrowsable(false)
@@ -126,8 +136,12 @@ final class NodeItems {
             // The media id is the content id: it is what progress reports are keyed by.
             // The cache key is the content id, not the URL (whose session may differ): a track
             // kept on this phone is found in the download cache however it was resolved.
-            out.add(new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(KeepStore.playKey(t.id))
-                    .setMediaMetadata(meta.build()).build());
+            MediaItem.Builder item = new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(KeepStore.playKey(t.id))
+                    .setMediaMetadata(meta.build());
+            // Plex HLS has no extension on its URL: the player needs to be told.
+            String mime = VideoFields.mimeFor(t);
+            if (mime != null) item.setMimeType(mime);
+            out.add(item.build());
         }
         return out;
     }
