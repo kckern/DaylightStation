@@ -442,6 +442,17 @@ export class MoneyService {
     return { state: 'issued', voucher: this.instruments()[id] };
   }
 
+  /** Print a child's weekly statement on the thermal printer. */
+  async printStatement({ person, statement, printer = null }) {
+    const name = (await this.#people?.displayName?.(person)) || person;
+    const lines = [{ style: 'title', text: 'MY WEEK' }, { text: name }, { text: `Since ${statement.since.slice(0, 10)}` },
+      ...(statement.lines.length ? statement.lines.map((t) => ({ text: t })) : [{ text: 'Nothing moved this week.' }])];
+    const res = await this.#printer?.print?.(lines, { printer: printer || this.#cfg().statements?.printer || null, kind: 'statement', id: `${person}-${statement.since.slice(0, 10)}` })
+      .catch((e) => ({ ok: false, error: e.message }));
+    if (!res?.ok) throw new MarketError('PRINT_FAILED', 'The printer did not print it.', { error: res?.error });
+    return { printed: true };
+  }
+
   /* -------------------------------------------------------------- reserve */
 
   /** The reserve in dollars (house:reserve in the cash-out currency ÷ coins per dollar), or null when unconfigured. */

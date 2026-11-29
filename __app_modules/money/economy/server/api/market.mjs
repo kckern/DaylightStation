@@ -11,7 +11,8 @@ import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/in
  * from a confirmed intent or a remote-start code.
  *
  * Kid surfaces
- *   GET    /people/:id/bank                         the bank read model
+ *   GET    /people/:id/bank                         the bank read model (incl. this week's statement)
+ *   POST   /people/:id/statement/print              print this week's statement
  *   POST   /quotes            {person, offer, currency}
  *   POST   /intents           {owner, action, details, offer?, currency?}   → intent (waiting for a finger)
  *   GET    /intents/:id                             poll an intent's state/result
@@ -77,6 +78,8 @@ export function createMarketRouter({ market, money, savings, intents, bank, ledg
 
   /* ---- kid surfaces ---- */
   router.get('/people/:id/bank', route((req) => bank.forPerson(req.params.id)));
+
+  router.post('/people/:id/statement/print', route(async (req) => money.printStatement({ person: req.params.id, statement: bank.statement(req.params.id) })));
 
   router.post('/quotes', route(async (req) => {
     const { person, offer, currency } = req.body || {};

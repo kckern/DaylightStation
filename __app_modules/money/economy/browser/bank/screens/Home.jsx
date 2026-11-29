@@ -2,7 +2,9 @@
  * One child's bank: balance cards, game time left, the two main actions, the
  * extra tabs the household has switched on (features.*), and the history.
  */
+import { useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
+import { marketApi } from '../../market/marketApi.js';
 import { Amount, Empty, Face } from '../components.jsx';
 import { currencyList, currencyName, wholeCoins, minutesText, msToMinutes } from '../bankFormat.js';
 
@@ -112,6 +114,8 @@ export default function Home({ bank, onGo, screenLabel, confirm }) {
         </div>
       )}
 
+      <WeekStatement person={bank.person} statement={bank.statement} />
+
       <section className="bank-history" aria-label="History">
         <h3>What happened</h3>
         {(bank.history || []).length === 0
@@ -119,5 +123,25 @@ export default function Home({ bank, onGo, screenLabel, confirm }) {
           : <ul>{bank.history.slice(0, 30).map((h) => <li key={h.id}>{h.text}</li>)}</ul>}
       </section>
     </div>
+  );
+}
+
+/** This week in plain words, with a "print my week" slip. */
+function WeekStatement({ person, statement }) {
+  const [note, setNote] = useState(null);
+  const lines = statement?.lines || [];
+  if (!statement) return null;
+  const print = async () => {
+    setNote('Printing…');
+    const r = await marketApi.printStatement(person);
+    setNote(r.ok ? 'Your week is printing.' : r.message);
+  };
+  return (
+    <section className="bank-week" aria-label="This week">
+      <h3>This week</h3>
+      {lines.length === 0 ? <Empty>Nothing moved this week yet.</Empty> : <ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+      {lines.length > 0 && <Button variant="secondary" onClick={print}>Print my week</Button>}
+      {note && <p className="bank-week__note" role="status">{note}</p>}
+    </section>
   );
 }

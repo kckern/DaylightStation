@@ -34,11 +34,52 @@ export function historySentence(t, person, currencies, names = {}) {
   return { id: t.id, at: t.at, text: `${parts.join(', ')} · ${what}`, type: t.type, amounts: net };
 }
 
+/**
+ * A child's week in plain words (spec §8.3): what came in and went out of
+ * their wallets since `sinceMs`, by kind. Pure over the journal.
+ */
+export function weeklyStatement(txns, person, currencies, sinceMs, untilMs = Infinity) {
+  const prefix = `acct:${person}:wallet:`;
+  const rows = { earned: {}, spent: {}, given: {}, received: {}, saved: {}, interest: {}, gains: {}, cashed: {}, other: {} };
+  const add = (k, c, v) => { rows[k][c] = Math.round(((rows[k][c] || 0) + v) * 1e6) / 1e6; };
+  for (const t of txns) {
+    const at = Date.parse(t.at);
+    if (at < sinceMs || at >= untilMs) continue;
+    const net = {};
+    for (const l of t.lines) if (l.account.startsWith(prefix)) { const c = l.account.slice(prefix.length); net[c] = (net[c] || 0) + l.delta; }
+    for (const [c, d] of Object.entries(net)) {
+      if (Math.abs(d) < 1e-9) continue;
+      const kind = (() => {
+        if (['payout', 'prize', 'gem-settlement'].includes(t.type)) return 'earned';
+        if (t.type === 'purchase' || t.type === 'pool-spend') return 'spent';
+        if (t.type === 'transfer' || t.type === 'transfer-hold' || t.type === 'transfer-release') return d < 0 ? 'given' : 'received';
+        if (t.type === 'deposit-open' || t.type === 'contribution') return 'saved';
+        if (t.type === 'interest') return 'interest';
+        if (t.type === 'trade' && t.links?.side === 'sell') return 'gains';
+        if (t.type === 'cash-out-hold') return 'cashed';
+        return 'other';
+      })();
+      if (kind === 'gains') add('gains', c, t.links?.gain ?? 0);
+      else add(kind, c, Math.abs(d));
+    }
+  }
+  const words = { earned: 'Earned', spent: 'Spent', given: 'Gave away', received: 'Got as gifts', saved: 'Put away', interest: 'Interest', gains: 'Investments', cashed: 'Cashed out' };
+  const fmt = (m) => Object.entries(m).filter(([, v]) => Math.abs(v) >= 1e-9).map(([c, v]) => {
+    const whole = v < 0 ? Math.ceil(v - 1e-9) : Math.floor(v + 1e-9);
+    const name = currencies[c]?.display?.name?.toLowerCase() || c;
+    return `${whole === 0 ? (v < 0 ? '−<1' : '<1') : (whole < 0 ? `−${-whole}` : whole)} ${name}`;
+  }).join(', ');
+  const lines = Object.entries(words).map(([k, w]) => (fmt(rows[k]) ? `${w}: ${fmt(rows[k])}` : null)).filter(Boolean);
+  return { since: new Date(sinceMs).toISOString(), rows, lines };
+}
+
 export class BankReadModel {
   #ledger; #market; #money; #savings; #intents; #people;
 
-  constructor({ ledger, market, money, savings, intents, people }) {
-    this.#ledger = ledger; this.#market = market; this.#money = money; this.#savings = savings; this.#intents = intents; this.#people = people;
+  #calendar;
+
+  constructor({ ledger, market, money, savings, intents, people, calendar = null }) {
+    this.#ledger = ledger; this.#market = market; this.#money = money; this.#savings = savings; this.#intents = intents; this.#people = people; this.#calendar = calendar;
   }
 
   async forPerson(person, { historyLimit = 40 } = {}) {
@@ -93,7 +134,20 @@ export class BankReadModel {
       approvalsWaiting: this.#money.approvals('pending').filter((a) => a.from === person || a.person === person),
       openIntents: this.#intents.open().filter((i) => i.owner === person),
       history,
+      statement: this.statement(person),
     };
+  }
+
+  /** A statement from a given start. */
+  statementFor(person, sinceMs, untilMs = Infinity) {
+    return weeklyStatement(this.#ledger.transactions(), person, this.#ledger.config().config.currencies, sinceMs, untilMs);
+  }
+
+  /** This week's statement (since the last week close). */
+  statement(person) {
+    const now = this.#ledger.now();
+    const since = this.#calendar?.weekCloseMs ? this.#calendar.weekCloseMs(now) - 7 * 86400000 : now - 7 * 86400000;
+    return weeklyStatement(this.#ledger.transactions(), person, this.#ledger.config().config.currencies, since);
   }
 
   /** Parent overview (spec §12 parent view). */

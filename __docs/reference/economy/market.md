@@ -269,6 +269,12 @@ The economy module's Bank (`browser/bank/`), registered by Fitness through
   press), the reserve and the config status. Closes after `config.parentIdleMs`
   (60 s) or Done.
 
+- **This week:** the statement (earned, spent, gave away, got as gifts, put
+  away, interest, investments, cashed out) since the last week close, with
+  **Print my week** (`POST …/people/:id/statement/print`). With
+  `statements.print_at_week_close: true` every child with a moving week gets a
+  slip after the Sunday close (`statements.printer`).
+
 Widget config (all optional): `people`, `screens`, `idleMs`, `parentIdleMs`.
 
 ## API (`/api/v1/economy/market`)

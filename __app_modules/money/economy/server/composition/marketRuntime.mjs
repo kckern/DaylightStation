@@ -69,8 +69,8 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
   const money = new MoneyService({ ledger, market, facts, printer, people, events, logger: log });
   const savings = new SavingsService({ ledger, market, facts, events, logger: log });
   const intents = new IntentService({ ledger, market, money, savings, people, events, logger: log });
-  const bank = new BankReadModel({ ledger, market, money, savings, intents, people });
-  const jobs = new MarketJobs({ ledger, market, money, savings, intents, scheduler: new NodeApplicationScheduler(), calendar, logger: log, events });
+  const bank = new BankReadModel({ ledger, market, money, savings, intents, people, calendar });
+  const jobs = new MarketJobs({ ledger, market, money, savings, intents, scheduler: new NodeApplicationScheduler(), calendar, bank, isParent: (p) => people.isParent(p), logger: log, events });
   let migration = null;
   let unsubscribeIdentity = null;
   let relay = null;

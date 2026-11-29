@@ -54,6 +54,7 @@ export const MARKET_DEFAULTS = Object.freeze({
   jobs: { sweep_every_ms: 60000, integrity_every_ms: 3600000, feed_poll_every_ms: 300000, reserve_funding_day: 1 },
   surfaces: { bank_devices: [], reader_location: 'garage' },
   arcade: { product: 'game-time', unpaid: 'stop' },   // unpaid arcade play on an enforced device: stop | allow
-  redemption: { scanners: [] },                // barcode scanners whose scan of a certificate pays it out (none until listed)
+  redemption: { scanners: [] },
+  statements: { printer: null, print_at_week_close: false },   // weekly 'My week' slip per child                // barcode scanners whose scan of a certificate pays it out (none until listed)
   parents: null,                                // null → the fitness admins
 });

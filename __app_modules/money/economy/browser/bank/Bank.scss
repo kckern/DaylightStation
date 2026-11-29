@@ -229,3 +229,9 @@
   &__approvals li { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--bank-line); }
 }
 .bank-parent__confirm { display: flex; flex-direction: column; gap: 6px; }
+
+.bank-week {
+  margin-top: 1.2rem;
+  ul { margin: 0.4rem 0 0.8rem; padding-left: 1.2rem; font-size: 1.15rem; }
+  &__note { margin-top: 0.5rem; opacity: 0.85; }
+}

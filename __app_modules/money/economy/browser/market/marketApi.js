@@ -24,6 +24,7 @@ async function call(path, data, method = 'GET') {
 
 export const marketApi = {
   bank: (person) => call(`people/${encodeURIComponent(person)}/bank`),
+  printStatement: (person) => call(`people/${encodeURIComponent(person)}/statement/print`, {}, 'POST'),
   quote: (person, offer, currency) => call('quotes', { person, offer, currency }, 'POST'),
   openIntent: ({ owner, action, details = {}, offer = null, currency = null }) => call('intents', { owner, action, details, offer, currency }, 'POST'),
   intent: (id) => call(`intents/${encodeURIComponent(id)}`),

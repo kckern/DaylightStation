@@ -158,3 +158,19 @@ describe('savings', () => {
     expect(m.ledger.integrity()).toEqual([]);
   });
 });
+
+describe('weekly statement', () => {
+  it('sums the week in plain words and prints it', async () => {
+    const { weeklyStatement } = await import('./BankReadModel.mjs');
+    const m = makeMarket(MONEY);
+    await m.fund('a', 'silver', 30);
+    await m.fund('a', 'gold', 10);
+    const q = await m.market.quote('a', 'block', 'silver');
+    await m.market.purchase({ person: 'a', quote: q, intentId: 'w1', authorizedBy: fp('a') });
+    await m.money.transfer({ from: 'a', to: 'b', currency: 'gold', amount: 2.5, intentId: 'w2', authorizedBy: fp('a') });
+    const st = weeklyStatement(m.ledger.transactions(), 'a', m.ledger.config().config.currencies, 0);
+    expect(st.lines).toEqual(['Earned: 30 silver, 10 gold', 'Spent: 10 silver', 'Gave away: 2 gold']);
+    expect(await m.money.printStatement({ person: 'a', statement: st })).toEqual({ printed: true });
+    expect(m.printed.at(-1).lines.map((l) => l.text)).toContain('Spent: 10 silver');
+  });
+});

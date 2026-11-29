@@ -11,11 +11,13 @@ const api = vi.hoisted(() => ({
   previewDeposit: vi.fn(),
   cashOutQuote: vi.fn(),
   waitForIntent: vi.fn(),
+  printStatement: vi.fn(),
 }));
 vi.mock('../market/marketApi.js', () => ({
   marketApi: {
     bank: api.bank, openIntent: api.openIntent, intent: api.intent, cancelIntent: api.cancelIntent,
     previewTransfer: api.previewTransfer, previewDeposit: api.previewDeposit, cashOutQuote: api.cashOutQuote,
+    printStatement: api.printStatement,
   },
   waitForIntent: api.waitForIntent,
 }));
@@ -87,6 +89,16 @@ describe('Bank manifest', () => {
 });
 
 describe('BankApp door and home', () => {
+  it('shows this week in plain words and prints it on request', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: { ...makeBank(), statement: { since: '2026-11-22T00:00:00Z', lines: ['Earned: 30 silver', 'Spent: 10 silver'] } } });
+    api.printStatement.mockResolvedValue({ ok: true, value: { printed: true } });
+    await openByFinger();
+    expect(screen.getByText('Earned: 30 silver')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Print my week'));
+    await screen.findByText('Your week is printing.');
+    expect(api.printStatement).toHaveBeenCalledWith('kid1');
+  });
+
   it('opens the bank of whoever touches the reader, with whole-coin balances', async () => {
     await openByFinger();
     expect(api.bank).toHaveBeenCalledWith('kid1');

@@ -12,7 +12,7 @@ const TOP_KEYS = new Set([
   'mode', 'currencies', 'tranches', 'price_sources', 'quote_ttl_ms', 'price_rounding', 'products', 'offers',
   'policies', 'policy_check_at', 'entitlement', 'metered', 'multiplayer', 'transfers', 'pools', 'cash_in',
   'cash_out', 'deposit_offers', 'assets', 'investing', 'reserve', 'identity', 'certificate', 'week', 'gates',
-  'jobs', 'surfaces', 'parents', 'arcade', 'redemption',
+  'jobs', 'surfaces', 'parents', 'arcade', 'redemption', 'statements',
 ]);
 const PRODUCT_KINDS = new Set(['metered', 'unit', 'voucher', 'collective', 'cash-out', 'asset', 'deposit']);
 const SOURCE_KINDS = new Set(['fixed', 'schedule', 'formula', 'feed', 'peg']);
@@ -146,6 +146,7 @@ export function resolveMarketConfig(raw = {}) {
     parents: take(raw, 'parents', used),
     arcade: section(raw, 'arcade', used),
     redemption: section(raw, 'redemption', used),
+    statements: section(raw, 'statements', used),
   };
   if (config.cash_out.enabled && config.cash_out.currency && !currencies[config.cash_out.currency]) err('cash_out.currency', `unknown currency ${config.cash_out.currency}`);
   if (config.cash_in.enabled && config.cash_in.currency && !currencies[config.cash_in.currency]) err('cash_in.currency', `unknown currency ${config.cash_in.currency}`);

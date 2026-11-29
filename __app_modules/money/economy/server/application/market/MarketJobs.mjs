@@ -5,11 +5,11 @@
  * catches up on the next tick.
  */
 export class MarketJobs {
-  #ledger; #market; #money; #savings; #intents; #logger; #events; #scheduler; #calendar; #cancels = []; #running = false;
+  #ledger; #market; #money; #savings; #intents; #logger; #events; #scheduler; #calendar; #bank; #isParent; #cancels = []; #running = false;
 
   /** scheduler: IApplicationScheduler ({ every(ms, task) → cancel, after(ms, task) → cancel }) */
-  constructor({ ledger, market, money, savings, intents, scheduler = null, calendar = null, logger = null, events = null }) {
-    this.#calendar = calendar;
+  constructor({ ledger, market, money, savings, intents, scheduler = null, calendar = null, bank = null, isParent = null, logger = null, events = null }) {
+    this.#calendar = calendar; this.#bank = bank; this.#isParent = isParent;
     this.#ledger = ledger; this.#market = market; this.#money = money; this.#savings = savings; this.#intents = intents; this.#scheduler = scheduler;
     this.#logger = logger; this.#events = events;
   }
@@ -35,6 +35,7 @@ export class MarketJobs {
       await step('deposits', () => this.#savings.accrueAndMature());
       await step('reserve', () => this.fundReserveIfDue());
       await step('gems', () => this.settleGems());
+      await step('statements', () => this.printStatementsIfDue());
     } finally { this.#running = false; }
     return out;
   }
@@ -92,6 +93,28 @@ export class MarketJobs {
       }
     }
     if (n) this.#logger?.info?.('economy.gems.settled', { count: n });
+    return n;
+  }
+
+  /** Print every child's statement once per week, after the week close (config statements.print_at_week_close). */
+  async printStatementsIfDue() {
+    const { config } = this.#cfg();
+    if (!config.statements?.print_at_week_close || !this.#bank) return 0;
+    const close = this.#lastWeekCloseMs();
+    if (!close || this.#ledger.now() < close) return 0;
+    const done = this.#ledger.store.readState('statements');
+    const key = new Date(close).toISOString().slice(0, 10);
+    if (done[key]) return 0;
+    let n = 0;
+    const people = new Set();
+    for (const t of this.#ledger.transactions()) for (const l of t.lines) if (l.account.startsWith('acct:')) people.add(l.account.split(':')[1]);
+    for (const person of people) {
+      if (this.#isParent?.(person)) continue;
+      const st = this.#bank.statementFor(person, close - 7 * 86400000, close);
+      if (!st.lines.length) continue;
+      try { await this.#money.printStatement({ person, statement: st }); n++; } catch (e) { this.#logger?.warn?.('economy.statement.print-failed', { person, error: e.message }); }
+    }
+    await this.#ledger.store.updateState('statements', (s) => ({ ...s, [key]: { printed: n, at: new Date(this.#ledger.now()).toISOString() } }));
     return n;
   }
 
