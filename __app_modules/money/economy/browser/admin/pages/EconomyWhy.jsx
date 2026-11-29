@@ -16,6 +16,15 @@ const OUTCOME_COLOR = { allow: 'green', refuse: 'red', 'parent-approval': 'orang
 const pad = (n) => String(n).padStart(2, '0');
 const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const nowTime = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** The moment as the server judged it, in household time: "Saturday 2026-11-29 15:00 · weekend". */
+export function calendarText(cal) {
+  if (!cal) return null;
+  const hm = Number.isFinite(cal.minutes) ? `${pad(Math.floor(cal.minutes / 60))}:${pad(cal.minutes % 60)}` : '';
+  const day = typeof cal.weekday === 'number' ? WEEKDAYS[cal.weekday] : cal.weekday;
+  return [[day, cal.date, hm].filter(Boolean).join(' '), cal.dayType].filter(Boolean).join(' · ');
+}
 
 /** The chosen date and time in this browser's timezone, as an ISO instant. */
 export const instantOf = (date, time) => new Date(`${date}T${time || '00:00'}:00`).toISOString();
@@ -101,6 +110,7 @@ export default function EconomyWhy() {
   const [date, setDate] = useState(() => today());
   const [time, setTime] = useState(() => nowTime());
   const [state, setState] = useState({ loading: false, value: null, error: null });
+  const names = Object.fromEntries(kids.map((k) => [k.person, k.name]));
 
   useEffect(() => { logger.info('economy.admin.why.mounted', {}); }, [logger]);
 
@@ -133,7 +143,10 @@ export default function EconomyWhy() {
           : <ErrorState label="Why" error={state.error} onRetry={ask} />
       ) : state.value ? (
         <Stack gap="xs">
-          <Text size="sm">At {formatWhen(state.value.at)}</Text>
+          <Text size="sm" fw={500} aria-label="Judged moment">
+            {names[state.value.person] || state.value.person} at {calendarText(state.value.calendar) || formatWhen(state.value.at)}
+          </Text>
+          <Text size="xs" c="dimmed">Household time, as the market's calendar read it ({formatWhen(state.value.at)} in this browser).</Text>
           <Offers offers={state.value.offers || []} />
         </Stack>
       ) : null}

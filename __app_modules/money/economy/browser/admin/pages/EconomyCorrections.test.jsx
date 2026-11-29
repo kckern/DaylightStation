@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 
-const api = vi.hoisted(() => ({ overview: vi.fn(), corrections: { plan: vi.fn(), apply: vi.fn(), undo: vi.fn(), list: vi.fn(), get: vi.fn() } }));
+const api = vi.hoisted(() => ({ overview: vi.fn(), settings: { get: vi.fn() }, corrections: { plan: vi.fn(), apply: vi.fn(), undo: vi.fn(), list: vi.fn(), get: vi.fn() } }));
 vi.mock('../economyAdminApi.js', () => ({ economyAdminApi: api }));
 vi.mock('@/lib/logging/Logger.js', () => ({ default: () => ({ child: () => ({ info() {}, debug() {}, warn() {}, error() {} }) }) }));
 const notify = vi.hoisted(() => vi.fn());
 vi.mock('@mantine/notifications', () => ({ notifications: { show: notify } }));
 
+import { Link } from 'react-router-dom';
 import EconomyCorrections from './EconomyCorrections.jsx';
 import { renderPage } from '../testHarness.jsx';
 
@@ -19,13 +20,15 @@ const REPRICE = {
   ],
 };
 const APPLIED = { id: 'b0', kind: 'adjust', actor: 'parent-a', createdAt: '2026-11-20T10:00:00Z', status: 'applied', reason: 'birthday', people: [{ person: 'kid-one', lines: [{ currency: 'gold', delta: 5, tranche: 'gift' }], writtenOff: 0 }], postedRefs: ['batch:b0:kid-one:gold'] };
+const PLANNED = { id: 'bp', kind: 'adjust', actor: 'parent-a', createdAt: '2026-11-25T10:00:00Z', status: 'planned', reason: 'draft', people: [] };
 const OLDER = { id: 'bx', kind: 'backfill', actor: 'parent-a', createdAt: '2026-11-01T10:00:00Z', status: 'undone', reason: 'missed week', people: [] };
 
 beforeEach(() => {
   cleanup(); notify.mockReset();
-  for (const f of [api.overview, ...Object.values(api.corrections)]) f.mockReset();
+  for (const f of [api.overview, api.settings.get, ...Object.values(api.corrections)]) f.mockReset();
+  api.settings.get.mockResolvedValue({ ok: true, value: { resolved: { config: { currencies: { gold: { precision: 2 }, silver: { precision: 0 }, bronze: { precision: 0 } } } } } });
   api.overview.mockResolvedValue({ ok: true, value: ROSTER });
-  api.corrections.list.mockResolvedValue({ ok: true, value: [OLDER, APPLIED] });
+  api.corrections.list.mockResolvedValue({ ok: true, value: [OLDER, PLANNED, APPLIED] });
 });
 
 const AT = '/admin/economy/corrections?kind=reprice&week=2026-11-23&person=kid-two';
@@ -93,8 +96,11 @@ describe('EconomyCorrections', () => {
   it('lists batches newest first and undoes an applied one, showing the refusal as is', async () => {
     renderPage(<EconomyCorrections />, { path: PATH, at: PATH });
     const table = await screen.findByLabelText('Correction batches');
-    const rows = within(table).getAllByRole('button', { name: /^(adjust|backfill) / });
+    const rows = [...table.querySelectorAll('tbody tr')];
+    // planned batches are hidden until asked for
     expect(rows.map((r) => r.getAttribute('data-batch'))).toEqual(['b0', 'bx']);
+    expect(rows[0]).not.toHaveAttribute('role');
+    expect(within(rows[0]).getByRole('button', { name: 'Open adjust b0' }).tagName).toBe('BUTTON');
     expect(within(rows[1]).queryByRole('button', { name: 'Undo' })).toBeNull();
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'Undo' }));
     const modal = await screen.findByRole('dialog', { name: 'Undo this correction?' });
@@ -110,9 +116,62 @@ describe('EconomyCorrections', () => {
   it('opens the whole batch in a drawer', async () => {
     renderPage(<EconomyCorrections />, { path: PATH, at: PATH });
     const table = await screen.findByLabelText('Correction batches');
-    fireEvent.click(within(table).getByRole('button', { name: 'adjust b0' }));
+    fireEvent.click(within(table).getByRole('button', { name: 'Open adjust b0' }));
     const drawer = await screen.findByRole('dialog', { name: 'adjust · b0' });
     expect(within(drawer).getByText('Whole batch')).toBeInTheDocument();
     expect(within(drawer).getByText(/batch:b0:kid-one:gold/)).toBeInTheDocument();
+  });
+
+  it('shows planned batches behind the switch', async () => {
+    renderPage(<EconomyCorrections />, { path: PATH, at: PATH });
+    const table = await screen.findByLabelText('Correction batches');
+    expect(table.querySelector('[data-batch="bp"]')).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Show planned (1)' }));
+    const rows = [...screen.getByLabelText('Correction batches').querySelectorAll('tbody tr')];
+    expect(rows.map((r) => r.getAttribute('data-batch'))).toEqual(['bp', 'b0', 'bx']);
+  });
+
+  it('offers the configured coins with their precision', async () => {
+    renderPage(<EconomyCorrections />, { path: PATH, at: PATH });
+    await waitFor(() => expect(api.settings.get).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('textbox', { name: 'Coin' }));
+    expect(await screen.findByRole('option', { name: 'bronze' })).toBeInTheDocument();
+  });
+
+  it('drops a plan answer that arrives after the form changed', async () => {
+    renderPage(<EconomyCorrections />, { path: PATH, at: '/admin/economy/corrections?kind=adjust&person=kid-one' });
+    fireEvent.change(await screen.findByLabelText('Amount (− takes away)'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'prize' } });
+    let resolve;
+    api.corrections.plan.mockReturnValue(new Promise((r) => { resolve = r; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(api.corrections.plan).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'prize, changed' } });
+    resolve({ ok: true, value: { id: 'old', kind: 'adjust', people: [{ person: 'kid-one', lines: [{ currency: 'gold', delta: 3 }], writtenOff: 0 }] } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByLabelText('Correction preview')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled();
+  });
+
+  it('shows STALE_PREVIEW from apply as the server words it', async () => {
+    renderPage(<EconomyCorrections />, { path: PATH, at: '/admin/economy/corrections?kind=adjust&person=kid-one' });
+    fireEvent.change(await screen.findByLabelText('Amount (− takes away)'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'prize' } });
+    api.corrections.plan.mockResolvedValue({ ok: true, value: { id: 'b4', kind: 'adjust', people: [{ person: 'kid-one', lines: [{ currency: 'gold', delta: 3 }], writtenOff: 0 }] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    api.corrections.apply.mockResolvedValue({ ok: false, code: 'STALE_PREVIEW', status: 409, message: 'the journal has changed since this preview; plan it again' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    expect(await screen.findByText('the journal has changed since this preview; plan it again')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Rollout' })).toBeNull();
+  });
+
+  it('starts the form again when the query changes', async () => {
+    renderPage(<><Link to="/admin/economy/corrections?kind=reprice&week=2026-11-23">next week</Link><EconomyCorrections /></>,
+      { path: PATH, at: '/admin/economy/corrections?kind=backfill&week=2026-11-16' });
+    expect(within(await screen.findByLabelText('Weeks')).getByText('2026-11-16')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'next week' }));
+    expect(await within(screen.getByLabelText('Weeks')).findByText('2026-11-23')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Weeks')).queryByText('2026-11-16')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Reprice' })).toHaveAttribute('aria-selected', 'true');
   });
 });

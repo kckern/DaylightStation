@@ -57,15 +57,22 @@ describe('EconomyRollout', () => {
     api.migration.get.mockResolvedValue({ ok: true, value: PLAN });
     api.migration.apply.mockResolvedValue({ ok: true, value: [{ userId: 'kid-two', posted: 3, markers: 0 }] });
     renderPage(<EconomyRollout />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Apply migration' }));
+    // nothing to apply against until the plan is on screen
+    expect(await screen.findByRole('button', { name: 'Apply migration' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Migration plan' }));
+    await screen.findByLabelText('Migration plan');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply migration' }));
     const modal = await screen.findByRole('dialog', { name: 'Apply the migration?' });
     expect(modal).toHaveTextContent('Moves the per-user ledgers into the household journal');
     expect(modal).toHaveTextContent('does NOT switch the ledger');
+    const differing = within(modal).getByLabelText('Children with differences');
+    expect(differing).toHaveTextContent('Kid Two: silver 9 vs 4');
+    expect(differing).not.toHaveTextContent('Kid One');
     expect(api.migration.apply).not.toHaveBeenCalled();
     fireEvent.click(within(modal).getByRole('button', { name: 'Apply migration' }));
     await waitFor(() => expect(api.migration.apply).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('Kid Two: 3 posted, 0 markers')).toBeInTheDocument();
-    await waitFor(() => expect(api.migration.get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.migration.get).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(api.rollout).toHaveBeenCalledTimes(2));
   });
 
@@ -75,5 +82,14 @@ describe('EconomyRollout', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Migration plan' }));
     expect(await screen.findByText('Migration not available on this server')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply migration' })).toBeDisabled();
+  });
+
+  it('reports any other plan failure as a failure, not as unavailable', async () => {
+    api.migration.get.mockResolvedValue({ ok: false, status: 503, code: 'OFFLINE', message: 'the server is unreachable' });
+    renderPage(<EconomyRollout />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Migration plan' }));
+    expect(await screen.findByText('Migration plan failed')).toBeInTheDocument();
+    expect(screen.getByText('the server is unreachable')).toBeInTheDocument();
+    expect(screen.queryByText('Migration not available on this server')).toBeNull();
   });
 });

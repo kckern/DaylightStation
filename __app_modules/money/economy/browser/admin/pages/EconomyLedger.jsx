@@ -6,7 +6,7 @@
  * transaction, one posted by a batch) is shown as it comes.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Code, Drawer, Group, Select, Stack, Table, Text, TextInput, Textarea, Title } from '@mantine/core';
+import { Alert, Anchor, Button, Code, Drawer, Group, Select, Stack, Table, Text, TextInput, Textarea, Title } from '@mantine/core';
 import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import { Amount, ApplyCorrection, formatWhen, rosterKids, useLoad, usePageLogger } from '../components.jsx';
@@ -152,10 +152,11 @@ export default function EconomyLedger() {
             <Table.Thead><Table.Tr><Table.Th>Time</Table.Th><Table.Th>Type</Table.Th><Table.Th>Ref</Table.Th><Table.Th>Amounts</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
               {value.items.map((t) => (
-                <Table.Tr key={t.id} onClick={() => openRow(t)} style={{ cursor: 'pointer' }} data-txn={t.id}
-                  tabIndex={0} role="button" aria-label={`${t.type} ${t.ref}`}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRow(t); } }}>
-                  <Table.Td><Text size="sm">{formatWhen(t.at)}</Text></Table.Td>
+                <Table.Tr key={t.id} onClick={() => openRow(t)} style={{ cursor: 'pointer' }} data-txn={t.id}>
+                  <Table.Td>
+                    <Anchor component="button" type="button" size="sm" aria-label={`Open ${t.type} ${t.ref}`}
+                      onClick={(e) => { e.stopPropagation(); openRow(t); }}>{formatWhen(t.at)}</Anchor>
+                  </Table.Td>
                   <Table.Td>{t.type}</Table.Td>
                   <Table.Td><Text size="xs"><code>{t.ref}</code></Text></Table.Td>
                   <Table.Td><Lines lines={t.lines} /></Table.Td>

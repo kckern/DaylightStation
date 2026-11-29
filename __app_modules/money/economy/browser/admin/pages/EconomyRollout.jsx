@@ -101,13 +101,15 @@ function Migration({ names, onApplied, logger }) {
     onApplied?.();
   };
 
-  const unavailable = state.error?.code === 'NO_MIGRATION' || state.error?.status === 503;
+  const unavailable = state.error?.code === 'NO_MIGRATION';
+  const differing = (state.value?.plan?.users || []).filter((u) => (u.differences || []).length > 0);
   return (
     <Stack gap="sm">
       <Title order={3}>Migration</Title>
       <Group>
         <Button variant="default" onClick={loadPlan} loading={state.loading}>Migration plan</Button>
-        <Button color="orange" onClick={() => setConfirming(true)} disabled={unavailable}>Apply migration</Button>
+        <Button color="orange" onClick={() => setConfirming(true)} disabled={unavailable || !state.value}
+          title={state.value ? undefined : 'Load the migration plan first'}>Apply migration</Button>
       </Group>
       {unavailable ? (
         <Alert color="gray" title="Migration not available on this server">{state.error.message}</Alert>
@@ -130,6 +132,17 @@ function Migration({ names, onApplied, logger }) {
       <Modal opened={confirming} onClose={() => setConfirming(false)} title="Apply the migration?">
         <Stack gap="sm">
           <Text size="sm">Moves the per-user ledgers into the household journal. It is idempotent: anything already moved is skipped. It does NOT switch the ledger.</Text>
+          {differing.length > 0 && (
+            <Alert color="red" title="These children's totals differ">
+              <List size="sm" aria-label="Children with differences">
+                {differing.map((u) => (
+                  <List.Item key={u.userId}>
+                    {names[u.userId] || u.userId}: {u.differences.map((d) => `${d.currency} ${d.legacy ?? '—'} vs ${d.journal ?? '—'}${d.reason ? ` (${d.reason})` : ''}`).join('; ')}
+                  </List.Item>
+                ))}
+              </List>
+            </Alert>
+          )}
           <Group>
             <Button color="orange" loading={busy} onClick={apply}>Apply migration</Button>
             <Button variant="default" onClick={() => setConfirming(false)}>Cancel</Button>

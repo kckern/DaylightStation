@@ -10,11 +10,11 @@
  * them; PRECONDITION (backfill and reprice before the ledger is on the
  * journal) also says what to switch.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Alert, Anchor, Badge, Button, Code, CloseButton, Drawer, Group, Modal, MultiSelect, NumberInput,
-  Select, Stack, Table, Tabs, Text, TextInput, Textarea, Title,
+  Select, Stack, Switch, Table, Tabs, Text, TextInput, Textarea, Title,
 } from '@mantine/core';
 import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
@@ -30,7 +30,14 @@ const KINDS = [
   { value: 'reprice', label: 'Reprice' },
 ];
 const KIND_IDS = KINDS.map((k) => k.value);
-const CURRENCIES = [{ value: 'gold', label: 'Gold' }, { value: 'silver', label: 'Silver' }];
+/** Until the settings load (or when they will not), the two coins every household has. */
+const FALLBACK_CURRENCIES = { gold: { precision: 6 }, silver: { precision: 0 } };
+
+/** The configured currencies (resolved market config) → { id: { precision } }. */
+export function currenciesFrom(settings) {
+  const c = settings?.resolved?.config?.currencies || settings?.market?.currencies;
+  return c && typeof c === 'object' && Object.keys(c).length ? c : FALLBACK_CURRENCIES;
+}
 const TRANCHES = ['earned', 'gift', 'purchased', 'returns', 'migrated'].map((t) => ({ value: t, label: t }));
 const STATUS_COLOR = { planned: 'gray', applied: 'green', undone: 'orange' };
 const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -98,7 +105,7 @@ function WeeksPicker({ weeks, onChange }) {
   );
 }
 
-function KindForm({ kind, form, set, personOptions }) {
+function KindForm({ kind, form, set, personOptions, currencies }) {
   const reason = (
     <Textarea label="Reason" value={form.reason} onChange={(e) => set({ reason: e.currentTarget.value })} autosize minRows={2} />
   );
@@ -107,8 +114,10 @@ function KindForm({ kind, form, set, personOptions }) {
       <Stack gap="sm">
         <Group align="flex-end" gap="sm" wrap="wrap">
           <Select label="Child" data={personOptions} value={form.person || null} searchable onChange={(v) => set({ person: v || '' })} />
-          <Select label="Coin" data={CURRENCIES} value={form.currency} allowDeselect={false} onChange={(v) => set({ currency: v || 'gold' })} />
-          <NumberInput label="Amount (− takes away)" value={form.delta} onChange={(v) => set({ delta: v })} decimalScale={6} />
+          <Select label="Coin" data={Object.keys(currencies).map((c) => ({ value: c, label: c }))} value={form.currency} allowDeselect={false}
+            onChange={(v) => set({ currency: v || form.currency })} />
+          <NumberInput label="Amount (− takes away)" value={form.delta} onChange={(v) => set({ delta: v })}
+            decimalScale={Number.isInteger(currencies[form.currency]?.precision) ? currencies[form.currency].precision : 6} />
           <Select label="Tranche" data={TRANCHES} value={form.tranche} allowDeselect={false} onChange={(v) => set({ tranche: v || 'earned' })} />
         </Group>
         {reason}
@@ -205,24 +214,33 @@ function BatchList({ names, refreshKey, logger }) {
   const { loading, value, error, reload } = useLoad(() => economyAdminApi.corrections.list(), [refreshKey]);
   const [open, setOpen] = useState(null);
   const [undoing, setUndoing] = useState(null);
-  const batches = useMemo(() => [...(Array.isArray(value) ? value : value?.batches || [])]
+  const [showPlanned, setShowPlanned] = useState(false);
+  const all = useMemo(() => [...(Array.isArray(value) ? value : value?.batches || [])]
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))), [value]);
+  const planned = all.filter((b) => b.status === 'planned').length;
+  const batches = showPlanned ? all : all.filter((b) => b.status !== 'planned');
+  const openBatch = (b) => { logger.debug('economy.admin.corrections.open', { id: b.id }); setOpen(b); };
 
   if (loading && !value) return <LoadingState label="the correction batches" />;
   if (error) return <ErrorState label="The correction batches" error={error} onRetry={reload} />;
-  if (!batches.length) return <EmptyState title="No corrections yet" />;
+  const toggle = (
+    <Switch label={`Show planned (${planned})`} checked={showPlanned} onChange={(e) => setShowPlanned(e.currentTarget.checked)} />
+  );
+  if (!batches.length) return <Stack gap="xs">{planned > 0 && toggle}<EmptyState title="No corrections yet" /></Stack>;
   return (
     <>
+      {planned > 0 && toggle}
       <Table highlightOnHover aria-label="Correction batches">
         <Table.Thead>
           <Table.Tr><Table.Th>Kind</Table.Th><Table.Th>By</Table.Th><Table.Th>Created</Table.Th><Table.Th>Status</Table.Th><Table.Th>Reason</Table.Th><Table.Th>Totals</Table.Th><Table.Th /></Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {batches.map((b) => (
-            <Table.Tr key={b.id} data-batch={b.id} style={{ cursor: 'pointer' }} tabIndex={0} role="button" aria-label={`${b.kind} ${b.id}`}
-              onClick={() => { logger.debug('economy.admin.corrections.open', { id: b.id }); setOpen(b); }}
-              onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(b); } }}>
-              <Table.Td>{b.kind}</Table.Td>
+            <Table.Tr key={b.id} data-batch={b.id} style={{ cursor: 'pointer' }} onClick={() => openBatch(b)}>
+              <Table.Td>
+                <Anchor component="button" type="button" aria-label={`Open ${b.kind} ${b.id}`}
+                  onClick={(e) => { e.stopPropagation(); openBatch(b); }}>{b.kind}</Anchor>
+              </Table.Td>
               <Table.Td>{b.actor}</Table.Td>
               <Table.Td><Text size="sm">{formatWhen(b.createdAt)}</Text></Table.Td>
               <Table.Td><Badge color={STATUS_COLOR[b.status] || 'gray'}>{b.status}</Badge></Table.Td>
@@ -246,10 +264,17 @@ function BatchList({ names, refreshKey, logger }) {
 
 const EMPTY_FORM = { person: '', currency: 'gold', delta: '', tranche: 'earned', reason: '', txnId: '', weeks: [], people: [] };
 
+/** The form starts again whenever the query changes (another what-if link). */
 export default function EconomyCorrections() {
-  const logger = usePageLogger('corrections');
   const [params] = useSearchParams();
+  return <CorrectionsPage key={params.toString()} params={params} />;
+}
+
+function CorrectionsPage({ params }) {
+  const logger = usePageLogger('corrections');
   const start = useMemo(() => prefillFromQuery(params), [params]);
+  // Each plan request gets a number; an answer for an older one (the form changed since) is dropped.
+  const seq = useRef(0);
   const [kind, setKind] = useState(start.kind);
   const [form, setForm] = useState(() => ({
     ...EMPTY_FORM,
@@ -264,20 +289,24 @@ export default function EconomyCorrections() {
   const [result, setResult] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const { value: overview } = useLoad(() => economyAdminApi.overview());
+  const { value: settings } = useLoad(() => economyAdminApi.settings.get());
+  const currencies = currenciesFrom(settings);
   const kids = rosterKids(overview);
   const names = Object.fromEntries(kids.map((k) => [k.person, k.name]));
   const personOptions = kids.map((k) => ({ value: k.person, label: k.name || k.person }));
 
   useEffect(() => { logger.info('economy.admin.corrections.mounted', { kind: start.kind, prefilled: start.weeks.length > 0 || start.people.length > 0 }); }, [logger, start]);
 
-  const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setBatch(null); setRefusal(null); };
-  const switchKind = (k) => { if (!k) return; setKind(k); setBatch(null); setRefusal(null); setResult(null); };
+  const set = (patch) => { seq.current++; setBusy(false); setForm((f) => ({ ...f, ...patch })); setBatch(null); setRefusal(null); };
+  const switchKind = (k) => { if (!k) return; seq.current++; setBusy(false); setKind(k); setBatch(null); setRefusal(null); setResult(null); };
 
   const preview = async () => {
     setBusy(true); setRefusal(null); setResult(null);
     const body = planBody(kind, form);
     logger.info('economy.admin.corrections.plan', { kind, weeks: body.weeks?.length, people: body.people?.length });
+    const n = ++seq.current;
     const r = await economyAdminApi.corrections.plan(body);
+    if (n !== seq.current) { logger.debug('economy.admin.corrections.plan-stale', { kind }); return; }
     setBusy(false);
     if (r.ok) { setBatch(r.value); return; }
     logger.warn('economy.admin.corrections.plan-refused', { kind, code: r.code });
@@ -297,7 +326,7 @@ export default function EconomyCorrections() {
         <Tabs.List>{KINDS.map((k) => <Tabs.Tab key={k.value} value={k.value}>{k.label}</Tabs.Tab>)}</Tabs.List>
       </Tabs>
 
-      <KindForm kind={kind} form={form} set={set} personOptions={personOptions} />
+      <KindForm kind={kind} form={form} set={set} personOptions={personOptions} currencies={currencies} />
 
       {refusal && (
         <Alert color="red" title="Cannot plan this correction">

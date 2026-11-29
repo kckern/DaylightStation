@@ -41,11 +41,13 @@ describe('EconomyLedger', () => {
     await waitFor(() => expect(api.ledger).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 50 })));
   });
 
-  it('opens a row from the keyboard', async () => {
+  it('opens a row from its own button, not a clickable row', async () => {
     renderPage(<EconomyLedger />);
-    const row = await screen.findByRole('button', { name: 'purchase purchase:kid-one:abc' });
-    expect(row).toHaveAttribute('tabindex', '0');
-    fireEvent.keyDown(row, { key: 'Enter' });
+    const open = await screen.findByRole('button', { name: 'Open purchase purchase:kid-one:abc' });
+    expect(open.tagName).toBe('BUTTON');
+    expect(open.closest('tr')).not.toHaveAttribute('role');
+    expect(open.closest('tr')).not.toHaveAttribute('tabindex');
+    fireEvent.click(open);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
