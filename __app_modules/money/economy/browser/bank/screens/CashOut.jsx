@@ -14,7 +14,10 @@ export default function CashOut({ bank, person, confirm, onBack }) {
   const [quote, setQuote] = useState(null);
   const [error, setError] = useState(null);
   const max = quote ? wholeCoins(quote.eligible) : 0;
-  const coins = Math.max(1, Math.min(want, Math.max(1, max)));
+  // The smallest cash-out the bank allows (min_usd at today's rate), so the
+  // stepper never offers an amount that will be refused.
+  const minCoins = Math.max(1, quote?.minCoins ?? 1);
+  const coins = Math.max(minCoins, Math.min(want, Math.max(minCoins, max)));
 
   useEffect(() => {
     let live = true;
@@ -41,10 +44,11 @@ export default function CashOut({ bank, person, confirm, onBack }) {
     <div className="bank-screen">
       <ScreenHead title="Cash out" onBack={onBack} />
       {error && <p className="bank-preview is-refused" role="status">{error}</p>}
-      {quote && (max < 1 ? <Empty>You have no earned {currencyName(bank, cur).toLowerCase()} to cash out yet.</Empty> : (
+      {quote && (max < 1 ? <Empty>You have no earned {currencyName(bank, cur).toLowerCase()} to cash out yet.</Empty>
+        : max < minCoins ? <Empty>You need at least {minCoins} earned {currencyName(bank, cur).toLowerCase()} to cash out.</Empty> : (
         <article className="bank-card">
           <p className="bank-card__label">You can cash out up to <Amount currency={cur} n={max} name={currencyName(bank, cur)} /></p>
-          <Stepper label="Coins to cash out" value={coins} min={1} max={max} onChange={setCoins} />
+          <Stepper label="Coins to cash out" value={coins} min={minCoins} max={max} onChange={setCoins} />
           <p className="bank-preview" role="status">That is {usdText(quote.usd)}.</p>
           <Button variant="primary" className="bank-big" disabled={quote.coins !== coins} onClick={go}>Cash out</Button>
         </article>

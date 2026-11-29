@@ -42,6 +42,8 @@ describe('policy engine', () => {
     expect(evaluatePolicies(buy({ person: 'kid2' }), facts({ usageFor: usage({ day: 20 }) }), config).outcome).toBe('refuse');
     const r = evaluatePolicies(buy(), facts({ usageFor: usage({ week: 170 }) }), config);
     expect(r.trace.find((t) => t.why === 'cap-reached')).toMatchObject({ remaining: 10 });
+    expect(refusalMessage(r)).toBe('Only 10 more minutes this week.');
+    expect(refusalMessage(evaluatePolicies(buy(), facts({ usageFor: usage({ day: 45 }) }), config))).toBe("You've used all of this today.");
   });
   it('on_match escalates to parent approval only when matched', () => {
     const t = { action: 'transfer', checkPoint: 'purchase', person: 'kid1', amount: { gold: 12 } };

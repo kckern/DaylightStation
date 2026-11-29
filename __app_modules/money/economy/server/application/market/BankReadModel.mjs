@@ -15,7 +15,7 @@ const TYPE_WORDS = {
   'cash-out-void': 'Certificate cancelled', adjust: 'Correction', reversal: 'Undone', settle: 'Used',
 };
 
-export function historySentence(t, person, currencies, names = {}) {
+export function historySentence(t, person, currencies, names = {}, offers = {}) {
   const prefix = `acct:${person}:wallet:`;
   const parts = [];
   const net = {};
@@ -29,7 +29,7 @@ export function historySentence(t, person, currencies, names = {}) {
   if (!parts.length) return null;
   let what = t.meta?.legacy?.action || TYPE_WORDS[t.type] || t.type;
   if (t.type === 'transfer') what = t.links?.from === person ? `Gift to ${names[t.links.to] || t.links.to}` : `Gift from ${names[t.links?.from] || t.links?.from}`;
-  if (t.type === 'purchase' && t.links?.offer) what = `Bought ${t.links.offer}`;
+  if (t.type === 'purchase' && t.links?.offer) what = `Bought ${offers[t.links.offer]?.label || offers[t.links.offer]?.blurb || t.links.offer}`;
   if (t.note) what += ` · ${t.note}`;
   return { id: t.id, at: t.at, text: `${parts.join(', ')} · ${what}`, type: t.type, amounts: net };
 }
@@ -100,7 +100,7 @@ export class BankReadModel {
     const history = this.#ledger.transactions()
       .filter((t) => t.lines.some((l) => l.account.startsWith(`acct:${person}:wallet:`)))
       .slice(-historyLimit).reverse()
-      .map((t) => historySentence(t, person, cfg.currencies, names)).filter(Boolean);
+      .map((t) => historySentence(t, person, cfg.currencies, names, cfg.offers)).filter(Boolean);
     return {
       person,
       name: names[person] || this.#people.profile(person)?.name || person,

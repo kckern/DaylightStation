@@ -299,7 +299,8 @@ export class MoneyService {
     const reading = evaluateSource(co.rate.source, this.#market.priceContext());
     const usd = Math.floor(coins * reading.value * 100 + 1e-9) / 100;
     const eligible = eligibleBalance(this.#ledger.tranches(walletId(person, currency)), { eligible: co.tranches || [], precision: this.#prec(currency) });
-    return { currency, coins, usd, reading, eligible };
+    const minCoins = reading.value > 0 ? Math.ceil((co.min_usd ?? 0) / reading.value - 1e-9) : null;
+    return { currency, coins, usd, reading, eligible, minCoins };
   }
 
   #cashOutUsedThisWeek(person) {

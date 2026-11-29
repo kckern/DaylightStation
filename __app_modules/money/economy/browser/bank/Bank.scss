@@ -160,6 +160,8 @@
 
 .bank-stepper {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
   .ds-touch { min-width: 64px; font-size: 1.5rem; }
@@ -225,7 +227,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 14px;
-  &__form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+  > * { min-width: 0; overflow: hidden; }
+  &__form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; max-width: 100%; }
+  // A card is narrow: the stepper's outer jumps (±10, ±30) would push past it.
+  .bank-stepper .ds-touch { min-width: 52px; font-size: 1.25rem; }
   &__approvals li { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--bank-line); }
 }
 .bank-parent__confirm { display: flex; flex-direction: column; gap: 6px; }

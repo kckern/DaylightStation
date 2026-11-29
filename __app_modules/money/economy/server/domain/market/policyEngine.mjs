@@ -161,6 +161,7 @@ export function evaluatePolicies(request, facts, config) {
       const add = requestQuantity(limit, request);
       if (used + add > ceiling + 1e-9) {
         bump('refuse', policy, 'cap-reached');
+        reasons[reasons.length - 1].limit = { per: limit.per, unit: limit.minutes != null ? 'minutes' : limit.count != null ? 'times' : null, remaining: Math.max(0, ceiling - used) };
         trace.push({ policy: policy.id, result: 'refuse', why: 'cap-reached', limit, used, add, remaining: Math.max(0, ceiling - used) });
       }
     }
@@ -173,7 +174,11 @@ export function refusalMessage(result) {
   const r = (result?.reasons || []).find((x) => x.outcome === 'refuse') || result?.reasons?.[0];
   if (!r) return null;
   if (r.message) return r.message;
-  if (r.why === 'cap-reached') return "You've used all of this for now.";
+  if (r.why === 'cap-reached') {
+    const when = { day: 'today', 'study-day': 'today', week: 'this week', month: 'this month', year: 'this year' }[r.limit?.per] || 'for now';
+    if (r.limit?.unit && r.limit.remaining > 0) return `Only ${r.limit.remaining} more ${r.limit.unit} ${when}.`;
+    return `You've used all of this ${when === 'for now' ? 'for now' : when}.`;
+  }
   if (r.why === 'not-now') return "That isn't open right now.";
   if (String(r.why).startsWith('gate:')) return 'Finish what comes first, then come back.';
   if (r.outcome === 'parent-approval') return 'A grown-up needs to say yes to this.';
