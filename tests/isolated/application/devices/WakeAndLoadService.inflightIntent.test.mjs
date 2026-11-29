@@ -146,3 +146,50 @@ describe('WakeAndLoadService: the newest request wins', () => {
     expect(loads).toHaveBeenCalledTimes(1);
   });
 });
+
+// A share plays the video's own id with its share as metadata (shareJob / sharePlaylist): a menu play and a share
+// of the same id are different intents and must never fold together (either would lose or gain the share).
+describe('WakeAndLoadService: the same id from a menu and from a share are different loads', () => {
+  async function both(first, second) {
+    const gates = [];
+    const loads = vi.fn(() => { const d = deferred(); gates.push(d); return d.promise; });
+    const { svc } = setup({ subscribers: 1, loads });
+    const a = svc.execute('tv', first, { dispatchId: 'd-a' });
+    const b = svc.execute('tv', second, { dispatchId: 'd-b' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(loads).toHaveBeenCalledTimes(1);
+    gates[0].resolve({ ok: true });
+    await a;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(loads).toHaveBeenCalledTimes(2);
+    gates[1].resolve({ ok: true });
+    const rb = await b;
+    return { loads, rb };
+  }
+
+  it('a menu play, then a share of the same id: the share runs its own load, with its shareJob', async () => {
+    const { loads, rb } = await both({ play: 'youtube:qr0f6t2UbOo' }, { play: 'youtube:qr0f6t2UbOo', shareJob: 's000000000001' });
+    expect(JSON.stringify(loads.mock.calls[1])).toContain('s000000000001');
+    expect(rb.dispatchId).toBe('d-b');
+  });
+
+  it('a share, then a menu play of the same id: the menu play runs its own load, with no share', async () => {
+    const { loads, rb } = await both({ play: 'youtube:qr0f6t2UbOo', shareJob: 's000000000001' }, { play: 'youtube:qr0f6t2UbOo' });
+    expect(JSON.stringify(loads.mock.calls[1])).not.toContain('shareJob');
+    expect(rb.dispatchId).toBe('d-b');
+  });
+
+  it('the same share twice still folds into one load', async () => {
+    const gate = deferred();
+    const loads = vi.fn(() => gate.promise);
+    const { svc } = setup({ subscribers: 1, loads });
+    const q = { play: 'youtube:qr0f6t2UbOo', shareJob: 's000000000001' };
+    const a = svc.execute('tv', q, { dispatchId: 'd-a' });
+    const b = svc.execute('tv', { ...q }, { dispatchId: 'd-b' });
+    await new Promise((r) => setTimeout(r, 20));
+    gate.resolve({ ok: true });
+    const [ra, rb] = await Promise.all([a, b]);
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(rb).toBe(ra);
+  });
+});

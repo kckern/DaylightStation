@@ -205,8 +205,12 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     const p = playlistParams(req);
     if (!p) return res.status(400).json({ error: 'bad playlist item' });
     res.set('Cache-Control', 'no-store');
+    // The item's own id as the screen shows it (`youtube:<id>`): the handler finds the item by its video, so a queue
+    // the screen ordered differently never makes item i stand for another video. Absent for a legacy queue id.
+    const rawContentId = typeof req.query?.contentId === 'string' ? req.query.contentId : null;
+    if (rawContentId !== null && !/^[a-z][a-z0-9-]{0,30}:[A-Za-z0-9_:/.-]{1,200}$/.test(rawContentId)) return res.status(400).json({ error: 'bad content id' });
     if (tooMany(p.pl, p.index)) return res.status(429).set('Retry-After', '60').json({ error: 'too many asks' });
-    const r = shareRouter.playlistItem(p.pl, p.index);
+    const r = rawContentId ? shareRouter.playlistItem(p.pl, p.index, { contentId: rawContentId }) : shareRouter.playlistItem(p.pl, p.index);
     return r ? res.json({ jobId: r.jobId, index: r.index, count: r.count }) : res.status(404).json({ state: 'gone' });
   });
 

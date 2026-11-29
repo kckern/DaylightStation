@@ -238,8 +238,12 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
   }, [jobId, due, retryMs, maxTries]);
 }
 
-/** Jobs this page has resolved for playlist items (`pl:index` -> job id): a remount (the file swap) knows its job at once. */
+/**
+ * Jobs this page has resolved for playlist items (`pl:index`, or `pl#<content id>` for an item under its own id ->
+ * { jobId, index }): a remount (the file swap) knows its job at once. `index` is the backend's (the record's).
+ */
 const playlistJobs = new Map();
+const playlistKey = (item) => (item ? (item.contentId ? `${item.playlistId}#${item.contentId}` : `${item.playlistId}:${item.index}`) : null);
 /** Playlists the backend no longer knows (a restart): the rest of that queue is abandoned without asking again. */
 const goneQueues = new Set();
 export function resetPlaylistJobsForTests() { playlistJobs.clear(); goneQueues.clear(); }
@@ -250,11 +254,13 @@ const backoffMs = (n) => Math.min(8000, 1000 * 2 ** n);
  * The job of a playlist item the queue reached: asked of the backend (it creates it just in time, idempotently).
  * A 404 (the playlist is gone) or giving up after SHARE_FAILING_GIVE_UP_MS is `gone`: for a legacy id the failed
  * scene, then abandon; for an item under its own id the intro lets go and the item plays as itself.
- * @param {{ playlistId: string, index: number }|null} item - from the item's `share.playlist`, or a legacy id
+ * An item under its own id sends it (`?contentId=`): the backend finds the item by its video, the index being only
+ * a hint, so a queue the screen ordered differently never asks for (and follows) another video's job.
+ * @param {{ playlistId: string, index: number, contentId?: string|null }|null} item - from the item's `share.playlist`, or a legacy id
  */
 export function usePlaylistItemJob(item) {
-  const key = item ? `${item.playlistId}:${item.index}` : null;
-  const [resolved, setResolved] = useState(() => ({ key, jobId: key ? (playlistJobs.get(key) ?? null) : null, gone: item ? goneQueues.has(item.playlistId) : false, queueGone: item ? goneQueues.has(item.playlistId) : false }));
+  const key = playlistKey(item);
+  const [resolved, setResolved] = useState(() => ({ key, jobId: key ? (playlistJobs.get(key)?.jobId ?? null) : null, gone: item ? goneQueues.has(item.playlistId) : false, queueGone: item ? goneQueues.has(item.playlistId) : false }));
   useEffect(() => {
     if (!item) return undefined;
     if (goneQueues.has(item.playlistId)) { setResolved({ key, jobId: null, gone: true, queueGone: true }); return undefined; }
@@ -272,7 +278,8 @@ export function usePlaylistItemJob(item) {
     const ask = async () => {
       if (cancelled) return;
       try {
-        const r = await daylightApiResponse(`/api/v1/share/playlists/${item.playlistId}/items/${item.index}/job`, { method: 'POST' });
+        const query = item.contentId ? `?contentId=${encodeURIComponent(item.contentId)}` : '';
+        const r = await daylightApiResponse(`/api/v1/share/playlists/${item.playlistId}/items/${item.index}/job${query}`, { method: 'POST' });
         if (r.status === 404) return give('not-found');
         if (r.status === 429) {
           const secs = Number(r.headers?.get?.('Retry-After'));
@@ -283,13 +290,14 @@ export function usePlaylistItemJob(item) {
         }
         if (r.ok) {
           const body = await r.json();
-          // Only {i, i+1} of this playlist stay remembered: skipping back asks again rather than flashing a superseded job.
-          for (const k of [...playlistJobs.keys()]) {
-            if (!k.startsWith(`${item.playlistId}:`)) continue;
-            const n = Number(k.slice(item.playlistId.length + 1));
-            if (n !== item.index && n !== item.index + 1) playlistJobs.delete(k);
+          // Only {i, i+1} of this playlist stay remembered (i as the backend found it): skipping back asks again
+          // rather than flashing a superseded job.
+          const at = Number.isInteger(body.index) ? body.index : item.index;
+          for (const [k, v] of [...playlistJobs.entries()]) {
+            if (!k.startsWith(`${item.playlistId}:`) && !k.startsWith(`${item.playlistId}#`)) continue;
+            if (v.index !== at && v.index !== at + 1) playlistJobs.delete(k);
           }
-          playlistJobs.set(key, body.jobId);
+          playlistJobs.set(key, { jobId: body.jobId, index: at });
           if (!cancelled) setResolved({ key, jobId: body.jobId, gone: false });
           return;
         }
@@ -303,7 +311,7 @@ export function usePlaylistItemJob(item) {
     ask();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const here = resolved.key === key ? resolved : { jobId: playlistJobs.get(key) ?? null, gone: false };
+  const here = resolved.key === key ? resolved : { jobId: playlistJobs.get(key)?.jobId ?? null, gone: false };
   return { pending: Boolean(item), jobId: here.jobId, gone: here.gone, queueGone: here.queueGone === true };
 }
 
@@ -312,7 +320,8 @@ export function shareRefOf(media) {
   const share = readItemShare(media?.share);
   const legacyJob = shareJobIdOf(media?.assetId);
   const legacyItem = playlistItemOf(media?.assetId);
-  const playlist = share?.playlist ? { playlistId: share.playlist.id, index: share.playlist.index } : legacyItem;
+  // An item under its own id is asked for by that id (the index is only a hint).
+  const playlist = share?.playlist ? { playlistId: share.playlist.id, index: share.playlist.index, contentId: typeof media?.assetId === 'string' ? media.assetId : null } : legacyItem;
   return {
     jobId: share?.jobId ?? legacyJob ?? null,
     playlist,

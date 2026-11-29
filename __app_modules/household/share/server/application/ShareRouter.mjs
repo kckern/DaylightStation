@@ -131,10 +131,13 @@ export class ShareRouter {
     return null;
   }
 
-  /** The item a playlist's queue reached: its job exists now (and the next item's); null for an unknown or replaced playlist. */
-  playlistItem(playlistId, index) {
+  /**
+   * The item a playlist's queue reached: its job exists now (and the next item's); null for an unknown or replaced
+   * playlist. `options.contentId`: the item's own id as the screen shows it (the item is found by its video).
+   */
+  playlistItem(playlistId, index, options = undefined) {
     for (const h of this.#handlers) {
-      const r = h.playlistItem?.(playlistId, index);
+      const r = options ? h.playlistItem?.(playlistId, index, options) : h.playlistItem?.(playlistId, index);
       if (r) return r;
     }
     return null;

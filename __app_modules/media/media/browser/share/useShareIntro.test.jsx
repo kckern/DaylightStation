@@ -539,7 +539,7 @@ describe('a share under the video\'s own id (the item\'s share metadata, not a s
     const { result } = renderHook(() => useShareIntro({ media: { assetId: 'example:v3', share: { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 2 } } } }));
     expect(result.current).toMatchObject({ holdRequest: true });
     await waitFor(() => expect(daylightApiResponse.mock.calls.length).toBeGreaterThanOrEqual(2));
-    expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/2/job');
+    expect(daylightApiResponse.mock.calls[0][0]).toBe('/api/v1/share/playlists/pl-0a1b2c3d/items/2/job?contentId=example%3Av3');   // found by its video, the index a hint
     expect(daylightApiResponse.mock.calls[1][0]).toBe('/api/v1/share/jobs/s000000000001');
     await waitFor(() => expect(result.current.holdRequest).toBe(false), { timeout: 4000 });
   });

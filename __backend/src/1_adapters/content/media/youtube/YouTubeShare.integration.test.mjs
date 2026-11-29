@@ -14,6 +14,7 @@ import path from 'node:path';
 import { ContentSourceRegistry } from '../../../../../../__capabilities/content-catalog/server/adapters/ContentSourceRegistry.mjs';
 import { RegistryContentCatalogGateway } from '../../../../../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs';
 import { ContentAccessService } from '../../../../../../__capabilities/content-catalog/server/application/ContentAccessService.mjs';
+import { QueueService } from '../../../../../../__capabilities/playback/server/application/services/QueueService.mjs';
 import { QueuePresentationService } from '../../../../../../__capabilities/playback/server/application/QueuePresentationService.mjs';
 import { PlaybackReadService } from '../../../../../../__capabilities/playback/server/application/services/PlaybackReadService.mjs';
 import { createQueueRouter } from '../../../../../../__capabilities/playback/server/api/queue.mjs';
@@ -51,7 +52,7 @@ function fakeFetcher(held, { durable = true } = {}) {
 }
 
 /** One app boot: everything in memory is new; the held files and the index file are what a restart keeps. */
-function boot({ held = new Map(), indexPath, durable = true }) {
+function boot({ held = new Map(), indexPath, durable = true, queueService = { resolveQueue: async (items) => items } }) {
   const fetcher = fakeFetcher(held, { durable });
   const shared = new YouTubeSharedVideoSource({ fetcher, metadata: { ytdlp: { describePlaylist: async () => parsePlaylistInfo(real) } }, logger: quiet });
   const load = vi.fn(async () => ({ ok: true }));
@@ -70,7 +71,7 @@ function boot({ held = new Map(), indexPath, durable = true }) {
   registry.register(youtube, { category: 'media', provider: 'youtube' });
   const gateway = new RegistryContentCatalogGateway({ registry });
   const resolver = { resolve: (id) => gateway.resolve(id) };
-  const access = new ContentAccessService({ contentIdResolver: resolver, contentCatalog: gateway, queueService: { resolveQueue: async (items) => items } });
+  const access = new ContentAccessService({ contentIdResolver: resolver, contentCatalog: gateway, queueService });
   const playbackReadService = new PlaybackReadService({
     contentIdResolver: resolver, contentCatalog: gateway,
     playResponseService: { getWatchState: async () => null, toPlayResponse: (item) => ({ id: item.id, mediaUrl: item.mediaUrl, mediaType: item.mediaType, title: item.title }) },
@@ -161,6 +162,20 @@ describe('a shared playlist plays as youtube:list/<id>', () => {
     const play = await app.http.get(`/api/v1/play/youtube:list/${PL}`).expect(200);
     expect(play.body).toMatchObject({ id: 'youtube:e955aUTel8U', mediaUrl: expect.stringMatching(STREAM) });
     expect(app.fetcher.fetch.mock.calls.length).toBe(fetchesBefore);   // listing and playing the list fetch nothing
+  });
+
+  it('the household\'s watch history never reorders a shared playlist, and no item resumes from its playhead', async () => {
+    // The real QueueService: a show-like list puts watched items last and attaches resume positions.
+    const progress = [
+      { contentId: 'youtube:sPifhye2gQo', percent: 100, playhead: 7000, duration: 7000, lastPlayed: '2026-11-27 10:00:00' },   // item 1, watched
+      { contentId: 'youtube:fwUz1eF9cJ8', percent: 40, playhead: 300, duration: 900, lastPlayed: '2026-11-27 11:00:00' },      // item 2, part watched
+    ];
+    const queueService = new QueueService({ mediaProgressMemory: { listSourceProgress: async () => progress, findProgress: async () => null } });
+    const app = boot({ indexPath: tempIndex(), queueService });
+    const out = await app.handler.accept({ url: `https://www.youtube.com/playlist?list=${PL}`, target: 'office' });
+    const queue = await app.http.get(`/api/v1/queue/youtube:list/${PL}`).expect(200);
+    expect(queue.body.items.map((i) => i.id)).toEqual(app.handler.playlistStatus(out.playlistId).items.map((i) => i.canonicalContentId));
+    expect(queue.body.items.every((i) => !i.resumePosition)).toBe(true);
   });
 
   it('a link to a video inside the list plays it from that video on (the record\'s items exactly)', async () => {

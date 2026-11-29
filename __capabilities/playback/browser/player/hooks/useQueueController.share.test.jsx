@@ -22,7 +22,7 @@ describe('useQueueController and a share', () => {
   it('a single shared video: one item with the job, and not resolved now (its intro holds the play request)', async () => {
     const { result } = renderHook(() => useQueueController({ play: { contentId: 'youtube:qr0f6t2UbOo', shareJob: 's000000000001' } }));
     await waitFor(() => expect(result.current.playQueue).toHaveLength(1));
-    expect(result.current.playQueue[0]).toMatchObject({ contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001', playlist: null } });
+    expect(result.current.playQueue[0]).toMatchObject({ contentId: 'youtube:qr0f6t2UbOo', resume: false, share: { jobId: 's000000000001', playlist: null } });
     expect(DaylightAPI).not.toHaveBeenCalled();
   });
 

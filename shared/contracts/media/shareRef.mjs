@@ -64,10 +64,14 @@ export function itemShare(share, index, origin = null) {
   };
 }
 
-/** Each item the load produced, with its share (a new array; items without a share are returned as they are). */
+/**
+ * Each item the load produced, with its share (a new array; items without a share are returned as they are).
+ * A shared item plays from its start (`resume: false`), as a share always has: what plays is what was shared, not
+ * the household's playhead of that video (a later menu play of the same id resumes as usual).
+ */
 export function withItemShares(items, share, origin = null) {
   if (!share || !Array.isArray(items)) return items;
-  return items.map((item, i) => (item && typeof item === 'object' ? { ...item, share: itemShare(share, i, origin) } : item));
+  return items.map((item, i) => (item && typeof item === 'object' ? { ...item, resume: false, share: itemShare(share, i, origin) } : item));
 }
 
 /** A queue item's or snapshot item's share, read defensively (anything malformed is no share). */

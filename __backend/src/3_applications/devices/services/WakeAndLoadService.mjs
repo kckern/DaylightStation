@@ -23,6 +23,18 @@
 import { buildCommandEnvelope } from '#shared-contracts/media/envelopes.mjs';
 import { decodeItemAction } from '#shared-contracts/media/item-action.mjs';
 import { isLoadContentQueueOp } from '#shared-contracts/media/commands.mjs';
+import { SHARE_PARAMS } from '#shared-contracts/media/shareRef.mjs';
+
+/**
+ * What a load is FOR, for folding repeats: the title, and the share it carries (shareJob / sharePlaylist). The same
+ * id played from a menu and from a share are different intents: folding them would drop the share, or make a menu
+ * play a share.
+ */
+function loadIntent(query) {
+  if (query?.play == null) return null;
+  const share = SHARE_PARAMS.map((key) => (query[key] != null ? `${key}=${query[key]}` : '')).join('|');
+  return `${String(query.play)}|${share}`;
+}
 import { resolveContentId } from '../ports/contentControlQuery.mjs';
 import { pushData, titleCaseId } from '#domains/notification/push/pushText.mjs';
 
@@ -135,7 +147,7 @@ export class WakeAndLoadService {
    */
   async execute(deviceId, query = {}, options = {}) {
     // Newest wins per screen: every caller with a title registers as the latest request.
-    const ticket = query.play != null ? { play: String(query.play) } : null;
+    const ticket = query.play != null ? { play: String(query.play), intent: loadIntent(query) } : null;
     const previous = this.#latestRequest.get(deviceId) ?? null;
     if (ticket) this.#latestRequest.set(deviceId, ticket);
     try {
@@ -153,7 +165,7 @@ export class WakeAndLoadService {
       // folding it into the earlier one would play the old title and never the new. A repeat
       // of the running title folds in only while nothing different is queued behind it.
       const inflightPlay = this.#inflightPlay.get(deviceId) ?? null;
-      const folds = ticket && ticket.play === String(inflightPlay ?? '') && (!previous || previous.play === ticket.play);
+      const folds = ticket && ticket.intent === inflightPlay && (!previous || previous.intent === ticket.intent);
       if (query.itemAction || (ticket && !folds)) {
         await this.#inflight.get(deviceId).catch(() => {});
         if (ticket && this.#latestRequest.get(deviceId) !== ticket) {
@@ -168,7 +180,7 @@ export class WakeAndLoadService {
     }
 
     let completedDispatchId = options.dispatchId;
-    this.#inflightPlay.set(deviceId, query.play ?? null);
+    this.#inflightPlay.set(deviceId, loadIntent(query));
     const promise = this.#executeInner(deviceId, query, options)
       .then(result => { completedDispatchId = result?.dispatchId || completedDispatchId; return result; })
       .finally(() => {

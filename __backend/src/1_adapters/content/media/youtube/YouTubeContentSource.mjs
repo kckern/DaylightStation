@@ -41,7 +41,8 @@ const LIST_MAX_ITEMS = 50;
  *
  * `youtube:list/<listId>` (or `youtube:list/<listId>/<videoId>`: the list from that video
  * on) is a container whose items are `youtube:<videoId>`, read flat (`lists.read`: the
- * same read and cache a share uses). `/queue` lists them; `/play` plays the first.
+ * same read and cache a share uses), in the list's own order (`preserveOrder`: never reordered by
+ * what was watched) and never resumed from a playhead. `/queue` lists them; `/play` plays the first.
  *
  * The id is a YouTubeVideoId value object (opaque, slash/query-free) so it
  * survives Express path routing where a raw `stream:https://…?v=…` cannot.
@@ -227,7 +228,8 @@ export class YouTubeContentSource {
   #listEntries(list) {
     return list.items.map((entry) => new PlayableItem({
       id: `youtube:${entry.sourceId}`, source: 'youtube', title: entry.title || entry.sourceId, type: 'video',
-      duration: entry.durationSec ?? null, thumbnail: entry.thumbnail ?? null, resumable: true,
+      // Not resumable from the list: a list plays each video from its start (a shared playlist always does).
+      duration: entry.durationSec ?? null, thumbnail: entry.thumbnail ?? null, resumable: false,
       mediaType: 'video', mediaUrl: null,
       metadata: { contentFormat: 'video', format: 'video', type: 'video' },
     }));
@@ -288,7 +290,9 @@ export class YouTubeContentSource {
         if (!first.thumbnail) first.thumbnail = entries[0].thumbnail;
         entries[0] = first;
       }
-      return entries;
+      // The list's own order: never the watch-aware ordering of a show (watched items last), which would make
+      // the screen's queue disagree with the shared playlist (its items' places, Next, the phone).
+      return Object.assign(entries, { preserveOrder: true });
     }
     const item = await this.getItem(id);
     return item ? [item] : [];

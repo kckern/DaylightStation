@@ -16,8 +16,9 @@ describe('shareRef: a share as metadata beside the video\'s own id', () => {
     expect(itemShare({ jobId: 's000000000001', playlist: null }, 0)).toEqual({ jobId: 's000000000001', playlist: null });
     expect(withItemShares([{ contentId: 'youtube:a' }, { contentId: 'youtube:b' }], { jobId: null, playlist: 'pl-0000aaaa' }, { kind: 'share', device: 'phone' }))
       .toEqual([
-        { contentId: 'youtube:a', share: { jobId: null, playlist: { id: 'pl-0000aaaa', index: 0 }, origin: { kind: 'share', device: 'phone' } } },
-        { contentId: 'youtube:b', share: { jobId: null, playlist: { id: 'pl-0000aaaa', index: 1 }, origin: { kind: 'share', device: 'phone' } } },
+        // A shared item plays from its start (resume: false), as a share always has; a later menu play of the id resumes as usual.
+        { contentId: 'youtube:a', resume: false, share: { jobId: null, playlist: { id: 'pl-0000aaaa', index: 0 }, origin: { kind: 'share', device: 'phone' } } },
+        { contentId: 'youtube:b', resume: false, share: { jobId: null, playlist: { id: 'pl-0000aaaa', index: 1 }, origin: { kind: 'share', device: 'phone' } } },
       ]);
     // Only a share origin is kept (a routine or a device is not "who shared it").
     expect(itemShare({ jobId: 's000000000001', playlist: null }, 0, { kind: 'routine', name: 'x' })).not.toHaveProperty('origin');

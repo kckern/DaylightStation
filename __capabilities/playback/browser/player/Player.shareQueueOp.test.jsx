@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetPlayerQueueOpRegistryForTests, getPlayerQueueOpRegistry } from './lib/queueOpRegistry.js';
 
 vi.mock('./components/SinglePlayer.jsx', () => ({
-  SinglePlayer: ({ contentId, share }) => <div data-testid="single-player" data-content-id={contentId} data-share={share ? JSON.stringify(share) : ''} />,
+  SinglePlayer: ({ contentId, share, resume }) => <div data-testid="single-player" data-content-id={contentId} data-share={share ? JSON.stringify(share) : ''} data-resume={String(resume)} />,
 }));
 
 vi.mock('../../../../frontend/src/lib/api.mjs', () => ({
@@ -49,6 +49,7 @@ describe('a share\'s queue op on a running Player', () => {
     });
     await waitFor(() => expect(shown().dataset.contentId).toBe('youtube:qr0f6t2UbOo'));
     expect(JSON.parse(shown().dataset.share)).toEqual({ jobId: 's000000000001', playlist: null, origin: { kind: 'share', device: 'phone' } });
+    expect(shown().dataset.resume).toBe('false');   // a share plays from its start, never from a playhead
     expect(DaylightAPI.mock.calls.map(([p]) => p).filter((p) => /qr0f6t2UbOo/.test(p))).toEqual([]);   // no /play, no /queue
     const current = playerRef.current.getQueueSnapshot();
     expect(current.items[current.currentIndex].share).toMatchObject({ jobId: 's000000000001' });
@@ -72,6 +73,7 @@ describe('a share\'s queue op on a running Player', () => {
     });
     await waitFor(() => expect(shown().dataset.contentId).toBe('youtube:qr0f6t2UbOo'));
     expect(shown().dataset.share).toBe('');
+    expect(shown().dataset.resume).not.toBe('false');
     expect(DaylightAPI.mock.calls.map(([p]) => p)).toContain('api/v1/play/youtube:qr0f6t2UbOo');
   });
 });

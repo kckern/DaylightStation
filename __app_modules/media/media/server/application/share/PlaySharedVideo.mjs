@@ -85,12 +85,17 @@ export const SHARE_HELD_FETCH_MAX_MS = 10 * 60_000;
  * or a bare content id string (an older port, or a legacy id).
  *
  *   currentItem.share.jobId === job.id                     a single share (any content id)
- *   currentItem.share.playlist = { id, index } of the job  an item of a shared playlist (its job may not be known yet)
+ *   currentItem.share.playlist.id is the job's playlist    an item of a shared playlist (its job may not be known yet),
+ *     and the shown content id is the job's video          matched by the VIDEO (`contentId`, the job's own id), not by
+ *                                                          the item's position: a queue the screen ordered differently
+ *                                                          never makes one item stand for another. Without the job's
+ *                                                          id (a legacy source) the index is compared.
  *   contentId `share:<job>` / `share:pl-<id>:<index>`      the legacy ids
  *
  * A screen playing the same video WITHOUT the share's metadata (from a menu) is not this job.
+ * @param {string|null} [contentId] - the job's own content id (its source's `contentIdFor`)
  */
-export function shownIsJob(shown, job) {
+export function shownIsJob(shown, job, contentId = null) {
   if (!shown || !job) return false;
   if (typeof shown === 'string') {
     if (shown === `share:${job.id}`) return true;
@@ -99,7 +104,10 @@ export function shownIsJob(shown, job) {
   if (typeof shown !== 'object') return false;
   const share = shown.share && typeof shown.share === 'object' ? shown.share : null;
   if (share?.jobId && share.jobId === job.id) return true;
-  if (job.playlist && share?.playlist && share.playlist.id === job.playlist.id && Number(share.playlist.index) === job.playlist.index) return true;
+  if (job.playlist && share?.playlist && share.playlist.id === job.playlist.id) {
+    if (contentId && typeof shown.contentId === 'string') return shown.contentId === contentId;
+    if (Number(share.playlist.index) === job.playlist.index) return true;
+  }
   return typeof shown.contentId === 'string' && shownIsJob(shown.contentId, job);
 }
 
@@ -156,7 +164,7 @@ export class PlaySharedVideo {
     // The 30-job cap never evicts a job a screen is showing right now.
     jobs.setProtector?.((job) => {
       if (!job.target || job.target === PHONE_TARGET) return false;
-      try { const shown = this.#screens.current?.(job.target); return readable(shown) && shownIsJob(shown, job); } catch { return false; }
+      try { const shown = this.#screens.current?.(job.target); return readable(shown) && shownIsJob(shown, job, this.#jobContentId(job)); } catch { return false; }
     });
   }
 
@@ -236,7 +244,7 @@ export class PlaySharedVideo {
     let shown;
     try { shown = this.#screens.current?.(match.target); } catch { shown = undefined; }
     if (!readable(shown)) shown = undefined;   // not readable synchronously
-    return candidates.find((j) => shownIsJob(shown, j)) ?? null;
+    return candidates.find((j) => shownIsJob(shown, j, this.#jobContentId(j))) ?? null;
   }
 
   /**
@@ -392,10 +400,21 @@ export class PlaySharedVideo {
    * earlier items' fetches are given up: never more than the playing item and the next per playlist.
    * @returns {{ jobId: string, index: number, count: number, item: object }|null} null for an unknown or replaced playlist
    */
-  playlistItem(playlistId, index) {
+  /**
+   * `contentId`, when the screen sends it, is the item's own id (the video it shows): the item is found by it, the
+   * index being only a hint (the nearest occurrence wins for a video listed twice). A video the record does not hold
+   * is no item. Without it (a legacy `share:pl-<id>:<i>` id) the index is the item.
+   */
+  playlistItem(playlistId, index, { contentId = null } = {}) {
     const record = this.#playlists.get(playlistId);
-    const i = Number(index);
-    if (!record || record.supersededBy || !Number.isInteger(i) || i < 0 || i >= record.items.length) return null;
+    let i = Number(index);
+    if (!record || record.supersededBy || !Number.isInteger(i) || i < 0) return null;
+    if (typeof contentId === 'string' && contentId) {
+      const at = record.items.map((item, k) => (this.#canonicalOf(record.source, item.sourceId) === contentId ? k : -1)).filter((k) => k >= 0);
+      if (!at.length) return null;
+      if (!at.includes(i)) i = at.reduce((best, k) => (Math.abs(k - i) < Math.abs(best - i) ? k : best), at[0]);
+    }
+    if (i >= record.items.length) return null;
     const job = this.#playlistItemJob(record, i);
     if (i + 1 < record.items.length) this.#playlistItemJob(record, i + 1);
     // Never more than the playing item and the next: every other item's fetch is given up (ahead or behind).
@@ -588,14 +607,16 @@ export class PlaySharedVideo {
   async #reuseOrFetch(job, source) {
     let file = null;
     try { file = await this.localFile(job.provider, job.sourceId); } catch { file = null; }
-    const now = this.#jobs.get(job.id);
-    if (!now || now.state !== 'downloading') return;   // superseded or failed while the index was asked
+    // Still wanting its file: loading, or a quickstart that went to the stream while the index was asked.
+    const wantsFile = (j) => Boolean(j) && (j.state === 'downloading' || (j.state === 'streaming' && j.quickstart && !j.fileReady));
+    if (!wantsFile(this.#jobs.get(job.id))) return;   // superseded or failed while the index was asked
     const media = file && file.jobId !== job.id ? await this.media(file.jobId) : null;
     if (media && this.#jobs.get(job.id)?.state === 'downloading') {
       this.#jobs.ready(job.id, { media, title: file.title, duration: file.duration });
       this.#logger.info?.('share.video.reused', { jobId: job.id, file: file.jobId, provider: job.provider, sourceId: job.sourceId });
       return;
     }
+    if (!wantsFile(this.#jobs.get(job.id))) return;
     this.#enqueueFetch(job, source);
   }
 
@@ -704,7 +725,8 @@ export class PlaySharedVideo {
     });
     if (force) return stop();
     return Promise.resolve(this.#screens.current?.(target)).then((shown) => {
-      if (shownIsJob(shown, this.#jobs.get(jobId) ?? { id: jobId })) return stop();
+      const job = this.#jobs.get(jobId) ?? { id: jobId };
+      if (shownIsJob(shown, job, this.#jobContentId(job))) return stop();
       this.#logger.debug?.('share.video.stop-skipped', { jobId, target, showing: describeShown(shown) });
       return null;
     }).catch((e) => {
@@ -935,10 +957,20 @@ export class PlaySharedVideo {
     return flight;
   }
 
-  /** The fetched video's opaque media resource, or null. */
+  /**
+   * The fetched video's opaque media resource, or null. READ-ONLY for a job not in memory: the file is asked of the
+   * sources that hold it (`stored`) and nothing is added to the job store, since a plain play of a video whose file
+   * is on disk (`youtube:<id>` from a menu, through the file index) must never evict a live share's job.
+   */
   async media(jobId) {
-    const job = await this.#job(jobId);
-    return job?.state === 'ready' || job?.fileReady ? job.media : null;
+    const job = this.#jobs.get(jobId);
+    if (job) return job.state === 'ready' || job.fileReady ? job.media : null;
+    for (const source of this.#sources) {
+      let held = null;
+      try { held = await source.stored?.(jobId); } catch { held = null; }
+      if (held?.media) return held.media;
+    }
+    return null;
   }
 
   async #fetch(job, source) {
@@ -1076,7 +1108,7 @@ export class PlaySharedVideo {
         let shown = null;
         try { shown = this.#screens.current?.(job.target) ?? null; } catch { shown = null; }
         if (readable(shown) && job.target !== PHONE_TARGET) {
-          if (shownIsJob(shown, job)) {
+          if (shownIsJob(shown, job, this.#jobContentId(job))) {
             if (!job.seenOnScreen) this.#jobs.seenOnScreen(jobId);
           } else if (job.seenOnScreen) {
             stop('moved-on', 'share.video.background-fetch-abandoned');

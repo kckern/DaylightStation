@@ -227,3 +227,47 @@ describe('a shared playlist plays the playlist\'s own id', () => {
     expect(source.cancel).toHaveBeenCalledTimes(2);   // v1 and v2 given up
   });
 });
+
+describe('review fixes', () => {
+  it('a stale index hit that resolves after the job went quickstart still fetches the file (the share gets its file)', async () => {
+    const fileIndex = memoryIndex();
+    fileIndex.entries.set('example:abc', { name: 's0000000000aa', height: null, title: null, duration: null });
+    const source = exampleSource();
+    let answer;
+    source.stored = vi.fn(() => new Promise((r) => { answer = r; }));     // the store is slow to say "gone"
+    source.preview = vi.fn(async () => ({ title: 'Long', channel: null, thumbnail: null, durationSec: 3600 }));
+    const { useCase } = build({ source, fileIndex });
+    const { jobId } = useCase.accept({ url: 'https://video.example/watch?v=abc', target: 'office' });
+    await flush();
+    answer(null);
+    await flush(); await flush();
+    expect(await useCase.status(jobId)).toMatchObject({ state: 'streaming', quickstart: true });   // went quickstart meanwhile
+    expect(source.fetch).toHaveBeenCalledTimes(1);
+    expect((await useCase.status(jobId)).backgroundFetch).toBe('running');
+  });
+
+  it('a menu play looking for the file never adds a job to the store (it could evict a live share)', async () => {
+    const held = new Map([['s0000000000aa', media('s0000000000aa')]]);
+    const fileIndex = memoryIndex();
+    fileIndex.entries.set('example:abc', { name: 's0000000000aa', height: null, title: null, duration: null });
+    const { useCase, jobs } = build({ source: exampleSource({ held }), fileIndex });
+    expect(await useCase.localFile('example', 'abc')).toMatchObject({ jobId: 's0000000000aa' });
+    expect(await useCase.media('s0000000000aa')).toBe(held.get('s0000000000aa'));   // the media route serves it
+    expect(jobs.get('s0000000000aa')).toBeNull();                                   // read-only: nothing adopted
+  });
+
+  it('the screen\'s item is found by its video id, not its position: a reordered queue never follows the wrong video', async () => {
+    const { useCase } = build();
+    const out = await useCase.accept({ url: 'https://video.example/watch?list=L1', target: 'office' });   // v1, v2, v3
+    await flush();
+    // The screen's item at position 1 is v3 (its queue was reordered): it asks with its own id.
+    const reached = useCase.playlistItem(out.playlistId, 1, { contentId: 'example:v3' });
+    expect(reached).toMatchObject({ index: 2 });
+    expect(reached.item.sourceId).toBe('v3');
+    expect(useCase.playlistItem(out.playlistId, 1, { contentId: 'example:nope' })).toBeNull();
+    // The screen showing v3 (tagged index 1) is v3's job, not v2's: matched by the video id.
+    const shown = { contentId: 'example:v3', share: { jobId: null, playlist: { id: out.playlistId, index: 1 } } };
+    expect(shownIsJob(shown, { id: 's3', playlist: { id: out.playlistId, index: 2 } }, 'example:v3')).toBe(true);
+    expect(shownIsJob(shown, { id: 's2', playlist: { id: out.playlistId, index: 1 } }, 'example:v2')).toBe(false);
+  });
+});

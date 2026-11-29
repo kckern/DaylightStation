@@ -233,6 +233,8 @@ test('youtube:list/<id> is a container; its playables are youtube:<videoId>, the
   assert.equal(items[1].mediaUrl, null);                     // the rest resolve when the queue reaches them
   assert.equal(items[1].duration, 101);
   assert.equal(calls[0].options.limit, 50);
+  assert.equal(items.preserveOrder, true);                   // the list's own order, never watched-last
+  assert.equal(items[1].resumable, false);                   // a list item starts at its beginning
 });
 
 test('youtube:list/<id>/<videoId> is the list from that video on; a video past the read plays alone', async () => {

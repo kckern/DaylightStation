@@ -3095,7 +3095,8 @@ const Player = forwardRef(function Player(props, ref) {
       contentId,
       thumbnail: info.thumbnail || `/api/v1/display/${contentId}`,
       title: info.title || contentId,
-      ...(share ? { share: itemShare(share, 0, payload.origin ?? null) } : {}),
+      // A share plays from its start (shareRef.withItemShares), never from the household's playhead.
+      ...(share ? { share: itemShare(share, 0, payload.origin ?? null), resume: false } : {}),
     };
 
     // Add mutates only the queue tail. In particular, it must not run the
