@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureDir, readTextFromPath, writeFileAtomic } from '#system/utils/FileIO.mjs';
+import { ensureDir, readTextFromPath, writeFileAtomic, deleteDir, deleteFile, listEntries } from '#system/utils/FileIO.mjs';
 import { YamlEconomyConfigWriter } from './YamlEconomyConfigWriter.mjs';
 
 const ORIGINAL = `# Household economy. Edited by hand and by the Admin.
@@ -24,6 +24,7 @@ beforeEach(() => {
   writeFileAtomic(filePath, ORIGINAL);
   t = Date.parse('2026-11-29T10:00:00Z');
 });
+afterEach(() => { deleteDir(dir); });
 const writer = () => new YamlEconomyConfigWriter({ filePath, historyDir, clock: () => t });
 
 describe('YamlEconomyConfigWriter', () => {
@@ -36,6 +37,45 @@ describe('YamlEconomyConfigWriter', () => {
   it('treats an empty file as an empty doc', () => {
     writeFileAtomic(filePath, '');
     expect(writer().read().doc).toEqual({});
+  });
+  it('treats a missing file as an empty doc and can create the market block', () => {
+    deleteFile(filePath);
+    const w = writer();
+    const r = w.read();
+    expect(r.doc).toEqual({});
+    w.writeMarket({ market: { mode: 'off' }, baseRevision: r.revision, actor: 'grown-up', summary: 'mode' });
+    expect(w.read().doc).toEqual({ market: { mode: 'off' } });
+  });
+  it('adds a market block to a file that has none, keeping the rest', () => {
+    writeFileAtomic(filePath, '# top\nmode: live\n');
+    const w = writer();
+    w.writeMarket({ market: { mode: 'off' }, baseRevision: w.read().revision, actor: 'grown-up', summary: 'mode' });
+    const text = readTextFromPath(filePath);
+    expect(text.startsWith('# top\nmode: live\n')).toBe(true);
+    expect(w.read().doc).toEqual({ mode: 'live', market: { mode: 'off' } });
+    expect(w.readHistory(1)).toEqual({});
+  });
+  it('invalid YAML is CONFIG_UNREADABLE from read and writeMarket', () => {
+    writeFileAtomic(filePath, 'market: [\n');
+    const w = writer();
+    expect(() => w.read()).toThrow(expect.objectContaining({ code: 'CONFIG_UNREADABLE' }));
+    expect(() => w.writeMarket({ market: {}, baseRevision: 'x', actor: 'grown-up', summary: 'x' })).toThrow(expect.objectContaining({ code: 'CONFIG_UNREADABLE' }));
+    writeFileAtomic(filePath, '- a list\n');
+    expect(() => w.read()).toThrow(expect.objectContaining({ code: 'CONFIG_UNREADABLE' }));
+  });
+  it('a market anchor aliased elsewhere is CONFIG_UNWRITABLE and nothing is written', () => {
+    const text = 'mode: live\nmarket: &m\n  mode: dry-run\nmirror: *m\n';
+    writeFileAtomic(filePath, text);
+    const w = writer();
+    expect(() => w.writeMarket({ market: { mode: 'live' }, baseRevision: w.read().revision, actor: 'grown-up', summary: 'mode' }))
+      .toThrow(expect.objectContaining({ code: 'CONFIG_UNWRITABLE' }));
+    expect(listEntries(historyDir)).toEqual([]);
+    expect(readTextFromPath(filePath)).toBe(text);
+  });
+  it('keeps the history header parseable when the actor holds a colon', () => {
+    const w = writer();
+    w.writeMarket({ market: {}, baseRevision: w.read().revision, actor: 'admin:grown-up', summary: 'a: b' });
+    expect(w.history()[0]).toMatchObject({ actor: 'admin-grown-up', summary: 'a: b' });
   });
   it('replaces only the market block, keeping comments and other keys, and keeps a history copy', () => {
     const w = writer();

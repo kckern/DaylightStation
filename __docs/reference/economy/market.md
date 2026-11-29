@@ -72,6 +72,31 @@ read-check-write. A shard that does not parse is never appended to
 (`CORRUPT_JOURNAL`). A ref is unique: a retried posting returns the original.
 Corrections are `reversal` or `adjust` transactions, never edits.
 
+### Correction batches (Admin)
+
+`application/admin/CorrectionsService.mjs` (pure planning in
+`domain/market/corrections.mjs`) makes corrections a grown-up previews first.
+A batch is planned, stored in `state/batches.yml`, then applied once:
+
+| Kind | Takes | Posts |
+|---|---|---|
+| `adjust` | person, currency, signed delta, tranche (fallback `earned`) | one `adjust` |
+| `reverse` | a transaction id | its `reversal`; refused (`NOT_REVERSIBLE`) when the transaction made state (an entitlement, certificate, deposit, position, pool, approval, a held gift or cash-out, a trade, a contribution) and (`ALREADY_REVERSED`) twice |
+| `backfill` | weeks, people (fallback everyone) | `+` silver where owed exceeds paid |
+| `reprice` | weeks, people | backfills, and claws back overpayment: silver first, then gold at the week-close rate, never below zero; what neither covers is listed as `writtenOff` and not posted |
+
+Apply posts one `adjust` per person per currency (ref
+`batch:<id>:<person>:<currency>`, against `house:adjust:<currency>`,
+`authorized_by: { kind: admin, person, batch }`) in one all-or-nothing
+posting. A taking line draws its own tranche first, then the spend order, so
+no tranche goes negative. Apply refuses `BATCH_APPLIED` after the first time,
+`STALE_PREVIEW` when anything else has posted since the plan, and
+`NEEDS_CONFIRM` when one person's total in a currency is over
+`admin.confirm_over.<currency>` (fallback gold 50, silver 500) without
+`confirm`. Undo posts the exact reversal of everything apply posted, again in
+one posting, and refuses (`INSUFFICIENT`) when the money has been spent since.
+Logs: `economy.admin.corrections.{planned,applied,undone,dry-run}`.
+
 ### One source of truth with the earning side
 
 `economy.ledger: journal` in the economy config makes the earning side

@@ -2,8 +2,9 @@
  * Admin settings for the household market (the `market:` block of the
  * economy config). One draft at a time: each area edit is applied to the
  * draft, validated and previewed; Save writes it to the config file (with a
- * history copy), reloads config and clears the draft; Rollback writes an older
- * copy back the same way.
+ * history copy), clears the draft and then reloads config; Rollback writes an
+ * older copy back the same way. A reload failure after a good write does not
+ * undo the save: it is logged and the result says `reloaded: false`.
  *
  * A draft remembers the revision it was started from. If the file changed
  * since (a hand edit or another save), the next edit starts again from the
@@ -17,18 +18,35 @@ import { applyAreaPatch, diffKeys } from '../../domain/market/settingsDraft.mjs'
 
 const fail = (code, message, details) => Object.assign(new Error(message), { code, ...(details ? { details } : {}) });
 
+const SUMMARY_PATHS = 8;
+const summarize = (changed) => {
+  if (!changed.length) return 'no changes';
+  const more = changed.length - SUMMARY_PATHS;
+  return changed.slice(0, SUMMARY_PATHS).join(', ') + (more > 0 ? ` +${more} more` : '');
+};
+
 export class EconomySettingsService {
   #writer; #reload; #drafts; #resolve; #preview; #logger; #clock;
 
   constructor({ writer, reload, draftStore, resolve, preview, logger, clock = () => Date.now() }) {
-    if (!writer || !draftStore || !resolve || !preview) throw new Error('EconomySettingsService needs writer, draftStore, resolve and preview');
+    if (!writer || !draftStore || !resolve || !preview || typeof reload !== 'function') {
+      throw new Error('EconomySettingsService needs writer, reload, draftStore, resolve and preview');
+    }
     this.#writer = writer;
-    this.#reload = reload || (() => {});
+    this.#reload = reload;
     this.#drafts = draftStore;
     this.#resolve = resolve;
     this.#preview = preview;
     this.#logger = logger || { info() {}, warn() {} };
     this.#clock = clock;
+  }
+
+  /** Reload config after a write; a failure is logged, not thrown (the file is already saved). */
+  #reloadAfterWrite(actor, revision) {
+    try { this.#reload(); return true; } catch (e) {
+      this.#logger.warn?.('economy.admin.settings.reloadFailed', { actor, revision, error: e?.message || String(e) });
+      return false;
+    }
   }
 
   #live() {
@@ -81,12 +99,12 @@ export class EconomySettingsService {
       market: draft.market,
       baseRevision: draft.baseRevision,
       actor,
-      summary: changed.slice(0, 8).join(', ') || 'no changes',
+      summary: summarize(changed),
     });
-    this.#reload();
     this.#drafts.clear();
     this.#logger.info('economy.admin.settings.saved', { actor, revision, changed });
-    return { revision, historyNumber, changed };
+    const reloaded = this.#reloadAfterWrite(actor, revision);
+    return { revision, historyNumber, changed, reloaded };
   }
 
   rollback({ n, actor }) {
@@ -95,10 +113,10 @@ export class EconomySettingsService {
     if (!resolved.valid) throw fail('CONFIG_INVALID', `saved copy ${n} has errors`, { errors: resolved.errors });
     const { revision: baseRevision } = this.#live();
     const { revision, historyNumber } = this.#writer.writeMarket({ market, baseRevision, actor, summary: `rollback to ${n}` });
-    this.#reload();
     this.#drafts.clear();
     this.#logger.info('economy.admin.settings.rolledBack', { actor, n, revision, historyNumber });
-    return { revision, historyNumber };
+    const reloaded = this.#reloadAfterWrite(actor, revision);
+    return { revision, historyNumber, reloaded };
   }
 
   history() {

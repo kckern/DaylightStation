@@ -56,5 +56,6 @@ export const MARKET_DEFAULTS = Object.freeze({
   arcade: { product: 'game-time', unpaid: 'stop' },   // unpaid arcade play on an enforced device: stop | allow
   redemption: { scanners: [] },
   statements: { printer: null, print_at_week_close: false },   // weekly 'My week' slip per child                // barcode scanners whose scan of a certificate pays it out (none until listed)
+  admin: { confirm_over: { gold: 50, silver: 500 } },   // corrections above these per person per currency need a second confirm
   parents: null,                                // null → the fitness admins
 });

@@ -63,13 +63,36 @@ describe('EconomySettingsService', () => {
     const { svc, writer, reload, draftStore, logger } = fakes();
     svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
     const out = svc.save({ actor: 'grown-up' });
-    expect(out).toEqual({ revision: 'r2', historyNumber: 1, changed: ['mode'] });
+    expect(out).toEqual({ revision: 'r2', historyNumber: 1, changed: ['mode'], reloaded: true });
     expect(writer.writeMarket).toHaveBeenCalledTimes(1);
     expect(writer.writeMarket.mock.calls[0][0]).toMatchObject({ baseRevision: 'r1', actor: 'grown-up', summary: 'mode', market: { mode: 'live' } });
     expect(reload).toHaveBeenCalledTimes(1);
     expect(draftStore.clear).toHaveBeenCalledTimes(1);
     expect(logger.info).toHaveBeenCalledWith('economy.admin.settings.saved', { actor: 'grown-up', revision: 'r2', changed: ['mode'] });
     expect(svc.get().market.mode).toBe('live');
+  });
+  it('a reload failure after a good write still clears the draft, logs, and says reloaded: false', () => {
+    const f = fakes();
+    f.reload.mockImplementation(() => { throw new Error('reload broke'); });
+    f.svc.draft({ area: 'plumbing', patch: { mode: 'live' }, actor: 'grown-up' });
+    const out = f.svc.save({ actor: 'grown-up' });
+    expect(out).toMatchObject({ revision: 'r2', reloaded: false });
+    expect(f.stored()).toBeNull();
+    expect(f.logger.info).toHaveBeenCalledWith('economy.admin.settings.saved', expect.anything());
+    expect(f.logger.warn).toHaveBeenCalledWith('economy.admin.settings.reloadFailed', expect.objectContaining({ actor: 'grown-up', revision: 'r2', error: 'reload broke' }));
+    expect(f.svc.rollback({ n: 1, actor: 'grown-up' })).toMatchObject({ reloaded: false });
+  });
+  it('the history summary names the first eight paths and counts the rest', () => {
+    const { svc, writer } = fakes({ ...LIVE, products: {}, offers: {} });
+    const offers = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`o${i}`, { product: 'p' }]));
+    svc.draft({ area: 'store', patch: { products: { p: { kind: 'unit' } }, offers }, actor: 'grown-up' });
+    svc.save({ actor: 'grown-up' });
+    const summary = writer.writeMarket.mock.calls[0][0].summary;
+    expect(summary.split(', ')).toHaveLength(8);
+    expect(summary.endsWith(' +3 more')).toBe(true);
+  });
+  it('requires reload', () => {
+    expect(() => new EconomySettingsService({ writer: {}, draftStore: {}, resolve: () => ({}), preview: () => ({}) })).toThrow(/reload/);
   });
   it('save without a draft is NO_DRAFT', () => {
     expect(() => fakes().svc.save({ actor: 'grown-up' })).toThrow(expect.objectContaining({ code: 'NO_DRAFT' }));
@@ -104,7 +127,7 @@ describe('EconomySettingsService', () => {
     svc.save({ actor: 'grown-up' });
     svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 5 }, actor: 'grown-up' });
     const out = svc.rollback({ n: 1, actor: 'grown-up' });
-    expect(out).toEqual({ revision: 'r3', historyNumber: 2 });
+    expect(out).toEqual({ revision: 'r3', historyNumber: 2, reloaded: true });
     expect(svc.get().market).toEqual(LIVE);
     expect(writer.writeMarket.mock.calls[1][0].summary).toBe('rollback to 1');
     expect(reload).toHaveBeenCalledTimes(2);

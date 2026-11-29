@@ -1,0 +1,67 @@
+// @vitest-environment node
+import { describe, it, expect } from 'vitest';
+import { planAdjust, planClawback, planReprice } from './corrections.mjs';
+
+describe('planAdjust', () => {
+  it('makes one line with an earned default', () => {
+    expect(planAdjust({ person: 'kid-one', currency: 'silver', delta: 5, reason: 'fix' })).toEqual({
+      lines: [{ person: 'kid-one', currency: 'silver', delta: 5, tranche: 'earned', reason: 'fix' }],
+    });
+  });
+  it('keeps a named tranche', () => {
+    expect(planAdjust({ person: 'kid-one', currency: 'gold', delta: -0.5, tranche: 'gift', reason: 'r' }).lines[0].tranche).toBe('gift');
+  });
+  it.each([0, NaN, Infinity, '3', undefined])('refuses delta %s', (delta) => {
+    expect(() => planAdjust({ person: 'kid-one', currency: 'silver', delta, reason: 'r' })).toThrow(expect.objectContaining({ code: 'BAD_AMOUNT' }));
+  });
+});
+
+describe('planClawback', () => {
+  it('takes silver, then gold at the close rate, and writes off the rest', () => {
+    expect(planClawback({ amount: 30, balances: { silver: 10, gold: 1.5 }, closeRate: 0.1 })).toEqual({ take: { silver: 10, gold: 1.5 }, writtenOff: 5 });
+  });
+  it('is covered by silver alone when there is enough', () => {
+    expect(planClawback({ amount: 8, balances: { silver: 10, gold: 1.5 }, closeRate: 0.1 })).toEqual({ take: { silver: 8, gold: 0 }, writtenOff: 0 });
+  });
+  it('takes only the gold it needs, on the gold grid', () => {
+    expect(planClawback({ amount: 13, balances: { silver: 10, gold: 5 }, closeRate: 0.1 })).toEqual({ take: { silver: 10, gold: 0.3 }, writtenOff: 0 });
+  });
+  it('never takes from a negative or fractional silver balance below zero', () => {
+    expect(planClawback({ amount: 4, balances: { silver: -2, gold: 0 }, closeRate: 0.1 })).toEqual({ take: { silver: 0, gold: 0 }, writtenOff: 4 });
+    expect(planClawback({ amount: 4, balances: { silver: 2.7, gold: 0 }, closeRate: 0.1 }).take.silver).toBe(2);
+  });
+  it('refuses a non-positive amount or close rate', () => {
+    expect(() => planClawback({ amount: 0, balances: {}, closeRate: 0.1 })).toThrow(expect.objectContaining({ code: 'BAD_AMOUNT' }));
+    expect(() => planClawback({ amount: 3, balances: {}, closeRate: 0 })).toThrow(expect.objectContaining({ code: 'BAD_RATE' }));
+  });
+});
+
+describe('planReprice', () => {
+  const rows = [
+    { person: 'kid-one', week: '2026-W46', paid: { silver: 10 }, owed: { silver: 14 } },
+    { person: 'kid-one', week: '2026-W47', paid: { silver: 10 }, owed: { silver: 11 } },
+    { person: 'kid-two', week: '2026-W47', paid: { silver: 40 }, owed: { silver: 10 } },
+    { person: 'grown-up', week: '2026-W47', paid: { silver: 5 }, owed: { silver: 5 } },
+  ];
+  const balances = { 'kid-one': { silver: 0, gold: 0 }, 'kid-two': { silver: 10, gold: 1.5 }, 'grown-up': { silver: 3, gold: 0 } };
+
+  it('backfills the positive, claws back the negative and omits the even', () => {
+    const r = planReprice({ rows, balances, closeRate: 0.1, reason: 'reprice' });
+    expect(r.people).toEqual([
+      { person: 'kid-one', lines: [{ person: 'kid-one', currency: 'silver', delta: 5, tranche: 'earned', reason: 'reprice' }], writtenOff: 0 },
+      {
+        person: 'kid-two',
+        lines: [
+          { person: 'kid-two', currency: 'silver', delta: -10, tranche: 'earned', reason: 'reprice' },
+          { person: 'kid-two', currency: 'gold', delta: -1.5, tranche: 'earned', reason: 'reprice' },
+        ],
+        writtenOff: 5,
+      },
+    ]);
+  });
+
+  it('a clawback with nothing to take still lists the write-off', () => {
+    const r = planReprice({ rows: [{ person: 'kid-one', week: 'w', paid: { silver: 9 }, owed: { silver: 4 } }], balances: {}, closeRate: 0.1, reason: 'r' });
+    expect(r.people).toEqual([{ person: 'kid-one', lines: [], writtenOff: 5 }]);
+  });
+});
