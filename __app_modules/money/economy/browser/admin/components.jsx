@@ -1,0 +1,186 @@
+/**
+ * Pieces every economy Admin page uses: exact amounts with their coin or gem,
+ * a person's photo and name, a load hook, notifications, and the correction
+ * review (plan → preview → apply, with the second confirm the server asks for
+ * over the threshold).
+ *
+ * Admins see exact figures: gold to two decimals (the title carries the full
+ * value), every other currency as stored. A child's screen floors to whole
+ * coins; this one never does.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Avatar, Button, Group, Stack, Table, Text } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import CoinIcon from '@/lib/icons/CoinIcon.jsx';
+import GemIcon from '@/lib/icons/GemIcon.jsx';
+import { DaylightMediaPath } from '@/lib/api.mjs';
+import getLogger from '@/lib/logging/Logger.js';
+import { economyAdminApi } from './economyAdminApi.js';
+
+export function usePageLogger(page) {
+  return useMemo(() => getLogger().child({ component: `economy-admin-${page}` }), [page]);
+}
+
+/** The exact figure as an admin reads it. */
+export function formatAmount(currency, n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '—';
+  if (currency === 'gold') return v.toFixed(2);
+  return String(Math.round(v * 1e6) / 1e6);
+}
+
+export function formatUsd(n) {
+  const v = Number(n);
+  return Number.isFinite(v) ? `$${v.toFixed(2)}` : '—';
+}
+
+export function formatWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+}
+
+/** The coin or gem for a currency; any other currency draws as a gold coin. */
+export function CurrencyIcon({ currency, size = 16 }) {
+  if (currency === 'gems' || currency === 'gem') return <GemIcon size={size} label={currency} />;
+  return <CoinIcon metal={currency === 'silver' ? 'silver' : 'gold'} size={size} label={currency} />;
+}
+
+/** "[coin] 12.35" with the full value in the title. Signed when `signed`. */
+export function Amount({ currency, n, signed = false, size = 16 }) {
+  const v = Number(n);
+  const text = formatAmount(currency, v);
+  const shown = signed && v > 0 ? `+${text}` : text.replace(/^-/, '−');
+  return (
+    <span className="economy-admin-amount" title={`${Number.isFinite(v) ? v : n} ${currency}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
+      <CurrencyIcon currency={currency} size={size} />
+      <span>{shown}</span>
+    </span>
+  );
+}
+
+/** Every currency of a { currency: amount } map, side by side. */
+export function Amounts({ values, signed = false }) {
+  const entries = Object.entries(values || {}).filter(([k]) => !k.startsWith('_'));
+  if (!entries.length) return <Text size="sm" c="dimmed">—</Text>;
+  return <Group gap="md" wrap="wrap">{entries.map(([c, n]) => <Amount key={c} currency={c} n={n} signed={signed} />)}</Group>;
+}
+
+/** A person's photo and name. Mantine draws the initials only when the photo will not load. */
+export function PersonBadge({ id, name, size = 28 }) {
+  const label = name || id || '';
+  const initials = label.split(/[\s-]+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  return (
+    <Group gap={8} wrap="nowrap" data-person={id}>
+      <Avatar size={size} radius="xl" src={id ? DaylightMediaPath(`/static/img/users/${id}`) : null} alt={label}>{initials}</Avatar>
+      <Text size="sm">{label}</Text>
+    </Group>
+  );
+}
+
+export function notifyOk(title, message = null) {
+  notifications.show({ color: 'green', title, message: message || undefined });
+}
+
+export function notifyFail(title, r) {
+  notifications.show({ color: 'red', title, message: r?.message || 'Something went wrong.' });
+}
+
+/**
+ * Run `load` (an economyAdminApi call) on mount and on reload().
+ * Returns { loading, value, error, reload }.
+ */
+export function useLoad(load, deps = []) {
+  const [state, setState] = useState({ loading: true, value: null, error: null });
+  const seq = useRef(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const run = useCallback(load, deps);
+  const reload = useCallback(async () => {
+    const n = ++seq.current;
+    setState((s) => ({ ...s, loading: true }));
+    const r = await run();
+    if (n !== seq.current) return;
+    setState(r.ok ? { loading: false, value: r.value, error: null } : { loading: false, value: null, error: r });
+  }, [run]);
+  useEffect(() => { reload(); return () => { seq.current++; }; }, [reload]);
+  return { ...state, reload };
+}
+
+/** What a planned correction batch will post, person by person. */
+export function BatchPreview({ batch, names = {} }) {
+  const rows = (batch?.people || []).flatMap((p) => (p.lines || []).map((l, i) => ({ key: `${p.person}-${l.currency}-${i}`, person: p.person, ...l })));
+  if (!rows.length) return <Text size="sm" c="dimmed">This correction posts nothing.</Text>;
+  return (
+    <Table withTableBorder aria-label="Correction preview">
+      <Table.Thead>
+        <Table.Tr><Table.Th>Who</Table.Th><Table.Th>Amount</Table.Th><Table.Th>Tranche</Table.Th><Table.Th>Reason</Table.Th></Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {rows.map((r) => (
+          <Table.Tr key={r.key}>
+            <Table.Td><PersonBadge id={r.person} name={names[r.person]} size={22} /></Table.Td>
+            <Table.Td><Amount currency={r.currency} n={r.delta} signed /></Table.Td>
+            <Table.Td>{r.tranche || 'earned'}</Table.Td>
+            <Table.Td>{r.reason || batch.reason || '—'}</Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
+
+/**
+ * The second half of every correction: the preview of a planned batch and its
+ * Apply button. A batch over the confirm threshold comes back NEEDS_CONFIRM;
+ * the grown-up then confirms once more and it applies with confirm: true.
+ */
+export function ApplyCorrection({ batch, names, onApplied, onCancel, logger }) {
+  const [busy, setBusy] = useState(false);
+  const [needsConfirm, setNeedsConfirm] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+
+  const apply = async (confirm) => {
+    setBusy(true); setRefusal(null);
+    logger?.info('economy.admin.correction.apply', { id: batch.id, kind: batch.kind, confirm });
+    const r = await economyAdminApi.corrections.apply(batch.id, confirm);
+    setBusy(false);
+    if (r.ok) {
+      if (r.value?.dryRun) notifyOk('Dry run', 'The market is not live, so nothing was posted.');
+      else notifyOk('Correction applied');
+      logger?.info('economy.admin.correction.applied', { id: batch.id, dryRun: !!r.value?.dryRun });
+      onApplied?.(r.value);
+      return;
+    }
+    if (r.code === 'NEEDS_CONFIRM') { setNeedsConfirm(r.details?.over || []); return; }
+    logger?.warn('economy.admin.correction.refused', { id: batch.id, code: r.code });
+    setRefusal(r);
+    notifyFail('Correction not applied', r);
+  };
+
+  return (
+    <Stack gap="sm">
+      <BatchPreview batch={batch} names={names} />
+      {refusal && <Alert color="red" title="Not applied">{refusal.message}</Alert>}
+      {needsConfirm ? (
+        <Alert color="yellow" title="This is a large correction">
+          <Stack gap="xs">
+            {needsConfirm.map((o) => (
+              <Text key={`${o.person}-${o.currency}`} size="sm">
+                {names?.[o.person] || o.person}: <Amount currency={o.currency} n={o.total} signed /> (over {formatAmount(o.currency, o.limit)})
+              </Text>
+            ))}
+            <Group>
+              <Button color="red" loading={busy} onClick={() => apply(true)}>Confirm and apply</Button>
+              <Button variant="default" onClick={onCancel}>Cancel</Button>
+            </Group>
+          </Stack>
+        </Alert>
+      ) : (
+        <Group>
+          <Button loading={busy} onClick={() => apply(false)}>Apply</Button>
+          <Button variant="default" onClick={onCancel}>Cancel</Button>
+        </Group>
+      )}
+    </Stack>
+  );
+}
