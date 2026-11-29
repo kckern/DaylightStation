@@ -164,6 +164,8 @@ describe('review station keys', () => {
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ rk: '77', rowId: 'cue:w1', from: 'bleep', to: 'mute' }));
     // The verdict waits for the audit to confirm the effect.
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_settled', expect.objectContaining({ rowId: 'cue:w1', to: 'mute' })));
+    // The hold is dropped in the same commit that logs the settle, so A pressed right away is
+    // taken (a loaded test host once caught the card still held here and saw A refused).
     press('a');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0].body).toEqual(expect.objectContaining({ verdict: 'approve' }));
