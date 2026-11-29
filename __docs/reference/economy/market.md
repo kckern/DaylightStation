@@ -93,7 +93,12 @@ Currencies are config (`market.currencies`): `precision`, `display`
 (name, icon, rounding), `mint_by`, `spendable_on` (product kinds),
 `conversion` (`to`, `when`, `rate.source`), `cash_out` (`tranches`), `expiry`.
 The household runs silver (everyday), gold (long-term; the only currency that
-cashes out) and gems (recognition; each gem type's value is a policy). A new
+cashes out) and gems (recognition). Each gem type's value is config
+(`currencies.gems.types.<rule or type>.value`): `settle_to` + `rate` turns those
+gems into that currency once the week they were earned has closed (a type is
+matched by its earn rule id, or `match.rule`); no value (the fallback) is a
+badge. Silver → gold at the Sunday close stays the earning side's
+`week_close.convert`. A new
 currency — a household coin pegged to anything — is one more entry.
 
 ## Prices are sources
@@ -222,8 +227,9 @@ by fallback, the fitness `users.admin` list. Bare HTTP calls cannot move value.
   tranches, within `min_usd`/`max_per_week_usd` and the reserve; over
   `parent_preapproval_over_usd` a parent approves first. The coins move to
   escrow, the thermal printer prints a certificate (amount, child, dates, a QR
-  `dsx:certificate:<id>`); **a print that fails takes nothing**. A parent's scan
-  redeems it once and draws the reserve. Reprint voids the old id. Expiry
+  `dsx:certificate:<id>`); **a print that fails takes nothing**. It is paid out
+  once — from the Bank's grown-up panel, or by a barcode scan from a scanner
+  listed in `redemption.scanners` (empty by fallback) — and draws the reserve. Reprint voids the old id. Expiry
   refunds (`certificate.on_expire`).
 - **The reserve** (`reserve`): `funding.usd_per_month`, `coins_per_usd`; a share
   (`interest_share`) funds `house:interest`, which pays interest and investment
@@ -236,6 +242,34 @@ by fallback, the fitness `users.admin` list. Bare HTTP calls cannot move value.
 - **Investments** (`assets`, `investing`): long only, real gains and losses
   against `house:interest`, `max_percent_of_balance`, `max_per_asset`,
   `min_hold`, fresh quote required; a formula source makes a fund.
+
+## The Bank (Fitness app, `fitness:bank`)
+
+The economy module's Bank (`browser/bank/`), registered by Fitness through
+`widgets/Bank/index.jsx`, which hands it the garage fingerprint identity
+(`BankIdentityProvider`; the economy never imports Fitness).
+
+- **Door:** "Touch the reader to open your bank". The recognized finger opens
+  that child's bank. While the door is open it holds an identify-anyone intent,
+  so the scan is expected (no abuse count). Optional faces from `config.people`
+  open a bank by tap; coins still move only by finger.
+- **Home:** whole-coin balance cards (gold floors), game time left, the games
+  running in the house ("Join <name>'s game", "Pay for <name>'s time" when a
+  player is running out), **Buy time**, **Play on another screen** (a
+  remote-start for a `config.screens` device; shows the start code), and tabs
+  that appear only when their feature is on: Give, Pools, Save, Invest, Cash out.
+  History in plain words. Closes to the door after `config.idleMs` (45 s).
+- **Confirm sheet:** every value-moving action shows its summary, then "Name,
+  touch the reader"; two-finger actions show whose turn it is. The server's
+  refusal text is shown as is.
+- **Grown-up panel:** a parent touches, then touches again (a parent identify
+  intent), and gets: approvals (gifts, cash-outs), spending paused, record
+  cash (the child then touches to take the coins), free game time, family time
+  on a screen, unpaid certificates with **Paid out** (hand over the cash, then
+  press), the reserve and the config status. Closes after `config.parentIdleMs`
+  (60 s) or Done.
+
+Widget config (all optional): `people`, `screens`, `idleMs`, `parentIdleMs`.
 
 ## API (`/api/v1/economy/market`)
 

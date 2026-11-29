@@ -11,6 +11,7 @@
  *   people:  [id | {id, name}]   faces on the Door and people to give to
  *   screens: [id | {id, label}]  screens for "Play on another screen"
  *   idleMs:  number              idle return, default 45000
+ *   parentIdleMs: number         grown-up panel idle close, default 60000
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
@@ -28,6 +29,7 @@ import Pools from './screens/Pools.jsx';
 import Save from './screens/Save.jsx';
 import Invest from './screens/Invest.jsx';
 import CashOut from './screens/CashOut.jsx';
+import ParentPanel from './screens/ParentPanel.jsx';
 import './Bank.scss';
 
 export const IDLE_MS = 45000;
@@ -44,6 +46,7 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
   const [screen, setScreen] = useState('home');
   const [sheet, setSheet] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [grownUp, setGrownUp] = useState(false);
   const { bank, error, refresh } = useBank(person);
 
   const nameOf = useMemo(() => makeNamer(config, fitnessContext), [config, fitnessContext]);
@@ -75,8 +78,12 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
   const sheetDone = useCallback(() => { setSheet(null); refresh(); }, [refresh]);
   const sheetCancel = useCallback(() => { setSheet(null); refresh(); }, [refresh]);
 
+  if (grownUp) {
+    const ms = Number(config?.parentIdleMs) > 0 ? Number(config.parentIdleMs) : undefined;
+    return <ParentPanel people={people} screens={screens} nameOf={nameOf} idleMs={ms} onClose={() => setGrownUp(false)} />;
+  }
   if (!person) {
-    return <div className="bank-app"><Door people={people} nameOf={nameOf} onOpen={open} /></div>;
+    return <div className="bank-app"><Door people={people} nameOf={nameOf} onOpen={open} onGrownUp={() => setGrownUp(true)} /></div>;
   }
 
   const common = { bank, person, nameOf, confirm, onBack: () => go('home') };
@@ -98,7 +105,7 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
   else if (screen === 'save') body = <Save {...common} />;
   else if (screen === 'invest') body = <Invest {...common} />;
   else if (screen === 'cashout') body = <CashOut {...common} />;
-  else body = <Home bank={bank} onGo={go} screenLabel={screenLabel} />;
+  else body = <Home bank={bank} onGo={go} screenLabel={screenLabel} confirm={confirm} />;
 
   const banner = bank && (bank.mode === 'off' || bank.configValid === false)
     ? 'The bank is closed right now. You can look, but nothing can change.'

@@ -251,3 +251,38 @@ describe('BankApp other actions', () => {
     await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'deposit', details: { offerId: 'save-4w', amount: 5 } }));
   });
 });
+
+describe('BankApp games in the house', () => {
+  const game = (over = {}) => ({
+    id: 'g1', device: 'livingroom-tv', host: 'kid2', hostName: 'Kid Two',
+    participants: [{ person: 'kid2', name: 'Kid Two', remainingMs: 600000 }], coverAsked: null, ...over,
+  });
+
+  it('offers to join a game the child is not in', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: makeBank({ openGames: [game()] }) });
+    await openByFinger({ config: { screens: [{ id: 'livingroom-tv', label: 'Living room' }] } });
+    fireEvent.click(screen.getByRole('button', { name: "Join Kid Two's game on Living room" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, join' }));
+    await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'join', details: { grantId: 'g1', person: 'kid1' } }));
+  });
+
+  it('offers to pay for a player in your game who asked for cover', async () => {
+    const g = game({
+      host: 'kid1', hostName: 'Kid One',
+      participants: [{ person: 'kid1', name: 'Kid One', remainingMs: 600000 }, { person: 'kid3', name: 'Kid Three', remainingMs: 0 }],
+      coverAsked: ['kid3'],
+    });
+    api.bank.mockResolvedValue({ ok: true, value: makeBank({ openGames: [g] }) });
+    await openByFinger();
+    expect(screen.queryByRole('button', { name: /^Join/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: "Pay for Kid Three's time" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, pay for it' }));
+    await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'cover', details: { grantId: 'g1', guest: 'kid3' } }));
+  });
+
+  it('shows nothing when the child is in the only game and nobody asked', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: makeBank({ openGames: [game({ participants: [{ person: 'kid1', name: 'Kid One' }] })] }) });
+    await openByFinger();
+    expect(screen.queryByRole('region', { name: 'Games in the house' })).toBeNull();
+  });
+});

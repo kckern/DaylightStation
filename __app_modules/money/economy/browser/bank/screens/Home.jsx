@@ -3,7 +3,7 @@
  * extra tabs the household has switched on (features.*), and the history.
  */
 import { Button } from '@/lib/ui/Button.jsx';
-import { Amount, Empty } from '../components.jsx';
+import { Amount, Empty, Face } from '../components.jsx';
 import { currencyList, currencyName, wholeCoins, minutesText, msToMinutes } from '../bankFormat.js';
 
 export const TABS = [
@@ -14,7 +14,61 @@ export const TABS = [
   { id: 'cashout', label: 'Cash out', feature: 'cashOut' },
 ];
 
-export default function Home({ bank, onGo, screenLabel }) {
+/**
+ * Games running in the house (spec §7.3): join one you are not in, or pay for
+ * a player in your game who asked to be covered.
+ */
+export function gameActions(bank) {
+  const me = bank.person;
+  const out = [];
+  for (const g of bank.openGames || []) {
+    const parts = g.participants || [];
+    const inIt = parts.some((p) => p.person === me);
+    if (!inIt) { out.push({ kind: 'join', game: g }); continue; }
+    for (const guest of g.coverAsked || []) {
+      if (guest === me) continue;
+      const who = parts.find((p) => p.person === guest);
+      out.push({ kind: 'cover', game: g, guest, guestName: who?.name || guest });
+    }
+  }
+  return out;
+}
+
+function Games({ bank, confirm, screenLabel }) {
+  const actions = gameActions(bank);
+  if (!actions.length || !confirm) return null;
+  const join = (g) => confirm({
+    request: { owner: bank.person, action: 'join', details: { grantId: g.id, person: bank.person } },
+    title: `Join ${g.hostName || g.host}'s game?`,
+    lines: [`On ${screenLabel(g.device)}. Your own game time counts while you play.`],
+    confirmLabel: 'Yes, join',
+    renderResult: () => <p className="bank-sheet__line">You are in! Go to {screenLabel(g.device)}.</p>,
+  });
+  const cover = (g, guest, guestName) => confirm({
+    request: { owner: bank.person, action: 'cover', details: { grantId: g.id, guest } },
+    title: `Pay for ${guestName}'s time?`,
+    lines: [`${guestName} is out of game time. Your time pays for both of you on ${screenLabel(g.device)}.`],
+    confirmLabel: 'Yes, pay for it',
+    renderResult: () => <p className="bank-sheet__line">You are paying for {guestName}'s time now.</p>,
+  });
+  return (
+    <section className="bank-games" aria-label="Games in the house">
+      {actions.map((a) => (a.kind === 'join' ? (
+        <Button key={`join-${a.game.id}`} variant="secondary" className="bank-game" aria-label={`Join ${a.game.hostName || a.game.host}'s game on ${screenLabel(a.game.device)}`} onClick={() => join(a.game)}>
+          <Face id={a.game.host} name={a.game.hostName} size="sm" />
+          {`Join ${a.game.hostName || a.game.host}'s game on ${screenLabel(a.game.device)}`}
+        </Button>
+      ) : (
+        <Button key={`cover-${a.game.id}-${a.guest}`} variant="primary" className="bank-game" aria-label={`Pay for ${a.guestName}'s time`} onClick={() => cover(a.game, a.guest, a.guestName)}>
+          <Face id={a.guest} name={a.guestName} size="sm" />
+          {`Pay for ${a.guestName}'s time`}
+        </Button>
+      )))}
+    </section>
+  );
+}
+
+export default function Home({ bank, onGo, screenLabel, confirm }) {
   const metered = Object.entries(bank.products || {}).filter(([, p]) => p?.kind === 'metered');
   const tabs = TABS.filter((t) => bank.features?.[t.feature]);
   const playing = (bank.grants || []).map((g) => {
@@ -44,6 +98,8 @@ export default function Home({ bank, onGo, screenLabel }) {
       {(bank.approvalsWaiting || []).length > 0 && (
         <p className="bank-note">Waiting for a grown-up to say yes: {bank.approvalsWaiting.length}</p>
       )}
+
+      <Games bank={bank} confirm={confirm} screenLabel={screenLabel} />
 
       <div className="bank-main-actions">
         <Button variant="primary" className="bank-big" onClick={() => onGo('buy')}>Buy time</Button>

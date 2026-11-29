@@ -12,7 +12,7 @@ import { useBankIdentity } from '../identityContext.js';
 import { marketApi } from '../../market/marketApi.js';
 import { Face } from '../components.jsx';
 
-export default function Door({ people = [], nameOf, onOpen }) {
+export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank-door' }), []);
   const identity = useBankIdentity();
 
@@ -65,6 +65,9 @@ export default function Door({ people = [], nameOf, onOpen }) {
             </Button>
           ))}
         </div>
+      )}
+      {onGrownUp && (
+        <Button variant="plain" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
       )}
     </div>
   );

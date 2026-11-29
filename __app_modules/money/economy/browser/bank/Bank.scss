@@ -201,3 +201,31 @@
 @media (prefers-reduced-motion: reduce) {
   .bank-progress span { transition: none; }
 }
+
+// Games in the house: join, or pay for a guest's time (spec §7.3)
+.bank-games {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+  .bank-game .ds-touch__label { display: inline-flex; align-items: center; gap: 10px; font-size: 1.25rem; }
+}
+
+// Grown-up entry on the Door: small, out of the children's way.
+.bank-door__grownup {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  font-size: 1rem;
+  color: var(--bank-low);
+}
+
+// Grown-up panel
+.bank-parent {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+  &__form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+  &__approvals li { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--bank-line); }
+}
+.bank-parent__confirm { display: flex; flex-direction: column; gap: 6px; }
