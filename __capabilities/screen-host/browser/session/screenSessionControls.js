@@ -4,7 +4,8 @@
 // state machine with injected ports so it can be tested without React:
 //
 //   - Add only (RQ-PLAY-10)                      applyConfig('addOnly')
-//   - End of queue stop | repeat | similar       applyConfig('endOfQueue') + naturalEndPolicy
+//   - End of queue stop | repeat | similar | off applyConfig('endOfQueue') + naturalEndPolicy
+//     (`off`: a cast's default, set by the cast's own queue op — applyCastEnd)
 //   - Next-episode countdown, stop after this    naturalEndPolicy + handleSession
 //   - Sleep timer with fade, resume-from-set     handleSession('sleep-timer' …)
 //   - Screen notes + Put it back (RQ-STEER-21)   noteRemoteCommand + handleSession('put-back')
@@ -18,9 +19,11 @@
 //   restoreSnapshot(snapshot, opts)   adopt a snapshot (paused or playing) → Promise<{ok}>
 //   resolveContinuation({ finished, queue }) → Promise<items[]> ("keep similar things playing")
 //   addAutoContinueBatch(items)       append one batch as ONE queue operation → Promise<{ok}>
+//   powerOff(reason)                  turn this screen off (its /device/:id/off) → Promise<{ok}>;
+//                                     absent on a screen that cannot, which then never offers `off`
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 import {
-  createDefaultSessionControls, isEndOfQueueMode, validateSessionActionParams,
+  createDefaultSessionControls, isEndOfQueueMode, validateSessionActionParams, BASE_END_OF_QUEUE_MODES,
   NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SHARE_PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
 } from '@shared-contracts/media/sessionControls.mjs';
 import { AUTO_CONTINUE_ADDED_BY } from '@shared-contracts/media/continuation.mjs';
@@ -155,6 +158,16 @@ export function createScreenSessionControls({
     }
   };
   const snapshot = () => { try { return ports.getSnapshot?.() ?? null; } catch { return null; } };
+  // Two facts: the port exists (bound at mount on any device screen, so a
+  // cast's `off` is never lost to a slow status call), and the backend has
+  // confirmed the device has power control (what Media is OFFERED). A cast's
+  // `off` is trusted on the port alone: WakeAndLoad sends it only to a device
+  // with power control.
+  let powerOffOffered = false;
+  const canPowerOff = () => typeof ports.powerOff === 'function';
+  const endModes = () => (canPowerOff() && powerOffOffered ? [...BASE_END_OF_QUEUE_MODES, 'off'] : [...BASE_END_OF_QUEUE_MODES]);
+  const isAvailableEndMode = (mode) => endModes().includes(mode);
+  const canRunEndMode = (mode) => (mode === 'off' ? canPowerOff() : BASE_END_OF_QUEUE_MODES.includes(mode));
   const setFade = (value) => { try { ports.setFade?.(value); } catch (err) { logger().warn('fade-failed', { error: String(err?.message ?? err) }); } };
 
   // --- Sleep timer -------------------------------------------------------
@@ -371,9 +384,37 @@ export function createScreenSessionControls({
       addContinuation(current, { advanceAfter: true, actions });
       return true;
     }
+    // A single item on Repeat all plays again (the Player restarts it after
+    // this returns): that is not the queue ending, so the screen stays on.
+    if (state.endOfQueue === 'off' && snapshot()?.config?.repeat !== 'all') {
+      // The programme played through: stop, then the screen turns itself off.
+      // The Player winds down as it does for Stop; the power-off follows.
+      programmeEnded('end-of-queue-off');
+      turnOff(current);
+      return false;
+    }
     // Stop at the end of the queue: the Player winds down by itself.
     programmeEnded('end-of-queue');
     return false;
+  }
+
+  async function turnOff(finished) {
+    const contentId = finished?.contentId ?? null;
+    if (!canPowerOff()) {
+      logger().warn('end-of-queue.off-unavailable', { ownerId, contentId });
+      return;
+    }
+    logger().info('end-of-queue.off', { ownerId, contentId });
+    let result;
+    try { result = await ports.powerOff('end-of-queue'); } catch (err) { result = { ok: false, error: String(err?.message ?? err) }; }
+    if (disposed) return;
+    if (result?.ok === false) {
+      logger().warn('end-of-queue.off-failed', { ownerId, contentId, code: result.code ?? null, error: result.error ?? null });
+      setStatus({ code: 'TURN_OFF_FAILED', message: 'Could not turn the screen off' });
+      return;
+    }
+    logger().info('end-of-queue.turned-off', { ownerId, contentId });
+    setStatus({ code: 'TURNED_OFF' });
   }
 
   /** The programme ended by itself: a brief up over it has nothing to return to. */
@@ -504,7 +545,9 @@ export function createScreenSessionControls({
       if (typeof value !== 'boolean') return { ok: false, code: 'INVALID_VALUE', error: `${setting} requires a boolean` };
       state[setting] = value;
     } else if (setting === 'endOfQueue') {
-      if (!isEndOfQueueMode(value)) return { ok: false, code: 'INVALID_VALUE', error: 'endOfQueue requires stop|repeat|similar' };
+      if (!isEndOfQueueMode(value) || !isAvailableEndMode(value)) {
+        return { ok: false, code: 'INVALID_VALUE', error: `endOfQueue requires ${endModes().join('|')}` };
+      }
       state.endOfQueue = value;
       state.endOfQueueStatus = null;
       refillFor = null;
@@ -514,6 +557,41 @@ export function createScreenSessionControls({
     logger().info('setting.changed', { ownerId, setting, value });
     notify();
     return { ok: true };
+  }
+
+  /**
+   * A cast started a programme here and said what happens when it plays
+   * through (WakeAndLoadService: `off` by default for a cast to a screen that
+   * can power off). Only a queue op that REPLACES the programme carries it —
+   * an Add leaves the session's choice alone. A mode this screen cannot do is
+   * ignored (the session keeps Stop).
+   */
+  function applyCastEnd(payload = {}) {
+    const mode = payload?.endOfQueue;
+    const replaces = payload?.appliedAs !== 'add' && (payload?.op === 'play-now'
+      || (payload?.op === 'item-action' && (payload.kind === 'playNow' || payload.kind === 'shuffle')));
+    if (!replaces) return false;
+    // A new programme that names no end (an automation, a screen without
+    // power control) starts on Stop: an earlier cast's `off` never governs it.
+    if (mode == null) {
+      if (state.endOfQueue === 'stop') return false;
+      logger().info('end-of-queue.reset-by-replace', { ownerId, from: state.endOfQueue, op: payload.op });
+      state.endOfQueue = 'stop';
+      state.endOfQueueStatus = null;
+      refillFor = null;
+      notify();
+      return true;
+    }
+    if (!isEndOfQueueMode(mode) || !canRunEndMode(mode)) {
+      logger().info('end-of-queue.cast-mode-ignored', { ownerId, mode, available: endModes() });
+      return false;
+    }
+    state.endOfQueue = mode;
+    state.endOfQueueStatus = null;
+    refillFor = null;
+    logger().info('end-of-queue.cast-mode', { ownerId, mode, op: payload.op, kind: payload.kind ?? null });
+    notify();
+    return true;
   }
 
   async function handleSession(action, params = {}) {
@@ -584,6 +662,7 @@ export function createScreenSessionControls({
     return {
       addOnly: state.addOnly,
       endOfQueue: state.endOfQueue,
+      endOfQueueModes: endModes(),
       stopAfterCurrent: state.stopAfterCurrent,
       sleepTimer,
       sleepResume: state.sleepResume,
@@ -608,6 +687,7 @@ export function createScreenSessionControls({
     toPublished,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     applyConfig,
+    applyCastEnd,
     handleSession,
     noteRemoteCommand,
     noteBrief,
@@ -634,7 +714,7 @@ export function createScreenSessionControls({
     }),
     hydrate(saved = {}) {
       if (typeof saved.addOnly === 'boolean') state.addOnly = saved.addOnly;
-      if (isEndOfQueueMode(saved.endOfQueue)) state.endOfQueue = saved.endOfQueue;
+      if (isEndOfQueueMode(saved.endOfQueue) && canRunEndMode(saved.endOfQueue)) state.endOfQueue = saved.endOfQueue;
       if (typeof saved.stopAfterCurrent === 'boolean') state.stopAfterCurrent = saved.stopAfterCurrent;
       if (saved.sleepResume && typeof saved.sleepResume === 'object') state.sleepResume = saved.sleepResume;
       const armed = saved.sleepTimer;
@@ -675,6 +755,11 @@ export function createScreenSessionControls({
     },
     /** Late-bind ports that need the React tree (fade, restore, playback owner). */
     setPorts(partial = {}) { Object.assign(ports, partial); },
+    /** The backend confirmed (or denied) this device's power control: what Media is offered. */
+    setPowerOffOffered(offered) {
+      powerOffOffered = offered === true;
+      notify();
+    },
     get ownerId() { return ownerId; },
   };
 }

@@ -16,6 +16,13 @@ import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { IContentControl } from '#apps/devices/ports/IContentControl.mjs';
 import { CONTENT_ID_KEYS, resolveContentId } from '#apps/devices/ports/contentControlQuery.mjs';
 
+/** An item action's queue params, with the load's end mode (`endOfQueue`) riding along. */
+function itemActionParams(query) {
+  const action = decodeItemAction(query.itemAction);
+  if (!action) return null;
+  return query.endOfQueue ? { ...action, endOfQueue: query.endOfQueue } : action;
+}
+
 export class WebSocketContentAdapter extends IContentControl {
   #topic;
   #deviceId;
@@ -125,7 +132,7 @@ export class WebSocketContentAdapter extends IContentControl {
         targetDevice: this.#deviceId,
         command: 'queue',
         commandId,
-        params: decodeItemAction(query.itemAction) ?? { ...options, op: requestedOp, contentId },
+        params: itemActionParams(query) ?? { ...options, op: requestedOp, contentId },
       });
 
       this.#logger.info?.('websocket.load', {

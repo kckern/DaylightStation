@@ -41,3 +41,11 @@ describe('start-seek params ride along', () => {
     expect(parseAutoplayParams('?goto=30', ['play'])).toBeNull();
   });
 });
+
+describe('endOfQueue (a cast\'s end mode)', () => {
+  it('rides on the queue op and is never read as content', () => {
+    expect(parseAutoplayParams('?play=plex:1&dispatchId=d&endOfQueue=off', AUTOPLAY_ACTIONS))
+      .toEqual({ queueOp: { op: 'play-now', contentId: 'plex:1', commandId: 'd', endOfQueue: 'off' } });
+    expect(parseAutoplayParams('?endOfQueue=off', AUTOPLAY_ACTIONS)).toBeNull();
+  });
+});

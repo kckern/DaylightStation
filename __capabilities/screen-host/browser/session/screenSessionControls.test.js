@@ -497,3 +497,102 @@ describe('persistence', () => {
     expect(controls.toPublished().sleepResume).toBeNull();
   });
 });
+
+describe('end of queue: turn the screen off (cast mode)', () => {
+  const withPower = (overrides = {}) => {
+    const s = setup({ ...overrides, ports: { powerOff: vi.fn(async () => ({ ok: true })), ...overrides.ports } });
+    s.controls.setPowerOffOffered(true);
+    return s;
+  };
+
+  it('offers `off` only once the backend confirms the screen can power itself off', () => {
+    expect(setup().controls.toPublished().endOfQueueModes).toEqual(['stop', 'repeat', 'similar']);
+    const unconfirmed = setup({ ports: { powerOff: vi.fn(async () => ({ ok: true })) } });
+    expect(unconfirmed.controls.toPublished().endOfQueueModes).toEqual(['stop', 'repeat', 'similar']);
+    expect(unconfirmed.controls.applyConfig('endOfQueue', 'off').ok).toBe(false);
+    expect(withPower().controls.toPublished().endOfQueueModes).toEqual(['stop', 'repeat', 'similar', 'off']);
+    expect(setup().controls.applyConfig('endOfQueue', 'off').ok).toBe(false);
+    expect(withPower().controls.applyConfig('endOfQueue', 'off').ok).toBe(true);
+  });
+
+  it('a cast\'s off is kept before the capability check answers (the port alone is enough)', () => {
+    const { controls } = setup({ ports: { powerOff: vi.fn(async () => ({ ok: true })) } });
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('off');
+  });
+
+  it('a later replacing programme that names no end returns the session to Stop', () => {
+    const { controls } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    expect(controls.applyCastEnd({ op: 'add', contentId: 'plex:9' })).toBe(false);
+    expect(controls.getState().endOfQueue).toBe('off');
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:2' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('stop');
+  });
+
+  it('a single item on Repeat all keeps the screen on', async () => {
+    const one = snapshotWith({ items: [item(1)] });
+    const { controls, ports, actions } = withPower({ snapshot: { ...one, config: { ...one.config, repeat: 'all' } } });
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.naturalEndPolicy({ isQueue: true, current: item(1), next: null }, actions);
+    await vi.runAllTimersAsync();
+    expect(ports.powerOff).not.toHaveBeenCalled();
+  });
+
+  it('a cast that replaces the programme sets its end mode; an Add or another op does not', () => {
+    const { controls } = withPower();
+    expect(controls.applyCastEnd({ op: 'add', contentId: 'plex:1', endOfQueue: 'off' })).toBe(false);
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off', appliedAs: 'add' })).toBe(false);
+    expect(controls.applyCastEnd({ op: 'item-action', kind: 'add', endOfQueue: 'off' })).toBe(false);
+    expect(controls.getState().endOfQueue).toBe('stop');
+    expect(controls.applyCastEnd({ op: 'item-action', kind: 'playNow', endOfQueue: 'off' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('off');
+    // Any other mode rides the same hook.
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:2', endOfQueue: 'repeat' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('repeat');
+    expect(validateSessionControls(controls.toPublished()).valid).toBe(true);
+  });
+
+  it('a screen that cannot power off keeps Stop when a cast asks for off', () => {
+    const { controls } = setup();
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' })).toBe(false);
+    expect(controls.getState().endOfQueue).toBe('stop');
+  });
+
+  it('at the true end of the queue it lets the Player wind down, then turns the screen off', async () => {
+    const { controls, ports, actions } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    // Mid-queue: nothing happens (the next item plays).
+    expect(controls.naturalEndPolicy({ isQueue: true, current: item(1), next: item(2) }, actions)).toBe(false);
+    expect(ports.powerOff).not.toHaveBeenCalled();
+    expect(controls.naturalEndPolicy({ isQueue: true, current: item(2), next: null }, actions)).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(ports.powerOff).toHaveBeenCalledTimes(1);
+    expect(controls.getState().endOfQueueStatus.code).toBe('TURNED_OFF');
+    expect(validateSessionControls(controls.toPublished()).valid).toBe(true);
+  });
+
+  it('a failed power-off says so', async () => {
+    const { controls, actions } = withPower({ ports: { powerOff: vi.fn(async () => ({ ok: false, error: 'busy' })) } });
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.naturalEndPolicy({ isQueue: true, current: item(1), next: null }, actions);
+    await vi.runAllTimersAsync();
+    expect(controls.getState().endOfQueueStatus.code).toBe('TURN_OFF_FAILED');
+  });
+
+  it('the sleep timer and Stop after this one still win over off', async () => {
+    const { controls, ports, actions } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.applyConfig('stopAfterCurrent', true);
+    expect(controls.naturalEndPolicy({ isQueue: true, current: item(1), next: null }, actions)).toBe(true);
+    await vi.runAllTimersAsync();
+    expect(ports.powerOff).not.toHaveBeenCalled();
+  });
+
+  it('a local start returns the session to Stop (a cast never governs the next programme)', () => {
+    const { controls } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.markLocalPlayback();
+    expect(controls.getState().endOfQueue).toBe('stop');
+  });
+});

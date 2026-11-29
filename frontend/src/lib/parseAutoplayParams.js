@@ -29,6 +29,9 @@ const CONFIG_KEYS = [
   'repeat', 'loop', 'overlay', 'advance', 'interval', 'mode', 'frame',
   'prewarmToken', 'prewarmContentId',
   'endBehavior', 'endDeviceId', 'endLocation',
+  // What the screen does when a cast's queue plays through (stop|repeat|similar|off);
+  // rides on the queue op to the screen session controls (applyCastEnd).
+  'endOfQueue',
   ...PLAYBACK_QUALITY_KEYS, 'maxVideoResolution',
 ];
 
@@ -96,7 +99,11 @@ export function parseAutoplayParams(searchString, supportedActions) {
   if (queryEntries.itemAction != null) {
     try {
       const action = decodeItemAction(queryEntries.itemAction);
-      return { queueOp: { ...action, commandId: queryEntries.dispatchId ?? action.operationId } };
+      return { queueOp: {
+        ...action,
+        ...(queryEntries.endOfQueue ? { endOfQueue: queryEntries.endOfQueue } : {}),
+        commandId: queryEntries.dispatchId ?? action.operationId,
+      } };
     } catch { return null; }
   }
 

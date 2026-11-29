@@ -1556,7 +1556,7 @@ the resulting state in `snapshot.controls` (§9.14).
 | Route | Body | Envelope |
 |---|---|---|
 | `PUT /api/v1/device/:id/session/add-only` | `{ enabled: bool }` | `config` `{ setting: "addOnly", value }` |
-| `PUT /api/v1/device/:id/session/end-of-queue` | `{ mode: "stop" \| "repeat" \| "similar" }` | `config` `{ setting: "endOfQueue", value }` |
+| `PUT /api/v1/device/:id/session/end-of-queue` | `{ mode: "stop" \| "repeat" \| "similar" \| "off" }` | `config` `{ setting: "endOfQueue", value }` |
 | `PUT /api/v1/device/:id/session/stop-after-current` | `{ enabled: bool }` | `config` `{ setting: "stopAfterCurrent", value }` |
 | `POST /api/v1/device/:id/session/sleep-timer` | `{ minutes: 0 < n <= 720 }` **or** `{ atEnd: "item" }` | `session` `{ action: "sleep-timer", … }` |
 | `POST /api/v1/device/:id/session/sleep-timer/cancel` | `{}` | `session` `{ action: "cancel-sleep-timer" }` |
@@ -2057,7 +2057,7 @@ Device routes to the active renderer via the ActionBus. Seek values in seconds.
   "value": <per-setting> }
 ```
 `addOnly` and `stopAfterCurrent` take a boolean, `endOfQueue` one of
-`stop | repeat | similar` (§6.6). Screens route these three to their session
+`stop | repeat | similar | off` (§6.6; `off` only where the screen offers it). Screens route these three to their session
 controls and ack them on the outcome, not on receipt.
 
 #### 6.2.4 `command: "adopt-snapshot"`
@@ -2226,8 +2226,30 @@ to the session they were set in: they return to `false / stop / false` when
 that session's queue goes idle or a new local/URL start replaces it, and are
 restored only together with a power-cut restore (never on their own).
 
-**End of queue (RQ-STEER-19), exclusive setting `stop | repeat | similar`.**
+**End of queue (RQ-STEER-19), exclusive setting `stop | repeat | similar | off`.**
 `stop` keeps today's end. `repeat` restarts the queue at its first item.
+`off` lets the Player wind down as `stop` does, then the screen turns itself
+off through its own `GET /api/v1/device/:id/off` (the House view's Off), and
+reports `endOfQueueStatus.code: "TURNED_OFF"` (or `"TURN_OFF_FAILED"`). A
+screen offers `off` only when the backend says the device has power control
+(`GET /api/v1/device/:id` → `capabilities.deviceControl`); it publishes the
+modes it can do as `controls.endOfQueueModes`, and refuses one it cannot.
+
+*Cast mode.* A load from a person's device (origin `kind: "device"`, the
+asking device's header) that REPLACES the programme (`play-now`, or an item
+action `playNow`/`shuffle`) on a screen with power control ends with the
+screen off: `WakeAndLoadService` (`resolveCastEndOfQueue`) puts
+`endOfQueue=off` on the load, which reaches the screen on the WS queue op and
+on the cold-wake URL alike, and the screen applies it to that session
+(`screenSessionControls.applyCastEnd`). An explicit `endOfQueue=<mode>` on the
+load always wins — the hook for any other end behaviour: add a mode to
+`END_OF_QUEUE_MODES`, handle it in `naturalEndPolicy`, list it in
+`endOfQueueModes`. Automations (HA, schedules, NFC with their own `end:`), an
+Add, a play-next and Show briefly leave the screen's choice alone. The mode is
+session-scoped like the others, so a cast never governs the next programme;
+the sleep timer and Stop after this one still act first. Logs:
+`wake-and-load.end-of-queue` (`mode`, `reason`), `end-of-queue.cast-mode`,
+`end-of-queue.off`, `end-of-queue.turned-off`, `end-of-queue.off-failed`.
 `similar` adds the next batch from the finished item's container (owner
 decision O2, revised) and plays on:
 - siblings API → parent container; a parent id starting `library:` is the
@@ -2797,7 +2819,8 @@ Every field is present on a published block.
 ```json
 {
   "addOnly": <bool>,
-  "endOfQueue": "stop" | "repeat" | "similar",
+  "endOfQueue": "stop" | "repeat" | "similar" | "off",
+  "endOfQueueModes": ["stop", "repeat", "similar", "off"],   /* what this screen can do; `off` only with power control */
   "stopAfterCurrent": <bool>,
   "sleepTimer": null | {
     "mode": "minutes" | "atEnd",
@@ -2813,7 +2836,7 @@ Every field is present on a published block.
     "current": { "contentId": "...", "title": "..." }
   },
   "endOfQueueStatus": null | {
-    "code": "NOTHING_SIMILAR" | "SIMILAR_ADDED" | "STOPPED_AFTER_CURRENT",
+    "code": "NOTHING_SIMILAR" | "SIMILAR_ADDED" | "STOPPED_AFTER_CURRENT" | "TURNED_OFF" | "TURN_OFF_FAILED",
     "message": "Nothing similar left", "count": <n>, "contentIds": [...], "title": "...", "at": "<ISO>"
   },
   "notes": [ {

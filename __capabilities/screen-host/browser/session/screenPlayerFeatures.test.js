@@ -236,7 +236,7 @@ describe('attached to the screen session controls', () => {
   it('without an extension the published controls are exactly the P1 set', () => {
     const controls = createScreenSessionControls({ ownerId: 'x' });
     expect(Object.keys(controls.toPublished()).sort()).toEqual(
-      ['addOnly', 'countdown', 'endOfQueue', 'endOfQueueStatus', 'notes', 'sleepResume', 'sleepTimer', 'stopAfterCurrent'],
+      ['addOnly', 'countdown', 'endOfQueue', 'endOfQueueModes', 'endOfQueueStatus', 'notes', 'sleepResume', 'sleepTimer', 'stopAfterCurrent'],
     );
   });
 });

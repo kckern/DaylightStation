@@ -190,7 +190,11 @@ its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
   (music), never-played first, then not played this week; never the whole
   library. Items it adds are marked "added automatically"; it stops by itself
   after about two unattended hours, and says "Nothing similar left" when it
-  runs out. These modes belong to the session: a new start resets them.
+  runs out. A screen that can power itself off also offers **Turn off**: when
+  the queue plays through, the screen turns off. **Casting to such a screen
+  starts on Turn off** — search, pick an episode, play it on the office
+  screen, and the screen goes off when it is done; change the choice here
+  for that session. These modes belong to the session: a new start resets them.
 - **Add only**, shown everywhere as **"Queue what others send"** (a screen's
   Remote; one label source, `controller/addOnlyCopy.js`): one step on or off. On this device it is
   shown unavailable, with the reason (it belongs to a screen other devices

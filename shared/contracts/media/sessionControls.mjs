@@ -19,11 +19,18 @@ export const SESSION_ACTIONS = Object.freeze([
   // Player features (P2): tracks, Show briefly, music behind — playerFeatures.mjs.
   ...PLAYER_FEATURE_ACTIONS,
 ]);
-export const END_OF_QUEUE_MODES = Object.freeze(['stop', 'repeat', 'similar']);
+// What a screen does when its queue plays through. `off`: stop, then turn the
+// screen off (its own /device/:id/off) — the default for a cast from a person's
+// device to a screen that can power off (WakeAndLoadService). A mode is the hook
+// for any other end behaviour: add it here, handle it in screenSessionControls'
+// naturalEndPolicy, and list it in the screen's published `endOfQueueModes`.
+export const END_OF_QUEUE_MODES = Object.freeze(['stop', 'repeat', 'similar', 'off']);
+/** Modes every screen can do; `off` only where the screen can power itself off. */
+export const BASE_END_OF_QUEUE_MODES = Object.freeze(['stop', 'repeat', 'similar']);
 export const SLEEP_TIMER_AT_END = Object.freeze(['item']);
 export const SLEEP_TIMER_MAX_MINUTES = 720;
 export const SCREEN_NOTE_KINDS = Object.freeze(['paused', 'stopped', 'replaced', 'moved', 'brief']);
-export const END_OF_QUEUE_STATUS_CODES = Object.freeze(['NOTHING_SIMILAR', 'SIMILAR_ADDED', 'STOPPED_AFTER_CURRENT']);
+export const END_OF_QUEUE_STATUS_CODES = Object.freeze(['NOTHING_SIMILAR', 'SIMILAR_ADDED', 'STOPPED_AFTER_CURRENT', 'TURNED_OFF', 'TURN_OFF_FAILED']);
 // `queued`: the screen took the content as a queue add (Add only) — reached, not started.
 export const START_PHASES = Object.freeze(['starting', 'delivered', 'queued', 'started', 'failed']);
 /** Longest origin `name` a screen will show (contract cap). */
@@ -95,6 +102,11 @@ export function validateSessionControls(controls) {
   if (!isObj(controls)) return result(['controls: required object']);
   if (!isBool(controls.addOnly)) errors.push('controls.addOnly: boolean');
   if (!isEndOfQueueMode(controls.endOfQueue)) errors.push(`controls.endOfQueue: ${END_OF_QUEUE_MODES.join('|')}`);
+  // Optional: the end modes this screen can do (a publisher that predates it offers the base three).
+  if (controls.endOfQueueModes !== undefined
+    && !(Array.isArray(controls.endOfQueueModes) && controls.endOfQueueModes.every(isEndOfQueueMode))) {
+    errors.push(`controls.endOfQueueModes: array of ${END_OF_QUEUE_MODES.join('|')}`);
+  }
   if (!isBool(controls.stopAfterCurrent)) errors.push('controls.stopAfterCurrent: boolean');
 
   const timer = controls.sleepTimer;

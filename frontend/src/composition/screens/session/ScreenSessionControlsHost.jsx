@@ -21,6 +21,7 @@ import {
 } from "../../../../../__capabilities/screen-host/browser/session.mjs";
 import { parseAutoplayParams, AUTOPLAY_ACTIONS } from '../../../lib/parseAutoplayParams.js';
 import getLogger from '../../../lib/logging/Logger.js';
+import { DaylightAPI } from '../../../lib/api.mjs';
 import { ScreenPlayerFeaturesHost } from './ScreenPlayerFeaturesHost.jsx';
 import './ScreenSessionControls.css';
 
@@ -86,6 +87,42 @@ export function ScreenSessionControlsHost({ controls, source }) {
     return () => { unregister(); logger().info('unmounted', { ownerId }); };
   }, [controls, source, resolveContinuation, ownerId]);
 
+  // --- Power off (end of queue `off`) ---------------------------------------
+  // The port is bound at once on any device screen, so a cast's `off` (sent by
+  // WakeAndLoad only to a device with power control) is never lost to a slow
+  // status call. Media is OFFERED `off` only once the backend confirms the
+  // device's power control — the same /device/:id/off the House view's Off uses.
+  useEffect(() => {
+    if (!controls || !ownerId || String(ownerId).startsWith('browser:')) return undefined;
+    controls.setPorts({
+      powerOff: async (reason) => {
+        try {
+          const result = await DaylightAPI(`api/v1/device/${encodeURIComponent(ownerId)}/off`);
+          return result?.ok === false ? { ok: false, error: result.error ?? null } : { ok: true };
+        } catch (error) {
+          logger().warn('power-off.failed', { ownerId, reason, error: error?.message });
+          return { ok: false, code: error?.code ?? null, error: error?.message ?? null };
+        }
+      },
+    });
+    let cancelled = false;
+    let timer = null;
+    const check = (attempt) => {
+      DaylightAPI(`api/v1/device/${encodeURIComponent(ownerId)}`).then((device) => {
+        if (cancelled) return;
+        const offered = device?.capabilities?.deviceControl === true;
+        logger().info('power-off.capability', { ownerId, offered });
+        controls.setPowerOffOffered(offered);
+      }).catch((error) => {
+        if (cancelled) return;
+        logger().warn('power-off.capability-failed', { ownerId, attempt, error: error?.message });
+        if (attempt < 5) timer = setTimeout(() => check(attempt + 1), 5_000 * (attempt + 1));
+      });
+    };
+    check(0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [controls, ownerId]);
+
   // --- Commands ------------------------------------------------------------
   useEffect(() => {
     if (!controls) return undefined;
@@ -117,6 +154,9 @@ export function ScreenSessionControlsHost({ controls, source }) {
       bus.subscribe('media:seek-abs', interruptFor('media:seek-abs')),
       bus.subscribe('media:seek-rel', interruptFor('media:seek-rel')),
       bus.subscribe('media:queue-op', interruptFor('media:queue-op')),
+      // A cast says what happens when its programme plays through (WS or a
+      // cold-wake URL both arrive here as a queue op).
+      bus.subscribe('media:queue-op', (payload) => controls.applyCastEnd?.(payload)),
       bus.subscribe('media:session-control', onSessionControl),
       bus.subscribe('media:play', onLocalPlayback),
       bus.subscribe('media:queue', onLocalPlayback),

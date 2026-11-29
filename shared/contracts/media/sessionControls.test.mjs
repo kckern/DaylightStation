@@ -31,7 +31,7 @@ describe('session control enums', () => {
     expect(isSessionAction('reboot')).toBe(false);
   });
   it('lists end-of-queue modes, note kinds and start phases', () => {
-    expect(END_OF_QUEUE_MODES).toEqual(['stop', 'repeat', 'similar']);
+    expect(END_OF_QUEUE_MODES).toEqual(['stop', 'repeat', 'similar', 'off']);
     expect(isEndOfQueueMode('similar')).toBe(true);
     expect(isEndOfQueueMode('shuffle')).toBe(false);
     expect(SCREEN_NOTE_KINDS).toEqual(['paused', 'stopped', 'replaced', 'moved', 'brief']);

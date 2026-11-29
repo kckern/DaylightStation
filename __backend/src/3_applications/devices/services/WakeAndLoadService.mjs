@@ -23,6 +23,7 @@
 import { buildCommandEnvelope } from '#shared-contracts/media/envelopes.mjs';
 import { decodeItemAction } from '#shared-contracts/media/item-action.mjs';
 import { isLoadContentQueueOp } from '#shared-contracts/media/commands.mjs';
+import { isEndOfQueueMode } from '#shared-contracts/media/sessionControls.mjs';
 import { resolveContentId } from '../ports/contentControlQuery.mjs';
 import { pushData, titleCaseId } from '#domains/notification/push/pushText.mjs';
 
@@ -35,6 +36,48 @@ function isBriefQuery(query) {
   const v = query?.brief;
   if (v === undefined || v === null || v === '' || v === false) return false;
   return !['0', 'false', 'no', 'off'].includes(String(v).toLowerCase());
+}
+
+/**
+ * What the screen does when this load's programme plays through — the
+ * `endOfQueue` the screen's session controls apply from the queue op
+ * (screenSessionControls.applyCastEnd), or null to leave the screen's own.
+ *
+ * - An explicit `endOfQueue` (stop|repeat|similar|off) always wins: the hook
+ *   for any other end behaviour a caller wants.
+ * - Otherwise a CAST — a person's device starting a programme on a screen that
+ *   can power off — ends with the screen off. Automations (HA, schedules, NFC,
+ *   which carry their own `end:`), an Add, a play-next and a Show-briefly
+ *   change nothing.
+ *
+ * @returns {{ mode: string|null, reason: string }}
+ */
+export function resolveCastEndOfQueue(query = {}, { origin = null, canPowerOff = false, endBehavior = null } = {}) {
+  const explicit = query?.endOfQueue;
+  if (explicit !== undefined && explicit !== null && explicit !== '') {
+    return isEndOfQueueMode(explicit) ? { mode: explicit, reason: 'explicit' } : { mode: null, reason: 'invalid' };
+  }
+  if (origin?.kind !== 'device') return { mode: null, reason: 'not-a-cast' };
+  if (endBehavior && endBehavior !== 'nothing') return { mode: null, reason: 'end-behavior' };
+  if (isBriefQuery(query)) return { mode: null, reason: 'brief' };
+  let replaces;
+  if (query.itemAction != null) {
+    let action = null;
+    try { action = decodeItemAction(query.itemAction); } catch { action = null; }
+    replaces = action?.kind === 'playNow' || action?.kind === 'shuffle';
+  } else {
+    replaces = (query.op ?? 'play-now') === 'play-now';
+  }
+  if (!replaces) return { mode: null, reason: 'not-a-replace' };
+  if (!canPowerOff) return { mode: null, reason: 'no-power-control' };
+  return { mode: 'off', reason: 'cast-default' };
+}
+
+/** The queue params of an item action, with the load's end mode riding along. */
+function itemActionParams(contentQuery) {
+  const action = decodeItemAction(contentQuery.itemAction);
+  if (!action) return null;
+  return contentQuery.endOfQueue ? { ...action, endOfQueue: contentQuery.endOfQueue } : action;
 }
 
 // Show briefly to a cold screen: how long to wait for it to subscribe.
@@ -383,6 +426,20 @@ export class WakeAndLoadService {
       if (options.endLocation) contentQuery.endLocation = options.endLocation;
     }
 
+    // What the screen does when this programme plays through (cast mode:
+    // screen off by default). Rides in contentQuery, so it reaches the screen
+    // by the WS queue op AND by the cold-wake URL.
+    if (Object.keys(contentQuery).length > 0 && !adoptSnapshot) {
+      const end = resolveCastEndOfQueue(contentQuery, {
+        origin: commandOrigin,
+        canPowerOff: device.hasCapability?.('deviceControl') === true,
+        endBehavior: options.endBehavior ?? null,
+      });
+      if (end.mode) contentQuery.endOfQueue = end.mode;
+      else delete contentQuery.endOfQueue;
+      this.#logger.info?.('wake-and-load.end-of-queue', { deviceId, dispatchId, mode: end.mode, reason: end.reason });
+    }
+
     // --- Step 4: Prepare Content ---
     this.#emitProgress(topic, dispatchId, 'prepare', 'running');
     // Camera check (~4s on cold trigger) only matters for camera-using flows.
@@ -704,7 +761,7 @@ export class WakeAndLoadService {
             targetDevice: deviceId,
             command: 'queue',
             commandId: dispatchId,
-            params: decodeItemAction(contentQuery.itemAction) ?? { ...passThroughOpts, op: requestedOp, contentId: resolvedContentId },
+            params: itemActionParams(contentQuery) ?? { ...passThroughOpts, op: requestedOp, contentId: resolvedContentId },
             origin: commandOrigin,
           });
           this.#broadcast({ topic, ...envelope });
@@ -913,7 +970,7 @@ export class WakeAndLoadService {
             targetDevice: deviceId,
             command: 'queue',
             commandId: dispatchId,
-            params: decodeItemAction(contentQuery.itemAction) ?? { ...fbPassThrough, op: fbOp, contentId: fbContentId },
+            params: itemActionParams(contentQuery) ?? { ...fbPassThrough, op: fbOp, contentId: fbContentId },
             origin: commandOrigin,
           });
           this.#broadcast({ topic, ...fbEnvelope });
