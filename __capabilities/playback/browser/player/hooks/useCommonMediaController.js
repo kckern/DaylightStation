@@ -404,7 +404,10 @@ export function useCommonMediaController({
     return finishMountedPlaybackOperation(state);
   }, [finishMountedPlaybackOperation, getMediaEl, meta.mediaType]);
 
-  const beginMountedPlaybackOperation = useCallback((rendererToken) => {
+  // `overrides.targetSeconds`: a renderer that took an element already playing the target (a media
+  // handoff, player-support/mediaHandoff.js) holds it where it is instead of rewinding it to the
+  // position the adopt captured before the remount.
+  const beginMountedPlaybackOperation = useCallback((rendererToken, overrides = null) => {
     const expected = rendererTokenRef.current;
     if (!rendererOperation || !rendererToken || rendererToken !== expected
       || rendererToken.node !== getMediaEl()
@@ -413,7 +416,8 @@ export function useCommonMediaController({
     }
     const state = {
       operationId: rendererOperation.operationId,
-      targetSeconds: rendererOperation.targetSeconds,
+      targetSeconds: Number.isFinite(overrides?.targetSeconds) && overrides.targetSeconds > 0
+        ? overrides.targetSeconds : rendererOperation.targetSeconds,
       autoplay: rendererOperation.autoplay !== false,
       applied: false,
       awaitingSeek: false,

@@ -48,7 +48,9 @@ import { dueForSwap, notDueReason, markStreamed, markSwapped, wasSwapped, wasRea
 import { getPlayerSessionRegistry } from '../../../../../__capabilities/playback/browser/sessions/playerSessionRegistry.js';
 import { readItemShare } from '../../../../../shared/contracts/media/shareRef.mjs';
 import { useShareUpgradeFrame } from './ShareUpgradeFrame.jsx';
-import { noteSwapRequested } from './upgradeFrameRules.js';
+import { noteSwapRequested, noteLanded, frameRecord, SHARE_FRAME_GROW_MS } from './upgradeFrameRules.js';
+import { createFileHandoff, runFileHandoff } from './shareFileHandoff.js';
+import { offerMediaHandoff, withdrawMediaHandoff } from '../../../../../__capabilities/playback/browser/player-support/mediaHandoff.js';
 
 let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'share-intro' }));
@@ -201,14 +203,33 @@ export function ShareScene({ stage, provenance, progress, failed, jobId = null, 
 }
 
 /**
- * When a quickstart share's file is ready, ask the screen to swap the stream for it (once per job,
- * for the whole page: the swap remounts the Player). Retries briefly while the player is seeking,
- * loading or buffering; any answer but success is tried again, bounded.
+ * When a quickstart share's file is ready, swap the stream for it (once per job, for the whole page).
+ *
+ * Seamless when the screen has the stream's element: a second element prepares the file under it while it plays
+ * (shareFileHandoff.js), is shown on one frame with the audio moved over, the frame grows to full-bleed with it, and
+ * only then is the item re-adopted, the remounted VideoPlayer taking the prepared element (mediaHandoff.js): no
+ * spinner, no gap. A preparation that fails or is not ready within its budget leaves the stream playing and is
+ * tried again later (SHARE_HANDOFF_RETRY_MS, SHARE_HANDOFF_MAX_ATTEMPTS). Without an element to prepare under,
+ * the plain re-adopt (a remount that loads the file).
+ *
+ * The re-adopt retries briefly while the player is seeking, loading or buffering; any answer but success is tried
+ * again, bounded.
  */
-export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, contentId = null } = {}) {
+export const SHARE_HANDOFF_RETRY_MS = 20_000;
+export const SHARE_HANDOFF_MAX_ATTEMPTS = 3;
+const shareFileSrc = (jobId) => `/api/v1/share/jobs/${jobId}/media`;
+const playerMediaElement = () => {
+  try { return getPlayerSessionRegistry().getCurrent?.()?.player?.getMediaElement?.() ?? null; } catch { return null; }
+};
+
+export function useShareFileSwap(jobId, job, {
+  retryMs = 1000, maxTries = 20, contentId = null,
+  handoffRetryMs = SHARE_HANDOFF_RETRY_MS, handoffMaxAttempts = SHARE_HANDOFF_MAX_ATTEMPTS,
+} = {}) {
   const due = Boolean(jobId) && dueForSwap(jobId, job);
   // The swap stops coming only when the host refuses for good (or runs out of tries with the re-arm spent).
   const [gaveUp, setGaveUp] = useState({ jobId: null });
+  const [landed, setLanded] = useState({ jobId: null, at: null });
   const jobRef = useRef(job);
   jobRef.current = job;
   // Never silent: a quickstart whose file is ready but is not swapped says why, once per reason.
@@ -224,25 +245,46 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
     let cancelled = false;
     let timer = null;
     let unsubscribe = null;
+    let follower = null;
     let tries = 0;
-    const attempt = () => {
+    let attempts = 0;
+    let handoff = null;       // the prepared file element, once shown
+    let swapped = false;
+    const src = shareFileSrc(jobId);
+    const swapDetail = () => ({ fileHeight: jobRef.current?.fileHeight ?? null, thumbnail: Boolean(jobRef.current?.thumbnail) });
+    const giveUp = () => { if (!cancelled) setGaveUp({ jobId }); };
+
+    const adopt = () => {
       if (cancelled || wasSwapped(jobId)) return;
       // The stream's element, before the swap replaces it: the frame grows only once ANOTHER element has a frame.
-      let fromElement = null;
-      try { fromElement = getPlayerSessionRegistry().getCurrent?.()?.player?.getMediaElement?.() ?? null; } catch { fromElement = null; }
+      const fromElement = playerMediaElement();
+      // A shown file element is handed to the remount, which takes it instead of loading the file again.
+      if (handoff) offerMediaHandoff(src, handoff.element, { onExpire: () => logger().warn('share-frame.handoff-untaken', { jobId }) });
       const out = requestFileSwap(getActionBus(), jobId, contentId);
       if (out.swapped) {
+        swapped = true;
+        clearInterval(follower);
         markSwapped(jobId);   // before the remount: the next intro for this job must not replay
-        noteSwapRequested(jobId, Date.now(), { fileHeight: jobRef.current?.fileHeight ?? null, thumbnail: Boolean(jobRef.current?.thumbnail), fromElement });
+        noteSwapRequested(jobId, Date.now(), { ...swapDetail(), fromElement });
         logger().info('share-intro.file-swap', {
           jobId, fromSrcKind: out.fromSrcKind, toSrcKind: out.toSrcKind, position: Math.round(out.position * 10) / 10, paused: out.paused,
+          method: handoff ? 'handoff' : 'remount',
         });
         return;
       }
+      if (handoff) withdrawMediaHandoff(src);
       tries += 1;
-      if (out.retry && tries < maxTries) { timer = setTimeout(attempt, retryMs); return; }
+      if (out.retry && tries < maxTries) { timer = setTimeout(adopt, retryMs); return; }
       logger().info('share-intro.file-swap-skipped', { jobId, reason: out.reason ?? 'unknown', retry: out.retry, tries });
-      if (!out.retry || wasRearmed(jobId)) { if (!cancelled) setGaveUp({ jobId }); return; }
+      if (handoff) {
+        // The file was shown but the item cannot be re-adopted: give the stream its picture and audio back.
+        clearInterval(follower);
+        handoff.revert(out.reason ?? 'adopt-refused');
+        handoff = null;
+        giveUp();
+        return;
+      }
+      if (!out.retry || wasRearmed(jobId)) { giveUp(); return; }
       // Out of tries (a long seek, a stuck buffer): once per job, try again the next time the player plays.
       markRearmed(jobId);
       const player = getPlayerSessionRegistry().getCurrent?.()?.player;
@@ -252,15 +294,64 @@ export function useShareFileSwap(jobId, job, { retryMs = 1000, maxTries = 20, co
         unsubscribe = null;
         tries = 0;
         logger().info('share-intro.file-swap-rearmed', { jobId });
-        attempt();
+        adopt();
       }) ?? null;
       // No player to wait on: the swap is not coming.
-      if (!unsubscribe && !cancelled) setGaveUp({ jobId });
+      if (!unsubscribe) giveUp();
     };
-    attempt();
-    return () => { cancelled = true; clearTimeout(timer); unsubscribe?.(); };
-  }, [jobId, due, retryMs, maxTries]);
-  return { pending: due && gaveUp.jobId !== jobId };
+
+    const prepare = () => {
+      if (cancelled || wasSwapped(jobId)) return;
+      const stream = playerMediaElement();
+      if (!stream || typeof stream.play !== 'function' || !stream.isConnected) { adopt(); return; }
+      attempts += 1;
+      const rec = frameRecord(jobId);
+      const inset = Boolean(rec?.shownAt && !rec?.landedAt);
+      const attempt = createFileHandoff({ stream, src });
+      if (inset) attempt.element?.classList?.add('player-handoff-element--inset');
+      logger().info('share-frame.handoff-start', { jobId, attempt: attempts, position: Math.round((Number(stream.currentTime) || 0) * 10) / 10, paused: stream.paused === true });
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      runFileHandoff(attempt, { signal: controller.signal }).then((out) => {
+        if (cancelled) return;
+        if (!out.ok) {
+          const again = attempts < handoffMaxAttempts;
+          logger().warn('share-frame.handoff-failed', { jobId, reason: out.reason, attempt: attempts, retryInMs: again ? handoffRetryMs : null, trace: attempt.trace.join(' ') });
+          if (again) timer = setTimeout(prepare, handoffRetryMs);
+          else giveUp();
+          return;
+        }
+        handoff = attempt;
+        // Shown: the frame grows with it, and the "1080p" note goes up.
+        attempt.element.classList?.remove('player-handoff-element--inset');
+        const at = Date.now();
+        const record = frameRecord(jobId) ?? {};
+        noteLanded(jobId, at, { ...swapDetail(), method: 'handoff' });
+        logger().info('share-frame.landed', {
+          jobId, contentId: record.contentId ?? contentId, method: 'handoff', gapMs: out.reveal.gapMs, driftMs: out.reveal.driftMs,
+          frameConfirmed: out.reveal.frameConfirmed, paused: out.reveal.paused, prepareMs: out.reveal.prepareMs,
+          shownMs: record.shownAt ? at - record.shownAt : null, attempt: attempts, trace: attempt.trace.join(' '), timedOut: false,
+        });
+        setLanded({ jobId, at });
+        // Until the remount the Player still drives the stream: the shown file follows its pause and play.
+        follower = setInterval(() => attempt.follow(), 100);
+        timer = setTimeout(adopt, inset ? SHARE_FRAME_GROW_MS : 0);
+      });
+      cleanupAttempt = stop;
+    };
+    let cleanupAttempt = null;
+    prepare();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      clearInterval(follower);
+      unsubscribe?.();
+      cleanupAttempt?.();
+      // A shown file the remount has not taken (the item changed, the screen moved on) is not left behind.
+      if (handoff && !swapped) { withdrawMediaHandoff(src); handoff.revert('unmounted'); }
+    };
+  }, [jobId, due, retryMs, maxTries]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return { pending: due && gaveUp.jobId !== jobId, landedAt: landed.jobId === jobId ? landed.at : null };
 }
 
 /**
@@ -439,7 +530,7 @@ export function useShareIntro({ media }) {
   // The provisional frame while the stream stands in for the file being fetched (and its grow at the swap).
   const frame = useShareUpgradeFrame({
     jobId: released ? null : jobId, job, contentId: media?.assetId ?? null, playlist: ref.playlist,
-    swapPending: swap.pending, fileWaitEnded,
+    swapPending: swap.pending, fileWaitEnded, landedAt: swap.landedAt,
   });
 
   // The ceremony plays once per share: decided when the item mounts, so it never vanishes half way through.

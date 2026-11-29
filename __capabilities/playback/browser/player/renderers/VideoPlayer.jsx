@@ -3,7 +3,7 @@ import { sameRecoveryTarget } from '../lib/recovery/recoveryIdentity.js';
 import { getRecoveryLedger } from '../lib/recoveryLedger.js';
 import { useVideoPresentation, useVideoIntro } from '../../presentation.mjs';
 import { useIntroGate } from '../hooks/useIntroGate.js';
-import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import 'dash-video-element';
 import { useCommonMediaController } from '../hooks/useCommonMediaController.js';
@@ -22,6 +22,7 @@ import { buildFpsStatsPayload } from '../lib/fpsStatsPayload.js';
 import { requestDashErrorRecovery } from '../lib/dashErrorRecovery.js';
 import { readDashApiState } from '../lib/dashApiState.js';
 import { REVIEW_GOTO } from "../../player-support/reviewParams.js";
+import { takeMediaHandoff, disposeHandoffElement } from '../../player-support/mediaHandoff.js';
 import { appendRefreshParam, withOffsetParam } from './dashStreamUrl.js';
 import { createHlsRefusalTracker, reportHlsError } from '../lib/hlsRefusal.js';
 
@@ -211,6 +212,42 @@ export function VideoPlayer({
     containerRef.current = node;
     setVideoElement(getMediaEl());
   }, [containerRef, getMediaEl]);
+
+  // A media handoff (player-support/mediaHandoff.js): an element an app prepared for this very source,
+  // already decoding at the right position (the share's file, swapped in under its stream). This mount
+  // takes it instead of creating a <video>, so nothing reloads. Only for the first element of the mount:
+  // a hard reset (a new elementKey) gets a fresh <video> as always.
+  const [handoff] = useState(() => (!isHls && media?.mediaType !== 'dash_video' && media?.mediaUrl
+    ? takeMediaHandoff(media.mediaUrl) : null));
+  const handoffElementKeyRef = useRef(elementKey);
+  const handoffActive = Boolean(handoff) && elementKey === handoffElementKeyRef.current;
+  const handoffHostRef = useRef(null);
+  useLayoutEffect(() => {
+    if (!handoffActive) return undefined;
+    const host = handoffHostRef.current;
+    if (!host) return undefined;
+    // Moved, not re-created: a media element moved within the document keeps playing.
+    host.appendChild(handoff);
+    handoff.className = 'video-element show';
+    handoff.removeAttribute?.('aria-hidden');
+    bindVideo(handoff);
+    setDisplayReady(true);
+    playbackLog('media-handoff.taken', {
+      mediaUrl: media?.mediaUrl ?? null,
+      position: Math.round((Number(handoff.currentTime) || 0) * 100) / 100,
+      paused: handoff.paused === true,
+      readyState: handoff.readyState ?? null,
+    }, { level: 'info' });
+    return () => {
+      if (containerRef.current === handoff) bindVideo(null);
+      disposeHandoffElement(handoff);
+    };
+  }, [handoffActive]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The adopt's renderer operation would rewind a taken element to where the stream was before the
+  // remount: hold it at its own position instead.
+  const beginRendererOperation = useCallback((rendererToken) => (handoffActive
+    ? beginMountedPlaybackOperation(rendererToken, { targetSeconds: Number(getMediaEl()?.currentTime) })
+    : beginMountedPlaybackOperation(rendererToken)), [handoffActive, beginMountedPlaybackOperation, getMediaEl]);
   const { effectStyles, overlayProps } = useUpscaleEffects({
     video: videoElement,
     preset: upscaleEffects
@@ -442,12 +479,12 @@ export function VideoPlayer({
         fetchVideoInfo: fetchVideoInfo || null,
         autoplayBlocked,
         onAutoplayResolved: handleAutoplayResolved,
-        beginMountedPlaybackOperation,
+        beginMountedPlaybackOperation: beginRendererOperation,
         cancelMountedPlaybackOperation,
         getTrackEngine
       });
     }
-  }, [resilienceBridge, getMediaEl, getContainerEl, hardReset, fetchVideoInfo, autoplayBlocked, handleAutoplayResolved, beginMountedPlaybackOperation, cancelMountedPlaybackOperation, getTrackEngine]);
+  }, [resilienceBridge, getMediaEl, getContainerEl, hardReset, fetchVideoInfo, autoplayBlocked, handleAutoplayResolved, beginRendererOperation, cancelMountedPlaybackOperation, getTrackEngine]);
 
   useEffect(() => {
     return () => {
@@ -525,10 +562,11 @@ export function VideoPlayer({
   }, [mediaUrl, media?.maxVideoBitrate, elementKey, isDash, dashKeyLogger]);
 
   // If the mediaUrl (or its effective bitrate cap) changes, reset display readiness so UI transitions are correct
+  // (A taken handoff element is showing a frame already.)
   useEffect(() => {
-    setDisplayReady(false);
+    setDisplayReady(handoffActive);
     displayReadyLoggedRef.current = false;
-  }, [mediaUrl, media?.maxVideoBitrate]);
+  }, [mediaUrl, media?.maxVideoBitrate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Prefer hls.js: Plex's copied segments can drift from nominal EXTINF
   // durations. Its parsed-PTS reconciliation keeps out-of-buffer seeks on
@@ -1057,6 +1095,9 @@ export function VideoPlayer({
           autoplay={isOwnerOperationMount ? undefined : ''}
           style={crtShaderActive ? undefined : effectStyles}
         />
+      ) : handoffActive ? (
+        // The taken element lives in this host (moved in by the layout effect above).
+        <div className="video-element-host" ref={handoffHostRef} />
       ) : (
         <video
           key={dashElementKey}
