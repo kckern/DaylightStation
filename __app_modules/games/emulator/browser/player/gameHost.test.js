@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock("../../../../../frontend/src/lib/api.mjs", () => ({ DaylightAPI: vi.fn(), DaylightMediaPath: (p) => `/media${p}` }));
 vi.mock("../../../../../frontend/src/lib/logging/Logger.js", () => ({ default: () => ({ child: () => ({ info(){}, debug(){}, warn(){}, error(){} }) }) }));
 
-import { standaloneGameHost, resolveGameHost, deviceIdFromLocation, defaultPersonCard, DEFAULT_SURFACE } from "./gameHost.js";
+import { standaloneGameHost, resolveGameHost, deviceIdFromLocation, defaultPersonCard, DEFAULT_SURFACE, fleetRequestDevice, createMeteredStandaloneGate } from "./gameHost.js";
 
 describe('standaloneGameHost defaults', () => {
   it('grants no household effects', () => {
@@ -13,6 +13,7 @@ describe('standaloneGameHost defaults', () => {
   it('plays anonymous: nobody current, nobody can be verified, verify never matches', async () => {
     const { identity } = standaloneGameHost({ deviceId: null });
     expect(identity.current()).toBeNull();
+    expect(identity.current({ viewer: { userId: null, admitted: true } })).toBeNull();
     expect(identity.canVerify()).toBe(false);
     await expect(identity.verify('Save my game')).resolves.toEqual({ matched: false });
     expect(() => identity.cancel()).not.toThrow();
@@ -79,5 +80,30 @@ describe('resolveGameHost', () => {
     const host = resolveGameHost(undefined);
     expect(host.createEffects).toBeNull();
     expect(host.admission).toBeNull();
+  });
+});
+
+describe('standalone identity and requests', () => {
+  it('plays as the signed-in person the server named, and no one else', () => {
+    const { identity } = standaloneGameHost({ deviceId: null });
+    expect(identity.current({ viewer: { userId: 'user_5', screen: null, admitted: true } })).toBe('user_5');
+  });
+
+  it('speaks as a named screen only', () => {
+    expect(fleetRequestDevice('office-tv')).toBe('fleet:office-tv');
+    expect(fleetRequestDevice(null)).toBeNull();
+    expect(fleetRequestDevice('a b')).toBeNull();
+    expect(standaloneGameHost({ deviceId: 'office-tv' }).requestDevice).toBe('fleet:office-tv');
+    expect(standaloneGameHost({ deviceId: 'browser-x', requestDevice: null }).requestDevice).toBeNull();
+  });
+
+  it('the standalone gate follows the server budget and stops when it is spent', () => {
+    let feed;
+    const gate = createMeteredStandaloneGate({ id: 'g' }, { subscribeBudget: (fn) => { feed = fn; return () => {}; } });
+    expect(gate.mode).toBe('server-metered');
+    expect(gate.isPlayable()).toBe(true);
+    feed({ mode: 'remaining', ms: 0, stale: false });
+    expect(gate.isPlayable()).toBe(false);
+    expect(createMeteredStandaloneGate({ id: 'g' }, {}).mode).toBe('open');
   });
 });

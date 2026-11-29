@@ -2034,6 +2034,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     // darkens the garage); the zone LED controller stands down meanwhile.
     haGateway: householdAdapters?.has?.('home_automation') ? householdAdapters.get('home_automation') : null,
     lightingHold: fitnessServices?.ambientLedController ?? null,
+    // ROM tickets (romTickets.mjs) must outlive a restart: a kiosk keeps its library for days.
+    ticketSecret: jwtSecret || null,
   });
 
   // Eink router — renders panels for hardware e-paper displays (Seeed reTerminal).

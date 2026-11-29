@@ -89,8 +89,18 @@ GET  /api/v1/emulator/effects             current phase per effect (diagnostics)
 is not in the registry is refused (404); the page never names a Home Assistant
 entity.
 
+**Who may run one.** Only a declared fleet screen (devices.yml, identified by
+`X-Daylight-Device: fleet:<id>` over the house network) listed in the
+registry's `screens:`. A registry without the list runs no effects for anyone.
+Anything else is refused before the registry is read: no identity → 401, a
+signed-in phone or an unlisted screen → 403, both `code: effects_not_granted`,
+logged as `emulator.access.refused` with the caller. `GET /effects` needs a
+signed-in person or a declared screen. The Fitness host sends its `?device=`
+binding (`fleet:garage-tv`) and grants no effects without one.
+
 ```yaml
 min_interval_ms: 3000
+screens: [garage-tv]       # declared fleet screens that may run effects
 effects:
   underground_lights:
     snapshot: [light.room_overhead, light.room_led_strip_1, light.room_led_strip_2]

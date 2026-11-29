@@ -52,6 +52,36 @@ Restart. A migrated (`baseline`), `import`ed or `recover`ed pair is never
 offered as "where you stopped": its snapshot may be older than its in-game
 save. `resumeChoices()` decides this.
 
+## Who may save
+
+The server decides whose saves a request touches (`EmulatorAccessPolicy`,
+`games/emulator/server/application/`). The `?user=` the page sends is the
+question it asks, never the answer. The same rule covers `/save`, `/state` and
+`/checkpoint`, reads as well as writes:
+
+| Caller | May touch | Refusal |
+|---|---|---|
+| Signed in (Bearer token or the `daylight_session` cookie) | their own saves only; `?user=` may be left out | another player's → 403 `save_identity_mismatch` |
+| A declared screen listed in `settings.yml` `identityScreens` (the garage: `fleet:garage-tv`) | a player whose fingerprint the house reader matched in the last 10 minutes; each accepted save keeps that player open for 2 hours | not verified, or a screen with no reader → 403 `identity_not_verified`; no `?user=` → 400 `player_required` |
+| Anyone else (anonymous play) | nothing: anonymous play is `persist: false` and writes no save | 401 `identity_required` |
+
+There is no guest save scope: anonymous play is unsaved, as it already was in
+Fitness before anyone scans. The reader's matches arrive on the
+`fitness.identity.detected` bus topic (the identity relay). The windows are
+kept in `emulation/_state/players.json` (written on a scan and at most once a
+minute while saving), so a deploy mid-game does not refuse the next save. The
+save owner rule (`save_owner`, `ESAVEOWNER` → 403) still applies on top.
+
+`GET /saves/:system/:gameId` (who has a save) needs a signed-in person or a
+declared screen. Every refusal logs `emulator.access.refused` with `route`,
+`code`, the user or screen, and `deviceId`/`deviceIdSource`.
+
+`settings.yml`:
+
+```yaml
+identityScreens: [garage-tv]   # screens with a fingerprint reader
+```
+
 ## Saving
 
 The console captures snapshot + in-game save every 15s and on exit, as one

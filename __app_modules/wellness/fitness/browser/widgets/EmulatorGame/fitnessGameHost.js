@@ -12,6 +12,7 @@ import { DaylightMediaPath } from "../../../../../../frontend/src/lib/api.mjs";
 import getLogger from "../../../../../../frontend/src/lib/logging/Logger.js";
 import { isKioskEnv } from '@/lib/kioskEnv.js';
 import { createEffectClient } from "../../../../../games/emulator/browser/core/effectClient.js";
+import { fleetRequestDevice } from "../../../../../games/emulator/browser/player/gameHost.js";
 import { buildFitnessGameGate } from "./fitnessGameGate.js";
 import { useIdentity } from "../../identity/useIdentity.js";
 import UnlockPrompt from "../../player/overlays/UnlockPrompt.jsx";
@@ -104,10 +105,15 @@ export function useFitnessGameHost({ fitnessContext, deviceId = null, config, on
   // Keep the old config key as a compatibility fallback for embedded callers.
   const meterDeviceId = deviceId ?? config?.meterDeviceId ?? null;
   const btInventory = fitnessContext?.btInventory;
+  // The player's own requests speak as that device (`fleet:garage-tv`): the
+  // server admits a declared screen, runs effects only for one effects.yml
+  // names, and writes saves only for a player its fingerprint reader verified.
+  const requestDevice = fleetRequestDevice(meterDeviceId);
 
   return useMemo(() => ({
     surface: 'browser-emulator',
     deviceId: meterDeviceId,
+    requestDevice,
     logger,
     logNamespace: FITNESS_LOG_NAMESPACE,
     identity,
@@ -116,10 +122,11 @@ export function useFitnessGameHost({ fitnessContext, deviceId = null, config, on
     useBluetooth: useBluetoothScreenBluetooth,
     btInventory,
     overlayData: undefined,
-    createEffects: createEffectClient,
+    // No device binding, no effects: the server would refuse them anyway.
+    createEffects: requestDevice ? createEffectClient : null,
     renderPrompt,
     chrome,
-  }), [meterDeviceId, logger, identity, admission, createGate, btInventory, renderPrompt, chrome]);
+  }), [meterDeviceId, requestDevice, logger, identity, admission, createGate, btInventory, renderPrompt, chrome]);
 }
 
 export default useFitnessGameHost;

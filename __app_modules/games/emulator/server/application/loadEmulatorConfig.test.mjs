@@ -263,7 +263,7 @@ describe('loadEmulatorConfig', () => {
 describe('settings', () => {
   it('defaults when readSettings returns null', () => {
     const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => [], readSettings: () => null });
-    expect(cfg.settings).toEqual({ autosaveSeconds: 15, idleRelockMinutes: 10, adminGate: true });
+    expect(cfg.settings).toEqual({ autosaveSeconds: 15, idleRelockMinutes: 10, adminGate: true, identityScreens: [] });
   });
 
   it('takes provided values and coerces adminGate:false', () => {
@@ -272,7 +272,16 @@ describe('settings', () => {
       readManifests: () => [],
       readSettings: () => ({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false }),
     });
-    expect(cfg.settings).toEqual({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false });
+    expect(cfg.settings).toEqual({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false, identityScreens: [] });
+  });
+
+  it('keeps identityScreens as trimmed screen ids and drops anything else', () => {
+    const cfg = loadEmulatorConfig({
+      emulationDir: '/x',
+      readManifests: () => [],
+      readSettings: () => ({ identityScreens: [' garage-tv ', '', 7, null] }),
+    });
+    expect(cfg.settings.identityScreens).toEqual(['garage-tv']);
   });
 
   // A test override once left `adminGate: false` in the live settings file and

@@ -63,7 +63,9 @@ describe('GamePlayer with the standalone host', () => {
     expect(c.dataset.persist).toBe('0');
     expect(c.dataset.user).toBe('');
     expect(c.dataset.effects).toBe('0');
-    expect(c.dataset.gate).toBe('open');
+    // No meter (no device), so the server-metered gate never hears a budget: free play.
+    expect(c.dataset.gate).toBe('server-metered');
+    expect(consoleProps.last.governanceGate.isPlayable()).toBe(true);
     // No save list fetch (nobody can be verified) and no play observations.
     expect(api.mock.calls.map(([p]) => p)).toEqual(['api/v1/emulator/library']);
   });
@@ -108,15 +110,54 @@ describe('GamePlayer calls through the host', () => {
     fireEvent.click(await screen.findByText('Example Quest'));
     const c = await screen.findByTestId('console');
     expect(host.admission.admit).toHaveBeenCalledWith(expect.objectContaining({ id: 'example-quest' }));
-    expect(host.createGate).toHaveBeenCalledWith(expect.objectContaining({ id: 'example-quest' }), { userId: null });
+    expect(host.createGate).toHaveBeenCalledWith(expect.objectContaining({ id: 'example-quest' }), expect.objectContaining({ userId: null, subscribeBudget: expect.any(Function) }));
     expect(c.dataset.gate).toBe('test-gate');
     expect(c.dataset.effects).toBe('1');
-    expect(consoleProps.last.createEffects).toBe(host.createEffects);
+    // The host's factory, called with the console's logger and the host-identified fetch.
+    const playLogger = { info() {} };
+    consoleProps.last.createEffects({ logger: playLogger });
+    expect(host.createEffects).toHaveBeenCalledWith({ logger: playLogger, fetchImpl: expect.any(Function) });
     expect(c.dataset.bt).toBe('host-bt');
     expect(host.useBluetooth).toHaveBeenCalled();
     expect(baseElement.querySelector('.host-fullscreen')).toBeTruthy();
     // The admin prompt was the host's, shown while admission was pending.
     expect(host.renderPrompt.mock.calls.some(([a]) => a.view === 'admin' && a.pendingGame?.id === 'example-quest')).toBe(true);
+  });
+
+  // The deep link used to launch straight past the admin gate: an open door
+  // to every game from any browser that typed the URL.
+  it('a deep link goes through admission like a tap; refused means nothing boots', async () => {
+    api.mockImplementation((path) => (path === 'api/v1/emulator/library' ? Promise.resolve(library('none')) : Promise.resolve({})));
+    const host = makeHost({ admission: { admit: vi.fn(() => Promise.resolve({ matched: false })) } });
+    render(<GamePlayer host={host} renderShell={shell} directLaunch={{ system: 'gb', game: 'example-quest' }} />);
+    await waitFor(() => expect(host.admission.admit).toHaveBeenCalledWith(expect.objectContaining({ id: 'example-quest' })));
+    await screen.findByTestId('shell');
+    expect(screen.queryByTestId('console')).toBeNull();
+  });
+
+  it('asks the server as the host\'s screen, and hands the signed-in viewer to identity', async () => {
+    api.mockImplementation((path) => (path === 'api/v1/emulator/library'
+      ? Promise.resolve({ ...library('battery'), viewer: { userId: 'user_5', screen: null, admitted: true } })
+      : Promise.resolve({ users: [] })));
+    const current = vi.fn(({ viewer } = {}) => viewer?.userId ?? null);
+    const host = makeHost({ requestDevice: 'fleet:garage-tv', admission: null, identity: { ...makeHost().identity, current } });
+    render(<GamePlayer host={host} renderShell={shell} />);
+    fireEvent.click(await screen.findByText('Example Quest'));
+    const c = await screen.findByTestId('console');
+    expect(api).toHaveBeenCalledWith('api/v1/emulator/library', {}, 'GET', { headers: { 'X-Daylight-Device': 'fleet:garage-tv' } });
+    expect(current).toHaveBeenCalledWith({ viewer: { userId: 'user_5', screen: null, admitted: true } });
+    expect(c.dataset.user).toBe('user_5');
+  });
+
+  it('a page the server does not admit never boots a console, and says why', async () => {
+    api.mockImplementation((path) => (path === 'api/v1/emulator/library'
+      ? Promise.resolve({ ...library('none'), viewer: { userId: null, screen: null, admitted: false } })
+      : Promise.resolve({})));
+    const host = makeHost({ admission: null });
+    render(<GamePlayer host={host} renderShell={shell} />);
+    fireEvent.click(await screen.findByText('Example Quest'));
+    expect(await screen.findByRole('status')).toHaveTextContent(/Sign in to play/);
+    expect(screen.queryByTestId('console')).toBeNull();
   });
 
   it('a refused admission returns to the shell with nothing mounted', async () => {
@@ -140,7 +181,7 @@ describe('GamePlayer calls through the host', () => {
     render(<GamePlayer host={host} renderShell={shell} />);
     fireEvent.click(await screen.findByText('Example Quest'));
     await screen.findByTestId('console');
-    await waitFor(() => expect(api).toHaveBeenCalledWith('api/v1/emulator/saves/gb/example-quest'));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('api/v1/emulator/saves/gb/example-quest', {}, 'GET', expect.anything()));
     fireEvent.click(await screen.findByRole('button', { name: /save as me/i }));
     await waitFor(() => expect(host.identity.verify).toHaveBeenCalledWith('Save my game'));
     await waitFor(() => expect(screen.getByTestId('console').dataset.user).toBe('user_5'));

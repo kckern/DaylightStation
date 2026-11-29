@@ -16,14 +16,20 @@
  *
  *   surface        string   reported on every play observation
  *   deviceId       string|null   the meter's device; null = no session reporter
+ *   requestDevice  string|null   X-Daylight-Device for the player's own requests
+ *                  (library, saves, effects), e.g. `fleet:garage-tv`; null = the
+ *                  page's default. The server admits a declared fleet screen.
  *   logger         child logger; logNamespace prefixes every player event
- *   identity       { current, canVerify, verify, cancel, resolvePerson }
+ *   identity       { current({ viewer }), canVerify, verify, cancel, resolvePerson }
+ *                  `viewer` is what the server said about this request in the
+ *                  library: { userId, screen, admitted }.
  *   admission      null | { admit(game) -> Promise<{ matched }> }
- *   createGate     (game, { userId }) -> governance gate for EmulatorConsole
+ *   createGate     (game, { userId, subscribeBudget }) -> governance gate for EmulatorConsole
  *   useBluetooth   React hook -> the Bluetooth screen object, or null
  *   btInventory    BlueZ inventory feed for connect/disconnect toasts, or null
  *   overlayData    extra bezel overlay values, or undefined
- *   createEffects  null | ({ logger }) -> runEffect (household effects)
+ *   createEffects  null | ({ logger, fetchImpl }) -> runEffect (household effects);
+ *                  the server runs them only for a screen effects.yml names
  *   renderPrompt   null | ({ view, pendingGame, launch, onCancel }) -> node
  *   chrome         { fullscreenClass() -> string, onExit() }
  *
@@ -35,6 +41,7 @@
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { DaylightMediaPath } from "../../../../../frontend/src/lib/api.mjs";
 import { createOpenGate } from "../adapters/GovernanceGate.js";
+import { createServerMeteredGate } from "./serverMeteredGate.js";
 
 export const DEFAULT_SURFACE = 'browser-emulator';
 export const STANDALONE_LOG_NAMESPACE = 'game-player';
@@ -66,13 +73,29 @@ export function createStandaloneGate() {
   return { ...createOpenGate(), tick: () => {} };
 }
 
+/**
+ * The standalone gate: the household meter's budget for this device, as the
+ * server reports it (serverMeteredGate). Free play until a budget arrives; a
+ * spent budget stops play. With no budget feed it is the open gate.
+ */
+export function createMeteredStandaloneGate(_game, { subscribeBudget } = {}) {
+  if (typeof subscribeBudget !== 'function') return createStandaloneGate();
+  return { ...createServerMeteredGate({ subscribeBudget }), mode: 'server-metered', tick: () => {} };
+}
+
+/** `fleet:<id>` for a named device, else null (the page's own device id). */
+export function fleetRequestDevice(deviceId) {
+  return typeof deviceId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(deviceId) ? `fleet:${deviceId}` : null;
+}
+
 const NO_MATCH = Object.freeze({ matched: false });
 
 function defaultIdentity() {
   return {
-    // The user to play as with no prompt. Null = anonymous: nothing persists
-    // and the session is reported with userId null.
-    current: () => null,
+    // The user to play as with no prompt: the signed-in person the server named
+    // in the library (`viewer.userId`). Null = anonymous: nothing persists and
+    // the session is reported with userId null.
+    current: ({ viewer } = {}) => viewer?.userId ?? null,
     // Can this page ask "who is playing?" (a fingerprint reader, a sign-in)?
     canVerify: () => false,
     verify: () => Promise.resolve(NO_MATCH),
@@ -97,13 +120,17 @@ export function standaloneGameHost(overrides = {}) {
   return {
     surface: o.surface ?? DEFAULT_SURFACE,
     deviceId: o.deviceId !== undefined ? o.deviceId : deviceIdFromLocation(),
+    requestDevice: o.requestDevice !== undefined
+      ? o.requestDevice
+      : fleetRequestDevice(o.deviceId !== undefined ? o.deviceId : deviceIdFromLocation()),
     logger: o.logger ?? standaloneLogger(),
     logNamespace: o.logNamespace ?? STANDALONE_LOG_NAMESPACE,
     identity: { ...defaultIdentity(), ...(o.identity || {}) },
-    // Standalone: no admin gate here. The server admission check (plan step 5)
-    // replaces this before any phone-facing route boots a game.
+    // Standalone: no fingerprint admin gate. Admission is the server's: only a
+    // signed-in person or a declared screen gets ROM URLs that load
+    // (library `viewer.admitted`, EmulatorAccessPolicy).
     admission: o.admission ?? null,
-    createGate: o.createGate ?? createStandaloneGate,
+    createGate: o.createGate ?? createMeteredStandaloneGate,
     useBluetooth: o.useBluetooth ?? (() => null),
     btInventory: o.btInventory ?? null,
     overlayData: o.overlayData,

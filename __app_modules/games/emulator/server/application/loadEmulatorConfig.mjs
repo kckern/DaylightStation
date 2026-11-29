@@ -239,6 +239,11 @@ export function loadEmulatorConfig({
     autosaveSeconds: num(rawSettings.autosaveSeconds, 15),
     idleRelockMinutes: num(rawSettings.idleRelockMinutes, 10),
     adminGate: rawSettings.adminGate !== false,
+    // Declared fleet screens (devices.yml ids) with a fingerprint reader: a
+    // scan there lets that screen read and write the scanned player's saves for
+    // a while (EmulatorAccessPolicy). Absent = no screen writes anyone's saves.
+    identityScreens: (Array.isArray(rawSettings.identityScreens) ? rawSettings.identityScreens : [])
+      .filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()),
   };
   // Turning the gate off opens every game to anyone with a controller. That can
   // be a household's choice — and it is also exactly what a test override left

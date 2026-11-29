@@ -14,10 +14,14 @@ import { createArcadeGameSessionReporter } from "./arcadeGameSessionReporter.js"
 import { formatClock, useArcadeGameBudget } from "./useArcadeGameBudget.js";
 import { findDirectLaunchGame } from "./directLaunch.js";
 import { resolveGameHost } from "./gameHost.js";
+import { createEmulatorFetch, requestDeviceHeaders } from "./emulatorFetch.js";
 
 const ENGINE_PATH = '/api/v1/emulator/engine/';
 const DEFAULT_AUTOSAVE_SECONDS = 15;
 const DEFAULT_IDLE_RELOCK_MINUTES = 10;
+// ROM URLs in the library carry tickets that last a week; a kiosk can sit on
+// one library for longer, so it is re-read while the arcade grid is showing.
+const LIBRARY_REFRESH_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Resolve the per-controller gamepad value2 override (special mappings live in
@@ -60,11 +64,21 @@ function HostedConsole({ useBluetooth, ...props }) {
  * @param {{system:string, game:string|null}|null} [props.directLaunch]  launch once, past admission
  * @param {Function} [props.onMount]  called once the library has loaded (or failed)
  * @param {Function} [props.registerCloseGuard]  receives the running game's save barrier
- * @param {Function} [props.renderShell]  ({ library, onSelectGame, inputEnabled, onExit }) => the browse UI
+ * @param {Function} [props.renderShell]  ({ library, viewer, onSelectGame, inputEnabled, onExit }) => the browse UI
  */
 export default function GamePlayer({ host: hostProp, directLaunch = null, onMount, registerCloseGuard, renderShell = null }) {
   const host = useMemo(() => resolveGameHost(hostProp), [hostProp]);
   const { logger, logNamespace: ns, identity, admission, createGate, useBluetooth, chrome } = host;
+  const requestDevice = host.requestDevice ?? null;
+  // Who is asking, on the player's own requests: the server decides admission,
+  // effects and whose saves these are from it (EmulatorAccessPolicy).
+  const emulatorFetch = useMemo(() => createEmulatorFetch({ requestDevice }), [requestDevice]);
+  const apiOptions = useMemo(() => ({ headers: requestDeviceHeaders(requestDevice) }), [requestDevice]);
+  // Household effects only when the host grants them, sent as this host.
+  const hostCreateEffects = host.createEffects;
+  const createEffects = useMemo(() => (typeof hostCreateEffects === 'function'
+    ? ({ logger: playLogger }) => hostCreateEffects({ logger: playLogger, fetchImpl: emulatorFetch })
+    : null), [hostCreateEffects, emulatorFetch]);
 
   const [library, setLibrary] = useState(null);
   const [error, setError] = useState(null);
@@ -97,7 +111,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
   // Arcade-level notice (e.g. "<Game> is <owner>'s game"), auto-clears.
   const [notice, setNotice] = useState(null);
 
-  const saveClient = useMemo(() => createSaveClient(), []);
+  const saveClient = useMemo(() => createSaveClient({ fetchImpl: emulatorFetch }), [emulatorFetch]);
   const saveJournal = saveClient.journal;
 
   const settings = library?.settings || {};
@@ -105,19 +119,28 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
   const idleRelockMinutes = Number.isFinite(Number(settings.idleRelockMinutes)) ? Number(settings.idleRelockMinutes) : DEFAULT_IDLE_RELOCK_MINUTES;
   const adminGate = settings.adminGate !== false;
 
-  // --- Load the library once ---
+  // --- Load the library (once, then again while browsing; see LIBRARY_REFRESH_MS) ---
+  const readLibrary = useCallback(() => DaylightAPI('api/v1/emulator/library', {}, 'GET', apiOptions).then((lib) => ({
+    games: lib?.games || [],
+    consoles: lib?.consoles || [],
+    systems: lib?.systems || {},
+    input: lib?.input || {},
+    settings: lib?.settings || {},
+    // What the server decided about this request: who is signed in, which
+    // declared screen asked, and whether its ROM URLs will load.
+    // Null from a server that does not say (tests, an older backend): no claim either way.
+    viewer: lib?.viewer || null,
+  })), [apiOptions]);
   useEffect(() => {
     let alive = true;
-    DaylightAPI('api/v1/emulator/library').then((lib) => {
+    readLibrary().then((lib) => {
       if (!alive) return;
-      setLibrary({
-        games: lib?.games || [],
-        consoles: lib?.consoles || [],
-        systems: lib?.systems || {},
-        input: lib?.input || {},
-        settings: lib?.settings || {},
+      setLibrary(lib);
+      logger.info(`${ns}.library-loaded`, {
+        games: lib.games.length, consoles: lib.consoles.length,
+        admitted: lib.viewer?.admitted ?? null, screen: lib.viewer?.screen ?? null, signedIn: !!lib.viewer?.userId,
       });
-      logger.info(`${ns}.library-loaded`, { games: (lib?.games || []).length, consoles: (lib?.consoles || []).length });
+      if (lib.viewer?.admitted === false) logger.warn(`${ns}.not-admitted`, { requestDevice });
       onMount?.();
     }).catch((e) => {
       if (!alive) return;
@@ -128,6 +151,17 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    if (!library || view !== 'arcade') return undefined;
+    const id = setInterval(() => {
+      readLibrary().then((lib) => {
+        setLibrary(lib);
+        logger.debug(`${ns}.library-refreshed`, { games: lib.games.length, admitted: lib.viewer?.admitted ?? null });
+      }).catch((e) => logger.warn(`${ns}.library-refresh-failed`, { error: e.message }));
+    }, LIBRARY_REFRESH_MS);
+    return () => clearInterval(id);
+  }, [library, view, readLibrary, logger, ns]);
+  const viewer = library?.viewer ?? null;
 
   // Hand the gamepad to EmulatorJS only while a game is up.
   useEffect(() => {
@@ -148,6 +182,20 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
     [],
   );
   const arcadeGameBudget = useArcadeGameBudget({ deviceId: meterDeviceId, subscribe: subscribeToPlay });
+  // The same budget, fed to a gate that stops play when the server says the
+  // time is gone (the standalone host's serverMeteredGate).
+  const budgetListenersRef = useRef(new Set());
+  const latestBudgetRef = useRef(null);
+  useEffect(() => {
+    const budget = { mode: arcadeGameBudget.mode, ms: arcadeGameBudget.ms, stale: arcadeGameBudget.stale };
+    latestBudgetRef.current = budget;
+    budgetListenersRef.current.forEach((fn) => { try { fn(budget); } catch { /* a gate must not break the player */ } });
+  }, [arcadeGameBudget.mode, arcadeGameBudget.ms, arcadeGameBudget.stale]);
+  const subscribeBudget = useCallback((fn) => {
+    budgetListenersRef.current.add(fn);
+    if (latestBudgetRef.current) fn(latestBudgetRef.current);
+    return () => budgetListenersRef.current.delete(fn);
+  }, []);
   const reporterRef = useRef(null);
   useEffect(() => {
     if (!meterDeviceId) return undefined;
@@ -229,7 +277,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
     const controls = buildEjsControls(library?.input?.keyboard || {}, resolveControllerGamepad(library?.input?.controllers));
     // What the play costs is the host's: Fitness may meter coins, a page with
     // nothing to grant plays free.
-    const gate = createGate(game, { userId: userId || null });
+    const gate = createGate(game, { userId: userId || null, subscribeBudget });
     const engineConfig = {
       pathtodata: ENGINE_PATH,
       core: game.core || library?.systems?.[game.system]?.core || game.system || 'gb',
@@ -240,7 +288,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
       shaders: loadEmulatorShaders,
     };
     return { game, engineConfig, gate, persistence: buildPersistence(game, { userId, persist }) };
-  }, [library, createGate, buildPersistence]);
+  }, [library, createGate, buildPersistence, subscribeBudget]);
 
   // Commit a launch. `remountKey` forces a fresh console mount (the load path).
   const startGame = useCallback((game, decision, { remountKey } = {}) => {
@@ -269,7 +317,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
   const loadSavers = useCallback((game) => {
     if (!supportsSave(game.saveMode) || !identity.canVerify()) return;
     const request = ++saversRequestRef.current;
-    DaylightAPI(`api/v1/emulator/saves/${game.system}/${game.id}`).then((r) => {
+    DaylightAPI(`api/v1/emulator/saves/${game.system}/${game.id}`, {}, 'GET', apiOptions).then((r) => {
       if (request !== saversRequestRef.current) return;
       if (!Array.isArray(r?.users)) throw new Error('Unreadable save list');
       const users = r.users;
@@ -280,7 +328,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
       setSavers(null);
       logger.warn(`${ns}.savers-failed`, { error: e.message });
     });
-  }, [resolvePersonCard, identity, logger, ns]);
+  }, [resolvePersonCard, identity, apiOptions, logger, ns]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -298,7 +346,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
     const title = game.title || game.id;
     // A host that already knows the player (a signed-in page) needs no scan:
     // the owner plays, anyone else falls through to the checks below.
-    const current = identity.current();
+    const current = identity.current({ viewer });
     if (current && String(current).toLowerCase() === String(owner).toLowerCase()) {
       logger.info(`${ns}.owned-launch.current`, { game: game.id, owner });
       setSelectMessage(null);
@@ -336,7 +384,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
         logger.info(`${ns}.owned-launch.cancel`, { game: game.id, owner });
       }
     });
-  }, [identity, resolvePersonCard, startGame, logger, ns]);
+  }, [identity, viewer, resolvePersonCard, startGame, logger, ns]);
 
   // Launch a game: an owned save game verifies its owner first; anything else
   // boots fresh + anonymous, with saving opt-in from the game menu. A host
@@ -347,10 +395,10 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
     setClaimConflict(null);
     setSavers(null);
     if (game.saveOwner && supportsSave(game.saveMode)) { launchOwned(game); return; }
-    const current = supportsSave(game.saveMode) ? identity.current() : null;
+    const current = supportsSave(game.saveMode) ? identity.current({ viewer }) : null;
     startGame(game, current ? loadLaunch(current) : freshLaunch());
     loadSavers(game);
-  }, [startGame, loadSavers, launchOwned, identity]);
+  }, [startGame, loadSavers, launchOwned, identity, viewer]);
 
   // Game tapped → admission ONCE per session, then launch.
   //
@@ -362,6 +410,13 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
   // the arcade stayed open for a day with nothing in the log to show it.
   // A host that grants no admission (the standalone default) says so too.
   const handleSelectGame = useCallback((game) => {
+    // The server would refuse this page the ROM: say so instead of booting a
+    // console that cannot load (signed out, and not a household screen).
+    if (viewer?.admitted === false) {
+      logger.warn(`${ns}.launch-refused`, { game: game.id, reason: 'not-admitted' });
+      setNotice('Sign in to play, or play from a household screen.');
+      return;
+    }
     if (arcadeUnlocked) { launchFresh(game); return; }
     if (!admission) {
       logger.info(`${ns}.admin-gate-skipped`, { game: game.id, reason: 'host-grants-none' });
@@ -391,12 +446,12 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
         setView('arcade');
       }
     });
-  }, [arcadeUnlocked, admission, adminGate, launchFresh, logger, ns]);
+  }, [viewer, arcadeUnlocked, admission, adminGate, launchFresh, logger, ns]);
 
-  // Deep link (Fitness: /fitness/games/:system/:game) — a testing door. It
-  // launches the game once, straight past the admin gate, and says so at warn
-  // on every use: a bypass that is not in the log is how the arcade stayed
-  // open for a day.
+  // Deep link (Fitness: /fitness/games/:system/:game; /games/play/...). It
+  // selects the game once, exactly as a tap on its cover would: through the
+  // host's admission. It used to launch straight past the admin gate, which
+  // made the deep link an open door to every game from any browser.
   const directLaunchDoneRef = useRef(false);
   useEffect(() => {
     if (!library || !directLaunch || directLaunchDoneRef.current) return;
@@ -407,9 +462,9 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
       logger.error(`${ns}.direct-launch.not-found`, { system: directLaunch.system, game: directLaunch.game });
       return;
     }
-    logger.warn(`${ns}.direct-launch`, { game: game.id, system: game.system, bypassed: ['admin-gate'] });
-    launchFresh(game);
-  }, [library, directLaunch, launchFresh, logger, ns]);
+    logger.info(`${ns}.direct-launch`, { game: game.id, system: game.system, admission: !!admission && !arcadeUnlocked });
+    handleSelectGame(game);
+  }, [library, directLaunch, handleSelectGame, admission, arcadeUnlocked, logger, ns]);
 
   const cancelGate = useCallback(() => {
     identityRequestRef.current++;
@@ -540,6 +595,10 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
     };
   }, [activeGate, logger, ns]);
 
+  // A gate that follows the server budget holds a subscription; let it go
+  // when its launch ends.
+  useEffect(() => () => { activeGate?.dispose?.(); }, [activeGate]);
+
   // Session overlay data: the host's own values (none from Fitness today) plus
   // the coin placeholder while a coin gate is live. player/system_label/timer
   // are passed as their own props below so EmulatorConsole merges them the same
@@ -599,7 +658,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
         btInventory={host.btInventory}
         controllers={library.input?.controllers || []}
       />
-      {renderShell?.({ library, onSelectGame: handleSelectGame, inputEnabled: view === 'arcade', onExit: chrome.onExit })}
+      {renderShell?.({ library, viewer, onSelectGame: handleSelectGame, inputEnabled: view === 'arcade', onExit: chrome.onExit })}
       {notice && createPortal(
         <div className="fitness-emulator-notice" role="status">{notice}</div>,
         document.body,
@@ -617,7 +676,7 @@ export default function GamePlayer({ host: hostProp, directLaunch = null, onMoun
             identity={{ getActivePlayerId: () => launch.userId }}
             persistence={launch.persistence}
             overlayData={overlayData}
-            createEffects={host.createEffects}
+            createEffects={createEffects}
             autosaveSeconds={autosaveSeconds}
             nowPlaying={launch.person}
             systemLabel={arcadeGameBudget.systemLabel}
