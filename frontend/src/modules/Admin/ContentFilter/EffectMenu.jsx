@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useHotkey } from '../../../lib/hooks/useHotkey.js';
 import { Menu } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
 import { fitEffectToChannel } from '../../../../../shared/contracts/content-filter/cueModality.mjs';
@@ -38,21 +38,18 @@ export const isCurrentEffect = (row, value) => (plays(row) ? value === 'off' : e
 
 export function EffectMenu({ row, target, onPick, opened, onChange, children = null, disabled = false, position = 'bottom-start', maxHideSec = null }) {
   const options = effectOptions(row);
-  // The keys the items show work while the menu is open: the letter picks and closes it. A document
-  // listener, because Mantine's Escape handling drops any key handler given to the dropdown.
-  useEffect(() => {
-    if (!opened) return undefined;
-    const onKey = (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
-      const hit = options.find(([k]) => k.toLowerCase() === e.key.toLowerCase());
-      if (!hit) return;
-      e.preventDefault(); e.stopPropagation();
-      onPick?.(hit[0].toLowerCase());
-      onChange?.(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [opened, options, onPick, onChange]);
+  // The keys the items show work while the menu is open: the letter picks and closes it. A
+  // document listener, because Mantine's Escape handling drops any key handler given to the dropdown.
+  // Every default of a bare listener is kept: typing targets, repeat, handled events, dialogs and IME.
+  const optionFor = (e) => (opened && e.key.length === 1
+    ? options.find(([k]) => k.toLowerCase() === e.key.toLowerCase()) : undefined);
+  useHotkey(null, (e) => {
+    onPick?.(optionFor(e)[0].toLowerCase());
+    onChange?.(false);
+  }, {
+    key: (e) => Boolean(optionFor(e)), stopPropagation: true, allowRepeat: true,
+    ignoreTypingTargets: false, ignoreDefaultPrevented: false, ignoreModal: false, ignoreComposing: false,
+  });
   return (
     <Menu opened={opened} onChange={onChange} position={position} withinPortal shadow="md" width={220} disabled={disabled}
       returnFocus={false} trapFocus closeOnItemClick>

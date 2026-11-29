@@ -2,6 +2,7 @@ import getLogger from "../../../../../../../frontend/src/lib/logging/Logger.js";
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { formatFeedPlaybackTime } from '../../../players/formatTime.js';
 import { getSeekMax } from '../../../players/seekRange.js';
+import { Button } from '@/lib/ui/Button.jsx';
 
 function log() { return getLogger().child({ module: 'feed-player-section' }); }
 
@@ -12,7 +13,7 @@ export default function PlayerSection({ data, onPlay, activeMedia, item, playbac
 
   if (!isPlaying) {
     return (
-      <button
+      <Button bare
         onClick={() => {
           log().info('section.play', { feedItemId: item?.id, title: item?.title, contentId: data.contentId, provider: data.provider });
           onPlay?.(item, data.contentId);
@@ -35,7 +36,7 @@ export default function PlayerSection({ data, onPlay, activeMedia, item, playbac
       >
         <UiIcon name="play" size={20} style={{ color: 'var(--feed-pure-white)' }} />
         Play
-      </button>
+      </Button>
     );
   }
 
@@ -53,7 +54,7 @@ export default function PlayerSection({ data, onPlay, activeMedia, item, playbac
       gap: '0.75rem',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-        <button
+        <Button bare
           onClick={toggle}
           style={{
             background: 'none',
@@ -67,11 +68,11 @@ export default function PlayerSection({ data, onPlay, activeMedia, item, playbac
           aria-label={playing ? 'Pause' : 'Play'}
         >
           <UiIcon name={playing ? 'pause' : 'play'} size={28} style={{ color: 'var(--feed-pure-white)' }} />
-        </button>
+        </Button>
         <span style={{ fontSize: '0.75rem', color: 'var(--feed-text-3)', fontVariantNumeric: 'tabular-nums' }}>
           {formatFeedPlaybackTime(currentTime)} / {formatFeedPlaybackTime(duration)}
         </span>
-        <button
+        <Button bare
           onClick={() => {
             log().info('section.stop', { feedItemId: item?.id, title: item?.title });
             onPlay?.(null);
@@ -88,7 +89,7 @@ export default function PlayerSection({ data, onPlay, activeMedia, item, playbac
           aria-label="Stop"
         >
           Stop
-        </button>
+        </Button>
       </div>
       <input
         className="feed-detail-player-seek"

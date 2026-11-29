@@ -1,13 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from '../feedToasts.jsx';
 import Paper from './Paper.jsx';
 import { deliverOutcome } from './paperModel.js';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('../../../../../frontend/src/lib/api.mjs', () => ({ DaylightAPI: (...args) => apiMock(...args) }));
-vi.mock('@mantine/notifications', () => ({ notifications: { show: vi.fn() } }));
+vi.mock('../feedToasts.jsx', () => ({ showFeedToast: vi.fn() }));
 
 const BASE = '/api/v1/newsreporter/office-paper';
 const at = (h, m, day = 23) => new Date(2026, 10, day, h, m).toISOString();
@@ -82,7 +82,7 @@ describe('Paper newsstand', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 23, 9, 0));
     apiMock.mockReset();
-    notifications.show.mockClear();
+    showFeedToast.mockClear();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -141,9 +141,9 @@ describe('Paper newsstand', () => {
     renderPaper();
     await screen.findByRole('img');
     fireEvent.click(button('Print'));
-    await waitFor(() => expect(notifications.show).toHaveBeenCalled());
+    await waitFor(() => expect(showFeedToast).toHaveBeenCalled());
     expect(posts()).toEqual([{ path: `${BASE}/deliver`, body: { force: true } }]);
-    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Printed', message: 'The paper printed.' }));
+    expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Printed', message: 'The paper printed.' }));
   });
 
   test('a failed print says the printer did not take the job', async () => {
@@ -151,8 +151,8 @@ describe('Paper newsstand', () => {
     renderPaper();
     await screen.findByRole('img');
     fireEvent.click(button('Print'));
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({
-      color: 'red', title: 'Print failed', message: expect.stringContaining('did not take the job'),
+    await waitFor(() => expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({
+      tone: 'error', title: 'Print failed', message: expect.stringContaining('did not take the job'),
     })));
   });
 
@@ -166,9 +166,9 @@ describe('Paper newsstand', () => {
     expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['Choose a printer', 'office', 'upstairs']);
     fireEvent.change(select, { target: { value: 'upstairs' } });
     fireEvent.click(button('Print on upstairs'));
-    await waitFor(() => expect(notifications.show).toHaveBeenCalled());
+    await waitFor(() => expect(showFeedToast).toHaveBeenCalled());
     expect(posts()).toEqual([{ path: `${BASE}/deliver`, body: { printer: 'upstairs', force: true } }]);
-    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: 'The paper printed on upstairs.' }));
+    expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ message: 'The paper printed on upstairs.' }));
   });
 
   test('Recompose posts compose, shows progress and disables every action until it answers', async () => {
@@ -185,7 +185,7 @@ describe('Paper newsstand', () => {
     const readsBefore = apiMock.mock.calls.length;
     await act(async () => composing.resolve({ status: 'composed', number: 142 }));
     await waitFor(() => expect(button('Recompose')).toBeEnabled());
-    expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Recomposed', message: expect.stringContaining('No. 142') }));
+    expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Recomposed', message: expect.stringContaining('No. 142') }));
     // The list and the edition are read again so the new image shows.
     await waitFor(() => expect(apiMock.mock.calls.length).toBeGreaterThan(readsBefore));
   });
@@ -203,7 +203,7 @@ describe('Paper newsstand', () => {
     expect(screen.queryByRole('button', { name: 'Print' })).toBeNull();
     fireEvent.click(button('Keep'));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Edition kept' })));
+    await waitFor(() => expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Edition kept' })));
     expect(posts()).toEqual([
       { path: `${BASE}/compose`, body: { dryRun: true } },
       { path: `${BASE}/compose`, body: {} },

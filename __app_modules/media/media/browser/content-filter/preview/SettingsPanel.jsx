@@ -10,6 +10,7 @@ import { useFilterWrite } from './useFilterWrite.js';
 import { settingsFromProfile, resolveBleepLevel, clampBleepLevel } from '../../../../../../shared/contracts/content-filter/filterSettings.mjs';
 import { DaylightAPI } from '../../../../../../frontend/src/lib/api.mjs';
 import { getChildLogger } from '../../../../../../frontend/src/lib/logging/singleton.js';
+import { Button } from '@/lib/ui/Button.jsx';
 
 const PROFILE_NAME = 'family';
 const LEVELS = [['off', 'Off'], ['blur', 'Blur'], ['blackout', 'Blackout'], ['skip', 'Skip']];
@@ -69,7 +70,7 @@ export default function SettingsPanel() {
         <h4>Apply to</h4>
         <div className="filter-rail__buttons">
           {[['film', 'This film'], ['everywhere', 'Everywhere']].map(([v, label]) => (
-            <button key={v} type="button" aria-pressed={scope === v} className={`filter-rail__btn${scope === v ? ' is-selected' : ''}`} onClick={() => setScope(v)}>{label}</button>
+            <Button bare key={v} type="button" aria-pressed={scope === v} className={`filter-rail__btn${scope === v ? ' is-selected' : ''}`} onClick={() => setScope(v)}>{label}</Button>
           ))}
         </div>
         {scope === 'everywhere' && hasFilmSettings ? <div className="filter-rail__empty">This film has its own settings, which win here.</div> : null}
@@ -79,7 +80,7 @@ export default function SettingsPanel() {
           <h4>{row.label}</h4>
           <div className="filter-rail__buttons" role="group" aria-label={row.label}>
             {row.options.map(([v, label]) => (
-              <button key={v} type="button" aria-pressed={valueOf(row) === v} className={`filter-rail__btn${valueOf(row) === v ? ' is-selected' : ''}`} disabled={busy} onClick={() => choose(row, v)}>{label}</button>
+              <Button bare key={v} type="button" aria-pressed={valueOf(row) === v} className={`filter-rail__btn${valueOf(row) === v ? ' is-selected' : ''}`} disabled={busy} onClick={() => choose(row, v)}>{label}</Button>
             ))}
           </div>
         </section>
@@ -87,13 +88,13 @@ export default function SettingsPanel() {
       <section className="filter-rail__section">
         <h4>Bleep volume</h4>
         <div className="filter-rail__buttons" role="group" aria-label="Bleep volume">
-          <button type="button" className="filter-rail__btn" aria-label="Quieter bleep" disabled={busy} onClick={() => stepLevel(-0.05)}>-</button>
+          <Button bare type="button" className="filter-rail__btn" aria-label="Quieter bleep" disabled={busy} onClick={() => stepLevel(-0.05)}>-</Button>
           <span data-testid="bleep-level">{Math.round(level * 100)}%</span>
-          <button type="button" className="filter-rail__btn" aria-label="Louder bleep" disabled={busy} onClick={() => stepLevel(0.05)}>+</button>
+          <Button bare type="button" className="filter-rail__btn" aria-label="Louder bleep" disabled={busy} onClick={() => stepLevel(0.05)}>+</Button>
         </div>
       </section>
       <section className="filter-rail__section">
-        <button type="button" className="filter-rail__btn" disabled={busy || !hasFilmSettings} onClick={reset}>Reset this film</button>
+        <Button bare type="button" className="filter-rail__btn" disabled={busy || !hasFilmSettings} onClick={reset}>Reset this film</Button>
         {error ? <div className="filter-rail__error" role="alert">{error}</div> : null}
       </section>
     </div>

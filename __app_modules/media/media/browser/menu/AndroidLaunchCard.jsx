@@ -3,6 +3,8 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { isFKBAvailable, launchApp, launchAndroidTarget, onResume } from "../../../../../frontend/src/lib/fkb.js";
 import { DaylightAPI, DaylightMediaPath } from "../../../../../frontend/src/lib/api.mjs";
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from './remoteKeys.js';
 import "./AndroidLaunchCard.scss";
 
 const VERIFY_DELAY_MS = 2500;
@@ -103,25 +105,21 @@ const AndroidLaunchCard = ({ android, title, image, onClose }) => {
   }, [android, logger, retryCount]);
 
   // Escape/Back always dismisses; Enter retries on failure
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      const isBack = e.key === 'Escape' || e.key === 'GamepadSelect';
-      const isSelect = e.key === 'Enter' || e.key === 'GamepadA';
+  useHotkey(null, (e) => {
+    const isBack = e.key === 'Escape' || e.key === 'GamepadSelect';
+    const isSelect = e.key === 'Enter' || e.key === 'GamepadA';
 
-      if (isBack) {
-        e.preventDefault();
-        onClose?.();
-        return;
-      }
-      if (status === 'failed' && isSelect) {
-        e.preventDefault();
-        if (retryCount < MAX_RETRIES) handleRetry();
-        else onClose?.();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, status, retryCount, handleRetry]);
+    if (isBack) {
+      e.preventDefault();
+      onClose?.();
+      return;
+    }
+    if (status === 'failed' && isSelect) {
+      e.preventDefault();
+      if (retryCount < MAX_RETRIES) handleRetry();
+      else onClose?.();
+    }
+  }, ANY_WINDOW_KEY);
 
   const imgSrc = image && (image.startsWith('/media/') || image.startsWith('media/'))
     ? DaylightMediaPath(image)

@@ -119,6 +119,7 @@ import { SearchProvider } from "./SearchProvider.jsx";
 import { CastTargetProvider } from "../cast/CastTargetProvider.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { SearchMode } from "./SearchMode.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 import { habitsStore as seedHabits } from "../habits/mediaHabits.js";
 import { rememberSearch, recentSearches, resetRecentSearchesCache } from "./recentSearches.js";
 
@@ -135,8 +136,8 @@ function Harness({ initialOpen = true }) {
     <MantineProvider>
       <CastTargetProvider>
         <SearchProvider>
-          <button data-testid="harness-reopen" onClick={() => { setReturned(false); setOpen(true); }}>reopen</button>
-          <button data-testid="harness-return" onClick={() => { setReturned(true); setOpen(true); }}>return</button>
+          <Button bare data-testid="harness-reopen" onClick={() => { setReturned(false); setOpen(true); }}>reopen</Button>
+          <Button bare data-testid="harness-return" onClick={() => { setReturned(true); setOpen(true); }}>return</Button>
           {open && <SearchMode keepScope={returned} onClose={() => setOpen(false)} />}
         </SearchProvider>
       </CastTargetProvider>

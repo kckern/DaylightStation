@@ -19,6 +19,7 @@ import {
   subscribeToAnnotationQueue,
   upsertAnnotation,
 } from "../offline/annotationOfflineStore.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./AnnotationPanel.scss";
 
 const log = getLogger().child({ app: 'feed', module: 'annotations' });
@@ -348,26 +349,26 @@ function ItemNotes({ item, owner }) {
     <section ref={panelRef} className="feed-annotations" aria-labelledby={`annotations-${encodeURIComponent(item.id)}`}>
       <div className="feed-annotations__heading">
         <h3 id={`annotations-${encodeURIComponent(item.id)}`}>Notes &amp; highlights</h3>
-        <button type="button" onClick={captureSelection}>Use selected text</button>
+        <Button bare type="button" onClick={captureSelection}>Use selected text</Button>
       </div>
       {(offline || pending > 0) && <p className="feed-annotations__status" role="status">{pending > 0 ? `${pending} note change${pending === 1 ? '' : 's'} waiting to sync.` : 'Showing notes saved on this device.'}</p>}
       {loading ? <p className="feed-annotations__status" role="status">Loading notes…</p> : (
         <>
           {visible.map(annotation => <AnnotationRow key={annotation.id} annotation={annotation} onUpdate={update} onDelete={remove} onReveal={reveal} />)}
           <form onSubmit={create} className="feed-annotations__form">
-            {quote && <blockquote className={`feed-annotation-quote feed-annotation-quote--${color}`}>{quote}<button type="button" aria-label="Remove selected quote" onClick={() => updateDraft({ quote: '', locator: null })}>×</button></blockquote>}
+            {quote && <blockquote className={`feed-annotation-quote feed-annotation-quote--${color}`}>{quote}<Button bare type="button" aria-label="Remove selected quote" onClick={() => updateDraft({ quote: '', locator: null })}>×</Button></blockquote>}
             <label>
               <span>Add a note</span>
               <textarea ref={noteRef} value={note} maxLength={10000} rows={3} onChange={event => updateDraft({ note: event.target.value })} placeholder="What do you want to remember?" />
             </label>
             <div className="feed-annotations__form-actions">
               <label>Highlight <Select density="compact" value={color} onChange={event => setColor(event.target.value)}><option value="yellow">Yellow</option><option value="blue">Blue</option><option value="green">Green</option><option value="pink">Pink</option><option value="none">None</option></Select></label>
-              <button type="submit" disabled={saving || (!note.trim() && !quote.trim())}>{saving ? 'Saving…' : 'Save note'}</button>
+              <Button bare type="submit" disabled={saving || (!note.trim() && !quote.trim())}>{saving ? 'Saving…' : 'Save note'}</Button>
             </div>
           </form>
         </>
       )}
-      {error && <p className="feed-annotations__error" role="alert">{error} <button type="button" onClick={load}>Retry</button></p>}
+      {error && <p className="feed-annotations__error" role="alert">{error} <Button bare type="button" onClick={load}>Retry</Button></p>}
     </section>
   );
 }
@@ -398,9 +399,9 @@ function AnnotationRow({ annotation, onUpdate, onDelete, onReveal }) {
       {editing ? <textarea aria-label="Edit note" value={note} maxLength={10000} rows={3} onChange={event => updateNote(event.target.value)} /> : annotation.note && <p>{annotation.note}</p>}
       <div className="feed-annotation__meta">
         <time dateTime={annotation.updatedAt}>{new Date(annotation.updatedAt).toLocaleString()}</time>
-        {annotation.locator && <button type="button" onClick={() => onReveal(annotation)}>Find highlight</button>}
-        {editing ? <><button type="button" onClick={save} disabled={saving || (!note.trim() && !annotation.quote)}>{saving ? 'Saving…' : 'Save'}</button><button type="button" onClick={() => { updateNote(annotation.note || ''); setEditing(false); }}>Cancel</button></> : <button type="button" onClick={() => { updateNote(annotation.note || ''); setEditing(true); }}>Edit</button>}
-        <button type="button" onClick={() => onDelete(annotation)}>Delete</button>
+        {annotation.locator && <Button bare type="button" onClick={() => onReveal(annotation)}>Find highlight</Button>}
+        {editing ? <><Button bare type="button" onClick={save} disabled={saving || (!note.trim() && !annotation.quote)}>{saving ? 'Saving…' : 'Save'}</Button><Button bare type="button" onClick={() => { updateNote(annotation.note || ''); setEditing(false); }}>Cancel</Button></> : <Button bare type="button" onClick={() => { updateNote(annotation.note || ''); setEditing(true); }}>Edit</Button>}
+        <Button bare type="button" onClick={() => onDelete(annotation)}>Delete</Button>
       </div>
     </article>
   );

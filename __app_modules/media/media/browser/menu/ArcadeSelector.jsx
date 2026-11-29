@@ -11,6 +11,9 @@ import MenuNavigationContext from "../../../../../__capabilities/screen-host/bro
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { packLayout } from "./arcadePacker.js";
 import { RetryImg } from "./RetryImg.jsx";
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from './remoteKeys.js';
+import { Button } from '@/lib/ui/Button.jsx';
 import "./ArcadeSelector.scss";
 import { ControllerManager, currentBluetoothDeviceId } from '../../../../games/emulator/browser/bluetooth.mjs';
 
@@ -242,10 +245,8 @@ export function ArcadeSelector({
     [items, selectedIndex, findNearest, onSelect, handleClose, setSelectedIndex, findKeyForItem, logger, recoveryOpen, controllerEntryFocused]
   );
 
-  useEffect(() => {
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleKeyDown]);
+  // Window keydown for every key (own 300ms select cooldown); ANY_WINDOW_KEY keeps dialogs, IME and repeat as before
+  useHotkey(null, handleKeyDown, ANY_WINDOW_KEY);
 
   // Gamepad input now flows through GamepadAdapter (single source of truth):
   // it dispatches synthetic Enter / Escape / Arrow* keydown events that
@@ -341,9 +342,9 @@ export function ArcadeSelector({
 
   return (
     <div className="arcade-selector" ref={rootRef}>
-      <button type="button" ref={controllerEntry} className="arcade-selector__controllers"
+      <Button bare type="button" ref={controllerEntry} className="arcade-selector__controllers"
         aria-expanded={recoveryOpen} onFocus={() => setControllerEntryFocused(true)}
-        onClick={() => setRecoveryOpen(true)}>Controllers</button>
+        onClick={() => setRecoveryOpen(true)}>Controllers</Button>
       {recoveryOpen && <ControllerManager deviceId={currentBluetoothDeviceId()} onClose={closeRecovery} />}
       {/* LEFT: Hero panel */}
       <div className="arcade-selector__hero">

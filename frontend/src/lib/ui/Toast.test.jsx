@@ -21,6 +21,11 @@ describe('Toast', () => {
     expect(container.querySelector('main').contains(region)).toBe(false);
   });
 
+  it('a caller can state the role: an informational toast as an alert', () => {
+    render(<Toast role="alert" message="Saved" />);
+    expect(screen.getByRole('alert').textContent).toContain('Saved');
+  });
+
   it('an error is an alert; information is a status', () => {
     render(<><Toast tone="error" message="Couldn't move" /><Toast message="Copied" /></>);
     expect(screen.getByRole('alert').textContent).toContain("Couldn't move");

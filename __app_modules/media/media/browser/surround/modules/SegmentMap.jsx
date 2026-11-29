@@ -68,6 +68,7 @@ import { surroundLogger } from "../../../../../../__capabilities/playback/browse
 import { segmentAt } from "../../../../../../__capabilities/playback/browser/surround-segments.mjs";
 import { navReduce, navInitial, SURROUND_NAV_EVENT, SURROUND_NAV_STATE_EVENT } from "../../../../../../__capabilities/playback/browser/surround-nav-mode.mjs";
 import { resolveBandConfig, useNowSide, useEasedVector, accordionShares, playheadFraction, bondConnector, elapsedFraction, activeSegmentIndex, placedSegments, numeral, numeralText, numeralStyle, ROMAN, placedRailSegments, railGroups, railFolds, foldWidthPx, railIsFlat, collapseInactiveGroups, foldedShares, densityShares, soundingWidth, idealWidth, railFloorPx, railWearsChips, ACCORDION_MS, SEGMENT_CHIP_FLOOR_PX, NOW_PANEL_SHARE }  from "../../../../../../__capabilities/playback/browser/surround-band.mjs";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./SegmentMap.scss";
 
 const EMPTY_GROUPS = Object.freeze([]);
@@ -1512,7 +1513,7 @@ export default function SegmentMap({
                 from `run.index` would read II, III, IV, V, VI; the ordinal
                 always starts the numerals at I. */}
             {chipRuns.map((run, ordinal) => (
-              <button
+              <Button bare
                 type="button"
                 key={run.index}
                 className="surround-segment-map__chip"
@@ -1526,7 +1527,7 @@ export default function SegmentMap({
                 }}
               >
                 {ROMAN[ordinal + 1] ?? String(ordinal + 1)}
-              </button>
+              </Button>
             ))}
           </div>
         )}

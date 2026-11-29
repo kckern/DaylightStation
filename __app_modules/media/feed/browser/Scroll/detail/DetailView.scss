@@ -168,7 +168,7 @@
   animation: detail-shimmer var(--ds-motion-sweep) ease-in-out infinite;
 }
 
-@keyframes detail-shimmer {
+@include feed.keyframes(detail-shimmer) {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }

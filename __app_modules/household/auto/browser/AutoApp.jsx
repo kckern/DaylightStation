@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import '@mantine/core/styles.css';
 import { ActionIcon } from '@mantine/core';
+import { Button } from '@/lib/ui/Button.jsx';
 import {
   AppThemeProvider, AppChrome, DismissStackProvider, LoadingState, ErrorState, EmptyState, UiIcon, useRetryRegion, useViewScroll,
 } from '@/lib/ui';
@@ -221,7 +222,7 @@ function Garage({ vehicles, onPick, restoreFocus }) {
     <ul className="auto-list">
       {vehicles.map((vehicle) => (
         <li key={vehicle.id} className="auto-doc">
-          <button type="button" className="auto-doc__link auto-garage__pick" onClick={() => onPick(vehicle.id)}
+          <Button bare className="auto-doc__link auto-garage__pick" onClick={() => onPick(vehicle.id)}
             ref={button => {
               if (button && restoreFocus.current === vehicle.id) {
                 button.focus();
@@ -232,7 +233,7 @@ function Garage({ vehicles, onPick, restoreFocus }) {
             {describeVehicle(vehicle) && (
               <span className="auto-doc__kind">{describeVehicle(vehicle)}</span>
             )}
-          </button>
+          </Button>
         </li>
       ))}
     </ul>

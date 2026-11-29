@@ -14,6 +14,7 @@ import { useFilterWrite, errText } from './useFilterWrite.js';
 import { kindOf } from './effectKinds.js';
 import { DaylightAPI } from '../../../../../../frontend/src/lib/api.mjs';
 import { getChildLogger } from '../../../../../../frontend/src/lib/logging/singleton.js';
+import { Button } from '@/lib/ui/Button.jsx';
 
 const SCENE_EFFECTS = [
   { label: 'Play it', value: 'off', current: (r) => r.effect === 'off', hint: 'Play the scene. Its own words and moments are still muted or blurred.' },
@@ -84,9 +85,9 @@ export default function WorkshopPanel() {
         <h4>{kindOf(sel.effect) === 'words' ? 'For this word' : 'For this moment'}</h4>
         <div className="filter-rail__buttons">
           {CUE_EFFECTS.map((o) => (
-            <button key={o.value} type="button" className={`filter-rail__btn${cur === o.value ? ' is-selected' : ''}`} disabled={busy} onClick={() => rule(o.value)}>{o.label}</button>
+            <Button bare key={o.value} type="button" className={`filter-rail__btn${cur === o.value ? ' is-selected' : ''}`} disabled={busy} onClick={() => rule(o.value)}>{o.label}</Button>
           ))}
-          {cur ? <button type="button" className="filter-rail__btn" disabled={busy} data-cf-hint="Drop this choice and do what Settings says." data-cf-hint-align="end" onClick={() => rule('profile')}>Use settings</button> : null}
+          {cur ? <Button bare type="button" className="filter-rail__btn" disabled={busy} data-cf-hint="Drop this choice and do what Settings says." data-cf-hint-align="end" onClick={() => rule('profile')}>Use settings</Button> : null}
         </div>
         {isSkip ? (
           <CardControls
@@ -143,7 +144,7 @@ export default function WorkshopPanel() {
       <h4>For this scene</h4>
       <div className="filter-rail__buttons">
         {SCENE_EFFECTS.map((o) => (
-          <button key={o.value} type="button" aria-pressed={o.current(ruling)} data-cf-hint={o.hint} data-cf-hint-side="below" className={`filter-rail__btn${o.current(ruling) ? ' is-selected' : ''}`} disabled={busy} onClick={() => rule(o.value)}>{o.label}</button>
+          <Button bare key={o.value} type="button" aria-pressed={o.current(ruling)} data-cf-hint={o.hint} data-cf-hint-side="below" className={`filter-rail__btn${o.current(ruling) ? ' is-selected' : ''}`} disabled={busy} onClick={() => rule(o.value)}>{o.label}</Button>
         ))}
       </div>
       {cut || text ? <CardControls
@@ -174,10 +175,10 @@ function CardControls({ text, approved, editing, busy, id, onDraft, onApprove, o
       )}
       {approved && text === approved ? <div className="filter-rail__empty">Approved</div> : null}
       <div className="filter-rail__buttons">
-        <button type="button" className="filter-rail__btn" disabled={busy} onClick={onDraft}>{text ? 'Regenerate' : 'Draft with AI'}</button>
-        {text ? <button type="button" className="filter-rail__btn" disabled={busy} onClick={onEdit}>{editing ? 'Done' : 'Edit'}</button> : null}
-        {text && text !== approved ? <button type="button" className="filter-rail__btn" disabled={busy} onClick={onApprove}>Approve</button> : null}
-        {approved ? <button type="button" className="filter-rail__btn" disabled={busy} onClick={onWithdraw}>Withdraw</button> : null}
+        <Button bare type="button" className="filter-rail__btn" disabled={busy} onClick={onDraft}>{text ? 'Regenerate' : 'Draft with AI'}</Button>
+        {text ? <Button bare type="button" className="filter-rail__btn" disabled={busy} onClick={onEdit}>{editing ? 'Done' : 'Edit'}</Button> : null}
+        {text && text !== approved ? <Button bare type="button" className="filter-rail__btn" disabled={busy} onClick={onApprove}>Approve</Button> : null}
+        {approved ? <Button bare type="button" className="filter-rail__btn" disabled={busy} onClick={onWithdraw}>Withdraw</Button> : null}
       </div>
     </>
   );

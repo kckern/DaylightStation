@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Button, Select, Drawer } from '@mantine/core';
 import { AppThemeProvider } from '@/lib/ui/AppThemeProvider.jsx';
+import { Button as DsButton } from '@/lib/ui/Button.jsx';
 import { PACKS } from '@/lib/theme/packs.mjs';
 import { dsCssVars } from '@/lib/theme/tokens.mjs';
 import useDocumentTitle from "../../../../frontend/src/hooks/useDocumentTitle.js";
@@ -58,14 +59,14 @@ export default function App() {
 function ReloadButton({ finance }) {
   const { refresh, refreshing } = finance;
   return (
-    <button
+    <DsButton bare
       className={refreshing ? 'reload reloading' : 'reload'}
       onClick={refresh}
       disabled={refreshing}
       aria-label="Refresh finance data"
     >
       {refreshing ? <img src={spinner} alt="loading" /> : '🔄'}
-    </button>
+    </DsButton>
   );
 }
 
@@ -114,14 +115,14 @@ function Header({ availableBudgetKeys = [], activeBudgetKey, setActiveBudgetKey,
         </div>
         <div className="finance-header-actions">
           <ReloadButton finance={finance} />
-          <button
+          <DsButton bare
             className="payroll-btn"
             onClick={() => setDrawerContent({ type: 'payroll', title: 'Sync Payroll' })}
             title="Sync Payroll"
             aria-label="Sync payroll"
           >
             💰
-          </button>
+          </DsButton>
         </div>
       </h1>
     </header>

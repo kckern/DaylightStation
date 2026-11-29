@@ -3,6 +3,7 @@ import { Text } from '@mantine/core';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { plays, rowAction } from './reviewScope.js';
 import { timecode } from './ReviewList.jsx';
+import { Button } from '../../../lib/ui/Button.jsx';
 
 /**
  * Two lanes for the rows in the current scope: the whole film, and a window around the cursor.
@@ -46,7 +47,7 @@ function Lane({ name, label, title, rows, from, span, selectedId, onSelect, now,
             r.id === selectedId ? 'is-cursor' : '', r.verdict?.verdict === 'redo' ? 'is-redo' : '',
             r.verdict || r.reviewed ? 'has-verdict' : ''].filter(Boolean).join(' ');
           return (
-            <button key={r.id} type="button" tabIndex={-1} data-mark={r.id} className={cls}
+            <Button bare key={r.id} tabIndex={-1} data-mark={r.id} className={cls}
               aria-label={`${r.label}, ${timecode(r.in)}`} title={`${r.label} ${timecode(r.in)}–${timecode(out)}`}
               style={{ left: pct((r.in - from) / span), width: `max(4px, ${pct((out - r.in) / span)})` }}
               onMouseDown={(e) => e.preventDefault()} onClick={() => onSelect(r)}

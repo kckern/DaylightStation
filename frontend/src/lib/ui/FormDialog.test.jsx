@@ -68,4 +68,11 @@ describe('FormDialog', () => {
     expect(outerClose).not.toHaveBeenCalled();
     expect(screen.getByText('Save in progress')).toBeInTheDocument();
   });
+
+  it('forwards a ref to the dialog element', async () => {
+    const ref = { current: null };
+    renderDialogs(<FormDialog ref={ref} opened onClose={() => {}} title="T"><p>body</p></FormDialog>);
+    await waitFor(() => expect(ref.current).toBeTruthy());
+    expect(ref.current.contains(screen.getByText('body'))).toBe(true);
+  });
 });

@@ -44,7 +44,7 @@
   }
 }
 
-@keyframes playback-hub-pending-pulse {
+@include keyframes(playback-hub-pending-pulse) {
   0%, 100% {
     opacity: 0.55;
   }

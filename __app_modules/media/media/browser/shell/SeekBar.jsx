@@ -10,6 +10,7 @@ import { usePlaybackPosition } from "../controller/usePlaybackPosition.js";
 import { useKeyedSubmission } from '@/lib/ui/useKeyedSubmission.js';
 import { formatTime } from "./formatTime.js";
 import { commandFailureCopy } from "./stateCopy.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./NowPlaying.scss";
 
 const KEYBOARD_STEP_S = 5;
@@ -77,7 +78,7 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
       <div className="np-seekbar np-seekbar--live">
         <span className="np-live-badge">LIVE</span>
         {typeof transport.goLive === 'function' && (
-          <button
+          <Button bare
             type="button"
             data-testid="np-go-live"
             className="np-go-live"
@@ -85,7 +86,7 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
             onClick={goLive}
           >
             Go to live
-          </button>
+          </Button>
         )}
         {capabilities.reason && (
           <span className="np-control-unavailable" role="status">{capabilities.reason}</span>

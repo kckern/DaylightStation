@@ -21,6 +21,7 @@ import {
   KINDS, KIND_ORDER, kindOf, effectChip, effectSentence, sourceOf, categoryText, clock, lengthText, rowLabel,
 } from './effectKinds.js';
 import { uniqueUnits, wordUnits } from '../filterSummary.js';
+import { Button } from '@/lib/ui/Button.jsx';
 import './contentFilterTheme.scss';
 import './FilterTimeline.scss';
 
@@ -258,7 +259,7 @@ export default function FilterTimeline({ position = 0, duration = 0 }) {
 
       <div className="filter-timeline__foot">
         <div className="filter-timeline__steps">
-          <button
+          <Button bare
             type="button"
             className="filter-timeline__btn"
             aria-label="Previous cue"
@@ -268,8 +269,8 @@ export default function FilterTimeline({ position = 0, duration = 0 }) {
             onClick={() => step('prev', prev)}
           >
             <Chevron dir="prev" /><span>Previous</span>
-          </button>
-          <button
+          </Button>
+          <Button bare
             type="button"
             className="filter-timeline__btn"
             aria-label="Next cue"
@@ -278,7 +279,7 @@ export default function FilterTimeline({ position = 0, duration = 0 }) {
             onClick={() => step('next', next)}
           >
             <span>Next</span><Chevron dir="next" />
-          </button>
+          </Button>
         </div>
         <ul className="filter-timeline__legend" data-testid="filter-timeline-legend" aria-label="What the marks mean">
           {KIND_ORDER.map((k) => (

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { Sheet } from '@/lib/ui/Sheet.jsx';
 import { useTemporaryIndicator } from '../../../../../frontend/src/lib/hooks/useTemporaryIndicator.js';
 import "./FeedAssemblyOverlay.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const TIER_COLORS = {
   wire: '#228be6', // data-color: tier identity
@@ -20,7 +21,7 @@ function TierBar({ tier, data, maxAllocated, activeTiers, activeSources, onToggl
   return (
     <div className={`assembly-tier${tierDimmed ? ' assembly-tier--dimmed' : ''}`}>
       <div className="assembly-tier-header">
-        <button
+        <Button bare
           type="button"
           className={`assembly-tier-name assembly-tier-name--clickable ds-touch-target${tierActive ? ' assembly-tier-name--active' : ''}`}
           aria-pressed={tierActive}
@@ -28,7 +29,7 @@ function TierBar({ tier, data, maxAllocated, activeTiers, activeSources, onToggl
           onClick={() => onToggleTier(tier)}
         >
           {tier}
-        </button>
+        </Button>
         <span className="assembly-tier-count">{data.selected}/{data.allocated}</span>
       </div>
       <div className="assembly-tier-bar-bg">
@@ -42,7 +43,7 @@ function TierBar({ tier, data, maxAllocated, activeTiers, activeSources, onToggl
               const srcActive = activeSources.has(src);
               const srcDimmed = hasAnyFilter && !srcActive && !tierActive;
               return (
-                <button
+                <Button bare
                   type="button"
                   key={src}
                   className={`assembly-source-chip assembly-source-chip--clickable ds-touch-target${srcActive ? ' assembly-source-chip--active' : ''}${srcDimmed ? ' assembly-source-chip--dimmed' : ''}`}
@@ -50,7 +51,7 @@ function TierBar({ tier, data, maxAllocated, activeTiers, activeSources, onToggl
                   onClick={() => onToggleSource(src)}
                 >
                   {src} <strong>{count}</strong>
-                </button>
+                </Button>
               );
             })}
         </div>
@@ -94,9 +95,9 @@ function CopyAssemblyButton({ batches }) {
   const [copied, showCopied] = useTemporaryIndicator(1500);
   const copy = () => navigator.clipboard.writeText(JSON.stringify(batches, null, 2)).then(showCopied);
   return (
-    <button type="button" className="assembly-copy-btn ds-touch-target" onClick={copy}>
+    <Button bare type="button" className="assembly-copy-btn ds-touch-target" onClick={copy}>
       {copied ? 'Copied!' : 'Copy JSON'}
-    </button>
+    </Button>
   );
 }
 
@@ -142,7 +143,7 @@ export default function FeedAssemblyOverlay({ batches, onFilterChange }) {
 
   return (
     <>
-      <button
+      <Button bare
         ref={openerRef}
         type="button"
         className={`assembly-fab ds-touch-target${hasAnyFilter ? ' assembly-fab--filtering' : ''}`}
@@ -156,19 +157,19 @@ export default function FeedAssemblyOverlay({ batches, onFilterChange }) {
           <rect x="3" y="14" width="7" height="7" rx="1" />
           <rect x="14" y="14" width="7" height="7" rx="1" />
         </svg>
-      </button>
+      </Button>
 
       <Sheet open={open} onClose={() => setOpen(false)} title="Feed Assembly" returnFocusRef={openerRef}>
         <div className="assembly-sheet-content">
           <div className="assembly-sheet-actions">
-            <button
+            <Button bare
               type="button"
               className="assembly-clear-btn ds-touch-target"
               aria-disabled={!hasAnyFilter}
               onClick={handleClearAll}
             >
               Clear All
-            </button>
+            </Button>
             <CopyAssemblyButton batches={batches} />
           </div>
           <div className="assembly-batch-list">

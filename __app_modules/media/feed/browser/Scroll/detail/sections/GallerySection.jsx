@@ -1,4 +1,5 @@
 import { safeImage } from '../../cards/utils.js';
+import { Button } from '@/lib/ui/Button.jsx';
 export default function GallerySection({ data, onNavigateToItem }) {
   if (!data?.items?.length) return null;
 
@@ -13,7 +14,7 @@ export default function GallerySection({ data, onNavigateToItem }) {
       {data.items.map((item, index) => {
         const title = typeof item.title === 'string' ? item.title.trim() : '';
         return (
-          <button
+          <Button bare
             type="button"
             key={item.id}
             onClick={() => onNavigateToItem?.(item)}
@@ -39,7 +40,7 @@ export default function GallerySection({ data, onNavigateToItem }) {
                 display: 'block',
               }}
             />}
-          </button>
+          </Button>
         );
       })}
     </div>

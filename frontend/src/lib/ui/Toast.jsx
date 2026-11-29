@@ -29,8 +29,10 @@ export function ToastRegion({ label = 'Notifications', children }) {
  * (Undo, Retry) must stay until the person uses or dismisses it: an undo that
  * expires while the phone is in a pocket is an undo that was never offered.
  * The countdown pauses while the pointer or focus is on the card.
+ * `role` overrides the default (error = alert, anything else = status) for a
+ * caller whose notices were announced as alerts before they moved here.
  */
-export function Toast({ tone = 'info', message, children, autoCloseMs = null, onAutoClose }) {
+export function Toast({ tone = 'info', role, message, children, autoCloseMs = null, onAutoClose }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const held = hovered || focused;
@@ -41,7 +43,7 @@ export function Toast({ tone = 'info', message, children, autoCloseMs = null, on
     const timer = setTimeout(() => onAutoCloseRef.current?.(), autoCloseMs);
     return () => clearTimeout(timer);
   }, [autoCloseMs, held, message]);
-  return <div className={`ds-toast ds-toast--${tone}`} role={tone === 'error' ? 'alert' : 'status'}
+  return <div className={`ds-toast ds-toast--${tone}`} role={role || (tone === 'error' ? 'alert' : 'status')}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
     <div className="ds-toast__message">{message}</div>

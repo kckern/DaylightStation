@@ -245,4 +245,49 @@ describe('Sheet', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next fallback' })));
   });
+
+  it('layer="toast-above" adds the modifier; the default has none', () => {
+    const { container } = wrap(<Sheet open onClose={() => {}} title="T" layer="toast-above">x</Sheet>);
+    expect(container.querySelector('.ds-sheet').className).toBe('ds-sheet ds-sheet--toast-above');
+  });
+
+  it('returnFocus={false} leaves focus off the opener on close; the default returns it', async () => {
+    function Host({ returnFocus }) {
+      const [open, setOpen] = useState(false);
+      return (<>
+        <button onClick={() => setOpen(true)}>Opener</button>
+        <Sheet open={open} onClose={() => setOpen(false)} title="T" returnFocus={returnFocus}><input aria-label="field" /></Sheet>
+      </>);
+    }
+    const first = wrap(<Host returnFocus={false} />);
+    const opener = screen.getByText('Opener'); opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(document.activeElement).not.toBe(opener));
+    fireEvent.click(screen.getByLabelText('Close'));
+    await act(async () => { await Promise.resolve(); });
+    expect(document.activeElement).not.toBe(opener);
+    first.unmount();
+
+    wrap(<Host />);
+    const opener2 = screen.getByText('Opener'); opener2.focus();
+    fireEvent.click(opener2);
+    await waitFor(() => expect(document.activeElement).not.toBe(opener2));
+    fireEvent.click(screen.getByLabelText('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(opener2));
+  });
+
+  it('closes on Escape without a dismiss stack, unless closeOnEscape is false', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<MantineProvider><Sheet open onClose={onClose} title="T" closeOnEscape={false}>x</Sheet></MantineProvider>);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(<MantineProvider><Sheet open onClose={onClose} title="T">x</Sheet></MantineProvider>);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts closeClassName on the Close button', () => {
+    wrap(<Sheet open onClose={() => {}} title="T" closeClassName="mine">x</Sheet>);
+    expect(screen.getByLabelText('Close').classList.contains('mine')).toBe(true);
+  });
 });

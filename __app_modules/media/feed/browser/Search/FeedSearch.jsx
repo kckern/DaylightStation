@@ -334,13 +334,13 @@ export default function FeedSearch() {
       <h1 id="feed-search-title">Search your feed</h1>
       <form className="feed-search__form" onSubmit={submit} role="search">
         <input ref={inputRef} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search headlines, sources, summaries…" aria-label="Search feed history" />
-        <button type="submit">Search</button>
+        <Button bare type="submit">Search</Button>
       </form>
       <div className="feed-filter-tabs" role="group" aria-label="Search filters">
         {SEARCH_FILTER_STATES.map(state => (
-          <button key={state} className={activeState === state ? 'active' : ''}
+          <Button bare key={state} className={activeState === state ? 'active' : ''}
             aria-pressed={activeState === state}
-            onClick={() => setFilter('state', state === 'all' ? '' : state)}>{state}</button>
+            onClick={() => setFilter('state', state === 'all' ? '' : state)}>{state}</Button>
         ))}
       </div>
       <form className="feed-search__advanced" aria-label="Search scope" onSubmit={submit}>
@@ -349,7 +349,7 @@ export default function FeedSearch() {
         <label>From<input type="date" value={fromDay} onChange={event => setFilter('from', event.target.value)} /></label>
         <label>To<input type="date" value={toDay} onChange={event => setFilter('to', event.target.value)} /></label>
         {dateRangeInvalid ? <span className="feed-search__range-error" role="alert">From must be on or before To</span> : null}
-        <button type="submit">Apply</button>
+        <Button bare type="submit">Apply</Button>
       </form>
       {coverage && <p className="feed-search__coverage" role="status">{visibleTotal} result{visibleTotal === 1 ? '' : 's'} · {coverage.retentionMonths}-month history{coverage.status === 'running' ? ` · indexing (${coverage.indexed || 0})` : coverage.status === 'failed' ? ' · backfill paused' : ''}</p>}
       {searching && <StateMessage state="loading" role="status" title="Searching…" />}
@@ -372,9 +372,9 @@ export default function FeedSearch() {
             </h2>
             {item.summary && <p>{item.summary}</p>}
             <div className="feed-item-actions">
-              <button aria-pressed={!!item.state?.isSaved} onClick={() => actOnItem(item, item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? 'Saved' : 'Save'}</button>
-              <button onClick={() => actOnItem(item, item.state?.isArchived ? 'unarchive' : 'archive')}>{item.state?.isArchived ? 'Restore' : 'Archive'}</button>
-              <button onClick={() => actOnItem(item, item.state?.isRead ? 'unread' : 'read')}>{item.state?.isRead ? 'Mark unread' : 'Mark read'}</button>
+              <Button bare aria-pressed={!!item.state?.isSaved} onClick={() => actOnItem(item, item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? 'Saved' : 'Save'}</Button>
+              <Button bare onClick={() => actOnItem(item, item.state?.isArchived ? 'unarchive' : 'archive')}>{item.state?.isArchived ? 'Restore' : 'Archive'}</Button>
+              <Button bare onClick={() => actOnItem(item, item.state?.isRead ? 'unread' : 'read')}>{item.state?.isRead ? 'Mark unread' : 'Mark read'}</Button>
             </div>
           </article>;
         })}

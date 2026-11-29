@@ -149,16 +149,16 @@ export function deliverOutcome(status, printer) {
   const where = printer ? ` on ${printer}` : '';
   switch (status) {
     case 'printed':
-      return { color: 'green', title: 'Printed', message: `The paper printed${where}.` };
+      return { tone: 'success', title: 'Printed', message: `The paper printed${where}.` };
     case 'composed_then_printed':
-      return { color: 'green', title: 'Composed and printed', message: `There was no edition yet, so one was written and printed${where}.` };
+      return { tone: 'success', title: 'Composed and printed', message: `There was no edition yet, so one was written and printed${where}.` };
     case 'already_delivered':
-      return { color: 'yellow', title: 'Already printed', message: 'This edition already printed today, so nothing printed.' };
+      return { tone: 'warning', title: 'Already printed', message: 'This edition already printed today, so nothing printed.' };
     case 'expired':
-      return { color: 'yellow', title: 'Too late to print', message: 'This edition is past its print window, so nothing printed.' };
+      return { tone: 'warning', title: 'Too late to print', message: 'This edition is past its print window, so nothing printed.' };
     case 'print_failed':
-      return { color: 'red', title: 'Print failed', message: `The printer did not take the job${where}. The edition stays unprinted; try again.` };
+      return { tone: 'error', title: 'Print failed', message: `The printer did not take the job${where}. The edition stays unprinted; try again.` };
     default:
-      return { color: 'yellow', title: 'Print result unclear', message: `The server answered "${status || 'nothing'}".` };
+      return { tone: 'warning', title: 'Print result unclear', message: `The server answered "${status || 'nothing'}".` };
   }
 }

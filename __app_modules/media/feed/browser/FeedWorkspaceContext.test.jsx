@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { useState } from 'react';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from './feedToasts.jsx';
 import { FeedWorkspaceProvider, useFeedWorkspace } from "./FeedWorkspaceContext.jsx";
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock("../../../../frontend/src/lib/api.mjs", () => ({ DaylightAPI: (...args) => apiMock(...args) }));
-vi.mock('@mantine/notifications', () => ({ notifications: { show: vi.fn() } }));
+vi.mock('./feedToasts.jsx', () => ({ showFeedToast: vi.fn() }));
 
 function PreferenceProbe() {
   const { readingPreferences, setReadingPreference, getLastVisit, markVisited, workspaceReady, refreshWorkspace } = useFeedWorkspace();
@@ -138,11 +138,11 @@ describe('FeedWorkspaceProvider reading preferences', () => {
     view.unmount();
     render(<FeedWorkspaceProvider><SummaryProbe /></FeedWorkspaceProvider>);
     await screen.findByText('2');
-    notifications.show.mockClear();
+    showFeedToast.mockClear();
     await act(async () => retry.resolve({ readerUnread: 0, pendingSync: 0 }));
     expect(screen.getByLabelText('unread Reader items')).toHaveTextContent('2');
     expect(apiMock.mock.calls.filter(([path]) => path.endsWith('/items/state/summary'))).toHaveLength(2);
-    expect(notifications.show).not.toHaveBeenCalled();
+    expect(showFeedToast).not.toHaveBeenCalled();
   });
 
   test('loads persisted preferences and saves updates', async () => {
@@ -470,10 +470,10 @@ describe('FeedWorkspaceProvider reading preferences', () => {
     localStorage.setItem('ds_token', tokenFor('bob'));
     fireEvent.click(screen.getByText('Refresh workspace'));
     await waitFor(() => expect(source).toHaveTextContent('mute'));
-    notifications.show.mockClear();
+    showFeedToast.mockClear();
     await act(async () => save.resolve({ sourcePreferences: { daily: 'more' } }));
     expect(source).toHaveTextContent('mute');
-    expect(notifications.show).not.toHaveBeenCalled();
+    expect(showFeedToast).not.toHaveBeenCalled();
   });
 
   test('keeps optimistic state and durably queues a mutation while offline', async () => {
@@ -494,7 +494,7 @@ describe('FeedWorkspaceProvider reading preferences', () => {
     const existing = JSON.stringify([{ id: 'older', itemIds: ['other'], action: 'read' }]);
     localStorage.setItem(key, existing);
     const set = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
-    notifications.show.mockClear();
+    showFeedToast.mockClear();
     try {
       render(<FeedWorkspaceProvider><MutationProbe /></FeedWorkspaceProvider>);
       fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
@@ -502,8 +502,8 @@ describe('FeedWorkspaceProvider reading preferences', () => {
       expect(screen.getByLabelText('saved')).toHaveTextContent('false');
       expect(screen.getByLabelText('pending')).toHaveTextContent('1');
       expect(localStorage.getItem(key)).toBe(existing);
-      expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Change not saved' }));
-      expect(notifications.show).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Saved offline' }));
+      expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Change not saved' }));
+      expect(showFeedToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Saved offline' }));
     } finally {
       set.mockRestore();
     }
@@ -639,11 +639,11 @@ describe('FeedWorkspaceProvider reading preferences', () => {
 
   test('a retired Undo cannot submit an item mutation for the next member', async () => {
     localStorage.setItem('ds_token', tokenFor('amy'));
-    notifications.show.mockClear();
+    showFeedToast.mockClear();
     const amy = render(<FeedWorkspaceProvider><MutationProbe /></FeedWorkspaceProvider>);
     fireEvent.click(screen.getByText('Save item'));
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Saved' })));
-    const toast = notifications.show.mock.calls.at(-1)[0];
+    await waitFor(() => expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Saved' })));
+    const toast = showFeedToast.mock.calls.at(-1)[0];
     localStorage.setItem('ds_token', tokenFor('bob'));
     amy.unmount();
     render(<FeedWorkspaceProvider><MutationProbe />{toast.message}</FeedWorkspaceProvider>);
@@ -656,8 +656,8 @@ describe('FeedWorkspaceProvider reading preferences', () => {
     const onSettled = vi.fn();
     const view = render(<FeedWorkspaceProvider><MutationProbe onSettled={onSettled} /></FeedWorkspaceProvider>);
     fireEvent.click(screen.getByText('Save item'));
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Saved' })));
-    const toast = notifications.show.mock.calls.at(-1)[0];
+    await waitFor(() => expect(showFeedToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Saved' })));
+    const toast = showFeedToast.mock.calls.at(-1)[0];
     expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ action: 'save', queued: false }));
 
     view.rerender(<FeedWorkspaceProvider><MutationProbe onSettled={onSettled} />{toast.message}</FeedWorkspaceProvider>);
@@ -678,12 +678,12 @@ describe('FeedWorkspaceProvider reading preferences', () => {
       amy.unmount();
       if (result !== 'same account network failure') localStorage.setItem('ds_token', tokenFor('bob'));
       render(<FeedWorkspaceProvider><MutationProbe /></FeedWorkspaceProvider>);
-      notifications.show.mockClear();
+      showFeedToast.mockClear();
       await act(async () => {
         if (result === 'success') request.resolve({ items: [] });
         else request.reject(result === 'refusal' ? new Error('Refused') : new TypeError('Failed to fetch'));
       });
-      expect(notifications.show).not.toHaveBeenCalled();
+      expect(showFeedToast).not.toHaveBeenCalled();
       expect(localStorage.getItem('feed:pending-mutations:bob')).toBeNull();
       if (result === 'same account network failure') {
         expect(JSON.parse(localStorage.getItem('feed:pending-mutations:amy'))).toMatchObject([{ itemIds: ['one'], action: 'save' }]);

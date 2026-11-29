@@ -1,4 +1,6 @@
 import React, { useState, useCallback, useEffect, useContext, useRef, useMemo } from 'react';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from './remoteKeys.js';
 import { useFetchContentData } from "./hooks/useFetchContentData.js";
 import MenuNavigationContext from "../../../../../__capabilities/screen-host/browser/menu-context.mjs";
 import "./PlexViews.scss";
@@ -175,11 +177,8 @@ export function ShowView({ grandparentId, contentId, depth, onSelect, onEscape, 
     }
   }, [seasons, selectedIndex, handleSelect, handleClose, setSelectedIndex, getSeasonKey]);
 
-  // Attach keyboard listener
-  useEffect(() => {
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleKeyDown]);
+  // Window keydown for every key; ANY_WINDOW_KEY keeps dialogs, IME and repeat as before
+  useHotkey(null, handleKeyDown, ANY_WINDOW_KEY);
 
   // Clamp selection when seasons change
   useEffect(() => {

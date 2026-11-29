@@ -3,6 +3,8 @@ import { browserPreference } from "../../../../../frontend/src/lib/browserPrefer
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
 import mediaLog from "../logging/mediaLog.js";
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from '../menu/remoteKeys.js';
 import {
   advanceAimLifetime,
   renewAimActivity,
@@ -72,21 +74,20 @@ export function CastTargetProvider({ children }) {
     // No idle timer: the aim is sticky, so there is nothing to wait for.
   }, [exemption, reconcileLifetime]);
 
-  useEffect(() => {
-    const renew = () => {
-      setAim((previous) => {
-        const next = renewAimActivity(previous, { now: Date.now() });
-        mediaLog.aimActivity({ source: 'interaction', targetIds: previous.targetIds });
-        return next;
-      });
-    };
-    document.addEventListener('pointerdown', renew, { capture: true });
-    document.addEventListener('keydown', renew, { capture: true });
-    return () => {
-      document.removeEventListener('pointerdown', renew, { capture: true });
-      document.removeEventListener('keydown', renew, { capture: true });
-    };
+  const renew = useCallback(() => {
+    setAim((previous) => {
+      const next = renewAimActivity(previous, { now: Date.now() });
+      mediaLog.aimActivity({ source: 'interaction', targetIds: previous.targetIds });
+      return next;
+    });
   }, []);
+  useEffect(() => {
+    document.addEventListener('pointerdown', renew, { capture: true });
+    return () => document.removeEventListener('pointerdown', renew, { capture: true });
+  }, [renew]);
+  // Any key renews the aim, in the capture phase, including keys inside aria-modal
+  // dialogs and during IME composition (ANY_WINDOW_KEY opts out of both skips).
+  useHotkey(null, renew, { ...ANY_WINDOW_KEY, target: 'document', capture: true });
 
   const setMode = useCallback((m) => {
     if (m !== 'transfer' && m !== 'fork') return;

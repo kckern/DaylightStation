@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { getReducedMotionQuery } from '@/lib/ui/browserMotion.js';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import { StateMessage } from '@/lib/ui/states.jsx';
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { formatAge, proxyIcon, proxyImage, colorFromLabel, safeImage } from "../cards/utils.js";
@@ -12,6 +13,7 @@ import AnnotationPanel from "../../Annotations/AnnotationPanel.jsx";
 import OfflineEditionButton from "../../offline/OfflineEditionButton.jsx";
 import { webLink, frameableLink } from "../../../shared/webLink.mjs";
 import "./DetailView.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 function isEditableTarget(target) {
   return target?.isContentEditable || target?.closest?.('input, textarea, select, [role="textbox"], [role="slider"]');
@@ -187,14 +189,12 @@ export default function DetailView({ renderDialog, focusOnEntry = false, item, s
     };
   }, [cancelArticleTransition]);
 
-  useEffect(() => {
-    if (inModal || usesDismissStack) return undefined;
-    const handleEscape = event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) onBack();
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [inModal, usesDismissStack, onBack]);
+  // Window Escape fallback: never prevents or stops the event.
+  useHotkey('escape', () => {
+    if (inModal || usesDismissStack) return false;
+    onBack();
+    return undefined;
+  }, { target: 'window', allowModifiers: true, allowRepeat: true, preventDefault: false });
 
   const handleArticleArrows = event => {
     const { key, target, currentTarget } = event;
@@ -242,15 +242,15 @@ export default function DetailView({ renderDialog, focusOnEntry = false, item, s
 
   const article = (
     <div className="detail-view" onKeyDown={inModal ? undefined : handleArticleArrows} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchCancel}>
-      <button type="button" ref={backRef} className="detail-close ds-touch-target" onClick={onBack} aria-label="Back to feed"
+      <Button bare type="button" ref={backRef} className="detail-close ds-touch-target" onClick={onBack} aria-label="Back to feed"
         aria-hidden={stickyVisible || undefined} data-autofocus={inModal && !stickyVisible || undefined}>
         <UiIcon name="back" size={20} />
-      </button>
+      </Button>
       <div ref={stickyRef} className="detail-sticky-header" aria-hidden={!stickyVisible || undefined} style={{ borderTop: `2px solid ${borderColor}` }}>
-        <button type="button" ref={stickyBackRef} className="detail-sticky-back ds-touch-target" onClick={onBack}
+        <Button bare type="button" ref={stickyBackRef} className="detail-sticky-back ds-touch-target" onClick={onBack}
           aria-label="Back to feed" tabIndex={stickyVisible ? undefined : -1} data-autofocus={inModal && stickyVisible || undefined}>
           <UiIcon name="back" size={18} />
-        </button>
+        </Button>
         {iconUrl && <img key={iconUrl} src={iconUrl} alt="" className="detail-sticky-icon" onError={(e) => { e.target.style.display = 'none'; }} />}
         <span className="detail-sticky-title">{item.title}</span>
       </div>
@@ -313,9 +313,9 @@ export default function DetailView({ renderDialog, focusOnEntry = false, item, s
           {dateStr && <span className="detail-date">{dateStr}</span>}
           {!hasArticle && subtitle && <p className="detail-subtitle">{subtitle}</p>}
           <div className="detail-state-actions">
-            <button type="button" aria-pressed={!!item.state?.isSaved} onClick={() => onStateAction?.(item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? 'Saved' : 'Save'}</button>
-            <button type="button" onClick={() => onStateAction?.(item.state?.isArchived ? 'unarchive' : 'archive')}>{item.state?.isArchived ? 'Restore' : 'Archive'}</button>
-            <button type="button" onClick={() => onStateAction?.((item.state?.isRead ?? item.isRead) ? 'unread' : 'read')}>{(item.state?.isRead ?? item.isRead) ? 'Mark unread' : 'Mark read'}</button>
+            <Button bare type="button" aria-pressed={!!item.state?.isSaved} onClick={() => onStateAction?.(item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? 'Saved' : 'Save'}</Button>
+            <Button bare type="button" onClick={() => onStateAction?.(item.state?.isArchived ? 'unarchive' : 'archive')}>{item.state?.isArchived ? 'Restore' : 'Archive'}</Button>
+            <Button bare type="button" onClick={() => onStateAction?.((item.state?.isRead ?? item.isRead) ? 'unread' : 'read')}>{(item.state?.isRead ?? item.isRead) ? 'Mark unread' : 'Mark read'}</Button>
             <OfflineEditionButton item={item} detail={{ sections, ogImage, ogDescription }} announce={inModal} />
           </div>
           {item.link && !openUrl && <span className="detail-link-text">{item.link}</span>}
@@ -352,7 +352,7 @@ export default function DetailView({ renderDialog, focusOnEntry = false, item, s
         {!loading && error && (
           <div className="detail-error" role="alert">
             <p>{error}</p>
-            {onRetry && <button type="button" onClick={onRetry}>Try reader view again</button>}
+            {onRetry && <Button bare type="button" onClick={onRetry}>Try reader view again</Button>}
           </div>
         )}
 
@@ -380,8 +380,8 @@ export default function DetailView({ renderDialog, focusOnEntry = false, item, s
         <AnnotationPanel item={item} />
 
         {!inModal && (onPrev || onNext) && <nav className="detail-mobile-nav" aria-label="Article navigation">
-          <button type="button" onClick={() => navigateWithAnimation(-1, onPrev)} disabled={!onPrev}>Previous</button>
-          <button type="button" onClick={() => navigateWithAnimation(1, onNext)} disabled={!onNext}>Next</button>
+          <Button bare type="button" onClick={() => navigateWithAnimation(-1, onPrev)} disabled={!onPrev}>Previous</Button>
+          <Button bare type="button" onClick={() => navigateWithAnimation(1, onNext)} disabled={!onNext}>Next</Button>
         </nav>}
 
       </div>
@@ -426,7 +426,7 @@ function YouTubeHero({ item, heroImage, sections, loading, onPlay }) {
     return (
       <div className="detail-hero" style={{ aspectRatio }}>
         {heroImage && <img src={heroImage} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-        <button
+        <Button bare
           onClick={() => {
             feedLog.interaction('youtube-play', { id: item.id, videoId: item.meta?.videoId });
             onPlay?.(item);
@@ -442,7 +442,7 @@ function YouTubeHero({ item, heroImage, sections, loading, onPlay }) {
           aria-label="Play video"
         >
           <UiIcon name="play" size={28} style={{ color: 'var(--feed-pure-white)' }} />
-        </button>
+        </Button>
       </div>
     );
   }

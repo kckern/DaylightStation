@@ -49,6 +49,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { useDialogFocus } from '@/lib/ui/dismiss/useDialogFocus.js';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
 import { ItemDestinationPicker } from "../actions/ItemDestinationPicker.jsx";
+import { Button as DsButton } from '@/lib/ui/Button.jsx';
 import { useHouseholdResultActions } from "../household/useHouseholdResultActions.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { rankByHabits } from "../habits/mediaHabits.js";
@@ -435,7 +436,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   return (
     <div ref={dialogRef} onKeyDown={handleDialogKeys} className="search-mode" data-testid="search-mode" role="dialog" aria-modal="true" aria-label="Search media">
       <div className="search-mode-header">
-        <button
+        <DsButton bare
           type="button"
           className="search-mode-close"
           data-testid="search-mode-close"
@@ -443,7 +444,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
           onClick={closeViaButton}
         >
           <UiIcon name="close" size={22} />
-        </button>
+        </DsButton>
         <input
           ref={searchInputRef}
           data-autofocus

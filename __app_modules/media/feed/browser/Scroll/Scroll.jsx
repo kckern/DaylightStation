@@ -20,6 +20,7 @@ import { useFeedWorkspace } from "../FeedWorkspaceContext.jsx";
 import FeedLoadingIndicator from "../FeedLoadingIndicator.jsx";
 import { getOfflineEdition } from "../offline/feedOfflineStore.js";
 import "./Scroll.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const reconcileTimeoutMs = 10_000;
 const scrollSessions = '/api/v1/feed/scroll/sessions';
@@ -160,14 +161,14 @@ function ScrollCard({ item, isNew, colors, onDismiss, onPlay, onClick, onFilter,
           <p>
             <strong>{item.sourceInfo?.label || item.meta?.sourceName || item.source}</strong> is part of your <strong>{item.tier || 'personalized'}</strong> mix.
           </p>
-          {item.source && <button type="button" onClick={() => onFilter?.(item.source)}>Show only this source</button>}
+          {item.source && <Button bare type="button" onClick={() => onFilter?.(item.source)}>Show only this source</Button>}
           {item.source && <div className="scroll-source-tuning" role="group" aria-label={`Tune ${item.sourceInfo?.label || item.source}`}>
-            <button type="button" className={isMore ? 'active' : ''} aria-pressed={isMore} onClick={() => tune('more')}>More</button>
-            <button type="button" className={isLess ? 'active' : ''} aria-pressed={isLess} onClick={() => tune('less')}>Less</button>
-            <button type="button" className={isMuted ? 'active' : ''} aria-pressed={isMuted} onClick={() => tune('mute')}>Mute</button>
+            <Button bare type="button" className={isMore ? 'active' : ''} aria-pressed={isMore} onClick={() => tune('more')}>More</Button>
+            <Button bare type="button" className={isLess ? 'active' : ''} aria-pressed={isLess} onClick={() => tune('less')}>Less</Button>
+            <Button bare type="button" className={isMuted ? 'active' : ''} aria-pressed={isMuted} onClick={() => tune('mute')}>Mute</Button>
           </div>}
         </details>
-        <button type="button" className="scroll-card-open" onClick={onClick} aria-label={item.title ? `Open: ${item.title}` : 'Open item'}>Open</button>
+        <Button bare type="button" className="scroll-card-open" onClick={onClick} aria-label={item.title ? `Open: ${item.title}` : 'Open item'}>Open</Button>
       </div>
     </div>
   );
@@ -478,6 +479,8 @@ export default function Scroll() {
     frame = requestAnimationFrame(restore);
     el.addEventListener('wheel', stop, { passive: true });
     el.addEventListener('touchstart', stop, { passive: true });
+    // Not a hotkey: any key pressed on this scroller (element-scoped, no combo)
+    // cancels the restore; useHotkey binds only document or window.
     el.addEventListener('keydown', stop);
     return () => {
       cancelAnimationFrame(frame);
@@ -831,6 +834,8 @@ export default function Scroll() {
     }
     document.addEventListener('wheel', stop, { capture: true, passive: true });
     document.addEventListener('touchstart', stop, { capture: true, passive: true });
+    // Not a hotkey: any key, in the capture phase, including keys inside modal
+    // dialogs, interrupts the restore. useHotkey yields to aria-modal owners.
     document.addEventListener('keydown', stop, true);
     frame = requestAnimationFrame(restore);
     return stop;
@@ -904,12 +909,12 @@ export default function Scroll() {
       <div className="scroll-view" style={{ display: (urlSlug && !isDesktop) ? 'none' : undefined }}>
         <div className="scroll-controls" aria-label="Scroll filters">
           {[['', 'For you'], ['wire', 'News'], ['library', 'Library'], ['scrapbook', 'Personal']].map(([filter, label]) => (
-            <button key={label} type="button" aria-pressed={(searchParams.get('filter') || '') === filter} className={(searchParams.get('filter') || '') === filter ? 'active' : ''} onClick={() => setProductFilter(filter)}>{label}</button>
+            <Button bare key={label} type="button" aria-pressed={(searchParams.get('filter') || '') === filter} className={(searchParams.get('filter') || '') === filter ? 'active' : ''} onClick={() => setProductFilter(filter)}>{label}</Button>
           ))}
           {!!sourceOptions.length && <details className="scroll-source-filter">
             <summary>Sources</summary>
             <div>
-              {sourceOptions.map(([source, label]) => <button type="button" key={source} aria-pressed={filterParam === source} className={filterParam === source ? 'active' : ''} onClick={() => setProductFilter(source)}>{label}</button>)}
+              {sourceOptions.map(([source, label]) => <Button bare type="button" key={source} aria-pressed={filterParam === source} className={filterParam === source ? 'active' : ''} onClick={() => setProductFilter(source)}>{label}</Button>)}
             </div>
           </details>}
         </div>
@@ -946,12 +951,12 @@ export default function Scroll() {
             <h2>You’re caught up</h2>
             <p>You’ve reached the end of the current source pool.</p>
             <div className="scroll-end__actions">
-              <button className="scroll-load-more" onClick={() => {
+              <Button bare className="scroll-load-more" onClick={() => {
                 storedSessionId.clear();
                 setSessionId(null);
                 fetchItems(false, null);
-              }}>Refresh sources</button>
-              <button className="scroll-load-more" onClick={() => navigate('/feed/search')}>Browse history</button>
+              }}>Refresh sources</Button>
+              <Button bare className="scroll-load-more" onClick={() => navigate('/feed/search')}>Browse history</Button>
             </div>
           </div>
         )}
@@ -960,19 +965,19 @@ export default function Scroll() {
             <h2>Session complete</h2>
             <p>You reached your {effectiveBudget}-item reading boundary.</p>
             <div className="scroll-end__actions">
-              <button className="scroll-load-more" disabled={!serverHasMore} onClick={() => {
+              <Button bare className="scroll-load-more" disabled={!serverHasMore} onClick={() => {
                 setBudgetOverride({ scope: sessionStorageKey, limit: items.length + 30 });
                 setBudgetReached(false);
                 setHasMore(serverHasMore);
-              }}>Continue 30 more</button>
-              <button className="scroll-load-more" onClick={() => navigate('/feed/search?state=saved')}>Review saved</button>
+              }}>Continue 30 more</Button>
+              <Button bare className="scroll-load-more" onClick={() => navigate('/feed/search?state=saved')}>Review saved</Button>
             </div>
           </div>
         )}
         {error && (
           <div className="scroll-error" role="alert">
             <span>Couldn’t load the feed.</span>
-            <button
+            <Button bare
               className="scroll-load-more"
               onClick={() => {
                 setError(null);
@@ -982,13 +987,13 @@ export default function Scroll() {
               }}
             >
               Retry
-            </button>
+            </Button>
           </div>
         )}
         {syncError && (
           <div className="scroll-error" role="alert">
             <span>Couldn’t refresh feed changes.</span>
-            <button type="button" className="scroll-load-more" onClick={syncSettledItems}>Retry refresh</button>
+            <Button bare type="button" className="scroll-load-more" onClick={syncSettledItems}>Retry refresh</Button>
           </div>
         )}
         {!error && !hasMore && items.length === 0 && (
@@ -1000,8 +1005,8 @@ export default function Scroll() {
           <h1>Article unavailable</h1>
           <p>{detailError || 'This article could not be opened.'}</p>
           <div>
-            {fullId && <button type="button" onClick={() => setDetailRetry(value => value + 1)}>Try again</button>}
-            <button type="button" onClick={handleBack}>Back to Scroll</button>
+            {fullId && <Button bare type="button" onClick={() => setDetailRetry(value => value + 1)}>Try again</Button>}
+            <Button bare type="button" onClick={handleBack}>Back to Scroll</Button>
           </div>
         </section>
       )}

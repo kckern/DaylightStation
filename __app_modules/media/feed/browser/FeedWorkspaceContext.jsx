@@ -1,11 +1,12 @@
 import { useRefreshableRead } from '../../../../frontend/src/lib/hooks/useRefreshableRead.js';
 import { browserPreference } from '../../../../frontend/src/lib/browserPreference.js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from './feedToasts.jsx';
 import { DaylightAPI } from "../../../../frontend/src/lib/api.mjs";
 import getLogger from "../../../../frontend/src/lib/logging/Logger.js";
 import { createBrowserMutationQueue } from "../../../../frontend/src/lib/browserMutationQueue.js";
 import { feedQueueOwner } from "./offline/feedOfflineStore.js";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const FeedWorkspaceContext = createContext(null);
 const log = getLogger().child({ app: 'feed', module: 'workspace' });
@@ -247,7 +248,7 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
         publishPending(itemMutations.snapshot(owner));
         setItemSyncRevision(value => value + 1);
         refreshSummary();
-        notifications.show({ title: 'Offline changes synchronized', message: `${completed} queued change${completed === 1 ? '' : 's'} saved.` });
+        showFeedToast({ title: 'Offline changes synchronized', message: `${completed} queued change${completed === 1 ? '' : 's'} saved.` });
       }
     } finally {
       if (activeReplayOwner.current === owner) activeReplayOwner.current = null;
@@ -305,10 +306,10 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
         const result = await DaylightAPI(`/api/v1/feed/workspace/sources/${encodeURIComponent(sourceKey)}`, { level }, 'PUT');
         const confirmed = result.sourcePreferences || {};
         if (currentView()) confirmedSources.current = { owner, levels: confirmed };
-        if (currentEdit()) notifications.show({ title: 'Feed preference saved', message: level === 'mute' ? `${sourceKey} will be hidden from For you.` : level === 'normal' ? `${sourceKey} is back to normal.` : `${sourceKey} will appear ${level} often.` });
+        if (currentEdit()) showFeedToast({ title: 'Feed preference saved', message: level === 'mute' ? `${sourceKey} will be hidden from For you.` : level === 'normal' ? `${sourceKey} is back to normal.` : `${sourceKey} will appear ${level} often.` });
         return confirmed;
       } catch (error) {
-        if (currentEdit()) notifications.show({ color: 'red', title: 'Preference not saved', message: 'Your feed mix was not changed.' });
+        if (currentEdit()) showFeedToast({ tone: 'error', title: 'Preference not saved', message: 'Your feed mix was not changed.' });
         throw error;
       } finally {
         if (pendingSources.current.get(sourceKey) === edit) pendingSources.current.delete(sourceKey);
@@ -376,7 +377,7 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
       } catch (error) {
         if (transaction) settleTransaction(transaction);
         else if (isCurrent()) onApply?.(items.map(item => updateItemState(item, previous.get(item.id))));
-        if (isCurrent()) notifications.show({ color: 'red', title: 'Change not saved', message: 'The offline change could not be stored. Try again when connected.' });
+        if (isCurrent()) showFeedToast({ tone: 'error', title: 'Change not saved', message: 'The offline change could not be stored. Try again when connected.' });
         throw error;
       }
       const queued = transaction
@@ -384,7 +385,7 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
         : optimistic.map(item => updateItemState(item, { ...item.state, syncStatus: 'pending' }));
       if (isCurrent()) {
         if (!transaction) onApply?.(queued);
-        notifications.show({ title: 'Saved offline', message: 'This change will synchronize when the connection returns.' });
+        showFeedToast({ title: 'Saved offline', message: 'This change will synchronize when the connection returns.' });
       }
       return { items: queued.map(item => ({ id: item.id, state: item.state })), queued: true };
     };
@@ -467,23 +468,22 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
       if (!isCurrent()) return result;
       onSettled?.({ action, items: settled, queued: false });
       const inverse = { read: 'unread', unread: 'read', save: 'unsave', unsave: 'save', archive: 'unarchive', unarchive: 'archive' }[action];
-      notifications.show({
+      showFeedToast({
         title: action === 'archive' ? 'Archived' : action === 'save' ? 'Saved' : 'Updated',
         message: (
           <span>
             {result.items?.some(item => item.state?.syncStatus === 'pending') ? 'Saved locally; source sync will retry. ' : 'Change saved. '}
-            {inverse && <button type="button" className="feed-toast-undo" onClick={() => mutateItems(settled, inverse, { onApply, onSettled }).catch(() => {})}>Undo</button>}
+            {inverse && <Button bare type="button" className="feed-toast-undo" onClick={() => mutateItems(settled, inverse, { onApply, onSettled }).catch(() => {})}>Undo</Button>}
           </span>
         ),
-        autoClose: 5000,
-        withCloseButton: true,
+        autoCloseMs: 5000,
       });
       refreshSummary();
       return result;
     } catch (error) {
       if (owner === feedQueueOwner() && isNetworkFailure(error)) return queueOffline(transaction);
       settleTransaction(transaction);
-      if (isCurrent()) notifications.show({ color: 'red', title: 'Change not saved', message: 'The item was restored. Try again.' });
+      if (isCurrent()) showFeedToast({ tone: 'error', title: 'Change not saved', message: 'The item was restored. Try again.' });
       log.warn('feed.state.mutation_failed', { action, count: items.length, error: error.message });
       throw error;
     }
@@ -499,11 +499,11 @@ export function FeedWorkspaceProvider({ children, owner = feedQueueOwner() }) {
       const value = await DaylightAPI('/api/v1/feed/items/state/retry', {}, 'POST');
       if (!isCurrent()) return;
       refreshSummary();
-      notifications.show({ title: value.pendingSync ? 'Sync still pending' : 'Feed synchronized', message: value.pendingSync ? `${value.pendingSync} change${value.pendingSync === 1 ? '' : 's'} will retry again.` : 'All source changes are up to date.' });
+      showFeedToast({ title: value.pendingSync ? 'Sync still pending' : 'Feed synchronized', message: value.pendingSync ? `${value.pendingSync} change${value.pendingSync === 1 ? '' : 's'} will retry again.` : 'All source changes are up to date.' });
     } catch (error) {
       if (!isCurrent()) return;
       log.warn('feed.state.retry_failed', { error: error.message });
-      notifications.show({ color: 'red', title: 'Sync retry failed', message: 'Local changes are safe and will remain queued.' });
+      showFeedToast({ tone: 'error', title: 'Sync retry failed', message: 'Local changes are safe and will remain queued.' });
     }
   }, [flushPendingMutations, refreshSummary]);
 

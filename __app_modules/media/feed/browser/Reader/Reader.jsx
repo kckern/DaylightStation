@@ -16,6 +16,7 @@ import ArticleRow from "./ArticleRow.jsx";
 import { useVirtualFeedWindow } from "../Scroll/hooks/useVirtualFeedWindow.js";
 import { listOfflineEditions } from "../offline/feedOfflineStore.js";
 import "./Reader.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const log = getLogger().child({ app: 'feed', module: 'reader' });
 const READER_VIEWS = ['all', 'unread', 'saved', 'archived', 'offline'];
@@ -650,11 +651,11 @@ export default function Reader() {
         className={`reader-sidebar-wrapper ${drawerActive ? 'open' : ''}`}
         {...sidebarFocusRecovery}
       >
-        <button type="button" className="reader-drawer-close" onClick={closeDrawer} aria-label="Close subscriptions">
+        <Button bare type="button" className="reader-drawer-close" onClick={closeDrawer} aria-label="Close subscriptions">
           <UiIcon name="close" size={22} />
-        </button>
+        </Button>
         <section className="reader-subscriptions-list" aria-label="Feed list" {...feedsRegion}>
-          {feedsError && <div className="reader-inline-error" role="status">{feedsError}<button onClick={retryFeeds}>Retry</button></div>}
+          {feedsError && <div className="reader-inline-error" role="status">{feedsError}<Button bare onClick={retryFeeds}>Retry</Button></div>}
           <ReaderSidebar
             feeds={feeds}
             loaded={feedsLoaded}
@@ -670,25 +671,25 @@ export default function Reader() {
       </span>
       <section className="reader-inbox" aria-label="Reader articles" {...inboxRegion} inert={drawerActive ? '' : undefined}>
         <div className="reader-mobile-toolbar">
-          {supportsSubscriptionFilters && <button ref={drawerOpenerRef} className="reader-hamburger" onClick={openDrawer} aria-label="Open subscriptions" aria-expanded={drawerActive} aria-controls="reader-subscriptions" {...openerFocusRecovery}>
+          {supportsSubscriptionFilters && <Button bare ref={drawerOpenerRef} className="reader-hamburger" onClick={openDrawer} aria-label="Open subscriptions" aria-expanded={drawerActive} aria-controls="reader-subscriptions" {...openerFocusRecovery}>
             <span /><span /><span />
-          </button>}
+          </Button>}
           <span className="reader-mobile-title">
             {activeView === 'offline' ? 'Offline articles' : HISTORY_VIEWS.has(activeView) ? `${activeView[0].toUpperCase()}${activeView.slice(1)} articles` : activeFeeds.size > 0 ? `${activeFeeds.size} feed${activeFeeds.size > 1 ? 's' : ''} selected` : 'All Articles'}
           </span>
         </div>
         <div className="reader-view-tabs" role="group" aria-label="Article state">
-          {READER_VIEWS.map(view => <button key={view} type="button" aria-pressed={activeView === view} className={activeView === view ? 'active' : ''} onClick={() => {
+          {READER_VIEWS.map(view => <Button bare key={view} type="button" aria-pressed={activeView === view} className={activeView === view ? 'active' : ''} onClick={() => {
             const params = new URLSearchParams(searchParams);
             if (view === 'all') params.delete('view'); else params.set('view', view);
             setSearchParams(params);
-          }}>{view}</button>)}
-          {activeView !== 'offline' && <button
+          }}>{view}</Button>)}
+          {activeView !== 'offline' && <Button bare
             onClick={() => reloadStream({ pages: Math.max(1, loadedPages.current) })}
             disabled={loading}
-          >Refresh</button>}
+          >Refresh</Button>}
         </div>
-        {errorMessage && <div className="reader-inline-error" role="alert">{errorMessage}<button onClick={retry}>Retry</button></div>}
+        {errorMessage && <div className="reader-inline-error" role="alert">{errorMessage}<Button bare onClick={retry}>Retry</Button></div>}
         {(activeView === 'offline' ? offlineLoading : loading && !articles.length) ? (
           <div className="reader-loading">Loading...</div>
         ) : (
@@ -713,19 +714,19 @@ export default function Reader() {
                 const unreadCount = group.articles.filter(a => !(a.state?.isRead ?? a.isRead)).length;
                 return (
                   <div key={row.id} ref={virtualRows.measureRef(row.id)} className="reader-day-header">
-                    <button className="reader-group-label" onClick={() => toggleGroupCollapse(group.key)} aria-expanded={!isGroupCollapsed}>
+                    <Button bare className="reader-group-label" onClick={() => toggleGroupCollapse(group.key)} aria-expanded={!isGroupCollapsed}>
                       <span aria-hidden="true" className={`reader-group-arrow ${isGroupCollapsed ? 'collapsed' : ''}`}>▾</span>
                       {group.label}
                       <span className="reader-group-count">{group.articles.length}</span>
-                    </button>
+                    </Button>
                     {unreadCount > 0 && (
-                      <button
+                      <Button bare
                         className="reader-mark-group-read"
                         aria-label={`Mark all read in ${group.label}`}
                         onClick={event => handleMarkGroupRead(group.articles, event.currentTarget)}
                       >
                         Mark all read
-                      </button>
+                      </Button>
                     )}
                   </div>
                 );

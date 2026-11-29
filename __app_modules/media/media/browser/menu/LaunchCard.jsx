@@ -2,6 +2,9 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import { DaylightMediaPath } from "../../../../../frontend/src/lib/api.mjs";
 import { isFKBAvailable, launchIntent, scheduleDismissAfterLaunch } from "../../../../../frontend/src/lib/fkb.js";
+import { Button } from '@/lib/ui/Button.jsx';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
+import { ANY_WINDOW_KEY } from './remoteKeys.js';
 import "./LaunchCard.scss";
 
 const LOAD_MS = 3000;
@@ -44,6 +47,11 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
       retryCount,
     });
 
+    // Raw fetch chain kept, not useApiResource/DaylightAPI: the chain is one effect keyed on
+    // status/contentId/retryCount that is never aborted, treats a non-ok schedule or intent
+    // response as "no data" (null) rather than an error, and reads the error body of a failed
+    // POST (code OUTSIDE_SCHEDULE, details.nextWindow) to pick the blocked or error state.
+    // The shared client throws its own error shape, so none of that is provably identical.
     fetch(`/api/v1/content/schedule/${source}`)
       .then(res => res.ok ? res.json() : null)
       .then(scheduleData => {
@@ -132,29 +140,25 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, launch?.contentId, retryCount]);
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      const key = e.key;
-      const isBack = key === 'Escape' || key === 'GamepadSelect';
-      const isSelect = key === 'Enter' || key === ' '
-        || key === 'GamepadA' || key === 'GamepadB'
-        || key === 'GamepadX' || key === 'GamepadY'
-        || key === 'GamepadL1' || key === 'GamepadR1'
-        || key === 'GamepadStart';
+  useHotkey(null, (e) => {
+    const key = e.key;
+    const isBack = key === 'Escape' || key === 'GamepadSelect';
+    const isSelect = key === 'Enter' || key === ' '
+      || key === 'GamepadA' || key === 'GamepadB'
+      || key === 'GamepadX' || key === 'GamepadY'
+      || key === 'GamepadL1' || key === 'GamepadR1'
+      || key === 'GamepadStart';
 
-      if (isBack) {
-        e.preventDefault();
-        onClose?.();
-        return;
-      }
-      if (status === 'blocked' && (isSelect || e.code === 'MediaPlayPause')) {
-        e.preventDefault();
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, status]);
+    if (isBack) {
+      e.preventDefault();
+      onClose?.();
+      return;
+    }
+    if (status === 'blocked' && (isSelect || e.code === 'MediaPlayPause')) {
+      e.preventDefault();
+      onClose?.();
+    }
+  }, ANY_WINDOW_KEY);
 
   const sonicGif = DaylightMediaPath('media/img/ui/sonic-nonono.gif');
 
@@ -185,7 +189,7 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
             {status === 'error' && (
               <div className="launch-card__error">
                 <span>{errorMsg}</span>
-                <button onClick={() => { logger.info('launch.retry', { contentId: launch?.contentId, retryCount: retryCount + 1 }); setStatus('loading'); setErrorMsg(null); setRetryCount(c => c + 1); }}>Retry</button>
+                <Button bare onClick={() => { logger.info('launch.retry', { contentId: launch?.contentId, retryCount: retryCount + 1 }); setStatus('loading'); setErrorMsg(null); setRetryCount(c => c + 1); }}>Retry</Button>
               </div>
             )}
           </div>

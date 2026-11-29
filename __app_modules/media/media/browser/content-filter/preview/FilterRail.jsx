@@ -33,6 +33,7 @@ import {
 import {
   GROUPS, buildMoments, groupCounts, upcoming, nextOfEach, matchesFind, sceneRows, cardOf, selectionKey, levelLines,
 } from './railItems.js';
+import { Button } from '@/lib/ui/Button.jsx';
 import './contentFilterTheme.scss';
 import './FilterRail.scss';
 
@@ -68,7 +69,7 @@ function spanText(m) {
 function MomentRow({ m, sub, time, selected, past, onSelect, testId = 'filter-rail-row' }) {
   return (
     <li>
-      <button
+      <Button bare
         type="button"
         data-testid={testId}
         data-group={m.group}
@@ -82,7 +83,7 @@ function MomentRow({ m, sub, time, selected, past, onSelect, testId = 'filter-ra
           {sub ? <span className="filter-rail__sub">{sub}</span> : null}
         </span>
         <span className="filter-rail__away">{time}</span>
-      </button>
+      </Button>
     </li>
   );
 }
@@ -141,7 +142,7 @@ export default function FilterRail({ position = 0 }) {
             <h3 className="filter-rail__title">Filter preview</h3>
             {snap.title ? <div className="filter-rail__film">{snap.title}</div> : null}
           </div>
-          <button
+          <Button bare
             type="button"
             className="filter-rail__close"
             aria-label="Close preview"
@@ -151,7 +152,7 @@ export default function FilterRail({ position = 0 }) {
             onClick={() => previewStore.close()}
           >
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className={`filter-rail__cert is-${cert.tone}`}>
@@ -162,7 +163,7 @@ export default function FilterRail({ position = 0 }) {
 
       <div className="filter-rail__tabs" role="tablist" aria-label="Rail view">
         {[['review', 'Review'], ['settings', 'Settings']].map(([v, label]) => (
-          <button key={v} type="button" role="tab" aria-selected={tab === v} className={`filter-rail__tab${tab === v ? ' is-selected' : ''}`} onClick={() => switchTab(v)}>{label}</button>
+          <Button bare key={v} type="button" role="tab" aria-selected={tab === v} className={`filter-rail__tab${tab === v ? ' is-selected' : ''}`} onClick={() => switchTab(v)}>{label}</Button>
         ))}
       </div>
 
@@ -175,7 +176,7 @@ export default function FilterRail({ position = 0 }) {
         <div className="filter-rail__body">
           <div className="filter-rail__kinds" role="group" aria-label="Show">
             {GROUPS.map((g) => (
-              <button
+              <Button bare
                 key={g.key}
                 type="button"
                 data-testid="filter-rail-kind"
@@ -187,7 +188,7 @@ export default function FilterRail({ position = 0 }) {
               >
                 <span className="filter-rail__kind-name">{g.name}</span>
                 <span className="filter-rail__kind-count">{counts[g.key]}</span>
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -200,7 +201,7 @@ export default function FilterRail({ position = 0 }) {
               onChange={(e) => setFind(e.target.value)}
             />
             {find ? (
-              <button type="button" className="filter-rail__find-clear" aria-label="Clear find" onClick={() => setFind('')}><CloseIcon /></button>
+              <Button bare type="button" className="filter-rail__find-clear" aria-label="Clear find" onClick={() => setFind('')}><CloseIcon /></Button>
             ) : null}
           </label>
 
@@ -245,7 +246,7 @@ function AllView({ moments, counts, position, last, rowProps }) {
               <span className="filter-rail__main"><span className="filter-rail__label">{rowLabel(last)}</span><span className="filter-rail__sub">{effectChip(last.effect)}</span></span>
               <span className="filter-rail__time">{clock(last.in)}</span>
             </div>
-            <button
+            <Button bare
               type="button"
               className="filter-rail__btn"
               aria-label="Replay last"
@@ -254,7 +255,7 @@ function AllView({ moments, counts, position, last, rowProps }) {
               onClick={() => previewStore.replayLast()}
             >
               Replay
-            </button>
+            </Button>
           </div>
         ) : <p className="filter-rail__empty">Nothing yet. Each moment shows up here as the film reaches it.</p>}
       </section>
@@ -301,7 +302,7 @@ function KindView({ group, moments, count: total, position, showAll, onShowAll, 
             ? 'No words are muted in this film. Profanity, blasphemy and other language are set in Settings.'
             : 'Nothing on screen is blurred in this film. Violence, nudity and sexual content can be set to blur in Settings.'}
         </p>
-        <button type="button" className="filter-rail__btn" onClick={onSettings}>Open settings</button>
+        <Button bare type="button" className="filter-rail__btn" onClick={onSettings}>Open settings</Button>
       </section>
     );
   }
@@ -315,7 +316,7 @@ function KindView({ group, moments, count: total, position, showAll, onShowAll, 
               <MomentRow key={m.key} {...rowProps(m)} sub={subOf(m)} time={clock(m.in)} past={m.in <= position} />
             ))}
           </ul>
-          <button type="button" className="filter-rail__btn is-quiet" onClick={onShowAll}>Show only what is next</button>
+          <Button bare type="button" className="filter-rail__btn is-quiet" onClick={onShowAll}>Show only what is next</Button>
         </>
       ) : (
         <>
@@ -327,7 +328,7 @@ function KindView({ group, moments, count: total, position, showAll, onShowAll, 
               ))}
             </ul>
           ) : <p className="filter-rail__empty">{`No more ${NOUN[group][1]} from here to the end.`}</p>}
-          <button type="button" className="filter-rail__btn is-quiet" onClick={onShowAll}>{`Show all ${total} in film order`}</button>
+          <Button bare type="button" className="filter-rail__btn is-quiet" onClick={onShowAll}>{`Show all ${total} in film order`}</Button>
         </>
       )}
     </section>
@@ -410,9 +411,9 @@ function ScenesView({ scenes, snap, position, rowProps, logger, onSettings }) {
                         {card.status === 'approved' ? 'Card approved' : card.status === 'draft' ? 'Card drafted, not approved' : 'No card yet'}
                       </span>
                       {card.status === 'draft' ? (
-                        <button type="button" className="filter-rail__btn is-small" disabled={busy} onClick={() => approve(m, card.text)}>Approve card</button>
+                        <Button bare type="button" className="filter-rail__btn is-small" disabled={busy} onClick={() => approve(m, card.text)}>Approve card</Button>
                       ) : card.status === 'none' ? (
-                        <button type="button" className="filter-rail__btn is-small" disabled={busy} onClick={() => draft(m)}>Draft card</button>
+                        <Button bare type="button" className="filter-rail__btn is-small" disabled={busy} onClick={() => draft(m)}>Draft card</Button>
                       ) : null}
                     </div>
                     {card.text ? <p className="filter-rail__card-text">{card.text}</p> : null}
@@ -426,7 +427,7 @@ function ScenesView({ scenes, snap, position, rowProps, logger, onSettings }) {
             <p className="filter-rail__empty">
               No scene is skipped or hidden. Choose a flagged scene below to skip or hide it, or set Violence, Nudity or Sexual content to Blackout or Skip in Settings.
             </p>
-            <button type="button" className="filter-rail__btn" onClick={onSettings}>Open settings</button>
+            <Button bare type="button" className="filter-rail__btn" onClick={onSettings}>Open settings</Button>
           </>
         )}
         {error ? <div className="filter-rail__error" role="alert">{error}</div> : null}
@@ -465,9 +466,9 @@ function SelectedBlock({ m, sel, logger }) {
       <div className="filter-rail__selected-head">
         <Glyph effect={effect} />
         <span className="filter-rail__selected-title">{label}</span>
-        <button type="button" className="filter-rail__close is-small" aria-label="Clear selection" onClick={() => previewStore.publish({ selected: null })}>
+        <Button bare type="button" className="filter-rail__close is-small" aria-label="Clear selection" onClick={() => previewStore.publish({ selected: null })}>
           <CloseIcon />
-        </button>
+        </Button>
       </div>
       <p className="filter-rail__selected-when">
         <span className="filter-rail__chip">{effect ? effectChip(effect) : 'Plays'}</span>
@@ -476,16 +477,16 @@ function SelectedBlock({ m, sel, logger }) {
       {lines.map((l) => <p key={l} className="filter-rail__levels">{l}</p>)}
       <p className="filter-rail__note">{effect ? effectSentence(effect) : 'The scene plays. Its own words and moments are still muted or blurred.'}</p>
       <div className="filter-rail__buttons">
-        <button type="button" className="filter-rail__btn" onClick={() => { previewStore.jumpToCue({ in: inSec }); logger.info('filter-rail.jump', { id, again: true }); }}>Jump there</button>
+        <Button bare type="button" className="filter-rail__btn" onClick={() => { previewStore.jumpToCue({ in: inSec }); logger.info('filter-rail.jump', { id, again: true }); }}>Jump there</Button>
         {effect ? (
-          <button
+          <Button bare
             type="button"
             className="filter-rail__btn"
             aria-label="Peek unfiltered"
             onClick={() => { previewStore.peek(id); logger.info('filter-rail.peek', { id }); }}
           >
             Peek unfiltered
-          </button>
+          </Button>
         ) : null}
       </div>
       {effect ? <p className="filter-rail__note">{`Peek plays it once without the filter, from ${PREVIEW_LEAD_SEC} s before, then the filter is back on.`}</p> : null}

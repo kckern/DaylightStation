@@ -54,6 +54,7 @@ vi.mock("../../../../../frontend/src/lib/logging/Logger.js", () => ({
 }));
 
 import { ScopeChips } from "./ScopeChips.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 
 // ContentCombobox registers Mantine's document-level outside listener for
 // the input and dropdown only. Keep the chips deliberately outside those
@@ -69,7 +70,7 @@ function DesktopScopeBoundary({ onOutside }) {
       <input ref={setInputNode} data-testid="desktop-query" defaultValue="Frozen" />
       <div ref={setDropdownNode} data-testid="desktop-dropdown" />
       <ScopeChips />
-      <button type="button" data-testid="true-outside">Outside</button>
+      <Button bare type="button" data-testid="true-outside">Outside</Button>
     </>
   );
 }

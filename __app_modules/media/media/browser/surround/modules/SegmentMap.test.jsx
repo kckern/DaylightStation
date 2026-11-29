@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import * as sass from 'sass-embedded';
+import { DS_TOKENS } from "../../../../../../frontend/src/lib/theme/tokens.mjs";
 import SegmentMap from "./SegmentMap.jsx";
 import { ACCORDION_MS } from "../../../../../../__capabilities/playback/browser/surround-band.mjs";
 import { LABEL_FLOOR_ANCHOR_PX } from "../../../../../../__capabilities/playback/browser/surround-fit.mjs";
@@ -372,13 +373,13 @@ describe('SegmentMap — the band’s shipped design', () => {
     expect(head).toMatch(/transform:\s*translateX\(/);
     // The duration is published rather than literal (review finding I2); the
     // PROPERTY, which is what this spec is about, is unchanged.
-    expect(head).toMatch(/transition:\s*transform var\(--head-ms, 120ms\) linear/);
+    expect(head).toMatch(/transition:\s*transform var\(--head-ms, var\(--ds-motion-fast\)\) linear/);
     expect(head, 'the playhead is back on a pixel-snapped `left`').not.toMatch(/transition:[^;]*\bleft\b/);
 
     const fill = ruleFor('.surround-segment-map__bar-fill');
     expect(fill).toMatch(/transform:\s*scaleX\(/);
     expect(fill).toMatch(/transform-origin:\s*left/);
-    expect(fill).toMatch(/transition:\s*transform 120ms linear/);
+    expect(fill).toMatch(/transition:\s*transform var\(--ds-motion-fast\) linear/);
     expect(fill, 'the fill is back on a pixel-snapped `width`').not.toMatch(/transition:[^;]*\bwidth\b/);
   });
 
@@ -393,10 +394,16 @@ describe('SegmentMap — the band’s shipped design', () => {
   });
 
   it('sweeps the fill on the same ramp as the playhead', () => {
-    withStyles();
+    const css = withStyles();
     const { container } = renderMap({ position: 1450 });
     const fill = container.querySelector('[data-testid="surround-segment-fill"]');
-    expect(window.getComputedStyle(fill).getPropertyValue('transition')).toBe('transform 120ms linear');
+    // jsdom cannot resolve `--ds-motion-fast` (the theme publishes the token at runtime),
+    // so pin the declared value in the compiled rule and the token's own value: together
+    // they are the unchanged 120ms transport tick, the same duration the playhead resolves to.
+    expect(css).toMatch(/\.surround-segment-map__bar-fill\s*\{[^}]*transition:\s*transform var\(--ds-motion-fast\) linear;/);
+    expect(DS_TOKENS.motion.fast).toBe('120ms');
+    expect(DS_TOKENS.motion.fast).toBe(
+      container.querySelector('[data-testid="surround-segment-map"]').style.getPropertyValue('--head-ms'));
   });
 
   it('sets the name on ONE line with an ellipsis — the segment widens instead', () => {

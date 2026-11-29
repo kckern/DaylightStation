@@ -12,6 +12,7 @@ import { dispatchParticipantAction } from '../../../../../frontend/src/compositi
 import { ParticipantLaunchHost } from '../../../../../frontend/src/composition/participants/ParticipantLaunchHost.jsx';
 import {TVActionDialog} from '../../../../../frontend/src/composition/participants/TVActionDialog.jsx';
 import { participantBrowserRegistry } from '../../../../../frontend/src/composition/participants/participantBrowserRegistry.js';
+import { Button } from '@/lib/ui/Button.jsx';
 
 // Lazy load components that may be rendered from the stack
 const Player = lazy(() => import("../playback.mjs").then(m => ({ default: m.default || m.Player })));
@@ -286,7 +287,7 @@ export function MenuStack({ rootMenu, initialFocusUid, playerRef, MENU_TIMEOUT =
 
   if (navigationError) {
     const closeError = closeNavigationError;
-    if (navigationError.kind === 'invalid_participant') return <TVActionDialog role="alert" label="Activity unavailable" onBack={closeError}><p>Activity launch unavailable.</p><button onClick={closeError}>Back</button></TVActionDialog>;
+    if (navigationError.kind === 'invalid_participant') return <TVActionDialog role="alert" label="Activity unavailable" onBack={closeError}><p>Activity launch unavailable.</p><Button bare onClick={closeError}>Back</Button></TVActionDialog>;
     const retry = () => {
       const request = ++navigationGeneration.current;
       pendingNavigation.current = true;
@@ -303,8 +304,8 @@ export function MenuStack({ rootMenu, initialFocusUid, playerRef, MENU_TIMEOUT =
       });
     };
     return <TVActionDialog role="alert" label="Menu error" onBack={closeError}><p>Unable to load menu.</p>
-      <button onClick={retry}>Retry</button>
-      <button onClick={closeError}>Back</button>
+      <Button bare onClick={retry}>Retry</Button>
+      <Button bare onClick={closeError}>Back</Button>
     </TVActionDialog>;
   }
 

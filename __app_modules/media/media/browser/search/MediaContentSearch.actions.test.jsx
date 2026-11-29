@@ -43,6 +43,7 @@ import { MediaContentSearch } from "./MediaContentSearch.jsx";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { createLocalSessionController } from "../session/LocalSessionController.js";
 import { DismissStackProvider } from "@/lib/ui/dismiss/DismissStackProvider.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 
 const leaf = { id: 'plex:697368', title: 'Disclosure Day', source: 'plex', type: 'movie' };
 
@@ -91,7 +92,7 @@ function renderSearch({ onBaseDismiss = vi.fn() } = {}) {
         <LocalSessionContext.Provider value={{ controller }}>
           <MediaContentSearch />
           <div data-testid="outside-surface" />
-          <button data-testid="outside-focus">Outside</button>
+          <Button bare data-testid="outside-focus">Outside</Button>
         </LocalSessionContext.Provider>
       </DismissStackProvider>
     </MantineProvider>

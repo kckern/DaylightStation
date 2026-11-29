@@ -20,6 +20,7 @@ import { describeBusy } from "../cast/castCopy.js";
 import { useDispatch } from "../cast/useDispatch.js";
 import { useHotkey } from "@/lib/hooks/useHotkey.js";
 import { useDismissLayer } from "@/lib/ui/dismiss/useDismissLayer.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./Fleet.scss";
 import { isContainer } from "../../../../../__capabilities/content-catalog/browser/combobox-state.mjs";
 import { rankByHabits } from "../habits/mediaHabits.js";
@@ -170,7 +171,7 @@ export function FleetPlayPicker({ deviceId, onClose, openerRef }) {
             const subtitle = resultSubtitle(row);
             return (
               <li key={id}>
-                <button
+                <Button bare
                   type="button"
                   data-testid={`fleet-play-result-${id}`}
                   className="fleet-play-result"
@@ -189,7 +190,7 @@ export function FleetPlayPicker({ deviceId, onClose, openerRef }) {
                     <span className="fleet-play-result-title">{displayTitle(row)}</span>
                     {subtitle && <span className="fleet-play-result-subtitle">{subtitle}</span>}
                   </span>
-                </button>
+                </Button>
               </li>
             );
           }}

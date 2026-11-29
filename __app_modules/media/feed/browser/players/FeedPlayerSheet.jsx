@@ -3,6 +3,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { useDialogFocus } from '@/lib/ui/dismiss/useDialogFocus.js';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
+import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import { useOverlayFocusReturn } from '@/lib/ui/dismiss/useOverlayFocusReturn.js';
 import { proxyImage, safeImage } from "../Scroll/cards/utils.js";
 import { feedLog } from "../Scroll/feedLog.js";
@@ -12,6 +13,7 @@ import { formatFeedVolume } from './formatVolume.js';
 import { getSeekMax } from './seekRange.js';
 import SpeakerIcon from './SpeakerIcon.jsx';
 import "./FeedPlayerSheet.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 export default function FeedPlayerSheet({ open, onClose, item, playback, openerRef }) {
   const {
@@ -80,16 +82,11 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
     }
   }, [cancelSwipe, onClose]);
 
-  useEffect(() => {
-    if (!active || usesDismissStack) return;
-    const handleEscape = event => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      onClose();
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [active, usesDismissStack, onClose]);
+  useHotkey('escape', () => {
+    if (!active || usesDismissStack) return false;
+    onClose();
+    return undefined;
+  }, { allowModifiers: true, allowRepeat: true });
 
   // --- Seek scrubber ---
   const [scrubTime, setScrubTime] = useState(null);
@@ -186,9 +183,9 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
           </div>
         )}
 
-        <button ref={closeRef} type="button" className="sheet-close" onClick={onClose} aria-label="Close player">
+        <Button bare ref={closeRef} type="button" className="sheet-close" onClick={onClose} aria-label="Close player">
           <UiIcon name="close" size={22} />
-        </button>
+        </Button>
         <div className="sheet-title">
           <div className="sheet-title-text" id="feed-player-sheet-title">{item.title}</div>
         </div>
@@ -237,7 +234,7 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
 
         {/* Transport */}
         <div className="sheet-transport">
-          <button
+          <Button bare
             className="sheet-skip-btn"
             disabled={!seekMax}
             onClick={() => {
@@ -251,15 +248,15 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
               <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z" />
               <text x="12" y="15.5" textAnchor="middle" fontSize="7" fontWeight="700" fill="currentColor">15</text>
             </svg>
-          </button>
-          <button
+          </Button>
+          <Button bare
             className="sheet-play-btn"
             onClick={toggle}
             aria-label={playing ? 'Pause' : 'Play'}
           >
             <UiIcon name={playing ? 'pause' : 'play'} size={28} style={{ color: 'var(--feed-surface-1)' }} />
-          </button>
-          <button
+          </Button>
+          <Button bare
             className="sheet-skip-btn"
             disabled={!seekMax}
             onClick={() => {
@@ -273,28 +270,28 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
               <path d="M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z" />
               <text x="12" y="15.5" textAnchor="middle" fontSize="7" fontWeight="700" fill="currentColor">15</text>
             </svg>
-          </button>
+          </Button>
         </div>
 
         {/* Speed selector */}
         <div className="sheet-speed-row" role="group" aria-label="Playback speed">
           {SPEED_STEPS.map((s) => (
-            <button
+            <Button bare
               key={s}
               className={`sheet-speed-pill${(speed ?? 1) === s ? ' active' : ''}`}
               onClick={() => { feedLog.player('sheet speed', { rate: s }); setSpeed(s); }}
               aria-pressed={(speed ?? 1) === s}
             >
               {s}x
-            </button>
+            </Button>
           ))}
         </div>
 
         {/* Volume (desktop only) */}
         {showVolume && <div className="sheet-volume-row" ref={bindVolume}>
-          <button type="button" className="sheet-volume-icon" onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
+          <Button bare type="button" className="sheet-volume-icon" onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
             <SpeakerIcon volume={volume} muted={muted} size={20} />
-          </button>
+          </Button>
           <input
             type="range"
             className="sheet-volume-slider"
@@ -310,12 +307,12 @@ export default function FeedPlayerSheet({ open, onClose, item, playback, openerR
 
         {/* Resume previous */}
         {pausedMedia && (
-          <button
+          <Button bare
             className="sheet-resume"
             onClick={() => { feedLog.player('sheet resume'); resumePaused(); }}
           >
             ↩ Resume: {pausedMedia.item?.title || 'previous'}
-          </button>
+          </Button>
         )}
       </div>
     </>

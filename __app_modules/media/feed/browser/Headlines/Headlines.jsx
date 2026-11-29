@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { notifications } from '@mantine/notifications';
+import { showFeedToast } from '../feedToasts.jsx';
 import { SourcePanel } from "./SourcePanel.jsx";
 import { DaylightAPI } from "../../../../../frontend/src/lib/api.mjs";
 import { useRefreshableRead } from "../../../../../frontend/src/lib/hooks/useRefreshableRead.js";
@@ -9,6 +9,7 @@ import { useFeedWorkspace } from "../FeedWorkspaceContext.jsx";
 import { buildHeadlineGrid } from "./buildHeadlineGrid.js";
 import "./Headlines.scss";
 import { webLink } from "../../shared/webLink.mjs";
+import { Button } from '@/lib/ui/Button.jsx';
 
 export default function Headlines({ pageId }) {
   const [pages, setPages] = useState({});
@@ -84,7 +85,7 @@ export default function Headlines({ pageId }) {
       const reader = getActiveReaderForEdition();
       if (reader) {
         setFailedHarvest(reader.edition);
-        notifications.show({ color: 'red', title: 'Refresh failed', message: 'Showing the last available edition.' });
+        showFeedToast({ tone: 'error', title: 'Refresh failed', message: 'Showing the last available edition.' });
       }
     } finally {
       setHarvesting(current => {
@@ -153,19 +154,19 @@ export default function Headlines({ pageId }) {
       <header className="headlines-toolbar">
         <div>
           <div className="headlines-view-switcher" role="group" aria-label="Headline view">
-            <button type="button" aria-pressed={view === 'outlets'} className={view === 'outlets' ? 'active' : ''} onClick={() => setView('outlets')}>Outlets</button>
-            <button type="button" aria-pressed={view === 'briefing'} className={view === 'briefing' ? 'active' : ''} onClick={() => setView('briefing')}>Briefing</button>
+            <Button bare type="button" aria-pressed={view === 'outlets'} className={view === 'outlets' ? 'active' : ''} onClick={() => setView('outlets')}>Outlets</Button>
+            <Button bare type="button" aria-pressed={view === 'briefing'} className={view === 'briefing' ? 'active' : ''} onClick={() => setView('briefing')}>Briefing</Button>
           </div>
           {data && <span className="headlines-meta">{Object.keys(sources).length} sources{data.lastHarvest && ` · updated ${formatTime(data.lastHarvest)}`}</span>}
         </div>
-        <button className="headlines-harvest-btn" onClick={triggerHarvestAll} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh all'}</button>
+        <Button bare className="headlines-harvest-btn" onClick={triggerHarvestAll} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh all'}</Button>
       </header>
       {error && (
         <div className="headlines-error" role="alert">
           <span>{error}</span>
-          <button type="button" disabled={loading} onClick={retry}>
+          <Button bare type="button" disabled={loading} onClick={retry}>
             {failedHarvest === edition ? 'Reload stored edition' : 'Retry'}
-          </button>
+          </Button>
         </div>
       )}
       {partialHarvestMessage && <div className="headlines-error" role="status">{partialHarvestMessage}</div>}
@@ -212,9 +213,9 @@ export default function Headlines({ pageId }) {
 function HeadlineStateActions({ item, onAction }) {
   return (
     <div className="headline-state-actions" aria-label={`Actions for ${item.title}`}>
-      <button type="button" aria-pressed={!!item.state?.isSaved} onClick={() => onAction(item, item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? 'Saved' : 'Save'}</button>
-      <button type="button" onClick={() => onAction(item, item.state?.isArchived ? 'unarchive' : 'archive')}>{item.state?.isArchived ? 'Restore' : 'Archive'}</button>
-      <button type="button" onClick={() => onAction(item, item.state?.isRead ? 'unread' : 'read')}>{item.state?.isRead ? 'Mark unread' : 'Mark read'}</button>
+      <Button bare type="button" aria-pressed={!!item.state?.isSaved} onClick={() => onAction(item, item.state?.isSaved ? 'unsave' : 'save')}>{item.state?.isSaved ? 'Saved' : 'Save'}</Button>
+      <Button bare type="button" onClick={() => onAction(item, item.state?.isArchived ? 'unarchive' : 'archive')}>{item.state?.isArchived ? 'Restore' : 'Archive'}</Button>
+      <Button bare type="button" onClick={() => onAction(item, item.state?.isRead ? 'unread' : 'read')}>{item.state?.isRead ? 'Mark unread' : 'Mark read'}</Button>
     </div>
   );
 }

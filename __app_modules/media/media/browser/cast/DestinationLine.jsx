@@ -13,13 +13,14 @@
 // dispatch.destination_changed log line; mounted unchanged by SearchMode's
 // full-screen surface (Task 13) and the container browse header (Task 15).
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Modal } from '@mantine/core';
 import { IconChevronDown } from '@tabler/icons-react';
 import { useCastTarget } from "./useCastTarget.js";
 import { DispatchTargetPicker } from "./DispatchTargetPicker.jsx";
 import { GlobalAimLabel } from "./AimLabel.jsx";
 import { useDismissLayer } from "@/lib/ui/dismiss/useDismissLayer.js";
+import { FormDialog } from "@/lib/ui/FormDialog.jsx";
 import mediaLog from "../logging/mediaLog.js";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./Cast.scss";
 
 // SearchMode is a fixed phone surface at Mantine's modal tier (z-index 200). Mantine portals Modal
@@ -154,7 +155,7 @@ export function DestinationLine({ surface, onInteractionStart, onInteractionEnd,
 
   return (
     <>
-      <button
+      <Button bare
         type="button"
         ref={triggerRef}
         data-testid="destination-line"
@@ -168,8 +169,8 @@ export function DestinationLine({ surface, onInteractionStart, onInteractionEnd,
           <GlobalAimLabel compact />
         </span>
         <IconChevronDown size={16} aria-hidden="true" />
-      </button>
-      <Modal
+      </Button>
+      <FormDialog
         ref={dialogRef}
         opened={open}
         onClose={close}
@@ -188,7 +189,7 @@ export function DestinationLine({ surface, onInteractionStart, onInteractionEnd,
               or the CTA would claim an action it doesn't perform. */}
           <DispatchTargetPicker onComplete={handlePicked} intent="destination" />
         </DestinationInteractionSurface>
-      </Modal>
+      </FormDialog>
     </>
   );
 }

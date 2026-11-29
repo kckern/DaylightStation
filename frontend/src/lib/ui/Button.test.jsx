@@ -109,4 +109,20 @@ describe('Button', () => {
     fireEvent.pointerDown(screen.getByRole('button'), { button: 0, isPrimary: true });
     expect(onClick).not.toHaveBeenCalled();
   });
+
+  it('bare renders only the button: no ds-touch chrome, no label span, type=button, disabled and busy still block', () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<Button bare className="my-chip" onClick={onClick}>Go</Button>);
+    const b = screen.getByRole('button', { name: 'Go' });
+    expect(b.getAttribute('type')).toBe('button');
+    expect(b.className).toBe('ds-bare my-chip');
+    expect(b.querySelector('.ds-touch__label')).toBeNull();
+    expect(b.hasAttribute('data-density')).toBe(false);
+    fireEvent.click(b);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    rerender(<Button bare busy onClick={onClick}>Go</Button>);
+    const busy = screen.getByRole('button', { name: 'Go' });
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+  });
 });

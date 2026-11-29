@@ -6,6 +6,7 @@ import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { formatFeedPlaybackTime } from './formatTime.js';
 import { getSeekMax } from './seekRange.js';
 import "./FeedPlayerMiniBar.scss";
+import { Button } from '@/lib/ui/Button.jsx';
 
 export default function FeedPlayerMiniBar({ item, playback, onOpen, onClose, openerRef }) {
   // All hooks must run before any early return (rules-of-hooks).
@@ -46,7 +47,7 @@ export default function FeedPlayerMiniBar({ item, playback, onOpen, onClose, ope
       onTouchStart={handleBarTouchStart}
       onTouchEnd={handleBarTouchEnd}
     >
-      <button ref={openerRef} type="button" className="feed-mini-bar-open ds-touch-target" onClick={onOpen} aria-label={`Open player: ${item.title}`}>
+      <Button bare ref={openerRef} type="button" className="feed-mini-bar-open ds-touch-target" onClick={onOpen} aria-label={`Open player: ${item.title}`}>
         {thumb && (
           <img
             key={thumb}
@@ -60,42 +61,42 @@ export default function FeedPlayerMiniBar({ item, playback, onOpen, onClose, ope
           <span className="feed-mini-bar-source">{item.meta?.sourceName || item.source}</span>
           <span className="feed-mini-bar-title">{item.title}</span>
         </span>
-      </button>
+      </Button>
       {duration > 0 && (
         <span className="feed-mini-bar-time">
           {formatFeedPlaybackTime(currentTime)} / {formatFeedPlaybackTime(duration)}
         </span>
       )}
-      <button
+      <Button bare
         className="feed-mini-bar-toggle ds-touch-target"
         onClick={(e) => { e.stopPropagation(); toggle?.(); }}
         aria-label={playing ? 'Pause' : 'Play'}
       >
         <UiIcon name={playing ? 'pause' : 'play'} size={18} />
-      </button>
-      <button
+      </Button>
+      <Button bare
         className="feed-mini-bar-speed ds-touch-target"
         onClick={(e) => { e.stopPropagation(); cycleSpeed(); }}
         aria-label={`Playback speed ${speed ?? 1}x`}
       >
         {speed ?? 1}x
-      </button>
-      <button
+      </Button>
+      <Button bare
         className="feed-mini-bar-close ds-touch-target"
         onClick={(e) => { e.stopPropagation(); onClose(); }}
         aria-label="Stop playback"
       >
         &times;
-      </button>
+      </Button>
       {pausedMedia && (
-        <button
+        <Button bare
           className="feed-mini-bar-resume-paused ds-touch-target"
           onClick={(e) => { e.stopPropagation(); resumePaused(); }}
           aria-label={resumeLabel}
           title={resumeLabel}
         >
           ↩ Prev
-        </button>
+        </Button>
       )}
       <div className="feed-mini-bar-progress">
         <div className="feed-mini-bar-progress-fill" ref={progressElRef} />

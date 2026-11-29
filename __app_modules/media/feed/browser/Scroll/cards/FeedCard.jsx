@@ -10,6 +10,7 @@ import FeedPlayer from "../../players/FeedPlayer.jsx";
 import FeedLoadingIndicator from "../../FeedLoadingIndicator.jsx";
 import { INLINE_YOUTUBE_QUALITY, inlineYouTubeDetailPath, useInlineYouTubeDetail } from "../../players/useInlineYouTubeDetail.js";
 import { useFeedPlayer } from "../../players/FeedPlayerContext.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 
 // Info-level logger for image lifecycle (visible in backend session logs)
 function imgLog() { return getLogger().child({ module: 'feed-card-image' }); }
@@ -270,13 +271,13 @@ function GalleryHero({ images, feedItemId, title }) {
 
       {/* Left arrow */}
       {index > 0 && (
-        <button ref={previousArrowRef} className="ds-touch-target" onClick={goPrev} aria-label="Previous image"
-          style={{ ...arrowStyle, left: '6px' }}>‹</button>
+        <Button bare ref={previousArrowRef} className="ds-touch-target" onClick={goPrev} aria-label="Previous image"
+          style={{ ...arrowStyle, left: '6px' }}>‹</Button>
       )}
       {/* Right arrow */}
       {index < count - 1 && (
-        <button ref={nextArrowRef} className="ds-touch-target" onClick={goNext} aria-label="Next image"
-          style={{ ...arrowStyle, right: '6px' }}>›</button>
+        <Button bare ref={nextArrowRef} className="ds-touch-target" onClick={goNext} aria-label="Next image"
+          style={{ ...arrowStyle, right: '6px' }}>›</Button>
       )}
 
       {/* Dot indicators (cap at 10 to avoid clutter) */}
@@ -422,7 +423,7 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
               )}
               {/* Play button overlay */}
               {item.meta?.playable && (
-                <button
+                <Button bare
                   onClick={handlePlay}
                   style={{
                     position: 'absolute',
@@ -443,7 +444,7 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
                   aria-label={playLabel}
                 >
                   <UiIcon name="play" size={20} style={{ color: 'var(--feed-pure-white)' }} />
-                </button>
+                </Button>
               )}
             </>
           )}
@@ -497,7 +498,7 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
           </div>
           {/* Archive button overlay — mobile also supports swipe-left. */}
           {onDismiss && (
-            <button
+            <Button bare
               className="ds-touch-target"
               onClick={(e) => { e.stopPropagation(); onDismiss(item); }}
               style={{
@@ -523,7 +524,7 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
               aria-label={archiveLabel}
             >
               ✕
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -589,7 +590,7 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
             paddingTop: '0.3rem',
             borderTop: '1px solid color-mix(in srgb, var(--feed-pure-white) 5%, transparent)',
           }}>
-            {item.meta?.playable && <button
+            {item.meta?.playable && <Button bare
               type="button"
               className="ds-touch-target"
               onClick={handlePlay}
@@ -608,8 +609,8 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
               aria-label={playLabel}
             >
               <UiIcon name="play" size={14} /> <span>Play</span>
-            </button>}
-            {onDismiss && <button
+            </Button>}
+            {onDismiss && <Button bare
               type="button"
               className="ds-touch-target"
               onClick={(e) => { e.stopPropagation(); onDismiss(item); }}
@@ -628,7 +629,7 @@ export default function FeedCard({ item, onDismiss, onPlay }) {
               aria-label={archiveLabel}
             >
               ✕ <span>Archive</span>
-            </button>}
+            </Button>}
           </div>
         )}
       </div>

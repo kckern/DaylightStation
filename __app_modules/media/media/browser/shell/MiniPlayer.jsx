@@ -32,6 +32,7 @@ import { heldForFileRepair } from "../cast/castCopy.js";
 import { miniBarVisible } from "./nowPlayingModel.js";
 import { stopLocalSession } from "./handleStop.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
+import { Button } from '@/lib/ui/Button.jsx';
 import "./NowPlaying.scss";
 import "./SessionControls.scss";
 
@@ -163,7 +164,7 @@ export function MiniPlayer() {
         </div>
       )}
       {showVideoDock ? (
-        <button
+        <Button bare
           type="button"
           data-testid="mini-player-video-dock"
           className="mini-player-video-dock"
@@ -175,13 +176,13 @@ export function MiniPlayer() {
             className={`mini-player-video-dock-host${displayItem.thumbnail ? ' mini-player-video-dock-host--poster' : ''}`}
             style={displayItem.thumbnail ? { backgroundImage: `url("${displayItem.thumbnail}")` } : undefined}
           />
-        </button>
+        </Button>
       ) : (
         displayItem.thumbnail && (
           <img className="mini-player-thumb" src={displayItem.thumbnail} alt="" loading="lazy" />
         )
       )}
-      <button
+      <Button bare
         type="button"
         data-testid="mini-player-open-nowplaying"
         className="mini-player-title"
@@ -205,9 +206,9 @@ export function MiniPlayer() {
           </>
         )}
         <SleepTimeLeft sleep={sleepLeft} />
-      </button>
+      </Button>
       <div className="mini-player-controls">
-        <button
+        <Button bare
           type="button"
           data-testid="mini-toggle"
           className={`np-icon-btn np-icon-btn--primary${isPlaying ? '' : ' mini-resume'}`}
@@ -217,8 +218,8 @@ export function MiniPlayer() {
           {isPlaying
             ? <IconPlayerPauseFilled size={20} />
             : <><IconPlayerPlayFilled size={18} /><span className="mini-resume-label">{toggleLabel}</span></>}
-        </button>
-        <button
+        </Button>
+        <Button bare
           type="button"
           data-testid="mini-next"
           // Nowhere to go: a phone hides it (MediaShell.scss) so the title keeps its width.
@@ -228,8 +229,8 @@ export function MiniPlayer() {
           onClick={() => transport.skipNext?.()}
         >
           <IconPlayerSkipForwardFilled size={18} />
-        </button>
-        <button
+        </Button>
+        <Button bare
           type="button"
           data-testid="mini-stop"
           className="np-icon-btn"
@@ -238,7 +239,7 @@ export function MiniPlayer() {
           onClick={event => guardStop((opts) => stopLocalSession(controller, { outcomes, opts }), event.currentTarget)}
         >
           <IconPlayerStopFilled size={18} />
-        </button>
+        </Button>
         {/* Fling: the same item on a screen, one step (only while it plays here). */}
         <FlingButton position="top-end" />
         {/* RQ-STEER-13: Pause all / Stop all / Resume all on the handle. */}
