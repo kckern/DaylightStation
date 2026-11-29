@@ -167,6 +167,9 @@ export class BankReadModel {
     return {
       mode: cfg.mode, valid: r.valid, errors: r.errors, defaultsUsed: r.defaultsUsed,
       kids,
+      // Every child in the household, with or without coins yet: who a grown-up
+      // can record cash for or give time to.
+      roster: people.map((p) => ({ person: p, name: this.#people.profile(p)?.name || p })),
       approvals: this.#money.approvals('pending'),
       reserveUsd: this.#money.reserveUsd(),
       openCertificates: Object.values(this.#money.instruments()).filter((i) => i.kind === 'certificate' && i.state === 'issued'),

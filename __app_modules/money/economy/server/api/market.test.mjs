@@ -53,6 +53,8 @@ describe('market API', () => {
     t.intents.onMatched({ userId: 'mom' }); await flush();
     const ov = await t.http.get(`/m/parent/overview?parentIntentId=${p}`).expect(200);
     expect(ov.body.valid).toBe(true);
+    // Every child, including one with no coins yet; never a parent.
+    expect(ov.body.roster.map((r) => r.person)).toEqual(['k1', 'k2']);
     await t.http.post('/m/parent/switches').send({ parentIntentId: p, spending_paused: true }).expect(200);
     const q = await t.http.post('/m/intents').send({ owner: 'k1', action: 'purchase', offer: 'block', currency: 'silver' });
     expect(q.status).toBe(409);
