@@ -1,0 +1,69 @@
+// The standalone game page: a dark, full-bleed start card, then the console
+// portaled full screen (EmulatorConsole.scss .fitness-emulator-fullscreen).
+.game-standalone-page {
+  min-height: 100dvh;
+  background: #000;
+  color: #eee;
+  font-family: 'Roboto Condensed', system-ui, sans-serif;
+}
+
+.game-standalone {
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  text-align: center;
+
+  &__cover {
+    max-width: min(60vw, 320px);
+    max-height: 45dvh;
+    object-fit: contain;
+    border-radius: 6px;
+  }
+
+  &__title { margin: 0; font-size: 1.6rem; }
+  &__who, &__hint { margin: 0; opacity: 0.7; font-size: 0.95rem; }
+
+  &__play, button {
+    min-width: 10rem;
+    padding: 0.8rem 2rem;
+    font-size: 1.3rem;
+    border: 0;
+    border-radius: 999px;
+    background: #f5c542;
+    color: #111;
+    cursor: pointer;
+  }
+
+  @media (orientation: landscape) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    &__cover { max-height: 70dvh; }
+  }
+}
+
+// Landscape-first: the console fills the screen; a phone held upright is
+// asked to turn rather than shown a sliver.
+.game-standalone-fullscreen {
+  touch-action: none;
+  @media (orientation: portrait) and (max-width: 700px) {
+    &::after {
+      content: 'Turn the phone sideways';
+      position: fixed;
+      left: 50%;
+      bottom: 1.5rem;
+      transform: translateX(-50%);
+      padding: 0.4rem 1rem;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.7);
+      color: #fff;
+      font: 0.9rem 'Roboto Condensed', system-ui, sans-serif;
+      pointer-events: none;
+      z-index: 2001;
+    }
+  }
+}
