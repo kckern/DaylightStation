@@ -36,7 +36,10 @@ function fixture(t, files) {
     numPendingTests: 0,
     testResults: entries.map(([file, status]) => ({ name: join(root, file), status, assertionResults: [] })),
   }));
-  const run = (...args) => spawnSync(process.execPath, [join(root, 'scripts/gate-vitest.mjs'), ...args], { cwd: root, encoding: 'utf8' });
+  // The gate's own settings are not inherited: the nightly sets GATE_COVERAGE=1, and the copied gate
+  // (in a temp dir with no node_modules) must not try to load the coverage merger (nightly, 2026-11-29).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GATE_')));
+  const run = (...args) => spawnSync(process.execPath, [join(root, 'scripts/gate-vitest.mjs'), ...args], { cwd: root, encoding: 'utf8', env });
   const baseline = () => readFileSync(join(root, 'scripts/audit-baseline.vitest.txt'), 'utf8');
   const childStarted = () => existsSync(join(root, 'child-started'));
   return { report, run, baseline, childStarted };

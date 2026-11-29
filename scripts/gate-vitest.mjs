@@ -499,7 +499,8 @@ if (fromReport && !update) {
   process.exit(2);
 }
 const { report, failed } = fromReport ? reportFromDisk(files) : runVitest(files);
-if (COVERAGE) {
+// A baseline refresh from the saved report measures nothing: coverage belongs to the run that wrote it.
+if (COVERAGE && !fromReport) {
   const coverage = await writeCoverageAreas();
   console.log(coverage
     ? `gate-vitest: coverage ${coverage.linesPct}% of lines over ${Object.keys(coverage.areas).length} areas -> ${path.relative(ROOT, COVERAGE_AREAS)}`
