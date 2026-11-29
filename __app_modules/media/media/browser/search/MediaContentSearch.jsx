@@ -247,7 +247,13 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
             viaRef.current = e.key === 'Enter' ? 'enter' : 'tap';
           }}
           onPointerDownCapture={() => { viaRef.current = 'tap'; }}
-          onInputCapture={(e) => { if (e.target?.tagName === 'INPUT') setBoxText(e.target.value ?? ''); }}
+          // The words for the link lookup are read in the BUBBLE phase, after
+          // the box's own onChange. Never onInputCapture: a state change there
+          // flushes (a microtask between capture and bubble on a real
+          // keystroke) and re-renders the controlled box with its old value
+          // before its onChange runs, so React sees no change and the key is
+          // lost — "silly" typed left "l" in the box (2026-11-28).
+          onInput={(e) => { if (e.target?.tagName === 'INPUT') setBoxText(e.target.value ?? ''); }}
         >
           <ContentCombobox
             inputRef={inputRef}
