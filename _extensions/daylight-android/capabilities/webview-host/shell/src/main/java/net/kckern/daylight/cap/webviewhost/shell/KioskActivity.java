@@ -53,11 +53,10 @@ public class KioskActivity extends Activity implements KioskHost {
         // Nothing is shown over a lock screen here. Whether this device does is its
         // device file's decision, which the controller passes on (showWhenLocked below).
         showFallback("Starting up…");
-        try {
-            startForegroundService(new Intent().setClassName(this, SHELL_SERVICE));
-        } catch (Exception e) {
-            showFallback("Could not start: " + e.getMessage());
-        }
+        // A foreground start only where the service goes foreground (a kiosk). On an
+        // on-demand device (phone, game tablet) the service never calls startForeground(),
+        // and Android kills the app ten seconds after a foreground start.
+        if (!net.kckern.daylight.shellkit.ShellStart.ensure(this)) showFallback("Could not start the app.");
         ShellComponents.publish(COMPONENT, this);
     }
 
