@@ -185,9 +185,18 @@ final class PayloadMedia {
     }
 
     /** {@code held}: the content id the target's player holds, so a playlist follows the item the screen is on. */
-    String shareStatus(String jobId, String held, long waitMs) throws Exception {
+    String shareStatus(String jobId, String held, long waitMs) throws Exception { return shareStatus(jobId, held, -1, "", waitMs); }
+
+    /**
+     * As above, for a playlist followed by the screen's session: {@code heldIndex} is the item's
+     * {@code currentItem.share.playlist.index} (-1 unknown), {@code heldContentId} the video's own id the screen shows
+     * ("" unknown). {@code held} is the legacy id, for an older payload.
+     */
+    String shareStatus(String jobId, String held, int heldIndex, String heldContentId, long waitMs) throws Exception {
         JSONObject req = new JSONObject().put("op", "share-status").put("jobId", jobId);
         if (held != null && !held.isEmpty()) req.put("held", held);
+        if (heldIndex >= 0) req.put("heldIndex", heldIndex);
+        if (heldContentId != null && !heldContentId.isEmpty()) req.put("heldContentId", heldContentId);
         return port.call(req.toString(), waitMs);
     }
 

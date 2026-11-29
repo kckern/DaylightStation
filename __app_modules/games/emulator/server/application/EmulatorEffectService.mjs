@@ -59,10 +59,16 @@ function normalizeStep(step) {
 /**
  * Normalize the registry YAML. Invalid effects and steps are dropped with a
  * warning so a typo never runs half an effect.
- * @returns {{ minIntervalMs:number, effects: Map<string, object> }}
+ * `screens` lists the declared fleet screens (devices.yml ids) allowed to run
+ * effects at all. Absent or empty means none may: effects drive real lights,
+ * so a registry without the list is closed, not open.
+ * @returns {{ minIntervalMs:number, effects: Map<string, object>, screens: string[] }}
  */
 export function normalizeEffectRegistry(raw, logger = NOOP_LOGGER) {
   const effects = new Map();
+  const screens = (Array.isArray(raw?.screens) ? raw.screens : [])
+    .filter((id) => typeof id === 'string' && id.trim())
+    .map((id) => id.trim());
   const minIntervalMs = Number.isFinite(raw?.min_interval_ms) && raw.min_interval_ms >= 0
     ? raw.min_interval_ms : DEFAULT_MIN_INTERVAL_MS;
   for (const [id, def] of Object.entries(raw?.effects ?? {})) {
@@ -94,7 +100,7 @@ export function normalizeEffectRegistry(raw, logger = NOOP_LOGGER) {
       maxMs: (Number.isFinite(def.max_seconds) && def.max_seconds > 0 ? def.max_seconds : DEFAULT_MAX_SECONDS) * 1000,
     });
   }
-  return { minIntervalMs, effects };
+  return { minIntervalMs, effects, screens };
 }
 
 export class EmulatorEffectService {
@@ -327,6 +333,11 @@ export class EmulatorEffectService {
   }
 
   /** Current phase of every effect that has been touched (for diagnostics). */
+  /** The fleet screens effects.yml lets run effects (read per call: edits apply live). */
+  allowedScreens() {
+    return this.#registry().screens;
+  }
+
   getStatus() {
     return Object.fromEntries([...this.#state].map(([id, s]) => [id, { applied: s.applied, desired: s.desired, game: s.game }]));
   }

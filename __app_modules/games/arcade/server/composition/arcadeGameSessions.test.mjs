@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -21,10 +21,18 @@ const metered = {
 };
 const notMetered = { content_control: { provider: 'fully-kiosk', host: '10.20.30.8', port: 2323 } };
 
+// An ADB link to a kiosk that never answers: what an unreachable device looks
+// like, and no real `adb` process is spawned against the fixture hosts.
+const stalledAdbCalls = [];
+const stalledAdb = (target) => {
+  const pending = (command) => { stalledAdbCalls.push([target.host, command]); return new Promise(() => {}); };
+  return { connect: pending, shell: pending, shellArgv: pending, amStart: pending, isProcessRunning: pending };
+};
+
 const build = (devices, over = {}) => createArcadeGameSessionTracking({
   devicesConfig: { devices }, gamesConfig, configService, eventBus: { broadcast() {} },
   httpClient, scheduler: { after: () => () => {} }, now: () => new Date().toISOString(),
-  logger: quiet, ...over,
+  createAdbAdapter: stalledAdb, logger: quiet, ...over,
 });
 
 describe('arcade-game-session wiring is opt-in per device', () => {
@@ -96,7 +104,13 @@ describe('arcade-game-session wiring is opt-in per device', () => {
   it('starts and stops every tracker it built', async () => {
     const r = build({ 'livingroom-tv': metered, 'other-tv': metered });
     expect(r.trackers).toHaveLength(2);
+    stalledAdbCalls.length = 0;
+    // Boot awaits start(); a kiosk whose ADB never answers must not hold it.
     await r.start();
+    // The device-log read did go out, and is still waiting on the dead link.
+    await vi.waitFor(() => expect(stalledAdbCalls.length).toBeGreaterThan(0));
+    const unsettled = Symbol('unsettled');
+    expect(await Promise.race([r.deviceReconciliation.then(() => 'settled'), Promise.resolve(unsettled)])).toBe(unsettled);
     expect(r.trackers.every((t) => t.isRunning)).toBe(true);
     r.stop();
     expect(r.trackers.some((t) => t.isRunning)).toBe(false);

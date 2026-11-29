@@ -75,6 +75,18 @@ final class ScreenShareHint {
         }
     }
 
+    /**
+     * The key a remote item's hint is kept under: a single share's legacy id ("share:<job>"), whether the screen shows it
+     * under that id or under the video's own id with the share as metadata; any other item its own id.
+     */
+    static String keyOf(ScreenSnapshot.Entry e) {
+        ShareRef s = e.shareOf();
+        return s != null && !s.playlist() && !s.jobId.isEmpty() ? "share:" + s.jobId : e.contentId;
+    }
+
+    /** The hint for a remote item (keyOf), or null. */
+    static ScreenShareHint of(ScreenSnapshot.Entry e) { return e == null ? null : of(keyOf(e)); }
+
     /** The by-line of a remote item: what the snapshot says ("channel · Provider"), else the hand-off's, else the screen's name. */
     static String byline(ScreenSnapshot.Entry e, String screenName) {
         // An item of a playlist names its playlist and its place: "3 of 24 \u00b7 Piano lessons".
@@ -86,13 +98,13 @@ final class ScreenShareHint {
             String p = providerName(e.provider);
             return p.isEmpty() ? e.channel : e.channel + " \u00b7 " + p;
         }
-        ScreenShareHint h = of(e.contentId);
+        ScreenShareHint h = of(e);
         return h != null && !h.byline.isEmpty() ? h.byline : screenName;
     }
 
     /** The cover: this phone's own preview art for its share (the snapshot's route may not serve it yet), else the snapshot's. */
     static String art(ScreenSnapshot.Entry e) {
-        ScreenShareHint h = of(e.contentId);
+        ScreenShareHint h = of(e);
         return h != null && !h.art.isEmpty() ? h.art : e.thumbnail;
     }
 

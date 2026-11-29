@@ -28,7 +28,7 @@ test('the phone is a personal build that lists quick-input and car-actions', () 
     'media-service', 'android-auto', 'quick-input', 'car-actions']);
 });
 
-test('the phone asks for exactly these sixteen permissions', () => {
+test('the phone asks for exactly these seventeen permissions', () => {
   const names = new Set([...BASE.map((p) => `android.permission.${p}`), ...permissionsFor(phone, capabilities).map((p) => p.name),
     ...(phone.permissions || [])]);
   assert.deepEqual([...names].sort(), [
@@ -42,6 +42,8 @@ test('the phone asks for exactly these sixteen permissions', () => {
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.FOREGROUND_SERVICE_MICROPHONE',
     'android.permission.INTERNET',
+    // One-tap actions: a game's shortcut ends another game's RetroArch first (GameLaunchActivity). A normal permission.
+    'android.permission.KILL_BACKGROUND_PROCESSES',
     'android.permission.MODIFY_AUDIO_SETTINGS',
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.RECEIVE_BOOT_COMPLETED',
@@ -178,10 +180,11 @@ test('the car screen added one exported gate, its closed car service, three clos
   assert.ok(capabilities['car-actions'].requires.includes('quick-input'));
 });
 
-test('a pinned media shortcut is recorded through one closed receiver, and one-tap-actions exports only its tiles', () => {
+test('a pinned media shortcut is recorded through one closed receiver, a game shortcut lands on one closed activity, and one-tap-actions exports only its tiles', () => {
   const own = Object.entries(EXPECTED_COMPONENTS).filter(([key]) => key.includes('.cap.onetap.'));
   assert.deepEqual(own.filter(([, row]) => !row.exported).map(([key, row]) => `${key} permission=${row.permission}`),
-    ['receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver permission=null']);
+    ['receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver permission=null',
+      'activity net.kckern.daylight.cap.onetap.shell.GameLaunchActivity permission=null']);
   assert.equal(own.filter(([, row]) => row.exported).length, 4);
 });
 

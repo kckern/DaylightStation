@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compose and activity-compose bring androidx libraries whose manifests would add three things
+     to every APK that carries this module. None is used, and each would change what the app
+     declares or does at start, so all three are removed here (2026-11-28, the AGP 8 + Compose
+     change; checked against the phone APK's merged manifest before and after):
+     - androidx.core's DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION: only ContextCompat.registerReceiver
+       with RECEIVER_NOT_EXPORTED uses it, and nothing in the app calls that (read from the dex).
+     - androidx.startup's InitializationProvider, which would start EmojiCompat (a downloadable
+       font fetch), ProcessLifecycleOwner and the profile installer in every process start.
+       Compose text works without EmojiCompat; nothing uses ProcessLifecycleOwner.
+     - androidx.profileinstaller's ProfileInstallReceiver: exported (guarded by DUMP), for
+       baseline profiles, which a debug build ignores and no build here ships.
+     The phone's exported components and permissions are an exact list (MergedManifestCheck,
+     tools/verify-build.mjs); without these lines both fail. Lint sees only this module's
+     compile classpath, where those classes are not (MissingClass). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <permission
+        android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
+    <uses-permission
+        android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        tools:node="remove" />
+    <application>
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+    </application>
+</manifest>

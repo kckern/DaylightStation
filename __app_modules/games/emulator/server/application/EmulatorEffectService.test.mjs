@@ -50,6 +50,12 @@ function harness(registry = REGISTRY, { stateRepository = null, startAt = 1_000_
 }
 
 describe('normalizeEffectRegistry', () => {
+  // Effects drive real lights: no `screens:` list means no screen may run one.
+  it('reads the screens allowed to run effects, closed when absent', () => {
+    expect(normalizeEffectRegistry({ effects: {} }).screens).toEqual([]);
+    expect(normalizeEffectRegistry({ screens: [' garage-tv ', '', 3], effects: {} }).screens).toEqual(['garage-tv']);
+  });
+
   it('drops effects with an unknown step kind or a bad entity', () => {
     const warn = vi.fn();
     const { effects } = normalizeEffectRegistry({

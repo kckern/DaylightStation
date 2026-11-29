@@ -140,7 +140,18 @@ public class ShareSenderTest {
         final List<String> log = new ArrayList<>();
         @Override public void remember(String owner, String destinationId) { log.add("remember " + destinationId); }
         @Override public void handoff(String jobId, String target) { log.add("handoff " + jobId + " " + target); }
+        @Override public void handoff(String jobId, String target, String contentId) {
+            log.add("handoff " + jobId + " " + target + (contentId == null ? "" : " " + contentId));
+        }
         @Override public void toast(String words) { log.add("toast " + words); }
+    }
+
+    @Test public void theHandOffCarriesTheSharesOwnContentId() {
+        String key = ShareSender.key("owner", "https://youtu.be/own");
+        assertTrue(ShareSender.begin(key));
+        Fx fx = new Fx();
+        ShareSender.complete(key, sent().withContent("youtube:own"), "owner", "share-screen-a", "Screen A", true, fx);
+        assertTrue(fx.log.toString(), fx.log.contains("handoff s0123456789ab screen-a youtube:own"));
     }
 
     private static ShareSender.Result sent() { return new ShareSender.Result(ShareSender.Outcome.SENT, "s0123456789ab", "screen-a", null); }

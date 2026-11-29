@@ -36,6 +36,20 @@ public class ShareHandoffTest {
         assertNull(ShareHandoff.extras("s0123456789ab", "Screen A", null, null, null, 0));
     }
 
+    @Test public void carriesTheSharesOwnContentIdAndNeverALegacyOne() {
+        Map<String, Object> extras = ShareHandoff.extras("s0123456789ab", "screen-a", null, null, null, 0, "youtube:qr0f6t2UbOo");
+        assertEquals("youtube:qr0f6t2UbOo", extras.get(ShareHandoff.EXTRA_SHARE_CONTENT_ID));
+        assertEquals("youtube:list/PLabc", ShareHandoff.extras("pl-1a2b3c4d", "screen-a", null, null, null, 0, "youtube:list/PLabc")
+                .get(ShareHandoff.EXTRA_SHARE_CONTENT_ID));
+        assertFalse(ShareHandoff.extras("s0123456789ab", "screen-a", null, null, null, 0, "share:s0123456789ab")
+                .containsKey(ShareHandoff.EXTRA_SHARE_CONTENT_ID));
+        assertFalse(ShareHandoff.extras("s0123456789ab", "screen-a", null, null, null, 0, "javascript:alert(1)")
+                .containsKey(ShareHandoff.EXTRA_SHARE_CONTENT_ID));
+        assertFalse("an older server names none", ShareHandoff.extras("s0123456789ab", "screen-a", null, null, null, 0)
+                .containsKey(ShareHandoff.EXTRA_SHARE_CONTENT_ID));
+        assertTrue(ShareHandoff.EXTRA_SHARE_CONTENT_ID.startsWith("net.kckern.daylight."));
+    }
+
     @Test public void theExtrasAreNamespaced() {
         assertTrue(ShareHandoff.EXTRA_SHARE_JOB.startsWith("net.kckern.daylight."));
         assertEquals("net.kckern.daylight.cap.mediaservice.shell.NowPlayingActivity", ShareHandoff.NOW_PLAYING);

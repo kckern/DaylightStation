@@ -218,9 +218,19 @@ final class Starting {
     /** As above; {@code reloaded}: the service answered this tap and the player changed since (reloadedSinceAnswer). */
     boolean landed(String currentId, String listId, boolean request, boolean changedSinceTap,
                    boolean nameMatches, boolean playingAWhile, boolean reloaded) {
+        return landed(currentId, listId, request, changedSinceTap, nameMatches, playingAWhile, reloaded, null);
+    }
+
+    /**
+     * As above; {@code heldShare}: the share the player's current item carries as metadata (a screen's
+     * {@code currentItem.share}), or null. A share lands only as that very share (ShareMatch): the video's own id
+     * with this share's metadata, or its legacy id; never the same video played from a menu.
+     */
+    boolean landed(String currentId, String listId, boolean request, boolean changedSinceTap,
+                   boolean nameMatches, boolean playingAWhile, boolean reloaded, ShareRef heldShare) {
         if (request) return false;
         // A shared video lands only as that very item (never "something is playing").
-        if (isShare()) return currentId != null && !currentId.isEmpty() && !suppresses(currentId);
+        if (isShare()) return currentId != null && !currentId.isEmpty() && holdsShare(currentId, heldShare);
         if (reloaded && currentId != null && !currentId.isEmpty()) return true;
         if (currentId != null && !currentId.isEmpty() && !suppresses(currentId)) return true;
         if (listId != null && !listId.isEmpty() && mediaId.startsWith("c:") && !suppresses(listId)) return true;
@@ -334,6 +344,15 @@ final class Starting {
     }
 
     boolean isShare() { return tappedId().startsWith("share:"); }
+
+    /** What says a player holds this share (its job or playlist and its own id); null: the legacy id alone (suppresses). */
+    ShareMatch shareMatch;
+
+    /** Whether {@code id} (with the share its metadata names, or null) is this share. */
+    boolean holdsShare(String id, ShareRef heldShare) {
+        if (shareMatch != null) return shareMatch.holds(id, heldShare);
+        return !suppresses(id);
+    }
 
     /** What a share is doing now ("Fetching 40%"), shown in place of the generic line. */
     void live(String line) { live = line == null ? "" : line; }

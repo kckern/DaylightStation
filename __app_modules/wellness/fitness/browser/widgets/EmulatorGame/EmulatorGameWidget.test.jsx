@@ -184,7 +184,7 @@ describe('EmulatorGameWidget arcade shell', () => {
     await waitFor(() => expect(screen.getByLabelText('Example Quest')).toBeTruthy());
     expect(screen.queryByTestId('console')).toBeNull();
     expect(window.__emulatorCapturingGamepad).toBeFalsy(); // arcade keeps the pad
-    expect(api).toHaveBeenCalledWith('api/v1/emulator/library');
+    expect(api).toHaveBeenCalledWith('api/v1/emulator/library', {}, 'GET', expect.anything());
   });
 
   it('launches a no-save game on tap: open gate, controls, no persistence, pad captured', async () => {

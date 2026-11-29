@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, createHmac } from 'node:crypto';
 import { FilesystemEmulatorCheckpointRepository } from '../adapters/FilesystemEmulatorCheckpointRepository.mjs';
 import { EmulatorCheckpointService } from '../application/EmulatorCheckpointService.mjs';
 import path from 'node:path';
@@ -12,14 +12,22 @@ import { buildCatalog, resolveGameRules } from "../application/EmulatorCatalog.m
 import { createEmulatorRouter } from "../api/emulator.mjs";
 import { EmulatorEffectService } from "../application/EmulatorEffectService.mjs";
 import { FilesystemEmulatorEffectStateRepository } from "../adapters/FilesystemEmulatorEffectStateRepository.mjs";
+import { EmulatorAccessPolicy, createPlayerVerification } from "../application/EmulatorAccessPolicy.mjs";
+import { createRomTickets } from "../application/romTickets.mjs";
+import { FilesystemEmulatorVerifiedPlayersRepository } from "../adapters/FilesystemEmulatorVerifiedPlayersRepository.mjs";
+
+// The house fingerprint reader's matched scans (identityRelay rebroadcasts them).
+const IDENTITY_TOPIC = 'fitness.identity.detected';
 
 /**
  * @param {object} deps
  * @param {object} [deps.haGateway]     Home Assistant gateway for registry effects (lights, scenes).
  * @param {object} [deps.lightingHold]  { hold, release } — the fitness zone LED controller, so a
  *                                      game effect owns the garage strips while it is entered.
+ * @param {string} [deps.ticketSecret]  stable secret for ROM tickets (the auth JWT secret);
+ *                                      absent = a per-process one (tickets die on restart).
  */
-export function createEmulatorRuntime({configService,rootLogger,eventBus,haGateway = null,lightingHold = null}) {
+export function createEmulatorRuntime({configService,rootLogger,eventBus,haGateway = null,lightingHold = null,ticketSecret = null}) {
     const emulationDir = path.join(configService.getMediaDir(), 'emulation');
     const engineDir = path.join(emulationDir, '_engine');
     const emuLogger = rootLogger.child({ module: 'emulator-api' });
@@ -51,7 +59,42 @@ export function createEmulatorRuntime({configService,rootLogger,eventBus,haGatew
       stateRepository: new FilesystemEmulatorEffectStateRepository({ emulationDir }),
     });
     effectService.resume();
+
+    // Who may fetch ROMs, run effects and touch saves (EmulatorAccessPolicy).
+    const accessLogger = rootLogger.child({ module: 'emulator-access' });
+    const verification = createPlayerVerification({
+      store: new FilesystemEmulatorVerifiedPlayersRepository({ emulationDir }),
+      logger: accessLogger,
+    });
+    if (typeof eventBus?.subscribe === 'function') {
+      eventBus.subscribe(IDENTITY_TOPIC, (payload) => {
+        if (payload?.matched === true && payload.userId) {
+          verification.recordScan(payload.userId);
+          accessLogger.debug('emulator.access.player_verified', { user: payload.userId });
+        }
+      });
+    } else {
+      accessLogger.warn('emulator.access.no_identity_feed', {});
+    }
+    const access = new EmulatorAccessPolicy({
+      verification,
+      effectScreens: () => effectService.allowedScreens(),
+      identityScreens: () => loadConfig().settings?.identityScreens ?? [],
+      logger: accessLogger,
+    });
+    let secret = ticketSecret;
+    if (!secret) {
+      accessLogger.warn('emulator.access.ticket_secret_missing', { effect: 'rom tickets end at restart' });
+      secret = randomBytes(32);
+    } else {
+      // Derived, so the auth secret itself never signs anything but sessions.
+      secret = createHash('sha256').update(`daylight-emulator-rom-tickets:${secret}`).digest();
+    }
+    const romTickets = createRomTickets({ sign: (text) => createHmac('sha256', secret).update(text).digest('base64url') });
+
     const router = createEmulatorRouter({
+      access,
+      romTickets,
       effectService,
       logger: emuLogger,
       emulatorResources,

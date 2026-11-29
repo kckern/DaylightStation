@@ -4,7 +4,7 @@ apply plugin: 'com.android.library'
 
 android {
     namespace 'net.kckern.daylight.core.testing'
-    compileSdk 33
+    compileSdk rootProject.ext.compileSdk
     defaultConfig { minSdk 26 }
     buildFeatures { buildConfig false }
     compileOptions {

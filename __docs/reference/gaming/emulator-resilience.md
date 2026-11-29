@@ -13,6 +13,94 @@ inject `contentServices.contentCatalog`, not the underlying content registry.
 `LaunchService` validates this contract during construction so a wiring error
 fails at boot instead of leaving the arcade on a permanent Loading screen.
 
+## Player and host
+
+A web game page has three layers:
+
+1. `EmulatorConsole` (`games/emulator/browser/EmulatorConsole.jsx`): core boot,
+   bezel, shader, input, menu, checkpoints, memory hooks. It knows nothing
+   about the page around it.
+2. `GamePlayer` (`games/emulator/browser/player/GamePlayer.jsx`): what any play
+   needs. It loads the library, builds the engine config and controls, runs
+   the launch flow (fresh, load a saver, claim, owned games), builds the save
+   persistence, reports the session (`arcadeGameSessionReporter.js`), shows
+   the budget clock (`useArcadeGameBudget.js`) and handles the deep link
+   (`directLaunch.js`). The browse UI is the page's, passed as
+   `renderShell({ library, viewer, onSelectGame, inputEnabled, onExit })`.
+3. A `GameHost` (`player/gameHost.js`): what the page grants. A plain object;
+   every member is optional and falls back to `standaloneGameHost()`.
+
+| Member | Standalone default | Fitness (`fitnessGameHost.js`) |
+|---|---|---|
+| `surface`, `deviceId` | `browser-emulator`, `?device=` | the Fitness `?device=` binding (or `config.meterDeviceId`) |
+| `requestDevice` | `fleet:<?device=>`, else the page's own id | `fleet:<deviceId>` (e.g. `fleet:garage-tv`) |
+| `logger`, `logNamespace` | `game-player` | `fitness-emulator` (event names unchanged) |
+| `identity.current({ viewer })` | `viewer.userId`: the signed-in person the server named, else `null` (anonymous) | `null`: Fitness plays anonymous until someone scans |
+| `identity.canVerify()` | `false` | `isKioskEnv()`: the fingerprint reader is on the garage kiosk |
+| `identity.verify(label)`, `cancel()` | never matches, no-op | `useIdentity` `registerIdentify`, `clearUnlock` |
+| `identity.resolvePerson(id)` | name = id, photo by id | the fitness roster's display name |
+| `admission.admit(game)` | none: no gate, logged as `admin-gate-skipped` `host-grants-none` | `registerAdmin('emulator')` |
+| `createGate(game, { userId, subscribeBudget })` | `serverMeteredGate` on this device's arcade budget (open until a budget arrives; open with no meter) | `buildFitnessGameGate` (coin economy when `config.economy.enabled`) |
+| `useBluetooth`, `btInventory` | none | Bluetooth screen context, `fitnessContext.btInventory` |
+| `overlayData` | none | none |
+| `createEffects` | none: no household effects | `createEffectClient` (garage lights), only with a device binding |
+| `renderPrompt(...)` | none | `UnlockPrompt` with the admin / owner / verify label |
+| `chrome.fullscreenClass()`, `chrome.onExit()` | `fitness-emulator-fullscreen`, `history.back()` | same class plus `kiosk-ui` on the kiosk, the widget's `onClose` |
+
+The settings-driven admin gate rules (`settings.adminGate: false` logs a warn
+on every launch, a developer's localhost skips it) apply only when the host
+grants an admission. `identity.current()` returning a user boots a save game
+into that user's save and lets an owned game launch for its owner with no
+scan; a no-save game still reports the play with `userId` null.
+
+Household effects are host-granted: `EmulatorConsole` takes `createEffects`, a
+factory `({ logger }) => runEffect`, and without one the session has no
+`effect` handler. GamePlayer passes the host's factory its own `fetchImpl`, so
+effect requests carry the host's `requestDevice`.
+
+**The server decides; the host only asks.** Every request the player makes
+for itself (library, save list, saves, checkpoints, effects) carries the
+host's `requestDevice` as `X-Daylight-Device` plus the sign-in
+(`player/emulatorFetch.js`, `DaylightAPI(..., { headers })`). The library
+answers with `viewer: { userId, screen, admitted }` (EmulatorAccessPolicy, see
+[Who may save](emulator-progress.md#who-may-save)). A page with
+`admitted: false` gets ROM paths that will not load, so GamePlayer refuses the
+launch (`<ns>.launch-refused`, "Sign in to play") instead of booting a console
+that cannot start. An admitted page gets ROM URLs with a ticket (`?t=`), because
+EmulatorJS fetches the ROM itself with neither header nor token. Tickets last a
+week; GamePlayer re-reads the library every 6 hours while the grid is showing.
+
+**Deep links go through admission.** `directLaunch` selects the game once, as a
+tap on its cover would: the Fitness admin fingerprint still applies. It used to
+launch past the gate, which opened every game to any browser that typed the URL.
+
+## The standalone page: `/games/play/:system/:game`
+
+`games/emulator/browser/standalone.mjs` → `player/StandaloneGamePage.jsx`, its
+own lazy chunk in `frontend/src/main.jsx` (behind `PhoneServiceAuth`, outside
+`BrowserAppViewport`). `/games` alone is reserved for browse.
+
+- **Who plays**: a signed-in person plays as themselves (`viewer.userId`): a
+  save game boots into their own save, and the server writes it. A declared
+  screen (`?device=office-tv`, a devices.yml fleet id) plays anonymous: nothing
+  is saved. A page the server does not admit shows the sign-in form.
+- **Start**: a start card (cover, title, Play). The Play tap asks for full screen
+  and a landscape lock (phones grant both only on a gesture); on a TV, A or Start
+  on a gamepad is the tap. Once the game runs, the gamepad belongs to
+  EmulatorJS as in Fitness. Upright phones see "Turn the phone sideways".
+- **Metering**: by `?device=` when named, else by this browser's device id
+  (`browser-<token>`), so the play is never unmetered. The gate is
+  `serverMeteredGate`: a budget the server says is spent stops play.
+- **Effects**: none. The standalone host grants no `createEffects`, and the
+  server runs effects only for a screen `effects.yml` names.
+- **Logs**: `game-player.standalone.mount`/`.unmount`, then the GamePlayer events
+  under the `game-player` namespace (`.library-loaded` with `admitted`,
+  `.not-admitted`, `.launch`, `.launch-refused`).
+
+The Fitness widget (`EmulatorGameWidget.jsx`) is the arcade grid
+(`ArcadeShell`) plus `<GamePlayer host={useFitnessGameHost(...)} />`. The old
+Fitness paths of the four moved files re-export from `player/`.
+
 ## The settle barrier
 
 EmulatorJS is vendored (`media/emulation/_engine`, version in `version.json`) and
@@ -248,12 +336,13 @@ Unit tests all mock the EmulatorJS instance, so they pass whether or not the rea
 integration works. Only the smoke test observes the actual contract. When changing
 anything in this document, run it.
 
-**Direct launch for testing: `/fitness/games/:system/:game`.** This opens the
-arcade and boots the game straight past the admin fingerprint gate, so a render
-can be checked from any browser or headlessly. It skips the gate only. The game
-segment matches id or title loosely: `/fitness/games/gb/SuperMarioLand` finds
+**Direct launch: `/fitness/games/:system/:game`.** This opens the arcade and
+selects the game, through the admin fingerprint gate like any tap (it no longer
+skips it). For a headless render check use a developer's localhost (the gate's
+dev-host exemption) or `/games/play/:system/:game` signed in. The game segment
+matches id or title loosely: `/fitness/games/gb/SuperMarioLand` finds
 `super-mario-land`, never `-land-2`. Every use logs
-`fitness-emulator.direct-launch` at warn, and an unknown game logs
+`fitness-emulator.direct-launch` at info, and an unknown game logs
 `.direct-launch.not-found`. Add `?nokiosk` in a non-kiosk browser. Headlessly,
 launch Chromium with `--use-gl=angle --use-angle=swiftshader
 --enable-unsafe-swiftshader` so the core gets WebGL, and give it ~12 s after

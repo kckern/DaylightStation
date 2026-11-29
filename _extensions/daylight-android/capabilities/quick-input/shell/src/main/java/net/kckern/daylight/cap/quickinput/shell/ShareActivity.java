@@ -855,9 +855,12 @@ public class ShareActivity extends Activity {
             t.start();
         }
 
-        @Override public void handoff(String jobId, String target) {
+        @Override public void handoff(String jobId, String target) { handoff(jobId, target, null); }
+
+        @Override public void handoff(String jobId, String target, String contentId) {
             Intent intent = ShareHandoff.intent(app, jobId, target, shown == null ? null : shown.title,
-                    cover(shown, sharedText), shown == null ? null : handoffChannel(shown.channel, shown.provider), shown == null ? -1 : shown.durationSec);
+                    cover(shown, sharedText), shown == null ? null : handoffChannel(shown.channel, shown.provider), shown == null ? -1 : shown.durationSec,
+                    contentId);
             boolean opened = false;
             if (intent != null) {
                 try { app.startActivity(intent); opened = true; } catch (RuntimeException noScreen) { opened = false; }

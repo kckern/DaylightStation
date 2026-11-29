@@ -5,6 +5,14 @@ import { safeSegment } from '#system/utils/safePathSegment.mjs';
 import { splatPath } from '#api/utils/wildcard.mjs';
 
 const NOOP_LOGGER = { warn() {}, info() {}, debug() {}, error() {} };
+const REFUSAL_TEXT = {
+  admission_required: 'Sign in, or play from a household screen',
+  effects_not_granted: 'This screen does not run household effects',
+  identity_required: 'Sign in to save progress',
+  identity_not_verified: 'Scan a fingerprint to save as this player',
+  save_identity_mismatch: 'You can only save your own progress',
+  player_required: 'Which player is this?',
+};
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
 const MODERATE_CACHE = 'public, max-age=3600';
 
@@ -69,6 +77,8 @@ function sendBinary(res, resource, { range, cache = true } = {}) {
  * @param {object} deps.emulatorLibrary    Semantic public-library service.
  * @param {function} [deps.publishBtPair]  ({ requestId, durationMs }) => void — broadcasts the bt.pair.request bus topic the garage bridge listens for. Default: warn no-op.
  * @param {function} [deps.makeRequestId]  () => string — injectable for deterministic tests. Default: incrementing counter.
+ * @param {object} deps.access  EmulatorAccessPolicy: who may fetch ROMs, run effects and touch saves.
+ * @param {object} [deps.romTickets]  { issue, verify } (romTickets.mjs); absent = ROMs by header/cookie only.
  * @returns {express.Router}
  */
 export function createEmulatorRouter({
@@ -79,10 +89,51 @@ export function createEmulatorRouter({
   effectService = null,
   publishBtPair = () => { logger.warn('emulator.bt_pair.no_publisher', {}); },
   makeRequestId = (() => { let n = 0; return () => `btpair-${++n}`; })(),
+  access,
+  romTickets = null,
 }) {
   if (!emulatorLibrary?.getLibrary) throw new Error('createEmulatorRouter: library application service required');
+  if (typeof access?.callerOf !== 'function') throw new Error('createEmulatorRouter: access policy required');
   const router = express.Router();
-  if (checkpointService) router.use('/checkpoint', createEmulatorCheckpointRouter({ service: checkpointService, logger }));
+
+  // Refusals name a code the page can act on and are logged once each, with
+  // who asked: a refused real client must be findable in the log store.
+  function refuse(req, res, { status, code }, route, extra = {}) {
+    const caller = access.callerOf(req);
+    logger.warn('emulator.access.refused', {
+      route, code, status, user: caller.userId, screen: caller.screenId,
+      deviceId: req.deviceId ?? null, deviceIdSource: req.deviceIdSource ?? null, ...extra,
+    });
+    return res.status(status).json({ ok: false, code, error: REFUSAL_TEXT[code] || code });
+  }
+  const requireAdmitted = (route) => (req, res, next) => (
+    access.isAdmitted(access.callerOf(req)) ? next() : refuse(req, res, { status: 401, code: 'admission_required' }, route)
+  );
+
+  // The player whose saves a request touches, decided here (see EmulatorAccessPolicy).
+  function saveUserFor(req, res, route, extra) {
+    const caller = access.callerOf(req);
+    const asked = req.query.user == null || req.query.user === '' ? null : String(req.query.user);
+    if (asked !== null) {
+      try { safeSegment(asked); } catch { res.status(400).json({ error: 'bad request', code: 'ECHECKPOINTINVALID' }); return null; }
+    }
+    const verdict = access.saveUser(caller, asked);
+    if (!verdict.ok) { refuse(req, res, verdict, route, extra); return null; }
+    try {
+      return { caller, user: safeSegment(verdict.user) };
+    } catch {
+      res.status(400).json({ error: 'bad request' });
+      return null;
+    }
+  }
+
+  if (checkpointService) {
+    router.use('/checkpoint', createEmulatorCheckpointRouter({
+      service: checkpointService, logger,
+      resolveUser: (req, res) => saveUserFor(req, res, 'checkpoint', { path: req.path }),
+      notePlay: (caller, user) => access.notePlay(caller, user),
+    }));
+  }
   router.use(express.json());
 
   // ---- POST /effects/:effectId ---------------------------------------------
@@ -91,8 +142,12 @@ export function createEmulatorRouter({
   // run; the page never names a Home Assistant entity. Answers immediately:
   // applying | queued (inside the Zigbee interval) | unchanged.
   const EFFECT_STATUS = { invalid_request: 400, unknown_effect: 404, unavailable: 503 };
+  // Effects drive real lights: only a declared screen named in effects.yml
+  // `screens:` may run one.
   router.post('/effects/:effectId', (req, res) => {
     if (!effectService) return res.status(503).json({ ok: false, code: 'unavailable', error: 'effects are not configured' });
+    const granted = access.effects(access.callerOf(req));
+    if (!granted.ok) return refuse(req, res, granted, 'effects', { effect: req.params.effectId });
     const { phase, game = null, reason = null } = req.body ?? {};
     const result = effectService.request(req.params.effectId, phase, {
       game: typeof game === 'string' ? game.slice(0, 128) : null,
@@ -104,7 +159,7 @@ export function createEmulatorRouter({
 
   // ---- GET /effects --------------------------------------------------------
   // Which effects are entered right now (diagnostics).
-  router.get('/effects', (req, res) => {
+  router.get('/effects', requireAdmitted('effects-status'), (req, res) => {
     res.json({ effects: effectService?.getStatus?.() ?? {} });
   });
 
@@ -113,7 +168,7 @@ export function createEmulatorRouter({
   // bt.pair.request bus topic the fitness bridge listens for. The bridge runs a
   // time-boxed BlueZ pairing window and streams bt.pair.progress back. We don't
   // wait on the window — respond 202 with the requestId for progress correlation.
-  router.post('/bt/pair', (req, res) => {
+  router.post('/bt/pair', requireAdmitted('bt-pair'), (req, res) => {
     const requestId = makeRequestId();
     const durationMs = Number(req.body?.durationMs) || 30000;
     try {
@@ -170,10 +225,16 @@ export function createEmulatorRouter({
     try {
       const user = req.query.user ? safeSegment(String(req.query.user)) : null;
       const library = emulatorLibrary.getLibrary(user);
+      // The catalog itself is open (Fitness reads its controllers from it), but
+      // only an admitted caller gets ROM URLs that work from a media fetch.
+      const caller = access.callerOf(req);
+      const viewer = access.viewer(caller);
+      const ticketed = viewer.admitted && romTickets;
       const games = library.games.map((game) => {
+          const romPath = `/api/v1/emulator/rom/${game.system}/${game.id}`;
           return {
             ...game,
-            romUrl: `/api/v1/emulator/rom/${game.system}/${game.id}`,
+            romUrl: ticketed ? `${romPath}?t=${romTickets.issue(game.system, game.id)}` : romPath,
             coverUrl: `/api/v1/emulator/art/${game.system}/${game.id}/cover`,
             bezelUrl: `/api/v1/emulator/art/${game.system}/${game.id}/bezel`,
           };
@@ -181,7 +242,7 @@ export function createEmulatorRouter({
       const consoles = (library.consoles || []).map((c) => (
         c.logo ? { ...c, logoUrl: `/api/v1/emulator/logo/${c.logo}` } : c
       ));
-      res.json({ ...library, consoles, games });
+      res.json({ ...library, consoles, games, viewer });
     } catch (err) {
       if (/unsafe path segment/.test(err.message)) return res.status(400).json({ error: 'bad request' });
       logger.error('emulator.library.error', { error: err.message });
@@ -211,6 +272,13 @@ export function createEmulatorRouter({
       gameId = safeSegment(req.params.gameId);
     } catch {
       return res.status(400).json({ error: 'bad request' });
+    }
+    // The device header / sign-in (the game tablet's app), or a ticket from the
+    // library (EmulatorJS's own fetch, which carries neither).
+    const ticket = typeof req.query.t === 'string' ? req.query.t : null;
+    const admitted = access.isAdmitted(access.callerOf(req));
+    if (!admitted && !(ticket && romTickets?.verify(system, gameId, ticket))) {
+      return refuse(req, res, { status: 401, code: 'admission_required' }, 'rom', { system, gameId, ticket: !!ticket });
     }
     try {
       const resource = emulatorResources.getRomResource({ system, gameId });
@@ -271,17 +339,27 @@ export function createEmulatorRouter({
   // ---- save / state read/write helpers ------------------------------------
   const rawBody = express.raw({ type: '*/*', limit: '8mb' });
 
-  function readUserBlob(req, res, getResource) {
-    res.set('Cache-Control', 'no-store');
-    let system, gameId, slot, user;
+  // Blob keys: the game from the path, the player from the access policy.
+  function blobKey(req, res, route) {
+    let system, gameId, slot;
     try {
       system = safeSegment(req.params.system);
       gameId = safeSegment(req.params.gameId);
       if (req.params.slot !== undefined) slot = safeSegment(req.params.slot, { dot: true });
-      user = safeSegment(String(req.query.user ?? ''));
     } catch {
-      return res.status(400).json({ error: 'bad request' });
+      res.status(400).json({ error: 'bad request' });
+      return null;
     }
+    const who = saveUserFor(req, res, route, { system, gameId });
+    if (!who) return null;
+    return { system, gameId, slot, user: who.user, caller: who.caller };
+  }
+
+  function readUserBlob(req, res, getResource) {
+    res.set('Cache-Control', 'no-store');
+    const key = blobKey(req, res, 'blob-read');
+    if (!key) return undefined;
+    const { system, gameId, slot, user } = key;
     try {
       const resource = getResource({ system, gameId, slot, user });
       sendBinary(res, resource, { cache: false });
@@ -294,15 +372,9 @@ export function createEmulatorRouter({
 
   async function writeUserBlob(req, res, storeArtifact) {
     res.set('Cache-Control', 'no-store');
-    let system, gameId, slot, user;
-    try {
-      system = safeSegment(req.params.system);
-      gameId = safeSegment(req.params.gameId);
-      if (req.params.slot !== undefined) slot = safeSegment(req.params.slot, { dot: true });
-      user = safeSegment(String(req.query.user ?? ''));
-    } catch {
-      return res.status(400).json({ error: 'bad request' });
-    }
+    const key = blobKey(req, res, 'blob-write');
+    if (!key) return undefined;
+    const { system, gameId, slot, user } = key;
     const body = req.body;
     if (!Buffer.isBuffer(body) || body.length === 0) {
       return res.status(400).json({ error: 'empty body' });
@@ -313,6 +385,7 @@ export function createEmulatorRouter({
         async *chunks() { yield body; },
       });
       await storeArtifact({ system, gameId, slot, user }, artifact);
+      access.notePlay(key.caller, user);
       res.json({ ok: true, bytes: artifact.size });
     } catch (err) {
       if (err.code === 'ECHECKPOINTREQUIRED') {
@@ -330,15 +403,9 @@ export function createEmulatorRouter({
 
   async function deleteUserBlob(req, res, deleteResource) {
     res.set('Cache-Control', 'no-store');
-    let system, gameId, slot, user;
-    try {
-      system = safeSegment(req.params.system);
-      gameId = safeSegment(req.params.gameId);
-      if (req.params.slot !== undefined) slot = safeSegment(req.params.slot, { dot: true });
-      user = safeSegment(String(req.query.user ?? ''));
-    } catch {
-      return res.status(400).json({ error: 'bad request' });
-    }
+    const key = blobKey(req, res, 'blob-delete');
+    if (!key) return undefined;
+    const { system, gameId, slot, user } = key;
     if (typeof deleteResource !== 'function') {
       return sendInternalError(res, { error: 'delete unsupported' });
     }
@@ -384,7 +451,7 @@ export function createEmulatorRouter({
   // ---- GET /saves/:system/:gameId -----------------------------------------
   // Users who have a save for this game (drives the "Continue as…" row).
   // Returns [] for none-save games without touching the FS.
-  router.get('/saves/:system/:gameId', (req, res) => {
+  router.get('/saves/:system/:gameId', requireAdmitted('saves-list'), (req, res) => {
     let system, gameId;
     try {
       system = safeSegment(req.params.system);

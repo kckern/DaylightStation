@@ -56,11 +56,18 @@ final class ShareSender {
     static final class Result {
         final Outcome outcome;
         final String jobId, target, reason;
+        /** The share's own content id when the server named it (ShareAnswers.Send.contentId); null otherwise. */
+        String contentId;
         Result(Outcome outcome, String jobId, String target, String reason) {
             this.outcome = outcome;
             this.jobId = jobId;
             this.target = target;
             this.reason = reason;
+        }
+
+        Result withContent(String id) {
+            contentId = id;
+            return this;
         }
     }
 
@@ -94,7 +101,7 @@ final class ShareSender {
             return new Result(unclear ? Outcome.SAVED_CHECKING : Outcome.QUEUED, null, null, null);
         }
         try { drafts.discard(draft); } catch (RuntimeException keep) { /* the capture list shows it */ }
-        if (answer.kind == ShareAnswers.Kind.SENT) return new Result(Outcome.SENT, answer.jobId, answer.target, null);
+        if (answer.kind == ShareAnswers.Kind.SENT) return new Result(Outcome.SENT, answer.jobId, answer.target, null).withContent(answer.contentId);
         return new Result(answer.kind == ShareAnswers.Kind.REFUSED ? Outcome.REFUSED : Outcome.FAILED, null, null, answer.reason);
     }
 
@@ -133,6 +140,8 @@ final class ShareSender {
         /** A reason the share did not go (the sheet stays and says it), or null. */
         final String failure;
         final String jobId, target;
+        /** With the hand-off: the share's own content id, or null. */
+        String contentId;
 
         Plan(boolean remember, boolean handoff, boolean close, String toast, String failure, String jobId, String target) {
             this.remember = remember;
@@ -150,7 +159,9 @@ final class ShareSender {
             case SENT: {
                 if ("journal".equals(r.target)) return new Plan(true, false, true, ShareDecision.savedWords(label), null, null, null);
                 boolean hand = r.jobId != null && nowPlayingInstalled;
-                return new Plan(true, hand, true, hand ? null : "Sent to " + label, null, r.jobId, r.target);
+                Plan p = new Plan(true, hand, true, hand ? null : "Sent to " + label, null, r.jobId, r.target);
+                p.contentId = r.contentId;
+                return p;
             }
             case QUEUED:
                 return new Plan(true, false, true, TOAST_QUEUED, null, null, null);
@@ -165,6 +176,8 @@ final class ShareSender {
     interface Effects {
         void remember(String owner, String destinationId);
         void handoff(String jobId, String target);
+        /** The hand-off with the share's own content id ({@code contentId} null when the server named none). */
+        default void handoff(String jobId, String target, String contentId) { handoff(jobId, target); }
         void toast(String words);
     }
 
@@ -205,7 +218,7 @@ final class ShareSender {
         }
         Plan p = plan(r, nowPlayingInstalled, label);
         if (p.remember) fx.remember(owner, destinationId);
-        if (p.handoff) fx.handoff(p.jobId, p.target);
+        if (p.handoff) fx.handoff(p.jobId, p.target, p.contentId);
         if (p.toast != null) fx.toast(p.toast);
         if (told != null) for (Consumer<Plan> w : told) w.accept(p);
         return p;

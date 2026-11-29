@@ -530,6 +530,22 @@ describe('EmulatorConsole', () => {
     expect(typeof captured.sessionOpts.actionHandlers.animation).toBe('function');
   });
 
+  it('drives no household effects unless the host grants them', async () => {
+    const { captured } = renderConsole();
+    await act(async () => {});
+    expect(captured.sessionOpts.actionHandlers.effect).toBeUndefined();
+  });
+
+  it('a host-granted effect factory becomes the effect handler, built with the console logger', async () => {
+    const runEffect = vi.fn();
+    const createEffects = vi.fn(() => runEffect);
+    const { captured } = renderConsole({ props: { createEffects } });
+    await act(async () => {});
+    expect(createEffects).toHaveBeenCalledTimes(1);
+    expect(createEffects.mock.calls[0][0]).toHaveProperty('logger');
+    expect(captured.sessionOpts.actionHandlers.effect).toBe(runEffect);
+  });
+
   it('cleans up on unmount: destroys session, clears interval and unsub', async () => {
     const gate = makeGate();
     const { unmount, session } = renderConsole({ gate });

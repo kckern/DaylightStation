@@ -6,6 +6,11 @@ import { Readable } from 'node:stream';
 import { createEmulatorRouter } from "./emulator.mjs";
 import { buildCatalog, resolveGameRules } from "../application/EmulatorCatalog.mjs";
 import { EmulatorLibraryService } from "../application/EmulatorLibraryService.mjs";
+import { EmulatorAccessPolicy, createPlayerVerification } from "../application/EmulatorAccessPolicy.mjs";
+import { createHmac } from 'node:crypto';
+import { createRomTickets as makeTickets } from "../application/romTickets.mjs";
+
+const createRomTickets = ({ secret }) => makeTickets({ sign: (t) => createHmac('sha256', secret).update(t).digest('base64url') });
 
 const NOOP_LOGGER = { warn() {}, info() {}, debug() {}, error() {} };
 
@@ -113,16 +118,31 @@ function makeApp(overrides = {}) {
     ...resourceOverrides,
   };
 
+  // Who is calling. Default: the garage screen, with every player's
+  // fingerprint freshly verified there — the Fitness arcade as it plays today.
+  const { caller = { screen: 'garage-tv' }, verified = () => true, ...depOverrides } = routerOverrides;
+  const verification = { isVerified: (u) => verified(u), recordPlay: vi.fn(), recordScan: vi.fn() };
+  const access = new EmulatorAccessPolicy({
+    verification,
+    effectScreens: () => ['garage-tv'],
+    identityScreens: () => ['garage-tv'],
+  });
   const deps = {
     logger: NOOP_LOGGER,
     emulatorResources,
     emulatorLibrary: new EmulatorLibraryService({ loadConfig, buildCatalog, resolveGameRules, logger: NOOP_LOGGER }),
-    ...routerOverrides,
+    access,
+    ...depOverrides,
   };
 
   const app = express();
+  app.use((req, _res, next) => {
+    if (caller?.user) req.user = { sub: caller.user };
+    if (caller?.screen) req.screen = { id: caller.screen };
+    next();
+  });
   app.use('/api/v1/emulator', createEmulatorRouter(deps));
-  return { app, deps, store };
+  return { app, deps, store, verification };
 }
 
 describe('createEmulatorRouter', () => {
@@ -572,6 +592,124 @@ describe('createEmulatorRouter', () => {
 
       const res = await request(app).post('/api/v1/emulator/bt/pair').send({});
       expect(res.status).toBe(500);
+    });
+  });
+  // Who may fetch a ROM, run an effect and touch a save: the server decides
+  // from the request's identity, never from what the page names.
+  describe('access', () => {
+    const tickets = () => createRomTickets({ secret: 'test-secret' });
+
+    it('library: an anonymous caller gets plain ROM paths and is told it is not admitted', async () => {
+      const { app } = makeApp({ caller: null, romTickets: tickets() });
+      const res = await request(app).get('/api/v1/emulator/library');
+      expect(res.status).toBe(200);
+      expect(res.body.viewer).toEqual({ userId: null, screen: null, admitted: false });
+      expect(res.body.games[0].romUrl).toBe('/api/v1/emulator/rom/gb/example-quest');
+    });
+
+    it('library: an admitted screen gets ticketed ROM URLs that work with no identity at all', async () => {
+      const romTickets = tickets();
+      const { app } = makeApp({ romTickets });
+      const lib = await request(app).get('/api/v1/emulator/library');
+      expect(lib.body.viewer).toEqual({ userId: null, screen: 'garage-tv', admitted: true });
+      const romUrl = lib.body.games[0].romUrl;
+      expect(romUrl).toMatch(/^\/api\/v1\/emulator\/rom\/gb\/example-quest\?t=\d+\.[A-Za-z0-9_-]{43}$/);
+      // EmulatorJS's own fetch: no header, no cookie.
+      const { app: bare } = makeApp({ caller: null, romTickets });
+      const rom = await request(bare).get(romUrl);
+      expect(rom.status).toBe(200);
+      expect(rom.body.toString()).toBe('ROMBYTES');
+    });
+
+    it('rom: refused with no identity and no ticket, a forged ticket, or another game\'s ticket', async () => {
+      const romTickets = tickets();
+      const { app } = makeApp({ caller: null, romTickets });
+      expect((await request(app).get('/api/v1/emulator/rom/gb/example-quest')).status).toBe(401);
+      expect((await request(app).get('/api/v1/emulator/rom/gb/example-quest?t=9999999999.' + 'a'.repeat(43))).status).toBe(401);
+      const other = romTickets.issue('gb', 'other-game');
+      expect((await request(app).get(`/api/v1/emulator/rom/gb/example-quest?t=${other}`)).status).toBe(401);
+      expect((await request(app).get(`/api/v1/emulator/rom/gb/example-quest?t=${romTickets.issue('gb', 'example-quest')}`)).status).toBe(200);
+    });
+
+    it('rom: a declared screen (the game tablet\'s app) and a signed-in person fetch without a ticket', async () => {
+      expect((await request(makeApp({ caller: { screen: 'gametab' } }).app).get('/api/v1/emulator/rom/gb/example-quest')).status).toBe(200);
+      expect((await request(makeApp({ caller: { user: 'user_5' } }).app).get('/api/v1/emulator/rom/gb/example-quest')).status).toBe(200);
+    });
+
+    it('effects: only a screen named in effects.yml `screens:` drives the lights', async () => {
+      const cases = [
+        [null, 401],
+        [{ user: 'user_5' }, 403],
+        [{ screen: 'livingroom-tv' }, 403],
+        [{ screen: 'garage-tv' }, 200],
+      ];
+      for (const [caller, status] of cases) {
+        const effectService = { request: vi.fn(() => ({ ok: true, status: 'applying' })) };
+        const { app } = makeApp({ caller, effectService });
+        const res = await request(app).post('/api/v1/emulator/effects/underground_lights').send({ phase: 'enter' });
+        expect(res.status, JSON.stringify(caller)).toBe(status);
+        expect(effectService.request).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+        if (status !== 200) expect(res.body.code).toBe('effects_not_granted');
+      }
+    });
+
+    it('effects status and bt pairing need an admitted caller', async () => {
+      const { app } = makeApp({ caller: null, effectService: { request: vi.fn(), getStatus: () => ({}) }, publishBtPair: vi.fn() });
+      expect((await request(app).get('/api/v1/emulator/effects')).status).toBe(401);
+      expect((await request(app).post('/api/v1/emulator/bt/pair').send({})).status).toBe(401);
+    });
+
+    it('saves: anonymous play writes and reads nothing', async () => {
+      const { app } = makeApp({ caller: null });
+      const put = await request(app).put('/api/v1/emulator/save/gb/example-quest?user=user_5')
+        .set('Content-Type', 'application/octet-stream').send(Buffer.from([1]));
+      expect(put.status).toBe(401);
+      expect(put.body.code).toBe('identity_required');
+      expect((await request(app).get('/api/v1/emulator/save/gb/example-quest?user=user_5')).status).toBe(401);
+      expect((await request(app).get('/api/v1/emulator/saves/gb/example-quest')).status).toBe(401);
+    });
+
+    it('saves: a signed-in person writes their own saves and no one else\'s; ?user= may be left out', async () => {
+      const { app, store } = makeApp({ caller: { user: 'User_5' } });
+      const own = await request(app).put('/api/v1/emulator/save/gb/example-quest')
+        .set('Content-Type', 'application/octet-stream').send(Buffer.from([7]));
+      expect(own.status).toBe(200);
+      expect([...store.keys()]).toEqual(['save:gb:example-quest:user_5:']);
+      const theirs = await request(app).put('/api/v1/emulator/save/gb/example-quest?user=user_4')
+        .set('Content-Type', 'application/octet-stream').send(Buffer.from([7]));
+      expect(theirs.status).toBe(403);
+      expect(theirs.body.code).toBe('save_identity_mismatch');
+    });
+
+    it('saves: a fingerprint screen writes only for a player the reader verified, and each save keeps the window open', async () => {
+      const { app, verification } = makeApp({ verified: (u) => u === 'user_5' });
+      const ok = await request(app).put('/api/v1/emulator/save/gb/example-quest?user=user_5')
+        .set('Content-Type', 'application/octet-stream').send(Buffer.from([1]));
+      expect(ok.status).toBe(200);
+      expect(verification.recordPlay).toHaveBeenCalledWith('user_5');
+      const not = await request(app).put('/api/v1/emulator/save/gb/example-quest?user=user_4')
+        .set('Content-Type', 'application/octet-stream').send(Buffer.from([1]));
+      expect(not.status).toBe(403);
+      expect(not.body.code).toBe('identity_not_verified');
+    });
+
+    it('saves: a declared screen without a fingerprint reader writes for no one', async () => {
+      const { app } = makeApp({ caller: { screen: 'livingroom-tv' } });
+      const res = await request(app).put('/api/v1/emulator/save/gb/example-quest?user=user_5')
+        .set('Content-Type', 'application/octet-stream').send(Buffer.from([1]));
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('identity_not_verified');
+    });
+
+    it('checkpoints follow the same rule as saves', async () => {
+      const checkpointService = { read: vi.fn(async () => ({ head: null })) };
+      const anon = makeApp({ caller: null, checkpointService });
+      expect((await request(anon.app).get('/api/v1/emulator/checkpoint/gb/example-quest?user=user_5')).status).toBe(401);
+      const mine = makeApp({ caller: { user: 'user_5' }, checkpointService });
+      expect((await request(mine.app).get('/api/v1/emulator/checkpoint/gb/example-quest?user=user_4')).status).toBe(403);
+      const ok = await request(mine.app).get('/api/v1/emulator/checkpoint/gb/example-quest');
+      expect(ok.status).toBe(200);
+      expect(checkpointService.read).toHaveBeenCalledWith({ system: 'gb', gameId: 'example-quest', user: 'user_5' }, { variant: undefined });
     });
   });
 });

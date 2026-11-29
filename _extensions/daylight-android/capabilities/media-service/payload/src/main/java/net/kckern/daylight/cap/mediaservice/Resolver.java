@@ -109,7 +109,19 @@ final class Resolver {
             // For a play response, the server may embed its saved position in the stream URL.
             // Ask it to start the selected response at the beginning and let Media3 seek.
             boolean selectedInput = requestedIndex == i || (requestedIndex == -1 && tracks.isEmpty());
-            JSONObject play = api.play(id.contentId, !(explicitPosition && selectedInput));
+            JSONObject play;
+            try {
+                play = api.play(id.contentId, !(explicitPosition && selectedInput));
+            } catch (MediaApi.Refused refused) {
+                // A share home no longer knows (a restart forgets its job): its video's own id, which home serves as the
+                // fetched file when it has it, else the stream. The track keeps the share's id, so nothing remembers it.
+                String own = refused.status == 404 ? ShareCanonical.of(id.contentId) : "";
+                if (own.isEmpty()) throw refused;
+                Track t = QueueMapper.fromItem(api.play(own, false), backend, session);
+                if (t == null) throw refused;
+                tracks.add(t.withId(id.contentId));
+                continue;
+            }
             // The play route answers a container with its first playable item. The id in
             // the answer is then not the one asked for, and the whole container is queued.
             String answered = QueueMapper.id(play);

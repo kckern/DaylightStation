@@ -20,17 +20,37 @@ function encode(checkpoint) {
     battery: checkpoint.battery?.toString('base64') ?? null };
 }
 
-/** Protected progress transport. Bodies are bounded, artifacts remain opaque. */
-export function createEmulatorCheckpointRouter({ service, logger }) {
+/**
+ * Protected progress transport. Bodies are bounded, artifacts remain opaque.
+ *
+ * `resolveUser(req, res)` decides whose progress this is (the emulator access
+ * policy): it returns `{ caller, user }`, or answers the refusal itself and
+ * returns null. The `?user=` the page sends is only the question it asks.
+ * Without one, the query parameter is used as given (tests of the transport alone).
+ */
+export function createEmulatorCheckpointRouter({ service, logger, resolveUser = null, notePlay = () => {} }) {
   const router = express.Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   router.use(express.json({ limit: '24mb', strict: true }));
   router.use('/:system/:gameId', (req, res, next) => {
+    let system, gameId;
     try {
-      req.checkpointKey = { system: safeSegment(req.params.system), gameId: safeSegment(req.params.gameId),
-        user: safeSegment(String(req.query.user ?? '')).toLowerCase() };
-      next();
-    } catch { res.status(400).json({ error: 'Invalid game or player', code: 'ECHECKPOINTINVALID' }); }
+      system = safeSegment(req.params.system);
+      gameId = safeSegment(req.params.gameId);
+    } catch { return res.status(400).json({ error: 'Invalid game or player', code: 'ECHECKPOINTINVALID' }); }
+    let user;
+    let caller = null;
+    if (resolveUser) {
+      const who = resolveUser(req, res);
+      if (!who) return undefined; // refused (already answered)
+      ({ user, caller } = who);
+    } else {
+      try { user = safeSegment(String(req.query.user ?? '')); }
+      catch { return res.status(400).json({ error: 'Invalid game or player', code: 'ECHECKPOINTINVALID' }); }
+    }
+    req.checkpointKey = { system, gameId, user: String(user).toLowerCase() };
+    req.checkpointCaller = caller;
+    return next();
   });
   const route = (operation) => async (req, res) => {
     try { await operation(req, res); }
@@ -70,6 +90,7 @@ export function createEmulatorCheckpointRouter({ service, logger }) {
       ...(includeBytes ? { snapshot: decode(body.snapshot), battery: decode(body.battery) } : {}),
     };
     const head = await service[operation](req.checkpointKey, payload);
+    notePlay(req.checkpointCaller, req.checkpointKey.user);
     logger.info('emulator.checkpoint.committed', { ...req.checkpointKey, revision: head.revision,
       captureId: head.captureId, kind: head.kind, snapshotHash: head.artifacts.snapshot?.hash ?? null });
     res.json({ head: encode(head) });

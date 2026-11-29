@@ -20,7 +20,9 @@ test.describe('native checkpoint restore completion', () => {
   test.setTimeout(90000);
   for (const definition of families) for (const legacy of [false, true]) {
     test(`${definition.family} ${legacy ? 'legacy' : 'normal'} verifies restore while paused`, async ({ page, request }) => {
-      const libraryResponse = await request.get(`${FRONTEND_URL}/api/v1/emulator/library`);
+      // Asked as the garage screen: an unidentified caller gets ROM paths that do
+      // not load (EmulatorAccessPolicy).
+      const libraryResponse = await request.get(`${FRONTEND_URL}/api/v1/emulator/library`, { headers: { 'X-Daylight-Device': 'fleet:garage-tv' } });
       expect(libraryResponse.ok()).toBe(true);
       const library = await libraryResponse.json();
       const game = library.games.find(item => item.system === definition.system);

@@ -8,8 +8,9 @@ import java.util.regex.Pattern;
 /**
  * The display-only frame for ONE item of a YouTube playlist that its player (a screen, or this phone) has moved on to
  * but is not playing yet: the item's words ("3 of 24 · Piano lessons"), its job's progress line and bar. It is driven
- * by what the player reports (the current content id {@code share:pl-<id>:<i>}, whether it plays, its position), and
- * it polls only that item's job through the playlist status op. It never sends a command: no play, no seek, nothing to
+ * by what the player reports (the item's share: a screen's {@code currentItem.share.playlist} beside the video's own id,
+ * or a legacy content id {@code share:pl-<id>:<i>}; whether it plays, its position), and it polls only that item's job
+ * through the playlist status op, which picks the item by its index and the video it shows. It never sends a command: no play, no seek, nothing to
  * a screen. It ends when the position advances past {@link #LAND_MS} while playing, and a different item starts a new
  * frame. Pure; the activity feeds it and does the polling.
  */
@@ -40,22 +41,38 @@ final class ItemStartingFrame {
      * {@code positionMs}: its position in the item. Returns whether the frame is showing.
      */
     boolean onPlayer(String contentId, boolean playing, boolean loading, long positionMs) {
-        Matcher m = contentId == null ? null : ITEM.matcher(contentId);
-        if (m == null || !m.matches()) { active = false; return false; }
-        String pl = m.group(1);
-        int i = Integer.parseInt(m.group(2));
+        return onPlayer(contentId, null, playing, loading, positionMs);
+    }
+
+    /**
+     * As above; {@code share} is the share the player's item carries as metadata (a screen's {@code currentItem.share}).
+     * A screen plays a shared playlist's items under the videos' own ids, so the item is the share's playlist and index
+     * ({@code share.playlist}); an item under a legacy id ("share:pl-<id>:<i>") names them itself.
+     */
+    boolean onPlayer(String contentId, ShareRef share, boolean playing, boolean loading, long positionMs) {
+        ShareRef item = share != null && share.playlist() ? share : null;
+        if (item == null) {
+            Matcher m = contentId == null ? null : ITEM.matcher(contentId);
+            if (m == null || !m.matches()) { active = false; return false; }
+            item = ShareRef.of(null, m.group(1), Integer.parseInt(m.group(2)));
+            if (item == null) { active = false; return false; }
+        }
+        String pl = item.playlistId;
+        int i = item.index;
+        String key = item.key();
         boolean changed = !pl.equals(playlistId) || i != index;
         if (changed) {
             playlistId = pl;
             index = i;
             job = ShareJobState.start();
             // A new item gets its frame unless it is the one that already landed.
-            active = !contentId.equals(landedItem);
+            active = !key.equals(landedItem);
         }
+        shownId = contentId == null || contentId.startsWith("share:") ? "" : contentId;
         if (active && playing && positionMs >= LAND_MS) {
             active = false;
-            landedItem = contentId;
-        } else if (!active && !contentId.equals(landedItem) && loading && !playing) {
+            landedItem = key;
+        } else if (!active && !key.equals(landedItem) && loading && !playing) {
             // Back to loading on an item that has not landed (a retry): the frame returns.
             active = true;
         }
@@ -67,8 +84,16 @@ final class ItemStartingFrame {
     /** The playlist to ask about, "" when no frame is showing. */
     String pollPlaylist() { return active ? playlistId : ""; }
 
-    /** The content id to pass as {@code held}, so the status op follows this item. */
+    /** The legacy {@code held} ("pl-<id>:<i>"), for an older payload; the item is followed by {@link #heldIndex} now. */
     String heldContentId() { return active ? playlistId + ":" + index : ""; }
+
+    /** The item's place in its playlist (the screen session's {@code share.playlist.index}), -1 when no frame is showing. */
+    int heldIndex() { return active ? index : -1; }
+
+    /** The video's own id the player shows for the item ("youtube:abc"), "" when it shows a legacy id or nothing. */
+    String shownContentId() { return active ? shownId : ""; }
+
+    private String shownId = "";
 
     /** One answer of the playlist status op (the current item's job with its playlist place). */
     void onReply(JSONObject reply, long now) {
