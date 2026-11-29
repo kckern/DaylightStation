@@ -43,20 +43,60 @@ export function passageNumberPlacements(passages = [], { measures = [], stepBoxe
     const band = notationRangeBands(measures, stepBoxes, passage, measureRects)[0];
     if (!band) continue;
     const staff = (cursorBoxes && notationRangeBands(measures, cursorBoxes, passage, measureRects)[0]) || band;
-    const left = band.left + PASSAGE_NUMBER_INSET;
+    // Stand over the passage's first note, not its first barline: a passage that opens a
+    // system would otherwise sit on the clef, key and time signature.
+    const firstNote = firstNoteX(measures, cursorBoxes || stepBoxes, passage);
+    const left = Number.isFinite(firstNote)
+      ? Math.max(band.left + PASSAGE_NUMBER_INSET, firstNote - PASSAGE_NUMBER_SIZE / 2)
+      : band.left + PASSAGE_NUMBER_INSET;
     const from = left - PASSAGE_NUMBER_HALO;
     const to = left + PASSAGE_NUMBER_SIZE + PASSAGE_NUMBER_HALO;
+    const room = band.top - PASSAGE_NUMBER_ROOM;
     let anchor = staff.top;
     for (const [top, bottom, inkLeft, inkRight] of ink) {
       if (!Number.isFinite(inkLeft) || !Number.isFinite(inkRight)) continue;
       if (inkRight < from || inkLeft > to) continue;
-      // This system's ink only: what reaches into the room over its notes, down to its foot.
-      if (bottom <= band.top - PASSAGE_NUMBER_ROOM || top >= band.bottom) continue;
+      // This system's ink only: what starts in the room over its notes, down to its foot. The
+      // system above (its brace, its clef) reaches into that room from above and is not ours.
+      if (top < room || top >= band.bottom) continue;
       anchor = Math.min(anchor, top);
     }
+    // The anchor never leaves this system's room (the filter above), so neither does the disc.
     out.push({ id: passage.id, left, top: Math.max(2, anchor - PASSAGE_NUMBER_LIFT), anchor });
   }
-  return out;
+  return separatePlacements(out);
+}
+
+/** x of the first engraved step of a passage (its first note), or NaN. */
+function firstNoteX(measures, boxes, { inMeasure, outMeasure }) {
+  for (let index = inMeasure; index <= outMeasure; index++) {
+    const measure = measures[index];
+    if (!measure) continue;
+    for (let step = measure.firstStep; step <= measure.lastStep; step++) {
+      if (Number.isFinite(boxes?.[step]?.x)) return boxes[step].x;
+    }
+  }
+  return NaN;
+}
+
+/** Two discs never overlap: a later disc that would meet an earlier one moves right of it. */
+function separatePlacements(placements) {
+  const gap = PASSAGE_NUMBER_HALO;
+  const placed = [];
+  for (const item of [...placements].sort((a, b) => a.top - b.top || a.left - b.left)) {
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const other of placed) {
+        const meetX = item.left < other.left + PASSAGE_NUMBER_SIZE + gap && other.left < item.left + PASSAGE_NUMBER_SIZE + gap;
+        const meetY = item.top < other.top + PASSAGE_NUMBER_SIZE + gap && other.top < item.top + PASSAGE_NUMBER_SIZE + gap;
+        if (meetX && meetY) { item.left = other.left + PASSAGE_NUMBER_SIZE + gap; moved = true; }
+      }
+    }
+    placed.push(item);
+  }
+  const byId = new Map(placed.map((item) => [item.id, item]));
+  return placements.map((item) => byId.get(item.id));
 }
 
 /** Clear paper the engraving keeps above every system's ink for the passage numbers. */

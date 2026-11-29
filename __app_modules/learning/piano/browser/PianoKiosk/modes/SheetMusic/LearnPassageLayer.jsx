@@ -48,7 +48,10 @@ export default function LearnPassageLayer({
       const at = placed.has(passage.id)
         ? { left: placed.get(passage.id).left, top: placed.get(passage.id).top }
         : { left: first.left + 4, top: Math.max(2, first.top - PASSAGE_NUMBER_LIFT) };
-      const whole = !view || (at.top >= view.top && at.top + PASSAGE_NUMBER_SIZE <= view.bottom);
+      // Whole, and over music the page shows: a disc whose passage starts below the fold
+      // would hang alone under the system above it.
+      const whole = !view || (at.top >= view.top && at.top + PASSAGE_NUMBER_SIZE <= view.bottom
+        && first.top >= view.top && first.bottom <= view.bottom);
       const select = (event) => { event.stopPropagation(); onSelect?.(passage.id); };
       return <span key={passage.id} className="piano-learn-passage-target">
         {bands.map((band, index) => <span

@@ -91,8 +91,8 @@ describe('LearnPassageLayer', () => {
     expect(screen.queryByRole('button', { name: /Passage A/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Passage B/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Passage C/ })).toBeNull();
-    // A badge exactly on the edge is whole; no view (not paged yet) draws them all.
-    rerender(<LearnPassageLayer passages={passages} measures={measures} stepBoxes={stepBoxes} numbers={numbers} view={{ top: 100, bottom: 540 }} />);
+    // A badge exactly on the edge is whole (its staff in view too); no view (not paged yet) draws them all.
+    rerender(<LearnPassageLayer passages={passages} measures={measures} stepBoxes={stepBoxes} numbers={numbers} view={{ top: 88, bottom: 600 }} />);
     expect(screen.getAllByRole('button')).toHaveLength(3);
     rerender(<LearnPassageLayer passages={passages} measures={measures} stepBoxes={stepBoxes} numbers={numbers} />);
     expect(screen.getAllByRole('button')).toHaveLength(3);
@@ -206,5 +206,15 @@ describe('LearnPassageLayer', () => {
     const outline = container.querySelector('.piano-learn-selection-outline');
     expect(outline.style.left).toBe('10px');
     expect(Number.parseFloat(outline.style.width)).toBeGreaterThan(140);
+  });
+  it('hides a number whose passage starts below the fold, so it never hangs under the system above', () => {
+    const measures = [{ firstStep: 0, lastStep: 0 }, { firstStep: 1, lastStep: 1 }];
+    const stepBoxes = [{ x: 100, top: 200, bottom: 300 }, { x: 100, top: 600, bottom: 700 }];
+    const passages = [{ id: 'e', label: 'E', number: 'E', inMeasure: 0, outMeasure: 0 }, { id: 'f', label: 'F', number: 'F', inMeasure: 1, outMeasure: 1 }];
+    // F's disc fits in the gap above system 3 (500-540) but its staff is below the view's bottom (560).
+    const numbers = [{ id: 'e', left: 96, top: 140 }, { id: 'f', left: 96, top: 500 }];
+    render(<LearnPassageLayer passages={passages} measures={measures} stepBoxes={stepBoxes} numbers={numbers} view={{ top: 100, bottom: 560 }} />);
+    expect(screen.queryByRole('button', { name: /^E/ })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /^F/ })).toBeNull();
   });
 });
