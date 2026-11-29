@@ -230,6 +230,10 @@ describe('swapping a quickstart stream to the file once it is there', () => {
     expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 1080 })).toBe(false);
     expect(shouldSwapToFile({ ...ready, streamHeight: 1080, fileHeight: 720 })).toBe(false);
     expect(shouldSwapToFile(null)).toBe(false);
+    // The job reports null heights when the fetcher does not know them (Number(null) is 0, not unknown).
+    expect(shouldSwapToFile({ ...ready, streamHeight: null, fileHeight: null })).toBe(true);
+    expect(shouldSwapToFile({ ...ready, streamHeight: null, fileHeight: 1080 })).toBe(true);
+    expect(shouldSwapToFile({ ...ready, streamHeight: 0, fileHeight: 0 })).toBe(true);
   });
 
   it('is due for any quickstart job whose file is ready, once: what is mounted (the screen host) decides, not what the intro happened to observe', () => {

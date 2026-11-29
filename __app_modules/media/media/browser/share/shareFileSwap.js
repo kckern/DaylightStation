@@ -26,10 +26,17 @@ export function resetFileSwapsForTests() { streamed.clear(); swapped.clear(); re
 /** A quickstart job whose file is ready, unless the stream already plays as tall as the file. */
 export function shouldSwapToFile(job) {
   if (!job || job.quickstart !== true || job.fileReady !== true) return false;
-  const stream = Number(job.streamHeight);
-  const file = Number(job.fileHeight);
-  if (Number.isFinite(stream) && Number.isFinite(file) && stream >= file) return false;
+  const stream = knownHeight(job.streamHeight);
+  const file = knownHeight(job.fileHeight);
+  if (stream && file && stream >= file) return false;
   return true;
+}
+
+/** A reported height in pixels, or null when unknown (the job sends null; Number(null) is 0, not unknown). */
+function knownHeight(value) {
+  if (value == null) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /**
