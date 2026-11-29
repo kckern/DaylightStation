@@ -39,39 +39,41 @@ describe('planClawback', () => {
   });
 });
 
-describe('planReprice', () => {
+describe('planReprice (the clawback side)', () => {
   const rows = [
     { person: 'kid-one', week: '2026-W46', paid: { silver: 10 }, owed: { silver: 14 } },
     { person: 'kid-one', week: '2026-W47', paid: { silver: 10 }, owed: { silver: 11 } },
-    { person: 'kid-two', week: '2026-W47', paid: { silver: 40 }, owed: { silver: 10 } },
+    { person: 'kid-two', week: '2026-W46', paid: { silver: 20 }, owed: { silver: 10 } },
+    { person: 'kid-two', week: '2026-W47', paid: { silver: 30 }, owed: { silver: 10 } },
     { person: 'grown-up', week: '2026-W47', paid: { silver: 5 }, owed: { silver: 5 } },
   ];
   const balances = { 'kid-one': { silver: 0, gold: 0 }, 'kid-two': { silver: 10, gold: 1.5 }, 'grown-up': { silver: 3, gold: 0 } };
 
-  it('backfills the positive, claws back the negative and omits the even', () => {
+  it('claws back the overpaid weeks together, keeps the overpayment per week, and omits the rest', () => {
     const r = planReprice({ rows, balances, closeRate: 0.1, reason: 'reprice' });
-    expect(r.people).toEqual([
-      { person: 'kid-one', lines: [{ person: 'kid-one', currency: 'silver', delta: 5, tranche: 'earned', reason: 'reprice' }], writtenOff: 0 },
-      {
-        person: 'kid-two',
-        lines: [
-          { person: 'kid-two', currency: 'silver', delta: -10, tranche: 'earned', reason: 'reprice' },
-          { person: 'kid-two', currency: 'gold', delta: -1.5, tranche: 'earned', reason: 'reprice' },
-        ],
-        writtenOff: 5,
-      },
-    ]);
+    expect(r.people).toEqual([{
+      person: 'kid-two',
+      lines: [
+        { person: 'kid-two', currency: 'silver', delta: -10, tranche: 'earned', reason: 'reprice' },
+        { person: 'kid-two', currency: 'gold', delta: -1.5, tranche: 'earned', reason: 'reprice' },
+      ],
+      writtenOff: 5,
+      clawback: { '2026-W46': 10, '2026-W47': 20 },
+    }]);
+  });
+
+  it('counts what the payout is about to pay as paid', () => {
+    const r = planReprice({ rows: [{ person: 'kid-one', week: 'w', paid: { silver: 4 }, paying: { silver: 3 }, owed: { silver: 5 } }], balances: { 'kid-one': { silver: 7 } }, closeRate: 0.1, reason: 'r' });
+    expect(r.people).toEqual([{ person: 'kid-one', lines: [{ person: 'kid-one', currency: 'silver', delta: -2, tranche: 'earned', reason: 'r' }], writtenOff: 0, clawback: { w: 2 } }]);
   });
 
   it('sums on the silver grid', () => {
-    const r = planReprice({ rows: [{ person: 'kid-one', week: 'a', paid: { silver: 0.1 }, owed: { silver: 0.3 } }, { person: 'kid-one', week: 'b', paid: { silver: 0.2 }, owed: { silver: 0 } }], balances: {}, closeRate: 0.1, reason: 'r', silverPrecision: 1 });
+    const r = planReprice({ rows: [{ person: 'kid-one', week: 'a', paid: { silver: 0.4 }, owed: { silver: 0 } }], balances: {}, closeRate: 0.1, reason: 'r' });
     expect(r.people).toEqual([]);
-    const whole = planReprice({ rows: [{ person: 'kid-one', week: 'a', paid: { silver: 0 }, owed: { silver: 0.4 } }], balances: {}, closeRate: 0.1, reason: 'r' });
-    expect(whole.people).toEqual([]);
   });
 
   it('a clawback with nothing to take still lists the write-off', () => {
     const r = planReprice({ rows: [{ person: 'kid-one', week: 'w', paid: { silver: 9 }, owed: { silver: 4 } }], balances: {}, closeRate: 0.1, reason: 'r' });
-    expect(r.people).toEqual([{ person: 'kid-one', lines: [], writtenOff: 5 }]);
+    expect(r.people).toEqual([{ person: 'kid-one', lines: [], writtenOff: 5, clawback: { w: 5 } }]);
   });
 });

@@ -81,8 +81,12 @@ export class EconomyAdminReadModel {
     return { problems, checkedAt: last.checkedAt };
   }
 
-  kid(person) {
-    return this.#bank.forPerson(person, { historyLimit: 200 });
+  /** The ledger store chosen at boot: until it is 'journal', journal figures are not the children's coins. */
+  ledgerStore() { return this.#ledgerStore(); }
+
+  async kid(person) {
+    const k = await this.#bank.forPerson(person, { historyLimit: 200 });
+    return k && typeof k === 'object' ? { ...k, ledgerStore: this.#ledgerStore() } : k;
   }
 
   /** Newest first. person = any line on that person's accounts; from/to = ISO bounds (inclusive). */

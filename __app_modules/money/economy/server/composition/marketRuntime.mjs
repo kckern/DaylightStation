@@ -29,9 +29,10 @@ import { EconomySettingsService } from '../application/admin/EconomySettingsServ
 import { CorrectionsService } from '../application/admin/CorrectionsService.mjs';
 import { EconomyAdminReadModel } from '../application/admin/EconomyAdminReadModel.mjs';
 import { journalWeekPaid } from '../application/admin/weekPaid.mjs';
+import { payoutSettleWeek } from '../application/admin/settleWeek.mjs';
 import { previewDraft } from '../domain/market/settingsDraft.mjs';
 import { evaluateSource } from '../domain/market/prices.mjs';
-import { createEconomyAdminRouter } from '../api/economyAdmin.mjs';
+import { createEconomyAdminRouter, createUnavailableAdminRouter } from '../api/economyAdmin.mjs';
 import { studyDayForInstant } from '../../../../learning/school/server/domain-study-day.mjs';
 
 /** Market config lives under `market:` in the household economy config. */
@@ -102,7 +103,15 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
   const arcadeGrants = new MarketArcadeGrants({ market, intents, getConfig, isAdmin: async (u) => people.isParent(u), logger: log });
 
   /* ---- the economy Admin (/api/v1/admin/economy) ---- */
-  const admin = createAdmin({ configService, store, baseDir, ledger, market, money, intents, bank, jobs, facts, calendar, people, getConfig, getMigration: () => migration, timezone, boundaryHour, clock, log });
+  // A broken Admin must not take the market (or boot) down with it: log it,
+  // and the Admin's routes answer 503 ADMIN_UNAVAILABLE.
+  let admin;
+  try {
+    admin = createAdmin({ configService, store, baseDir, ledger, market, money, intents, bank, jobs, facts, calendar, people, getConfig, getMigration: () => migration, timezone, boundaryHour, clock, log });
+  } catch (error) {
+    log.error?.('economy.admin.unavailable', { error: error.message, stage: 'create' });
+    admin = { router: createUnavailableAdminRouter(error.message), read: null, settings: null, corrections: null, bind() {} };
+  }
 
   const router = createMarketRouter({ market, money, savings, intents, bank, ledger, jobs, getMigration: () => migration, parentCheck, logger: log });
 
@@ -112,10 +121,14 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
     adminRouter: admin.router, adminRead: admin.read, settings: admin.settings, corrections: admin.corrections,
     /**
      * Late ports for the Admin: earn rules (economy API), what a learner is
-     * owed for a week (the earnings runtime), and readers of other modules'
+     * owed for a week and the payout (the earnings runtime), and readers of other modules'
      * config for the rollout checklist.
      */
-    bindAdmin(ports = {}) { admin.bind(ports); },
+    bindAdmin(ports = {}) {
+      try { admin.bind(ports); } catch (error) {
+        log.error?.('economy.admin.bind-failed', { error: error.message, ports: Object.keys(ports) });
+      }
+    },
     /** A grown-up's barcode scan of a printed certificate or voucher (only from listed scanners). */
     async redeemScan({ token, device }) {
       const scanners = getConfig().config.redemption?.scanners || [];
@@ -173,7 +186,7 @@ export function closeRateReader({ configService, getConfig, market, logger }) {
 
 function createAdmin({ configService, store, baseDir, ledger, market, money, intents, bank, jobs, facts, calendar, people, getConfig, getMigration, timezone, boundaryHour, clock, log }) {
   const adminLog = log.child ? log.child({ submodule: 'admin' }) : log;
-  const late = { earnRules: null, weekOwed: null, ledgerStore: () => 'per-user' };
+  const late = { earnRules: null, weekOwed: null, settleWeek: null, ledgerStore: () => 'per-user' };
   const filePath = configService.getHouseholdAppConfigPath?.(null, 'economy');
   const historyDir = filePath ? path.join(path.dirname(filePath), 'config.history') : null;
   const settings = filePath ? new EconomySettingsService({
@@ -197,6 +210,10 @@ function createAdmin({ configService, store, baseDir, ledger, market, money, int
       weekOwed: async (person, week) => {
         if (!late.weekOwed) throw Object.assign(new Error('the earnings preview is not bound yet'), { code: 'NO_EARNINGS' });
         return late.weekOwed(person, week);
+      },
+      settleWeek: async (args) => {
+        if (!late.settleWeek) throw Object.assign(new Error('the payout is not bound yet'), { code: 'NO_EARNINGS' });
+        return late.settleWeek(args);
       },
     },
     people: { list: () => (people.list() || []).filter((p) => !people.isParent(p)) },
@@ -222,9 +239,11 @@ function createAdmin({ configService, store, baseDir, ledger, market, money, int
      * ledgerStore() is the store chosen at boot; configuredLedgerStore() what
      * the config says now (they differ until a restart).
      */
-    bind({ earnRules: rules, weekOwed, gamesConfig, emulatorSettings, fitnessNav, ledgerStore, configuredLedgerStore } = {}) {
+    bind({ earnRules: rules, weekOwed, payout, gamesConfig, emulatorSettings, fitnessNav, ledgerStore, configuredLedgerStore } = {}) {
       if (rules) late.earnRules = rules;
       if (typeof weekOwed === 'function') late.weekOwed = weekOwed;
+      // Backfill and reprice pay through the payout itself (PayoutService).
+      if (payout) late.settleWeek = payoutSettleWeek(payout);
       if (typeof ledgerStore === 'function') late.ledgerStore = ledgerStore;
       read.bind({ gamesConfig, emulatorSettings, fitnessNav, configuredLedgerStore });
     },

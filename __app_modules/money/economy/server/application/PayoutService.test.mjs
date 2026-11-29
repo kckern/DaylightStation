@@ -107,6 +107,23 @@ describe('PayoutService.settle', () => {
     expect(ledger('learner-a')).toHaveLength(5);
   });
 
+  it('dryRun previews what a live settle would mint, writes nothing and logs no per-line events', async () => {
+    const { payout, ledger, log } = setup();
+    const dry = await payout.settle({ learnerId: 'learner-a', week: '2026-09-24', dryRun: true });
+    expect(dry.mode).toBe('live');
+    expect(dry.minted).toEqual([]);
+    expect(dry.wouldMint.map((m) => [m.ref, m.currency, m.amount])).toHaveLength(5);
+    expect(ledger('learner-a')).toHaveLength(0);
+    expect(log.of('economy.payout.would-mint')).toHaveLength(0);
+    expect(log.of('economy.payout.held')).toHaveLength(0);
+  });
+
+  it('a correction stamps its batch, week and grown-up on every minted entry', async () => {
+    const { payout, ledger } = setup();
+    await payout.settle({ learnerId: 'learner-a', week: '2026-09-24', correction: { batch: 'b1', week: '2026-09-24', actor: 'grown-up' } });
+    expect(ledger('learner-a').map((t) => t.meta?.correction)).toEqual(Array(5).fill({ batch: 'b1', week: '2026-09-24', actor: 'grown-up' }));
+  });
+
   it('a reversal under reverse:<ref> un-pays that ref, so a corrected line pays again — never twice', async () => {
     const { payout, economy, ledger } = setup();
     await payout.settle({ learnerId: 'learner-a', week: '2026-09-24' });

@@ -81,9 +81,29 @@ A batch is planned, stored in `state/batches.yml`, then applied once:
 | Kind | Takes | Posts |
 |---|---|---|
 | `adjust` | person, currency, signed delta (refused `BAD_AMOUNT` when it rounds to zero on the currency's grid), tranche (fallback `earned`; `BAD_TRANCHE` when unknown) | one `adjust` |
-| `reverse` | a transaction id | its `reversal`; refused (`NOT_REVERSIBLE`) when the transaction made state (an entitlement, certificate, deposit, position, pool, approval, a held gift or cash-out, a trade, a contribution) (`ALREADY_REVERSED`) twice, and (`BATCH_TXN`) when a batch posted it: undo the batch instead. The preview lists each wallet's change |
-| `backfill` | weeks, people (fallback everyone) | `+` silver where owed exceeds paid |
-| `reprice` | weeks, people | backfills, and claws back overpayment: silver first, then gold at the week-close rate, never below zero; what neither covers is listed as `writtenOff` and not posted |
+| `reverse` | a transaction id | its `reversal`; refused (`NOT_REVERSIBLE`) when the transaction made state (an entitlement, certificate, deposit, position, pool, approval, a held gift or cash-out, a trade, a contribution), (`ALREADY_REVERSED`) while it is reversed, and (`BATCH_TXN`) when a batch posted it: undo the batch instead. Once the reversing batch is undone the transaction can be reversed again; that second reversal posts under `reverse:<ref>:<batch id>`. The preview lists each wallet's change |
+| `backfill` | weeks, people (fallback everyone) | what the payout would pay now for each week, through the payout itself (below) |
+| `reprice` | weeks, people | the same payout lines, and claws back each week paid over what is owed: silver first, then gold at the week-close rate, never below zero; what neither covers is listed as `writtenOff` and not posted. The batch keeps the overpayment per week (`people[].clawback`, taken or written off) |
+
+**Backfill and reprice pay through the payout.** The plan is
+`PayoutService.settle`'s dry run for each person and week (`settleWeek`,
+`application/admin/settleWeek.mjs`, bound from the earnings runtime as
+`bindAdmin({ payout })`): one line per earning-line ref and currency it would
+mint (silver under the line's ref, gems under `<ref>:gems`, `payout: true`).
+Apply first checks that dry run again (`STALE_PREVIEW` when what is owed
+changed, or the hourly settle paid it first), then runs the real settle under
+the batch: each minted entry carries `meta.correction { batch, week, actor }`,
+which the journal bridge turns into `authorized_by: { kind: admin, person,
+batch, week }`. So a backfill and the hourly settle never both pay one ref,
+and a second backfill of a paid week plans nothing. A catalog dry run (earn
+`mode: dry-run`) or a market dry run applies nothing; a catalog `mode: off`
+refuses the plan (`PRECONDITION`). Reprice's clawback is then one `adjust` per
+person per currency, as below. Undo reverses exactly the transactions apply
+posted, payouts included. The earning lines stay counted as paid on the
+earning side (a journal reversal reads back as a spend, not a `reverse:<ref>`
+un-pay), so neither the hourly settle nor a new backfill pays an undone
+backfill again; post an `adjust` to pay it after all. Undoing a reprice puts
+its clawback back into the week's `paid`, so the week can be repriced again.
 
 Apply posts one `adjust` per person per currency (ref
 `batch:<id>:<person>:<currency>`, against `house:adjust:<currency>`,
@@ -103,7 +123,9 @@ apply and undo return `dryRun: true` and leave the batch as it was.
 If the process dies between a posting and the batch save, the retried apply
 (or undo) finds the batch's transactions in the journal (`authorized_by.batch`,
 or `reverse:<ref>` for each posted transaction) and finishes the bookkeeping
-instead of posting again (`economy.admin.corrections.recovered`, warn).
+instead of posting again (`economy.admin.corrections.recovered`, warn). A
+backfill or reprice that died part-way through its settles runs them again
+first (each pays only a ref's shortfall; a clawback ref posts once).
 Logs: `economy.admin.corrections.{planned,applied,undone,dry-run,recovered}`.
 
 ### One source of truth with the earning side
@@ -347,17 +369,24 @@ bare id), and free grants and family time `authorizedBy`/`openedBy
 |---|---|
 | `GET overview` | the parent overview + `integrity` (the last check's problems) and `integrityCheckedAt` + `ledgerStore` (the store chosen at boot, `journal` / `per-user`) + `pendingRestart` (the config names the other store; it takes a restart) |
 | `POST integrity` | run the integrity check now → `{problems, checkedAt}` (the Overview's Check now) |
-| `GET kids/:id` | one child's bank, 200 history rows |
-| `GET ledger?person&type&from&to&ref&cursor&limit` | journal search, newest first: `person` = any line on `acct:<person>:`, `from`/`to` ISO (inclusive), `ref` substring → `{items, nextCursor, total}` |
+| `GET kids/:id` | one child's bank, 200 history rows, + `ledgerStore` |
+| `GET ledger?person&type&from&to&ref&cursor&limit` | journal search, newest first: `person` = any line on `acct:<person>:`, `from`/`to` ISO (inclusive), `ref` substring, `limit` 1 to 500 (default 50) → `{items, nextCursor, total}` |
 | `GET ledger/:txnId` | one transaction (`404 UNKNOWN_TXN`) |
-| `GET settings`, `POST settings/draft {area, patch}`, `DELETE settings/draft`, `POST settings/save`, `GET settings/history`, `POST settings/rollback/:n` | the `market:` block, edited one area at a time (below) |
+| `GET settings`, `POST settings/draft {area, patch, baseRevision}`, `DELETE settings/draft`, `POST settings/save`, `GET settings/history`, `POST settings/rollback/:n` | the `market:` block, edited one area at a time (below) |
 | `GET earn-rules`, `PUT earn-rules {doc}`, `GET earn-rules/history` | the household earn rules (`EarnRulesService`) |
-| `GET earn-rules/what-if?week` | per person: `paid` (the journal) and `owed` (the earnings preview) silver for the week (`YYYY-MM-DD`, default this week; anything else is 400) |
+| `GET earn-rules/what-if?week` | `{ rows, ledgerStore }`: per person, `paid` (the journal) and `owed` (the earnings preview) for the week as maps per currency (`{ silver, gems }`), `YYYY-MM-DD`, default this week; anything else is 400 |
 | `POST corrections/plan {kind, …}`, `POST corrections/:id/apply {confirm}`, `POST corrections/:id/undo`, `GET corrections`, `GET corrections/:id` | correction batches (above) |
 | `GET why?person&at` | every offer at an instant (ISO or ms; unparseable is 400): prices per currency (or an `error` row) and the policy outcome, message and trace. Only the calendar moves to `at`; balances and usage are as of now |
 | `GET rollout` | seven steps `{id, done, how}`: `plan_clean`, `migrated`, `ledger_journal`, `market_live`, `paid_play`, `bank_tile`, `tv_enforcement`, read from the running ledger store, the economy, games and emulator configs and the Fitness nav, plus `pendingRestart`. The config-changing steps have no routes; `how` says what to edit |
 | `GET rollout/migration`, `POST rollout/migration/apply` | the legacy migration plan and apply (`503 NO_MIGRATION` when unbound) |
 | `POST waiting/approvals/:id {approve, note}`, `waiting/redeem {token}`, `waiting/cash-in {person, usd}`, `waiting/free-grant {person, product, units, note}`, `waiting/family-time {device}`, `waiting/switches {spending_paused}` | the same services as the `parent/*` routes, with the admin session as proof |
+
+A free grant (here and the Bank's parent free grant) is refused `409 MARKET_OFF` while the market's mode is off: time granted then would sit unused.
+
+If the Admin cannot be built at boot, the error is logged
+(`economy.admin.unavailable`) and every Admin route answers
+`503 ADMIN_UNAVAILABLE`; the market and the rest of boot carry on. A late
+`bindAdmin` that throws is logged (`economy.admin.bind-failed`).
 
 **Settings.** One draft at a time, stored in the market's
 `state/settings-draft.yml`. A draft edit names an area (`money`, `rates`,
@@ -376,14 +405,22 @@ does not validate), so the editor can say how many packages the draft
 reprices now. An edit may name the `baseRevision` it was made against; once
 the file has moved on it is refused `409 STALE_DRAFT` instead of being
 replayed onto settings the editor never saw (the Admin always sends it). Save writes the block into the
-economy `config.yml` (other keys and comments outside `market:` are kept),
+economy `config.yml` (other keys and comments outside `market:` are kept;
+comments inside `market:` are dropped, since the block is rebuilt, and the
+history copy keeps them),
 copies the old file to `economy/config.history/NNNN.yml` with a
 `# saved <iso> by <actor>: <summary>` header first, clears the draft and
 reloads the config (`reloaded: false` when the reload fails; the file is
 saved either way). A draft started before the file changed fails
 `409 STALE_DRAFT`; `409 NO_DRAFT` with nothing to save, `422 CONFIG_INVALID`
 when the draft does not validate, `404 NO_HISTORY` for an unknown copy.
-Rollback writes a history copy back the same way.
+Rollback writes a history copy back the same way. A save or rollback that
+changes `jobs.sweep_every_ms`, `jobs.integrity_every_ms` or
+`jobs.feed_poll_every_ms` answers `restartNeeded: true` with those
+`restartKeys` (logged `economy.admin.settings.restart-needed`): the market
+reads its job and feed timers once, when it starts, so those apply after a
+backend restart. The Plumbing form labels the three fields "applies after a
+restart", and the save says which changed.
 
 **The Settings pages** (`/admin/economy/settings/:area`, `browser/admin/pages/EconomySettings.jsx`)
 are one structured form per area (`browser/admin/settings/*Form.jsx`) over
@@ -398,13 +435,21 @@ has. The **Earning** tab edits the earn rules as a table (pays, makeup
 penalty, caps, days, ties, ring rate and thresholds) and saves the whole
 document with `PUT earn-rules` (`rules` and `makeup`; learner overrides stay
 the server's); a past revision can be loaded back into the editor; What-if
-compares paid and owed per child for a week, linking to Corrections.
+compares paid and owed per child for a week in every currency either names
+(a difference in gems alone counts), linking to Backfill (all differences
+positive) or Reprice (any negative) in Corrections.
 
-**Corrections over weeks.** `backfill`, `reprice` and the what-if read
-`paid` from the journal (positive silver on the wallet from `payout` and
-`prize` transactions in the Monday→Sunday study week, household timezone and
-4am boundary) and `owed` from the earnings preview's `totals.silver` (0 for
-anyone off the school roster). Before `ledger: journal` the journal holds only
+**Corrections over weeks.** `reprice` and the what-if read `paid` from the
+journal (`application/admin/weekPaid.mjs`: positive silver and gems on the
+wallet from `payout` and `prize` transactions in the Monday→Sunday study
+week, household timezone and 4am boundary; a batch payout counts in the week
+it paid for (`authorized_by.week`); a reversal takes back what it reversed and
+a reversed reversal puts it back), less what applied, not undone reprice
+batches clawed back of that week. `owed` is the earnings preview's
+`totals.silver` and `totals.gems` (0 for anyone off the school roster).
+Backfill pays from the payout's own per-ref figures, not from `owed − paid`:
+a gap the what-if shows that no earning line would pay (an undone backfill, a
+reversed payout) is not backfilled. Before `ledger: journal` the journal holds only
 what the migration moved, so `paid` would read low: `backfill` and `reprice`
 are refused `409 PRECONDITION` unless the running store (chosen at boot) is
 the journal. Weeks are `YYYY-MM-DD` study days (400 otherwise).
@@ -412,7 +457,7 @@ The close rate for a clawback is the `silver-to-gold` source, else the economy
 `week_close.convert[0].rate`, else 0.1.
 
 Status codes (the market's map, with the Admin's on top): 409 `PRECONDITION`/`NOT_ISSUED`/`STALE_DRAFT`/`NO_DRAFT`/`BATCH_APPLIED`/`NOT_APPLIED`/`STALE_PREVIEW`/`ALREADY_REVERSED`/`NOT_REVERSIBLE`/`BATCH_TXN`,
-422 `CONFIG_INVALID`/`CONFIG_UNWRITABLE`, 503 `CONFIG_UNREADABLE`/`NO_EARNINGS`/`NO_EARN_RULES`/`NO_MIGRATION`,
+422 `CONFIG_INVALID`/`CONFIG_UNWRITABLE`, 503 `CONFIG_UNREADABLE`/`NO_EARNINGS`/`NO_EARN_RULES`/`NO_MIGRATION`/`ADMIN_UNAVAILABLE`,
 428 `NEEDS_CONFIRM`, 402 `INSUFFICIENT`, 404 `UNKNOWN_TXN`/`UNKNOWN_BATCH`/`NO_HISTORY`,
 400 `WRONG_AREA`/`BAD_REQUEST`/`BAD_KIND`/`BAD_AMOUNT`/`BAD_RATE`/`BAD_TRANCHE`, plus the
 market's codes (a free grant while the market is off is 409 `MARKET_OFF`). Logs: `economy.admin.settings.{drafted,saved,rolledBack,reloadFailed}`,
@@ -427,6 +472,7 @@ the micro-unit; refusals are shown as the server words them.
 
 | Page | Shows and does |
 |---|---|
+| Every page with journal figures (Overview, Kids, the Earning what-if) | while the running ledger store is not `journal`, a banner: "Children's coins are still in the per-user ledgers. These figures are the journal's until the ledger switch; see Rollout." The what-if then shows no differences and its Backfill and Reprice are not links |
 | Overview (`/admin/economy`) | mode, config validity, ledger store and the pending-restart badge, defaults in use, reserve, open games, every child's exact balances, the last integrity result (Check now runs a fresh one); links to Rollout while the market is not live |
 | Kids (`/admin/economy/kids[/:id]`) | every child's exact figures; one child's balances per coin and tranche, game time, savings, investments, certificates and history; Adjust… (an `adjust` batch) and Free time… (game minutes on the house) |
 | Waiting (`/admin/economy/waiting`) | approvals (gifts and cash-outs over the limit), unpaid certificates (mark paid), cash a child handed in, family time on a device, the spending-paused switch |
@@ -449,7 +495,9 @@ expiry, intents, pools, certificates — including never-printed ones —, depos
 interest and maturity, monthly reserve funding) and checks integrity every
 `jobs.integrity_every_ms`: zero-sum per currency, unique refs, no negative person
 accounts without an adjust, escrow equal to open items. A mismatch is
-`economy.integrity.mismatch` at error.
+`economy.integrity.mismatch` at error. These two intervals and the quote
+feed's `jobs.feed_poll_every_ms` are read once, when the market starts: a
+change applies after a backend restart.
 
 Events (bus topics, also broadcast on `economy-market`):
 `economy.txn.posted`, `economy.intent.{opened,progress,mismatched,expired,confirmed,failed}`,

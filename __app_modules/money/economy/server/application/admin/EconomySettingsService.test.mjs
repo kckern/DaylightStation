@@ -78,13 +78,20 @@ describe('EconomySettingsService', () => {
     const { svc, writer, reload, draftStore, logger } = fakes();
     svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 90000 }, actor: 'grown-up' });
     const out = svc.save({ actor: 'grown-up' });
-    expect(out).toEqual({ revision: 'r2', historyNumber: 1, changed: ['quote_ttl_ms'], reloaded: true });
+    expect(out).toEqual({ revision: 'r2', historyNumber: 1, changed: ['quote_ttl_ms'], reloaded: true, restartNeeded: false, restartKeys: [] });
     expect(writer.writeMarket).toHaveBeenCalledTimes(1);
     expect(writer.writeMarket.mock.calls[0][0]).toMatchObject({ baseRevision: 'r1', actor: 'grown-up', summary: 'quote_ttl_ms', market: { mode: 'dry-run', quote_ttl_ms: 90000 } });
     expect(reload).toHaveBeenCalledTimes(1);
     expect(draftStore.clear).toHaveBeenCalledTimes(1);
     expect(logger.info).toHaveBeenCalledWith('economy.admin.settings.saved', { actor: 'grown-up', revision: 'r2', changed: ['quote_ttl_ms'] });
     expect(svc.get().market.quote_ttl_ms).toBe(90000);
+  });
+  it('a save that changes a job timer says it applies after a restart', () => {
+    const { svc, logger } = fakes();
+    svc.draft({ area: 'plumbing', patch: { jobs: { sweep_every_ms: 120000, feed_poll_every_ms: 60000 } }, actor: 'grown-up' });
+    const out = svc.save({ actor: 'grown-up' });
+    expect(out).toMatchObject({ restartNeeded: true, restartKeys: ['jobs.sweep_every_ms', 'jobs.feed_poll_every_ms'] });
+    expect(logger.info).toHaveBeenCalledWith('economy.admin.settings.restart-needed', expect.objectContaining({ keys: ['jobs.sweep_every_ms', 'jobs.feed_poll_every_ms'] }));
   });
   it('a reload failure after a good write still clears the draft, logs, and says reloaded: false', () => {
     const f = fakes();
@@ -142,7 +149,7 @@ describe('EconomySettingsService', () => {
     svc.save({ actor: 'grown-up' });
     svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 5 }, actor: 'grown-up' });
     const out = svc.rollback({ n: 1, actor: 'grown-up' });
-    expect(out).toEqual({ revision: 'r3', historyNumber: 2, reloaded: true });
+    expect(out).toEqual({ revision: 'r3', historyNumber: 2, reloaded: true, restartNeeded: false, restartKeys: [] });
     expect(svc.get().market).toEqual(LIVE);
     expect(writer.writeMarket.mock.calls[1][0].summary).toBe('rollback to 1');
     expect(reload).toHaveBeenCalledTimes(2);

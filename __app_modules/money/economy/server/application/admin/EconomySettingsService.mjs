@@ -31,6 +31,14 @@ const sameMode = (live, next) => {
 };
 
 const SUMMARY_PATHS = 8;
+/**
+ * Settings the market reads once, when it starts (MarketJobs' timers, the
+ * quote feed's poll): a save that changes one says `restartNeeded`.
+ */
+export const RESTART_KEYS = Object.freeze(['jobs.sweep_every_ms', 'jobs.integrity_every_ms', 'jobs.feed_poll_every_ms']);
+const at = (obj, dotted) => dotted.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
+const restartKeysOf = (before, after) => RESTART_KEYS.filter((k) => JSON.stringify(at(before, k)) !== JSON.stringify(at(after, k)));
+
 const summarize = (changed) => {
   if (!changed.length) return 'no changes';
   const more = changed.length - SUMMARY_PATHS;
@@ -138,7 +146,9 @@ export class EconomySettingsService {
     this.#drafts.clear();
     this.#logger.info('economy.admin.settings.saved', { actor, revision, changed });
     const reloaded = this.#reloadAfterWrite(actor, revision);
-    return { revision, historyNumber, changed, reloaded };
+    const restartKeys = restartKeysOf(live, draft.market);
+    if (restartKeys.length) this.#logger.info('economy.admin.settings.restart-needed', { actor, revision, keys: restartKeys });
+    return { revision, historyNumber, changed, reloaded, restartNeeded: restartKeys.length > 0, restartKeys };
   }
 
   rollback({ n, actor }) {
@@ -151,7 +161,8 @@ export class EconomySettingsService {
     this.#drafts.clear();
     this.#logger.info('economy.admin.settings.rolledBack', { actor, n, revision, historyNumber });
     const reloaded = this.#reloadAfterWrite(actor, revision);
-    return { revision, historyNumber, reloaded };
+    const restartKeys = restartKeysOf(live, market);
+    return { revision, historyNumber, reloaded, restartNeeded: restartKeys.length > 0, restartKeys };
   }
 
   history() {

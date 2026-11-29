@@ -11,8 +11,8 @@ import { STATUS as MARKET_STATUS } from './market.mjs';
  *
  *   GET    /overview                          parent overview + last integrity result + ledger store
  *   POST   /integrity                         run the integrity check now
- *   GET    /kids/:id                          one child's bank (200 history rows)
- *   GET    /ledger?person&type&from&to&ref&cursor&limit   journal search, newest first
+ *   GET    /kids/:id                          one child's bank (200 history rows) + ledgerStore
+ *   GET    /ledger?person&type&from&to&ref&cursor&limit   journal search, newest first (limit ≤ 500)
  *   GET    /ledger/:txnId
  *   GET    /settings                          live market block, revision, draft
  *   POST   /settings/draft    {area, patch, baseRevision?}   edit one area of the draft → valid, errors, preview, changed, live
@@ -21,7 +21,7 @@ import { STATUS as MARKET_STATUS } from './market.mjs';
  *   GET    /settings/history
  *   POST   /settings/rollback/:n
  *   GET    /earn-rules        PUT /earn-rules {doc}        GET /earn-rules/history
- *   GET    /earn-rules/what-if?week           paid vs owed per person for the week
+ *   GET    /earn-rules/what-if?week           paid vs owed per person for the week, per currency, + ledgerStore
  *   POST   /corrections/plan  {kind, …}       adjust | reverse | backfill | reprice
  *   POST   /corrections/:id/apply {confirm}   POST /corrections/:id/undo
  *   GET    /corrections       GET /corrections/:id
@@ -48,8 +48,11 @@ const STATUS = {
   BAD_KIND: 400, BAD_AMOUNT: 400, BAD_RATE: 400, ALREADY_REVERSED: 409, INSUFFICIENT: 402, UNKNOWN_TXN: 404,
   NOT_REVERSIBLE: 409, UNKNOWN_BATCH: 404, NO_PERSON: 400, NO_WEEKS: 400, UNKNOWN_CURRENCY: 400, BAD_REQUEST: 400,
   BAD_TRANCHE: 400, BATCH_TXN: 409, NO_ACTOR: 400, NO_PEOPLE: 400,
-  NO_EARNINGS: 503, NO_EARN_RULES: 503, NO_MIGRATION: 503,
+  NO_EARNINGS: 503, NO_EARN_RULES: 503, NO_MIGRATION: 503, ADMIN_UNAVAILABLE: 503,
 };
+
+/** The most rows one ledger search returns. */
+export const LEDGER_LIMIT_MAX = 500;
 
 const refusal = (code, message) => Object.assign(new Error(message), { code });
 
@@ -82,7 +85,7 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
   router.get('/kids/:id', route((req) => read.kid(req.params.id)));
   router.get('/ledger', route((req) => read.searchJournal({
     person: str(req.query.person), type: str(req.query.type), from: str(req.query.from), to: str(req.query.to), ref: str(req.query.ref),
-    cursor: Number(req.query.cursor) || 0, limit: Number(req.query.limit) || 50,
+    cursor: Number(req.query.cursor) || 0, limit: Math.min(LEDGER_LIMIT_MAX, Math.max(1, Number(req.query.limit) || 50)),
   })));
   router.get('/ledger/:txnId', route((req) => read.transaction(req.params.txnId)));
   router.get('/why', route((req) => read.why({ person: str(req.query.person), at: str(req.query.at) })));
@@ -111,7 +114,7 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
   router.get('/earn-rules/what-if', route(async (req) => {
     const week = str(req.query.week);
     if (week !== null && !isDay(week)) throw refusal('BAD_REQUEST', `week "${week}" is not a YYYY-MM-DD date`);
-    return { rows: await earningsWhatIf({ week }) };
+    return { rows: await earningsWhatIf({ week }), ledgerStore: read.ledgerStore?.() ?? null };
   }));
 
   /* ---- corrections ---- */
@@ -175,6 +178,18 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
   }));
 
   router.use(errorHandlerMiddleware({ shape: 'string', logger }));
+  return router;
+}
+
+/**
+ * The Admin's stand-in when it could not be built at boot: every route
+ * answers 503 ADMIN_UNAVAILABLE (the reason is in the server log).
+ */
+export function createUnavailableAdminRouter(reason = null) {
+  const router = express.Router();
+  router.use((req, res) => {
+    res.status(503).set('Cache-Control', 'no-store').json({ error: 'The economy Admin is unavailable; see the server log.', code: 'ADMIN_UNAVAILABLE', ...(reason ? { reason } : {}) });
+  });
   return router;
 }
 

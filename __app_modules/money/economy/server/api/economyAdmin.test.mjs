@@ -5,7 +5,7 @@
  * corrections, read model and router. Only `req.user` is faked (the admin gate
  * that sets it lives in front of /api/v1/admin).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -51,6 +51,8 @@ beforeEach(() => {
   rt.bind({ userService: { getProfile: (id) => (PEOPLE[id] ? { display_name: PEOPLE[id].name } : null) }, listUsers: () => Object.keys(PEOPLE) });
   rt.bindAdmin({
     weekOwed: async (person) => ({ silver: person === 'kid-one' ? 12 : 0 }),
+    // The payout: nothing left to pay (the real one is covered in CorrectionsService.test).
+    payout: { settle: async ({ dryRun }) => ({ mode: 'live', minted: [], skipped: 0, held: 0, ...(dryRun ? { wouldMint: [] } : {}) }) },
     earnRules: { describe: async () => ({ ruleset: { revision: 1 }, kinds: [] }), replace: async ({ actorId }) => ({ by: actorId }), history: async () => [] },
     ledgerStore: () => bootStore,
     gamesConfig: () => ({ arcade_sessions: { mode: 'enabled' } }),
@@ -180,13 +182,23 @@ describe('economy Admin API', () => {
     await http.get('/a/ledger/nope').expect(404);
   });
 
+  it('ledger search caps the page at 500 rows', async () => {
+    const spy = vi.spyOn(rt.adminRead, 'searchJournal');
+    await http.get('/a/ledger?limit=100000').expect(200);
+    expect(spy.mock.calls.at(-1)[0].limit).toBe(500);
+    await http.get('/a/ledger?limit=-3').expect(200);
+    expect(spy.mock.calls.at(-1)[0].limit).toBe(1);
+  });
+
   it('earn-rules what-if: paid from the journal week, owed from the bound preview', async () => {
     await fund('kid-one', 5);
     const r = (await http.get('/a/earn-rules/what-if?week=2026-11-25').expect(200)).body;
     expect(r.rows).toEqual([
-      { person: 'kid-one', week: '2026-11-25', paid: { silver: 5 }, owed: { silver: 12 } },
-      { person: 'kid-two', week: '2026-11-25', paid: { silver: 0 }, owed: { silver: 0 } },
-    ]);
+      { person: 'kid-one', week: '2026-11-25', paid: { silver: 5, gems: 0 }, owed: { silver: 12 } },
+      { person: 'kid-two', week: '2026-11-25', paid: { silver: 0, gems: 0 }, owed: { silver: 0 } },
+    ].map((row) => ({ ...row, owed: { ...row.owed, gems: 0 } })));
+    expect(r.ledgerStore).toBe('per-user');
+    expect((await http.get('/a/kids/kid-one').expect(200)).body.ledgerStore).toBe('per-user');
     expect((await http.put('/a/earn-rules').send({ doc: { rules: [] } }).expect(200)).body).toEqual({ by: 'grown-up' });
   });
 
@@ -238,5 +250,29 @@ describe('integrity on the overview', () => {
     expect(a.body.integrityCheckedAt).toBeTruthy();
     const b = await http.post('/a/integrity').expect(200);
     expect(b.body).toMatchObject({ problems: [] });
+  });
+});
+
+describe('economy Admin that cannot be built', () => {
+  it('logs the error, keeps the market, and answers 503 ADMIN_UNAVAILABLE', async () => {
+    const d = path.join(os.tmpdir(), `econ-admin-broken-${process.pid}-${Date.now()}`);
+    ensureDir(d);
+    const errors = [];
+    const log = { ...quiet, error: (event, data) => errors.push([event, data]), child() { return log; } };
+    const broken = {
+      getHouseholdAppConfig: (_h, app) => (app === 'economy' ? { market: MARKET } : null),
+      getHouseholdAppConfigPath: () => { throw new Error('config path exploded'); },
+      getHouseholdPath: (rel) => path.join(d, rel),
+    };
+    const runtime = createMarketRuntime({ configService: broken, logger: log, timezone: 'UTC', clock: () => Date.parse('2026-11-25T20:00:00Z') });
+    expect(errors).toEqual([['economy.admin.unavailable', expect.objectContaining({ error: 'config path exploded' })]]);
+    expect(() => runtime.bindAdmin({ weekOwed: async () => ({ silver: 0 }) })).not.toThrow();
+    expect(runtime.ledger).toBeTruthy();
+    const app = express();
+    app.use((req, _res, next) => { req.user = { id: 'grown-up' }; next(); });
+    app.use('/a', runtime.adminRouter);
+    const r = await request(app).get('/a/overview').expect(503);
+    expect(r.body.code).toBe('ADMIN_UNAVAILABLE');
+    runtime.stop();
   });
 });

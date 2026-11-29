@@ -3384,13 +3384,16 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
         return Object.keys(session?.participants ?? {});
       }});
     // The economy Admin's corrections and what-if: what the earn rules say a
-    // learner is owed for a week (0 for anyone off the school roster).
+    // learner is owed for a week (0 for anyone off the school roster), and the
+    // payout that backfill and reprice pay through.
     const earningsPreview = economyEarnings.earningsPreview;
     economyApi.market.bindAdmin({
+      // Backfill and reprice pay through the payout itself, per earning-line ref.
+      payout: economyEarnings.payoutService,
       weekOwed: async (person, week) => {
         try {
           const p = await earningsPreview.preview({ learnerId: person, week });
-          return { silver: p?.totals?.silver ?? 0 };
+          return { silver: p?.totals?.silver ?? 0, gems: p?.totals?.gems ?? 0 };
         } catch (error) {
           if (error?.name === 'EntityNotFoundError') return { silver: 0 };
           throw error;

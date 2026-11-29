@@ -5,11 +5,13 @@
  *   plan({ kind, actor, ... })   → a stored batch with status 'planned'
  *     adjust    { person, currency, delta, tranche?, reason }
  *     reverse   { txnId, reason }           (a plain transaction only)
- *     backfill  { weeks, people?, reason }  (owed − paid when positive)
- *     reprice   { weeks, people?, reason }  (both ways; clawbacks take silver,
- *                                            then gold at the close rate,
- *                                            never below zero, and list the
- *                                            rest as written off)
+ *     backfill  { weeks, people?, reason }  what the payout would pay now,
+ *                                            per earning-line ref
+ *     reprice   { weeks, people?, reason }  the same payout lines, plus a
+ *                                            clawback of every week paid over
+ *                                            what is owed (silver, then gold
+ *                                            at the close rate, never below
+ *                                            zero, the rest written off)
  *   apply({ id, actor, confirm })  posts the batch, all or nothing
  *   undo({ id, actor })            posts the exact negation of what apply posted
  *   list() / get(id)
@@ -24,7 +26,26 @@
  * otherwise): `paid` is read from the journal, which before the switch holds
  * only what the migration moved. Weeks are YYYY-MM-DD study days (BAD_REQUEST).
  *
- * Deps: ledger (MarketLedger), ledgerStore() (the store chosen at boot), earnings { weekPaid, weekOwed }, people { list },
+ * Backfill and reprice pay through the payout itself (`earnings.settleWeek`,
+ * PayoutService.settle): the plan is that settle's dry run, one line per
+ * earning-line ref and currency it would mint; apply runs the same settle
+ * under the batch (each minted entry carries `authorized_by.batch` and the
+ * week), after checking its dry run still matches the plan (STALE_PREVIEW
+ * otherwise). So a backfill and the hourly settle never both pay one ref, and
+ * a second backfill of the same week plans nothing. Undo reverses exactly the
+ * transactions apply posted; the earning lines stay counted as paid by the
+ * payout (a journal reversal is not a `reverse:<ref>` un-pay on the earning
+ * side), so the hourly settle does not pay an undone backfill again, and
+ * neither does a new backfill: to pay it after all, post an adjustment.
+ *
+ * `paid` in weekRows is the journal's payouts for the week (weekPaid: by the
+ * batch's week for a batch payout, net of reversals) less what applied, not
+ * undone reprice batches clawed back for that week (taken or written off), so
+ * a second reprice of a week plans nothing.
+ *
+ * Deps: ledger (MarketLedger), ledgerStore() (the store chosen at boot),
+ * earnings { weekPaid, weekOwed, settleWeek({ person, week, dryRun, correction }) →
+ * { mode, lines: [{ ref, currency, amount, kind, ruleId, txnId? }] } }, people { list },
  * closeRate() (gold per silver), newId, logger.
  */
 import { planAdjust, planReprice } from '../../domain/market/corrections.mjs';
@@ -135,7 +156,8 @@ export class CorrectionsService {
       throw fail('NOT_REVERSIBLE', `Undo this through its ${stateful || t.type} (refund, void or dissolve), not a reversal.`);
     }
     if (t.authorized_by?.batch) throw fail('BATCH_TXN', `transaction ${txnId} was posted by correction batch ${t.authorized_by.batch}; undo the batch instead`, { batch: t.authorized_by.batch });
-    if (this.#ledger.findByRef(`reverse:${t.ref}`)) throw fail('ALREADY_REVERSED', `transaction ${txnId} has already been reversed`);
+    // Reversed now (an undone reversal makes it reversible again).
+    if (this.#isReversed(t)) throw fail('ALREADY_REVERSED', `transaction ${txnId} has already been reversed`);
     // The preview: what the reversal does to each person's wallets.
     const byPerson = new Map();
     for (const l of t.lines) {
@@ -153,44 +175,94 @@ export class CorrectionsService {
     return (await this.#people.list()) || [];
   }
 
-  async #rows(weeks, people) {
+  #checkWeeks(weeks) {
     if (!Array.isArray(weeks) || !weeks.length) throw fail('NO_WEEKS', 'name the weeks to correct');
     const bad = weeks.find((w) => !isDay(w));
     if (bad !== undefined) throw fail('BAD_REQUEST', `week "${bad}" is not a YYYY-MM-DD date`);
     if (!this.#earnings) throw fail('NO_EARNINGS', 'corrections over weeks need the earnings port');
+  }
+
+  async #rows(weeks, people) {
+    this.#checkWeeks(weeks);
     const rows = [];
+    const prec = this.#precision('silver');
     for (const person of await this.#targets(people)) {
       for (const week of weeks) {
-        const [paid, owed] = await Promise.all([this.#earnings.weekPaid(person, week), this.#earnings.weekOwed(person, week)]);
-        rows.push({ person, week, paid: { silver: paid?.silver || 0 }, owed: { silver: owed?.silver || 0 } });
+        const [paidRaw, owedRaw] = await Promise.all([this.#earnings.weekPaid(person, week), this.#earnings.weekOwed(person, week)]);
+        // Every currency either side names; silver always.
+        const currencies = [...new Set(['silver', ...Object.keys(paidRaw || {}), ...Object.keys(owedRaw || {})])];
+        const paid = {}; const owed = {};
+        for (const c of currencies) { paid[c] = Number(paidRaw?.[c]) || 0; owed[c] = Number(owedRaw?.[c]) || 0; }
+        const clawed = this.#clawedBack(person, week);
+        if (clawed) paid.silver = fromUnits(toUnits(paid.silver, prec) - toUnits(clawed, prec), prec);
+        rows.push({ person, week, paid, owed });
       }
     }
     return rows;
   }
 
-  async #planBackfill({ weeks, people, reason }) {
-    const rows = await this.#rows(weeks, people);
-    const out = new Map();
-    const prec = this.#precision('silver');
-    for (const r of rows) {
-      const d = fromUnits(toUnits(r.owed.silver, prec) - toUnits(r.paid.silver, prec), prec);
-      if (!(d > 0)) continue;
-      const entry = out.get(r.person) || { person: r.person, lines: [], writtenOff: 0 };
-      entry.lines.push({ person: r.person, currency: 'silver', delta: d, tranche: 'earned', reason: reason || `backfill ${r.week}`, week: r.week });
-      out.set(r.person, entry);
+  /** What applied, not undone reprice batches clawed back of one person's week (silver, taken or written off). */
+  #clawedBack(person, week) {
+    let total = 0;
+    for (const b of Object.values(this.#store.readState(STATE))) {
+      if (b.kind !== 'reprice' || b.status !== 'applied') continue;
+      for (const p of b.people || []) if (p.person === person) total += Number(p.clawback?.[week]) || 0;
     }
-    return { weeks, people: [...out.values()] };
+    return total;
+  }
+
+  /** The payout's dry run for one person's week: the lines it would mint now. */
+  async #wouldPay(person, week) {
+    if (typeof this.#earnings?.settleWeek !== 'function') throw fail('NO_EARNINGS', 'backfill and reprice need the payout (settleWeek) port');
+    const r = await this.#earnings.settleWeek({ person, week, dryRun: true });
+    if (r?.mode === 'off') throw fail('PRECONDITION', 'payouts are off (earn catalog mode off); nothing would pay');
+    return (r?.lines || []).filter((l) => l.amount > 0);
+  }
+
+  #payLine(person, week, l, reason) {
+    return { person, currency: l.currency, delta: l.amount, tranche: 'earned', reason, week, ref: l.ref, payout: true, kind: l.kind ?? null, ruleId: l.ruleId ?? null };
+  }
+
+  async #planBackfill({ weeks, people, reason }) {
+    this.#checkWeeks(weeks);
+    const out = [];
+    for (const person of await this.#targets(people)) {
+      const lines = [];
+      for (const week of weeks) {
+        for (const l of await this.#wouldPay(person, week)) lines.push(this.#payLine(person, week, l, reason || `backfill ${week}`));
+      }
+      if (lines.length) out.push({ person, lines, writtenOff: 0 });
+    }
+    return { weeks, people: out };
   }
 
   async #planReprice({ weeks, people, reason }) {
     const rows = await this.#rows(weeks, people);
+    const why = reason || 'reprice';
+    const paying = new Map(); // person → lines
+    for (const r of rows) {
+      const lines = (await this.#wouldPay(r.person, r.week)).map((l) => this.#payLine(r.person, r.week, l, why));
+      r.paying = { silver: lines.filter((l) => l.currency === 'silver').reduce((a, l) => a + l.delta, 0) };
+      if (lines.length) paying.set(r.person, [...(paying.get(r.person) || []), ...lines]);
+    }
     const balances = {};
     for (const p of new Set(rows.map((r) => r.person))) {
-      balances[p] = { silver: this.#ledger.balance(walletId(p, 'silver')), gold: this.#ledger.balance(walletId(p, 'gold')) };
+      // The paying side lands first, so a clawback may take the coins it pays.
+      const extra = (paying.get(p) || []).filter((l) => l.currency === 'silver').reduce((a, l) => a + l.delta, 0);
+      balances[p] = { silver: this.#ledger.balance(walletId(p, 'silver')) + extra, gold: this.#ledger.balance(walletId(p, 'gold')) };
     }
     const closeRate = Number(this.#closeRate?.());
-    const r = planReprice({ rows, balances, closeRate, reason: reason || 'reprice', goldPrecision: this.#precision('gold'), silverPrecision: this.#precision('silver') });
-    return { weeks, people: r.people };
+    const claw = planReprice({ rows, balances, closeRate, reason: why, goldPrecision: this.#precision('gold'), silverPrecision: this.#precision('silver') });
+    const byPerson = new Map();
+    for (const [person, lines] of paying) byPerson.set(person, { person, lines: [...lines], writtenOff: 0 });
+    for (const c of claw.people) {
+      const e = byPerson.get(c.person) || { person: c.person, lines: [], writtenOff: 0 };
+      e.lines.push(...c.lines);
+      e.writtenOff = c.writtenOff;
+      e.clawback = c.clawback;
+      byPerson.set(c.person, e);
+    }
+    return { weeks, people: [...byPerson.values()] };
   }
 
   /* ---------- apply ---------- */
@@ -231,7 +303,11 @@ export class CorrectionsService {
     const specs = [];
     for (const p of batch.people) {
       const byCur = new Map();
-      for (const l of p.lines) { if (!byCur.has(l.currency)) byCur.set(l.currency, []); byCur.get(l.currency).push(l); }
+      for (const l of p.lines) {
+        if (l.payout) continue; // paid through the payout, not an adjust
+        if (!byCur.has(l.currency)) byCur.set(l.currency, []);
+        byCur.get(l.currency).push(l);
+      }
       for (const [cur, lines] of byCur) {
         const prec = this.#precision(cur);
         const wallet = walletId(p.person, cur);
@@ -262,14 +338,19 @@ export class CorrectionsService {
       const batch = this.get(id);
       if (!batch) throw fail('UNKNOWN_BATCH', `no correction batch ${id}`);
       if (batch.status !== 'planned') throw fail('BATCH_APPLIED', `batch ${id} is ${batch.status}, not planned`);
+      const pays = this.#payGroups(batch);
       // A crash between the posting and the batch save leaves the batch
-      // 'planned' with its transactions in the journal: finish the bookkeeping.
-      const already = this.#ledger.transactions().filter((t) => t.authorized_by?.batch === id && !t.authorized_by?.undo);
+      // 'planned' with its transactions in the journal: finish the posting a
+      // payout batch had left (each settle pays only a ref's shortfall, a
+      // clawback ref posts once), then the bookkeeping.
+      const already = this.#posted(id);
       if (already.length) {
+        if (pays.length) await this.#postPayBatch(batch, actor, pays, { resume: true });
+        const all = this.#posted(id);
         const done = await this.#save({
-          ...batch, status: 'applied', appliedBy: already[0].authorized_by.person ?? actor,
-          appliedAt: already[0].at,
-          postedRefs: already.map((t) => t.ref), postedTxnIds: already.map((t) => t.id),
+          ...batch, status: 'applied', appliedBy: all[0].authorized_by.person ?? actor,
+          appliedAt: all[0].at,
+          postedRefs: all.map((t) => t.ref), postedTxnIds: all.map((t) => t.id),
         });
         this.#logger.warn('economy.admin.corrections.recovered', { id, kind: batch.kind, actor, status: 'applied', refs: done.postedRefs });
         return done;
@@ -280,9 +361,9 @@ export class CorrectionsService {
 
       let res;
       if (batch.kind === 'reverse') {
-        const t = this.#ledger.transactions().find((x) => x.id === batch.txnId);
-        this.#assertCovered([t]);
-        res = await this.#ledger.reverse(batch.txnId, { authorizedBy: { kind: 'admin', person: actor, batch: id }, note: batch.reason || null });
+        res = await this.#postReverse(batch, actor);
+      } else if (pays.length) {
+        res = await this.#postPayBatch(batch, actor, pays);
       } else {
         const specs = this.#specs(batch, actor);
         res = specs.length ? await this.#ledger.post(specs) : { txns: [] };
@@ -299,6 +380,71 @@ export class CorrectionsService {
       this.#logger.info('economy.admin.corrections.applied', { id, kind: batch.kind, actor, refs: done.postedRefs, confirmed: over.length > 0 });
       return done;
     });
+  }
+
+  /** The journal transactions batch `id` posted (not its undo). */
+  #posted(id) {
+    return this.#ledger.transactions().filter((t) => t.authorized_by?.batch === id && !t.authorized_by?.undo);
+  }
+
+  /** A batch's payout lines grouped by person and week, in plan order. */
+  #payGroups(batch) {
+    const groups = new Map();
+    for (const p of batch.people || []) {
+      for (const l of p.lines) {
+        if (!l.payout) continue;
+        const key = `${p.person}|${l.week}`;
+        if (!groups.has(key)) groups.set(key, { person: p.person, week: l.week, lines: [] });
+        groups.get(key).lines.push(l);
+      }
+    }
+    return [...groups.values()];
+  }
+
+  /**
+   * Post a backfill or reprice: each (person, week) settles through the
+   * payout under the batch, then the clawback adjusts post. Unless resuming
+   * after a crash, the payout's dry run must still match the plan.
+   */
+  async #postPayBatch(batch, actor, pays, { resume = false } = {}) {
+    // A market dry run previews the whole batch, payouts included.
+    if (this.#ledger.dryRun) return { dryRun: true, txns: [] };
+    const hasClawback = (batch.people || []).some((p) => p.lines.some((l) => !l.payout));
+    if (hasClawback) this.#ledger.assertWritable();
+    const key = (l) => `${l.ref}|${l.currency}|${l.amount ?? l.delta}`;
+    for (const g of pays) {
+      const now = await this.#earnings.settleWeek({ person: g.person, week: g.week, dryRun: true });
+      if (now?.mode === 'dry-run' && !resume) return { dryRun: true, txns: [] };
+      if (resume) continue;
+      const want = g.lines.map(key).sort().join(',');
+      const have = (now?.lines || []).filter((l) => l.amount > 0).map(key).sort().join(',');
+      if (want !== have) throw fail('STALE_PREVIEW', `what ${g.person} is owed for ${g.week} has changed since this preview; plan it again`);
+    }
+    for (const g of pays) {
+      await this.#earnings.settleWeek({ person: g.person, week: g.week, correction: { batch: batch.id, week: g.week, actor } });
+    }
+    const specs = this.#specs(batch, actor);
+    if (specs.length) await this.#ledger.post(specs);
+    return { txns: this.#posted(batch.id) };
+  }
+
+  /** Whether `t` is reversed now: a reversal of it that is not itself reversed. */
+  #isReversed(t, all = this.#ledger.transactions(), depth = 0) {
+    if (depth > 50) return false;
+    return all.some((r) => r.type === 'reversal' && r.links?.reverses === t.id && !this.#isReversed(r, all, depth + 1));
+  }
+
+  async #postReverse(batch, actor) {
+    const t = this.#ledger.transactions().find((x) => x.id === batch.txnId);
+    if (!t) throw fail('UNKNOWN_TXN', `no transaction ${batch.txnId}`);
+    if (this.#isReversed(t)) throw fail('ALREADY_REVERSED', `transaction ${batch.txnId} has already been reversed`);
+    this.#assertCovered([t]);
+    const authorizedBy = { kind: 'admin', person: actor, batch: batch.id };
+    // A reversal that was undone leaves `reverse:<ref>` in the journal; a
+    // second reversal takes a ref of its own.
+    if (!this.#ledger.findByRef(`reverse:${t.ref}`)) return this.#ledger.reverse(batch.txnId, { authorizedBy, note: batch.reason || null });
+    const r = reversalOf(t, { id: undefined, at: new Date(this.#ledger.now()).toISOString(), authorizedBy, note: batch.reason || null }, currencyTable(this.#cfg()));
+    return this.#ledger.post({ type: r.type, ref: `reverse:${t.ref}:${batch.id}`, lines: r.lines, links: r.links, note: r.note, authorizedBy });
   }
 
   /**
