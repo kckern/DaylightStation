@@ -9,53 +9,15 @@ import {
 
 describe('ContentCategory', () => {
   describe('ContentCategory enum', () => {
-    it('defines IDENTITY category', () => {
-      expect(ContentCategory.IDENTITY).toBe('identity');
-    });
-
-    it('defines CURATED category', () => {
-      expect(ContentCategory.CURATED).toBe('curated');
-    });
-
-    it('defines CREATOR category', () => {
-      expect(ContentCategory.CREATOR).toBe('creator');
-    });
-
-    it('defines SERIES category', () => {
-      expect(ContentCategory.SERIES).toBe('series');
-    });
-
-    it('defines WORK category', () => {
-      expect(ContentCategory.WORK).toBe('work');
-    });
-
-    it('defines CONTAINER category', () => {
-      expect(ContentCategory.CONTAINER).toBe('container');
-    });
-
-    it('defines EPISODE category', () => {
-      expect(ContentCategory.EPISODE).toBe('episode');
-    });
-
-    it('defines TRACK category', () => {
-      expect(ContentCategory.TRACK).toBe('track');
-    });
-
-    it('defines MEDIA category', () => {
-      expect(ContentCategory.MEDIA).toBe('media');
-    });
-
     it('is frozen (immutable)', () => {
       expect(Object.isFrozen(ContentCategory)).toBe(true);
     });
   });
 
   describe('ALL_CONTENT_CATEGORIES', () => {
-    it('contains all category values', () => {
-      expect(ALL_CONTENT_CATEGORIES).toContain('identity');
-      expect(ALL_CONTENT_CATEGORIES).toContain('curated');
-      expect(ALL_CONTENT_CATEGORIES).toContain('creator');
-      expect(ALL_CONTENT_CATEGORIES).toHaveLength(10);
+    it('lists exactly the enum values, so a new category cannot be left out', () => {
+      expect([...ALL_CONTENT_CATEGORIES].sort()).toEqual(Object.values(ContentCategory).sort());
+      expect(ALL_CONTENT_CATEGORIES.every(isValidContentCategory)).toBe(true);
     });
 
     it('is frozen', () => {
@@ -113,6 +75,12 @@ describe('ContentCategory', () => {
 
     it('returns 10 for MEDIA', () => {
       expect(getCategoryScore(ContentCategory.MEDIA)).toBe(10);
+    });
+
+    it('scores every known category above an unknown one', () => {
+      for (const category of ALL_CONTENT_CATEGORIES) {
+        expect(getCategoryScore(category)).toBeGreaterThan(getCategoryScore('unknown'));
+      }
     });
 
     it('returns 5 for unknown category', () => {

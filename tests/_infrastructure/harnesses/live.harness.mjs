@@ -2,7 +2,7 @@
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { parseArgs, findTestFiles, runJest, printSummary, COLORS } from './base.harness.mjs';
+import { parseArgs, findTestFiles, printSummary, COLORS } from './base.harness.mjs';
 import yaml from 'js-yaml';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -76,16 +76,15 @@ async function main() {
   process.env.TEST_READONLY = env.readonly ? 'true' : 'false';
 
   try {
-    // Use Playwright for flow tests, Jest for api/adapter
+    // Playwright for flow tests, vitest for api/adapter/agent (Jest was retired 2026-11-28).
     const flowFiles = files.filter(f => f.includes('/flow/'));
     const otherFiles = files.filter(f => !f.includes('/flow/'));
 
     if (otherFiles.length > 0) {
-      await runJest(otherFiles, {
-        coverage: args.coverage,
-        verbose: args.verbose,
-        runInBand: true,
-      });
+      const { execFileSync } = await import('child_process');
+      // One file at a time: live tests share the real backend and its data.
+      execFileSync('npx', ['vitest', 'run', '--config', 'tests/_infrastructure/config/vitest.config.mjs',
+        '--no-file-parallelism', ...otherFiles], { stdio: 'inherit' });
     }
 
     if (flowFiles.length > 0) {

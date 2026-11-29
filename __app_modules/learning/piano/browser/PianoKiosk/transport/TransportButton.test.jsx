@@ -1,7 +1,19 @@
-import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
+import * as sass from 'sass';
 import { render, fireEvent, screen } from '@testing-library/react';
 import TransportButton from './TransportButton.jsx';
+
+// jsdom computes no layout, but it does cascade stylesheet declarations into
+// getComputedStyle. Compile the real sheet once and inject it, so the size
+// contracts below are read off the rendered button, not regexed out of source.
+let transportCss;
+function withTransportStyles() {
+  transportCss ??= sass.compile(fileURLToPath(new URL('./Transport.scss', import.meta.url))).css;
+  const style = document.createElement('style');
+  style.textContent = transportCss;
+  document.head.appendChild(style);
+  return () => style.remove();
+}
 
 describe('TransportButton', () => {
   it('renders an icon-only button with its aria-label and fires onPress', () => {
@@ -42,11 +54,16 @@ describe('TransportButton', () => {
     expect(btn.firstElementChild.className).toContain('piano-tbtn__label');
   });
 
-  it('SCSS enforces the 48px (3rem) kiosk floor', () => {
-    // jsdom computes no layout, so assert the stylesheet source directly.
-    const scss = readFileSync(fileURLToPath(new URL('./Transport.scss', import.meta.url)), 'utf8');
-    expect(scss).toMatch(/\.piano-tbtn\s*\{[^}]*min-height:\s*3rem/s);
-    expect(scss).toMatch(/\.piano-tbtn\s*\{[^}]*min-width:\s*3rem/s);
+  it('renders at the 48px (3rem) kiosk touch floor', () => {
+    const removeStyles = withTransportStyles();
+    try {
+      render(<TransportButton icon="play" ariaLabel="Play" onPress={() => {}} />);
+      const style = getComputedStyle(screen.getByRole('button', { name: 'Play' }));
+      expect(style.minHeight).toBe('48px');
+      expect(style.minWidth).toBe('48px');
+    } finally {
+      removeStyles();
+    }
   });
 
   it('applies tile and rail layout modifiers and the danger emphasis', () => {
@@ -71,13 +88,21 @@ describe('TransportButton', () => {
     expect(btn.querySelector('.piano-icon')).not.toBeNull();
   });
 
-  it('SCSS sizes the art per layout', () => {
-    const scss = readFileSync(fileURLToPath(new URL('./Transport.scss', import.meta.url)), 'utf8');
-    expect(scss).toMatch(/\.piano-tbtn__art\s*\{[^}]*object-fit:\s*contain/s);
-    // Nested blocks sit inside the modifier, so reach past the first `}` non-greedily.
-    expect(scss).toMatch(/\.piano-tbtn--tile\s*\{.*?\.piano-tbtn__art\s*\{[^}]*3\.2em/s);
-    expect(scss).toMatch(/\.piano-tbtn--rail\s*\{.*?\.piano-tbtn__art\s*\{[^}]*\b2em/s);
+  it('sizes the art per layout and never crops it', () => {
+    const removeStyles = withTransportStyles();
+    try {
+      const { rerender } = render(<TransportButton icon="piano" label="Grand" art="/x/a.svg" layout="tile" onPress={() => {}} />);
+      const art = () => screen.getByRole('button', { name: 'Grand' }).querySelector('img.piano-tbtn__art');
+      expect(getComputedStyle(art()).objectFit).toBe('contain');
+      expect(getComputedStyle(art()).width).toBe('51.2px');
+      rerender(<TransportButton icon="piano" label="Grand" art="/x/a.svg" layout="rail" onPress={() => {}} />);
+      expect(getComputedStyle(art()).width).toBe('32px');
+      expect(getComputedStyle(art()).objectFit).toBe('contain');
+    } finally {
+      removeStyles();
+    }
   });
+
   it('falls back to the icon when the art fails to load', () => {
     render(<TransportButton icon="piano" label="Grand" art="/x/missing.svg" layout="tile" onPress={() => {}} />);
     const btn = screen.getByRole('button', { name: 'Grand' });

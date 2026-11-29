@@ -93,10 +93,25 @@ export function isBlockedIp(ip) {
   }
 
   if (family === 6) {
-    const normalized = ip.toLowerCase();
+    // Canonicalize first. Every check below matches the COMPRESSED form, so an
+    // uncompressed or zero-padded literal (`0:0:0:0:0:0:0:1`, which connects to
+    // loopback) used to fall through to the first-group test and read as public.
+    // The WHATWG URL serializer gives the RFC 5952 form: lower-case, compressed,
+    // and a dotted v4 tail rewritten as hex.
+    let normalized = ip.toLowerCase();
+    const zone = normalized.indexOf('%');
+    if (zone !== -1) normalized = normalized.slice(0, zone);
+    try {
+      normalized = new URL(`http://[${normalized}]/`).hostname.slice(1, -1);
+    } catch {
+      return true; // unparseable → unsafe
+    }
 
     // Loopback (::1) and unspecified (::)
     if (normalized === '::1' || normalized === '::') return true;
+
+    // Deprecated IPv4-compatible ::/96 (`::127.0.0.1` serializes as `::7f00:1`).
+    if (/^::[0-9a-f]{1,4}(:[0-9a-f]{1,4})?$/.test(normalized)) return true;
 
     // IPv4-mapped ::ffff:0:0/96 — extract embedded IPv4 and re-check.
     const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);

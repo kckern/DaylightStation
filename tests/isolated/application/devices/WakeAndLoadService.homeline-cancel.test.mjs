@@ -1,6 +1,7 @@
 import {contentRequiresCamera} from '../../../../__backend/src/5_composition/policies/contentRequiresCamera.mjs';
 import { describe, expect, it, vi } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 const broadcast = vi.fn();
@@ -26,7 +27,7 @@ describe('WakeAndLoadService Home Line cancellation', () => {
       prepareForContent: vi.fn(async () => ({ ok: true })), loadContent: vi.fn(async () => ({ ok: true })),
     };
     const service = new WakeAndLoadService({ contentRequiresCamera, deviceService: { get: () => device },
-      readinessPolicy: { isReady: vi.fn() }, broadcast, eventBus, logger, ...runtimePorts() });
+      readinessPolicy: { isReady: vi.fn() }, screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), logger, ...runtimePorts() });
     const result = await service.execute('tv', { open: 'videocall/tv' }, { isCancelled: () => cancelled });
     expect(result).toMatchObject({ ok: false, cancelled: true, failedStep: 'power' });
     expect(device.prepareForContent).not.toHaveBeenCalled();
@@ -42,7 +43,7 @@ describe('WakeAndLoadService Home Line cancellation', () => {
       prepareForContent: vi.fn(), loadContent: vi.fn(), notifyService: null,
     };
     const service = new WakeAndLoadService({ contentRequiresCamera, deviceService: { get: () => device },
-      readinessPolicy: { isReady: vi.fn(async () => ({ ready: false, reason: 'off' })) }, broadcast, eventBus, logger, ...runtimePorts() });
+      readinessPolicy: { isReady: vi.fn(async () => ({ ready: false, reason: 'off' })) }, screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), logger, ...runtimePorts() });
     await service.execute('tv', { open: 'videocall/tv' }, { deferredRetry: false });
     await vi.advanceTimersByTimeAsync(46_000);
     expect(device.powerOn).toHaveBeenCalledTimes(1);
@@ -59,7 +60,7 @@ describe('WakeAndLoadService Home Line cancellation', () => {
       loadContent: vi.fn(async () => ({ ok: true })),
     };
     const service = new WakeAndLoadService({ contentRequiresCamera, deviceService: { get: () => device },
-      readinessPolicy: { isReady: vi.fn() }, broadcast, eventBus, logger, ...runtimePorts() });
+      readinessPolicy: { isReady: vi.fn() }, screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), logger, ...runtimePorts() });
     await service.execute('tv', { open: 'videocall/tv' }, {
       dispatchId: 'dispatch-1', deferredRetry: false,
       correlation: { callId: 'call-1', attemptId: 'attempt-1', credential: 'must-not-leak' },

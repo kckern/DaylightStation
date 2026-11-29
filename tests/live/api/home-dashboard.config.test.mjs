@@ -14,7 +14,7 @@
  *   CLAUDE.md "fail fast on infrastructure issues", NOT a silent skip.
  */
 
-import { describe, it, expect, beforeAll } from '@jest/globals';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { getAppPort } from '#testlib/configHelper.mjs';
 
 const APP_PORT = getAppPort();

@@ -273,11 +273,12 @@ export class KioskAdapter {
     // Build destination URL
     const queryString = new URLSearchParams(query).toString();
     const dstUrl = `${this.#daylightHost}${path}${queryString ? `?${queryString}` : ''}`;
-    const encodedUrl = encodeURIComponent(dstUrl);
 
-    // Send load command
+    // Send load command. `sendCommand` builds its query with URLSearchParams,
+    // which encodes the URL once; encoding it here as well (a leftover from the
+    // legacy template-string call) made FKB receive `http%3A%2F%2F...`.
     const loadStartTime = Date.now();
-    const loadResult = await this.sendCommand('loadUrl', { url: encodedUrl });
+    const loadResult = await this.sendCommand('loadUrl', { url: dstUrl });
 
     if (!loadResult.ok) {
       return {
@@ -314,7 +315,9 @@ export class KioskAdapter {
    * @private
    */
   async #apiGet(path) {
-    const url = `http://${this.#host}:${this.#port}${path}?password=${this.#password}&type=json`;
+    // Encoded: the FKB password carries URL-special characters (`&`, `%`, `#`).
+    const query = new URLSearchParams({ password: this.#password ?? '', type: 'json' });
+    const url = `http://${this.#host}:${this.#port}${path}?${query}`;
     return this.#fetch(url);
   }
 

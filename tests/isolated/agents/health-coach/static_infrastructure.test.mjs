@@ -137,7 +137,8 @@ describe('HealthCoachAgent.getBaselineService', () => {
     const adapters = { workout: { list: vi.fn() } };
     const workspaceRepository = {
       getHealthProfile: vi.fn(), getBaselines: vi.fn(), saveBaselines: vi.fn(), saveDashboard: vi.fn(),
-      getGoals: vi.fn(), getProgramState: vi.fn(), saveProgramState: vi.fn(), listRecentFitnessProgress: vi.fn(),
+      getGoals: vi.fn(), getProgramState: vi.fn(), saveProgramState: vi.fn(),
+      readAdminConfigDocument: vi.fn(), saveAdminConfigDocument: vi.fn(), listRecentFitnessProgress: vi.fn(),
     };
     const svc = HealthCoachAgent.getBaselineService({ adapters, workspaceRepository });
     expect(svc).toBeDefined();

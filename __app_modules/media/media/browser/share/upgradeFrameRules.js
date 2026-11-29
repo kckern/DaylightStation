@@ -12,6 +12,8 @@ import { wasSwapped } from './shareFileSwap.js';
 export const SHARE_FILE_MAX_HEIGHT = 1080;
 /** The "1080p" note shows this long after the swap lands. */
 export const SHARE_FRAME_LANDED_NOTE_MS = 1800;
+/** The grow from the inset to full-bleed (Player.scss `--player-frame-grow`: twice `--ds-motion-reveal`). */
+export const SHARE_FRAME_GROW_MS = 600;
 /** A swap whose file never shows its first frame stops holding the frame after this long. */
 export const SHARE_FRAME_LANDING_MAX_MS = 6000;
 
@@ -29,7 +31,7 @@ function update(jobId, patch) {
 }
 export const noteFrameShown = (jobId, at, detail = {}) => update(jobId, { shownAt: at, ...detail });
 export const noteSwapRequested = (jobId, at, detail = {}) => { if (frames.get(jobId)?.shownAt) update(jobId, { swapAt: at, ...detail }); };
-export const noteLanded = (jobId, at) => update(jobId, { landedAt: at, fromElement: null });
+export const noteLanded = (jobId, at, detail = {}) => update(jobId, { landedAt: at, fromElement: null, ...detail });
 export function resetShareFramesForTests() { frames.clear(); }
 
 /** A reported height in pixels, or null when unknown (0 and null are unknown). */

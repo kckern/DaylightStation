@@ -24,3 +24,10 @@ npm run check:parse
 node scripts/check-parse.mjs --staged
 npm run check:scss
 npm run test:composition-contracts
+# The vitest tests that name the staged files (siblings and importers), under a
+# time budget; fails only on a file that is not already red in the gate baseline.
+# Guarded: core.hooksPath points every worktree at ONE .githooks copy, so a
+# worktree cut from an older main may not have the script yet.
+if [ -f scripts/test-related.mjs ]; then
+  node scripts/test-related.mjs
+fi

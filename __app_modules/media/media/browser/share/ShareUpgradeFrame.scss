@@ -23,36 +23,40 @@
   }
 }
 
-// Centred in the bottom margin (the margin is `--player-frame-inset` of the height), never over the picture.
+// Centred in the margin under the picture (the margin is `--player-frame-inset` of the height, a quarter),
+// never over it, and large enough to read from across the room: the row spans the picture's width, the bar
+// its middle half (a quarter of the screen), the badge and the percent at about twice the earlier size.
 .share-upgrade {
   position: absolute;
-  left: 50%;
-  bottom: calc(var(--player-frame-inset, 0.07) * 50%);
-  transform: translate(-50%, 50%);
+  left: calc(var(--player-frame-inset, 0.25) * 100%);
+  right: calc(var(--player-frame-inset, 0.25) * 100%);
+  bottom: calc(var(--player-frame-inset, 0.25) * 50%);
+  transform: translateY(50%);
   display: flex;
   align-items: center;
-  gap: 0.9rem;
+  justify-content: center;
+  gap: calc(var(--ds-space-lg) * 1.5);
   color: chalk(0.72);
-  font-size: 1.15rem;
+  font-size: calc(var(--ds-type-heading) * 2.3);
   line-height: 1;
   white-space: nowrap;
   pointer-events: none;
   animation: share-frame-in sweep(500) ease both;
 
   &__badge {
-    padding: 0.2rem 0.45rem;
-    border: 0.12rem solid chalk(0.55);
-    border-radius: 0.3rem; // data-radius: a small badge, not a pill
+    padding: var(--ds-space-sm) var(--ds-space-md);
+    border: 0.2rem solid chalk(0.55);
+    border-radius: 0.5rem; // data-radius: a small badge, not a pill
     font-weight: 700;
     letter-spacing: 0.06em;
-    font-size: 0.95rem;
+    font-size: calc(var(--ds-type-heading) * 1.9);
   }
 
   &__bar {
     position: relative;
-    width: 9rem;
-    height: 0.3rem;
-    border-radius: 0.15rem;
+    flex: 0 0 50%;       // half the picture's width: a quarter of the screen
+    height: 0.7rem;      // about 11 px on a 1080p screen
+    border-radius: 0.35rem;
     background: chalk(0.15);
     overflow: hidden;
   }
@@ -84,11 +88,11 @@
   position: absolute;
   right: 3%;
   bottom: 5%;
-  padding: 0.35rem 0.7rem;
-  border-radius: 0.3rem; // data-radius: a small chip
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem; // data-radius: a small chip
   background: scrim(0.5);
   color: chalk(0.88);
-  font-size: 1.15rem;
+  font-size: 2rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   pointer-events: none;

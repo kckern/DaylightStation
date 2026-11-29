@@ -112,6 +112,16 @@ fi
 # Known-safe phrases are excluded before matching (e.g. media titles).
 grep -v 'Felix Lullabye' "$TMP" > "$FILTERED" 2>/dev/null || : 
 [ -s "$FILTERED" ] || exit 0
+# Records are `<kind>\t<file>:<line>\t<content>`. Match the CONTENT only: matching
+# the whole record let a numeric pattern hit the line-number label (a lockfile
+# line whose number equalled a numeric pattern, 2026-11-28). CONTENT keeps record order,
+# so a hit's line number in CONTENT is its record number in FILTERED.
+CONTENT="$FILTERED.content"
+cut -f3- "$FILTERED" > "$CONTENT"
+# Print the labels of the records whose content matched, from `grep -n` output on stdin.
+labels() {
+  cut -d: -f1 | awk -F'\t' 'NR==FNR { want[$1]; next } (FNR in want) { printf "  [%s] %s\n", $1, $2 }' - "$FILTERED"
+}
 
 deny() {
   jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
@@ -126,8 +136,8 @@ if [ -f "$AUTH" ]; then
   PW=$(grep -E '^password:' "$AUTH" | sed 's/^password:[[:space:]]*//; s/^"//; s/"$//; s/^'"'"'//; s/'"'"'$//')
   if [ -n "$PW" ]; then
     PW_URI=$(jq -rn --arg v "$PW" '$v|@uri')
-    WHERE=$(grep -F -- "$PW" "$FILTERED" | head -3 | awk -F'\t' '{ printf "  [%s] %s\n", $1, $2 }')
-    [ -n "$WHERE" ] || WHERE=$(grep -F -- "$PW_URI" "$FILTERED" | head -3 | awk -F'\t' '{ printf "  [%s] %s\n", $1, $2 }')
+    WHERE=$(grep -nF -- "$PW" "$CONTENT" | head -3 | labels)
+    [ -n "$WHERE" ] || WHERE=$(grep -nF -- "$PW_URI" "$CONTENT" | head -3 | labels)
     if [ -n "$WHERE" ]; then
       deny "BLOCKED: the content being committed/pushed contains the FKB password (source: data/household/auth/fullykiosk.yml).
 $WHERE
@@ -152,9 +162,9 @@ scan_patterns() {
     pat="${pat%%$'\r'}"
     [ -z "$pat" ] && continue
     case "$pat" in \#*) continue ;; esac
-    HITS=$(grep -iwE -- "$pat" "$FILTERED" 2>/dev/null | head -5 | awk -F'\t' '{ printf "  [%s] %s\n", $1, $2 }')
+    HITS=$(grep -niwE -- "$pat" "$CONTENT" 2>/dev/null | head -5 | labels)
     if [ -n "$HITS" ]; then
-      N=$(grep -icwE -- "$pat" "$FILTERED" 2>/dev/null)
+      N=$(grep -icwE -- "$pat" "$CONTENT" 2>/dev/null)
       deny "BLOCKED: $N line(s) about to be committed/pushed match household PII/instance pattern '$pat' ($1).
 $HITS
 This repo is public — scrub real names/device IDs/instance paths (use placeholders such as 'test-learner' or \$DAYLIGHT_BASE_PATH) before committing. Setup-specific notes and data belong in the content workspace at \$DAYLIGHT_BASE_PATH. The scan covers staged, unstaged AND untracked content, so staging later will not clear it."

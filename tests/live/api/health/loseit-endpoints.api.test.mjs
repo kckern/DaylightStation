@@ -23,8 +23,8 @@
  * Run this file directly instead (mirrors exactly what live.harness.mjs
  * would exec for `--only=api`, minus its broken gate):
  *
- *   NODE_OPTIONS=--experimental-vm-modules npx jest \
- *     tests/live/api/health/loseit-endpoints.api.test.mjs --colors --runInBand
+ *   npx vitest run --config tests/_infrastructure/config/vitest.config.mjs \
+ *     tests/live/api/health/loseit-endpoints.api.test.mjs
  */
 
 const BACKEND_PORT = process.env.BACKEND_PORT || 3112;

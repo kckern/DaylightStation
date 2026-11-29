@@ -61,8 +61,6 @@ describe('WakeAndLoadService — playback watchdog on container dispatches', () 
       ...testApplicationRuntime(),
       deviceService: { get: () => device },
       readinessPolicy: { isReady: vi.fn() },
-      broadcast,
-      eventBus,
       screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
       prewarmService,
       logger: makeLogger(),

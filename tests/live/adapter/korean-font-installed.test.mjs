@@ -5,9 +5,9 @@
  * `npm run install:assets`), so this needs the REAL media mount and lives in the
  * live tier. Fails — never skips — when it is absent, naming the fix.
  *
- * Usage: DAYLIGHT_MEDIA_PATH=<media> NODE_OPTIONS=--experimental-vm-modules npx jest --config tests/_infrastructure/config/jest.config.cjs tests/live/adapter/korean-font-installed.test.mjs
+ * Usage: DAYLIGHT_MEDIA_PATH=<media> npx vitest run --config tests/_infrastructure/config/vitest.config.mjs tests/live/adapter/korean-font-installed.test.mjs
  */
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { runEsm, repoUrl } from './nativeEsm.mjs';

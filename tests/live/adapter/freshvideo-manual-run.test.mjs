@@ -7,10 +7,10 @@
  * Resolves paths from .env (DAYLIGHT_BASE_PATH) just like the app does.
  *
  * Usage:
- *   npx jest tests/live/adapter/freshvideo-manual-run.test.mjs --no-cache
+ *   npx vitest run --config tests/_infrastructure/config/vitest.config.mjs tests/live/adapter/freshvideo-manual-run.test.mjs
  */
 
-import { describe, it, expect, beforeAll } from '@jest/globals';
+import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';

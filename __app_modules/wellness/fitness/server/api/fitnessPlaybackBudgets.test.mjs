@@ -9,6 +9,12 @@ import { YamlPlaybackBudgetStore } from '../adapters/persistence/YamlPlaybackBud
 import { createFitnessPlaybackBudgetsRouter } from './fitnessPlaybackBudgets.mjs';
 import { PlaybackBudgetController } from '../../browser/player/PlaybackBudgetController.js';
 
+// 180 metered ticks, each an HTTP round trip that rewrites the day file with
+// `durable: true` (an fsync per write — the store's real contract). ~5.5s on an
+// idle machine; the nightly gate's full sweep starves both the CPU and the disk
+// well past 30s. The ceiling is sized for that load, not for the meter.
+const DURABLE_RUN_TIMEOUT_MS = 120_000;
+
 it('enforces 15 minutes over two episodes through the native meter, API and durable store; reload, adult and midnight', async () => {
  const dir=mkdtempSync(path.join(tmpdir(),'budget-integration-'));
  try {
@@ -48,4 +54,4 @@ it('enforces 15 minutes over two episodes through the native meter, API and dura
  }
  await request(app).post('/budget/observe').send({deviceId:'unconfigured',streamId:'bad',sequence:1}).expect(400);
  } finally {rmSync(dir,{force:true,recursive:true});}
-},30000);
+},DURABLE_RUN_TIMEOUT_MS);

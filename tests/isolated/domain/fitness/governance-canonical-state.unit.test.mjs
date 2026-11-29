@@ -61,20 +61,6 @@ describe('GovernanceEngine canonical state consumption', () => {
     mockSampled.mockClear();
   });
 
-  it('calls getActiveParticipantState() when evaluate() has no args', () => {
-    setupGovernedEngine({
-      participantState: {
-        participants: ['alice', 'bob'],
-        zoneMap: { alice: 'active', bob: 'warm' },
-        totalCount: 2
-      }
-    });
-
-    engine.evaluate();
-
-    expect(mockSession.getActiveParticipantState).toHaveBeenCalled();
-  });
-
   it('does NOT call getParticipantProfile for second-pass zone enrichment', () => {
     setupGovernedEngine({
       participantState: {
@@ -110,15 +96,20 @@ describe('GovernanceEngine canonical state consumption', () => {
 
     engine.evaluate();
 
-    expect(mockSession.getActiveParticipantState).toHaveBeenCalled();
     expect(engine._latestInputs.activeParticipants).toEqual(['alice']);
     expect(engine._latestInputs.totalCount).toBe(1);
   });
 
-  it('still works when evaluate() is called with explicit args (snapshot path)', () => {
-    setupGovernedEngine();
+  it('uses the explicit args over the canonical state when evaluate() is given a snapshot', () => {
+    setupGovernedEngine({
+      participantState: {
+        participants: ['mallory'],
+        zoneMap: { mallory: 'rest' },
+        totalCount: 1
+      }
+    });
+    engine.policies = [{ id: 'test-policy', minParticipants: 1, baseRequirement: {} }];
 
-    // When called with explicit activeParticipants, it should NOT call getActiveParticipantState
     engine.evaluate({
       activeParticipants: ['alice'],
       userZoneMap: { alice: 'active' },
@@ -127,7 +118,8 @@ describe('GovernanceEngine canonical state consumption', () => {
       totalCount: 1
     });
 
-    expect(mockSession.getActiveParticipantState).not.toHaveBeenCalled();
+    expect(engine._latestInputs.activeParticipants).toEqual(['alice']);
+    expect(engine._latestInputs.totalCount).toBe(1);
   });
 
   it('preserves participants without zone data (no ghost-filtering)', () => {
@@ -149,7 +141,6 @@ describe('GovernanceEngine canonical state consumption', () => {
     engine.evaluate();
 
     // After evaluate, both participants should still be counted.
-    expect(mockSession.getActiveParticipantState).toHaveBeenCalled();
     // The ghost filter would have reduced participants to just 'alice'.
     // Without it, both remain. Verify via _latestInputs which is set
     // by _captureLatestInputs() at the end of evaluate().

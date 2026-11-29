@@ -63,7 +63,16 @@ describe('Gaming import boundaries', () => {
       return sourceFiles(absolute);
     });
     filesToCheck.push(path.resolve('__app_modules/learning/piano/server/application/PianoScaleChallengePolicy.mjs'));
-    const violations = filesToCheck.filter((file) => {
+    // Emulator per-ROM documentation describes one cartridge's memory map, so it
+    // names that cartridge by title (as the ROM sidecars `roms/<rom>.yml` do).
+    // That is title-specific data about a ROM, not franchise identity leaking
+    // into the generic Gaming platform, so those docs alone are out of scope.
+    const perRomDocs = [
+      path.resolve('__docs/reference/gaming/emulator-game-hooks.md'),
+      path.resolve('__docs/reference/gaming/game-memory-notes'),
+    ];
+    const isPerRomDoc = (file) => perRomDocs.some((doc) => file === doc || file.startsWith(doc + path.sep));
+    const violations = filesToCheck.filter((file) => !isPerRomDoc(file)).filter((file) => {
       if (brandedTerm.test(path.basename(file))) return true;
       return brandedTerm.test(fs.readFileSync(file, 'utf8'));
     }).map((file) => path.relative(process.cwd(), file));

@@ -5,6 +5,7 @@ import {contentRequiresCamera} from '../../../../__backend/src/5_composition/pol
 // (which never happens and used to end in a false 90s playback timeout).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 import { testApplicationRuntime } from '../../../_lib/applicationRuntime.mjs';
 
 const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -45,7 +46,7 @@ describe('WakeAndLoadService — Add only receivers', () => {
       ...testApplicationRuntime(),
       deviceService: { get: () => device },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast, eventBus,
+      screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
       commandHandlerLivenessService: { isFresh: () => true },
       deviceLivenessService: { getLastSnapshot: () => ({ snapshot: snapshot([{ contentId: 'plex:current', queueItemId: 'q0' }], 4) }) },
       logger: logger(),
@@ -94,7 +95,7 @@ describe('WakeAndLoadService — dispatch origin (B5)', () => {
     const svc = new WakeAndLoadService({ contentRequiresCamera,
       ...testApplicationRuntime(), deviceService: { get: () => device },
       readinessPolicy: { isReady: vi.fn().mockResolvedValue({ ready: true }) },
-      broadcast, eventBus, commandHandlerLivenessService: { isFresh: () => true },
+      screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }), commandHandlerLivenessService: { isFresh: () => true },
       deviceLivenessService: { getLastSnapshot: () => null }, logger: logger(),
     });
     const sent = () => broadcast.mock.calls.map(([m]) => m).find((m) => m.type === 'command');

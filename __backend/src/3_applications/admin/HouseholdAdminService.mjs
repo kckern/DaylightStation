@@ -75,9 +75,16 @@ export class HouseholdAdminService {
     return this.#configStore.readMemberLogin(username);
   }
 
-  /** Read devices map from household/hardware/devices.yml */
+  /**
+   * Read devices map from household/hardware/devices.yml.
+   *
+   * Copied onto a null-prototype object and tested with `Object.hasOwn`, never
+   * truthiness: `devicesMap[id]` answered for `constructor`/`toString`/`__proto__`
+   * (all valid ids) from Object.prototype, and missed a device declared with an
+   * empty body (`bare-device:` loads as null).
+   */
   #readDevices() {
-    return this.#configStore.readDevices();
+    return Object.assign(Object.create(null), this.#configStore.readDevices() || {});
   }
 
   /** Write devices map to household/hardware/devices.yml */
@@ -305,7 +312,7 @@ export class HouseholdAdminService {
 
     const devicesMap = this.#readDevices();
 
-    if (devicesMap[id]) {
+    if (Object.hasOwn(devicesMap, id)) {
       throw new ConflictError(`Device "${id}" already exists`);
     }
 
@@ -331,7 +338,7 @@ export class HouseholdAdminService {
 
     const devicesMap = this.#readDevices();
 
-    if (!devicesMap[deviceId]) {
+    if (!Object.hasOwn(devicesMap, deviceId)) {
       throw new NotFoundError(`Device "${deviceId}" not found`);
     }
 
@@ -354,7 +361,7 @@ export class HouseholdAdminService {
 
     const devicesMap = this.#readDevices();
 
-    if (!devicesMap[deviceId]) {
+    if (!Object.hasOwn(devicesMap, deviceId)) {
       throw new NotFoundError(`Device "${deviceId}" not found`);
     }
 
@@ -385,7 +392,7 @@ export class HouseholdAdminService {
 
     const devicesMap = this.#readDevices();
 
-    if (!devicesMap[deviceId]) {
+    if (!Object.hasOwn(devicesMap, deviceId)) {
       throw new NotFoundError(`Device "${deviceId}" not found`);
     }
 

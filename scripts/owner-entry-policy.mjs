@@ -29,6 +29,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__capabilities/playback/browser/player-support/gate/gateIds.js': null,
   '__capabilities/playback/browser/player-support/gate/useMediaGate.js': null,
   '__capabilities/playback/browser/player-support/useMediaClock.js': null,
+  '__capabilities/playback/browser/player-support/mediaHandoff.js': null,
   '__capabilities/playback/browser/player-support/playerKeyboardOwnership.js': null,
   '__capabilities/playback/browser/media/liveEdge.js': null,
   '__capabilities/playback/browser/media/handoffExecutor.js': null,

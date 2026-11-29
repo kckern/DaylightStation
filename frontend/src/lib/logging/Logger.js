@@ -50,8 +50,15 @@ function deviceContext() {
   const deviceId = DEVICE_ID || fleetName || null;
   let clientId = null;
   try { clientId = typeof window !== 'undefined' ? getRequestDeviceId() : null; } catch { clientId = null; }
-  return { ...(deviceId ? { deviceId } : {}), ...(clientId ? { clientId } : {}) };
+  return { ...(deviceId ? { deviceId } : {}), ...(clientId ? { clientId } : {}), ...HARNESS_CONTEXT };
 }
+
+// A browser driven by Playwright or another WebDriver client says so in
+// navigator.webdriver. Render harnesses and browser-platform suites load real
+// pages against this backend, and their lines (25K a week, 2026-11-28 audit)
+// were indistinguishable from a kiosk's. `context.harness:true` lets a query
+// leave them out: `NOT context.harness:true`.
+const HARNESS_CONTEXT = typeof navigator !== 'undefined' && navigator.webdriver === true ? { harness: true } : {};
 const LEVEL_PRIORITY = LEVELS.reduce((acc, level, idx) => ({ ...acc, [level]: idx }), {});
 
 const DEFAULT_OPTIONS = Object.freeze({

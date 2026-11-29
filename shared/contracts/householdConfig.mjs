@@ -87,6 +87,9 @@ export const HOUSEHOLD_APP_CONFIGS = Object.freeze({
   notifications:    'notifications/config',
   'omr-readers':    'hardware/omr/readers',
   piano:            'piano/config',
+  // Player runtime policy (GET /api/v1/config/player): on_deck, and the
+  // adaptive_quality step-down with its risk_memory, read at boot.
+  player:           'player/config',
   'playback-hub':   'playback-hub/config',
   'pressure-mats':  'hardware/pressure-mats/config',
   'state-gates':    'state-gates/config',

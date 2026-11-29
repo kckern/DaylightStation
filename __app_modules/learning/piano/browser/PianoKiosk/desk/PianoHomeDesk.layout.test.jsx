@@ -163,7 +163,9 @@ async function spills(page) {
 
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, `${name}.png`), clip: { x: 0, y: 0, width: 1280, height: 330 } });
 
-describe('the progress strip at 1280x800', () => {
+// Each case drives a real Chromium page; beside a full parallel sweep a page
+// open plus its waits can pass the 20s default, so the ceiling is sized for that.
+describe('the progress strip at 1280x800', { timeout: 60_000 }, () => {
   it('fits four children with a 20-passage piece (two coin rows, tall cards)', async () => {
     const { page, errors } = await open(['ada', 'ben', 'cleo', 'dot']);
     expect(await page.evaluate(() => document.querySelector('.piano-desk').hasAttribute('data-tall'))).toBe(true);
@@ -290,6 +292,14 @@ describe('the progress strip at 1280x800', () => {
     // Swipe left with a finger: the card switches, nothing opens.
     await touch('touchStart', [[box.x + box.width - 30, y]]);
     for (let step = 1; step <= 8; step += 1) await touch('touchMove', [[box.x + box.width - 30 - step * 15, y]]);
+    // The finger settles before it lifts. A lift at full speed starts a fling in
+    // Chromium's gesture recogniser, and a touch that cancels a fling never gets a
+    // click — the browser drops the tap before the page sees one. That race is the
+    // browser's, not the card's, and how long the fling lasts depends on how fast the
+    // CDP moves happened to land (it failed every run on 2026-11-29). The tap below is
+    // still well inside the card's 600ms click-swallow window, which is what it tests.
+    await page.waitForTimeout(150);
+    await touch('touchMove', [[box.x + box.width - 30 - 8 * 15, y]]);
     await touch('touchEnd', []);
     await page.waitForTimeout(50);
     expect(await deckCard().getAttribute('data-kind')).toBe('course');
@@ -298,7 +308,7 @@ describe('the progress strip at 1280x800', () => {
     const tapAt = [box.x + 60, box.y + 40];
     await touch('touchStart', [tapAt]);
     await touch('touchEnd', []);
-    await page.waitForFunction(() => (window.__opened ?? []).length > 0, null, { timeout: 3000 });
+    await page.waitForFunction(() => (window.__opened ?? []).length > 0, null, { timeout: 15000 });
     expect(await page.evaluate(() => window.__opened)).toEqual([['ada', 'plex:9', 'plex:91']]);
     // A vertical pan on the card: no switch, nothing opens.
     await page.evaluate(() => { window.__opened = []; });

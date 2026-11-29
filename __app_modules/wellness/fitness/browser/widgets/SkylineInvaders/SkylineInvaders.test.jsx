@@ -104,6 +104,13 @@ async function shootFirstMeteor() {
   expect(screen.getByTestId('invaders-kills').getAttribute('data-passed')).toBe('true');
 }
 
+// A round is played out frame by frame on the fake clock: 30 game seconds is 300
+// rendered frames, and a replay test plays two. That is ~7-14s of real work on an
+// idle machine, so the nightly gate (a full sweep beside this file) starves it
+// past the 20s default. The ceiling is sized for that load; what has to become
+// true is unchanged.
+const ROUND_TIMEOUT_MS = 60_000;
+
 beforeEach(() => {
   Object.values(h.log).forEach((fn) => fn.mockClear());
   h.ctx = makeCtx();
@@ -127,7 +134,7 @@ describe('manifest', () => {
   });
 });
 
-describe('SkylineInvaders — levels and the frame loop', () => {
+describe('SkylineInvaders — levels and the frame loop', { timeout: ROUND_TIMEOUT_MS }, () => {
   it('shows the loading state, then the lobby once levels load, and logs the mount', async () => {
     f = installFrames();
     routes = routeFetch();
@@ -212,7 +219,7 @@ describe('SkylineInvaders — levels and the frame loop', () => {
   });
 });
 
-describe('SkylineInvaders — lobby, controls, Ready, pose and lifecycle', () => {
+describe('SkylineInvaders — lobby, controls, Ready, pose and lifecycle', { timeout: ROUND_TIMEOUT_MS }, () => {
   it('asks who is defending, from the people in the workout, when the mat has nobody; the pick goes on the mat', async () => {
     h.ctx = makeCtx({ matRider: null });
     h.ctx.participantRoster = [{ id: 'kid', name: 'Kid' }];
@@ -456,7 +463,7 @@ describe('SkylineInvaders — lobby, controls, Ready, pose and lifecycle', () =>
   });
 });
 
-describe('SkylineInvaders — finishing a round', () => {
+describe('SkylineInvaders — finishing a round', { timeout: ROUND_TIMEOUT_MS }, () => {
   it('saves a passed round, pays the rings once, and announces the achievement only after the save', async () => {
     await mount();
     let release;
@@ -569,7 +576,7 @@ describe('SkylineInvaders — finishing a round', () => {
   });
 });
 
-describe('SkylineInvaders — school-day access and level unlocks', () => {
+describe('SkylineInvaders — school-day access and level unlocks', { timeout: ROUND_TIMEOUT_MS }, () => {
   it('shows the lock screen to a school learner without the entitlement, who cannot start', async () => {
     h.localDev = false;
     h.entitlement = entitlement('denied');

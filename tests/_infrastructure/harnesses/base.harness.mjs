@@ -1,5 +1,4 @@
 // tests/_infrastructure/harnesses/base.harness.mjs
-import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'node:url';
@@ -98,32 +97,6 @@ export function findColocatedTestFiles(rootDir, args, options = {}) {
   };
   walk(rootDir);
   return files;
-}
-
-export function runJest(files, options = {}) {
-  return new Promise((resolve, reject) => {
-    const jestArgs = [
-      'jest',
-      '--config', fileURLToPath(new URL('../config/jest.config.cjs', import.meta.url)),
-      ...files,
-      '--colors',
-    ];
-
-    if (options.coverage) jestArgs.push('--coverage');
-    if (options.watch) jestArgs.push('--watch');
-    if (options.verbose) jestArgs.push('--verbose');
-    if (options.runInBand) jestArgs.push('--runInBand');
-
-    const child = spawn('npx', jestArgs, {
-      stdio: 'inherit',
-      env: { ...process.env, NODE_OPTIONS: '--experimental-vm-modules' },
-    });
-
-    child.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`Jest exited with code ${code}`));
-    });
-  });
 }
 
 export function printSummary(label, files, args) {

@@ -8,7 +8,7 @@ const bundle = (await build({
   stdin: { resolveDir: frontend, loader: 'jsx', contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
-    import ExerciseNotation from './src/modules/Piano/PianoKiosk/modes/Exercises/ExerciseNotation.jsx';
+    import ExerciseNotation from '../__app_modules/learning/piano/browser/PianoKiosk/modes/Exercises/ExerciseNotation.jsx';
     const root = createRoot(document.getElementById('root'));
     const instance = {key:'C',meter:'4/4',ordering:'strict',events:[60,62,64,65].map(midi=>({notes:[{midi,hand:'right'}]}))};
     window.paintNotation = (held=[], eventIndex=1, alternate=false) => root.render(<ExerciseNotation
@@ -19,7 +19,7 @@ const bundle = (await build({
   bundle: true, write: false, jsx: 'automatic',
   plugins: [{ name: 'omit-style-imports', setup(b) { b.onLoad({ filter: /\.(s?css)$/ }, () => ({ contents: '', loader: 'js' })); } }],
 })).outputFiles[0].text;
-const css = compile(`${frontend}/src/modules/Piano/PianoKiosk/modes/Exercises/Exercises.scss`).css;
+const css = compile(`${frontend}/../__app_modules/learning/piano/browser/PianoKiosk/modes/Exercises/Exercises.scss`).css;
 
 test('engraved exercise retains the historical cursor and held-note feedback', async ({ page }) => {
   await page.setContent(`<style>${css} #root {width:1000px;height:400px;background:#f5f0e8}</style><div id="root"></div>`);

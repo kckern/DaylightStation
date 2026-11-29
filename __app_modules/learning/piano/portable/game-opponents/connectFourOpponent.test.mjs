@@ -5,6 +5,12 @@ import { CONNECT_FOUR_OPPONENTS } from "./connect-four.mjs";
 
 const LEVELS = CONNECT_FOUR_OPPONENTS.map((opponent) => opponent.depth);
 
+// Whole games between rungs run the real search (rung 7 is ~250ms a move on an
+// idle machine). The nightly gate runs this file beside a full sweep, where a
+// starved worker takes several times its solo wall clock, so the searching
+// tests carry a ceiling sized for that load rather than the 20s default.
+const SEARCH_TIMEOUT_MS = 60_000;
+
 /** Play a position out between two rungs; returns the winner (1 red, 2 yellow). */
 function playFrom(moves, levelRed, levelYellow) {
   const start = replayGame({ moves });
@@ -56,14 +62,12 @@ test('depth changes the move, and the shallow move is the losing one', () => {
   expect(chooseColumn(replayGame({ moves: position }).board, { player: 2, level: 7 })).toBe(4);
   expect(playFrom(position, 7, 1), 'rung 1 as yellow against rung 7').toBe(1);
   expect(playFrom(position, 7, 7), 'rung 7 as yellow against rung 7').toBe(2);
-});
+}, SEARCH_TIMEOUT_MS);
 
-test('the ladder is monotonic: the deeper rung beats the shallower one from both seats', () => {
-  for (const [shallow, deep] of [[1, 4], [1, 7], [4, 7], [2, 5], [3, 6]]) {
-    expect(playFrom([], shallow, deep), `rung ${deep} as yellow vs rung ${shallow}`).toBe(2);
-    expect(playFrom([], deep, shallow), `rung ${deep} as red vs rung ${shallow}`).toBe(1);
-  }
-});
+test.each([[1, 4], [1, 7], [4, 7], [2, 5], [3, 6]])('the ladder is monotonic: rung %i loses to rung %i from both seats', (shallow, deep) => {
+  expect(playFrom([], shallow, deep), `rung ${deep} as yellow vs rung ${shallow}`).toBe(2);
+  expect(playFrom([], deep, shallow), `rung ${deep} as red vs rung ${shallow}`).toBe(1);
+}, SEARCH_TIMEOUT_MS);
 
 test('every rung answers well inside the adapter budget', () => {
   // The worker times out at 1000ms and hands the search back to the BACKEND'S

@@ -66,8 +66,14 @@ class MockContentAdapter {
     return this.items.get(localId) || null;
   }
 
-  async getList() {
-    return Array.from(this.items.values());
+  // A container read. An audio Plex source is composed as a container
+  // (ComposePresentationUseCase#isContainerSource), so this must return THAT
+  // container's items; returning every item made the audio track pick
+  // whichever item was added first.
+  async getList(id) {
+    if (id == null) return Array.from(this.items.values());
+    const item = await this.getItem(id);
+    return item ? [item] : [];
   }
 
   async resolvePlayables(id) {

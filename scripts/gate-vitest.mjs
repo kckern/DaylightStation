@@ -18,15 +18,16 @@
  * gate" note that work logged repeatedly: it was never about panels.
  *
  * Population (SSOT, computed here): every test.{js,jsx,mjs} file under
- * tests/unit, tests/isolated, __backend/, frontend/, shared/, __app_modules/ and
- * __capabilities/ that vitest owns,
- * excluding:
- *   - tests/unit/suite/       (jest — gated by `npm run test:unit`)
+ * tests/, __backend/, frontend/, shared/, __app_modules/, __capabilities/, cli/
+ * and scripts/ that vitest owns, excluding:
  *   - any node_modules/ path
  *   - any .claude/ or .worktrees/ path (sibling worktree copies)
- * NOT included: jest files (import '@jest/globals') that live outside suite/.
- * Those are a SEPARATE known gap tracked in the bifurcation audit — they are
- * run by no harness today and must either move into suite/ or get a jest glob.
+ *   - tests/live (real devices), tests/integrated and tests/integration (the
+ *     integrated harness runs them against the demo household), dead trees
+ * Since 2026-11-28 vitest is the only unit runner: the Jest suite and the
+ * orphaned node:test files were converted. A file importing another runner is
+ * a file nothing runs, unless it sits in a self-contained package with its own
+ * `npm test` (the nightly gate runs those).
  *
  * BACKEND IS IN THE POPULATION, by content and not by path. This gate used to
  * exclude `/__backend/` wholesale on the belief that the whole tree was
@@ -65,8 +66,66 @@ const GATE_REPORT = path.join(ROOT, 'tests/output/results.gate-vitest.json');
 // listed it, and `__backend/shared` is a symlink the walk deliberately refuses to
 // follow, so the tree was unreachable from both directions. A rung-7 opponent
 // that dropped every disc in the far right column shipped through that hole.
-const ROOTS = ['tests/unit', 'tests/isolated', '__backend', 'frontend', 'shared', '__app_modules', '__capabilities'];
-const EXCLUDE = [/\/node_modules\//, /\/\.claude\//, /\/\.worktrees\//];
+// `tests` as a whole, `cli` and `scripts` joined on 2026-11-28: the audit
+// (ops:docs/_wip/audits/2026-11-28-test-quality-audit.md) found 53 vitest files
+// in tests/{domains,applications,adapters,api,playback-hub,_lib}, cli/ and
+// scripts/ that no gate walked. Excluded below instead: the live suite (it
+// drives real devices), tests/integrated and tests/integration (their own
+// harnesses set up the demo household they read), dead and scratch trees.
+/**
+ * GATE_COVERAGE=1 collects v8 line coverage per chunk and merges it into
+ * tests/output/coverage-areas.json: line % per source area (the first two path
+ * segments, e.g. `__app_modules/money`). A number to watch, not a threshold.
+ * Off by default: it slows the run and the pre-push/day-time gate does not need it.
+ */
+const COVERAGE = !!process.env.GATE_COVERAGE;
+const COVERAGE_DIR = path.join(ROOT, 'tests/output/coverage');
+const COVERAGE_AREAS = path.join(ROOT, 'tests/output/coverage-areas.json');
+const COVERAGE_INCLUDE = ['__app_modules/**', '__capabilities/**', '__backend/src/**', 'frontend/src/**', 'shared/**', 'cli/**'];
+function coverageArgs(dir) {
+  return [
+    '--coverage.enabled', '--coverage.provider=v8', '--coverage.reporter=json',
+    `--coverage.reportsDirectory=${dir}`, '--coverage.reportOnFailure',
+    ...COVERAGE_INCLUDE.map((glob) => `--coverage.include=${glob}`),
+    '--coverage.exclude=**/*.test.*', '--coverage.exclude=**/node_modules/**',
+  ];
+}
+
+/** Merge each chunk's coverage-final.json and reduce it to line % per area. */
+async function writeCoverageAreas() {
+  const { default: libCoverage } = await import('istanbul-lib-coverage');
+  const map = libCoverage.createCoverageMap({});
+  if (!existsSync(COVERAGE_DIR)) return null;
+  for (const chunk of readdirSync(COVERAGE_DIR)) {
+    const file = path.join(COVERAGE_DIR, chunk, 'coverage-final.json');
+    if (existsSync(file)) map.merge(JSON.parse(readFileSync(file, 'utf8')));
+  }
+  const areas = {};
+  for (const file of map.files()) {
+    const rel = path.relative(ROOT, file).split(path.sep);
+    const area = rel.slice(0, rel[0] === '__app_modules' || rel[0] === '__capabilities' || rel[0] === '__backend' || rel[0] === 'frontend' ? 2 : 1).join('/');
+    const lines = map.fileCoverageFor(file).toSummary().lines;
+    const a = areas[area] ?? (areas[area] = { files: 0, lines: 0, covered: 0 });
+    a.files += 1; a.lines += lines.total; a.covered += lines.covered;
+  }
+  let total = 0; let covered = 0;
+  for (const a of Object.values(areas)) {
+    a.pct = a.lines ? Math.round((a.covered / a.lines) * 1000) / 10 : null;
+    total += a.lines; covered += a.covered;
+  }
+  const out = { at: new Date().toISOString(), linesPct: total ? Math.round((covered / total) * 1000) / 10 : null, areas };
+  writeFileSync(COVERAGE_AREAS, JSON.stringify(out, null, 2));
+  return out;
+}
+
+const ROOTS = ['tests', '__backend', 'frontend', 'shared', '__app_modules', '__capabilities', 'cli', 'scripts'];
+const EXCLUDE = [
+  /\/node_modules\//, /\/\.claude\//, /\/\.worktrees\//, /\/_deleteme\//,
+  // Stray root-owned copies in the main checkout (byte-identical duplicates
+  // that would run twice; ops:docs/runbooks/2026-11-12-main-checkout-root-owned-paths.md).
+  /\.root-owned\//,
+  /^\/tests\/live\//, /^\/tests\/integrated\//, /^\/tests\/integration\//, /^\/tests\/_archive\//, /^\/tests\/_scratch/, /^\/tests\/_investigations\//,
+];
 
 /**
  * Which runner owns this file, decided by its own imports rather than its
@@ -107,16 +166,9 @@ function vitestPopulation() {
       const rel = path.relative(ROOT, f);
       if (EXCLUDE.some((re) => re.test('/' + rel))) continue;
       const src = readFileSync(f, 'utf8');
-      // tests/unit/suite remains Jest-owned by default. An explicit Vitest
-      // import is the migration marker that transfers an individual file.
-      // Matches the suite tree under EITHER root. The check used to be anchored
-      // at the start of `rel`, so `__backend/tests/unit/suite/` never matched it
-      // and that whole tree entered the population unnoticed — 37 stale files
-      // testing contracts the DDD remediation had removed, under the old layer
-      // numbering (`1_domains`, `2_adapters`). They were deleted 2026-09-01.
-      const relPosix = rel.split(path.sep).join('/');
-      if (relPosix.includes('tests/unit/suite/')
-        && !/from ['"]vitest['"]/.test(src)) continue;
+      // tests/unit/suite used to be Jest-owned unless a file imported vitest.
+      // Jest was retired on 2026-11-28 (the suite converted to vitest), so the
+      // imports alone decide ownership everywhere.
       if (isVitestOwned(src)) files.push(rel);
     }
   }
@@ -219,13 +271,15 @@ function runVitest(files) {
 
   const merged = { testResults: [], numTotalTests: 0, numPassedTests: 0, numFailedTests: 0, numPendingTests: 0 };
   let res = null;
+  if (COVERAGE) rmSync(COVERAGE_DIR, { recursive: true, force: true });
   for (const [index, chunk] of chunks.entries()) {
     const chunkOut = `${outFile}.${index}`;
     res = spawnSync(
       'npx',
       ['vitest', 'run', ...chunk, '--config', 'tests/_infrastructure/config/vitest.config.mjs',
        `--max-workers=${workers}`,
-       '--reporter=json', `--outputFile=${chunkOut}`],
+       '--reporter=json', `--outputFile=${chunkOut}`,
+       ...(COVERAGE ? coverageArgs(path.join(COVERAGE_DIR, `chunk-${index}`)) : [])],
       { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 }
     );
     if (!existsSync(chunkOut)) {
@@ -413,6 +467,12 @@ if (process.argv.includes('--list')) {
 }
 console.log(`gate-vitest: ${files.length} vitest files in population`);
 const { report, failed } = runVitest(files);
+if (COVERAGE) {
+  const coverage = await writeCoverageAreas();
+  console.log(coverage
+    ? `gate-vitest: coverage ${coverage.linesPct}% of lines over ${Object.keys(coverage.areas).length} areas -> ${path.relative(ROOT, COVERAGE_AREAS)}`
+    : 'gate-vitest: coverage requested but no chunk wrote a coverage report');
+}
 // SPELL OUT THE THREE NUMBERS. "28903/28971 pass" invites a reader to subtract
 // and quote 68 failures when 13 failed and 52 were skipped; skipped tests are
 // not failures and must not be reported as the same shortfall.

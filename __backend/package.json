@@ -8,13 +8,10 @@
   },
   "main": "index.js",
   "scripts": {
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "test:harvest": "NODE_OPTIONS=--experimental-vm-modules jest harvest.test.mjs",
-    "test:harvest:integration": "NODE_OPTIONS=--experimental-vm-modules jest harvest.integration.test.mjs",
-    "test:strava:live": "NODE_OPTIONS=--experimental-vm-modules jest --config ../tests/_infrastructure/config/jest.config.cjs tests/strava.live.test.mjs",
-    "test:fitsync:live": "NODE_OPTIONS=--experimental-vm-modules jest --config ../tests/_infrastructure/config/jest.config.cjs tests/fitsync.live.test.mjs",
-    "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
-    "test:coverage": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
+    "test": "cd .. && vitest run --config tests/_infrastructure/config/vitest.config.mjs __backend",
+    "test:harvest": "cd .. && vitest run --config tests/_infrastructure/config/vitest.config.mjs __backend/src/4_api/v1/routers/harvest.test.mjs",
+    "test:watch": "cd .. && vitest --config tests/_infrastructure/config/vitest.config.mjs __backend",
+    "test:coverage": "cd .. && vitest run --config tests/_infrastructure/config/vitest.config.mjs --coverage.enabled --coverage.provider=v8 --coverage.include=__backend/src/** __backend",
     "start": "npm i && node index.js",
     "build": "webpack"
   },

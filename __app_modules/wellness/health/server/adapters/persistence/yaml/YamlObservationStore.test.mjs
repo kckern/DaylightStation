@@ -600,7 +600,13 @@ function seedResolved(store, userId, n, start = Date.UTC(2026, 0, 1, 8, 0, 0)) {
   return ids;
 }
 
-describe('YamlObservationStore archiving', () => {
+// Seeding past the roll threshold goes through the real `append`, which rewrites
+// the whole day file each time — 300 to 600 rewrites per test, ~2.5-6s on an
+// idle machine. Beside a full nightly sweep that passes the 20s default; the
+// ceiling is sized for that load, not for the store getting slower.
+const ARCHIVE_SEED_TIMEOUT_MS = 60_000;
+
+describe('YamlObservationStore archiving', { timeout: ARCHIVE_SEED_TIMEOUT_MS }, () => {
   it('leaves a small file entirely hot — no archive directory at all', () => {
     seedResolved(store, 'u1', 40);
     expect(fs.existsSync(path.join(dir, 'u1', 'lifelog/nutrition/archives/observations'))).toBe(false);

@@ -480,6 +480,9 @@ export class ChartDataBuilder {
           gapStartPoint = { ...lastPoint };
         }
         inGap = true;
+        // End the solid run at the drop point. Left open, a same-zone return
+        // appended to it and drew a solid line straight across the dropout.
+        pushCurrent();
         continue;
       }
 

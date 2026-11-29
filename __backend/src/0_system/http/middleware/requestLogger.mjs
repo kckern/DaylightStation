@@ -27,6 +27,9 @@ const defaultLogger = createLogger({ source: 'http', app: 'middleware' });
  */
 const DEFAULT_MAX_PER_MINUTE = 30;
 
+/** User agents of test harnesses: headless Chromium/Firefox and Playwright. */
+const HARNESS_UA = /HeadlessChrome|Playwright|HeadlessFirefox/i;
+
 /**
  * Successful polls go straight to the per-minute aggregate, with no lines of
  * their own. The supervision bootstrap poll alone was 75% of the sample
@@ -121,6 +124,9 @@ export function requestLoggerMiddleware(options = {}) {
         //                request was NOT anonymous, we simply did not look
         deviceIdSource: req.deviceIdSource ?? 'unresolved',
         aborted,
+        // A test harness (headless browser, Playwright) rather than a screen or a
+        // person; present only when true, so a query can drop them.
+        ...(HARNESS_UA.test(req.headers['user-agent'] || '') ? { harness: true } : {}),
       };
 
       // Failures skip the budget entirely. A 500 storm sampled away is exactly

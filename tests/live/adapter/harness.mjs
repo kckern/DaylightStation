@@ -172,19 +172,18 @@ async function runTestFile(testFile, env, timeout) {
   const startTime = Date.now();
 
   return new Promise((resolve) => {
-    // Run Jest as subprocess with ESM support and proper env
+    // Vitest (Jest was retired 2026-11-28). Its JSON report keeps Jest's shape
+    // (testResults[].assertionResults), minus the per-file counts, which are
+    // derived below so the analysis that follows is unchanged.
     const child = spawn('npx', [
-      'jest',
+      'vitest', 'run',
       testFile.replace(/\\/g, '/'),
-      '--runInBand',
-      '--testTimeout', String(timeout),
-      '--passWithNoTests=false',
-      '--json',
+      '--config', 'tests/_infrastructure/config/vitest.config.mjs',
+      '--no-file-parallelism',
+      `--testTimeout=${timeout}`,
+      '--reporter=json',
     ], {
-      env: {
-        ...env,
-        NODE_OPTIONS: '--experimental-vm-modules',
-      },
+      env: { ...env },
       cwd: path.resolve(__dirname, '../..'),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -205,6 +204,12 @@ async function runTestFile(testFile, env, timeout) {
         const jsonStart = stdout.indexOf('{');
         if (jsonStart >= 0) {
           jestResults = JSON.parse(stdout.slice(jsonStart));
+          for (const t of jestResults.testResults || []) {
+            const count = (...statuses) => (t.assertionResults || []).filter((a) => statuses.includes(a.status)).length;
+            t.numPassingTests ??= count('passed');
+            t.numFailingTests ??= count('failed');
+            t.numPendingTests ??= count('pending', 'skipped', 'todo');
+          }
         }
       } catch {
         // JSON parse failed - will fall back to text parsing

@@ -33,6 +33,7 @@ import { SystemBotLoader } from '#composition/integrations/SystemBotLoader.mjs';
 
 // EventBus imports
 import { WebSocketEventBus } from '#adapters/eventbus/WebSocketEventBus.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 import { HttpClient } from '#system/services/HttpClient.mjs';
 import { canRotateOAuthTokens } from '#system/runtime/runtimeEnvironment.mjs';
 import { PrewarmHttpStatusClient } from "../../../__capabilities/content-catalog/server/adapters/PrewarmHttpStatusClient.mjs";
@@ -1118,8 +1119,8 @@ export function createWakeAndLoadService(config) {
   const wakeAndLoadService = new WakeAndLoadService({ contentRequiresCamera,
     deviceService,
     readinessPolicy,
-    broadcast,
-    eventBus,
+    // Screen commands, acks, progress and device-state observation over the bus.
+    screenGateway: eventBus ? new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast ?? null }) : null,
     prewarmService,
     sessionControlService,
     sendPush: config.sendPush ?? null,

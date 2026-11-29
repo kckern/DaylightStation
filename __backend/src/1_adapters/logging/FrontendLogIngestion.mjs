@@ -185,7 +185,9 @@ function normalizeEvent(event, clientMeta = {}) {
       app: event.context?.app || event.context?.logger || 'frontend',
       ...normalizeSource(event.context),
       ip: clientMeta.ip,
-      userAgent: clientMeta.userAgent
+      userAgent: clientMeta.userAgent,
+      // Test harness traffic (headless browsers), whatever bundle sent it.
+      ...(HARNESS_UA.test(clientMeta.userAgent || '') ? { harness: true } : {}),
     },
     tags: event.tags || []
   };
@@ -198,6 +200,7 @@ function normalizeEvent(event, clientMeta = {}) {
  * missed them. A value outside the client kinds moves to `component` (unless
  * one is already set) and the source stays `frontend`.
  */
+const HARNESS_UA = /HeadlessChrome|Playwright|HeadlessFirefox/i;
 const CLIENT_SOURCES = new Set(['frontend', 'android', 'piano-bridge', 'satellite']);
 function normalizeSource(context) {
   if (!context || typeof context !== 'object') return {};

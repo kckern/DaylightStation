@@ -65,7 +65,7 @@ describe('FitnessProvider — vibration packets are render-throttled', () => {
       );
     });
 
-    // Wait for the dynamic import('../services/WebSocketService') to resolve and
+    // Wait for the dynamic import of frontend/src/services/WebSocketService.js to resolve and
     // register the subscriber.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(messageHandler).toBeTypeOf('function');

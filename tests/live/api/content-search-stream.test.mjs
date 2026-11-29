@@ -1,5 +1,5 @@
 // tests/live/api/content-search-stream.test.mjs
-import { describe, it, expect, beforeAll } from '@jest/globals';
+import { describe, it, expect, beforeAll } from 'vitest';
 
 // Use environment variable or default port
 const APP_PORT = process.env.APP_PORT || 3111;

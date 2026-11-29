@@ -526,6 +526,7 @@ it is `ops:docs/_wip/audits/2026-11-28-log-quality-audit.md`):
 | Request paths | `http.response` `data.path` is the full path (`/api/v1/…`); `data.route` groups below the mount. |
 | Which screen wrote a frontend line | `context.deviceId` (fleet name) and `context.clientId` (exactly the `X-Daylight-Device` value, joinable to `http.response` `data.deviceId`). |
 | Error lines that say nothing about why | `level:error AND data.causeMissing:true` — the dispatcher marks them; fix the call site. |
+| Real traffic only, without test harnesses (headless browsers) | add `NOT context.harness:true` (frontend lines) / `NOT data.harness:true` (`http.response`). |
 | A kiosk that stopped answering | `fullykiosk.device.stillUnreachable` / `fullykiosk.device.reachable`, `adb.device.stillUnreachable` / `adb.device.reachable` — not one line per poll. |
 
 Useful LogsQL: `_time:5m`, `AND`/`OR`/`NOT`, `field:value`, `"exact phrase"`,
@@ -563,6 +564,12 @@ Tests are organized in `tests/` with infrastructure in `tests/_infrastructure/`:
 | `tests/_infrastructure/harnesses/` | Test harness scripts |
 | `tests/_lib/` | Test utilities and helpers |
 | `tests/_fixtures/` | Test data and URLs |
+
+### Unit and integration tests (vitest only)
+
+- `npm run test:file -- <paths>` for what you are working on; `npm run test:related` for the tests that name your staged files (the pre-commit hook runs it); `npm run test:unit` for the whole ratcheted gate; `npm run test:integrated` for the demo-household tier.
+- Jest and stray `node:test` files were retired on 2026-11-28; a new test imports from `vitest`.
+- The nightly gate posts `test.gate.verdict` to the log store; check it after a merge. Commands, baseline and coverage: `__docs/reference/core/testing.md`.
 
 ### Port Configuration (SSOT)
 
