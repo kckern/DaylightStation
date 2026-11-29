@@ -12,7 +12,7 @@ import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import {
-  Amount, ApplyCorrection, PersonBadge, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
+  Amount, Amounts, ApplyCorrection, PersonBadge, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
 } from '../components.jsx';
 
 /** The journal's tranches (domain/market/journal.mjs TRANCHES). */
@@ -220,15 +220,33 @@ function KidDetail({ id, logger }) {
         {(kid.history || []).length === 0 ? <Text size="sm">Nothing yet.</Text> : (
           <Stack gap={2} aria-label="History">
             {kid.history.map((h) => (
-              <Text key={h.id} size="sm"><Text span c="dimmed" size="xs">{formatWhen(h.at)}</Text> {h.text}</Text>
+              // Exact figures from `amounts`; the server's `text` is the Bank's rounded child wording.
+              <Group key={h.id} gap="xs" wrap="nowrap">
+                <Text span c="dimmed" size="xs">{formatWhen(h.at)}</Text>
+                {h.amounts && Object.keys(h.amounts).length
+                  ? <><Amounts values={h.amounts} signed /><Text span size="sm">· {String(h.text || '').split(' · ').slice(1).join(' · ') || h.type}</Text></>
+                  : <Text span size="sm">{h.text}</Text>}
+              </Group>
             ))}
           </Stack>
         )}
       </SectionCard>
 
       <SectionCard title="This week">
-        {(kid.statement?.lines || []).length === 0 ? <Text size="sm">Nothing this week.</Text>
-          : <Stack gap={2}>{kid.statement.lines.map((l) => <Text key={l} size="sm">{l}</Text>)}</Stack>}
+        {(() => {
+          const rows = Object.entries(kid.statement?.rows || {}).filter(([, v]) => v && Object.keys(v).length);
+          if (rows.length) {
+            return (
+              <Stack gap={4} aria-label="This week">
+                {rows.map(([k, v]) => (
+                  <Group key={k} gap="sm" wrap="nowrap"><Text size="sm" w={90}>{k[0].toUpperCase() + k.slice(1)}</Text><Amounts values={v} /></Group>
+                ))}
+              </Stack>
+            );
+          }
+          return (kid.statement?.lines || []).length === 0 ? <Text size="sm">Nothing this week.</Text>
+            : <Stack gap={2}>{kid.statement.lines.map((l) => <Text key={l} size="sm">{l}</Text>)}</Stack>;
+        })()}
       </SectionCard>
 
       <AdjustModal kid={kid} opened={modal === 'adjust'} onClose={() => setModal(null)} onDone={done} logger={logger} />

@@ -61,6 +61,22 @@ describe('EconomyKids', () => {
     expect(screen.getByText('+5 silver · Earned')).toBeInTheDocument();
   });
 
+  it('history and this week use exact figures, not the Bank\'s rounded wording', async () => {
+    api.kid.mockResolvedValue({ ok: true, value: { ...KID,
+      history: [{ id: 't2', at: '2026-11-28T10:00:00Z', text: '+262 gold · Earned', type: 'payout', amounts: { gold: 262.2 } }],
+      statement: { rows: { earned: { gold: 262.2, silver: 54 }, spent: {} }, lines: ['Earned: 54 silver, 262 gold'] },
+    } });
+    kidPage();
+    const history = await screen.findByLabelText('History');
+    expect(history).toHaveTextContent('+262.20');
+    expect(history).toHaveTextContent('· Earned');
+    expect(history).not.toHaveTextContent('+262 gold');
+    const week = screen.getByLabelText('This week');
+    expect(week).toHaveTextContent('Earned');
+    expect(week).toHaveTextContent('262.20');
+    expect(week).not.toHaveTextContent('Spent');
+  });
+
   it('adjusts: plan, preview, apply, and a second confirm over the threshold', async () => {
     kidPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Adjust…' }));
