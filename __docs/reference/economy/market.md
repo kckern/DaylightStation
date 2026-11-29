@@ -149,8 +149,10 @@ After a blind spot only the most urgent still-true rung is said. At zero the
 consumer stops the game. A stop that failed keeps the grant open
 (`stop_failure`).
 
-Multiplayer (`multiplayer`): a second player joins by fingerprint; `billing`
-`each-pays-own` (fallback), `host-pays-all`, `split`; `coop_rate`;
+Multiplayer (`multiplayer`): a second player joins by fingerprint and is billed
+from when they joined; `billing` `each-pays-own` (fallback), `host-pays-all`,
+`split` (the sitting's minutes shared equally); `coop_rate` (billed on running
+totals, so 0.75 bills three minutes in four);
 `on_exhausted` `offer-cover` (fallback: at the first warning the others are
 asked to cover; with no cover the game stops at zero), `stop-all`,
 `drop-billing`. Caps count minutes bought by the person.
@@ -207,9 +209,14 @@ Transfers need both fingers in order; a wrong finger leaves the intent open.
 `owner: '*'` (identify only) is claimed by the next recognized finger. One open
 intent per person; `identity.intent_ttl_ms` (fallback 60 s).
 
-Parents act with a confirmed `identify` intent (`parentIntentId`) or a parent
-scan within the relay's admin session window. Parents are `market.parents` or,
-by fallback, the fitness `users.admin` list. Bare HTTP calls cannot move value.
+Parents act with a confirmed `identify` intent opened for that parent by name
+(`parentIntentId`, good for 10 minutes); an identify-anyone intent is never a
+parent's proof, and a parent scan elsewhere proves nothing. Parents are
+`market.parents` or, by fallback, the fitness `users.admin` list. A child may
+open only the kid actions (cash-in is opened by `/parent/cash-in`, which stamps
+the parent on the intent server-side). Two scans of one intent run it once.
+Bare HTTP calls cannot move value; `POST grants` bills only the confirmed
+person (others join with their own finger).
 
 ## Money movement, savings, investing
 
