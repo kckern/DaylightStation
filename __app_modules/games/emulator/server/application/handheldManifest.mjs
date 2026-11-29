@@ -23,6 +23,41 @@ function isSafe(value, opts) {
   try { safeSegment(value, opts); return true; } catch { return false; }
 }
 
+// A presentation file's path below the runner's presentation folder. RetroArch names
+// core folders with spaces ("Genesis Plus GX"), so a segment may hold one; never
+// "..", a slash inside a segment, or a leading dot.
+const PRESENTATION_SEGMENT = /^[A-Za-z0-9_+()-][A-Za-z0-9 _.+()-]{0,79}$/;
+const CORE_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,39}$/;
+
+/** The relative path when every segment is safe; null otherwise. */
+export function safePresentationPath(rel) {
+  if (typeof rel !== 'string' || rel === '' || rel.length > 400) return null;
+  const parts = rel.split('/');
+  for (const p of parts) {
+    if (!PRESENTATION_SEGMENT.test(p) || p.includes('..')) return null;
+  }
+  return parts.join('/');
+}
+
+function normalizePresentation(raw, runner, logger) {
+  if (raw == null) return null;
+  const dir = typeof raw?.dir === 'string' ? raw.dir.trim() : '';
+  if (!isSafe(dir)) {
+    logger.warn('emulator.handheld.presentation_invalid', { runner, reason: 'dir' });
+    return null;
+  }
+  const cores = {};
+  const rawCores = raw.cores && typeof raw.cores === 'object' && !Array.isArray(raw.cores) ? raw.cores : {};
+  for (const [core, system] of Object.entries(rawCores)) {
+    if (!CORE_NAME.test(core) || typeof system !== 'string' || !isSafe(system)) {
+      logger.warn('emulator.handheld.presentation_core_dropped', { runner, core });
+      continue;
+    }
+    cores[core] = system;
+  }
+  return { dir, cores };
+}
+
 const scalar = (v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
 
 function normalizeApp(app, runner, logger) {
@@ -82,7 +117,11 @@ export function normalizeHandheldConfig(raw, { logger = NOOP_LOGGER } = {}) {
     const apps = (Array.isArray(body?.apps) ? body.apps : [])
       .map((app) => normalizeApp(app, id, logger))
       .filter(Boolean);
-    out.push({ id, apps, settings: normalizeSettings(body?.settings, id, logger) });
+    out.push({
+      id, apps,
+      settings: normalizeSettings(body?.settings, id, logger),
+      presentation: normalizePresentation(body?.presentation, id, logger),
+    });
   }
   return out;
 }

@@ -42,15 +42,20 @@ final class HandheldSetup {
     private static final Pattern FILE_PATH = Pattern.compile("/api/v1/emulator/handheld/files/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
 
+    private static final Pattern PRESENTATION = Pattern.compile("/api/v1/emulator/handheld/presentation/[A-Za-z0-9_-]+");
+
     final List<App> apps;
     final Map<String, String> settings;
+    /** Home's presentation for the runner (bezels, shaders, overrides), a path on home; "" for none. */
+    final String presentationPath;
 
-    private HandheldSetup(List<App> apps, Map<String, String> settings) {
+    private HandheldSetup(List<App> apps, Map<String, String> settings, String presentationPath) {
         this.apps = Collections.unmodifiableList(apps);
         this.settings = Collections.unmodifiableMap(settings);
+        this.presentationPath = presentationPath;
     }
 
-    static final HandheldSetup NONE = new HandheldSetup(new ArrayList<App>(), new LinkedHashMap<String, String>());
+    static final HandheldSetup NONE = new HandheldSetup(new ArrayList<App>(), new LinkedHashMap<String, String>(), "");
 
     /**
      * The runner's setup from home's answer. Only an app of one of {@code packages} (the
@@ -85,7 +90,8 @@ final class HandheldSetup {
                     if (v instanceof String || v instanceof Number || v instanceof Boolean) settings.put(key, String.valueOf(v));
                 }
             }
-            return new HandheldSetup(apps, settings);
+            String pres = r.optString("presentationUrl");
+            return new HandheldSetup(apps, settings, PRESENTATION.matcher(pres).matches() ? pres : "");
         }
         return NONE;
     }

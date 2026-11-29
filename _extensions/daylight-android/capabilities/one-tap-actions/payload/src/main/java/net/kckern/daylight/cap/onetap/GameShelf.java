@@ -81,9 +81,14 @@ final class GameShelf {
         default String installedOf(List<String> packages) { return null; }
         /** This app's private cache folder, where an emulator app waits to be installed. */
         default File cacheDir() { return stateDir(); }
+        /** The screen in pixels {width, height}, any orientation; null when unknown. */
+        default int[] screenSize() { return null; }
     }
 
     static final String RUNNER_JOB = "runner";
+    /** The emulator's presentation folder under the games folder ({root} in home's files and settings). */
+    static final String PRESENTATION_DIR = "retroarch";
+    private final java.util.concurrent.atomic.AtomicBoolean presenting = new java.util.concurrent.atomic.AtomicBoolean();
     static final String RUNNER_APK = "runner.apk";
     /** An emulator app is far larger than a game: RetroArch is about 184 MB. */
     static final long MAX_APP_BYTES = 400L * 1024 * 1024;
@@ -295,7 +300,11 @@ final class GameShelf {
                 if (new File(files, runner.configFile()).delete()) host.note("removed " + runner.id() + " config");
                 return;
             }
-            String text = runner.renderConfig(s.settings);
+            File root = new File(files, PRESENTATION_DIR);
+            Map<String, String> settings = new LinkedHashMap<>();
+            for (Map.Entry<String, String> e : s.settings.entrySet()) settings.put(e.getKey(), e.getValue().replace("{root}", root.getPath()));
+            if (!s.presentationPath.isEmpty()) syncPresentation(s.presentationPath, root);
+            String text = runner.renderConfig(settings);
             File cfg = new File(files, runner.configFile());
             if (cfg.isFile() && text.equals(read(cfg))) return;
             if (!files.isDirectory() && !files.mkdirs()) return;
@@ -307,6 +316,31 @@ final class GameShelf {
         } catch (Exception notNow) {
             host.note("handheld setup not read: " + notNow.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Home's presentation (bezels, shaders, per-core overrides) copied into the device's own
+     * folder for this screen, on the download thread: one at a time, and never on the caller's.
+     */
+    private void syncPresentation(String path, File root) {
+        int[] size = host.screenSize();
+        ExecutorService d = downloads;
+        if (size == null || d == null || !presenting.compareAndSet(false, true)) return;
+        d.execute(() -> {
+            try {
+                int n = PresentationSync.sync(new PresentationSync.Io() {
+                    @Override public String url(String p) { return host.url(p); }
+                    @Override public Http http() { return host.http(); }
+                    @Override public GameFetch fetch() { return host.fetch(); }
+                    @Override public void note(String m) { host.note(m); }
+                }, path, size[0], size[1], root);
+                if (n != 0) host.note(runner.id() + " presentation: " + (n < 0 ? "home has none" : n + " files updated"));
+            } catch (Exception failed) {
+                host.note(runner.id() + " presentation not synced: " + failed.getClass().getSimpleName());
+            } finally {
+                presenting.set(false);
+            }
+        });
     }
 
     /** Whether the runner is installed, and when it is not, what home offers for this device. */

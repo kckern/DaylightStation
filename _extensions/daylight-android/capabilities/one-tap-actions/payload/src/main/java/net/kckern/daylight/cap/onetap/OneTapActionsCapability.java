@@ -118,6 +118,10 @@ public final class OneTapActionsCapability implements Capability, ActionList {
                 SurfaceSink s = sink;
                 return s == null ? null : s.installedOf(packages);
             }
+            @Override public int[] screenSize() {
+                SurfaceSink s = sink;
+                return s == null ? null : s.screenSize();
+            }
             @Override public File cacheDir() {
                 SurfaceSink s = sink;
                 File c = s == null ? null : s.cacheDir();

@@ -53,6 +53,15 @@ A phone whose CPU has no 32-bit mode (`getprop ro.product.cpu.abilist` is only `
 takes `RetroArch_aarch64.apk` (`com.retroarch.aarch64`) from the same folder instead; the
 Daylight app starts whichever is installed.
 
+**Since 2026-11-29 the tablet's look comes from home, like the phone's**
+(`games.runnerConfig: true` in `devices/gametab.yml`): the Games tab writes
+`retroarch.cfg` and copies the bezels, shaders and per-core overrides into the app's
+files folder, from `_handheld/retroarch/presentation/` on the media mount, with the
+viewports computed for 1920x1200 (the same numbers as below). Games start on that config;
+the hand-made files under `/sdcard/RetroArch/config` are no longer read for a game from
+the Games tab. Change a bezel or a shader in the presentation folder, not on a device.
+The sections below are how that folder was first made.
+
 The server also publishes these APKs and the RetroArch settings for a handheld to
 install without adb: `handheld.yml` and `GET /api/v1/emulator/handheld`, see
 [Handheld setup](../../reference/gaming/emulator-resilience.md#handheld-setup).

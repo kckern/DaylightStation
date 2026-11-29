@@ -268,10 +268,53 @@ export function createEmulatorRouter({
             bytes: app.bytes, sha256: app.sha256,
           })),
           settings: runner.settings,
+          ...(runner.hasPresentation ? { presentationUrl: `/api/v1/emulator/handheld/presentation/${runner.id}` } : {}),
         })),
       });
     } catch (err) {
       logger.error('emulator.handheld.error', { error: err.message });
+      sendInternalError(res, { error: 'internal error' });
+    }
+  });
+
+  // ---- GET /handheld/presentation/:runner?w=&h= ----------------------------
+  // The runner's presentation (bezels, shaders, per-core overrides) for one
+  // screen: every file to copy, with size + sha256 and its URL, and each core's
+  // viewport for that screen. Files hold `{root}` where the device writes its
+  // own folder; the device adds the viewport lines to each core's .cfg.
+  router.get('/handheld/presentation/:runner', async (req, res) => {
+    let runner;
+    try { runner = safeSegment(req.params.runner); } catch { return res.status(400).json({ error: 'bad request' }); }
+    const width = Number(req.query.w), height = Number(req.query.h);
+    if (![width, height].every((n) => Number.isInteger(n) && n >= 200 && n <= 10000)) {
+      return res.status(400).json({ error: 'w and h must be the screen size in pixels' });
+    }
+    if (typeof emulatorResources?.getHandheldPresentation !== 'function') return res.status(404).json({ error: 'not found' });
+    try {
+      const p = await emulatorResources.getHandheldPresentation({ runner, width, height });
+      if (!p) return res.status(404).json({ error: 'not found' });
+      res.json({
+        files: p.files.map((f) => ({
+          ...f, url: `/api/v1/emulator/handheld/presentation/${runner}/file?path=${encodeURIComponent(f.path)}`,
+        })),
+        viewports: p.viewports,
+      });
+    } catch (err) {
+      logger.error('emulator.handheld.presentation_error', { runner, error: err.message });
+      sendInternalError(res, { error: 'internal error' });
+    }
+  });
+
+  router.get('/handheld/presentation/:runner/file', (req, res) => {
+    let runner;
+    try { runner = safeSegment(req.params.runner); } catch { return res.status(400).json({ error: 'bad request' }); }
+    if (typeof emulatorResources?.getHandheldPresentationFile !== 'function') return res.status(404).json({ error: 'not found' });
+    try {
+      const resource = emulatorResources.getHandheldPresentationFile({ runner, path: String(req.query.path ?? '') });
+      sendBinary(res, resource, { range: parseRange(req.headers.range, resource.size), cache: MODERATE_CACHE });
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return res.status(404).json({ error: 'not found' });
+      logger.error('emulator.handheld.presentation_file_error', { runner, error: err.message });
       sendInternalError(res, { error: 'internal error' });
     }
   });

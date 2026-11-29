@@ -1,6 +1,7 @@
 import { isEmulatorAssetRepository } from "./ports/IEmulatorAssetRepository.mjs";
 import { isEmulatorSaveRepository } from "./ports/IEmulatorSaveRepository.mjs";
-import { normalizeHandheldConfig } from "./handheldManifest.mjs";
+import { normalizeHandheldConfig, safePresentationPath } from "./handheldManifest.mjs";
+import { viewport as handheldViewport } from "./handheldViewport.mjs";
 
 const NOOP_LOGGER = { warn() {}, info() {}, debug() {}, error() {} };
 
@@ -61,9 +62,57 @@ export class EmulatorResourceService {
         }
         apps.push({ ...app, bytes: info.bytes, sha256: info.sha256 });
       }
-      out.push({ id: runner.id, apps, settings: runner.settings });
+      out.push({ id: runner.id, apps, settings: runner.settings, hasPresentation: !!runner.presentation });
     }
     return { runners: out };
+  }
+
+  /**
+   * A runner's presentation for one screen: every file of its presentation folder
+   * (relative path, size, sha256) for the device to copy into its own folder, and each
+   * core's viewport, computed from the console manifest's bezel opening for that screen
+   * (landscape: width is the longer side). Null when the runner has no presentation.
+   * @returns {Promise<{ files: { path, bytes, sha256 }[], viewports: Record<string, object> }|null>}
+   */
+  async getHandheldPresentation({ runner, width, height }) {
+    const body = normalizeHandheldConfig(this.#readHandheldConfig(), { logger: this.#logger })
+      .find((r) => r.id === runner);
+    if (!body?.presentation) return null;
+    if (typeof this.#assets.listHandheldTree !== 'function') return null;
+    const { dir, cores } = body.presentation;
+    const files = [];
+    for (const rel of this.#assets.listHandheldTree({ runner, dir })) {
+      if (!safePresentationPath(rel)) {
+        this.#logger.warn('emulator.handheld.presentation_file_skipped', { runner, path: rel });
+        continue;
+      }
+      const info = await this.#assets.describeHandheldFile({ runner, file: `${dir}/${rel}`, nested: true });
+      if (info) files.push({ path: rel, bytes: info.bytes, sha256: info.sha256 });
+    }
+    const viewports = {};
+    const systems = this.#loadConfig()?.systems ?? {};
+    for (const [core, system] of Object.entries(cores)) {
+      const rect = systems[system]?.screen;
+      if (!rect) {
+        this.#logger.warn('emulator.handheld.presentation_no_screen', { runner, core, system });
+        continue;
+      }
+      viewports[core] = handheldViewport(rect, Math.max(width, height), Math.min(width, height));
+    }
+    return { files, viewports };
+  }
+
+  /** One presentation file as a resource; ENOENT when absent or not a safe path. */
+  getHandheldPresentationFile({ runner, path: rel }) {
+    const body = normalizeHandheldConfig(this.#readHandheldConfig(), { logger: this.#logger })
+      .find((r) => r.id === runner);
+    const safe = safePresentationPath(rel);
+    if (!body?.presentation || !safe || typeof this.#assets.getHandheldFileResource !== 'function') {
+      const error = new Error('no such presentation file');
+      error.code = 'ENOENT';
+      throw error;
+    }
+    return this.#assets.getHandheldFileResource({ runner, file: `${body.presentation.dir}/${safe}`, nested: true });
   }
 
   /** A runner's install file as a range resource; ENOENT when absent. */

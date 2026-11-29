@@ -533,6 +533,42 @@ describe('createEmulatorRouter', () => {
     });
   });
 
+  describe('GET /handheld/presentation/:runner', () => {
+    const presentation = () => ({
+      getHandheldPresentation: vi.fn(async ({ runner }) => (runner === 'retroarch'
+        ? { files: [{ path: 'config/Genesis Plus GX/Genesis Plus GX.cfg', bytes: 3, sha256: 'ab'.repeat(32) }], viewports: { Snes9x: { custom_viewport_x: 0 } } }
+        : null)),
+      getHandheldPresentationFile: vi.fn(({ path: rel }) => {
+        if (rel === 'config/Genesis Plus GX/Genesis Plus GX.cfg') return resource('CFG', 'text/plain');
+        throw enoent();
+      }),
+    });
+
+    it('lists the files with URLs and the viewports for the screen', async () => {
+      const { app, deps } = makeApp({ caller: null, emulatorResources: presentation() });
+      const res = await request(app).get('/api/v1/emulator/handheld/presentation/retroarch?w=2340&h=1080');
+      expect(res.status).toBe(200);
+      expect(res.body.files[0].url).toBe('/api/v1/emulator/handheld/presentation/retroarch/file?path=config%2FGenesis%20Plus%20GX%2FGenesis%20Plus%20GX.cfg');
+      expect(res.body.viewports).toEqual({ Snes9x: { custom_viewport_x: 0 } });
+      expect(deps.emulatorResources.getHandheldPresentation).toHaveBeenCalledWith({ runner: 'retroarch', width: 2340, height: 1080 });
+    });
+
+    it('400 without a sane screen size, 404 for a runner without one', async () => {
+      const { app } = makeApp({ emulatorResources: presentation() });
+      expect((await request(app).get('/api/v1/emulator/handheld/presentation/retroarch')).status).toBe(400);
+      expect((await request(app).get('/api/v1/emulator/handheld/presentation/retroarch?w=10&h=1080')).status).toBe(400);
+      expect((await request(app).get('/api/v1/emulator/handheld/presentation/other?w=2340&h=1080')).status).toBe(404);
+    });
+
+    it('serves one file by its listed path, 404 for anything else', async () => {
+      const { app } = makeApp({ emulatorResources: presentation() });
+      const ok = await request(app).get('/api/v1/emulator/handheld/presentation/retroarch/file?path=config%2FGenesis%20Plus%20GX%2FGenesis%20Plus%20GX.cfg');
+      expect(ok.status).toBe(200);
+      expect(ok.text).toBe('CFG');
+      expect((await request(app).get('/api/v1/emulator/handheld/presentation/retroarch/file?path=..%2Fx')).status).toBe(404);
+    });
+  });
+
   describe('GET /handheld/files/:runner/:file', () => {
     const files = () => ({
       getHandheldFileResource: vi.fn(({ runner, file }) => {

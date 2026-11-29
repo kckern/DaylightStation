@@ -390,6 +390,37 @@ and settings, no household data. The API sees only resources; the paths stay in
 and `EmulatorResourceService.getHandheldManifest` shapes the answer
 (`application/handheldManifest.mjs`).
 
+**Presentation: bezels and shaders, one source for every handheld.** A runner may
+have a `presentation:` block in `handheld.yml`:
+
+```yaml
+    presentation:
+      dir: presentation        # _handheld/retroarch/presentation/
+      cores:                   # RetroArch core folder -> system whose manifest has the bezel opening
+        Snes9x: snes
+        Genesis Plus GX: genesis
+```
+
+The folder holds what RetroArch reads: per-core overrides and core options
+(`config/<Core>/<Core>.cfg|.glslp|.opt`, no viewport lines), shader presets and
+passes (`shaders_glsl/`, `shaders_daylight/`), the bezel overlays (which are also the
+touch controls: each overlay's buttons sit on its bezel art) and controller maps
+(`autoconfig/`). Paths inside text files are written as `{root}`, the folder the
+device keeps them in. The runner's settings refer to it too (`rgui_config_directory:
+"{root}/config"`, `auto_overrides_enable`, `video_shader_enable`, the overlay keys), and
+`GET /handheld` adds `presentationUrl` for such a runner.
+
+**`GET /api/v1/emulator/handheld/presentation/:runner?w=&h=`** answers
+`{ files: [{ path, bytes, sha256, url }], viewports: { <Core>: { custom_viewport_x, _y,
+_width, _height } } }` for a screen of `w` x `h` pixels (computed for landscape: the
+longer side is the width). Each viewport places the picture in the bezel opening of the
+system's manifest (`presentation.screen`), by `application/handheldViewport.mjs`, the same
+maths the game tablet's generator uses (`_extensions/game-tablet/retroarch/viewport.mjs`
+re-exports it). 400 without a sane screen size, 404 for a runner without a presentation.
+**`GET .../presentation/:runner/file?path=`** serves one listed file (ranged). A path may
+hold spaces in a segment ("Genesis Plus GX"), never `..`, an empty segment or a leading
+dot, and stays inside the folder.
+
 ## Verification
 
 Three layers, because unit tests alone cannot see this class of bug:

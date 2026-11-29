@@ -168,6 +168,15 @@ final class AndroidSurfaces implements SurfaceSink {
 
     @Override public File cacheDir() { return context.getCacheDir(); }
 
+    /** The whole display, system bars included: RetroArch draws full screen. */
+    @Override public int[] screenSize() {
+        android.view.WindowManager wm = (android.view.WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) return null;
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(m);
+        return m.widthPixels > 0 && m.heightPixels > 0 ? new int[] { m.widthPixels, m.heightPixels } : null;
+    }
+
     @Override public void launch(Action game) {
         if (retroArch() == null) {
             throw new UnsupportedException("RetroArch (" + String.join(" or ", RetroArchGame.PACKAGES) + ") is not installed");

@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 282, versionName: "0.1-phone.282" }
+shell: { versionCode: 283, versionName: "0.1-phone.283" }
 # Emulator cores packed into the APK, so RetroArch plays with no core installed inside it:
 # the game start hands RetroArch the core's file in this app's library folder. From the
 # household core folder (DAYLIGHT_GAME_CORES_DIR: emulation/_handheld/retroarch/cores).
@@ -53,7 +53,8 @@ defaults:
   # written here.
   identity.user: "{phone_user}"
   # Games: RetroArch's config is written from home's handheld setup (handheld.yml) into
-  # Download/Daylight/retroarch.cfg and games start on it, so nothing is set up by adb.
+  # Download/Daylight/retroarch.cfg, with home's bezels, shaders and per-core overrides
+  # in Download/Daylight/retroarch/, and games start on it: nothing is set up by adb.
   games.runnerConfig: true
   # Back steps through the page history and then leaves the app, as in any phone app.
   webview.backButton: "history"

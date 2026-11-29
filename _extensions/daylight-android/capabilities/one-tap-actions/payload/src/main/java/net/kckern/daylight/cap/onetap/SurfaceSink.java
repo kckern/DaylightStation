@@ -43,6 +43,9 @@ interface SurfaceSink {
     /** The first of these packages that is installed; null for none. */
     default String installedOf(java.util.List<String> packages) { return null; }
 
+    /** The screen in pixels {width, height}; null when unknown. */
+    default int[] screenSize() { return null; }
+
     /** This app's private cache folder; null when there is none. */
     default java.io.File cacheDir() { return null; }
 

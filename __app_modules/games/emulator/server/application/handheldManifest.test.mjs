@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
-import { normalizeHandheldConfig } from './handheldManifest.mjs';
+import { normalizeHandheldConfig, safePresentationPath } from './handheldManifest.mjs';
+import { viewport } from './handheldViewport.mjs';
 import { EmulatorResourceService } from './EmulatorResourceService.mjs';
 
 const RAW = {
@@ -28,6 +29,7 @@ describe('normalizeHandheldConfig', () => {
         { package: 'com.retroarch.ra32', abi: 'armeabi-v7a', version: '1.22.2', file: 'RetroArch_ra32.apk' },
       ],
       settings: { video_driver: 'gl', config_save_on_exit: 'false' },
+      presentation: null,
     }]);
   });
 
@@ -121,5 +123,56 @@ describe('EmulatorResourceService.getHandheldManifest', () => {
     const { svc, assetRepository } = service();
     expect(svc.getHandheldFileResource({ runner: 'retroarch', file: 'x.apk' })).toEqual({ size: 12 });
     expect(assetRepository.getHandheldFileResource).toHaveBeenCalledWith({ runner: 'retroarch', file: 'x.apk' });
+  });
+});
+
+describe('handheld presentation', () => {
+  const PRES = {
+    runners: { retroarch: { presentation: { dir: 'presentation', cores: { Snes9x: 'snes', 'Genesis Plus GX': 'genesis', 'bad/core': 'x', Mesen: '../nes' } } } },
+  };
+
+  it('keeps the presentation dir and the core-to-system map, dropping unsafe entries', () => {
+    const log = logger();
+    const [r] = normalizeHandheldConfig(PRES, { logger: log });
+    expect(r.presentation).toEqual({ dir: 'presentation', cores: { Snes9x: 'snes', 'Genesis Plus GX': 'genesis' } });
+    expect(log.warn).toHaveBeenCalledWith('emulator.handheld.presentation_core_dropped', { runner: 'retroarch', core: 'bad/core' });
+    expect(log.warn).toHaveBeenCalledWith('emulator.handheld.presentation_core_dropped', { runner: 'retroarch', core: 'Mesen' });
+    expect(normalizeHandheldConfig({ runners: { retroarch: { presentation: { dir: '../x' } } } }, { logger: log })[0].presentation).toBeNull();
+  });
+
+  it('accepts a presentation path with spaces in a segment and nothing that escapes', () => {
+    expect(safePresentationPath('config/Genesis Plus GX/Genesis Plus GX.cfg')).toBe('config/Genesis Plus GX/Genesis Plus GX.cfg');
+    for (const bad of ['../x', 'a/../b', '/abs', 'a//b', '.hidden', 'a/.hidden', '', 'a\\b', 'a\nb']) {
+      expect(safePresentationPath(bad)).toBeNull();
+    }
+  });
+
+  it('computes each core viewport for the screen, landscape, and lists files with digests', async () => {
+    const assetRepository = {
+      getEngineResource: vi.fn(), getRomResource: vi.fn(), getArtResource: vi.fn(), getSystemLogoResource: vi.fn(),
+      listHandheldTree: vi.fn(() => ['config/Snes9x/Snes9x.cfg', 'overlays/../x', 'shaders_glsl/crt/crt-pi-curved.glslp']),
+      describeHandheldFile: vi.fn(async () => ({ bytes: 3, sha256: 'cd'.repeat(32) })),
+    };
+    const saveRepository = {
+      getSaveResource: vi.fn(), storeSaveArtifact: vi.fn(), deleteSave: vi.fn(),
+      getStateResource: vi.fn(), storeStateArtifact: vi.fn(), deleteState: vi.fn(), listUsers: vi.fn(),
+    };
+    const rect = { x: 21.51, y: 12.963, width: 56.979, height: 71.111 };
+    const svc = new EmulatorResourceService({
+      assetRepository, saveRepository, resolveGameRules: () => null, logger: logger(),
+      loadConfig: () => ({ systems: { snes: { screen: rect }, genesis: { screen: null } } }),
+      readHandheldConfig: () => PRES,
+    });
+    // Asked in portrait (1080x2340): computed for landscape.
+    const p = await svc.getHandheldPresentation({ runner: 'retroarch', width: 1080, height: 2340 });
+    expect(p.files.map((f) => f.path)).toEqual(['config/Snes9x/Snes9x.cfg', 'shaders_glsl/crt/crt-pi-curved.glslp']);
+    expect(assetRepository.describeHandheldFile).toHaveBeenCalledWith({ runner: 'retroarch', file: 'presentation/config/Snes9x/Snes9x.cfg', nested: true });
+    expect(p.viewports).toEqual({ Snes9x: viewport(rect, 2340, 1080) });
+    expect(await svc.getHandheldPresentation({ runner: 'other', width: 1, height: 1 })).toBeNull();
+  });
+
+  it('matches the game tablet: SNES at 1920x1200', () => {
+    expect(viewport({ x: 21.51, y: 12.963, width: 56.979, height: 71.111 }, 1920, 1200))
+      .toEqual({ custom_viewport_x: 0, custom_viewport_y: -18, custom_viewport_width: 1094, custom_viewport_height: 853 });
   });
 });

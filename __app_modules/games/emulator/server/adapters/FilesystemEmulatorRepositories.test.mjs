@@ -203,4 +203,18 @@ describe('filesystem emulator repositories', () => {
     fs.rmSync(path.join(emulationDir, 'handheld.yml'));
     expect(configRepository.readHandheldConfig()).toBeNull();
   });
+  test('handheld presentation: a tree with spaces in folder names, contained', async () => {
+    const pres = path.join(emulationDir, '_handheld', 'retroarch', 'presentation');
+    fs.mkdirSync(path.join(pres, 'config', 'Genesis Plus GX'), { recursive: true });
+    fs.writeFileSync(path.join(pres, 'config', 'Genesis Plus GX', 'Genesis Plus GX.cfg'), 'video_shader = "{root}/x"\n');
+    fs.writeFileSync(path.join(pres, '.DS_Store'), 'x');
+    const repository = new FilesystemEmulatorAssetRepository({ emulationDir, engineDir, loadCatalog: () => config });
+    expect(repository.listHandheldTree({ runner: 'retroarch', dir: 'presentation' })).toEqual(['config/Genesis Plus GX/Genesis Plus GX.cfg']);
+    expect(repository.listHandheldTree({ runner: 'retroarch', dir: 'absent' })).toEqual([]);
+    const file = 'presentation/config/Genesis Plus GX/Genesis Plus GX.cfg';
+    expect((await repository.describeHandheldFile({ runner: 'retroarch', file, nested: true })).bytes).toBe(26);
+    expect((await read(repository.getHandheldFileResource({ runner: 'retroarch', file, nested: true }))).toString()).toContain('{root}');
+    expect(() => repository.getHandheldFileResource({ runner: 'retroarch', file: 'presentation/../../../etc/hosts', nested: true })).toThrow();
+    expect(() => repository.getHandheldFileResource({ runner: 'retroarch', file: 'presentation/x/../../RetroArch.apk', nested: true })).toThrow();
+  });
 });
