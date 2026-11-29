@@ -11,6 +11,7 @@ import { EmulatorLibraryService } from "../application/EmulatorLibraryService.mj
 import { buildCatalog, resolveGameRules } from "../application/EmulatorCatalog.mjs";
 import { createEmulatorRouter } from "../api/emulator.mjs";
 import { EmulatorEffectService } from "../application/EmulatorEffectService.mjs";
+import { FilesystemEmulatorEffectStateRepository } from "../adapters/FilesystemEmulatorEffectStateRepository.mjs";
 
 /**
  * @param {object} deps
@@ -46,7 +47,10 @@ export function createEmulatorRuntime({configService,rootLogger,eventBus,haGatew
       // Coalescing waits and max-duration exits; unref so they never hold the process.
       setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
       clearTimer: (t) => clearTimeout(t),
+      // Entered effects survive a restart (a deploy mid-battle must not strand the lights).
+      stateRepository: new FilesystemEmulatorEffectStateRepository({ emulationDir }),
     });
+    effectService.resume();
     const router = createEmulatorRouter({
       effectService,
       logger: emuLogger,

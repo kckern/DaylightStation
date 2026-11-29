@@ -114,6 +114,29 @@ effects:
 
 `effects.yml` is read per request, so edits apply without a restart.
 
+**A backend restart in the middle of an effect.** Which effects are entered is
+kept in `emulation/_state/effects.json` (`FilesystemEmulatorEffectStateRepository`;
+only entered ids, with `enteredAt` and the game). After a restart the service's
+`resume()` holds zone lighting again for each one and re-arms the rest of its
+`max_seconds` (one already past it exits at once; an id no longer in the
+registry is forgotten, `emulator.effects.resume_unknown`). The exit that follows
+then restores the snapshot taken before the restart, and an enter that follows
+reads `unchanged` instead of snapshotting the effect's own colours as "the room".
+Before this, state lived only in memory: an exit lost to a deploy left the strips
+red, and the next enter captured red as the restore scene, so every later exit
+"restored" red.
+
+The browser side (`effectClient`) sends a request the server could not take
+(network error or 5xx) again at 2, 5, 10, 20 and 30 s, as long as it is still
+the newest request for that effect; a 4xx is never retried. Logs:
+`emulator.effect.request-retry`, `.retry-superseded`, `.request-gave-up`;
+server `emulator.effects.resumed` (`leftMs`), `.state_unreadable`,
+`.state_write_failed`.
+
+To put a stuck room right by hand, recreate the restore scene with the room's
+real states (`scene.create` `scene_id: arcade_restore_<id>` with `entities:`)
+and turn it on; the next exit then restores it.
+
 ## Locating WRAM
 
 States are read from the emulator's WASM heap at a WRAM base found once per
