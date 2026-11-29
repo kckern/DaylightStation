@@ -19,6 +19,12 @@ const CORE_NATIVE = {
   segamd: { width: 320, height: 224 },
   genesis: { width: 320, height: 224 },
   genesis_plus_gx: { width: 320, height: 224 },
+  // NES: 256x240 is the whole frame fceumm outputs (overscan included).
+  nes: { width: 256, height: 240 },
+  fceumm: { width: 256, height: 240 },
+  // SNES: 256x224 is the standard (non-hi-res, NTSC) display.
+  snes: { width: 256, height: 224 },
+  snes9x: { width: 256, height: 224 },
 };
 const DEFAULT_NATIVE = { width: 160, height: 144 };
 

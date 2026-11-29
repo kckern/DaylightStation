@@ -32,6 +32,13 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import net.kckern.daylight.shellkit.Buttons;
+import net.kckern.daylight.shellkit.DaylightTheme;
+import net.kckern.daylight.shellkit.DaylightTheme.Type;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -118,7 +125,12 @@ public final class MealCameraActivity extends Activity implements TextureView.Su
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    /** The shutter's size, and its distance from the bottom edge. */
+    private static final int SHUTTER_DP = 78, SHUTTER_BOTTOM_DP = 48;
+
     private void build() {
+        // The viewfinder is full-bleed; the chrome over it keeps the window class's margins.
+        int side = dp(WindowClass.of(this).marginDp());
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         view = new TextureView(this);
@@ -131,47 +143,51 @@ public final class MealCameraActivity extends Activity implements TextureView.Su
         flash.setAlpha(0f);
         root.addView(flash, new FrameLayout.LayoutParams(-1, -1));
 
-        TextView close = chip("✕", 22);
+        // The top row: close at the start, where the photo goes in the middle, both 48 dp tall.
+        FrameLayout top = new FrameLayout(this);
+        top.setPadding(side, 0, side, 0);
+        TextView close = chip("✕", null);
+        close.setTextSize(22);   // a glyph at its own size, not a type role
         close.setContentDescription("Close the camera");
         close.setOnClickListener(v -> finish());
-        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START);
-        closeParams.setMargins(dp(16), dp(40), 0, 0);
-        root.addView(close, closeParams);
+        top.addView(close, new FrameLayout.LayoutParams(dp(Buttons.TEXT_DP), dp(Buttons.TEXT_DP), Gravity.START | Gravity.CENTER_VERTICAL));
+        TextView title = chip(label, Type.BODY);
+        title.setPadding(dp(Space.L), 0, dp(Space.L), 0);
+        top.addView(title, new FrameLayout.LayoutParams(-2, dp(40), Gravity.CENTER));
+        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(-1, dp(Buttons.TEXT_DP), Gravity.TOP);
+        topParams.topMargin = dp(Space.XXL);
+        root.addView(top, topParams);
 
-        TextView title = chip(label, 15);
-        title.setPadding(dp(16), 0, dp(16), 0);
-        FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(-2, dp(40), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        titleParams.topMargin = dp(44);
-        root.addView(title, titleParams);
-
-        counter = chip("", 14);
-        counter.setPadding(dp(16), 0, dp(16), 0);
+        counter = chip("", Type.LABEL);
+        counter.setPadding(dp(Space.L), 0, dp(Space.L), 0);
         counter.setVisibility(View.GONE);
         counter.setOnClickListener(v -> {
             if (lastDraft != null) CaptureStatusActivity.open(this, owner, lastDraft);
         });
         FrameLayout.LayoutParams counterParams = new FrameLayout.LayoutParams(-2, dp(40), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        counterParams.bottomMargin = dp(150);
+        counterParams.bottomMargin = dp(SHUTTER_BOTTOM_DP + SHUTTER_DP + Space.XL);
         root.addView(counter, counterParams);
 
-        // A message with one action, for the states the camera cannot fix by itself.
+        // A message with one action, for the states the camera cannot fix by itself; no wider
+        // than a readable line on a tablet.
         android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
         panel.setOrientation(android.widget.LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER);
-        panel.setPadding(dp(32), 0, dp(32), 0);
-        notice = new TextView(this);
-        notice.setTextColor(Color.WHITE);
-        notice.setTextSize(18);
+        panel.setPadding(dp(Space.XXL), 0, dp(Space.XXL), 0);
+        notice = DaylightTheme.of(this).text(this, "", Type.TITLE, Color.WHITE, false);
         notice.setGravity(Gravity.CENTER);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(notice);
-        noticeAction = chip("", 16);
-        noticeAction.setPadding(dp(24), 0, dp(24), 0);
-        android.widget.LinearLayout.LayoutParams actionParams = new android.widget.LinearLayout.LayoutParams(-2, dp(48));
-        actionParams.topMargin = dp(20);
+        noticeAction = chip("", Type.BODY);
+        noticeAction.setPadding(dp(Space.XL), 0, dp(Space.XL), 0);
+        android.widget.LinearLayout.LayoutParams actionParams = new android.widget.LinearLayout.LayoutParams(-2, dp(Buttons.TEXT_DP));
+        actionParams.topMargin = dp(Space.XL);
         panel.addView(noticeAction, actionParams);
-        panel.setVisibility(View.GONE);
-        panel.setTag("notice-panel");
-        root.addView(panel, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        MaxWidthFrame noticeFrame = new MaxWidthFrame(this, WindowClass.READABLE_MAX_DP);
+        noticeFrame.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+        noticeFrame.setVisibility(View.GONE);
+        noticeFrame.setTag("notice-panel");
+        root.addView(noticeFrame, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         shutter = new View(this);
         GradientDrawable ring = new GradientDrawable();
@@ -181,8 +197,8 @@ public final class MealCameraActivity extends Activity implements TextureView.Su
         shutter.setBackground(ring);
         shutter.setContentDescription("Take photo");
         shutter.setOnClickListener(v -> takePhoto());
-        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        shutterParams.bottomMargin = dp(48);
+        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(dp(SHUTTER_DP), dp(SHUTTER_DP), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        shutterParams.bottomMargin = dp(SHUTTER_BOTTOM_DP);
         root.addView(shutter, shutterParams);
         setContentView(root);
     }
@@ -212,17 +228,17 @@ public final class MealCameraActivity extends Activity implements TextureView.Su
         });
     }
 
-    private TextView chip(String text, int sp) {
-        TextView chip = new TextView(this);
-        chip.setText(text);
-        chip.setTextSize(sp);
-        // Camera chrome stays white on black in either theme; the household font still applies.
-        chip.setTypeface(net.kckern.daylight.shellkit.DaylightTheme.of(this).face(false));
-        chip.setTextColor(Color.WHITE);
+    /**
+     * Camera chrome: white words on a translucent black pill, in either theme (it sits on the
+     * picture, not on the page), in a type role of the household font. A null role leaves the
+     * size to the caller (a glyph).
+     */
+    private TextView chip(String text, Type type) {
+        TextView chip = DaylightTheme.of(this).text(this, text, type == null ? Type.BODY : type, Color.WHITE, false);
         chip.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0x99000000);
-        bg.setCornerRadius(dp(24));
+        bg.setCornerRadius(dp(Buttons.TEXT_DP / 2));
         chip.setBackground(bg);
         return chip;
     }

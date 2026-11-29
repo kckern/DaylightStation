@@ -61,6 +61,9 @@ public final class OneTapActionsCapability implements Capability, ActionList {
     private Backend backend;
     private Http http;
     private SurfaceSink sink;
+    private GameFetch fetch;
+    /** The household's game library and the games downloaded from it (the Games tab). */
+    private GameShelf games;
     private volatile ExecutorService worker;
     /** How long a tap waits for an API action's answer before it is told "sent". */
     volatile long apiWaitMs = 8000;
@@ -72,12 +75,40 @@ public final class OneTapActionsCapability implements Capability, ActionList {
         this.sink = sink;
     }
 
+    OneTapActionsCapability(Http http, SurfaceSink sink, GameFetch fetch) {
+        this(http, sink);
+        this.fetch = fetch;
+    }
+
     @Override public String name() { return "one-tap-actions"; }
 
     @Override public void register(final CoreContext core) {
         this.core = core;
         this.backend = Backend.from(core);
         if (http == null) http = new BackendHttp(backend::deviceHeader);
+        if (fetch == null) fetch = new GameFetch.Over(backend::deviceHeader);
+        games = new GameShelf(new GameShelf.Host() {
+            @Override public String url(String path) { return backend.url(path); }
+            @Override public Http http() { return http; }
+            @Override public GameFetch fetch() { return fetch; }
+            @Override public File stateDir() { return PayloadState.dir(core.shell().payloadDir()); }
+            @Override public File filesDir() {
+                SurfaceSink s = sink;
+                try { return s == null ? null : s.gameFilesDir(); } catch (RuntimeException none) { return null; }
+            }
+            @Override public List<String> pinnedIds() {
+                SurfaceSink s = sink;
+                return s == null ? new ArrayList<String>() : s.pinnedIds();
+            }
+            @Override public List<Action> configuredGames() {
+                List<Action> out = new ArrayList<>();
+                for (Action a : catalog(null).all()) if (a.kind == Kind.GAME) out.add(a);
+                return out;
+            }
+            @Override public void publish() { OneTapActionsCapability.this.publish(new ArrayList<String>()); }
+            @Override public void note(String message) { core.shell().note("ACTION", message); }
+            @Override public void play(String actionId) throws Exception { run(actionId); }
+        });
         for (int i = 1; i <= SLOTS; i++) {
             core.settings().declare("actions." + i, SettingsRegistry.Type.STRING, "", value -> ActionCatalog.problem((String) value));
         }
@@ -170,8 +201,10 @@ public final class OneTapActionsCapability implements Capability, ActionList {
             if (context == null) return;
             sink = new AndroidSurfaces((Context) context);
         }
+        games.start();
         pinPort.attach(onPinConfirmed);
         actionPinPort.attach(onActionPin);
+        gamesPort.attach(onGames);
         launcherCapturePort.attach(onLauncherCapture);
         List<String> problems = new ArrayList<>();
         try {
@@ -186,7 +219,9 @@ public final class OneTapActionsCapability implements Capability, ActionList {
     @Override public void stop() {
         pinPort.detach(onPinConfirmed);
         actionPinPort.detach(onActionPin);
+        gamesPort.detach(onGames);
         launcherCapturePort.detach(onLauncherCapture);
+        if (games != null) games.stop();
         ExecutorService w = worker;
         worker = null;
         if (w != null) w.shutdownNow();
@@ -275,12 +310,16 @@ public final class OneTapActionsCapability implements Capability, ActionList {
                 throw new IllegalArgumentException("Invalid pin request");
             }
         }
-        Action action = catalog(null).find(actionId);
-        if (action == null) throw new IllegalArgumentException("Unknown action");
+        // A downloaded game is pinned from the Games tab like a configured action.
+        Action action = everything().find(actionId);
+        if (action == null || (action.kind == Kind.MEDIA && catalog(null).find(actionId) == null)) throw new IllegalArgumentException("Unknown action");
         if (requestId == null) requireSink().pin(action, uri(action), null);
         else requireSink().pinFromSetup(action, uri(action), requestId);
         return "{}";
     };
+    /** The Games tab: the household's game library, downloads and removals (GameShelf). */
+    private final net.kckern.daylight.api.PayloadPort gamesPort = net.kckern.daylight.api.PayloadPort.named(GameShelf.PORT);
+    private final net.kckern.daylight.api.PayloadPort.Handler onGames = request -> games.handle(request);
     private final net.kckern.daylight.api.PayloadPort pinPort = net.kckern.daylight.api.PayloadPort.named(PIN_PORT);
     private final net.kckern.daylight.api.PayloadPort.Handler onPinConfirmed = request -> {
         JSONObject r = new JSONObject(request);
@@ -288,9 +327,10 @@ public final class OneTapActionsCapability implements Capability, ActionList {
         return "{}";
     };
 
-    /** The configured actions and, after them, the pinned media actions. */
+    /** The configured actions and, after them, the pinned media actions and the downloaded games. */
     private ActionCatalog everything() {
-        return catalog(null).withPinned(pinned());
+        ActionCatalog c = catalog(null).withPinned(pinned());
+        return games == null ? c : c.with(games.actions());
     }
 
     private File pinFile() { return new File(PayloadState.dir(core.shell().payloadDir()), PIN_FILE); }
@@ -502,6 +542,13 @@ public final class OneTapActionsCapability implements Capability, ActionList {
             String outcome = callApi(a);
             core.shell().note("ACTION", a.id + " " + outcome);
             return LinkEffect.toast(a.label + ": " + outcome);
+        }
+        if (a.kind == Kind.GAME) {
+            // A pinned game shortcut starts RetroArch itself; this is the same start from a
+            // link or POST /actions/run.
+            requireSink().launch(a);
+            core.shell().note("ACTION", a.id + " started a game");
+            return LinkEffect.none();
         }
         if (a.kind == Kind.LOCATION) {
             // PLACEHOLDER: location sharing is not built. No permission is declared for it,

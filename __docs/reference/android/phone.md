@@ -27,6 +27,11 @@ under "What the phone does not have".
 
 ## Phone home
 
+The home is laid out by the [design system](design-system.md): a bottom bar on a phone and
+a navigation rail from 600 dp up (the game tablet in either orientation), Continue
+listening as a shelf of covers with Show all, rows and shortcuts in grids whose column count
+follows the window, and sheets that become centred dialogs on a wide screen.
+
 The app icon opens setup. The app's name where Android shows it (the launcher,
 Settings, the share sheet, the notification group, Android Auto) is the device
 file's `label:` (default **Home**); the app's own screens never name a brand (see
@@ -364,6 +369,7 @@ characters.
 | `media:<contentId>` | Plays that household item natively (`media-service`) |
 | `player:[target]` | Opens Now playing (`media-service`): `player:` on the last target it showed, `player:local` on this phone, `player:<device id>` as the remote for that screen (`player:office-tv`). The phone's `actions.14` is `now-playing\|Now playing\|play\|player:` |
 | `api:/api/...` | Sends an empty `POST` to that backend path and shows the outcome |
+| `game:<system>:<rom file>` | Starts RetroArch (`com.retroarch.ra32`) on `/sdcard/Games/<folder>/<rom file>` with that system's core (nes, snes, genesis, gb, gbc, gba; `RetroArchGame.java`). A game downloaded in the Games tab is a game action too, made by the app, never a settings line (see "Games tab" below). A pinned game shortcut goes to the shell's `GameLaunchActivity` (no window), which starts RetroArch, with the game's box art from `Android/data/<package>/files/boxart/<id>.jpg` (or `.png`, `.webp`) as its icon. Used by the game tablet (`__docs/runbooks/android/game-tablet.md`) |
 | `location:share` | A placeholder. A tap shows "Location sharing is not built yet" and does nothing else; `GET /actions` marks it `placeholder: true`. See "On my way" below |
 
 Long-press Daylight for four shortcuts. **Journal voice** and **Meal voice** open
@@ -397,6 +403,58 @@ as the action's id and its outcome.
 | POST | `/actions/run` `{id}` | The action's effect |
 | POST | `/actions/publish` | Rebuilds the shortcuts and the tile cache: `{shortcuts, tiles, problems}`. Call it after changing `actions.*` |
 | POST | `/actions/pin` `{id}` | Asks the launcher to pin one action; 501 with the reason when it cannot |
+
+### Games tab
+
+A device with a `game:` action (the game tablet) has a Games tab in the bottom bar, after
+Play. It lists the household's game library (`GET /api/v1/emulator/library`) on the
+systems RetroArch here has a core for (nes, snes, genesis, gb, gbc, gba; others, such as
+n64 or gamegear, are left out), grouped by system, as tiles of box art (two across in a
+compact window, five on the tablet in landscape; the art is fitted whole, never cropped). The `game:`
+lines of the device's settings are listed in their system too.
+
+| Tile | Tap | Long press |
+|---|---|---|
+| On your home screen (✓) | Play now, or how to take it off Home | The same |
+| Downloaded (›) | Android's Add dialog, to put it on Home again | Play now, Put on home screen, Remove from this tablet |
+| Set up on this tablet (a `game:` line) | Android's Add dialog | Play now, Put on home screen |
+| In the library (+) | Downloads the ROM and cover, then Android's Add dialog | (the tap) |
+
+- **Download.** The payload (`GameShelf`, PayloadPort `phone-games`) downloads
+  `GET /api/v1/emulator/rom/<system>/<id>` and `GET /api/v1/emulator/art/<system>/<id>/cover`
+  with the device header, one at a time, on its own thread, to a `.part` file renamed when
+  whole. The URLs are built from the two ids of a game in the last library answer, never
+  taken from the answer. The ROM goes to `Android/data/<package>/files/roms/<system>/<id>.<ext>`
+  (`.nes`, `.sfc`, `.bin`, `.gb`, `.gbc`, `.gba`, or `.zip` when the bytes are a zip), where
+  RetroArch reads it and the app needs no storage permission; the cover to
+  `files/boxart/<action id>.<jpg|png|webp>` by its first bytes. A cover that does not come
+  leaves the game without one. At most 64 MB a ROM. The tab shows the progress, and a
+  failure in plain words ("Home does not have this game's file", "No connection to home").
+- **The game's action.** id `g-<system>-<game id>` (or `g-<system>-` and ten hex digits of
+  a hash when that is not an action id), label the title cut to 25 characters at a word.
+  The list of downloaded games (`downloaded-games.json` in the payload's state directory,
+  at most 200) joins the catalog after the pinned media actions (`ActionCatalog.with`),
+  so a downloaded game pins, refreshes under each new key and launches like any game
+  action. Its value is `<system>:<absolute ROM path>`; `RetroArchGame.forAction` starts it
+  only when the path, resolved, is under the app's own `files/roms/`. A settings line cannot
+  name a path.
+- **Placing it.** When the download finishes and the tab is still open, it asks over
+  `phone-pin-action` (the setup's pin), so Android's own Add dialog is the confirmation.
+  Cancelled, the game stays Downloaded and a tap asks again. After Add the app goes to Home.
+- **Remove** deletes the ROM and cover and the entry; the next publish disables its pinned
+  shortcut ("This action is no longer set up"). Downloading it again re-enables it. Battery
+  saves are RetroArch's, in `/sdcard/RetroArch/saves`, and are not removed.
+- **Offline.** The last library answer is kept (`games-library.json`); with home not
+  answering the tab shows it with "No connection to home. This is the list from the last
+  time home answered", and downloaded games still play.
+- **Starting a game.** RetroArch runs one game per process: a start with `CLEAR_TASK` while
+  another game is open leaves RetroArch on its splash for good (seen on the tablet). So a
+  game shortcut lands on `GameLaunchActivity` (not exported, no window, its own empty task),
+  which ends RetroArch in the background (`killBackgroundProcesses`, permission
+  `KILL_BACKGROUND_PROCESSES`) and starts the game. RetroArch flushes battery saves every
+  `autosave_interval` (10 s on the tablet), so at most that is lost. The game it started
+  last is brought back to the front instead, where it was left. A game opened from
+  RetroArch's own menu since then is what comes forward in that case.
 
 ### "On my way" (a placeholder)
 

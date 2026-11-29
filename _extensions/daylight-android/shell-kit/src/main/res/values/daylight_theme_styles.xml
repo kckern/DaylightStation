@@ -41,5 +41,13 @@
         <item name="android:colorAccent">@color/daylight_primary</item>
         <item name="android:textColorPrimary">@color/daylight_ink</item>
         <item name="android:fontFamily">@string/daylight_font_family</item>
+            <!-- Material 3: a rounded container and sentence-case text buttons. -->
+        <item name="android:windowBackground">@drawable/daylight_dialog_bg</item>
+        <item name="android:buttonBarButtonStyle">@style/Widget.Daylight.DialogButton</item>
+    </style>
+    <style name="Widget.Daylight.DialogButton" parent="@android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">@string/daylight_font_family</item>
+        <item name="android:textColor">@color/daylight_primary</item>
     </style>
 </resources>

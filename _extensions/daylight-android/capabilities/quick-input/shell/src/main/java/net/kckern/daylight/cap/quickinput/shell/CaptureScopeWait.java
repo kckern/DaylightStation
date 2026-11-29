@@ -98,16 +98,17 @@ final class CaptureScopeWait {
     void hold(Activity screen, String what, Runnable retry) {
         android.widget.LinearLayout page = new android.widget.LinearLayout(screen);
         page.setOrientation(android.widget.LinearLayout.VERTICAL);
-        int pad = CaptureUi.dp(screen, 20);
-        page.setPadding(pad, pad, pad, pad);
+        // The window class's margins; the screen's own fill (its sheet) shows behind.
+        int side = CaptureUi.dp(screen, net.kckern.daylight.shellkit.WindowClass.of(screen).marginDp());
+        page.setPadding(side, CaptureUi.dp(screen, net.kckern.daylight.shellkit.Space.XL), side,
+                CaptureUi.dp(screen, net.kckern.daylight.shellkit.Space.L));
         net.kckern.daylight.shellkit.DaylightTheme t = net.kckern.daylight.shellkit.DaylightTheme.of(screen);
-        page.setBackgroundColor(t.background);
         page.addView(CaptureUi.text(screen, heldWords(what, why), net.kckern.daylight.shellkit.DaylightTheme.Type.BODY, t.ink, false));
         page.addView(new android.view.View(screen), new android.widget.LinearLayout.LayoutParams(0, 0, 1));
         TextView again = CaptureUi.primary(screen, "Try again");
         again.setOnClickListener(v -> retry.run());
         android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = CaptureUi.dp(screen, 20);
+        lp.topMargin = CaptureUi.dp(screen, net.kckern.daylight.shellkit.Space.XL);
         page.addView(again, lp);
         TextView close = CaptureUi.textButton(screen, "Close");
         close.setOnClickListener(v -> screen.finish());

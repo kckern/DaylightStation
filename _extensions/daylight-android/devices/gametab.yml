@@ -1,0 +1,85 @@
+# Game tablet (Samsung SM-T590, Android 10, armeabi-v7a): a debloated personal tablet whose
+# two apps are this one and RetroArch. It is the phone's app on a bigger screen, not a
+# mounted kiosk: no control API, no lockdown, no screen holding, nothing driven remotely.
+# The phone's capabilities without the car (android-auto, car-actions), and without
+# anything that needs the camera (disabled on this tablet) or a location.
+# See __docs/runbooks/android/game-tablet.md and __docs/reference/android/phone.md.
+id: gametab
+package: net.kckern.daylight.gametab
+label: Daylight
+android: { minSdk: 29, targetSdk: 33 }
+abis: []
+# Somebody's own device: neither the control API nor the lifeline listens. The inbox token
+# (Play on, Keep) is this device's own entry in the private tokens file.
+control: { port: 8780, lifelinePort: 8781, bind: none }
+shell: { versionCode: 10, versionName: "0.1-gametab.10" }
+# The household site's host, so an https link to it can open in the app. Private.
+appLinks: { host: "{gametab_link_host}" }
+theme: { mode: system }
+capabilities:
+  - webview-host
+  - volume
+  - notifications
+  - bookmarks
+  - one-tap-actions
+  - widgets
+  - media-service
+  - quick-input
+defaults:
+  # The household site's root. Household-specific: from the private tokens file.
+  webview.startUrl: "{gametab_start_url}"
+  webview.callPermissions: true
+  # A personal device: the site stays behind the lock screen, and no page gets capture
+  # (the camera is disabled on this tablet).
+  webview.showWhenLocked: false
+  webview.allowMic: false
+  webview.allowCamera: false
+  # The household user this tablet acts for (quick inputs are sent for them). Private.
+  # identity.device is left at its default, fleet:gametab: the backend binds that key
+  # in the household devices file (hardware/devices.yml).
+  identity.user: "{gametab_user}"
+  webview.backButton: "history"
+  bookmarks.1: "media|Media|play|/media"
+  bookmarks.2: "call|Call|call|/call"
+  bookmarks.3: "health|Health|health|/health"
+  bookmarks.4: "home|Home|home|/home"
+  bookmarks.5: "lifelog|Lifelog|lifelog|/life/log"
+  # The five intake destinations are quick-input's own defaults (meal-photo among them,
+  # which no action here names). Shares from the share sheet go to these screens.
+  input.dest.6: "share-livingroom-tv|Living room TV|text|/api/v1/share/to/livingroom-tv/text"
+  input.dest.7: "share-office-tv|Office|text|/api/v1/share/to/office-tv/text"
+  # The phone's actions without the camera ones (Meal photo, Meal barcode) and without
+  # the "On my way" placeholder (no location on a tablet).
+  actions.1: "journal|Journal voice|notebook|input:voice:journal"
+  actions.2: "meal|Meal voice|fork|input:voice:meal"
+  actions.4: "journal-note|Journal text|notebook|input:text:journal-note"
+  actions.5: "meal-note|Meal text|fork|input:text:meal-note"
+  actions.6: "media|Media|play|bookmark:media"
+  actions.7: "call|Call|call|bookmark:call"
+  actions.9: "health|Health|health|bookmark:health"
+  actions.10: "home|Home|home|bookmark:home"
+  actions.11: "lifelog|Lifelog|lifelog|bookmark:lifelog"
+  actions.13: "capture-status|Capture status|note|input:status"
+  actions.14: "now-playing|Now playing|play|player:"
+  # Games: one-tap-actions starts RetroArch (com.retroarch.ra32) on /sdcard/Games/<folder>/<rom>.
+  # Placed from the app's Games tab; the icon is Android/data/<package>/files/boxart/<id>.jpg.
+  # Any other game of the household's library is downloaded and placed from the Games tab
+  # itself (no line here): see __docs/runbooks/android/game-tablet.md.
+  # Games run in RetroArch only: the web arcade is too slow on this tablet (27 fps at best).
+  actions.15: "sonic|Sonic|game|game:genesis:Sonic the Hedgehog (JUE) [!].bin"
+  actions.shortcuts: "journal,meal,journal-note,now-playing"
+  actions.tiles: "journal,meal,journal-note,meal-note"
+  widgets.actions: "journal,meal,journal-note,media"
+  # No car, so no Drive grid; the library is browsed here.
+  media.roots: "Continue=continue;Recent=recent;Browse=catalog;On tablet=kept"
+  # Play on and Keep from the household's web, through this device's own inbox.
+  media.playOnTarget: true
+  media.downloadOnCellular: false
+  media.downloadCapMb: 4096
+  media.autoKeep: true
+  media.autoKeepAfterMin: 10
+  media.crossfadeSec: 4
+  # media.controllerPins stays at its default (empty): the phone's pins are Android Auto
+  # and the Google app, and this tablet has neither installed.
+  links.origins: "https://{gametab_link_host}"
+  heartbeat.enabled: false

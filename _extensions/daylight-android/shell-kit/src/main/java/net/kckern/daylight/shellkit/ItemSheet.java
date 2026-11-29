@@ -16,9 +16,11 @@ import java.util.List;
 
 /**
  * The one item sheet for every long-press and ⋮ in the phone app (design sweep D17), in
- * place of Android's PopupMenu: a modal bottom sheet ({@link BottomSheet}) that starts with
+ * place of Android's PopupMenu: a modal sheet ({@link BottomSheet}: a bottom sheet on a phone,
+ * a centred dialog on a wide window) that starts with
  * the item itself (its cover or kind glyph, title, by-line and state, such as "Kept
- * automatically · 79 MB" or "34 % · 2 h left"), then rows with a 24 dp icon and a label,
+ * automatically · 79 MB" or "34 % · 2 h left"), then {@link ListItem} rows with a 24 dp icon
+ * and a label,
  * then, after a divider, the destructive rows in the error colour. The verbs are the
  * caller's (by kind, MediaKind §8); the sheet only lays them out ({@link SheetRows}).
  */
@@ -44,19 +46,19 @@ public final class ItemSheet {
     public ItemSheet item(String coverUrl, CoverGlyph.Kind kind, String title, String byline, String state) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(4), dp(20), dp(12));
+        row.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.XS), dp(ListItem.FLAT_INSET_DP), dp(Space.M));
         ImageView cover = new ImageView(activity);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        CoverGlyph.behind(cover, t, kind == null ? CoverGlyph.Kind.ALBUM : kind, dp(56), dp(8));
+        CoverGlyph.behind(cover, t, kind == null ? CoverGlyph.Kind.ALBUM : kind, dp(56), dp(Space.S));
         row.addView(cover, new LinearLayout.LayoutParams(dp(56), dp(56)));
         loadCover(cover, coverUrl);
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(16), 0, 0, 0);
+        words.setPaddingRelative(dp(Space.L), 0, 0, 0);
         TextView name = t.text(activity, title == null ? "" : title, DaylightTheme.Type.TITLE, t.ink, true);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setAccessibilityHeading(true);
+        if (android.os.Build.VERSION.SDK_INT >= 28) name.setAccessibilityHeading(true);   // API 28+; minSdk is 26
         words.addView(name);
         if (byline != null && !byline.isEmpty()) words.addView(line(byline));
         if (state != null && !state.isEmpty()) words.addView(line(state));
@@ -69,9 +71,9 @@ public final class ItemSheet {
     public ItemSheet heading(String title, String byline) {
         LinearLayout col = new LinearLayout(activity);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(20), dp(4), dp(20), dp(12));
+        col.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.XS), dp(ListItem.FLAT_INSET_DP), dp(Space.M));
         TextView name = t.text(activity, title, DaylightTheme.Type.TITLE, t.ink, true);
-        name.setAccessibilityHeading(true);
+        if (android.os.Build.VERSION.SDK_INT >= 28) name.setAccessibilityHeading(true);   // API 28+; minSdk is 26
         col.addView(name);
         if (byline != null && !byline.isEmpty()) col.addView(line(byline));
         header = col;
@@ -98,6 +100,9 @@ public final class ItemSheet {
 
     public void show() {
         LinearLayout body = sheet.body();
+        // A centred dialog's content sits 24 dp in (M3); a sheet's rows keep their 16 dp.
+        int inset = sheet.form() == AdaptiveSheet.Form.DIALOG ? dp(Space.XL - ListItem.FLAT_INSET_DP) : 0;
+        body.setPaddingRelative(inset, body.getPaddingTop(), inset, body.getPaddingBottom());
         if (header != null) body.addView(header);
         View rule = divider();
         if (header != null) body.addView(rule);
@@ -110,23 +115,14 @@ public final class ItemSheet {
     public void dismiss() { sheet.dismiss(); }
 
     private View rowView(SheetRows.Row r) {
-        LinearLayout v = new LinearLayout(activity);
-        v.setGravity(Gravity.CENTER_VERTICAL);
-        v.setPadding(dp(20), 0, dp(20), 0);
-        v.setMinimumHeight(dp(52));
-        v.setBackground(t.pressable(null));
         int color = r.destructive ? t.danger : t.ink;
         ImageView icon = new ImageView(activity);
         icon.setImageResource(r.icon);
         icon.setImageTintList(ColorStateList.valueOf(r.destructive ? t.danger : t.inkMuted));
-        v.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        LinearLayout words = new LinearLayout(activity);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(20), dp(10), 0, dp(10));
-        words.addView(t.text(activity, r.label, DaylightTheme.Type.BODY, color, false));
-        if (!r.detail.isEmpty()) words.addView(line(r.detail));
-        v.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        v.setContentDescription(r.detail.isEmpty() ? r.label : r.label + ", " + r.detail);
+        ListItem v = new ListItem(activity, t).leading(icon, 24).headline(r.label);
+        t.style(v.headlineView(), DaylightTheme.Type.BODY, color, false);
+        if (!r.detail.isEmpty()) v.supporting(r.detail, 2);
+        v.describe(r.detail.isEmpty() ? r.label : r.label + ", " + r.detail);
         UiTelemetry.tag(v, "sheet." + r.label.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]+", "-"));
         v.setOnClickListener(x -> {
             sheet.dismiss();
@@ -146,8 +142,8 @@ public final class ItemSheet {
         View d = new View(activity);
         d.setBackgroundColor(t.outline);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1) / 2));
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(4);
+        lp.topMargin = dp(Space.XS);
+        lp.bottomMargin = dp(Space.XS);
         d.setLayoutParams(lp);
         return d;
     }

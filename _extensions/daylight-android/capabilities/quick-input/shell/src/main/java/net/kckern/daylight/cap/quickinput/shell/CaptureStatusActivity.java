@@ -1,7 +1,10 @@
 package net.kckern.daylight.cap.quickinput.shell;
 
 import net.kckern.daylight.shellkit.DaylightTheme;
-import net.kckern.daylight.shellkit.DaylightTheme.Radius;
+import net.kckern.daylight.shellkit.ListItem;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import android.app.Activity;
 import android.content.Context;
@@ -9,7 +12,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -66,26 +68,32 @@ public final class CaptureStatusActivity extends Activity {
         getWindow().setNavigationBarColor(t.background);
         getWindow().getDecorView().setSystemUiVisibility(t.dark ? 0 : android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        // One readable column: the window class's margins, no wider than 720 dp, centred.
         LinearLayout layout = column();
-        int padding = CaptureUi.dp(this, 20);
-        layout.setPadding(padding, padding, padding, padding);
+        layout.setPadding(0, CaptureUi.dp(this, Space.XL), 0, CaptureUi.dp(this, Space.XL));
         TextView heading = CaptureUi.text(this, "Captures", Type.DISPLAY, t.ink, true);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true); // API 28; the phone floor is 26
         layout.addView(heading);
         summary = CaptureUi.text(this, "Loading captures…", Type.BODY, t.inkMuted, false);
+        summary.setPadding(0, CaptureUi.dp(this, Space.XS), 0, 0);
         layout.addView(summary);
         content = column();
-        layout.addView(content);
+        // Flat rows reach into the margin so their words line up with the heading (ListItem).
+        LinearLayout.LayoutParams rows = new LinearLayout.LayoutParams(-1, -2);
+        rows.topMargin = CaptureUi.dp(this, Space.S);
+        rows.setMarginStart(-CaptureUi.dp(this, ListItem.FLAT_INSET_DP));
+        rows.setMarginEnd(-CaptureUi.dp(this, ListItem.FLAT_INSET_DP));
+        layout.addView(content, rows);
         layout.addView(new android.view.View(this), new LinearLayout.LayoutParams(0, 0, 1));
         TextView done = CaptureUi.primary(this, "Done");
         done.setOnClickListener(v -> finish());
         LinearLayout.LayoutParams doneParams = new LinearLayout.LayoutParams(-1, -2);
-        doneParams.topMargin = CaptureUi.dp(this, 20);
+        doneParams.topMargin = CaptureUi.dp(this, Space.XL);
         layout.addView(done, doneParams);
         TextView health = CaptureUi.link(this, "Open Health");
         health.setOnClickListener(v -> request("health", null));
         layout.addView(health, new LinearLayout.LayoutParams(-1, -2));
-        scroll.addView(layout);
+        scroll.addView(MaxWidthFrame.centred(this, layout, WindowClass.READABLE_MAX_DP));
         setContentView(scroll);
         ShellStart.ensure(this);
     }
@@ -224,47 +232,39 @@ public final class CaptureStatusActivity extends Activity {
     }
 
     /**
-     * One capture as a flat row (rule 3): where it went, when, what became of it, and the one
-     * thing to do about it as words at the row's end (Try again, Replace, View), never a pill.
+     * One capture as a flat row (rule 3, shell-kit ListItem): where it went, then when and what
+     * became of it, and the one thing to do about it as words at the row's end (Try again,
+     * Replace, View), never a pill. The row itself only shows; the words at its end are the button.
      */
-    private LinearLayout card(JSONObject row, String id) {
-        LinearLayout card = column();
-        int pad = CaptureUi.dp(this, 4);
-        card.setPadding(pad, CaptureUi.dp(this, 8), pad, CaptureUi.dp(this, 8));
-        card.addView(CaptureUi.text(this, row.optString("destination"), Type.TITLE, t.ink, true));
-        long capturedAt = row.optLong("recordedAtMs");
-        if (capturedAt > 0) {
-            TextView when = CaptureUi.text(this, java.text.DateFormat.getDateTimeInstance(
-                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(new java.util.Date(capturedAt)),
-                    Type.LABEL, t.inkMuted, false);
-            card.addView(when);
-        }
+    private ListItem card(JSONObject row, String id) {
+        String destination = row.optString("destination");
+        ListItem card = new ListItem(this, t).passive().headline(destination);
+        card.headlineStyle(Type.TITLE, true);
         boolean sending = id.equals(actingOn);
         String message = sending ? "Sending…" : row.optString("message");
         String action = sending ? "" : row.optString("action");
         boolean attention = "Replace capture".equals(action) || "Retry".equals(action);
+        android.text.SpannableStringBuilder lines = new android.text.SpannableStringBuilder();
+        long capturedAt = row.optLong("recordedAtMs");
+        String when = capturedAt > 0 ? java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(new java.util.Date(capturedAt)) : "";
+        if (!when.isEmpty()) lines.append(when).append('\n');
+        int from = lines.length();
+        lines.append(message);
         // A problem reads in the attention colour; any other state is muted (the accent is not a text colour).
-        TextView state = CaptureUi.text(this, message, Type.BODY, attention ? t.attention : t.inkMuted, false);
-        state.setPadding(0, CaptureUi.dp(this, 4), 0, 0);
+        if (attention) lines.setSpan(new android.text.style.ForegroundColorSpan(t.attention), from, lines.length(), 0);
+        card.supporting(lines, when.isEmpty() ? 3 : 4);
+        card.describe(destination + (when.isEmpty() ? "" : ", " + when) + ", " + message);
         // The payload's action names are what it understands; the words on the button are plain.
         String label = "Replace capture".equals(action) ? "Replace" : "Retry".equals(action) ? "Try again"
                 : "View in Health".equals(action) ? "View" : null;
         if (label != null) {
-            LinearLayout line = new LinearLayout(this);
-            line.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            line.addView(state, new LinearLayout.LayoutParams(0, -2, 1));
             TextView button = CaptureUi.textButton(this, label);
-            button.setContentDescription(label + ", " + row.optString("destination"));
+            button.setContentDescription(label + ", " + destination);
             button.setOnClickListener(v -> request("Replace capture".equals(action) ? "replace"
                     : "Retry".equals(action) ? "retry" : "view", id));
-            line.addView(button);
-            card.addView(line);
-        } else {
-            card.addView(state);
+            card.trailingAction(button);
         }
-        LinearLayout.LayoutParams outer = new LinearLayout.LayoutParams(-1, -2);
-        outer.topMargin = CaptureUi.dp(this, 8);
-        card.setLayoutParams(outer);
         return card;
     }
 

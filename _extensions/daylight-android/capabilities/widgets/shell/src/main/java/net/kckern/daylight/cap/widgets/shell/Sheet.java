@@ -1,69 +1,51 @@
 package net.kckern.daylight.cap.widgets.shell;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Outline;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import net.kckern.daylight.shellkit.AdaptiveSheet;
 import net.kckern.daylight.shellkit.DaylightTheme;
+import net.kckern.daylight.shellkit.Space;
 import net.kckern.daylight.shellkit.DaylightTheme.Radius;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 
 import java.util.function.Consumer;
 
 /**
- * A bottom sheet in the app's own look, instead of the system's plain dialog: a cover with
- * a title, switch rows, and rounded buttons. Built from parts so a screen only says what
- * the sheet holds.
+ * A sheet in the app's own look, instead of the system's plain dialog: a cover with a title,
+ * switch rows, and rounded buttons. Built from parts so a screen only says what the sheet
+ * holds; drawn by shell-kit's AdaptiveSheet, so its form follows the window.
  */
 final class Sheet {
     enum Style { PRIMARY, TONAL, DANGER }
 
     private final Activity activity;
     private final DaylightTheme t;
-    private final Dialog dialog;
+    private final AdaptiveSheet sheet;
     private final LinearLayout body;
 
+    /**
+     * Material 3 by window width (shell-kit {@link AdaptiveSheet}): a phone gets a bottom sheet
+     * the width of the screen; a medium window a bottom sheet no wider than 640 dp, centred; an
+     * expanded window (840 dp and up, a tablet in landscape) a centred dialog, because a sheet
+     * pinned to the bottom of a wide screen leaves its choices far from where the owner looks.
+     * The sheet sits on the page color, so a step's white card stands out on it.
+     */
     Sheet(Activity activity) {
         this.activity = activity;
         t = DaylightTheme.of(activity);
-        dialog = new Dialog(activity);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        body.setPadding(pad, dp(12), pad, dp(20));
-        float radius = t.radius(Radius.LARGE);
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(t.background);
-        shape.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
-        body.setBackground(shape);
-        // The grab bar says it is a sheet.
-        View grab = new View(activity);
-        grab.setBackground(DaylightTheme.round(t.scrim, dp(2)));
-        LinearLayout.LayoutParams grabParams = new LinearLayout.LayoutParams(dp(40), dp(4));
-        grabParams.gravity = Gravity.CENTER_HORIZONTAL;
-        grabParams.bottomMargin = dp(16);
-        body.addView(grab, grabParams);
-        dialog.setContentView(body);
-        Window window = dialog.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setGravity(Gravity.BOTTOM);
-        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
-        window.setDimAmount(0.45f);
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        dialog.setCanceledOnTouchOutside(true);
+        sheet = new AdaptiveSheet(activity, t.background);
+        body = sheet.body();
+        int side = dp(sheet.dialogForm() ? Space.XL : 20);
+        body.setPadding(side, 0, side, dp(sheet.dialogForm() ? Space.L : Space.S));
     }
 
     private int dp(int value) {
@@ -192,7 +174,7 @@ final class Sheet {
         // A rectangle, not a pill: pills are for choice chips only (rule 2).
         button.setBackground(t.pressable(t.round(fill, Radius.SMALL)));
         button.setOnClickListener(v -> {
-            dialog.dismiss();
+            sheet.dismiss();
             action.run();
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(52));
@@ -203,11 +185,11 @@ final class Sheet {
 
     /** Runs when the sheet goes away, however it goes. */
     Sheet onDismiss(Runnable action) {
-        dialog.setOnDismissListener(d -> action.run());
+        sheet.onDismiss(action);
         return this;
     }
 
     void show() {
-        dialog.show();
+        sheet.show();
     }
 }

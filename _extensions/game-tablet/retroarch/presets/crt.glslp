@@ -1,0 +1,6 @@
+# NES / SNES / Genesis on the game tablet (Adreno 506, RetroArch gl driver).
+# The Shield runs crt-geom-deluxe (slang). On this GPU every slang shader renders black under
+# Vulkan, crt-geom (GLSL) runs the core at ~9 fps and crt-geom-mini at ~42 fps with wrong
+# colours; crt-pi with CURVATURE defined holds 60. crt-pi-curved.glsl = libretro
+# glsl-shaders crt/shaders/crt-pi.glsl with `#define CURVATURE` uncommented.
+#reference "/storage/emulated/0/RetroArch/shaders_glsl/crt/crt-pi-curved.glslp"

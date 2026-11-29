@@ -11,8 +11,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,7 +19,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.Window;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Chronometer;
 import android.widget.LinearLayout;
@@ -30,9 +27,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import net.kckern.daylight.shellkit.AdaptiveSheet;
+import net.kckern.daylight.shellkit.Buttons;
 import net.kckern.daylight.shellkit.DaylightTheme;
-import net.kckern.daylight.shellkit.DaylightTheme.Radius;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import java.io.IOException;
 
@@ -105,15 +105,15 @@ public class RecordActivity extends Activity {
         setFinishOnTouchOutside(false);
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         owner = getIntent().getStringExtra(CaptureScope.EXTRA);
-        if (savedInstanceState != null && CaptureScope.valid(owner) && CaptureScope.current() == null) {
-            // Recreated after Android stopped the app: the recording is on disk; wait for Daylight
-            // to start and confirm the account (onResume), then open it.
-            deferredState = savedInstanceState;
-            checkingLine = new TextView(this);
-            checkingLine.setText(net.kckern.daylight.shellkit.PayloadReady.STARTING);
-            int pad = Math.round(24 * getResources().getDisplayMetrics().density);
-            checkingLine.setPadding(pad, pad, pad, pad);
+        if (CaptureScope.valid(owner) && CaptureScope.current() == null) {
+            // Daylight has not confirmed the account yet: recreated after Android stopped the
+            // app (the recording is on disk), or a shortcut tapped while the app cold-starts.
+            // Wait for it to start and confirm the account (onResume), then open. A fresh
+            // launch defers an empty state, which begin() is handed back as none.
+            deferredState = savedInstanceState != null ? savedInstanceState : new Bundle();
+            checkingLine = CaptureUi.checking(this, net.kckern.daylight.shellkit.PayloadReady.STARTING);
             setContentView(checkingLine);
+            present();
             return;
         }
         if (!CaptureScope.currentIs(owner)) {
@@ -220,7 +220,7 @@ public class RecordActivity extends Activity {
         bindingWait.await(this, owner, () -> {
             Bundle restored = deferredState;
             deferredState = null;
-            begin(restored);
+            begin(restored == null || restored.isEmpty() ? null : restored);
             if (!isFinishing()) onResumeReady();
         }, () -> bindingWait.hold(this, "Your recording", this::awaitRestore), checkingLine);
     }
@@ -560,29 +560,29 @@ public class RecordActivity extends Activity {
     private void build() {
         // The theme follows dark mode (and a device's theme.mode) by itself.
         t = DaylightTheme.of(this);
-        int surface = t.surface;
         int ink = t.ink;
         int secondary = t.inkMuted;
         int control = t.surfaceVariant;
         int accent = t.primary;
+        int side = dp(WindowClass.of(this).marginDp());
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
-        layout.setPadding(dp(24), dp(18), dp(24), dp(24));
-        layout.setBackground(t.round(surface, Radius.LARGE));
+        layout.setPadding(side, dp(Space.L), side, dp(Space.XL));
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = t.text(this, destinationLabel, Type.HEADLINE, ink, true);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         ImageButton close = new ImageButton(this);
         close.setImageResource(R.drawable.ic_memo_close);
         close.setImageTintList(ColorStateList.valueOf(ink));
-        close.setBackground(t.pressable(DaylightTheme.round(control, dp(22))));
+        close.setBackground(t.pressable(DaylightTheme.round(control, dp(Buttons.TEXT_DP / 2))));
         close.setContentDescription("Close recorder, keeping the draft");
         close.setOnClickListener(v -> onBackPressed());
-        header.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        header.addView(close, new LinearLayout.LayoutParams(dp(Buttons.TEXT_DP), dp(Buttons.TEXT_DP)));
         layout.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         // The point of the screen: how long, how loud, and one button.
@@ -590,7 +590,7 @@ public class RecordActivity extends Activity {
         t.style(clock, Type.NUMERAL, ink, false);
         clock.setFontFeatureSettings("tnum");
         clock.setGravity(Gravity.CENTER);
-        clock.setPadding(0, dp(16), 0, 0);
+        clock.setPadding(0, dp(Space.L), 0, 0);
         layout.addView(clock);
 
         wave = new WaveView(this, accent);
@@ -600,12 +600,12 @@ public class RecordActivity extends Activity {
         stop.setEnabled(false);
         stop.setOnClickListener(v -> primary());
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-2, -2);
-        buttonParams.topMargin = dp(8);
+        buttonParams.topMargin = dp(Space.S);
         layout.addView(stop, buttonParams);
 
         status = t.text(this, "Preparing recorder…", Type.BODY, secondary, false);
         status.setGravity(Gravity.CENTER);
-        status.setPadding(0, dp(6), 0, 0);
+        status.setPadding(0, dp(Space.S), 0, 0);
         layout.addView(status);
 
         hint = t.text(this, "", Type.LABEL, secondary, false);
@@ -615,6 +615,7 @@ public class RecordActivity extends Activity {
         // Only with a saved draft, and small: listening back, and throwing it away.
         LinearLayout links = new LinearLayout(this);
         links.setGravity(Gravity.CENTER);
+        links.setPadding(0, dp(Space.S), 0, 0);
         resume = CaptureUi.link(this, "Listen first");
         resume.setTextColor(accent);
         resume.setOnClickListener(v -> review());
@@ -626,16 +627,17 @@ public class RecordActivity extends Activity {
         layout.addView(links, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setClipToOutline(true);
-        scroll.setBackground(t.round(surface, Radius.LARGE));
         scroll.addView(layout);
         setContentView(scroll);
-        Window window = getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.setDimAmount(0.45f);
-        int available = getResources().getConfiguration().screenWidthDp;
-        window.setLayout(dp(Math.min(440, available - 32)), WindowManager.LayoutParams.WRAP_CONTENT);
+        present();
+    }
+
+    /**
+     * The recorder's window in its window class's form (shell-kit AdaptiveSheet): a bottom
+     * sheet on a phone and a MEDIUM window, a centred dialog wider. On the surface color.
+     */
+    private void present() {
+        AdaptiveSheet.presentActivity(this, DaylightTheme.of(this).surface, false);
     }
 
     /** The big button: send what is being recorded or saved, or start a recording. */

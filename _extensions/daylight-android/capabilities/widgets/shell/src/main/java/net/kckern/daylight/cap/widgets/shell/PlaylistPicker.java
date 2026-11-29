@@ -34,6 +34,8 @@ import net.kckern.daylight.shellkit.PlaylistEntry;
 import net.kckern.daylight.shellkit.PlaylistSearch;
 import net.kckern.daylight.shellkit.PlaylistUse;
 import net.kckern.daylight.shellkit.PlaylistWidgetState;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -54,6 +56,9 @@ final class PlaylistPicker {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> daemon(r, "Daylight-playlist-catalog"));
     private static final ExecutorService IMAGES = Executors.newFixedThreadPool(3, r -> daemon(r, "Daylight-playlist-cover"));
     private static final LruCache<String, Bitmap> COVERS = new LruCache<>(64);
+
+    /** A cover's narrowest, and the most columns of them (design-system.md: playlist covers). */
+    static final int COVER_MIN_DP = 104, COVER_MAX_COLUMNS = 8;
 
     private PlaylistPicker() {}
 
@@ -116,7 +121,8 @@ final class PlaylistPicker {
                 onClear.run();
             });
             LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(-1, dp(activity, 44));
-            clearParams.setMargins(dp(activity, 16), 0, dp(activity, 16), dp(activity, 8));
+            int side = dp(activity, WindowClass.of(activity).marginDp());
+            clearParams.setMargins(side, 0, side, dp(activity, Space.S));
             root.addView(clear, clearParams);
         }
         root.addView(view(activity, entry -> {
@@ -140,7 +146,8 @@ final class PlaylistPicker {
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(t.background);
-        int side = dp(activity, 16);
+        // The window class's side margins (16 dp on a phone, 24 dp wider).
+        int side = dp(activity, WindowClass.of(activity).marginDp());
         layout.setPadding(side, 0, side, 0);
 
         EditText search = new EditText(activity);
@@ -148,7 +155,7 @@ final class PlaylistPicker {
         search.setSingleLine(true);
         t.style(search, Type.BODY, t.ink, false);
         search.setHintTextColor(t.inkMuted);
-        search.setPadding(dp(activity, 16), 0, dp(activity, 16), 0);
+        search.setPadding(dp(activity, Space.L), 0, dp(activity, Space.L), 0);
         search.setBackground(t.round(t.surface, Radius.LARGE));
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         layout.addView(search, new LinearLayout.LayoutParams(-1, dp(activity, 52)));
@@ -158,7 +165,7 @@ final class PlaylistPicker {
         LinearLayout chips = new LinearLayout(activity);
         chipScroll.addView(chips);
         LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(-1, -2);
-        chipParams.topMargin = dp(activity, 10);
+        chipParams.topMargin = dp(activity, Space.M);
         layout.addView(chipScroll, chipParams);
 
         LinearLayout meta = new LinearLayout(activity);
@@ -166,18 +173,35 @@ final class PlaylistPicker {
         TextView count = text(activity, "", Type.LABEL, t.inkMuted, false);
         meta.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
         TextView sort = text(activity, "", Type.LABEL, t.primary, true);
-        sort.setPadding(dp(activity, 12), dp(activity, 10), 0, dp(activity, 10));
+        sort.setPadding(dp(activity, Space.M), dp(activity, Space.M), 0, dp(activity, Space.M));
         meta.addView(sort);
         layout.addView(meta, new LinearLayout.LayoutParams(-1, -2));
 
         FrameLayout body = new FrameLayout(activity);
         GridView grid = new GridView(activity);
+        // Playlist covers (design system): as many columns of at least 104 dp as fit, up to 8,
+        // with the gutter of the room the grid has (a phone's 12 dp in a dialog on a tablet).
         grid.setNumColumns(3);
-        grid.setVerticalSpacing(dp(activity, 14));
-        grid.setHorizontalSpacing(dp(activity, 10));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.addOnLayoutChangeListener((v, l, top, r, bottom, ol, ot, or, ob) -> {
+            float density = activity.getResources().getDisplayMetrics().density;
+            int widthDp = Math.round((r - l) / density);
+            if (widthDp <= 0) return;
+            int gutter = WindowClass.of(widthDp).gutterDp();
+            int columns = WindowClass.columns(widthDp, COVER_MIN_DP, gutter, COVER_MAX_COLUMNS);
+            if (columns != grid.getNumColumns() || dp(activity, gutter) != grid.getHorizontalSpacing()) {
+                // After this layout pass, not inside it.
+                grid.post(() -> {
+                    grid.setHorizontalSpacing(dp(activity, gutter));
+                    grid.setVerticalSpacing(dp(activity, gutter));
+                    grid.setNumColumns(columns);
+                });
+            }
+        });
+        grid.setHorizontalSpacing(dp(activity, Space.M));
+        grid.setVerticalSpacing(dp(activity, Space.M));
         grid.setClipToPadding(false);
-        grid.setPadding(0, dp(activity, 4), 0, dp(activity, 24));
+        grid.setPadding(0, dp(activity, Space.XS), 0, dp(activity, Space.XL));
         grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         grid.setVerticalScrollBarEnabled(false);
         body.addView(grid, new FrameLayout.LayoutParams(-1, -1));
@@ -189,7 +213,7 @@ final class PlaylistPicker {
         empty.addView(emptyText);
         TextView emptyAction = text(activity, "", Type.BODY, t.primary, true);
         emptyAction.setGravity(Gravity.CENTER);
-        emptyAction.setPadding(dp(activity, 16), dp(activity, 14), dp(activity, 16), dp(activity, 14));
+        emptyAction.setPadding(dp(activity, Space.L), dp(activity, Space.M), dp(activity, Space.L), dp(activity, Space.M));
         empty.addView(emptyAction);
         body.addView(empty, new FrameLayout.LayoutParams(-1, -1));
         layout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));

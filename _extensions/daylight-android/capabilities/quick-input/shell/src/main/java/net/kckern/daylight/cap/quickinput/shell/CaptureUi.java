@@ -4,8 +4,10 @@ import android.content.Context;
 import android.view.Gravity;
 import android.widget.TextView;
 
+import net.kckern.daylight.shellkit.Buttons;
 import net.kckern.daylight.shellkit.DaylightTheme;
-import net.kckern.daylight.shellkit.DaylightTheme.Radius;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 
 /**
@@ -35,9 +37,16 @@ final class CaptureUi {
         if (!(root instanceof android.widget.FrameLayout)) { close.run(); return; }
         android.widget.LinearLayout panel = new android.widget.LinearLayout(a);
         panel.setOrientation(android.widget.LinearLayout.VERTICAL);
-        panel.setBackgroundColor(t.background);
-        panel.setElevation(dp(a, 8));
-        panel.setPadding(dp(a, 20), dp(a, 20), dp(a, 20), dp(a, 28));
+        // The screen's own fill (a sheet's surface), so the line reads as part of it.
+        int fill = t.background;
+        if (root.getBackground() instanceof android.graphics.drawable.GradientDrawable) {
+            android.content.res.ColorStateList c = ((android.graphics.drawable.GradientDrawable) root.getBackground()).getColor();
+            if (c != null) fill = c.getDefaultColor();
+        }
+        panel.setBackgroundColor(fill);
+        panel.setElevation(dp(a, Space.S));
+        int side = dp(a, WindowClass.of(a).marginDp());
+        panel.setPadding(side, dp(a, Space.XL), side, dp(a, Space.XXL));
         panel.setClickable(true);   // the Send under it cannot be pressed twice
         panel.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
         TextView line = text(a, CaptureOutcome.saving("").line, Type.TITLE, t.ink, true);
@@ -98,31 +107,12 @@ final class CaptureUi {
 
     /**
      * The screen's one primary action (rule 1, D10): full width, filled in the accent, an
-     * 8 dp rectangle (not a pill), at the bottom of the screen.
+     * 8 dp rectangle (not a pill), at the bottom of the screen. shell-kit's {@link Buttons#filled}.
      */
-    static TextView primary(Context context, String label) {
-        DaylightTheme t = DaylightTheme.of(context);
-        TextView button = t.text(context, label, Type.BODY, t.onPrimary, true);
-        button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(context, 52));
-        button.setBackground(t.pressable(t.round(t.primary, Radius.SMALL)));
-        button.setClickable(true);
-        button.setFocusable(true);
-        return button;
-    }
+    static TextView primary(Context context, String label) { return Buttons.filled(context, label); }
 
     /** A secondary action as words with no fill or frame (Retry, Replace): ink, never the accent. */
-    static TextView textButton(Context context, String label) {
-        DaylightTheme t = DaylightTheme.of(context);
-        TextView button = t.text(context, label, Type.LABEL, t.ink, true);
-        button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(context, 48));
-        button.setPadding(dp(context, 12), 0, dp(context, 12), 0);
-        button.setBackground(t.pressable(null));
-        button.setClickable(true);
-        button.setFocusable(true);
-        return button;
-    }
+    static TextView textButton(Context context, String label) { return Buttons.text(context, label); }
 
     /**
      * A choice chip (the one place a pill belongs, rule 2): where a share goes. Selected is
@@ -152,15 +142,18 @@ final class CaptureUi {
     }
 
     /** Quiet text for what is not the point of the screen. */
-    static TextView link(Context context, String label) {
-        DaylightTheme t = DaylightTheme.of(context);
-        // Quiet: muted ink (the accent is kept for the primary, rule 4).
-        TextView link = t.text(context, label, Type.LABEL, t.inkMuted, true);
-        link.setGravity(Gravity.CENTER);
-        link.setMinHeight(dp(context, 48));
-        link.setPadding(dp(context, 16), 0, dp(context, 16), 0);
-        link.setClickable(true);
-        link.setFocusable(true);
-        return link;
+    static TextView link(Context context, String label) { return Buttons.quiet(context, label); }
+
+    /**
+     * The line a screen shows while it waits for Daylight or for the capture account
+     * ("Starting up…", "Checking capture setup…"), in the theme and the window's margins.
+     */
+    static TextView checking(android.app.Activity a, String words) {
+        DaylightTheme t = DaylightTheme.of(a);
+        TextView line = text(a, words, Type.BODY, t.ink, false);
+        int side = Space.px(a, WindowClass.of(a).marginDp());
+        line.setPadding(side, Space.px(a, Space.XL), side, Space.px(a, Space.XL));
+        line.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        return line;
     }
 }

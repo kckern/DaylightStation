@@ -18,11 +18,16 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import net.kckern.daylight.shellkit.Buttons;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Radius;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import net.kckern.daylight.shellkit.KeptIndex;
+import net.kckern.daylight.shellkit.ListItem;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Space;
 import net.kckern.daylight.shellkit.UiTelemetry;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import org.json.JSONObject;
 
@@ -66,8 +71,9 @@ public final class DownloadsActivity extends Activity {
         scroll.setBackgroundColor(t.background);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(16), dp(12), dp(16), dp(24));
-        scroll.addView(column);
+        column.setPadding(0, dp(Space.M), 0, dp(Space.XL));
+        // One readable column: the window class's margins, no wider than 720 dp, centred.
+        scroll.addView(MaxWidthFrame.centred(this, column, WindowClass.READABLE_MAX_DP));
         // The mini player below the list (shell-kit MiniPlayer), as on every browse screen.
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -205,10 +211,10 @@ public final class DownloadsActivity extends Activity {
             column.addView(head);
             rowsBox = new LinearLayout(this);
             rowsBox.setOrientation(LinearLayout.VERTICAL);
-            column.addView(rowsBox);
+            column.addView(rowsBox, flatRows(Space.S));
             autoBox = new LinearLayout(this);
             autoBox.setOrientation(LinearLayout.VERTICAL);
-            column.addView(autoBox);
+            column.addView(autoBox, flatRows(0));
             rows = new net.kckern.daylight.shellkit.KeyedRows<>(rowsBox, new net.kckern.daylight.shellkit.KeyedRows.Rows<JSONObject>() {
                 @Override public String key(JSONObject k) { return net.kckern.daylight.shellkit.KeptGroups.key(k); }
                 @Override public String signature(JSONObject k) { return k.toString(); }
@@ -250,18 +256,20 @@ public final class DownloadsActivity extends Activity {
         String over = room.optString("over");
         if (!over.isEmpty()) {
             TextView o = t.text(this, over, Type.LABEL, t.attention, false);
-            o.setPadding(0, dp(4), 0, 0);
+            o.setPadding(0, dp(Space.XS), 0, 0);
             head.addView(o);
         }
         if (restricted) {
             // Shown while it is true: downloads stop whenever the app is closed.
             TextView hint = t.text(this, "Downloads only run while the app is open: Android restricts it in the background.",
                     Type.LABEL, t.attention, false);
-            hint.setPadding(0, dp(6), 0, 0);
+            hint.setPadding(0, dp(Space.S), 0, 0);
             head.addView(hint);
-            LinearLayout allow = new LinearLayout(this);
-            allow.addView(button("Allow background use", "keep.allow_background", () -> KeepFlow.openBatterySettings(this)));
-            head.addView(allow);
+            // A text button whose words line up with the lines above (its own padding sits in the margin).
+            TextView allow = button("Allow background use", "keep.allow_background", () -> KeepFlow.openBatterySettings(this));
+            LinearLayout.LayoutParams allowLp = new LinearLayout.LayoutParams(-2, -2);
+            allowLp.setMarginStart(-dp(Space.M));
+            head.addView(allow, allowLp);
         }
         if (KeepRules.SD_MISSING.equals(store.location)) {
             head.addView(t.text(this, "On the SD card — not inserted. Nothing was deleted.", Type.LABEL, t.attention, false));
@@ -274,7 +282,7 @@ public final class DownloadsActivity extends Activity {
         if (count == 0) {
             TextView none = t.text(this, "Nothing is kept on this phone. Keep a book, an album or a playlist from Now playing's ⋮ or by "
                     + "pressing and holding it on the Play tab.", Type.LABEL, t.inkMuted, false);
-            none.setPadding(0, dp(12), 0, 0);
+            none.setPadding(0, dp(Space.M), 0, 0);
             head.addView(none);
         }
     }
@@ -291,24 +299,23 @@ public final class DownloadsActivity extends Activity {
         autoBox.removeAllViews();
         if (log.isEmpty()) return;
         TextView heading = t.text(this, "Not on this phone", Type.LABEL, t.inkMuted, true);
-        heading.setPadding(dp(4), dp(18), 0, dp(2));
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);   // API 28+; minSdk is 26
+        heading.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.XL), dp(ListItem.FLAT_INSET_DP), dp(Space.XS));
         autoBox.addView(heading);
         for (JSONObject e : log) {
             String cid = e.optString("contentId");
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(8), dp(4), dp(8));
-            LinearLayout words = new LinearLayout(this);
-            words.setOrientation(LinearLayout.VERTICAL);
             String title = TextUtils.isEmpty(e.optString("title")) ? "Kept item" : e.optString("title");
-            words.addView(t.text(this, title, Type.BODY, t.ink, false));
             String line = AutoKeepLog.words(e);
-            words.addView(t.text(this, line, Type.LABEL, skippedLine(e) ? t.attention : t.inkMuted, false));
-            row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
             boolean skipped = AutoKeepLog.SKIPPED.equals(e.optString("kind"));
-            row.addView(link(skipped ? "Keep" : "Keep again", skipped ? "keep.auto.keep" : "keep.auto.keep_again",
-                    () -> KeepFlow.start(this, "c:" + cid, e.optString("title"))));
-            row.setContentDescription(title + ". " + line);
+            // Shows what became of it; Keep (again) is its own button.
+            ListItem row = new ListItem(this, t).headline(title).supporting(line, 2).passive();
+            t.style(row.headlineView(), Type.BODY, t.ink, false);
+            if (skippedLine(e)) row.supportingView().setTextColor(t.attention);
+            TextView keep = Buttons.text(this, skipped ? "Keep" : "Keep again");
+            keep.setOnClickListener(v -> KeepFlow.start(this, "c:" + cid, e.optString("title")));
+            UiTelemetry.tag(keep, skipped ? "keep.auto.keep" : "keep.auto.keep_again");
+            row.trailingAction(keep);
+            row.describe(title + ". " + line);
             autoBox.addView(row);
         }
     }
@@ -323,6 +330,8 @@ public final class DownloadsActivity extends Activity {
         android.widget.ProgressBar bar;
         /** The state's icon at the row's end (D12); an error's icon retries when tapped. */
         android.widget.ImageButton icon;
+        /** The row's ⋮. */
+        View more;
         String glyphShown;
         /** The row's kept item as last drawn: the ⋮ sheet reads it when opened. */
         JSONObject shown;
@@ -344,6 +353,7 @@ public final class DownloadsActivity extends Activity {
     private static final class GroupRow {
         ImageView cover;
         TextView name, line;
+        View more;
         JSONObject shown;
     }
 
@@ -354,33 +364,24 @@ public final class DownloadsActivity extends Activity {
      */
     private View groupRow(KeepStore store, JSONObject g) {
         GroupRow h = new GroupRow();
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), dp(14), 0, dp(4));
-        row.setMinimumHeight(dp(64));
         h.cover = new ImageView(this);
         h.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         h.cover.setClipToOutline(true);
         h.cover.setBackground(t.round(t.tile, Radius.SMALL));
-        row.addView(h.cover, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(12), 0, 0, 0);
-        h.name = t.text(this, "", Type.TITLE, t.ink, true);
-        h.name.setMaxLines(1);
-        h.name.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(h.name);
-        h.line = t.text(this, "", Type.LABEL, t.inkMuted, false);
-        words.addView(h.line);
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView more = t.text(this, "⋮", Type.TITLE, t.inkMuted, false);
-        more.setGravity(Gravity.CENTER);
-        more.setMinWidth(dp(48));
-        more.setMinHeight(dp(48));
-        more.setBackground(t.pressable(null));
+        ListItem row = new ListItem(this, t).leading(h.cover, 56).headline("").supporting("", 1);
+        t.style(row.headlineView(), Type.TITLE, t.ink, true);
+        h.name = row.headlineView();
+        h.line = row.supportingView();
+        // A group's row shows it; its ⋮ is the button (Choose…, Remove all of).
+        row.passive();
+        android.widget.ImageButton more = moreButton();
         more.setOnClickListener(v -> groupMenu(store, v, h.shown));
         UiTelemetry.tag(more, "keep.group.menu");
-        row.addView(more);
+        row.trailingAction(more);
+        h.more = more;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(Space.M);
+        row.setLayoutParams(lp);
         row.setTag(h);
         UiTelemetry.tag(row, "keep.group.row");
         bindGroup(row, g);
@@ -394,10 +395,8 @@ public final class DownloadsActivity extends Activity {
         h.name.setText(title);
         String line = net.kckern.daylight.shellkit.KeptGroups.line(g);
         h.line.setText(line);
-        row.setContentDescription(title + ". " + line);
-        String more = "More for " + title;
-        View menu = ((LinearLayout) row).getChildAt(2);
-        if (menu != null) menu.setContentDescription(more);
+        ((ListItem) row).describe(title + ". " + line);
+        if (h.more != null) h.more.setContentDescription("More for " + title);
         loadCover(h.cover, g.optString("art"));
     }
 
@@ -428,58 +427,64 @@ public final class DownloadsActivity extends Activity {
      */
     private View row(KeepStore store, JSONObject k) {
         Row h = new Row();
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(64));
-        // A unit of a group sits under it, indented.
-        row.setPadding(isUnit(k) ? dp(28) : dp(4), dp(6), 0, dp(6));
-        row.setBackground(t.pressable(null));
         h.cover = new ImageView(this);
         h.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         h.cover.setClipToOutline(true);
-        net.kckern.daylight.shellkit.CoverGlyph.behind(h.cover, t, net.kckern.daylight.shellkit.CoverGlyph.Kind.ALBUM, dp(48), t.radius(Radius.SMALL));
-        row.addView(h.cover, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        LinearLayout text = new LinearLayout(this);
-        text.setOrientation(LinearLayout.VERTICAL);
-        text.setPadding(dp(12), 0, dp(4), 0);
-        h.name = t.listTitle(this, "");
-        h.name.setMaxLines(1);
-        h.name.setEllipsize(TextUtils.TruncateAt.END);
-        text.addView(h.name);
-        h.state = t.text(this, "", Type.LABEL, t.inkMuted, false);
-        h.state.setMaxLines(2);
-        text.addView(h.state);
+        net.kckern.daylight.shellkit.CoverGlyph.behind(h.cover, t, net.kckern.daylight.shellkit.CoverGlyph.Kind.ALBUM, dp(56), t.radius(Radius.SMALL));
+        ListItem row = new ListItem(this, t).leading(h.cover, 56).headline("").supporting("", 2);
+        h.name = row.headlineView();
+        h.state = row.supportingView();
         h.bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         h.bar.setMax(1000);
         h.bar.setProgressTintList(android.content.res.ColorStateList.valueOf(t.primary));
         h.bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(t.track));
         h.bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(t.primary));
         h.bar.setVisibility(View.GONE);
-        h.bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(3));
-        barLp.topMargin = dp(6);
-        text.addView(h.bar, barLp);
-        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        row.below(h.bar, dp(3), Space.S);
+        // The state's icon (an error's retries) and the ⋮: each its own button to TalkBack.
+        LinearLayout end = new LinearLayout(this);
+        end.setGravity(Gravity.CENTER_VERTICAL);
         h.icon = new android.widget.ImageButton(this);
         h.icon.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         h.icon.setScaleType(ImageView.ScaleType.CENTER);
-        row.addView(h.icon, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        end.addView(h.icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        android.widget.ImageButton more = moreButton();
+        more.setOnClickListener(v -> rowSheet(KeepStore.get(this), h));
+        UiTelemetry.tag(more, "keep.row.menu");
+        end.addView(more, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        h.more = more;
+        row.trailingAction(end);
+        ((LinearLayout.LayoutParams) end.getLayoutParams()).setMarginEnd(-dp(Space.M));
+        row.setOnClickListener(v -> rowSheet(KeepStore.get(this), h));
+        UiTelemetry.tag(row, "keep.row");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        // A unit of a group sits under it, indented.
+        if (isUnit(k)) lp.setMarginStart(dp(Space.XL));
+        row.setLayoutParams(lp);
+        row.setTag(h);
+        bind(store, row, k);
+        return row;
+    }
+
+    /** A row's ⋮: 48 dp, muted. */
+    private android.widget.ImageButton moreButton() {
         android.widget.ImageButton more = new android.widget.ImageButton(this);
         more.setImageResource(net.kckern.daylight.shellkit.R.drawable.daylight_ic_more);
         more.setImageTintList(android.content.res.ColorStateList.valueOf(t.inkMuted));
         more.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         more.setScaleType(ImageView.ScaleType.CENTER);
-        more.setOnClickListener(v -> rowSheet(KeepStore.get(this), h));
-        UiTelemetry.tag(more, "keep.row.menu");
-        row.addView(more, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        row.setOnClickListener(v -> rowSheet(KeepStore.get(this), h));
-        UiTelemetry.tag(row, "keep.row");
+        more.setMinimumWidth(dp(48));
+        more.setMinimumHeight(dp(48));
+        return more;
+    }
+
+    /** Flat rows reach into the page margin so their words line up with the lines above (ListItem). */
+    private LinearLayout.LayoutParams flatRows(int topDp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(2);
-        row.setLayoutParams(lp);
-        row.setTag(h);
-        bind(store, row, k);
-        return row;
+        lp.topMargin = dp(topDp);
+        lp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
+        lp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+        return lp;
     }
 
     /** One kept collection's words and state icon on its row (new or refreshed). The icon changes only with the state. */
@@ -495,14 +500,13 @@ public final class DownloadsActivity extends Activity {
         showBar(h, live);
         loadCover(h.cover, k.optString("art"));
         // Stable while it downloads (the words change every second and would be read out each time).
-        row.setContentDescription(title + ". " + (live == null ? words : live.stalled() ? "Stalled" : "Downloading"));
+        ((ListItem) row).describe(title + ". " + (live == null ? words : live.stalled() ? "Stalled" : "Downloading"));
         h.title = title;
         h.size = size;
         h.frees = k.has("frees") ? k.optLong("frees") : -1;
         h.shared = k.optBoolean("shared");
         h.shown = k;
-        View menu = ((LinearLayout) row).getChildAt(3);
-        if (menu != null) menu.setContentDescription("More for " + title);
+        if (h.more != null) h.more.setContentDescription("More for " + title);
         KeepRowState.Glyph g = KeepRowState.glyph(k, live != null && live.stalled());
         if (g.name().equals(h.glyphShown)) return;
         h.glyphShown = g.name();
@@ -584,23 +588,9 @@ public final class DownloadsActivity extends Activity {
         });
     }
 
-    /** A secondary action as words (no pill, no accent text: rules 2 and 4). */
+    /** A secondary action as a text button (no pill, no accent text: rules 2 and 4). */
     private TextView button(String label, String tag, Runnable run) {
-        TextView b = t.text(this, label, Type.LABEL, t.ink, true);
-        b.setPadding(dp(4), dp(10), dp(14), dp(10));
-        b.setBackground(t.pressable(null));
-        b.setOnClickListener(v -> run.run());
-        UiTelemetry.tag(b, tag);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMarginEnd(dp(8));
-        b.setLayoutParams(lp);
-        return b;
-    }
-
-    private TextView link(String label, String tag, Runnable run) {
-        TextView b = t.text(this, label, Type.LABEL, t.ink, true);
-        b.setPadding(dp(12), dp(8), dp(4), dp(4));
-        b.setBackground(t.pressable(null));
+        TextView b = Buttons.text(this, label);
         b.setOnClickListener(v -> run.run());
         UiTelemetry.tag(b, tag);
         return b;

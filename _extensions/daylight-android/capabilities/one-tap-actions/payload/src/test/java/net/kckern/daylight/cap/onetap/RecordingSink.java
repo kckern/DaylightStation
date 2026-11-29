@@ -47,6 +47,16 @@ final class RecordingSink implements SurfaceSink {
     }
 
     boolean refuse;
+    /** Where downloaded games go; null as on a device without external storage. */
+    java.io.File filesDir;
+    final List<String> launched = new ArrayList<>();
+
+    @Override public java.io.File gameFilesDir() { return filesDir; }
+
+    @Override public void launch(Action game) {
+        RetroArchGame g = RetroArchGame.forAction(game.value, filesDir);
+        launched.add(game.id + " " + g.extras().get("ROM"));
+    }
 
     @Override public boolean canPin() { return pinSupported; }
 

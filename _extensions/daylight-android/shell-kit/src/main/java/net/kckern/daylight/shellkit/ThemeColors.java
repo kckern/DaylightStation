@@ -15,6 +15,12 @@ public final class ThemeColors {
     // Derived.
     public final int surfaceVariant, tile, inkMuted, outline, onPrimary, onSecondary,
             attentionContainer, disabled, ripple, scrim, track, trackBuffered;
+    /**
+     * Material 3's surface containers, for chrome that sits on the page: the navigation bar and
+     * rail ({@code surfaceContainer}) and a dialog or raised sheet ({@code surfaceContainerHigh}).
+     * A step and two steps from the background toward the ink.
+     */
+    public final int surfaceContainer, surfaceContainerHigh;
 
     private static final int DARK_TEXT = 0xff10201a, WHITE = 0xffffffff;
 
@@ -40,6 +46,8 @@ public final class ThemeColors {
         scrim = dark ? 0x66000000 : 0x33000000;
         track = alpha(this.ink, dark ? 0x33 : 0x26);
         trackBuffered = alpha(this.ink, dark ? 0x66 : 0x59);
+        surfaceContainer = mix(this.background, this.ink, dark ? 0.06 : 0.04);
+        surfaceContainerHigh = mix(this.background, this.ink, dark ? 0.11 : 0.08);
     }
 
     /**

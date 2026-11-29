@@ -3,7 +3,9 @@
 One Android codebase builds a separate app for each household device from a device
 file (`_extensions/daylight-android/devices/<id>.yml`). This page describes how a
 built app behaves and how to operate it. The kiosk capabilities that replace Fully
-Kiosk Browser have their own page, `__docs/reference/android/kiosk.md`. Building,
+Kiosk Browser have their own page, `__docs/reference/android/kiosk.md`. The native
+screens' tokens and components (window classes, navigation rail, grids, shelves, sheets)
+are in [the design system](design-system.md). Building,
 adding a device and adding a capability are covered in
 `_extensions/daylight-android/README.md`.
 

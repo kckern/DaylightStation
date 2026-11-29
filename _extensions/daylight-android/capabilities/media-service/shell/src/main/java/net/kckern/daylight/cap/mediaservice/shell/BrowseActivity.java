@@ -38,10 +38,15 @@ import androidx.media3.session.SessionToken;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import net.kckern.daylight.shellkit.AdaptiveGrid;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Radius;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
+import net.kckern.daylight.shellkit.ListItem;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Space;
 import net.kckern.daylight.shellkit.UiTelemetry;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -78,7 +83,12 @@ public final class BrowseActivity extends Activity {
     static final String EXTRA_ROW_WATCHED = "rowWatched", EXTRA_ROW_RESUME = "rowResumeSec", EXTRA_MARKED_ID = "markedId", EXTRA_MARKED = "marked";
     private static final int REQ_DETAIL = 41;
     private static final String PREFS = "daylight.browse";
-    private static final int ROW_DP = 64;
+    /** A covered row: M3's two-line list item with a 56 dp cover. */
+    private static final int ROW_DP = 72;
+    /** A covered row's cover. */
+    private static final int ROW_COVER_DP = 56;
+    /** A list of covered rows: as many columns as fit at 320 dp (one on a phone), at most three (the home's list grid). */
+    private static final int ROW_MIN_DP = 320, ROW_MAX_COLUMNS = 3;
     private static final long WAIT_MS = 12_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -94,7 +104,9 @@ public final class BrowseActivity extends Activity {
     private final ExecutorService covers = Executors.newFixedThreadPool(2);
     private final PayloadMedia media = new PayloadMedia();
     private DaylightTheme t;
-    private LinearLayout column, results, headerBox;
+    private LinearLayout column, headerBox;
+    /** The rows: a grid of list items (columns by the room it has), one column for a page of numbered parts. */
+    private AdaptiveGrid results;
     private TextView status;
     private String mode, parent, kind, title, subtitle, art, group;
     private final List<JSONObject> rows = new ArrayList<>();
@@ -196,12 +208,14 @@ public final class BrowseActivity extends Activity {
         page.setBackgroundColor(t.background);
         // A rotation keeps what was typed (audit: the text was lost).
         String typed = saved != null && saved.containsKey("typed") ? nz(saved.getString("typed")) : nz(in.getStringExtra("query"));
-        if (MODE_SEARCH.equals(mode)) page.addView(searchField(typed));
+        if (MODE_SEARCH.equals(mode)) page.addView(searchBar(searchField(typed)));
         scroller = new ScrollView(this);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(16), dp(8), dp(16), dp(24));
-        scroller.addView(column);
+        column.setPadding(0, dp(Space.S), 0, dp(Space.XL));
+        // The window class's side margins; a detail page reads as one column (720 dp), a list
+        // page grows to the page's widest (1440 dp), centred past it.
+        scroller.addView(MaxWidthFrame.centred(this, column, pageMaxDp()));
         page.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
         // The mini player: its list ends above it, so the last row is never under it.
         mini = net.kckern.daylight.shellkit.MiniPlayer.attach(this, "Browse");
@@ -450,9 +464,14 @@ public final class BrowseActivity extends Activity {
         azScroll.setHorizontalScrollBarEnabled(false);
         azScroll.addView(azStrip);
         column.addView(azScroll);
-        results = new LinearLayout(this);
-        results.setOrientation(LinearLayout.VERTICAL);
-        column.addView(results);
+        // A page of numbered parts is one column of compact lines; any other list takes the
+        // columns that fit. Flat items reach into the page margin by their own padding, so their
+        // words line up with the header while their ripple runs to the edge on a phone.
+        results = new AdaptiveGrid(this, ROW_MIN_DP, detail() && isPartPage(kind) ? 1 : ROW_MAX_COLUMNS).rowGap(0);
+        LinearLayout.LayoutParams resultsLp = new LinearLayout.LayoutParams(-1, -2);
+        resultsLp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
+        resultsLp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+        column.addView(results, resultsLp);
         keyed = new net.kckern.daylight.shellkit.KeyedRows<>(results, new net.kckern.daylight.shellkit.KeyedRows.Rows<JSONObject>() {
             @Override public String key(JSONObject n) { return n.optString("id"); }
             @Override public String signature(JSONObject n) { return n.toString() + "|" + bookSignature(n) + "|" + isPlayingRow(n); }
@@ -497,7 +516,7 @@ public final class BrowseActivity extends Activity {
         field.setBackground(t.round(t.surface, Radius.LARGE));
         field.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(52));
-        lp.setMargins(dp(16), dp(12), dp(16), dp(4));
+        lp.setMargins(0, dp(Space.M), 0, dp(Space.XS));
         field.setLayoutParams(lp);
         field.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
@@ -513,6 +532,23 @@ public final class BrowseActivity extends Activity {
         return field;
     }
 
+    /** The search field in the page's margins, as wide as the list under it at most. */
+    private View searchBar(View fieldView) {
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.addView(fieldView);
+        return MaxWidthFrame.centred(this, holder, pageMaxDp());
+    }
+
+    /** The widest the page's content grows: one readable column for a detail page, the page's widest for a list. */
+    private int pageMaxDp() { return detail() ? WindowClass.READABLE_MAX_DP : WindowClass.PAGE_MAX_DP; }
+
+    /** A line across the whole list (a heading, Try again): inset as a flat item's words are. */
+    private void fullRow(View v) {
+        v.setPaddingRelative(dp(ListItem.FLAT_INSET_DP) + v.getPaddingStart(), v.getPaddingTop(), dp(ListItem.FLAT_INSET_DP) + v.getPaddingEnd(), v.getPaddingBottom());
+        results.addFullSpan(v);
+    }
+
     private void showRecent() {
         generation++;
         retry.cancel();
@@ -522,15 +558,13 @@ public final class BrowseActivity extends Activity {
         status.setText(recent.length() == 0 ? "Search the household's books, talks, music and playlists." : "Recent searches");
         for (int i = 0; i < recent.length(); i++) {
             String q = recent.optString(i);
-            TextView r = t.text(this, q, Type.BODY, t.ink, false);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setMinHeight(dp(48));
-            r.setBackground(t.pressable(null));
+            ListItem r = new ListItem(this, t).leadingIcon(net.kckern.daylight.shellkit.R.drawable.daylight_ic_search).headline(q);
+            t.style(r.headlineView(), Type.BODY, t.ink, false);
             r.setOnClickListener(v -> { field.setText(q); field.setSelection(q.length()); runSearch(q); });
             UiTelemetry.tag(r, "search.recent");
-            results.addView(r);
+            results.addItem(r);
         }
-        if (recent.length() > 0) results.addView(link("Clear recent searches", "search.clear_recent", () -> {
+        if (recent.length() > 0) fullRow(link("Clear recent searches", "search.clear_recent", () -> {
             prefs().edit().remove("recent").apply();
             showRecent();
         }));
@@ -676,7 +710,7 @@ public final class BrowseActivity extends Activity {
             SearchState state = SearchState.of(q, false, false, 0, cause, planned);
             status.setText(state.line);
             logSearchFailure(q, answer, reason, failure, 0, cause == net.kckern.daylight.shellkit.FailureWords.Cause.OFFLINE, planned);
-            results.addView(link("Try again", "search.retry", () -> runSearch(q)));
+            fullRow(link("Try again", "search.retry", () -> runSearch(q)));
             // Typed while the app was starting up (or its code was being replaced): searched
             // again by itself the moment it is up, not left for a second tap (audit).
             if (cause == net.kckern.daylight.shellkit.FailureWords.Cause.STARTING) whenUp(() -> {
@@ -708,7 +742,7 @@ public final class BrowseActivity extends Activity {
         // Only a real empty answer from home says "Nothing called"; kept-only answers say what was searched.
         SearchState state = SearchState.of(q, true, offline, count, offCause, planned);
         status.setText(state.line);
-        if (state.tryAgain) results.addView(link("Try again", "search.retry", () -> runSearch(q)));
+        if (state.tryAgain) fullRow(link("Try again", "search.retry", () -> runSearch(q)));
         if (count == 0) return;
         // The group asked for (Now playing's album or artist line) comes first.
         List<JSONObject> ordered = new ArrayList<>();
@@ -719,15 +753,16 @@ public final class BrowseActivity extends Activity {
         for (JSONObject grp : ordered) {
             TextView h = t.text(this, grp.optString("title") + (grp.optInt("more") > 0 ? " · " + grp.optInt("more") + " more" : ""),
                     Type.LABEL, t.inkMuted, true);
-            h.setPadding(0, dp(14), 0, dp(4));
-            results.addView(h);
+            if (android.os.Build.VERSION.SDK_INT >= 28) h.setAccessibilityHeading(true);   // API 28+; minSdk is 26
+            h.setPadding(0, dp(Space.L), 0, dp(Space.XS));
+            fullRow(h);
             JSONArray items = grp.optJSONArray("items");
             List<JSONObject> list = new ArrayList<>();
             for (int i = 0; items != null && i < items.length(); i++) list.add(items.optJSONObject(i));
             searchGroups.put(grp.optString("key"), list);
             for (JSONObject n : list) {
                 View r = row(n, grp.optString("key"));
-                results.addView(r);
+                results.addItem(r);
             }
         }
     }
@@ -757,12 +792,14 @@ public final class BrowseActivity extends Activity {
             int rowDp = compact ? DetailLook.COMPACT_ROW_DP : ROW_DP;
             int count = detail() ? DetailLook.slots(kind, false).rowsReserved : 6;
             for (int i = 0; i < count; i++) {
+                // A box where the row's words will be, inset as a flat item's are, in a row's height.
+                android.widget.FrameLayout slot = new android.widget.FrameLayout(this);
+                slot.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.XS), dp(ListItem.FLAT_INSET_DP), dp(Space.XS));
                 View ph = new View(this);
                 ph.setBackground(t.round(t.surface, Radius.SMALL));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(rowDp - 8));
-                lp.topMargin = dp(4);
-                lp.bottomMargin = dp(4);
-                results.addView(ph, lp);
+                slot.addView(ph, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                slot.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(rowDp)));
+                results.addItem(slot);
             }
             // Words with the placeholders (audit: up to 12 s of wordless boxes), and a second
             // line once home is slow, so a wait never reads as a page with nothing on it.
@@ -836,7 +873,7 @@ public final class BrowseActivity extends Activity {
                 if (VideoPage.canTryAgain(cause)) {
                     LinearLayout again = new LinearLayout(this);
                     again.addView(link("Try again", "browse.retry", () -> { status.setText(loadingWords(false, title)); load(0); }));
-                    results.addView(again);
+                    fullRow(again);
                 }
                 UiTelemetry.event("Browse", "browse.video_away", new JSONObject(java.util.Map.of("kind", kind, "cause", cause.name())));
                 return;
@@ -852,7 +889,7 @@ public final class BrowseActivity extends Activity {
             LinearLayout ways = new LinearLayout(this);
             ways.addView(link("On this phone", "browse.offline_kept", () -> DownloadsActivity.open(this)));
             if (retry) ways.addView(link("Retry", "browse.retry", () -> load(0)));
-            results.addView(ways);
+            fullRow(ways);
             return;
         }
         JSONArray items = answer.optJSONArray("items");
@@ -940,42 +977,27 @@ public final class BrowseActivity extends Activity {
         final String vk = n.optString("kind", "movie");
         final boolean still = "episode".equals(vk), watched = n.optBoolean("watched");
         boolean playing = isPlayingRow(n);
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(t.pressable(null));
-        row.setTag(R.id.daylight_browse_row_id, id);
-        row.setMinimumHeight(dp(still ? 72 : 88));
         ImageView img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
         img.setClipToOutline(true);
+        // A film's, show's or season's poster (2:3), an episode's still (16:9).
         final int w = still ? 96 : 52, h = still ? 54 : 78;
         net.kckern.daylight.shellkit.CoverGlyph.behind(img, t, net.kckern.daylight.shellkit.CoverGlyph.of(vk), dp(Math.min(w, h)), dp(6));
-        img.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(w), dp(h));
-        ip.topMargin = dp(5);
-        ip.bottomMargin = dp(5);
-        row.addView(img, ip);
+        ListItem row = new ListItem(this, t).leading(img, w).headline(name);
+        img.getLayoutParams().height = dp(h);
         loadCover(img, n.optString("artUrl", ""), still ? 288 : 156);
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(12), 0, dp(4), 0);
-        TextView top = playing ? t.text(this, name, Type.BODY, t.ink, true) : t.listTitle(this, name);
-        top.setMaxLines(2);
-        top.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(top);
-        if (!line.isEmpty()) {
-            TextView bottom = t.text(this, line, Type.LABEL, t.inkMuted, false);
-            bottom.setMaxLines(1);
-            bottom.setEllipsize(TextUtils.TruncateAt.END);
-            words.addView(bottom);
-        }
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        t.style(row.headlineView(), Type.BODY, t.ink, playing);
+        row.headlineView().setMaxLines(2);
+        if (!line.isEmpty()) row.supporting(line, 1);
+        row.setTag(R.id.daylight_browse_row_id, id);
+        row.setMinimumHeight(dp(still ? 72 : 88));
         if (watched && !"show".equals(vk) && !"season".equals(vk)) {
             ImageView check = new ImageView(this);
             check.setImageResource(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check);
             check.setImageTintList(ColorStateList.valueOf(t.inkMuted));
-            check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            row.addView(check, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            row.trailing(check);
+            check.getLayoutParams().width = dp(20);
+            check.getLayoutParams().height = dp(20);
         }
         // A video row's tap is its page (MediaKind.videoTap), in a level and in the search results alike.
         row.setOnClickListener(v -> {
@@ -985,7 +1007,7 @@ public final class BrowseActivity extends Activity {
         });
         attachMenu(row, MediaKind.videoRowMenu(vk), n);
         UiTelemetry.tag(row, "browse.video_row");
-        row.setContentDescription(n.optString("spoken", name) + (playing ? ", playing" : ""));
+        row.describe(n.optString("spoken", name) + (playing ? ", playing" : ""));
         row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return row;
     }
@@ -1977,31 +1999,19 @@ public final class BrowseActivity extends Activity {
         String pageArtist = pageArtist();
         final String line = id.startsWith("m:") ? "" : RowLine.of(pageKind, n, pageArtist, bookOf(n));
         boolean playing = isPlayingRow(n);
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(t.pressable(null));
-        row.setTag(R.id.daylight_browse_row_id, id);
         ImageView img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
         img.setClipToOutline(true);
         net.kckern.daylight.shellkit.CoverGlyph.behind(img, t, net.kckern.daylight.shellkit.CoverGlyph.of(browsable
                 ? (MediaKind.hasBooks(pageKind) ? "book" : rowKind.isEmpty() ? MediaKind.childKind(pageKind, id) : rowKind)
-                : MediaKind.spoken(pageKind) ? "book" : "track"), dp(48), dp(8));
-        row.addView(img, new LinearLayout.LayoutParams(dp(48), dp(48)));
+                : MediaKind.spoken(pageKind) ? "book" : "track"), dp(ROW_COVER_DP), dp(Space.S));
         loadCover(img, cover, 144);
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(12), 0, dp(4), 0);
+        // A list item ROW_DP tall whatever it says: with no second line its name is centred on the cover.
+        ListItem row = new ListItem(this, t).leading(img, ROW_COVER_DP).headline(id.startsWith("m:") ? "More" : name);
+        if (!line.isEmpty()) row.supporting(line, 1);
         // One list-title style: regular weight; bold only for the row that is playing.
-        TextView top = id.startsWith("m:") ? t.listTitle(this, "More") : playing ? t.text(this, name, Type.BODY, t.ink, true) : t.listTitle(this, name);
-        top.setMaxLines(1);
-        top.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(top);
-        TextView bottom = t.text(this, line, Type.LABEL, t.inkMuted, false);
-        bottom.setMaxLines(1);
-        bottom.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(bottom);
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        t.style(row.headlineView(), Type.BODY, t.ink, playing && !id.startsWith("m:"));
+        row.setTag(R.id.daylight_browse_row_id, id);
         // A playable row's menu is its long-press (and TalkBack's "More options"): no ⋮ (2026-11-27).
         if (playable && !browsable) attachMenu(row, menu, n);
         MediaKind.Tap tap = id.startsWith("m:") ? MediaKind.Tap.OPEN : MediaKind.rowTap(pageKind, browsable, playable);
@@ -2016,7 +2026,7 @@ public final class BrowseActivity extends Activity {
             }
         });
         UiTelemetry.tag(row, browsable ? "browse.row" : "browse.track");
-        row.setContentDescription(name + (line.isEmpty() ? "" : ", " + line) + (playing ? ", playing" : ""));
+        row.describe(name + (line.isEmpty() ? "" : ", " + line) + (playing ? ", playing" : ""));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(ROW_DP));
         row.setLayoutParams(lp);
         return row;
@@ -2036,39 +2046,34 @@ public final class BrowseActivity extends Activity {
         final String cover = n.optString("artUrl", "");
         final long seconds = n.optLong("durationSec", 0);
         boolean playing = isPlayingRow(n);
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(t.pressable(null));
-        row.setTag(R.id.daylight_browse_row_id, id);
-        row.setMinimumHeight(dp(48));
+        // The number (or the playing glyph in its place) in a fixed 32 dp column.
+        View lead;
         if (playing) {
             ImageView glyph = new ImageView(this);
             glyph.setImageResource(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play);
             glyph.setImageTintList(ColorStateList.valueOf(t.primary));
             glyph.setScaleType(ImageView.ScaleType.FIT_END);
-            glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            row.addView(glyph, new LinearLayout.LayoutParams(dp(32), dp(18)));
+            lead = glyph;
         } else {
             TextView num = t.text(this, String.valueOf(number), Type.LABEL, t.inkMuted, false);
             num.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             num.setFontFeatureSettings("tnum");
-            num.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            row.addView(num, new LinearLayout.LayoutParams(dp(32), -2));
+            lead = num;
         }
-        TextView titleView = playing ? t.text(this, name, Type.BODY, t.ink, true) : t.listTitle(this, name);
-        titleView.setMaxLines(1);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        titleView.setPadding(dp(14), 0, dp(8), 0);
-        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+        ListItem row = new ListItem(this, t).leading(lead, 32).headline(name);
+        lead.getLayoutParams().height = playing ? dp(18) : -2;
+        t.style(row.headlineView(), Type.BODY, t.ink, playing);
         TextView length = t.text(this, DetailLook.rowLength(pageKind, seconds), Type.LABEL, t.inkMuted, false);
         length.setFontFeatureSettings("tnum");
-        length.setPadding(0, 0, dp(4), 0);
-        length.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(length, new LinearLayout.LayoutParams(-2, -2));
+        row.trailing(length);
+        row.setTag(R.id.daylight_browse_row_id, id);
+        // A dense list: one line, 48 dp (DetailLook.COMPACT_ROW_DP), not M3's 56.
+        row.setMinimumHeight(dp(DetailLook.COMPACT_ROW_DP));
+        row.setPaddingRelative(row.getPaddingStart(), dp(Space.XS), row.getPaddingEnd(), dp(Space.XS));
         row.setOnClickListener(v -> play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind)));
         attachMenu(row, menu, n);
         UiTelemetry.tag(row, "browse.track");
-        row.setContentDescription(DetailLook.rowSpoken(pageKind, number, name, seconds) + (playing ? ", playing" : ""));
+        row.describe(DetailLook.rowSpoken(pageKind, number, name, seconds) + (playing ? ", playing" : ""));
         row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return row;
     }
@@ -2086,6 +2091,8 @@ public final class BrowseActivity extends Activity {
         row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
+                // Still a button to TalkBack (ListItem's own delegate is replaced by this one).
+                info.setClassName(android.widget.Button.class.getName());
                 info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(R.id.daylight_browse_row_menu, "More options for " + name));
             }
             @Override public boolean performAccessibilityAction(View host, int action, Bundle args) {

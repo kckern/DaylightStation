@@ -41,6 +41,8 @@ public final class DaylightTheme {
     public final int primary, onPrimary, secondary, onSecondary;
     public final int danger, attention, attentionContainer;
     public final int disabled, ripple, scrim, track, trackBuffered;
+    /** M3 surface containers: the navigation bar and rail; a dialog or raised sheet. */
+    public final int surfaceContainer, surfaceContainerHigh;
 
     private final Resources res;
     private final Typeface regular, bold;
@@ -70,6 +72,8 @@ public final class DaylightTheme {
         scrim = c.scrim;
         track = c.track;
         trackBuffered = c.trackBuffered;
+        surfaceContainer = c.surfaceContainer;
+        surfaceContainerHigh = c.surfaceContainerHigh;
     }
 
     /** The theme as {@code context} resolves it (its configuration decides light or dark). */

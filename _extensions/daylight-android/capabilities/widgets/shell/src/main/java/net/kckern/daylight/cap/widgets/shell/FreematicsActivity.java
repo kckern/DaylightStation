@@ -23,10 +23,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
 import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import net.kckern.daylight.shellkit.Buttons;
+import net.kckern.daylight.shellkit.ListItem;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import java.util.Locale;
 import java.util.UUID;
@@ -49,8 +54,9 @@ public final class FreematicsActivity extends Activity {
     private BluetoothGattCharacteristic characteristic;
     private boolean visible;
     private boolean selecting, chooserLaunched, bondRequested;
-    private TextView status, readings;
-    private Button primary, forget;
+    private TextView status;
+    private Readings readings;
+    private TextView primary, forget;
 
     @Override protected void attachBaseContext(android.content.Context base) {
         super.attachBaseContext(net.kckern.daylight.shellkit.DaylightTheme.wrap(base));
@@ -69,28 +75,36 @@ public final class FreematicsActivity extends Activity {
         selecting = chooserLaunched;
         setTitle("Freematics");
 
+        // One readable column: the window class's margins, no wider than 720 dp, centred.
+        net.kckern.daylight.shellkit.DaylightTheme t = net.kckern.daylight.shellkit.DaylightTheme.of(this);
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(t.background);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        int padding = (int) (20 * getResources().getDisplayMetrics().density);
-        content.setPadding(padding, padding, padding, padding);
-        scroll.addView(content);
-        net.kckern.daylight.shellkit.DaylightTheme t = net.kckern.daylight.shellkit.DaylightTheme.of(this);
+        content.setPadding(0, dp(Space.XL), 0, dp(Space.XL));
         status = t.style(new TextView(this), net.kckern.daylight.shellkit.DaylightTheme.Type.TITLE, t.ink, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
-        readings = t.style(new TextView(this), net.kckern.daylight.shellkit.DaylightTheme.Type.BODY, t.ink, false);
-        readings.setPadding(0, padding, 0, padding);
-        content.addView(readings);
-        primary = new Button(this);
-        primary.setAllCaps(false);
+        readings = new Readings(this, t);
+        // Flat rows reach into the margin so their words line up with the status line (ListItem).
+        LinearLayout.LayoutParams rows = new LinearLayout.LayoutParams(-1, -2);
+        rows.topMargin = dp(Space.S);
+        rows.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
+        rows.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+        content.addView(readings.list, rows);
+        primary = Buttons.filled(this, "");
+        net.kckern.daylight.shellkit.UiTelemetry.tag(primary, "freematics.primary");
         primary.setOnClickListener(view -> proceed());
-        content.addView(primary);
-        forget = new Button(this);
-        forget.setAllCaps(false);
-        forget.setText("Forget device");
+        LinearLayout.LayoutParams primaryParams = new LinearLayout.LayoutParams(-1, -2);
+        primaryParams.topMargin = dp(Space.XL);
+        content.addView(primary, primaryParams);
+        forget = Buttons.text(this, "Forget device");
+        net.kckern.daylight.shellkit.UiTelemetry.tag(forget, "freematics.forget");
         forget.setOnClickListener(view -> forgetDevice());
-        content.addView(forget);
+        LinearLayout.LayoutParams forgetParams = new LinearLayout.LayoutParams(-1, -2);
+        forgetParams.topMargin = dp(Space.S);
+        content.addView(forget, forgetParams);
+        scroll.addView(MaxWidthFrame.centred(this, content, WindowClass.READABLE_MAX_DP));
         setContentView(scroll);
         show("Pair your Freematics to view vehicle data.");
     }
@@ -126,7 +140,7 @@ public final class FreematicsActivity extends Activity {
         status.setText(message);
         boolean saved = !savedAddress().isEmpty();
         primary.setText(saved ? "Retry connection" : "Pair Freematics");
-        primary.setEnabled(!selecting && adapter != null);
+        Buttons.enable(primary, !selecting && adapter != null);
         forget.setVisibility(saved ? View.VISIBLE : View.GONE);
     }
 
@@ -240,7 +254,7 @@ public final class FreematicsActivity extends Activity {
         main.removeCallbacks(retry);
         if (!visible || selecting || savedAddress().isEmpty()) return;
         closeConnection();
-        readings.setText("");
+        readings.clear();
         if (!canConnect()) {
             show("Allow Nearby devices to reconnect.");
             return;
@@ -300,7 +314,7 @@ public final class FreematicsActivity extends Activity {
         try {
             if (gatt.readCharacteristic(characteristic)) {
                 main.removeCallbacks(timeout);
-                main.postDelayed(timeout, readings.getText().length() == 0 ? 20000 : 4500);
+                main.postDelayed(timeout, readings.empty() ? 20000 : 4500);
                 return;
             }
         } catch (SecurityException denied) {
@@ -323,7 +337,7 @@ public final class FreematicsActivity extends Activity {
                     if (device.getBondState() == BluetoothDevice.BOND_NONE) {
                         if (bondRequested || !device.createBond()) {
                             closeConnection();
-                            readings.setText("");
+                            readings.clear();
                             show("Bluetooth pairing wasn’t completed. Tap Retry connection to try again.");
                             return;
                         }
@@ -343,12 +357,10 @@ public final class FreematicsActivity extends Activity {
             }
             boolean liveVehicle = reading.speed != null || reading.rpm != null || reading.coolant != null;
             show(liveVehicle ? "Connected" : "Connected · no live vehicle data");
-            readings.setText("Battery  " + (reading.millivolts == 0 ? "Unavailable"
-                    : String.format(Locale.getDefault(), "%.2f V", reading.millivolts / 1000f))
-                    + "\nCoolant  " + value(reading.coolant, " °C")
-                    + "\nEngine  " + value(reading.rpm, " rpm")
-                    + "\nSpeed  " + value(reading.speed, " km/h")
-                    + "\nUpdated  " + java.text.DateFormat.getTimeInstance().format(new java.util.Date()));
+            readings.show(reading.millivolts == 0 ? "Unavailable"
+                            : String.format(Locale.getDefault(), "%.2f V", reading.millivolts / 1000f),
+                    value(reading.coolant, " °C"), value(reading.rpm, " rpm"), value(reading.speed, " km/h"),
+                    java.text.DateFormat.getTimeInstance().format(new java.util.Date()));
             main.postDelayed(poll, 1000);
         });
     }
@@ -359,7 +371,7 @@ public final class FreematicsActivity extends Activity {
 
     private void unavailable(String message) {
         closeConnection();
-        readings.setText("");
+        readings.clear();
         show(message);
         main.removeCallbacks(retry);
         if (visible && canConnect()) main.postDelayed(retry, 8000);
@@ -387,8 +399,53 @@ public final class FreematicsActivity extends Activity {
         }
         preferences.edit().remove(ADDRESS).apply();
         bondRequested = false;
-        readings.setText("");
+        readings.clear();
         show("Device forgotten. Pair Freematics to connect again.");
+    }
+
+    private int dp(int value) { return Space.px(this, value); }
+
+    /**
+     * The vehicle's readings as a short list of flat rows (shell-kit ListItem): what, then its
+     * value at the row's end. Built once and updated in place every second; hidden while
+     * there is nothing to show.
+     */
+    private static final class Readings {
+        private static final String[] NAMES = { "Battery", "Coolant", "Engine", "Speed", "Updated" };
+        final LinearLayout list;
+        private final ListItem[] rows = new ListItem[NAMES.length];
+        private final TextView[] values = new TextView[NAMES.length];
+        private boolean shown;
+
+        Readings(Activity activity, net.kckern.daylight.shellkit.DaylightTheme t) {
+            list = new LinearLayout(activity);
+            list.setOrientation(LinearLayout.VERTICAL);
+            for (int i = 0; i < NAMES.length; i++) {
+                values[i] = t.text(activity, "", net.kckern.daylight.shellkit.DaylightTheme.Type.BODY, t.ink, true);
+                values[i].setFontFeatureSettings("tnum");
+                rows[i] = new ListItem(activity, t).passive().headline(NAMES[i]).trailing(values[i]);
+                rows[i].headlineStyle(net.kckern.daylight.shellkit.DaylightTheme.Type.BODY, false);
+                rows[i].headlineView().setTextColor(t.inkMuted);
+                list.addView(rows[i], new LinearLayout.LayoutParams(-1, -2));
+            }
+            list.setVisibility(View.GONE);
+        }
+
+        void show(String... value) {
+            for (int i = 0; i < rows.length; i++) {
+                values[i].setText(value[i]);
+                rows[i].describe(NAMES[i] + ", " + value[i]);
+            }
+            shown = true;
+            list.setVisibility(View.VISIBLE);
+        }
+
+        void clear() {
+            shown = false;
+            list.setVisibility(View.GONE);
+        }
+
+        boolean empty() { return !shown; }
     }
 
     @Override public boolean onOptionsItemSelected(android.view.MenuItem item) {

@@ -12,7 +12,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import net.kckern.daylight.api.PayloadPort;
+import net.kckern.daylight.shellkit.Buttons;
 import net.kckern.daylight.shellkit.DaylightTheme;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.LauncherCaptureShortcut;
 import net.kckern.daylight.shellkit.PayloadReady;
 import net.kckern.daylight.shellkit.ShellStart;
@@ -103,27 +107,32 @@ public class LinkActivity extends Activity {
         });
     }
 
-    /** The card along the bottom: what was tapped, that it is kept, and Cancel. */
+    /**
+     * The card along the bottom: what was tapped, that it is kept, and Cancel. The window
+     * class's margins around it, and on a tablet no wider than a sheet (640 dp), centred.
+     */
     private void showStarting(String what) {
         DaylightTheme t = DaylightTheme.of(this);
-        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
+        int margin = Space.px(this, WindowClass.of(this).marginDp());
         FrameLayout root = new FrameLayout(this);
         LinearLayout box = new LinearLayout(this);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(pad, pad, pad / 2, pad);
+        box.setPaddingRelative(Space.px(this, Space.L), Space.px(this, Space.S), Space.px(this, Space.XS), Space.px(this, Space.S));
+        box.setMinimumHeight(Space.px(this, 64));
         box.setBackground(t.round(t.surfaceVariant, DaylightTheme.Radius.LARGE));
-        box.setElevation(pad / 2f);
+        box.setElevation(Space.px(this, Space.S));
         TextView words = t.text(this, PayloadReady.STARTING + " · " + what, DaylightTheme.Type.BODY, t.ink, false);
         words.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         box.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView cancel = t.text(this, "Cancel", DaylightTheme.Type.LABEL, t.primary, true);
-        cancel.setPadding(pad, pad / 2, pad / 2, pad / 2);
-        cancel.setBackground(t.pressable(null));
+        TextView cancel = Buttons.text(this, "Cancel");
+        cancel.setTextColor(t.primary);
         cancel.setOnClickListener(v -> { cancelled = true; finish(); });
         box.addView(cancel);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        lp.setMargins(pad, pad, pad, pad * 2);
-        root.addView(box, lp);
+        MaxWidthFrame bounded = new MaxWidthFrame(this, WindowClass.SHEET_MAX_DP);
+        bounded.addView(box, new FrameLayout.LayoutParams(-1, -2));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(margin, margin, margin, Space.px(this, Space.XXL));
+        root.addView(bounded, lp);
         setContentView(root);
     }
 

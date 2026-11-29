@@ -18,6 +18,14 @@ public class LinkLabelTest {
         assertEquals("opening the link", LinkLabel.of("https://example.org/x"));
     }
 
+    /** A shortcut's key rides in the fragment: it is never part of the words on the card. */
+    @Test public void theKeyInTheFragmentIsNeverShown() {
+        assertEquals("Journal note", LinkLabel.of("daylight://action/journal-note#k=0123abcd"));
+        assertEquals("your shortcut", LinkLabel.of("daylight://action/#k=0123abcd"));
+        assertEquals("text note", LinkLabel.of("daylight://input/text#k=0123abcd"));
+        assertFalse(LinkLabel.of("daylight://bookmark/feed?x=1#k=0123abcd").contains("0123abcd"));
+    }
+
     @Test public void anythingElseIsYourTap() {
         assertEquals("your tap", LinkLabel.of("daylight://"));
         assertEquals("your tap", LinkLabel.of(null));

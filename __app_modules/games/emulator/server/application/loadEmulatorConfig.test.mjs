@@ -213,6 +213,15 @@ describe('loadEmulatorConfig', () => {
     expect(cfg.games[0].native).toEqual({ width: 160, height: 144 });
   });
 
+  it('defaults native resolution for the NES (256×240) and SNES (256×224) cores', () => {
+    const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => ([
+      { system: 'nes', manifest: { system: 'nes', core: { name: 'fceumm', ejs_core: 'nes' }, games: [{ id: 'bb', rom: 'bb.nes' }] } },
+      { system: 'snes', manifest: { system: 'snes', core: { name: 'snes9x', ejs_core: 'snes' }, games: [{ id: 'smk', rom: 'smk.smc' }] } },
+    ]) });
+    expect(cfg.games.find((g) => g.id === 'bb').native).toEqual({ width: 256, height: 240 });
+    expect(cfg.games.find((g) => g.id === 'smk').native).toEqual({ width: 256, height: 224 });
+  });
+
   it('auto-defaults native resolution to 240×160 for a per-game gba core', () => {
     const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => ([
       { system: 'gb', manifest: { system: 'gb', core: { ejs_core: 'gb' }, games: [

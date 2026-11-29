@@ -1,0 +1,164 @@
+# Game tablet (debloated SM-T590: RetroArch + Daylight)
+
+A Samsung Galaxy Tab A 10.5 (SM-T590, Android 10, **armeabi-v7a only**, Adreno 506,
+1920x1200) set up as a personal tablet with two apps: RetroArch, with our bezels and
+shaders, and the DaylightStation phone app (`devices/gametab.yml`). It has no Google,
+Samsung or Microsoft account, no Play Store and no camera app. Its address and ADB serial
+are in `CLAUDE.local.md`.
+
+Everything binary (ROMs, overlays, shaders, the final RetroArch config) lives on the media
+mount at `media/emulation/_retroarch-android/`. The repo holds the scripts, the package
+list and the two shader presets: `_extensions/game-tablet/`.
+
+## Debloat
+
+`_extensions/game-tablet/debloat/sm-t590-remove.txt` is the reviewed remove list, in three
+batches: user apps, Google, Samsung. `debloat.sh` applies or restores one batch:
+
+```bash
+L=_extensions/game-tablet/debloat/sm-t590-remove.txt
+bash _extensions/game-tablet/debloat/debloat.sh -s <serial> -l $L -b 1 --dry-run
+bash _extensions/game-tablet/debloat/debloat.sh -s <serial> -l $L -b 1
+bash _extensions/game-tablet/debloat/debloat.sh -s <serial> -l $L -b 1 --restore
+```
+
+The script uses `pm uninstall -k --user 0`, which is reversible. One package comes back
+with `adb shell cmd package install-existing <pkg>`. Reboot and smoke-check after each
+batch: launcher resumes, Settings opens, `logcat -b crash` has nothing new apart from the
+`init` SIGABRT lines this ROM prints at every boot.
+
+Remove the accounts in Settings **before** batch 2. ADB can't remove an account, and
+removing the Google account first is what turns off Factory Reset Protection. The Samsung
+account asks for its password, which is in 1Password.
+
+What stays on purpose: the framework and providers, the Samsung launcher, keyboard and
+Settings, Knox and emergency-mode pieces (removing them breaks Settings and the power
+menu), `com.sec.android.sdhms` (thermal), Google TTS and **WebView**. WebView no longer
+updates itself: sideload an armeabi-v7a `com.google.android.webview` APK when the app
+needs a newer one.
+
+**Camera.** The camera apps are uninstalled and the power-key camera gesture is off
+(`camera_double_tap_power_gesture_disabled 1`). Android won't let ADB revoke CAMERA from
+system-UID components, so that is as far as it goes without root. The Daylight app keeps
+`webview.allowCamera: false`. Note that `adb install -g` grants every runtime permission,
+camera included: revoke CAMERA again after installing that way.
+
+## RetroArch
+
+**Use libretro's 32-bit build (`com.retroarch.ra32`) from the buildbot, not the Play Store
+one.** The Play build targets SDK 36 and can't be granted storage access, so it can't read
+`/sdcard/RetroArch` or `/sdcard/Games`. Install with
+`adb install -g RetroArch_ra32.apk` (`buildbot.libretro.com/stable/<version>/android/`).
+
+**Cores** go into RetroArch's private folder, which ADB can't write, so they come from
+the in-app **Online Updater → Core Downloader**: FCEUmm, Snes9x (the plain "Snes9x", not
+2002/2005/2010), Genesis Plus GX (not "Wide"), Gambatte, mGBA. RetroArch's search box
+garbles typed capitals, so search in lower case.
+
+**Video driver is `gl`, with GLSL shaders.** Measured on this tablet:
+
+| Shader | Driver | Result |
+|---|---|---|
+| any slang preset (crt-geom-deluxe, crt-geom, gameboy) | vulkan | picture renders black |
+| crt-geom | gl | core runs at ~9 fps |
+| crt-geom-mini | gl | ~42 fps, colours wrong |
+| crt-pi with `CURVATURE` defined | gl | 60 fps |
+| gameboy (Harlequin, all passes at viewport) | gl | ~37 fps |
+| gameboy, passes 0-3 at 3x source | gl | 60 fps |
+
+**The on-screen FPS readout is not game speed.** It counts screen refreshes. Measure with
+the frame counter instead (`framecount_show = "true"`): read it twice, 10 s apart. Full
+speed is about 600 frames. Sonic showed "FPS: 60.00" while its frame counter advanced 9
+frames a second.
+
+The presets are `_extensions/game-tablet/retroarch/presets/`:
+- `crt.glslp`: NES, SNES, Genesis. crt-pi with curvature, standing in for the Shield's
+  crt-geom-deluxe.
+- `gameboy.glslp`: Game Boy, Color, Advance. The Shield's preset (Harlequin dot matrix,
+  gbp palette, paper background, `color_toggle 1`, `response_time 0.33`) on our GLSL port
+  from `media/vendor/shaders/gameboy/` (libretro's GLSL pack is the older v1.0 without
+  `color_toggle`), with the first four passes at 3x the LCD.
+
+**Bezels** are the Shield's overlay borders. On RetroArch 1.22 Android a full-screen overlay
+is stretched to the screen (it does not keep 16:9), and `custom_viewport_x/_y` are offsets
+from where a viewport of that size would sit centred, not corner positions.
+`retroarch/viewport.mjs` turns each console manifest's `presentation.screen` hole into
+those numbers, and `overrides.mjs` writes each core's override and preset:
+
+```bash
+DAYLIGHT_BASE_PATH=... node _extensions/game-tablet/retroarch/overrides.mjs \
+  "$DAYLIGHT_BASE_PATH/media/emulation/_retroarch-android" <outDir> 1920 1200
+# push <outDir>/<Core>/<Core>.cfg and .glslp to /sdcard/RetroArch/config/<Core>/
+```
+
+The global settings that matter in `Android/data/com.retroarch.ra32/files/retroarch.cfg`:
+`video_driver "gl"`, `rgui_config_directory "/storage/emulated/0/RetroArch/config"`,
+`auto_overrides_enable "true"`, `auto_shaders_enable "true"`, overlay enabled. Edit it only
+while RetroArch is stopped (`am force-stop`), because it saves its config on exit.
+
+**Playlists** are written directly, one `.lpl` per system with the core path set, instead
+of scanning (scans need databases and get the core wrong). ROMs live in
+`/sdcard/Games/{NES,SNES,Genesis,GB,GBA}`, and battery saves in `/sdcard/RetroArch/saves`.
+
+**Launching a game from outside** (an intent with extras):
+
+```bash
+adb shell am start -n com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture \
+  -e ROM "'/storage/emulated/0/Games/GB/<rom>.gb'" \
+  -e LIBRETRO /data/user/0/com.retroarch.ra32/cores/gambatte_libretro_android.so \
+  -e CONFIGFILE /storage/emulated/0/Android/data/com.retroarch.ra32/files/retroarch.cfg
+```
+
+The network command port (`network_cmd_enable`) does not open in this build.
+
+**Game icons on the home screen.** The Daylight app makes them, from its Games tab: it
+lists the household's game library (the web arcade's, `GET /api/v1/emulator/library`) on
+the systems RetroArch has a core for here (NES, SNES, Genesis, Game Boy, Game Boy Color,
+Game Boy Advance), with covers. Tap **+** on a game: the app downloads the ROM and the cover
+from home into `Android/data/<app package>/files/roms/` and `files/boxart/`, then Android's
+Add dialog asks; tap **Add**. The icon has the box art and starts RetroArch on the game.
+A downloaded game whose icon was removed or never added shows as Downloaded; a tap asks
+again. Touch and hold a row for Play now and Remove from this tablet (which deletes the ROM
+and cover; battery saves in `/sdcard/RetroArch/saves` stay). No adb is needed. A game added
+to the library at home shows in the tab the next time it is opened.
+
+The older form still works: a `game:<system>:<rom file>` line in `devices/gametab.yml`
+(`RetroArchGame.java`: system to `/sdcard/Games` folder and core) is listed in its system
+as "Set up on this tablet", with its icon art from `files/boxart/<action id>.jpg`, which
+adb can write. Sonic is one (`actions.15`), so the library's own Sonic the Hedgehog is
+listed beside it and could be downloaded as a second copy: the line has no library id to
+match it by.
+
+**Switching games.** RetroArch runs one game per process and cannot swap it: started on
+a second game while the first is open, it stays on its splash screen (the old activity
+never finishes). A game icon therefore lands in the app's `GameLaunchActivity` (no window),
+which ends RetroArch in the background first and then starts the game; the battery save
+is at most `autosave_interval` (10 s) old. Tapping the icon of the game that is already
+open brings it back where it was left. To check a start: `adb logcat | grep "RetroArch: \[ENV\] Auto-start"`
+names the ROM, and `Killing <pid>:com.retroarch.ra32 ... kill background` the game it ended.
+
+Changing the actions changes payload code paths only when the APK's `shell.versionCode` is
+raised: the app re-extracts its baked payload only on a new version code, so an install at the
+same version keeps running the old payload.
+
+**Web games are not used here.** The web arcade in the app's WebView ran Sonic at 11 fps with
+its CRT shader and 27 fps without (frame counter over DevTools); RetroArch holds 60.
+
+**Controllers.** RetroArch's own profile folder is private, so it reads libretro's Android
+profiles from `/sdcard/RetroArch/autoconfig/android/`
+(`joypad_autoconfig_dir = "/storage/emulated/0/RetroArch/autoconfig"`). The paired 8BitDo
+reports itself as "8Bitdo SN30 Pro", matched by `8Bitdo_Pro_SN30_BT.cfg`. Copies are in
+`tablet-final/autoconfig/`.
+
+**Rebuilding from scratch:** `media/emulation/_retroarch-android/tablet-final/` holds the
+working `config/`, `playlists/`, `retroarch.cfg`, `shaders_glsl/` and `shaders_daylight/`,
+as they were on the tablet. Push them back to the same paths after installing ra32 and
+downloading the cores.
+
+## Daylight app
+
+`_extensions/daylight-android/devices/gametab.yml` is the phone's build without the car
+capabilities and without camera or location actions: a personal device, `control.bind: none`,
+no lockdown. Build and install as in `__docs/reference/android/phone.md`. The backend
+accepts its Play on, Keep and quick inputs only once `gametab` is listed in the household
+devices file, with `content_control.provider: phone-inbox` like the phone.

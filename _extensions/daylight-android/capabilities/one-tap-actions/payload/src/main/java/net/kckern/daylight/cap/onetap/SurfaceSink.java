@@ -33,4 +33,10 @@ interface SurfaceSink {
 
     /** Correlates a phone setup handoff separately from the media library's recording token. */
     void pinFromSetup(Action action, String uri, String requestId);
+
+    /** This app's external files folder, where downloaded games are kept and RetroArch reads them; null when there is none. */
+    default java.io.File gameFilesDir() { return null; }
+
+    /** Start a game: action's emulator. Throw UnsupportedException when it is not installed. */
+    default void launch(Action game) { throw new net.kckern.daylight.core.UnsupportedException("games are not available here"); }
 }

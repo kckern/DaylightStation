@@ -1,7 +1,10 @@
 package net.kckern.daylight.cap.quickinput.shell;
 
+import net.kckern.daylight.shellkit.AdaptiveSheet;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Radius;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -69,13 +72,15 @@ public class TextInputActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         owner = getIntent().getStringExtra(CaptureScope.EXTRA);
-        if (savedInstanceState != null && CaptureScope.valid(owner) && CaptureScope.current() == null) {
-            deferredState = savedInstanceState;
-            TextView checking = new TextView(this);
-            checking.setText(net.kckern.daylight.api.PayloadPort.named(MemoFiles.PORT).ready()
+        if (CaptureScope.valid(owner) && CaptureScope.current() == null) {
+            // Recreated, or opened from a shortcut while Daylight cold-starts: wait for the
+            // account to be confirmed (onResume). A fresh launch defers an empty state.
+            deferredState = savedInstanceState != null ? savedInstanceState : new Bundle();
+            TextView checking = CaptureUi.checking(this, net.kckern.daylight.api.PayloadPort.named(MemoFiles.PORT).ready()
                     ? CaptureScopeWait.CHECKING : net.kckern.daylight.shellkit.PayloadReady.STARTING);
             checkingLine = checking;
             setContentView(checking);
+            present();
         } else {
             open(getIntent(), savedInstanceState);
         }
@@ -102,7 +107,7 @@ public class TextInputActivity extends Activity {
         bindingWait.await(this, owner, () -> {
             Bundle selected = deferredState;
             deferredState = null;
-            open(getIntent(), selected);
+            open(getIntent(), selected == null || selected.isEmpty() ? null : selected);
         }, () -> bindingWait.hold(this, "Your text", this::awaitRestore), checkingLine);
     }
 
@@ -175,7 +180,6 @@ public class TextInputActivity extends Activity {
         setTitle(label);
         build();
         setBusy(true);
-        getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         String restoredId = state == null ? null : state.getString("draft");
         String restoredBody = state == null ? null : state.getString("text");
         TextDraft.Snapshot saved = restoredBody == null ? null
@@ -224,10 +228,9 @@ public class TextInputActivity extends Activity {
     private void build() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = CaptureUi.dp(this, 20);
-        layout.setPadding(pad, pad, pad, pad / 2);
+        int side = CaptureUi.dp(this, WindowClass.of(this).marginDp());
+        layout.setPadding(side, CaptureUi.dp(this, Space.XL), side, CaptureUi.dp(this, Space.S));
         DaylightTheme t = DaylightTheme.of(this);
-        layout.setBackgroundColor(t.background);
 
         TextView heading = CaptureUi.text(this, label, Type.HEADLINE, t.ink, true);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true); // API 28; the phone floor is 26
@@ -244,7 +247,7 @@ public class TextInputActivity extends Activity {
         t.style(field, Type.BODY, t.ink, false);
         field.setHintTextColor(t.inkMuted);
         field.setBackground(t.round(t.surface, Radius.MEDIUM));
-        field.setPadding(CaptureUi.dp(this, 16), CaptureUi.dp(this, 14), CaptureUi.dp(this, 16), CaptureUi.dp(this, 14));
+        field.setPadding(CaptureUi.dp(this, Space.L), CaptureUi.dp(this, Space.M), CaptureUi.dp(this, Space.L), CaptureUi.dp(this, Space.M));
         // The intake's limit, held as the text is typed: what does not fit is not taken.
         field.setFilters(new InputFilter[] { (source, start, end, into, dstart, dend) -> {
             int kept = TextDraft.utf8Length(into, 0, dstart) + TextDraft.utf8Length(into, dend, into.length());
@@ -261,23 +264,34 @@ public class TextInputActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fieldParams.topMargin = CaptureUi.dp(this, 12);
+        fieldParams.topMargin = CaptureUi.dp(this, Space.M);
         layout.addView(field, fieldParams);
+        counter.setPadding(0, CaptureUi.dp(this, Space.XS), 0, 0);
         layout.addView(counter);
 
-        // The point of the screen: one full-width filled Send at the bottom (D10). Back keeps
-        // the draft; Discard is a quiet link under it.
-        layout.addView(new android.view.View(this), new LinearLayout.LayoutParams(0, 0, 1));
+        // The point of the screen: one full-width filled Send at the bottom of the sheet (D10).
+        // Back keeps the draft; Discard is a quiet link under it. The sheet is as tall as its
+        // content, so Send sits under the field (no spacer pushing it to the window's bottom).
         send = CaptureUi.primary(this, "Send");
         send.setOnClickListener(v -> send());
         LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sendParams.topMargin = CaptureUi.dp(this, 12);
+        sendParams.topMargin = CaptureUi.dp(this, Space.L);
         layout.addView(send, sendParams);
         cancel = CaptureUi.link(this, "Discard draft");
         cancel.setOnClickListener(v -> confirmDiscard());
         layout.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(layout);
+        present();
         field.requestFocus();
+    }
+
+    /**
+     * The text screen's window in its window class's form (shell-kit AdaptiveSheet): a bottom
+     * sheet over the keyboard on a phone, a centred dialog on a wide screen, on the page color
+     * (the field is the surface on it).
+     */
+    private void present() {
+        AdaptiveSheet.presentActivity(this, DaylightTheme.of(this).background, false);
     }
 
     private void reportWriteFailure(IOException error) {

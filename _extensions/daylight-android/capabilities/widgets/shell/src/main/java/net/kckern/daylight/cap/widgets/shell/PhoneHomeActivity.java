@@ -22,12 +22,19 @@ import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 
 import net.kckern.daylight.api.PayloadPort;
+import net.kckern.daylight.shellkit.AdaptiveGrid;
+import net.kckern.daylight.shellkit.AdaptiveNav;
 import net.kckern.daylight.shellkit.DaylightTheme;
+import net.kckern.daylight.shellkit.ListItem;
+import net.kckern.daylight.shellkit.MaxWidthFrame;
+import net.kckern.daylight.shellkit.Motion;
+import net.kckern.daylight.shellkit.Shelf;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.DaylightTheme.Radius;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import net.kckern.daylight.shellkit.ShellStart;
@@ -53,7 +60,15 @@ public class PhoneHomeActivity extends Activity {
     private JSONArray pages = new JSONArray();
     private JSONArray configuredActions = new JSONArray();
     private LinearLayout column;
-    private LinearLayout buttonRow;
+    /**
+     * The grid the rows being added go into (design system: boxed choices, flat list items or
+     * game tiles flow into columns by the window's width); a section heading ends it.
+     */
+    private AdaptiveGrid grid;
+    private int gridKind;
+    private static final int GRID_BOXES = 1, GRID_LIST = 2, GRID_TILES = 3, GRID_COVERS = 4;
+    /** The window's size class (Material 3), read each time the home is drawn. */
+    private WindowClass wc = WindowClass.COMPACT;
     private LinearLayout placementPanel;
     private PlacementStore placements;
     private final List<View> setupRows = new ArrayList<>();
@@ -121,6 +136,8 @@ public class PhoneHomeActivity extends Activity {
             observingPlacement = true;
             placements.prefs.registerOnSharedPreferenceChangeListener(placementChanged);
             drawPlacement();
+            // Back from Home (an icon removed there) or from a game: each game's state is asked again.
+            if (tab == HomeSections.GAMES && pageHost != null) loadGames();
         }
     }
 
@@ -130,6 +147,7 @@ public class PhoneHomeActivity extends Activity {
         placements.prefs.unregisterOnSharedPreferenceChangeListener(placementChanged);
         timer.removeCallbacks(placementTimeout);
         timer.removeCallbacks(keptTick);
+        timer.removeCallbacks(gamePoll);
         net.kckern.daylight.shellkit.LiveDownloads.unlisten(liveRedraw);
         super.onStop();
     }
@@ -234,6 +252,8 @@ public class PhoneHomeActivity extends Activity {
     /** An answer for tab {@code which} came: that tab is redrawn when it is the one showing. */
     private void answered(int which) {
         if (launcherPicker) { rebuildPage(); return; }
+        // The bar shows Games only on a device with game actions, which this answer says.
+        if (which == HomeSections.CAPTURE && nav != null) fillTabs();
         if (playlistScreen == null && tab == which) rebuildPage();
     }
 
@@ -262,11 +282,22 @@ public class PhoneHomeActivity extends Activity {
                     @Override public boolean onFling(android.view.MotionEvent down, android.view.MotionEvent up, float vx, float vy) {
                         // A clear sideways flick on the tabs' page moves to the next or previous tab.
                         if (!tabsShown() || Math.abs(vx) < 900 || Math.abs(vx) < Math.abs(vy) * 1.8f) return false;
+                        // A flick along a shelf scrolls the shelf, not the tabs.
+                        if (inShelf(down)) return false;
                         // The neighbour in the bar's order (Play, Capture, Connect, Services).
-                        selectTab(HomeSections.step(tab, vx < 0 ? 1 : -1), vx < 0 ? 1 : -1);
+                        selectTab(HomeSections.step(tab, vx < 0 ? 1 : -1, gamesOnDevice()), vx < 0 ? 1 : -1);
                         return false;
                     }
                 });
+    }
+
+    /** The Continue shelf, whose sideways swipes are its own. */
+    private View shelfView;
+
+    private boolean inShelf(android.view.MotionEvent down) {
+        if (down == null || shelfView == null || !shelfView.isShown()) return false;
+        android.graphics.Rect r = new android.graphics.Rect();
+        return shelfView.getGlobalVisibleRect(r) && r.contains((int) down.getRawX(), (int) down.getRawY());
     }
 
     private boolean tabsShown() {
@@ -285,11 +316,12 @@ public class PhoneHomeActivity extends Activity {
 
     @Override protected void onRestoreInstanceState(Bundle state) {
         super.onRestoreInstanceState(state);
-        tab = HomeSections.restored(state.getInt("tab", HomeSections.first()));
+        tab = HomeSections.restored(state.getInt("tab", HomeSections.first()), gamesOnDevice());
         if (tabsShown()) draw();
     }
 
-    private LinearLayout tabs;
+    /** The bottom bar (a phone) or the navigation rail (a wider window). */
+    private AdaptiveNav nav;
     private android.widget.FrameLayout pageHost;
     private ScrollView page;
 
@@ -299,7 +331,7 @@ public class PhoneHomeActivity extends Activity {
         tab = next;
         fillTabs();
         fillTopBar();
-        if (tabs != null) tabs.announceForAccessibility(TABS[tab]);
+        if (nav != null) nav.view().announceForAccessibility(TABS[tab]);
         // A quick second swipe: drop whatever is still sliding out before starting the next.
         for (int i = pageHost.getChildCount() - 1; i >= 0; i--) {
             View child = pageHost.getChildAt(i);
@@ -311,51 +343,36 @@ public class PhoneHomeActivity extends Activity {
         ScrollView leaving = page;
         page = buildPage();
         pageHost.addView(page);
+        // Games is drawn from the last answer and asked again: a game placed or removed elsewhere shows.
+        if (tab == HomeSections.GAMES && gamesAnswer != null) loadGames();
         if (leaving == null || direction == 0) {
             if (leaving != null) pageHost.removeView(leaving);
             return;
         }
         // Both pages move: the old one out the way the finger went, the new one in behind it.
         int width = pageHost.getWidth() > 0 ? pageHost.getWidth() : getResources().getDisplayMetrics().widthPixels;
-        android.view.animation.Interpolator ease = new DecelerateInterpolator(1.6f);
+        android.view.animation.Interpolator ease = Motion.standard();
         page.setTranslationX(direction * width);
-        page.animate().translationX(0).setDuration(240).setInterpolator(ease).start();
-        leaving.animate().translationX(-direction * width).setDuration(240).setInterpolator(ease)
+        page.animate().translationX(0).setDuration(Motion.MOVE_MS).setInterpolator(ease).start();
+        leaving.animate().translationX(-direction * width).setDuration(Motion.MOVE_MS).setInterpolator(ease)
                 .withEndAction(() -> pageHost.removeView(leaving)).start();
     }
 
     /**
-     * The bottom navigation bar (design sweep D2, Material 3's NavigationBar built from plain
-     * views): Play, Capture, Connect, Services, each an icon and its name. The selected one is
-     * ink with a soft indicator behind its icon; the others are muted. No fills, no accent.
+     * The navigation (design sweep D2; design system 2026-11-28): Play, Capture, Connect,
+     * Services (and Games after Play on a device with games), each an icon and its name, as a
+     * bottom bar on a phone and a navigation rail from 600 dp up (shell-kit AdaptiveNav). The
+     * selected one is ink with a soft indicator behind its icon; the others are muted.
      */
     private void fillTabs() {
-        tabs.removeAllViews();
-        for (int section : HomeSections.ORDER) {
-            boolean selected = section == tab;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-            item.setPadding(0, dp(12), 0, dp(16));
-            android.widget.FrameLayout pill = new android.widget.FrameLayout(this);
-            if (selected) pill.setBackground(DaylightTheme.round(t.surfaceVariant, dp(16)));
-            ImageView icon = new ImageView(this);
-            icon.setImageResource(navIcon(section));
-            icon.setImageTintList(android.content.res.ColorStateList.valueOf(selected ? t.ink : t.inkMuted));
-            android.widget.FrameLayout.LayoutParams ilp = new android.widget.FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER);
-            pill.addView(icon, ilp);
-            item.addView(pill, new LinearLayout.LayoutParams(dp(64), dp(32)));
-            TextView name = t.text(this, TABS[section], Type.LABEL, selected ? t.ink : t.inkMuted, selected);
-            name.setGravity(Gravity.CENTER);
-            name.setPadding(0, dp(4), 0, 0);
-            item.addView(name);
-            item.setBackground(t.pressable(null));
-            item.setContentDescription(HomeSections.spoken(section, selected));
-            item.setSelected(selected);
-            item.setOnClickListener(v -> selectTab(section, HomeSections.position(section) > HomeSections.position(tab) ? 1 : -1));
-            net.kckern.daylight.shellkit.UiTelemetry.tag(item, "home.nav." + TABS[section].toLowerCase(java.util.Locale.ROOT));
-            tabs.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+        if (nav == null) return;
+        final boolean games = gamesOnDevice();
+        List<AdaptiveNav.Destination> destinations = new ArrayList<>();
+        for (int section : HomeSections.order(games)) {
+            destinations.add(new AdaptiveNav.Destination(section, TABS[section], navIcon(section)));
         }
+        nav.show(destinations, tab, d -> selectTab(d.key,
+                HomeSections.position(d.key, games) > HomeSections.position(tab, games) ? 1 : -1));
     }
 
     private static int navIcon(int section) {
@@ -363,6 +380,7 @@ public class PhoneHomeActivity extends Activity {
             case HomeSections.PLAY: return R.drawable.daylight_nav_play;
             case HomeSections.CAPTURE: return R.drawable.daylight_nav_capture;
             case HomeSections.CONNECT: return R.drawable.daylight_nav_connect;
+            case HomeSections.GAMES: return R.drawable.daylight_nav_games;
             default: return R.drawable.daylight_nav_services;
         }
     }
@@ -374,9 +392,10 @@ public class PhoneHomeActivity extends Activity {
         if (topBar == null) return;
         topBar.removeAllViews();
         TextView name = t.text(this, launcherPicker ? "Choose a shortcut" : TABS[tab], Type.TITLE, t.ink, true);
-        name.setAccessibilityHeading(true);
-        if (!launcherPicker) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) name.setAccessibilityHeading(true); // API 28; the phone floor is 26
+        if (!launcherPicker && (nav == null || !nav.rail())) {
             // The section's icon before its name (spec §13): the bottom bar's, 24 dp, muted.
+            // A rail shows the same icon right beside it, so with a rail the name stands alone.
             ImageView icon = new ImageView(this);
             icon.setImageResource(navIcon(tab));
             icon.setImageTintList(android.content.res.ColorStateList.valueOf(t.inkMuted));
@@ -400,34 +419,49 @@ public class PhoneHomeActivity extends Activity {
     }
 
     private void draw() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(t.background);
+        wc = WindowClass.of(this);
+        // The section's column: the top bar, the page, the mini player.
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundColor(t.background);
         // No "Daylight" header (design sweep D3): the top bar names the section and holds its actions.
         topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(16), dp(8), dp(4), dp(4));
-        topBar.setMinimumHeight(dp(56));
-        root.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+        topBar.setPaddingRelative(dp(wc.marginDp()), dp(Space.S), dp(Space.XS), dp(Space.XS));
+        topBar.setMinimumHeight(dp(64));
+        content.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+        nav = tabsShown() ? new AdaptiveNav(this, t, wc, "home.nav.") : null;
         fillTopBar();
-        tabs = null;
         pageHost = new android.widget.FrameLayout(this);
         pageHost.setBackgroundColor(t.background);
-        root.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
+        content.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
         if (!launcherPicker) {
             // The one mini player (shell-kit MiniPlayer), the same on every browse screen.
             if (mini == null) mini = net.kckern.daylight.shellkit.MiniPlayer.attach(this, "Home");
             View bar = mini.view();
             if (bar.getParent() instanceof ViewGroup) ((ViewGroup) bar.getParent()).removeView(bar);
-            root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+            content.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         }
-        if (tabsShown()) {
-            // The bottom navigation bar, under the mini player; it stays when the mini player slides away.
-            tabs = new LinearLayout(this);
-            tabs.setBackgroundColor(t.surface);
+        View root = content;
+        if (nav != null) {
             fillTabs();
-            root.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout frame = new LinearLayout(this);
+            frame.setBackgroundColor(t.background);
+            if (nav.rail()) {
+                // A rail down the start edge (600 dp and up), the section beside it.
+                frame.setOrientation(LinearLayout.HORIZONTAL);
+                frame.addView(nav.view(), new LinearLayout.LayoutParams(nav.railWidthPx(), -1));
+                frame.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
+            } else {
+                // The bottom bar, under the mini player; it stays when the mini player slides away.
+                frame.setOrientation(LinearLayout.VERTICAL);
+                frame.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+                frame.addView(nav.view(), new LinearLayout.LayoutParams(-1, -2));
+            }
+            root = frame;
         }
+        // The system's bar under a bottom bar takes its color; beside a rail, the page's.
+        getWindow().setNavigationBarColor(nav != null && !nav.rail() ? t.surfaceContainer : t.background);
         setContentView(root);
         page = buildPage();
         pageHost.addView(page);
@@ -438,15 +472,25 @@ public class PhoneHomeActivity extends Activity {
     /** One page: the section the selected tab names, in its own scrolling view. */
     private ScrollView buildPage() {
         setupRows.clear();
-        buttonRow = null;
+        grid = null;
+        shelfView = null;
         placementPanel = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(t.background);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(16), dp(8), dp(16), dp(16));
-        scroll.addView(column);
+        // Side margins by window class (16 dp on a phone, 24 dp wider); past 1440 dp the page
+        // stops widening and is centred.
+        int margin = dp(wc.marginDp());
+        column.setPadding(margin, dp(Space.XS), margin, dp(Space.XL));
+        // Shelves and flat lists reach into the margin (to the screen's edge on a phone).
+        column.setClipToPadding(false);
+        MaxWidthFrame bounded = new MaxWidthFrame(this, WindowClass.PAGE_MAX_DP + 2 * wc.marginDp());
+        bounded.addView(column, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        android.widget.FrameLayout centre = new android.widget.FrameLayout(this);
+        centre.addView(bounded, new android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
+        scroll.addView(centre);
         // Services and Capture wait for their own answer; Play and Connect draw from this phone at once.
         boolean needsPages = launcherPicker || tab == 0, needsActions = launcherPicker || tab == 1;
         if ((needsPages && !pagesLoaded) || (needsActions && !actionsLoaded)) {
@@ -464,7 +508,8 @@ public class PhoneHomeActivity extends Activity {
             placementPanel = new LinearLayout(this);
             placementPanel.setOrientation(LinearLayout.VERTICAL);
             placementPanel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            column.addView(placementPanel);
+            // A banner is read, not scanned: no wider than a readable line.
+            column.addView(readable(placementPanel));
         }
         if (launcherPicker) {
             // The launcher's shortcut chooser is short: two sections on one page, no tabs.
@@ -477,6 +522,7 @@ public class PhoneHomeActivity extends Activity {
         if (tab == 0) addServices();
         else if (tab == 1) addCapture();
         else if (tab == 2) addPlay();
+        else if (tab == HomeSections.GAMES) addGames();
         else addConnections();
         drawPlacement();
         return scroll;
@@ -571,7 +617,12 @@ public class PhoneHomeActivity extends Activity {
                 }
             }
             String shown = line;
-            runOnUiThread(() -> counts.setText(shown));
+            runOnUiThread(() -> {
+                counts.setText(shown);
+                if (counts.getParent() != null && counts.getParent().getParent() instanceof ListItem) {
+                    ((ListItem) counts.getParent().getParent()).describe("Capture status, " + shown);
+                }
+            });
         });
     }
 
@@ -601,6 +652,402 @@ public class PhoneHomeActivity extends Activity {
     }
 
 
+    // ── Games ─────────────────────────────────────────────────────────────────
+
+    private static final String GAMES_PORT = "phone-games";
+    /** The payload's last answer for the Games tab (the library and each game's state), or null. */
+    private JSONObject gamesAnswer;
+    private boolean gamesLoading, gamesRetryArmed;
+    private String gamesError;
+    /** Games whose download was started here: when one finishes, Android is asked to place it. */
+    private final java.util.Set<String> pinWhenDone = new java.util.HashSet<>();
+    /** Each game's row (its tag is the cue), for the download's progress without a redraw. */
+    private final java.util.Map<String, View> gameRows = new java.util.HashMap<>();
+    private final java.util.Map<String, TextView> gameLines = new java.util.HashMap<>();
+    private final java.util.Map<String, JSONObject> gameJobs = new java.util.HashMap<>();
+    private final Runnable gamePoll = this::pollGames;
+    private final java.util.Map<String, android.graphics.Bitmap> localCovers = new java.util.HashMap<>();
+
+    /** Asks the payload for the library; the tab draws the last answer meanwhile. */
+    private void loadGames() {
+        if (gamesLoading) return;
+        gamesLoading = true;
+        if (gamesAnswer == null) {
+            try {
+                String kept = getSharedPreferences("daylight.home", MODE_PRIVATE).getString("games", null);
+                if (kept != null) gamesAnswer = new JSONObject(kept);
+            } catch (Exception unreadable) { /* asked afresh */ }
+        }
+        call(GAMES_PORT, request("list").toString(), answer -> {
+            gamesLoading = false;
+            gamesError = null;
+            gamesAnswer = answer;
+            getSharedPreferences("daylight.home", MODE_PRIVATE).edit().putString("games", answer.toString()).apply();
+            takeJobs(answer.optJSONArray("jobs"));
+            if (tab == HomeSections.GAMES && playlistScreen == null) rebuildPage();
+            schedulePoll();
+        }, message -> {
+            gamesLoading = false;
+            gamesError = message;
+            if (tab == HomeSections.GAMES && playlistScreen == null) rebuildPage();
+            if (net.kckern.daylight.shellkit.PayloadReady.STARTING.equals(message)) retryGamesWhenAttached();
+        });
+    }
+
+    /** Daylight was still starting: the list is asked again the moment it is up. One wait at a time. */
+    private void retryGamesWhenAttached() {
+        if (gamesRetryArmed) return;
+        gamesRetryArmed = true;
+        new Thread(() -> {
+            boolean attached = PayloadPort.named(GAMES_PORT).awaitReady(10 * 60_000L);
+            runOnUiThread(() -> {
+                gamesRetryArmed = false;
+                if (attached && !isDestroyed() && !isFinishing()) loadGames();
+            });
+        }, "Daylight-games-retry").start();
+    }
+
+    /**
+     * The Games tab: the household's game library on the systems RetroArch here can start,
+     * grouped by system, each with its cover. A game on the home screen has ✓; a downloaded
+     * one is placed again with a tap; any other downloads with + and is then placed, with
+     * Android's own Add dialog as the confirmation. The game: lines of the device's settings
+     * are listed in their system too. A long press offers Play now and Remove.
+     */
+    private void addGames() {
+        gameLines.clear();
+        gameRows.clear();
+        if (gamesAnswer == null) {
+            if (!gamesLoading && gamesError == null) loadGames();
+            if (gamesAnswer == null && gamesError == null) {
+                column.addView(label("Loading games…", Type.BODY, t.ink));
+                return;
+            }
+        }
+        if (gamesAnswer == null) {
+            column.addView(label(gamesError, Type.BODY, t.ink));
+            if (net.kckern.daylight.shellkit.PayloadReady.STARTING.equals(gamesError)) {
+                column.addView(label("The games show here once it has started.", Type.LABEL, t.inkMuted));
+            } else {
+                row("Try again", "Try again", "open", "›", () -> { gamesError = null; loadGames(); rebuildPage(); });
+            }
+            return;
+        }
+        String offline = gamesAnswer.optString("offline", "");
+        if (!offline.isEmpty()) {
+            // The last list kept: downloaded games still play; new ones wait for home.
+            column.addView(label(offline + ". This is the list from the last time home answered; "
+                    + "downloaded games still play.", Type.LABEL, t.inkMuted));
+            row("Try again", "Try again", "open", "›", this::loadGames);
+        }
+        // System, in the payload's order, to its rows.
+        java.util.LinkedHashMap<String, List<JSONObject>> bySystem = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> systemNames = new java.util.HashMap<>();
+        for (String key : new String[] { "games", "configured" }) {
+            JSONArray list = gamesAnswer.optJSONArray(key);
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject g = list.optJSONObject(i);
+                if (g == null) continue;
+                String system = g.optString("system");
+                if (!bySystem.containsKey(system)) bySystem.put(system, new ArrayList<>());
+                bySystem.get(system).add(g);
+                systemNames.put(system, g.optString("systemLabel", system));
+            }
+        }
+        if (bySystem.isEmpty()) {
+            column.addView(label("Home's game library has no games for this tablet's systems yet.", Type.BODY, t.ink));
+            return;
+        }
+        for (java.util.Map.Entry<String, List<JSONObject>> group : bySystem.entrySet()) {
+            section(systemNames.get(group.getKey()));
+            List<JSONObject> rows = new ArrayList<>(group.getValue());
+            // On the home screen first, then downloaded, then the rest of the library.
+            java.util.Collections.sort(rows, (a, b) -> gameRank(a) - gameRank(b));
+            for (JSONObject g : rows) gameTile(g);
+        }
+        TextView foot = label("Games play in RetroArch. A downloaded game stays on this tablet until you remove it: "
+                + "touch and hold it.", Type.LABEL, t.inkMuted);
+        foot.setPadding(0, dp(Space.XL), 0, 0);
+        column.addView(foot);
+    }
+
+    private static int gameRank(JSONObject g) {
+        switch (g.optString("state")) {
+            case "home": return 0;
+            case "downloaded": case "set-up": return 1;
+            default: return 2;
+        }
+    }
+
+    /**
+     * One game as a tile in the system's grid (shell-kit AdaptiveGrid: two across a phone, five
+     * on the tablet): the box art whole in a frame of the system's box shape (fitted, never cropped or stretched),
+     * the title and what a tap does under it, the ✓, › or + in the art's corner. Its tag is the
+     * cue and its line is kept, so a download's progress updates it in place.
+     */
+    private void gameTile(JSONObject g) {
+        final String id = g.optString("id");
+        final String title = g.optString("title", g.optString("label"));
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(Space.S), dp(Space.S), dp(Space.S), dp(Space.M));
+        tile.setBackground(t.pressable(t.round(t.surface, Radius.MEDIUM)));
+        tile.setFocusable(true);
+        tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(Button.class.getName());
+            }
+        });
+        // A frame the width of the tile in the system's box shape (the library's coverAspect:
+        // a Super Nintendo box is wide, a Genesis box tall), so every tile of a system is the
+        // same height and the cover fills it; FIT_CENTER keeps an odd one whole, never cropped.
+        final double boxAspect = Math.max(0.6, Math.min(1.6, g.optDouble("coverAspect", 1.0)));
+        android.widget.FrameLayout art = new android.widget.FrameLayout(this) {
+            @Override protected void onMeasure(int w, int h) {
+                int width = View.MeasureSpec.getSize(w);
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec((int) Math.round(width / boxAspect), View.MeasureSpec.EXACTLY));
+            }
+        };
+        ImageView cover = new ImageView(this);
+        cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        art.addView(cover, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        TextView cue = PlaylistPicker.glyph(this, "", 20, t.ink);
+        cue.setGravity(Gravity.CENTER);
+        cue.setBackground(DaylightTheme.round(t.surfaceVariant, dp(16)));
+        cue.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        android.widget.FrameLayout.LayoutParams cp = new android.widget.FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP | Gravity.END);
+        art.addView(cue, cp);
+        tile.addView(art, new LinearLayout.LayoutParams(-1, -2));
+        String artPath = g.optString("art", "");
+        if (!artPath.isEmpty()) loadLocalCover(cover, artPath);
+        else loadCover(cover, g.optString("cover", ""));
+        TextView name = t.text(this, title, Type.BODY, t.ink, true);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(dp(Space.XS), dp(Space.S), dp(Space.XS), 0);
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tile.addView(name);
+        TextView line = label("", Type.LABEL, t.inkMuted);
+        line.setMaxLines(2);
+        line.setPadding(dp(Space.XS), 0, dp(Space.XS), 0);
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tile.addView(line);
+        tile.setTag(cue);
+        gameRows.put(id, tile);
+        gameLines.put(id, line);
+        describeGame(g, line, cue, tile);
+        tile.setOnClickListener(v -> tapGame(g));
+        tile.setOnLongClickListener(v -> { gameSheet(g); return true; });
+        net.kckern.daylight.shellkit.UiTelemetry.tag(tile, "games.tile");
+        gridFor(GRID_TILES).addItem(tile);
+        if (placementPanel != null) setupRows.add(tile);
+    }
+
+    /**
+     * The tile's line and cue for a game's state and its download, if one runs: the short
+     * wording a tile has room for, the full one for TalkBack.
+     */
+    private void describeGame(JSONObject g, TextView line, TextView cue, View row) {
+        String id = g.optString("id");
+        String state = g.optString("state");
+        JSONObject job = gameJobs.get(id);
+        String jobState = job == null ? "" : job.optString("state");
+        String text, glyph;
+        if ("waiting".equals(jobState) || "downloading".equals(jobState)) {
+            long bytes = job.optLong("bytes"), total = job.optLong("total", -1);
+            text = total > 0 ? "Downloading… " + Math.min(100, bytes * 100 / total) + "%"
+                    : bytes > 0 ? "Downloading… " + (bytes / 1024) + " KB" : "Downloading…";
+            glyph = "⋯";
+        } else if ("failed".equals(jobState) && "available".equals(state)) {
+            text = "Didn't download: " + job.optString("error", "something went wrong") + ". Tap to try again.";
+            glyph = "+";
+        } else if ("home".equals(state)) {
+            text = "On your home screen";
+            glyph = "✓";
+        } else if ("downloaded".equals(state)) {
+            text = "Downloaded · tap to put it on your home screen";
+            glyph = "›";
+        } else if ("set-up".equals(state)) {
+            text = "Set up on this tablet · tap to put it on your home screen";
+            glyph = "›";
+        } else {
+            text = "Tap to download and put it on your home screen";
+            glyph = "+";
+        }
+        String spoken = text;
+        line.setText(shortGameLine(text));
+        cue.setText(glyph);
+        row.setContentDescription(g.optString("title", g.optString("label")) + ", " + spoken);
+    }
+
+    /** A tile's line: the state without the instruction (the tile itself is the button). */
+    private static String shortGameLine(String text) {
+        if (text.startsWith("Tap to download")) return "Tap to add";
+        if (text.startsWith("Downloaded")) return "Downloaded";
+        if (text.startsWith("Set up on this tablet")) return "On this tablet";
+        return text;
+    }
+
+    private boolean downloading(String id) {
+        JSONObject job = gameJobs.get(id);
+        String s = job == null ? "" : job.optString("state");
+        return "waiting".equals(s) || "downloading".equals(s);
+    }
+
+    private void tapGame(JSONObject g) {
+        String id = g.optString("id");
+        String label = g.optString("label", g.optString("title"));
+        if (downloading(id)) { toast("Still downloading " + label + "…"); return; }
+        switch (g.optString("state")) {
+            case "home": gameSheet(g); return;
+            case "downloaded": case "set-up": confirmShortcut(id, label); return;
+            default: downloadGame(g);
+        }
+    }
+
+    /** Starts the download; when it is done (and this screen still shows), Android is asked to place it. */
+    private void downloadGame(JSONObject g) {
+        String id = g.optString("id");
+        pinWhenDone.add(id);
+        JSONObject job = new JSONObject();
+        try { job.put("id", id).put("state", "waiting"); } catch (org.json.JSONException impossible) { return; }
+        gameJobs.put(id, job);
+        redrawGameLine(id);
+        call(GAMES_PORT, request("add", "system", g.optString("system"), "gameId", g.optString("gameId")).toString(),
+                started -> schedulePoll(),
+                message -> {
+                    pinWhenDone.remove(id);
+                    gameJobs.remove(id);
+                    redrawGameLine(id);
+                    toast(message);
+                });
+    }
+
+    /** What else there is to do with a game: play it now, place it, or remove it from the tablet. */
+    private void gameSheet(JSONObject g) {
+        String id = g.optString("id");
+        String label = g.optString("label", g.optString("title"));
+        String state = g.optString("state");
+        if ("available".equals(state)) { tapGame(g); return; }
+        Sheet sheet = new Sheet(this).heading(g.optString("title", label),
+                "home".equals(state) ? "On your home screen" : "set-up".equals(state) ? "Set up on this tablet" : "Downloaded");
+        sheet.button("Play now", Sheet.Style.PRIMARY, () -> call(GAMES_PORT, request("play", "id", id).toString(), r -> { }));
+        if ("home".equals(state)) {
+            sheet.note("To take it off Home, touch and hold its icon and choose Remove.");
+        } else {
+            sheet.button("Put on home screen", Sheet.Style.TONAL, () -> confirmShortcut(id, label));
+        }
+        if (!"set-up".equals(state)) {
+            sheet.button("Remove from this tablet", Sheet.Style.DANGER, () -> new Sheet(this)
+                    .heading("Remove " + label + "?", "")
+                    .note("Its file and cover are deleted from this tablet and its home screen icon stops working. "
+                            + "It stays in home's library, so it can be downloaded again.")
+                    .button("Remove", Sheet.Style.DANGER, () -> call(GAMES_PORT, request("remove", "id", id).toString(),
+                            removed -> { toast(label + " was removed from this tablet"); loadGames(); }))
+                    .button("Keep it", Sheet.Style.TONAL, () -> { })
+                    .show());
+        }
+        sheet.show();
+    }
+
+    /** Polls the downloads while any runs and this screen is up; a finished one is placed. */
+    private void schedulePoll() {
+        timer.removeCallbacks(gamePoll);
+        boolean running = false;
+        for (String id : gameJobs.keySet()) running |= downloading(id);
+        if (running && observingPlacement) timer.postDelayed(gamePoll, 600);
+    }
+
+    private void pollGames() {
+        call(GAMES_PORT, request("status").toString(), answer -> {
+            List<String> finished = takeJobs(answer.optJSONArray("jobs"));
+            for (String id : new ArrayList<>(gameLines.keySet())) redrawGameLine(id);
+            if (!finished.isEmpty()) loadGames();
+            schedulePoll();
+        }, message -> schedulePoll());
+    }
+
+    /** Records the payload's jobs; answers the ids whose download finished since the last answer. */
+    private List<String> takeJobs(JSONArray jobs) {
+        List<String> finished = new ArrayList<>();
+        for (int i = 0; jobs != null && i < jobs.length(); i++) {
+            JSONObject job = jobs.optJSONObject(i);
+            if (job == null) continue;
+            String id = job.optString("id");
+            boolean was = downloading(id);
+            gameJobs.put(id, job);
+            String now = job.optString("state");
+            if (!was || !("done".equals(now) || "failed".equals(now))) continue;
+            finished.add(id);
+            if ("done".equals(now) && pinWhenDone.remove(id)) {
+                // Android's own dialog asks; the row shows ✓ once it is placed.
+                if (observingPlacement) confirmShortcut(id, job.optString("label"));
+            } else if ("failed".equals(now)) {
+                pinWhenDone.remove(id);
+                toast(job.optString("label") + " didn't download: " + job.optString("error"));
+            }
+        }
+        return finished;
+    }
+
+    private void redrawGameLine(String id) {
+        View row = gameRows.get(id);
+        TextView line = gameLines.get(id);
+        JSONObject g = gamesAnswer == null ? null : findGame(id);
+        if (row != null && line != null && g != null && row.getTag() instanceof TextView) {
+            describeGame(g, line, (TextView) row.getTag(), row);
+        }
+    }
+
+    private JSONObject findGame(String id) {
+        for (String key : new String[] { "games", "configured" }) {
+            JSONArray list = gamesAnswer.optJSONArray(key);
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject g = list.optJSONObject(i);
+                if (g != null && id.equals(g.optString("id"))) return g;
+            }
+        }
+        return null;
+    }
+
+    /** A downloaded game's cover, from this app's own files folder, decoded off the main thread. */
+    private void loadLocalCover(ImageView into, String path) {
+        into.setTag(path);
+        android.graphics.Bitmap hit = localCovers.get(path);
+        if (hit != null) { into.setImageBitmap(hit); return; }
+        artworkWorker.execute(() -> {
+            android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(path, bounds);
+            android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / (opts.inSampleSize * 2) >= 240) opts.inSampleSize *= 2;
+            android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(path, opts);
+            if (b == null) return;
+            runOnUiThread(() -> {
+                localCovers.put(path, b);
+                if (!isDestroyed() && path.equals(into.getTag())) into.setImageBitmap(b);
+            });
+        });
+    }
+
+    /** Whether this device has game actions: this run's answer, else the last one kept. */
+    private boolean gamesOnDevice() {
+        JSONArray actions = configuredActions;
+        if (actions.length() == 0) {
+            try {
+                actions = new JSONArray(getSharedPreferences("daylight.home", MODE_PRIVATE).getString("actions", "[]"));
+            } catch (Exception unreadable) { return false; }
+        }
+        for (int i = 0; i < actions.length(); i++) {
+            JSONObject a = actions.optJSONObject(i);
+            if (a != null && "GAME".equals(a.optString("kind"))) return true;
+        }
+        return false;
+    }
+
     private static final String BROWSE = "net.kckern.daylight.cap.mediaservice.shell.BrowseActivity";
 
     /** The search field at the top of the Play tab: a fixed-height box that opens the search. */
@@ -619,7 +1066,11 @@ public class PhoneHomeActivity extends Activity {
         if (player) {
             LinearLayout continuing = new LinearLayout(this);
             continuing.setOrientation(LinearLayout.VERTICAL);
-            column.addView(continuing);
+            // Edge to edge: the shelf scrolls to the screen's edges and insets its own content.
+            LinearLayout.LayoutParams edge = new LinearLayout.LayoutParams(-1, -2);
+            edge.setMarginStart(-dp(wc.marginDp()));
+            edge.setMarginEnd(-dp(wc.marginDp()));
+            column.addView(continuing, edge);
             continueBox = continuing;
             loadContinue(continuing);
             // Continue watching: films and episodes, under Continue listening (never in it).
@@ -676,7 +1127,9 @@ public class PhoneHomeActivity extends Activity {
     private void addKept() {
         keptBox = new LinearLayout(this);
         keptBox.setOrientation(LinearLayout.VERTICAL);
-        column.addView(keptBox);
+        grid = null;
+        // A list of downloads with their progress: no wider than a readable line on a tablet.
+        column.addView(readable(keptBox));
         keptHead = null;
         keptShown = null;
         fillKept();
@@ -696,7 +1149,7 @@ public class PhoneHomeActivity extends Activity {
      */
     private void fillKept() {
         timer.removeCallbacks(keptTick);
-        if (keptBox == null || keptBox.getParent() == null || isFinishing()) return;
+        if (keptBox == null || !onPage(keptBox) || isFinishing()) return;
         java.util.List<JSONObject> index = net.kckern.daylight.shellkit.KeptIndex.read(getFilesDir());
         long cap = net.kckern.daylight.shellkit.KeptIndex.capMb(getFilesDir());
         long used = net.kckern.daylight.shellkit.KeptIndex.usedBytes(index);
@@ -1072,45 +1525,75 @@ public class PhoneHomeActivity extends Activity {
 
     private void fillContinue(LinearLayout into, String json, boolean offline) {
         into.removeAllViews();
+        shelfView = null;
         org.json.JSONArray items;
         try { items = json == null || json.isEmpty() ? new org.json.JSONArray() : new org.json.JSONArray(json); }
         catch (Exception unreadable) { return; }
         if (items.length() == 0) return;
-        TextView heading = label("Continue listening", Type.TITLE, t.ink);
-        heading.setPadding(0, dp(10), 0, dp(4));
-        into.addView(heading);
+        List<View> cards = new ArrayList<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null) cards.add(continueCard(item));
+        }
+        // A shelf (shell-kit Shelf): one row of covers that swipes sideways, so Continue never
+        // takes the whole tab; "Show all" lays every card out in place when they do not all fit.
+        Shelf shelf = new Shelf(this, t, "Continue listening");
+        int cardDp = continueCardDp();
+        int fit = Shelf.fits(wc.contentDp(getResources().getConfiguration().screenWidthDp), cardDp, wc.gutterDp());
+        if (cards.size() > fit || continueExpanded) {
+            shelf.action(continueExpanded ? "Show fewer" : "Show all " + cards.size(), "play.continue.more", () -> {
+                continueExpanded = !continueExpanded;
+                net.kckern.daylight.shellkit.UiTelemetry.event("Home", "continue.show_all", new JSONObject(java.util.Map.of("open", continueExpanded)));
+                fillContinue(into, json, offline);
+            });
+        }
+        shelf.items(cards, cardDp).expand(continueExpanded).edgeToEdge(wc.marginDp());
         // Older entries (from before listened time was counted) are not guessed: a one-time
         // row offers to review them; once opened it does not come back (§13).
         android.content.SharedPreferences cache = getSharedPreferences("daylight.home", MODE_PRIVATE);
         int review = cache.getInt("continueReview", 0);
-        if (!offline && review > 0 && !cache.getBoolean("continueReviewOpened", false)) into.addView(reviewRow(review));
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-            if (item != null) into.addView(continueCard(item));
-        }
+        if (!offline && review > 0 && !cache.getBoolean("continueReviewOpened", false)) shelf.addView(reviewRow(review), 1);
+        into.addView(shelf);
+        if (!continueExpanded) shelfView = shelf;
     }
 
+    /** A Continue card's width in the shelf: about two and a half across a phone, more on a tablet. */
+    private int continueCardDp() { return wc == WindowClass.COMPACT ? 148 : 176; }
+
+    private boolean continueExpanded;
+
+    /**
+     * One book or talk in the Continue shelf (design system): its cover large, how far in as a
+     * thin bar under it, the title and the by-line with what is left. A tap resumes it here.
+     */
     private View continueCard(JSONObject item) {
         long played = item.optLong("playhead"), duration = item.optLong("duration");
         String title = item.optString("title"), sub = item.optString("subtitle");
-        // A flat row (design sweep D4): cover, title, by-line, progress line; no box around it.
         LinearLayout card = new LinearLayout(this);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setMinimumHeight(dp(72));
-        card.setPadding(0, dp(8), 0, dp(8));
-        card.setBackground(t.pressable(null));
-        ImageView cover = new ImageView(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(0, 0, 0, dp(Space.S));
+        card.setBackground(t.pressable(t.round(0x00000000, Radius.MEDIUM)));
+        AspectCover cover = new AspectCover(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        net.kckern.daylight.shellkit.CoverGlyph.behind(cover, t, net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK, dp(56), t.radius(Radius.SMALL));
-        card.addView(cover, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        net.kckern.daylight.shellkit.CoverGlyph.behind(cover, t, net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK, dp(continueCardDp()), t.radius(Radius.MEDIUM));
+        card.addView(cover, new LinearLayout.LayoutParams(-1, -2));
         loadCover(cover, item.optString("art"));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(12), 0, 0, 0);
+        // How far in: a thin bar under the cover, as every audiobook player shows it.
+        android.widget.FrameLayout bar = new android.widget.FrameLayout(this);
+        bar.setBackground(DaylightTheme.round(t.outline, dp(2)));
+        View fill = new View(this);
+        fill.setBackground(DaylightTheme.round(t.primary, dp(2)));
+        fill.setPivotX(0);
+        fill.setScaleX(duration > 0 ? Math.min(1f, played / (float) duration) : 0f);
+        bar.addView(fill, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(4));
+        barLp.topMargin = dp(Space.S);
+        card.addView(bar, barLp);
         TextView name = t.listTitle(this, title);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(name);
+        name.setPadding(0, dp(Space.S), 0, 0);
+        card.addView(name);
         String left = ContinueRow.progress(item);
         // Kept on this phone: marked, and the only cards that play with no network.
         boolean here = net.kckern.daylight.shellkit.KeptIndex.onPhone(
@@ -1127,21 +1610,9 @@ public class PhoneHomeActivity extends Activity {
             line.setCompoundDrawablesRelative(glyph, null, null, null);
             line.setCompoundDrawablePadding(dp(4));
         }
-        line.setMaxLines(1);
+        line.setMaxLines(2);
         line.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(line);
-        // How far in: a thin bar, as every audiobook player shows it.
-        android.widget.FrameLayout bar = new android.widget.FrameLayout(this);
-        bar.setBackground(DaylightTheme.round(t.outline, dp(2)));
-        View fill = new View(this);
-        fill.setBackground(DaylightTheme.round(t.primary, dp(2)));
-        fill.setPivotX(0);
-        fill.setScaleX(duration > 0 ? Math.min(1f, played / (float) duration) : 0f);
-        bar.addView(fill, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(3));
-        barLp.topMargin = dp(6);
-        words.addView(bar, barLp);
-        card.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(line);
         card.setContentDescription("Continue " + title + ", " + (reachable ? left : "needs a connection"));
         net.kckern.daylight.shellkit.UiTelemetry.tag(card, "play.continue");
         String id = item.optString("id");
@@ -1153,9 +1624,6 @@ public class PhoneHomeActivity extends Activity {
         // Press and hold: Open · Keep on this phone (or its state) · Mark finished · Remove from Continue listening.
         card.setOnLongClickListener(v -> continueMenu(card, item));
         net.kckern.daylight.shellkit.MoreOptions.attach(card, title, () -> continueMenu(card, item));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(6);
-        card.setLayoutParams(lp);
         return card;
     }
 
@@ -1482,7 +1950,8 @@ public class PhoneHomeActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(56));
-        row.setPadding(0, dp(4), 0, dp(4));
+        // The Continue box is edge to edge: the row insets itself by the page margin.
+        row.setPaddingRelative(dp(wc.marginDp()), dp(4), dp(wc.marginDp()), dp(4));
         row.setBackground(t.pressable(null));
         ImageView icon = new ImageView(this);
         icon.setImageResource(net.kckern.daylight.shellkit.R.drawable.daylight_ic_tune);
@@ -1595,22 +2064,15 @@ public class PhoneHomeActivity extends Activity {
         return net.kckern.daylight.shellkit.TimeLeft.words(seconds);
     }
 
-    /** The playlists already chosen, as cover tiles three to a row; a tap plays one here. */
+    /** The playlists already chosen, as cover tiles (three across a phone, more on a tablet); a tap plays one here. */
     private void playlistTiles(java.util.List<DrivingRadioSettings.Staple> playlists) {
-        LinearLayout pair = null;
+        AdaptiveGrid covers = gridFor(GRID_COVERS);
         for (DrivingRadioSettings.Staple p : playlists) {
-            if (pair == null || pair.getChildCount() == 3) {
-                pair = new LinearLayout(this);
-                pair.setWeightSum(3);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                lp.topMargin = dp(6);
-                column.addView(pair, lp);
-            }
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
             // Just the cover and the name under it (design sweep D4): no box around the box.
-            tile.setPadding(0, 0, 0, dp(8));
-            tile.setBackground(t.pressable(null));
+            tile.setPadding(0, 0, 0, dp(Space.S));
+            tile.setBackground(t.pressable(t.round(0x00000000, Radius.SMALL)));
             AspectCover cover = new AspectCover(this);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
             net.kckern.daylight.shellkit.CoverGlyph.behind(cover, t, net.kckern.daylight.shellkit.CoverGlyph.Kind.PLAYLIST, dp(108), t.radius(Radius.SMALL));
@@ -1627,18 +2089,9 @@ public class PhoneHomeActivity extends Activity {
             tile.setOnClickListener(v -> playHere("c:" + id, p.title, "", p.art, false));
             tile.setOnLongClickListener(v -> keepMenu(tile, "c:" + id, id, "playlist", p.title, p.art));
             net.kckern.daylight.shellkit.MoreOptions.attach(tile, p.title, () -> keepMenu(tile, "c:" + id, id, "playlist", p.title, p.art));
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (pair.getChildCount() < 2) tp.setMarginEnd(dp(6));
-            pair.addView(tile, tp);
+            covers.addItem(tile);
         }
-        // A short last row keeps tile widths: empty weight fills it.
-        while (pair != null && pair.getChildCount() < 3) {
-            View spacer = new View(this);
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 1, 1);
-            if (pair.getChildCount() < 2) sp.setMarginEnd(dp(6));
-            pair.addView(spacer, sp);
-        }
-        buttonRow = null;
+        grid = null;
     }
 
     /** A cover seen before (here or on another screen) draws in this frame; others load off the main thread. */
@@ -1672,6 +2125,7 @@ public class PhoneHomeActivity extends Activity {
             section("Remote control");
             LinearLayout screensBox = new LinearLayout(this);
             screensBox.setOrientation(LinearLayout.VERTICAL);
+            screensBox.setClipChildren(false);   // its list reaches into the page margin
             column.addView(screensBox);
             loadRemotes(screensBox, remote);
             section("Devices");
@@ -1715,9 +2169,10 @@ public class PhoneHomeActivity extends Activity {
         try { items = json == null || json.isEmpty() ? new org.json.JSONArray() : new org.json.JSONArray(json); }
         catch (Exception unreadable) { return; }
         LinearLayout saved = column;
-        LinearLayout savedRow = buttonRow;
+        AdaptiveGrid savedGrid = grid;
+        int savedKind = gridKind;
         column = into;
-        buttonRow = null;
+        grid = null;
         int shown = 0;
         try {
             for (int i = 0; i < items.length(); i++) {
@@ -1733,7 +2188,8 @@ public class PhoneHomeActivity extends Activity {
             }
         } finally {
             column = saved;
-            buttonRow = savedRow;
+            grid = savedGrid;
+            gridKind = savedKind;
         }
         if (shown == 0) into.addView(label("No screens to control", Type.LABEL, t.inkMuted));
     }
@@ -1949,8 +2405,8 @@ public class PhoneHomeActivity extends Activity {
 
     private void slideIn(View screen, int direction) {
         screen.setTranslationX(direction * getResources().getDisplayMetrics().widthPixels);
-        screen.animate().translationX(0).setDuration(220)
-                .setInterpolator(new DecelerateInterpolator()).start();
+        screen.animate().translationX(0).setDuration(Motion.MOVE_MS)
+                .setInterpolator(Motion.enter()).start();
     }
 
     @Override public void onBackPressed() {
@@ -2143,12 +2599,22 @@ public class PhoneHomeActivity extends Activity {
         if (newlyAdded && tabsShown() && pageHost != null) {
             addedSeen = now;
             rebuildPage();
+            // A game just placed: the launcher now holds it, so its row shows ✓.
+            if (tab == HomeSections.GAMES) loadGames();
         }
         // Like any app that pins a shortcut: step aside so the new icon is seen landing on Home.
         if (newlyAdded && observingPlacement && placements.requests().stream()
                 .anyMatch(r -> !r.playlist && r.status(System.currentTimeMillis()) == LauncherPlacement.Status.ADDED)) {
             toast("Added to your home screen");
-            timer.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) moveTaskToBack(true); }, 700);
+            // Home itself, not whatever task is behind this one (a game left open in RetroArch).
+            timer.postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try {
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (RuntimeException noHome) {
+                    moveTaskToBack(true);
+                }
+            }, 700);
         }
         drawPlacement();
     }
@@ -2237,107 +2703,95 @@ public class PhoneHomeActivity extends Activity {
         return found == 0 ? android.R.drawable.ic_menu_view : found;
     }
 
+    /**
+     * The grid the next row goes into: the open one when it holds the same kind, else a new one
+     * under what is on the page (shell-kit AdaptiveGrid; the column count follows the width).
+     * Boxed choices are at least 180 dp, up to four across; flat list items at least 320 dp, up
+     * to three (one on a phone, so a list never stretches across a tablet); game tiles at least
+     * 180 dp, up to six; playlist covers at least 104 dp.
+     */
+    private AdaptiveGrid gridFor(int kind) {
+        if (grid != null && gridKind == kind && grid.getParent() == column) return grid;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        switch (kind) {
+            case GRID_BOXES:
+                grid = new AdaptiveGrid(this, 180, 4).gutter(Space.S).rowGap(Space.S);
+                lp.topMargin = dp(Space.XS);
+                break;
+            case GRID_LIST:
+                // Flat items reach into the page margin by their own padding, so their words
+                // line up with the headings while their ripple runs to the edge on a phone.
+                grid = new AdaptiveGrid(this, 320, 3).rowGap(0);
+                lp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
+                lp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+                break;
+            case GRID_TILES:
+                grid = new AdaptiveGrid(this, 180, 6);
+                lp.topMargin = dp(Space.S);
+                break;
+            default:
+                grid = new AdaptiveGrid(this, 104, 8).gutter(Space.M).rowGap(Space.XS).equalRowHeights(false);
+                lp.topMargin = dp(Space.XS);
+        }
+        gridKind = kind;
+        column.addView(grid, lp);
+        return grid;
+    }
+
+    /** {@code view} in a frame no wider than a readable line, for text and lists that should not stretch. */
+    private View readable(View view) {
+        MaxWidthFrame frame = new MaxWidthFrame(this, WindowClass.READABLE_MAX_DP);
+        frame.addView(view, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        return frame;
+    }
+
+    /** Whether {@code view} (perhaps in a {@link #readable} frame) is still on a page. */
+    private static boolean onPage(View view) {
+        android.view.ViewParent p = view.getParent();
+        if (p instanceof MaxWidthFrame) p = ((View) p).getParent();
+        return p != null;
+    }
+
     private void section(String name) {
-        buttonRow = null;
+        grid = null;
         TextView heading = label(name, Type.TITLE, t.ink);
-        heading.setPadding(0, dp(10), 0, dp(2));
+        heading.setPadding(0, dp(Space.L), 0, dp(Space.XS));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         column.addView(heading);
     }
 
+    /**
+     * A boxed choice (a shortcut to add, a capture): icon, name and cue in a filled box, in a
+     * grid of them (two across a phone, up to four on a tablet).
+     */
     private void row(String name, String action, String glyph, String indicator, Runnable click) {
-        LinearLayout line = new LinearLayout(this);
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        line.setMinimumHeight(dp(48));
-        line.setPaddingRelative(dp(8), dp(4), dp(8), dp(4));
-        line.setBackground(t.pressable(t.round(t.surface, Radius.SMALL)));
-        line.setOnClickListener(v -> click.run());
-        line.setFocusable(true);
-        line.setContentDescription(action.equals(name) ? name : action + ", " + name);
-        line.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName(Button.class.getName());
-            }
-        });
-
-        ImageView icon = new ImageView(this);
-        // The accent is for primary, selected and progress (D9): an ordinary row's glyph is muted ink, unfilled.
-        icon.setPadding(dp(2), dp(2), dp(2), dp(2));
-        icon.setImageResource(drawable(glyph));
-        icon.setImageTintList(android.content.res.ColorStateList.valueOf(t.inkMuted));
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        line.addView(icon, dp(24), dp(24));
-
-        TextView heading = label(name, Type.LABEL, t.ink);
-        heading.setPaddingRelative(dp(6), 0, dp(4), 0);
-        heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        line.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-
-        TextView cue = PlaylistPicker.glyph(this, indicator, 20, t.inkMuted);
-        cue.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        line.addView(cue);
-
-        if (buttonRow == null || buttonRow.getChildCount() == 2) {
-            buttonRow = new LinearLayout(this);
-            buttonRow.setWeightSum(2);
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
-            rowParams.topMargin = dp(4);
-            column.addView(buttonRow, rowParams);
-        }
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(0, -1, 1);
-        if (buttonRow.getChildCount() == 0) buttonParams.setMarginEnd(dp(6));
-        buttonRow.addView(line, buttonParams);
-        if (placementPanel != null) setupRows.add(line);
+        ListItem box = new ListItem(this, t).boxed()
+                .leadingIcon(drawable(glyph))
+                .headline(name)
+                .headlineStyle(Type.BODY, false)
+                .trailingText(indicator)
+                .describe(action.equals(name) ? name : action + ", " + name)
+                .onClick(click);
+        gridFor(GRID_BOXES).addItem(box);
+        if (placementPanel != null) setupRows.add(box);
     }
 
     /**
-     * A flat row (rule 3, D4): full width, no box, 64 dp; a muted 24 dp glyph, the name as a
-     * title, what it does as a muted second line, and a chevron. For lists of places to go
-     * (Browse library, the Player rows, the screens to remote-control, devices).
+     * A flat list item (rule 3, D4; M3 two-line list item): a muted 24 dp glyph, the name, what it
+     * does as a muted second line, and a chevron. For places to go (Browse library, the Player
+     * rows, the screens to remote-control, devices). Returns its second line (null when it has
+     * none), for a caller that updates it.
      */
-    /** A flat 64 dp row; returns its second line (null when it has none), for a caller that updates it. */
     private TextView flatRow(String name, String line, String glyph, String indicator, Runnable click) {
-        buttonRow = null;
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(64));
-        row.setPaddingRelative(dp(4), dp(8), dp(4), dp(8));
-        row.setBackground(t.pressable(null));
-        row.setOnClickListener(v -> click.run());
-        row.setFocusable(true);
-        row.setContentDescription(line.equals(name) ? name : name + ", " + line);
-        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName(Button.class.getName());
-            }
-        });
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(drawable(glyph));
-        icon.setImageTintList(android.content.res.ColorStateList.valueOf(t.inkMuted));
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(icon, dp(24), dp(24));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPaddingRelative(dp(16), 0, dp(8), 0);
-        words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        TextView title = t.text(this, name, Type.BODY, t.ink, true);
-        title.setMaxLines(1);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(title);
-        if (!line.equals(name)) {
-            TextView sub = label(line, Type.LABEL, t.inkMuted);
-            sub.setMaxLines(1);
-            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            words.addView(sub);
-        }
-        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView cue = PlaylistPicker.glyph(this, indicator, 20, t.inkMuted);
-        cue.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(cue);
-        column.addView(row, new LinearLayout.LayoutParams(-1, -2));
-        if (placementPanel != null) setupRows.add(row);
-        return words.getChildCount() > 1 ? (TextView) words.getChildAt(1) : null;
+        ListItem item = new ListItem(this, t)
+                .leadingIcon(drawable(glyph))
+                .headline(name)
+                .trailingText(indicator)
+                .onClick(click);
+        if (!line.equals(name)) item.supporting(line, 1);
+        gridFor(GRID_LIST).addItem(item);
+        if (placementPanel != null) setupRows.add(item);
+        return item.supportingView();
     }
 
     private Button actionButton(String text, String item, Runnable click) {
@@ -2349,8 +2803,11 @@ public class PhoneHomeActivity extends Activity {
         return button;
     }
 
+    /** A line of text; never wider than a readable line, however wide the window. */
     private TextView label(String text, Type type, int color) {
-        return t.text(this, text, type, color, false);
+        TextView view = t.text(this, text, type, color, false);
+        view.setMaxWidth(dp(WindowClass.READABLE_MAX_DP));
+        return view;
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }

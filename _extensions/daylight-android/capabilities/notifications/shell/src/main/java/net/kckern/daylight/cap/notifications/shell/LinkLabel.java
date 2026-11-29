@@ -17,6 +17,9 @@ final class LinkLabel {
         if (lower.startsWith("http://") || lower.startsWith("https://")) return "opening the link";
         if (!lower.startsWith("daylight://")) return "your tap";
         String rest = link.substring("daylight://".length());
+        // A shortcut's key rides in the fragment (#k=…): never on the card.
+        int hash = rest.indexOf('#');
+        if (hash >= 0) rest = rest.substring(0, hash);
         int q = rest.indexOf('?');
         if (q >= 0) rest = rest.substring(0, q);
         String[] parts = rest.split("/");

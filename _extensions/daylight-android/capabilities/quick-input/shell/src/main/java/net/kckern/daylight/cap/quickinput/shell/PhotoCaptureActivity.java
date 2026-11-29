@@ -1,7 +1,10 @@
 package net.kckern.daylight.cap.quickinput.shell;
 
+import net.kckern.daylight.shellkit.AdaptiveSheet;
 import net.kckern.daylight.shellkit.DaylightTheme;
 import net.kckern.daylight.shellkit.DaylightTheme.Radius;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -17,7 +20,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Log;
-import android.widget.Button;
+import android.view.Gravity;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -401,20 +404,21 @@ public class PhotoCaptureActivity extends Activity {
     private void render() {
         if (!CaptureScope.currentIs(owner)) {
             setTitle("Photo");
-            TextView checking = new TextView(this);
-            checking.setText(net.kckern.daylight.api.PayloadPort.named(MemoFiles.PORT).ready()
+            TextView checking = CaptureUi.checking(this, net.kckern.daylight.api.PayloadPort.named(MemoFiles.PORT).ready()
                     ? CaptureScopeWait.CHECKING : net.kckern.daylight.shellkit.PayloadReady.STARTING);
             checkingLine = checking;
             setContentView(checking);
+            present();
             return;
         }
         setTitle(label);
+        DaylightTheme t = DaylightTheme.of(this);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad, pad, pad);
-        DaylightTheme t = DaylightTheme.of(this);
-        TextView destination = t.text(this, label, Type.HEADLINE, t.ink, false);
+        int side = CaptureUi.dp(this, WindowClass.of(this).marginDp());
+        layout.setPadding(side, CaptureUi.dp(this, Space.XL), side, CaptureUi.dp(this, Space.S));
+        TextView destination = t.text(this, label, Type.HEADLINE, t.ink, true);
+        if (Build.VERSION.SDK_INT >= 28) destination.setAccessibilityHeading(true);
         layout.addView(destination);
         File source = null;
         if (draft != null && (rawName == null || cameraApproved)) {
@@ -430,40 +434,77 @@ public class PhotoCaptureActivity extends Activity {
             loadPreview(source, preview);
             preview.setContentDescription("Photo draft");
             preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            layout.addView(preview, new LinearLayout.LayoutParams(-1, Math.round(240 * getResources().getDisplayMetrics().density)));
+            preview.setBackground(t.round(t.surfaceVariant, Radius.MEDIUM));
+            preview.setClipToOutline(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, CaptureUi.dp(this, 240));
+            lp.topMargin = CaptureUi.dp(this, Space.M);
+            layout.addView(preview, lp);
         }
+        // One filled action (the step the photo is at), then the secondary ones as words under it.
+        LinearLayout secondary = new LinearLayout(this);
+        secondary.setGravity(Gravity.CENTER);
         if (cameraApproved && !stagingCamera) {
-            addButton(layout, "Try saving photo again", this::stageCameraResult);
+            primary(layout, "Try saving photo again", this::stageCameraResult);
         } else if (busy) {
-            TextView status = new TextView(this);
-            status.setText(preparing ? "Preparing photo…" : asking ? "Waiting for permission…" : "Camera is open");
-            layout.addView(status);
+            status(layout, preparing ? "Preparing photo…" : asking ? "Waiting for permission…" : "Camera is open");
         } else if (review && !used) {
-            addButton(layout, "Use photo", this::acceptPreview);
-            addButton(layout, "Retake", this::retake);
+            primary(layout, "Use photo", this::acceptPreview);
+            secondary(secondary, "Retake", this::retake, false);
         } else if (stagingCamera) {
-            TextView status = new TextView(this);
-            status.setText("Saving photo…");
-            layout.addView(status);
+            status(layout, "Saving photo…");
         } else if (awaitingPreparation) {
-            addButton(layout, "Prepare photo again", this::prepare);
-            addButton(layout, "Retake", this::retake);
+            primary(layout, "Prepare photo again", this::prepare);
+            secondary(secondary, "Retake", this::retake, false);
         } else if (review) {
-            addButton(layout, "Send", this::send);
-            addButton(layout, "Retake", this::retake);
+            primary(layout, "Send", this::send);
+            secondary(secondary, "Retake", this::retake, false);
         } else {
-            addButton(layout, "Open camera", this::requestCamera);
+            primary(layout, "Open camera", this::requestCamera);
         }
-        addButton(layout, "Discard", this::confirmDiscard);
+        secondary(secondary, "Discard", this::confirmDiscard, true);
+        layout.addView(secondary, new LinearLayout.LayoutParams(-1, -2));
         setContentView(layout);
+        present();
     }
 
-    private void addButton(LinearLayout layout, String label, Runnable action) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
+    /** The photo screen's window in its window class's form (shell-kit AdaptiveSheet), on the surface color. */
+    private void present() {
+        AdaptiveSheet.presentActivity(this, DaylightTheme.of(this).surface, false);
+    }
+
+    /** It handles rotation itself (the camera's result must not be lost to a restart): the form follows the new window. */
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (isFinishing() || isDestroyed() || store == null) return;
+        // A wait in progress keeps its line (the wait writes to it); only the window's form changes.
+        if (CaptureScope.currentIs(owner)) render(); else present();
+    }
+
+    private void primary(LinearLayout layout, String label, Runnable action) {
+        TextView button = CaptureUi.primary(this, label);
+        net.kckern.daylight.shellkit.UiTelemetry.tag(button, label);
         button.setOnClickListener(v -> action.run());
-        layout.addView(button);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = CaptureUi.dp(this, Space.L);
+        layout.addView(button, lp);
+    }
+
+    private void secondary(LinearLayout row, String label, Runnable action, boolean quiet) {
+        TextView button = quiet ? CaptureUi.link(this, label) : CaptureUi.textButton(this, label);
+        net.kckern.daylight.shellkit.UiTelemetry.tag(button, label);
+        button.setOnClickListener(v -> action.run());
+        row.addView(button);
+    }
+
+    private void status(LinearLayout layout, String words) {
+        DaylightTheme t = DaylightTheme.of(this);
+        TextView status = t.text(this, words, Type.BODY, t.inkMuted, false);
+        status.setGravity(Gravity.CENTER);
+        status.setMinHeight(CaptureUi.dp(this, net.kckern.daylight.shellkit.Buttons.FILLED_DP));
+        status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = CaptureUi.dp(this, Space.L);
+        layout.addView(status, lp);
     }
 
     private void send() {
