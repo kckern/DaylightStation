@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 
-const api = vi.hoisted(() => ({ ledger: vi.fn(), corrections: { plan: vi.fn(), apply: vi.fn() } }));
+const api = vi.hoisted(() => ({ ledger: vi.fn(), overview: vi.fn(), corrections: { plan: vi.fn(), apply: vi.fn() } }));
 vi.mock('../economyAdminApi.js', () => ({ economyAdminApi: api }));
 vi.mock('@/lib/logging/Logger.js', () => ({ default: () => ({ child: () => ({ info() {}, debug() {}, warn() {}, error() {} }) }) }));
 const notify = vi.hoisted(() => vi.fn());
@@ -18,7 +18,8 @@ const TXN = {
 
 beforeEach(() => {
   cleanup(); notify.mockReset();
-  api.ledger.mockReset(); api.corrections.plan.mockReset(); api.corrections.apply.mockReset();
+  api.ledger.mockReset(); api.overview.mockReset(); api.corrections.plan.mockReset(); api.corrections.apply.mockReset();
+  api.overview.mockResolvedValue({ ok: true, value: { kids: [], roster: [{ person: 'kid-one', name: 'Kid One' }, { person: 'kid-two', name: 'Kid Two' }] } });
   api.ledger.mockResolvedValue({ ok: true, value: { items: [TXN], nextCursor: 50, total: 120 } });
 });
 
@@ -27,13 +28,25 @@ describe('EconomyLedger', () => {
     renderPage(<EconomyLedger />);
     expect(await screen.findByText('purchase:kid-one:abc')).toBeInTheDocument();
     expect(api.ledger).toHaveBeenLastCalledWith({ person: null, type: null, ref: null, from: null, to: null, cursor: null, limit: 50 });
-    fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'kid-one' } });
+    fireEvent.click(screen.getByRole('textbox', { name: 'Person' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Kid One' }));
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'purchase' } });
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    await waitFor(() => expect(api.ledger).toHaveBeenLastCalledWith(expect.objectContaining({ person: 'kid-one', type: 'purchase', from: '2026-11-01T00:00:00', cursor: null })));
+    // the day's start in this browser's timezone, sent as an ISO instant
+    const from = new Date('2026-11-01T00:00:00').toISOString();
+    await waitFor(() => expect(api.ledger).toHaveBeenLastCalledWith(expect.objectContaining({ person: 'kid-one', type: 'purchase', from, cursor: null })));
+    expect(from).toMatch(/Z$/);
     fireEvent.click(screen.getByRole('button', { name: 'Older' }));
     await waitFor(() => expect(api.ledger).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 50 })));
+  });
+
+  it('opens a row from the keyboard', async () => {
+    renderPage(<EconomyLedger />);
+    const row = await screen.findByRole('button', { name: 'purchase purchase:kid-one:abc' });
+    expect(row).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('opens a transaction and shows the server refusal to reverse it as is', async () => {
@@ -58,7 +71,10 @@ describe('EconomyLedger', () => {
     fireEvent.change(within(drawer).getByLabelText('Why reverse it'), { target: { value: 'oops' } });
     api.corrections.plan.mockResolvedValue({ ok: true, value: { id: 'b2', kind: 'reverse', txnId: 't1', people: [{ person: 'kid-one', lines: [{ person: 'kid-one', currency: 'gold', delta: 1.25, tranche: 'earned' }] }] } });
     fireEvent.click(within(drawer).getByRole('button', { name: 'Preview reversal' }));
-    expect(await within(drawer).findByLabelText('Correction preview')).toHaveTextContent('+1.25');
+    const preview = await within(drawer).findByLabelText('Correction preview');
+    expect(preview).toHaveTextContent('+1.25');
+    // the roster names the person in the preview
+    expect(within(preview).getByText('Kid One')).toBeInTheDocument();
     api.corrections.apply.mockResolvedValue({ ok: true, value: { id: 'b2', status: 'applied' } });
     fireEvent.click(within(drawer).getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(api.corrections.apply).toHaveBeenCalledWith('b2', false));

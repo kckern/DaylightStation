@@ -38,6 +38,18 @@ describe('economyAdminApi', () => {
     expect(api).toHaveBeenCalledWith('api/v1/admin/economy/ledger?person=kid-one&cursor=50&limit=50', {}, 'GET');
   });
 
+  it('runs the integrity check with a POST, and sends settings and earn-rule calls to their routes', async () => {
+    api.mockResolvedValue({});
+    await economyAdminApi.checkIntegrity();
+    expect(api).toHaveBeenLastCalledWith('api/v1/admin/economy/integrity', {}, 'POST');
+    await economyAdminApi.settings.draft('rates', { price_sources: {} });
+    expect(api).toHaveBeenLastCalledWith('api/v1/admin/economy/settings/draft', { area: 'rates', patch: { price_sources: {} } }, 'POST');
+    await economyAdminApi.settings.rollback(3);
+    expect(api).toHaveBeenLastCalledWith('api/v1/admin/economy/settings/rollback/3', {}, 'POST');
+    await economyAdminApi.earnRules.whatIf('2026-11-23');
+    expect(api).toHaveBeenLastCalledWith('api/v1/admin/economy/earn-rules/what-if?week=2026-11-23', {}, 'GET');
+  });
+
   it('names a transient failure OFFLINE', async () => {
     api.mockRejectedValueOnce(Object.assign(new Error('network'), { transient: true }));
     await expect(economyAdminApi.kid('kid-one')).resolves.toMatchObject({ ok: false, code: 'OFFLINE' });

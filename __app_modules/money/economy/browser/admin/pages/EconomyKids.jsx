@@ -1,6 +1,6 @@
 /**
- * Economy Admin: the kids. Without an id, every child with a balance and the
- * exact figures; with one (/admin/economy/kids/:id), that child's bank as a
+ * Economy Admin: the kids. Without an id, every child on the roster (a child
+ * with no coins yet reads zero) and the exact figures; with one (/admin/economy/kids/:id), that child's bank as a
  * grown-up reads it: balances per coin and tranche, game time, savings,
  * investments, certificates and history. Two actions: Adjust… (a correction
  * batch: plan, preview, apply) and Free time… (game minutes on the house).
@@ -12,7 +12,7 @@ import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import {
-  Amount, ApplyCorrection, PersonBadge, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
+  Amount, ApplyCorrection, PersonBadge, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
 } from '../components.jsx';
 
 /** The journal's tranches (domain/market/journal.mjs TRANCHES). */
@@ -23,12 +23,12 @@ function KidsList({ logger }) {
   useEffect(() => { logger.info('economy.admin.kids.mounted', {}); }, [logger]);
   if (loading && !o) return <LoadingState label="kids" />;
   if (error) return <ErrorState label="The kids list" error={error} onRetry={reload} />;
-  const kids = o.kids || [];
+  const kids = rosterKids(o);
   const currencies = [...new Set(kids.flatMap((k) => Object.keys(k.exact || {})))];
   return (
     <Stack gap="md" className="economy-admin economy-admin-kids">
       <Title order={2}>Kids</Title>
-      {kids.length === 0 ? <EmptyState title="No child has a balance yet" /> : (
+      {kids.length === 0 ? <EmptyState title="No children on the roster" /> : (
         <Table highlightOnHover aria-label="Kids">
           <Table.Thead><Table.Tr><Table.Th>Who</Table.Th>{currencies.map((c) => <Table.Th key={c}>{c}</Table.Th>)}</Table.Tr></Table.Thead>
           <Table.Tbody>
@@ -87,14 +87,17 @@ function AdjustModal({ kid, opened, onClose, onDone, logger }) {
   );
 }
 
-function FreeTimeModal({ kid, opened, onClose, onDone, logger }) {
+/** The product free time is given in: the child's metered product (game time). */
+export const meteredProductOf = (kid) => Object.entries(kid?.products || {}).find(([, p]) => p?.kind === 'metered')?.[0] || null;
+
+function FreeTimeModal({ kid, product, opened, onClose, onDone, logger }) {
   const [minutes, setMinutes] = useState(15);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true);
-    logger.info('economy.admin.kid.free-time', { person: kid.person, minutes: Number(minutes) });
-    const r = await economyAdminApi.waiting.freeGrant({ person: kid.person, product: 'game-time', units: Number(minutes), note: reason.trim() || null });
+    logger.info('economy.admin.kid.free-time', { person: kid.person, product, minutes: Number(minutes) });
+    const r = await economyAdminApi.waiting.freeGrant({ person: kid.person, product, units: Number(minutes), note: reason.trim() || null });
     setBusy(false);
     if (!r.ok) { notifyFail('Free time not given', r); return; }
     notifyOk('Free time given', `${minutes} minutes for ${kid.name || kid.person}.`);
@@ -125,6 +128,9 @@ function KidDetail({ id, logger }) {
   const products = Object.entries(kid.products || {});
   const certificates = (kid.instruments || []).filter((i) => i.kind === 'certificate');
   const done = () => { setModal(null); reload(); };
+  const timeProduct = meteredProductOf(kid);
+  const freeTimeBlocked = kid.mode === 'off' ? 'The market is off, so no time can be given.'
+    : !timeProduct ? 'No metered product (game time) is set up.' : null;
 
   return (
     <Stack gap="md" className="economy-admin economy-admin-kid">
@@ -133,9 +139,10 @@ function KidDetail({ id, logger }) {
         <Group gap="sm"><PersonBadge id={kid.person} name={kid.name} size={40} /><Badge variant="light">{kid.mode}</Badge></Group>
         <Group>
           <Button onClick={() => setModal('adjust')}>Adjust…</Button>
-          <Button variant="default" onClick={() => setModal('time')}>Free time…</Button>
+          <Button variant="default" onClick={() => setModal('time')} disabled={!!freeTimeBlocked} title={freeTimeBlocked || undefined}>Free time…</Button>
         </Group>
       </Group>
+      {freeTimeBlocked && <Text size="xs" c="dimmed">Free time: {freeTimeBlocked}</Text>}
 
       <SectionCard title="Balances">
         <Table aria-label="Balances">
@@ -225,7 +232,7 @@ function KidDetail({ id, logger }) {
       </SectionCard>
 
       <AdjustModal kid={kid} opened={modal === 'adjust'} onClose={() => setModal(null)} onDone={done} logger={logger} />
-      <FreeTimeModal kid={kid} opened={modal === 'time'} onClose={() => setModal(null)} onDone={done} logger={logger} />
+      <FreeTimeModal kid={kid} product={timeProduct} opened={modal === 'time'} onClose={() => setModal(null)} onDone={done} logger={logger} />
     </Stack>
   );
 }

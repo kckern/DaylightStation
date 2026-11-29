@@ -14,7 +14,9 @@ import EconomyWaiting from './EconomyWaiting.jsx';
 import { renderPage } from '../testHarness.jsx';
 
 const OVERVIEW = {
-  kids: [{ person: 'kid-one', name: 'Kid One', exact: {} }, { person: 'kid-two', name: 'Kid Two', exact: {} }],
+  // kid-two has no coins yet: on the roster, not in `kids`.
+  kids: [{ person: 'kid-one', name: 'Kid One', exact: {} }],
+  roster: [{ person: 'kid-one', name: 'Kid One' }, { person: 'kid-two', name: 'Kid Two' }],
   approvals: [{ id: 'a1', kind: 'transfer', from: 'kid-one', to: 'kid-two', currency: 'silver', amount: 30, note: 'for the game', createdAt: '2026-11-28T10:00:00Z' }],
   openCertificates: [{ id: 'c1', owner: 'kid-one', amount: { usd: 4, coins: 16, currency: 'gold' }, expiresAt: '2027-01-20T00:00:00Z' }],
   openGrants: [{ id: 'g1', device: 'garage-pc' }],
@@ -33,11 +35,13 @@ describe('EconomyWaiting', () => {
     expect(await screen.findByText(/to Kid Two · for the game/)).toBeInTheDocument();
     api.waiting.decide.mockResolvedValueOnce({ ok: false, code: 'NO_APPROVAL', message: 'That approval is gone.' });
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-    await waitFor(() => expect(api.waiting.decide).toHaveBeenCalledWith('a1', false));
+    await waitFor(() => expect(api.waiting.decide).toHaveBeenCalledWith('a1', false, null));
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ color: 'red', message: 'That approval is gone.' })));
     api.waiting.decide.mockResolvedValueOnce({ ok: true, value: { state: 'approved' } });
+    // an optional note goes with the decision
+    fireEvent.change(screen.getByLabelText('Note for Kid One'), { target: { value: 'ok, it is a birthday' } });
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() => expect(api.waiting.decide).toHaveBeenLastCalledWith('a1', true));
+    await waitFor(() => expect(api.waiting.decide).toHaveBeenLastCalledWith('a1', true, 'ok, it is a birthday'));
     await waitFor(() => expect(api.overview).toHaveBeenCalledTimes(2));
   });
 
@@ -51,7 +55,7 @@ describe('EconomyWaiting', () => {
     await waitFor(() => expect(api.waiting.redeem).toHaveBeenCalledWith('dsx:certificate:c1'));
   });
 
-  it('records cash and says the child must confirm at the reader', async () => {
+  it('records cash for any roster child (even one with no coins) and says the child must confirm at the reader', async () => {
     renderPage(<EconomyWaiting />);
     const select = await screen.findByRole('textbox', { name: 'Child' });
     fireEvent.click(select);

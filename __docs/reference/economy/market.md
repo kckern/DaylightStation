@@ -345,7 +345,8 @@ bare id), and free grants and family time `authorizedBy`/`openedBy
 
 | Route | What |
 |---|---|
-| `GET overview` | the parent overview + `integrity` (problems) + `ledgerStore` (the store chosen at boot, `journal` / `per-user`) + `pendingRestart` (the config names the other store; it takes a restart) |
+| `GET overview` | the parent overview + `integrity` (the last check's problems) and `integrityCheckedAt` + `ledgerStore` (the store chosen at boot, `journal` / `per-user`) + `pendingRestart` (the config names the other store; it takes a restart) |
+| `POST integrity` | run the integrity check now → `{problems, checkedAt}` (the Overview's Check now) |
 | `GET kids/:id` | one child's bank, 200 history rows |
 | `GET ledger?person&type&from&to&ref&cursor&limit` | journal search, newest first: `person` = any line on `acct:<person>:`, `from`/`to` ISO (inclusive), `ref` substring → `{items, nextCursor, total}` |
 | `GET ledger/:txnId` | one transaction (`404 UNKNOWN_TXN`) |
@@ -363,9 +364,16 @@ bare id), and free grants and family time `authorizedBy`/`openedBy
 `store`, `rules`, `game-time`, `money-movement`, `savings`, `plumbing`); a key
 outside it is `400 WRONG_AREA`. `market.mode` belongs to no area: going live is the rollout runbook's
 step (edit the config), and a save or rollback whose `mode` differs from the
-live one is refused `409 PRECONDITION`. Each edit answers `valid`, `errors`,
-`changed` (dotted paths) and a `preview`: every price source's value and every
-offer's price today and next Saturday 12:00. Save writes the block into the
+live one is refused `409 PRECONDITION`. `GET settings` answers the live
+block, its `revision`, `resolved` (`valid`, `errors`, `defaultsUsed`, and
+`config`: the block with every fallback filled in, where the editor reads a
+default's value) and the open `draft` (`stale` when started before the file
+changed). Each edit answers `valid`, `errors`,
+`changed` (dotted paths), a `preview`: every price source's value and every
+offer's price today and next Saturday 12:00, and `live: {prices}`, the same
+price rows under the live settings (null when the draft or the live block
+does not validate), so the editor can say how many packages the draft
+reprices now. Save writes the block into the
 economy `config.yml` (other keys and comments outside `market:` are kept),
 copies the old file to `economy/config.history/NNNN.yml` with a
 `# saved <iso> by <actor>: <summary>` header first, clears the draft and
@@ -374,6 +382,21 @@ saved either way). A draft started before the file changed fails
 `409 STALE_DRAFT`; `409 NO_DRAFT` with nothing to save, `422 CONFIG_INVALID`
 when the draft does not validate, `404 NO_HISTORY` for an unknown copy.
 Rollback writes a history copy back the same way.
+
+**The Settings pages** (`/admin/economy/settings/:area`, `browser/admin/pages/EconomySettings.jsx`)
+are one structured form per area (`browser/admin/settings/*Form.jsx`) over
+the shared `AreaForm`: the form starts from the open draft when it is current,
+else the live block; a key on its fallback says so with the default value;
+Preview drafts every key of the area (`null` for one the form cleared, so it
+falls back); Save drafts the latest edits first, then saves; a stale draft,
+an invalid one and a mode change are shown as the server words them, and
+`reloaded: false` says to restart. History lists the saved copies with
+Rollback (confirmed). A map row cannot be renamed onto an id another row
+has. The **Earning** tab edits the earn rules as a table (pays, makeup
+penalty, caps, days, ties, ring rate and thresholds) and saves the whole
+document with `PUT earn-rules` (`rules` and `makeup`; learner overrides stay
+the server's); a past revision can be loaded back into the editor; What-if
+compares paid and owed per child for a week, linking to Corrections.
 
 **Corrections over weeks.** `backfill`, `reprice` and the what-if read
 `paid` from the journal (positive silver on the wallet from `payout` and

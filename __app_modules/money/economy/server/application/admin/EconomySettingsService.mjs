@@ -72,9 +72,11 @@ export class EconomySettingsService {
 
   get() {
     const { revision, market } = this.#live();
-    const { valid, errors, defaultsUsed } = this.#resolve(market);
+    const { valid, errors, defaultsUsed, config } = this.#resolve(market);
     const draft = this.#drafts.read();
-    return { revision, market, resolved: { valid, errors, defaultsUsed }, draft: draft ? { ...draft, stale: draft.baseRevision !== revision } : null };
+    // `resolved.config` is the live block with every fallback filled in: the
+    // editor reads a key's default value from it.
+    return { revision, market, resolved: { valid, errors, defaultsUsed, config }, draft: draft ? { ...draft, stale: draft.baseRevision !== revision } : null };
   }
 
   draft({ area, patch, actor }) {
@@ -86,12 +88,23 @@ export class EconomySettingsService {
     this.#drafts.write({ baseRevision: revision, market, areas, actor, at: new Date(this.#clock()).toISOString() });
     const changed = diffKeys(live, market);
     this.#logger.debug?.('economy.admin.settings.drafted', { actor, area, valid: resolved.valid, changed });
+    const preview = resolved.valid ? this.#preview(resolved.config) : null;
     return {
       valid: resolved.valid,
       errors: resolved.errors,
-      preview: resolved.valid ? this.#preview(resolved.config) : null,
+      preview,
       changed,
+      // What the offers cost now under the live settings, so the editor can
+      // say how many packages this draft reprices (null when the live config
+      // does not validate, or there is no draft preview to compare).
+      live: preview ? this.#livePrices(live) : null,
     };
+  }
+
+  #livePrices(live) {
+    const resolved = this.#resolve(live);
+    if (!resolved.valid) return null;
+    return { prices: this.#preview(resolved.config).prices };
   }
 
   discard() {

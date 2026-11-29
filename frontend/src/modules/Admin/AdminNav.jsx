@@ -11,7 +11,7 @@ import {
   IconPlugConnected, IconClock, IconFileCode,
   IconRobot, IconDeviceGamepad2, IconBroadcast, IconPhoto, IconBell, IconPrinter,
   IconChecklist, IconHistory, IconBooks, IconShieldHalf, IconMusic,
-  IconBuildingBank, IconMoodKid, IconHourglass, IconListDetails
+  IconBuildingBank, IconMoodKid, IconHourglass, IconListDetails, IconAdjustmentsHorizontal
 } from '@tabler/icons-react';
 
 /** A section's overview (`exact`) is active only on its own path, not under its children. */
@@ -50,6 +50,7 @@ export const navSections = [
       { label: 'Kids', icon: IconMoodKid, to: '/admin/economy/kids' },
       { label: 'Waiting', icon: IconHourglass, to: '/admin/economy/waiting' },
       { label: 'Ledger', icon: IconListDetails, to: '/admin/economy/ledger' },
+      { label: 'Settings', icon: IconAdjustmentsHorizontal, to: '/admin/economy/settings' },
     ]
   },
   {

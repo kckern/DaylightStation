@@ -6,10 +6,10 @@
  * transaction, one posted by a batch) is shown as it comes.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Code, Drawer, Group, Stack, Table, Text, TextInput, Textarea, Title } from '@mantine/core';
+import { Alert, Button, Code, Drawer, Group, Select, Stack, Table, Text, TextInput, Textarea, Title } from '@mantine/core';
 import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
-import { Amount, ApplyCorrection, formatWhen, useLoad, usePageLogger } from '../components.jsx';
+import { Amount, ApplyCorrection, formatWhen, rosterKids, useLoad, usePageLogger } from '../components.jsx';
 
 const PAGE = 50;
 const EMPTY = { person: '', type: '', from: '', to: '', ref: '' };
@@ -17,14 +17,16 @@ const EMPTY = { person: '', type: '', from: '', to: '', ref: '' };
 /** acct:<person>:wallet:<currency> and friends: the currency is the last segment. */
 const currencyOf = (account) => String(account).split(':').pop();
 
-/** Dates from the filter as local-time bounds the server can parse. */
+/** A filter date as an ISO instant: the start (or end) of that day in this browser's timezone. */
+export const dayBound = (day, end = false) => (day ? new Date(`${day}T${end ? '23:59:59.999' : '00:00:00'}`).toISOString() : null);
+
 function toQuery(f, cursor) {
   return {
-    person: f.person.trim() || null,
+    person: (f.person || '').trim() || null,
     type: f.type.trim() || null,
     ref: f.ref.trim() || null,
-    from: f.from ? `${f.from}T00:00:00` : null,
-    to: f.to ? `${f.to}T23:59:59.999` : null,
+    from: dayBound(f.from),
+    to: dayBound(f.to, true),
     cursor: cursor || null,
     limit: PAGE,
   };
@@ -53,7 +55,7 @@ function Json({ label, value }) {
   );
 }
 
-function TransactionDrawer({ txn, onClose, onReversed, logger }) {
+function TransactionDrawer({ txn, names, onClose, onReversed, logger }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [batch, setBatch] = useState(null);
@@ -83,7 +85,7 @@ function TransactionDrawer({ txn, onClose, onReversed, logger }) {
           <Json label="Authorized by" value={txn.authorized_by} />
           <Json label="Note" value={txn.note} />
           {batch ? (
-            <ApplyCorrection batch={batch} logger={logger} onCancel={() => setBatch(null)} onApplied={(v) => onReversed(v)} />
+            <ApplyCorrection batch={batch} names={names} logger={logger} onCancel={() => setBatch(null)} onApplied={(v) => onReversed(v)} />
           ) : reversing ? (
             <Stack gap="sm">
               <Textarea label="Why reverse it" value={reason} onChange={(e) => setReason(e.currentTarget.value)} autosize minRows={2} />
@@ -109,6 +111,11 @@ export default function EconomyLedger() {
   const [cursor, setCursor] = useState(0);
   const [open, setOpen] = useState(null);
   const { loading, value, error, reload } = useLoad(() => economyAdminApi.ledger(toQuery(filters, cursor)), [filters, cursor]);
+  // The roster names the person filter and the reversal preview; the ledger works without it.
+  const { value: overview } = useLoad(() => economyAdminApi.overview());
+  const kids = rosterKids(overview);
+  const names = Object.fromEntries(kids.map((k) => [k.person, k.name]));
+  const personOptions = kids.map((k) => ({ value: k.person, label: k.name || k.person }));
 
   useEffect(() => { logger.info('economy.admin.ledger.mounted', {}); }, [logger]);
 
@@ -125,7 +132,8 @@ export default function EconomyLedger() {
       <Title order={2}>Ledger</Title>
       <form onSubmit={search}>
         <Group align="flex-end" gap="sm" wrap="wrap">
-          <TextInput label="Person" value={draft.person} onChange={set('person')} placeholder="user id" />
+          <Select label="Person" data={personOptions} value={draft.person || null} clearable searchable placeholder="Anyone"
+            onChange={(v) => setDraft((d) => ({ ...d, person: v || '' }))} />
           <TextInput label="Type" value={draft.type} onChange={set('type')} placeholder="payout, purchase…" />
           <TextInput label="From" type="date" value={draft.from} onChange={set('from')} />
           <TextInput label="To" type="date" value={draft.to} onChange={set('to')} />
@@ -144,7 +152,9 @@ export default function EconomyLedger() {
             <Table.Thead><Table.Tr><Table.Th>Time</Table.Th><Table.Th>Type</Table.Th><Table.Th>Ref</Table.Th><Table.Th>Amounts</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
               {value.items.map((t) => (
-                <Table.Tr key={t.id} onClick={() => openRow(t)} style={{ cursor: 'pointer' }} data-txn={t.id}>
+                <Table.Tr key={t.id} onClick={() => openRow(t)} style={{ cursor: 'pointer' }} data-txn={t.id}
+                  tabIndex={0} role="button" aria-label={`${t.type} ${t.ref}`}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRow(t); } }}>
                   <Table.Td><Text size="sm">{formatWhen(t.at)}</Text></Table.Td>
                   <Table.Td>{t.type}</Table.Td>
                   <Table.Td><Text size="xs"><code>{t.ref}</code></Text></Table.Td>
@@ -160,7 +170,7 @@ export default function EconomyLedger() {
         </>
       )}
 
-      <TransactionDrawer txn={open} logger={logger} onClose={() => setOpen(null)}
+      <TransactionDrawer txn={open} names={names} logger={logger} onClose={() => setOpen(null)}
         onReversed={() => { setOpen(null); reload(); }} />
     </Stack>
   );

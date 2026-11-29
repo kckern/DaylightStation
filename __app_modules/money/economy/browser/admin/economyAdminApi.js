@@ -47,6 +47,8 @@ export const economyAdminApi = {
   transaction: (txnId) => call(`ledger/${enc(txnId)}`),
   why: ({ person, at } = {}) => call(`why${qs({ person, at })}`),
   rollout: () => call('rollout'),
+  /** Run the integrity check now → { problems, checkedAt }. */
+  checkIntegrity: () => call('integrity', {}, 'POST'),
 
   /* settings */
   settings: {

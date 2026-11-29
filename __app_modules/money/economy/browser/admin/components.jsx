@@ -4,8 +4,8 @@
  * review (plan → preview → apply, with the second confirm the server asks for
  * over the threshold).
  *
- * Admins see exact figures: gold to two decimals (the title carries the full
- * value), every other currency as stored. A child's screen floors to whole
+ * Admins see exact figures: every currency to the micro-unit the ledger
+ * holds (gold padded to two decimals). A child's screen floors to whole
  * coins; this one never does.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,15 +21,34 @@ export function usePageLogger(page) {
   return useMemo(() => getLogger().child({ component: `economy-admin-${page}` }), [page]);
 }
 
-/** The exact figure as an admin reads it. */
+/**
+ * Every child on the roster, each with their balances when they have any
+ * (`overview.kids` holds only children with a balance). Children with a
+ * balance but missing from the roster are kept at the end.
+ */
+export function rosterKids(o) {
+  const withBalance = new Map((o?.kids || []).map((k) => [k.person, k]));
+  const roster = (o?.roster || []).map((r) => ({ ...r, ...(withBalance.get(r.person) || {}), name: withBalance.get(r.person)?.name || r.name }));
+  const inRoster = new Set(roster.map((r) => r.person));
+  return [...roster, ...(o?.kids || []).filter((k) => !inRoster.has(k.person))];
+}
+
+/**
+ * The exact figure as an admin reads it: every digit the ledger holds (to
+ * the micro-unit), never cut. Gold is padded to at least two decimals.
+ */
 export function formatAmount(currency, n) {
+  if (n === null || n === undefined || n === '') return '—';
   const v = Number(n);
   if (!Number.isFinite(v)) return '—';
-  if (currency === 'gold') return v.toFixed(2);
-  return String(Math.round(v * 1e6) / 1e6);
+  const exact = String(Math.round(v * 1e6) / 1e6);
+  if (currency !== 'gold') return exact;
+  const decimals = exact.includes('.') ? exact.split('.')[1].length : 0;
+  return decimals >= 2 ? exact : v.toFixed(2);
 }
 
 export function formatUsd(n) {
+  if (n === null || n === undefined || n === '') return '—';
   const v = Number(n);
   return Number.isFinite(v) ? `$${v.toFixed(2)}` : '—';
 }

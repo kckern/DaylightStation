@@ -40,8 +40,10 @@ describe('EconomySettingsService', () => {
   it('draft stores the patched market and returns preview, validity and the changed keys', () => {
     const { svc, preview, stored } = fakes();
     const r = svc.draft({ area: 'plumbing', patch: { quote_ttl_ms: 90000 }, actor: 'grown-up' });
-    expect(r).toEqual({ valid: true, errors: [], preview: { rates: [], prices: [] }, changed: ['quote_ttl_ms'] });
-    expect(preview).toHaveBeenCalledTimes(1);
+    expect(r).toEqual({ valid: true, errors: [], preview: { rates: [], prices: [] }, changed: ['quote_ttl_ms'], live: { prices: [] } });
+    // once for the draft, once for the live prices it is compared against
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(preview.mock.calls[1][0].quote_ttl_ms).toBe(120000);
     expect(stored()).toMatchObject({ baseRevision: 'r1', market: { mode: 'dry-run', quote_ttl_ms: 90000 }, areas: ['plumbing'], actor: 'grown-up' });
     const r2 = svc.draft({ area: 'plumbing', patch: { parents: ['grown-up'] }, actor: 'grown-up' });
     expect(r2.changed).toEqual(['parents', 'quote_ttl_ms']);
@@ -55,6 +57,7 @@ describe('EconomySettingsService', () => {
     const r = svc.draft({ area: 'store', patch: { offers: { x: { product: 'nope' } } }, actor: 'grown-up' });
     expect(r.valid).toBe(false);
     expect(r.preview).toBeNull();
+    expect(r.live).toBeNull();
     expect(r.errors[0].path).toBe('offers.x.product');
     expect(preview).not.toHaveBeenCalled();
     expect(() => svc.save({ actor: 'grown-up' })).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID', details: { errors: r.errors } }));

@@ -36,19 +36,25 @@ beforeEach(() => {
 });
 
 describe('EconomyKids', () => {
-  it('lists kids with exact balances linking to their page', async () => {
-    api.overview.mockResolvedValue({ ok: true, value: { kids: [{ person: 'kid-one', name: 'Kid One', exact: { gold: 1.5, silver: 7 } }, { person: 'kid-two', name: 'Kid Two', exact: { gold: 0, silver: 2 } }] } });
+  it('lists every roster child with exact balances (zero when they have none) linking to their page', async () => {
+    api.overview.mockResolvedValue({ ok: true, value: {
+      kids: [{ person: 'kid-one', name: 'Kid One', exact: { gold: 1.5, silver: 7 } }],
+      roster: [{ person: 'kid-one', name: 'Kid One' }, { person: 'kid-two', name: 'Kid Two' }],
+    } });
     renderPage(<EconomyKids />, { path: '/admin/economy/kids', at: '/admin/economy/kids' });
     expect(await screen.findByText('Kid Two')).toBeInTheDocument();
     expect(screen.getByTitle('1.5 gold')).toHaveTextContent('1.50');
+    expect(screen.getByTitle('0 gold')).toHaveTextContent('0.00');
+    expect(screen.getByTitle('0 silver')).toHaveTextContent('0');
     expect(screen.getByText('Kid One').closest('a')).toHaveAttribute('href', '/admin/economy/kids/kid-one');
+    expect(screen.getByText('Kid Two').closest('a')).toHaveAttribute('href', '/admin/economy/kids/kid-two');
   });
 
   it('shows one child: balances by tranche, game time, savings, certificates, history', async () => {
     kidPage();
     expect(await screen.findByText('Game time: 45 min')).toBeInTheDocument();
     expect(api.kid).toHaveBeenCalledWith('kid-one');
-    expect(screen.getByTitle('3.456 gold')).toHaveTextContent('3.46');
+    expect(screen.getByTitle('3.456 gold')).toHaveTextContent('3.456');
     expect(screen.getByTitle('0.456 gold')).toBeInTheDocument();
     expect(screen.getByText('four-week')).toBeInTheDocument();
     expect(screen.getByText(/\$2\.00/)).toBeInTheDocument();
@@ -86,5 +92,21 @@ describe('EconomyKids', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Give time' }));
     await waitFor(() => expect(api.waiting.freeGrant).toHaveBeenCalledWith({ person: 'kid-one', product: 'game-time', units: 20, note: 'helped with dinner' }));
     expect(logged.map(([e]) => e)).toContain('economy.admin.kid.free-time');
+  });
+
+  it('gives free time in the metered product the child has, whatever its id', async () => {
+    api.kid.mockResolvedValue({ ok: true, value: { ...KID, products: { 'arcade-minutes': { kind: 'metered', label: 'Arcade', available: 10 }, dessert: { kind: 'voucher' } } } });
+    kidPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Free time…' }));
+    api.waiting.freeGrant.mockResolvedValue({ ok: true, value: {} });
+    fireEvent.click(await screen.findByRole('button', { name: 'Give time' }));
+    await waitFor(() => expect(api.waiting.freeGrant).toHaveBeenCalledWith(expect.objectContaining({ product: 'arcade-minutes', units: 15 })));
+  });
+
+  it('disables free time while the market is off, and says why', async () => {
+    api.kid.mockResolvedValue({ ok: true, value: { ...KID, mode: 'off' } });
+    kidPage();
+    expect(await screen.findByRole('button', { name: 'Free time…' })).toBeDisabled();
+    expect(screen.getByText('Free time: The market is off, so no time can be given.')).toBeInTheDocument();
   });
 });

@@ -5,18 +5,19 @@
  * household switch that pauses spending. The admin session is the proof.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Autocomplete, Badge, Button, Group, Modal, NumberInput, Select, Stack, Switch, Table, Text, Title } from '@mantine/core';
+import { Alert, Autocomplete, Badge, Button, Group, Modal, NumberInput, Select, Stack, Switch, Table, Text, TextInput, Title } from '@mantine/core';
 import { LoadingState, ErrorState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
-import { Amount, PersonBadge, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger } from '../components.jsx';
+import { Amount, PersonBadge, formatUsd, formatWhen, notifyFail, notifyOk, rosterKids, useLoad, usePageLogger } from '../components.jsx';
 
 function ApprovalRow({ a, names, onDecided, logger }) {
   const [busy, setBusy] = useState(null);
+  const [note, setNote] = useState('');
   const decide = async (approve) => {
     setBusy(approve ? 'approve' : 'decline');
-    logger.info('economy.admin.waiting.decide', { id: a.id, kind: a.kind, approve });
-    const r = await economyAdminApi.waiting.decide(a.id, approve);
+    logger.info('economy.admin.waiting.decide', { id: a.id, kind: a.kind, approve, note: !!note.trim() });
+    const r = await economyAdminApi.waiting.decide(a.id, approve, note.trim() || null);
     setBusy(null);
     if (!r.ok) { notifyFail(approve ? 'Not approved' : 'Not declined', r); return; }
     notifyOk(approve ? 'Approved' : 'Declined');
@@ -33,7 +34,8 @@ function ApprovalRow({ a, names, onDecided, logger }) {
       </Table.Td>
       <Table.Td>{formatWhen(a.createdAt)}</Table.Td>
       <Table.Td align="right">
-        <Group gap="xs" justify="flex-end">
+        <Group gap="xs" justify="flex-end" wrap="nowrap">
+          <TextInput size="xs" placeholder="Note (optional)" aria-label={`Note for ${names[who] || who}`} value={note} onChange={(e) => setNote(e.currentTarget.value)} />
           <Button size="xs" loading={busy === 'approve'} disabled={!!busy} onClick={() => decide(true)}>Approve</Button>
           <Button size="xs" variant="default" loading={busy === 'decline'} disabled={!!busy} onClick={() => decide(false)}>Decline</Button>
         </Group>
@@ -83,8 +85,9 @@ export default function EconomyWaiting() {
   if (loading && !o) return <LoadingState label="what is waiting" />;
   if (error) return <ErrorState label="What is waiting" error={error} onRetry={reload} />;
 
-  const names = Object.fromEntries((o.kids || []).map((k) => [k.person, k.name]));
-  const kidOptions = (o.kids || []).map((k) => ({ value: k.person, label: k.name || k.person }));
+  const kids = rosterKids(o);
+  const names = Object.fromEntries(kids.map((k) => [k.person, k.name]));
+  const kidOptions = kids.map((k) => ({ value: k.person, label: k.name || k.person }));
   const devices = [...new Set((o.openGrants || []).map((g) => g.device).filter(Boolean))];
   const paused = !!o.switches?.spending_paused;
 

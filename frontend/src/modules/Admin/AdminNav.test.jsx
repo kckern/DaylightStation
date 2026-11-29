@@ -7,7 +7,7 @@ describe('AdminNav sections', () => {
     expect(labels.indexOf('ECONOMY')).toBe(labels.indexOf('APPS') + 1);
     expect(labels.indexOf('AGENTS')).toBe(labels.indexOf('ECONOMY') + 1);
     const economy = navSections.find((s) => s.label === 'ECONOMY');
-    expect(economy.items.map((i) => i.to)).toEqual(['/admin/economy', '/admin/economy/kids', '/admin/economy/waiting', '/admin/economy/ledger']);
+    expect(economy.items.map((i) => i.to)).toEqual(['/admin/economy', '/admin/economy/kids', '/admin/economy/waiting', '/admin/economy/ledger', '/admin/economy/settings']);
   });
 
   it('lights the economy Overview only on its own path', () => {

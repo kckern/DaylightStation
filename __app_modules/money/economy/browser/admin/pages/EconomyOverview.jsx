@@ -10,7 +10,7 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, List, Stack, Table, Text
 import { LoadingState, ErrorState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
-import { Amounts, PersonBadge, formatUsd, useLoad, usePageLogger } from '../components.jsx';
+import { Amounts, PersonBadge, formatUsd, formatWhen, notifyFail, rosterKids, useLoad, usePageLogger } from '../components.jsx';
 
 const MODE_COLOR = { live: 'green', 'dry-run': 'yellow', off: 'gray' };
 
@@ -22,6 +22,19 @@ export default function EconomyOverview() {
   const logger = usePageLogger('overview');
   const { loading, value: o, error, reload } = useLoad(() => economyAdminApi.overview());
   const [showDefaults, setShowDefaults] = useState(false);
+  // A fresh "Check now" result, shown until the next Refresh.
+  const [fresh, setFresh] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const refresh = () => { setFresh(null); reload(); };
+  const checkNow = async () => {
+    setChecking(true);
+    logger.info('economy.admin.overview.integrity.check', {});
+    const r = await economyAdminApi.checkIntegrity();
+    setChecking(false);
+    if (!r.ok) { notifyFail('Integrity check failed', r); return; }
+    logger.info('economy.admin.overview.integrity.checked', { problems: r.value?.problems?.length ?? 0 });
+    setFresh(r.value);
+  };
 
   useEffect(() => { logger.info('economy.admin.overview.mounted', {}); }, [logger]);
   useEffect(() => {
@@ -31,8 +44,9 @@ export default function EconomyOverview() {
   if (loading && !o) return <LoadingState label="economy overview" />;
   if (error) return <ErrorState label="The economy overview" error={error} onRetry={reload} />;
 
-  const names = Object.fromEntries((o.kids || []).map((k) => [k.person, k.name]));
-  const problems = o.integrity || [];
+  const names = Object.fromEntries(rosterKids(o).map((k) => [k.person, k.name]));
+  const problems = (fresh ? fresh.problems : o.integrity) || [];
+  const checkedAt = fresh ? fresh.checkedAt : o.integrityCheckedAt;
   const defaults = o.defaultsUsed || [];
   const errors = o.errors || [];
 
@@ -40,7 +54,7 @@ export default function EconomyOverview() {
     <Stack gap="md" className="economy-admin economy-admin-overview">
       <Group justify="space-between">
         <Title order={2}>Economy</Title>
-        <Button variant="default" size="xs" onClick={reload} loading={loading}>Refresh</Button>
+        <Button variant="default" size="xs" onClick={refresh} loading={loading}>Refresh</Button>
       </Group>
 
       <Group gap="sm">
@@ -53,13 +67,13 @@ export default function EconomyOverview() {
 
       {o.mode !== 'live' && (
         <Alert color="blue" title="The market is not live">
-          See <Anchor component={Link} to="/admin/economy/rollout">Rollout</Anchor> for the steps that remain.
+          See Rollout for the steps that remain.
         </Alert>
       )}
 
       {errors.length > 0 && (
         <Alert color="red" title="Config errors">
-          <List size="sm">{errors.map((e) => <List.Item key={e}>{e}</List.Item>)}</List>
+          <List size="sm">{errors.map((e, i) => <List.Item key={`${e.path}-${i}`}><code>{e.path}</code>: {e.message}</List.Item>)}</List>
         </Alert>
       )}
 
@@ -72,7 +86,8 @@ export default function EconomyOverview() {
         </Collapse>
       </SectionCard>
 
-      <SectionCard title="Integrity">
+      <SectionCard title="Integrity" actions={<Button size="xs" variant="subtle" onClick={checkNow} loading={checking}>Check now</Button>}>
+        <Text size="xs" c="dimmed">{checkedAt ? `Checked ${formatWhen(checkedAt)}` : 'Not checked yet'}</Text>
         {problems.length === 0 ? <Text size="sm">No problems</Text> : (
           <Table withTableBorder aria-label="Integrity problems">
             <Table.Thead><Table.Tr><Table.Th>Problem</Table.Th><Table.Th>Account</Table.Th><Table.Th>Balance</Table.Th><Table.Th>Expected</Table.Th></Table.Tr></Table.Thead>
@@ -92,7 +107,7 @@ export default function EconomyOverview() {
 
       <Group grow align="flex-start">
         <SectionCard title="Reserve">
-          <Text size="xl" fw={600}>{formatUsd(o.reserveUsd)}</Text>
+          <Text size="xl" fw={600}>{o.reserveUsd == null ? 'Not tracked' : formatUsd(o.reserveUsd)}</Text>
           <Text size="xs" c="dimmed">Cash the house holds for certificates and cash-ins.</Text>
         </SectionCard>
         <SectionCard title="Promised interest">
