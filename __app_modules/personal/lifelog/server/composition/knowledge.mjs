@@ -1,5 +1,6 @@
 import { KnowledgeWorkBridge } from '../application/knowledge/KnowledgeWorkBridge.mjs';
 import path from 'node:path';
+import { scopedGateway } from '#apps/common/ports/IAIGateway.mjs';
 import { createJournalKnowledgeSource } from './knowledge-source.mjs';
 import { KnowledgeWriteAuthority } from '../adapters/knowledge/KnowledgeWriteAuthority.mjs';
 import { JsonlKnowledgeLedger } from '../adapters/knowledge/JsonlKnowledgeLedger.mjs';
@@ -572,10 +573,12 @@ function productionDependencies(options, configuration) {
       return snapshot.state.importAuthorizations ?? {};
     }
   });
+  // Attribute knowledge extraction spend to lifelog in the AI usage ledger.
+  const knowledgeGateway = scopedGateway(gateway, { app: 'lifelog', feature: 'knowledge' });
   const extractor = new GatewayKnowledgeExtractor({
-    gateway,
+    gateway: knowledgeGateway,
     model: configuration.model,
-    modelVersion: configuration.model ?? gateway?.model ?? 'configured-gateway'
+    modelVersion: configuration.model ?? knowledgeGateway?.model ?? 'configured-gateway'
   });
   return {
     store,
