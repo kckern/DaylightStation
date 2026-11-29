@@ -74,7 +74,13 @@ public class DaylightMediaService extends MediaLibraryService {
     private void applyVolume() {
         // Loudness level x the sleep timer's fade x the crossfade's (or a skip's) ramp.
         if (player != null) player.setVolume(levelVolume * fadeVolume * crossfadeGain);
+        // A share's HD file presenting in the main player's place (SeamlessUpgrade) plays at the same level.
+        Player presenting = seamless == null ? null : seamless.presenter();
+        if (presenting != null) presenting.setVolume(levelVolume * fadeVolume * crossfadeGain);
     }
+
+    /** A share's seamless move to its HD file (SeamlessUpgrade); null before the player is made. */
+    private SeamlessUpgrade seamless;
 
     /** The level for this item from its Plex gain (track levels route), kept per item. */
     // ── chapters (ops:docs/superpowers/specs/2026-11-26-phone-audiobook-chapters.md §4.5) ──
@@ -271,7 +277,7 @@ public class DaylightMediaService extends MediaLibraryService {
         ExoPlayer p = player;
         MediaItem held = heldItem;
         if (current != this || p == null || held == null || p.getCurrentMediaItem() != held
-                || p.getPlayerError() == null) return;
+                || p.getPlayerError() == null || (seamless != null && seamless.presenter() != null)) return;
         p.prepare();
     }
 
@@ -310,6 +316,8 @@ public class DaylightMediaService extends MediaLibraryService {
 
     private void retryVideoNow() {
         MediaItem cur = player.getCurrentMediaItem();
+        // A share's HD file presents in this player's place (SeamlessUpgrade): the stream is not retried under it.
+        if (seamless != null && seamless.presenter() != null) return;
         if (cur == null || !NodeItems.isVideo(cur) || player.getPlayerError() == null) return;
         Log.i(TAG, "video: preparing again at " + player.getCurrentPosition() + " ms");
         player.prepare();
@@ -490,6 +498,8 @@ public class DaylightMediaService extends MediaLibraryService {
         });
         player.addListener(new Player.Listener() {
             @Override public void onEvents(Player player, Player.Events events) {
+                // While a share's HD file presents in this player's place, the bar follows that (presenting, below).
+                if (seamless != null && seamless.presenter() != null) return;
                 publishPlaylistState();
                 refreshCarLayout();
                 net.kckern.daylight.shellkit.NowPlayingNote.report(NowPlayingNotes.entry("local", "This phone", player));
@@ -507,6 +517,8 @@ public class DaylightMediaService extends MediaLibraryService {
             }
 
             @Override public void onPlayerError(PlaybackException error) {
+                // The stream's player, paused under a share's HD file that presents in its place: nothing to repair.
+                if (seamless != null && seamless.presenter() != null) return;
                 MediaItem failed = player.getCurrentMediaItem();
                 if (failed != null && NodeItems.isVideo(failed)) { onVideoError(failed, error); return; }
                 if (skipDamagedKept(failed, error)) return;
@@ -626,6 +638,46 @@ public class DaylightMediaService extends MediaLibraryService {
             }
         };
         sessionPlayerRef = sessionPlayer;
+        final QueuePlayer queuePlayer = (QueuePlayer) sessionPlayer;
+        final androidx.media3.exoplayer.RenderersFactory upgradeRenderers = renderers;
+        final androidx.media3.datasource.DataSource.Factory upgradeSource = source;
+        seamless = new SeamlessUpgrade(new SeamlessUpgrade.Host() {
+            private final Player.Listener note = new Player.Listener() {
+                @Override public void onEvents(Player p, Player.Events events) {
+                    publishPlaylistState();
+                    net.kckern.daylight.shellkit.NowPlayingNote.report(NowPlayingNotes.entry("local", "This phone", queuePlayer));
+                }
+            };
+            private Player watched;
+
+            @Override public ExoPlayer main() { return player; }
+            @Override public QueuePlayer session() { return queuePlayer; }
+            @Override public ExoPlayer newPlayer() {
+                return new ExoPlayer.Builder(DaylightMediaService.this, upgradeRenderers)
+                        .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(upgradeSource))
+                        .setSeekBackIncrementMs(CarControls.SEEK_STEP_MS)
+                        .setSeekForwardIncrementMs(CarControls.SEEK_STEP_MS)
+                        .build();
+            }
+            @Override public List<MediaItem> resolve(String mediaId) throws Exception {
+                return NodeItems.tracks(media.resolveShortcut(mediaId, false, 8000).tracks);
+            }
+            @Override public java.util.concurrent.Executor io() { return io; }
+            @Override public float volume() { return levelVolume * fadeVolume * crossfadeGain; }
+            @Override public void presenting(Player presenter) {
+                if (watched != null) watched.removeListener(note);
+                watched = presenter;
+                if (presenter != null) {
+                    presenter.addListener(note);
+                    // The file plays: whatever the stream's player said went wrong (and any retry of it) is over.
+                    recovery.played();
+                    videoLadder.reset();
+                    widgetUpdates.removeCallbacks(retryVideo);
+                    widgetUpdates.removeCallbacks(retryHeld);
+                }
+                net.kckern.daylight.shellkit.NowPlayingNote.report(NowPlayingNotes.entry("local", "This phone", queuePlayer));
+            }
+        });
         callback = new LibraryCallback(media, io, getPackageName(), new AndroidPackageFacts(getPackageManager()),
                 () -> SurfaceCache.get(this, ControllerPins.KEY), DaylightMediaService::stopPlayback)
                 .withDrivingRadio(radio, this::cancelRadioHandoff);
@@ -706,6 +758,19 @@ public class DaylightMediaService extends MediaLibraryService {
         handoffGeneration++;
     }
 
+    /**
+     * A share playing here from its stream moves to its HD file seamlessly (SeamlessUpgrade): no stall, no spinner, no
+     * new item. {@code done} is told once, on the main thread. Main thread.
+     */
+    static void upgradeShare(String mediaId, SeamlessUpgrade.Done done) {
+        DaylightMediaService service = current;
+        if (service == null || service.seamless == null) {
+            done.done(new SeamlessUpgrade.Outcome(false, "none", "no-service", -1, 0, 0, false, 0));
+            return;
+        }
+        service.seamless.start(mediaId, done);
+    }
+
     static void stopPlayback() {
         PlayActionService.cancelCurrentStart();
         DaylightMediaService service = current;
@@ -716,6 +781,7 @@ public class DaylightMediaService extends MediaLibraryService {
     private void stopPlayer() {
         cancelRadioHandoff();
         stopPlexSessions(plexSessions.all());
+        if (seamless != null) seamless.leave();
         player.pause();
         player.stop();
         shortcutOwner = null;
@@ -943,6 +1009,7 @@ public class DaylightMediaService extends MediaLibraryService {
         if (events != null) { events.detach(); events = null; }
         if (callback != null) { callback.sleep.release(); callback = null; }
         net.kckern.daylight.shellkit.NowPlayingNote.update("local", "", "", false, android.os.SystemClock.elapsedRealtime());
+        if (seamless != null) { seamless.leave(); seamless = null; }
         if (session != null) { session.release(); session = null; }
         if (player != null) { player.release(); player = null; }
         if (io != null) { stopPlexSessions(plexSessions.all()); io.shutdown(); io = null; }

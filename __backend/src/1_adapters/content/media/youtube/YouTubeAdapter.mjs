@@ -30,6 +30,21 @@ export class YouTubeAdapter {
   }
 
   /**
+   * Whether a Piped stream entry is a mirror rather than YouTube's own: the "LBRY" entry Piped adds for a video
+   * also on Odysee (its URL on player.odycdn.com, which refuses other players with a 401).
+   */
+  static isMirrorStream(stream) {
+    if (!stream || typeof stream !== 'object') return true;
+    if (String(stream.quality ?? '').toUpperCase() === 'LBRY') return true;
+    try {
+      const host = new URL(String(stream.url ?? '')).hostname;
+      return /(^|\.)odycdn\.com$|(^|\.)odysee\.com$|(^|\.)lbry\.(com|tv)$/i.test(host);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Get stream info for a YouTube video.
    * @param {string} videoId
    * @param {Object} [opts]
@@ -202,7 +217,10 @@ export class YouTubeAdapter {
   // ======================================================================
 
   #selectStreams(data, quality) {
-    const videoStreams = data.videoStreams || [];
+    // Piped lists a video that is also on Odysee with an extra combined "LBRY" stream FIRST, at its CDN
+    // (player.odycdn.com), which answers 401 to anything but its own player: every Blender film shared on
+    // 2026-11-28 failed its quickstart stream this way. Only YouTube's own streams are offered.
+    const videoStreams = (data.videoStreams || []).filter((s) => !YouTubeAdapter.isMirrorStream(s));
     const audioStreams = data.audioStreams || [];
     const duration = data.duration || null;
     const meta = {

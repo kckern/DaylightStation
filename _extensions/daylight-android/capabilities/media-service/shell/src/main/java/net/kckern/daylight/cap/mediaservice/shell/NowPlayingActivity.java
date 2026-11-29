@@ -2521,16 +2521,13 @@ public class NowPlayingActivity extends Activity {
 
     private final ShareUpgrade upgrade = new ShareUpgrade();
     private boolean upgradeAsked;
-    /** This phone reloaded the share on its file: the frame grows back once the player is ready again (or after a while). */
+    /** The media service is moving this phone's share to its file (SeamlessUpgrade): the mark and the inset stay until it says. */
     private boolean upgradeExpandPending;
-    private long upgradeSwapAt;
     private boolean insetShown, insetBackdrop;
     private int insetHeight = -1;
     private LinearLayout upgradeMark;
     private TextView upgradeWords;
     private android.widget.ProgressBar upgradeBar;
-    /** After a swap the player may take this long to be ready on the file before the frame grows back anyway. */
-    private static final long UPGRADE_EXPAND_GIVE_UP_MS = 8_000;
 
     /** The "HD" mark: a small dark pill (the words and a thin bar), at the bottom-start corner of the picture's frame. */
     private void buildUpgradeMark() {
@@ -2595,13 +2592,6 @@ public class NowPlayingActivity extends Activity {
                 });
             });
         }
-        if (upgradeExpandPending) {
-            boolean ready = c != null && cur != null && !isRequest(cur.mediaId) && c.getPlaybackState() == Player.STATE_READY;
-            if (ready || now - upgradeSwapAt > UPGRADE_EXPAND_GIVE_UP_MS) {
-                upgradeExpandPending = false;
-                onUpgrade(upgrade.swapped(now), now);
-            }
-        }
         drawUpgrade();
     }
 
@@ -2623,9 +2613,11 @@ public class NowPlayingActivity extends Activity {
     }
 
     /**
-     * The share's file is ready while this phone plays the stream: the same item again, at its place, which home now
-     * answers with the file (the share source serves the file once it is there). A paused share stays paused. The inset
-     * covers the reload's cut; the frame grows back once the player is ready on the file.
+     * The share's file is ready while this phone plays the stream: the media service moves to it seamlessly
+     * (SeamlessUpgrade: the file prepared in a second, muted player while the stream plays on, then the picture and the
+     * sound handed over at the same place, with no new item, no stall and no spinner). A paused share stays paused. The
+     * frame grows back as the file takes over; a file not ready in time leaves the stream and the mark, and the swap is
+     * tried again later.
      */
     private void swapShareToFile(long now) {
         MediaController c = controller;
@@ -2636,14 +2628,22 @@ public class NowPlayingActivity extends Activity {
             onUpgrade(upgrade.swapped(now), now);
             return;
         }
-        long at = Math.max(0, c.getCurrentPosition());
-        boolean playing = c.getPlayWhenReady();
-        note("share.upgrade.swap", "item", upgrade.key(), "positionMs", at, "paused", !playing);
+        final String key = upgrade.key();
         upgradeExpandPending = true;
-        upgradeSwapAt = now;
-        c.setMediaItem(playRequest("p:" + cur.mediaId, false), at);
-        c.prepare();
-        c.setPlayWhenReady(playing);
+        DaylightMediaService.upgradeShare(cur.mediaId, outcome -> {
+            long at = SystemClock.elapsedRealtime();
+            upgradeExpandPending = false;
+            if (!key.equals(upgrade.key())) return;
+            if (outcome.ok) {
+                note("share.upgrade.swap", "item", key, "how", outcome.how, "gapMs", outcome.gapMs, "jumpMs", outcome.jumpMs,
+                        "positionMs", outcome.positionMs, "paused", outcome.paused, "preparedMs", outcome.waitedMs);
+                onUpgrade(upgrade.swapped(at), at);
+            } else {
+                note("share.upgrade.swap-skipped", "item", key, "why", outcome.why, "retryMs", ShareUpgrade.RETRY_MS, "waitedMs", outcome.waitedMs);
+                upgrade.swapFailed(at);
+            }
+            drawUpgrade();
+        });
     }
 
     /** The mark's words and bar, its place, and the picture's inset (this phone only), as the upgrade stands. */
@@ -2651,7 +2651,9 @@ public class NowPlayingActivity extends Activity {
         if (upgradeMark == null) return;
         // Through the swap's reload the player briefly holds a request, not a video: the mark and the inset stay.
         // Under the error overlay the mark is not drawn (the swap still comes, and plays the file).
-        boolean show = upgrade.showing() && (isVideo() || upgradeExpandPending) && videoError.getVisibility() != View.VISIBLE;
+        // The small window is the picture alone: no mark, no inset there.
+        boolean show = upgrade.showing() && (isVideo() || upgradeExpandPending) && videoError.getVisibility() != View.VISIBLE
+                && !(inPip || isInPictureInPictureModeSafe());
         if (show) {
             String words = upgrade.words();
             if (!words.contentEquals(upgradeWords.getText())) upgradeWords.setText(words);

@@ -29,14 +29,155 @@ class QueuePlayer extends ForwardingPlayer {
     }
 
     @Override public void addListener(Player.Listener listener) {
-        super.addListener(listener);
+        Player p = presenter;
+        if (p != null) {
+            BridgeListener b = new BridgeListener(this, listener);
+            bridged.put(listener, b);
+            p.addListener(b);
+        } else {
+            super.addListener(listener);
+        }
         listeners.add(listener);
     }
 
     @Override public void removeListener(Player.Listener listener) {
-        super.removeListener(listener);
+        BridgeListener b = bridged.remove(listener);
+        Player p = presenter;
+        if (b != null && p != null) p.removeListener(b);
+        else super.removeListener(listener);
         listeners.remove(listener);
     }
+
+    // ── a share's seamless upgrade: another player presents in the real player's place ──
+
+    /**
+     * While a share's HD file plays in a second player (SeamlessUpgrade), that player presents in this one's place:
+     * every controller (Now playing, the notification, the lock screen, the car) hears its playback events and reads
+     * its state, and every transport command goes to it. The item, the timeline and the queue stay the real player's,
+     * so nobody sees a new item. Null otherwise.
+     */
+    private Player presenter;
+    private final java.util.Map<Player.Listener, BridgeListener> bridged = new java.util.HashMap<>();
+    /** The surface a controller gave this player (Now playing's picture), so it can follow the presenter. */
+    private android.view.Surface surface;
+    /** Asked when something leaves the bridged item (a new source, another item, Stop): the host ends the bridge. */
+    private Runnable leaveBridge;
+
+    void onLeaveBridge(Runnable leave) { leaveBridge = leave; }
+
+    boolean bridged() { return presenter != null; }
+
+    android.view.Surface surface() { return surface; }
+
+    /** {@code p} presents from now: the controllers' listeners move to it (the real player's own listeners stay). Main thread. */
+    void bridgeTo(Player p) {
+        if (presenter != null || p == null) return;
+        for (Player.Listener l : listeners) {
+            super.removeListener(l);
+            BridgeListener b = new BridgeListener(this, l);
+            bridged.put(l, b);
+            p.addListener(b);
+        }
+        presenter = p;
+    }
+
+    /** The real player presents again: the controllers' listeners go back to it. Main thread. */
+    void unbridge() {
+        Player p = presenter;
+        if (p == null) return;
+        presenter = null;
+        for (Player.Listener l : listeners) {
+            BridgeListener b = bridged.remove(l);
+            if (b != null) p.removeListener(b);
+            super.addListener(l);
+        }
+        bridged.clear();
+    }
+
+    /**
+     * Tells every controller the playback state as it reads now (after a bridge began or ended): a presenter that was
+     * already ready, or a real player that had failed before, sends no change of its own, and a controller would keep
+     * the old state (a failed stream's error, "not playing").
+     */
+    void announcePlayback() {
+        int state = getPlaybackState();
+        boolean pwr = getPlayWhenReady(), playing = isPlaying();
+        androidx.media3.common.PlaybackException error = getPlayerError();
+        androidx.media3.common.PlaybackParameters params = getPlaybackParameters();
+        androidx.media3.common.VideoSize size = getVideoSize();
+        Player.Events events = new Player.Events(new FlagSet.Builder().addAll(
+                Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_PLAYER_ERROR, Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED).build());
+        for (Player.Listener l : listeners) {
+            l.onPlayerErrorChanged(error);
+            l.onPlaybackStateChanged(state);
+            l.onPlayWhenReadyChanged(pwr, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
+            l.onIsPlayingChanged(playing);
+            l.onPlaybackParametersChanged(params);
+            l.onVideoSizeChanged(size);
+            l.onEvents(this, events);
+        }
+    }
+
+    private void leave() {
+        Runnable r = leaveBridge;
+        if (presenter != null && r != null) r.run();
+    }
+
+    @Override public void setVideoSurface(android.view.Surface s) {
+        surface = s;
+        Player p = presenter;
+        if (p != null) p.setVideoSurface(s); else super.setVideoSurface(s);
+    }
+
+    @Override public void clearVideoSurface() {
+        surface = null;
+        Player p = presenter;
+        if (p != null) p.clearVideoSurface(); else super.clearVideoSurface();
+    }
+
+    @Override public void clearVideoSurface(android.view.Surface s) {
+        if (s == surface) surface = null;
+        Player p = presenter;
+        if (p != null) p.clearVideoSurface(s); else super.clearVideoSurface(s);
+    }
+
+    @Override public int getPlaybackState() { Player p = presenter; return p != null ? p.getPlaybackState() : super.getPlaybackState(); }
+    @Override public boolean getPlayWhenReady() { Player p = presenter; return p != null ? p.getPlayWhenReady() : super.getPlayWhenReady(); }
+    @Override public boolean isPlaying() { Player p = presenter; return p != null ? p.isPlaying() : super.isPlaying(); }
+    @Override public boolean isLoading() { Player p = presenter; return p != null ? p.isLoading() : super.isLoading(); }
+    @Override public int getPlaybackSuppressionReason() { Player p = presenter; return p != null ? p.getPlaybackSuppressionReason() : super.getPlaybackSuppressionReason(); }
+    @Override public androidx.media3.common.PlaybackException getPlayerError() { Player p = presenter; return p != null ? p.getPlayerError() : super.getPlayerError(); }
+    @Override public long getCurrentPosition() { Player p = presenter; return p != null ? p.getCurrentPosition() : super.getCurrentPosition(); }
+    @Override public long getContentPosition() { Player p = presenter; return p != null ? p.getContentPosition() : super.getContentPosition(); }
+    @Override public long getBufferedPosition() { Player p = presenter; return p != null ? p.getBufferedPosition() : super.getBufferedPosition(); }
+    @Override public long getContentBufferedPosition() { Player p = presenter; return p != null ? p.getContentBufferedPosition() : super.getContentBufferedPosition(); }
+    @Override public long getTotalBufferedDuration() { Player p = presenter; return p != null ? p.getTotalBufferedDuration() : super.getTotalBufferedDuration(); }
+    @Override public int getBufferedPercentage() { Player p = presenter; return p != null ? p.getBufferedPercentage() : super.getBufferedPercentage(); }
+    @Override public androidx.media3.common.PlaybackParameters getPlaybackParameters() { Player p = presenter; return p != null ? p.getPlaybackParameters() : super.getPlaybackParameters(); }
+    @Override public float getVolume() { Player p = presenter; return p != null ? p.getVolume() : super.getVolume(); }
+    @Override public androidx.media3.common.VideoSize getVideoSize() { Player p = presenter; return p != null ? p.getVideoSize() : super.getVideoSize(); }
+
+    @Override public void pause() { Player p = presenter; if (p != null) p.pause(); else super.pause(); }
+    @Override public void setPlayWhenReady(boolean on) { Player p = presenter; if (p != null) p.setPlayWhenReady(on); else super.setPlayWhenReady(on); }
+    @Override public void prepare() { Player p = presenter; if (p != null) p.prepare(); else super.prepare(); }
+    @Override public void seekTo(long positionMs) { Player p = presenter; if (p != null) p.seekTo(positionMs); else super.seekTo(positionMs); }
+    @Override public void seekBack() { Player p = presenter; if (p != null) p.seekBack(); else super.seekBack(); }
+    @Override public void seekForward() { Player p = presenter; if (p != null) p.seekForward(); else super.seekForward(); }
+    @Override public void seekToDefaultPosition() { Player p = presenter; if (p != null) p.seekToDefaultPosition(); else super.seekToDefaultPosition(); }
+    @Override public void setPlaybackParameters(androidx.media3.common.PlaybackParameters pp) { Player p = presenter; if (p != null) p.setPlaybackParameters(pp); else super.setPlaybackParameters(pp); }
+    @Override public void setPlaybackSpeed(float speed) { Player p = presenter; if (p != null) p.setPlaybackSpeed(speed); else super.setPlaybackSpeed(speed); }
+    @Override public void setVolume(float volume) { Player p = presenter; if (p != null) p.setVolume(volume); else super.setVolume(volume); }
+
+    /** The bridged item plays on in the presenter; another item (or none) ends the bridge first. */
+    @Override public void seekTo(int mediaItemIndex, long positionMs) {
+        Player p = presenter;
+        if (p != null && mediaItemIndex == getCurrentMediaItemIndex()) { p.seekTo(positionMs); return; }
+        leave();
+        super.seekTo(mediaItemIndex, positionMs);
+    }
+
+    @Override public void stop() { leave(); super.stop(); }
 
     // ── a new source ────────────────────────────────────────────────────────
 
@@ -47,6 +188,7 @@ class QueuePlayer extends ForwardingPlayer {
     @Override public void setMediaItems(List<MediaItem> items, boolean resetPosition) { setMediaItems(items, 0, C.TIME_UNSET); }
 
     @Override public void setMediaItems(List<MediaItem> items, int startIndex, long startPositionMs) {
+        leave();
         clearStarting();
         queue.newSource(new ArrayList<>(items), startIndex == C.INDEX_UNSET ? 0 : startIndex, startPositionMs);
     }
@@ -73,7 +215,7 @@ class QueuePlayer extends ForwardingPlayer {
         if (toIndex - fromIndex == 1) queue.move(fromIndex, newIndex, null);
         resyncControllers();
     }
-    @Override public void clearMediaItems() { queue.clearEverything(); }
+    @Override public void clearMediaItems() { leave(); queue.clearEverything(); }
 
     // ── shuffle and repeat ─────────────────────────────────────────────────
 
@@ -94,13 +236,24 @@ class QueuePlayer extends ForwardingPlayer {
     }
 
     // A manual skip turns Repeat One back to the mode before it (spec §5).
-    @Override public void seekToNext() { queue.manualSkip(); super.seekToNext(); }
-    @Override public void seekToNextMediaItem() { queue.manualSkip(); super.seekToNextMediaItem(); }
-    @Override public void seekToPrevious() { queue.manualSkip(); super.seekToPrevious(); }
-    @Override public void seekToPreviousMediaItem() { queue.manualSkip(); super.seekToPreviousMediaItem(); }
+    @Override public void seekToNext() { leave(); queue.manualSkip(); super.seekToNext(); }
+    @Override public void seekToNextMediaItem() { leave(); queue.manualSkip(); super.seekToNextMediaItem(); }
+    @Override public void seekToPrevious() {
+        // Within the bridged item (its start again) the presenter keeps it; a previous item ends the bridge.
+        Player p = presenter;
+        if (p != null && (!hasPreviousMediaItem() || p.getCurrentPosition() > getMaxSeekToPreviousPosition())) { p.seekTo(0); return; }
+        leave(); queue.manualSkip(); super.seekToPrevious();
+    }
+    @Override public void seekToPreviousMediaItem() { leave(); queue.manualSkip(); super.seekToPreviousMediaItem(); }
 
     /** A queue kept after Stop or restored after a restart plays from where it is. */
     @Override public void play() {
+        Player p = presenter;
+        if (p != null) {
+            if (p.getPlaybackState() == Player.STATE_ENDED) p.seekToDefaultPosition();
+            p.play();
+            return;
+        }
         if (getPlaybackState() == Player.STATE_IDLE && getMediaItemCount() > 0) super.prepare();
         if (getPlaybackState() == Player.STATE_ENDED && getMediaItemCount() > 0) super.seekToDefaultPosition();
         super.play();
@@ -138,7 +291,7 @@ class QueuePlayer extends ForwardingPlayer {
         CharSequence by = m.artist != null ? m.artist : m.albumArtist;
         androidx.media3.common.MediaMetadata shown = m.buildUpon().setArtist(by == null ? "Starting…" : "Starting… · " + by).build();
         starting = shown;
-        if (getPlayWhenReady()) super.pause();
+        if (getPlayWhenReady()) pause();
         announceMetadata();
         resyncControllers();
         // A start that neither played nor was refused within the play budget stops saying so.

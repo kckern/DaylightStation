@@ -59,6 +59,7 @@ fetch passes them.
 | Neither fetcher fetches it (YouTube refuses, both down) | It is **streamed**: the job turns `streaming` and plays the `youtube:` content source's item for the same video (Piped, then yt-dlp streaming, then the embed) |
 | The video is over 3 h or 6 GB | Not fetched at all (`--match-filter`, `--max-filesize`); streamed |
 | No new bytes: 90 s in a fetcher, 150 s for the job (`SHARE_STALL_MS`) | The fetch is cancelled (the whole chain, through an abort signal) and the video is streamed |
+| The video is also on Odysee | Piped lists an extra combined "LBRY" stream FIRST, at `player.odycdn.com`, which answers 401 to any other player; the stream picked for a quickstart (or any `youtube:` play) is never that one (`YouTubeAdapter.isMirrorStream`), only YouTube's own. Before 2026-11-28 every Blender film's quickstart stream failed this way (`proxy.stream.upstreamStatus` 401, host `player.odycdn.com`) |
 | The video is unavailable (private, removed, members-only) | Not streamed (it would only reach its error page): the job fails |
 | Nothing to stream either | The job fails: failed scene, the play is abandoned, the sharer is notified |
 | The screen does not wake or load | The job fails, the fetch is cancelled, the sharer is notified |
