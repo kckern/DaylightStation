@@ -100,7 +100,7 @@ describe('real Learn journey',()=>{
   const{page,f,errors}=await open();try{
    await openPassage(page);await page.screenshot({path:path.join(ARTIFACTS,'drill-open.png')});
    expect(await page.locator('.piano-learn-lab__heading strong').innerText()).toBe('Find the right-hand notes');
-   expect(await page.locator('.piano-learn-lab__heading span').innerText()).toBe('Bars 1–2');
+   expect(await page.locator('.piano-learn-lab__heading span:not(.piano-learn-lab__piece)').innerText()).toBe('Bars 1–2');
    expect(await page.getByRole('button',{name:'Start practice'}).count()).toBe(0);
    // Only the Bronze lap's steps (the hands, together, the check); beside them on the coach rail, the passage's own coin
    // ringed and the level once, as the ladder's word (two rails, 2026-11-24).
@@ -267,7 +267,7 @@ describe('real Learn journey',()=>{
    // The key takes the recommended smaller practice, not a repeat of the take that missed.
    await key();await armed(page);
    expect((await page.evaluate(()=>window.__logs)).filter(l=>l.event==='piano.exercise-retry').map(l=>l.data.action)).toEqual(['host','host']);
-   expect(await page.locator('.piano-learn-lab__heading span').innerText()).toMatch(/^Bars? \d/);expect(errors).toEqual([]);
+   expect(await page.locator('.piano-learn-lab__heading span:not(.piano-learn-lab__piece)').innerText()).toMatch(/^Bars? \d/);expect(errors).toEqual([]);
   }finally{await page.close();}
  },90000);
  it('grades two-hand timed notes, saves each take once, earns Gold and resumes after remount',async()=>{
