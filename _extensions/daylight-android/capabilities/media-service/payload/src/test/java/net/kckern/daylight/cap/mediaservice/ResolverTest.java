@@ -376,4 +376,43 @@ public class ResolverTest {
         assertEquals(0, r.startIndex);
         assertTrue("a share is ephemeral: no progress, no list remembered", Ephemeral.isShare("share:pl-1a2b3c4d:1"));
     }
+
+    private static final String SHARED_FILE = "{\"contentId\":\"youtube:abc123\",\"title\":\"A clip\",\"mediaType\":\"video\","
+            + "\"mediaUrl\":\"/api/v1/share/jobs/s0123456789ab/media\",\"duration\":600,\"format\":\"video\"}";
+
+    @Test public void aShareHomeForgotPlaysAsTheVideosOwnIdAndKeepsTheShareId() throws Exception {
+        ShareCanonical.clearForTests();
+        ShareCanonical.note("s0123456789ab", "youtube:abc123");
+        api.responses.put("play youtube:abc123?resume=false", SHARED_FILE);
+        Resolver.Resolved r = resolve("p:share:s0123456789ab");
+        assertEquals(Arrays.asList("play share:s0123456789ab", "play youtube:abc123?resume=false"), api.calls);
+        assertEquals(1, r.tracks.size());
+        assertEquals("the track keeps the share's id: nothing remembers it", "share:s0123456789ab", r.tracks.get(0).id);
+        assertTrue(Ephemeral.isShare(r.tracks.get(0).id));
+        assertTrue(r.tracks.get(0).video);
+        assertTrue(r.tracks.get(0).url.endsWith("/api/v1/share/jobs/s0123456789ab/media"));
+        ShareCanonical.clearForTests();
+    }
+
+    @Test public void aShareHomeStillKnowsIsAskedAsItsJob() throws Exception {
+        ShareCanonical.clearForTests();
+        ShareCanonical.note("s0123456789ab", "youtube:abc123");
+        api.responses.put("play share:s0123456789ab", SHARED_FILE.replace("youtube:abc123", "share:s0123456789ab"));
+        Resolver.Resolved r = resolve("p:share:s0123456789ab");
+        assertEquals(Collections.singletonList("play share:s0123456789ab"), api.calls);
+        assertEquals("share:s0123456789ab", r.tracks.get(0).id);
+        ShareCanonical.clearForTests();
+    }
+
+    @Test public void aForgottenShareWithNoKnownVideoIdIsStillRefused() throws Exception {
+        ShareCanonical.clearForTests();
+        try { resolve("p:share:s0123456789ab"); fail(); }
+        catch (MediaApi.Refused e) { assertEquals(404, e.status); }
+        ShareCanonical.note("s0123456789ab", "share:s0123456789ab");
+        assertEquals("a legacy id is never recorded as the video's own", "", ShareCanonical.of("share:s0123456789ab"));
+        ShareCanonical.note("s0123456789ab", "youtube:abc123");
+        assertEquals("youtube:abc123", ShareCanonical.of("share:s0123456789ab"));
+        assertEquals("only a job's id is looked up", "", ShareCanonical.of("youtube:abc123"));
+        ShareCanonical.clearForTests();
+    }
 }

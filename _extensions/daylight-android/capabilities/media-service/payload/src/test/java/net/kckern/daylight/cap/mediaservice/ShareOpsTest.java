@@ -153,6 +153,42 @@ public class ShareOpsTest {
         assertEquals(Arrays.asList("sharePlaylist pl-1a2b3c4d", "shareStatus s000000000002"), api.calls);
     }
 
+    private static final String CANONICAL_PLAYLIST = "{\"id\":\"pl-1a2b3c4d\",\"title\":\"Piano\",\"count\":3,\"target\":\"office\","
+            + "\"canonicalContentId\":\"youtube:list/PLx\",\"items\":["
+            + "{\"index\":0,\"contentId\":\"share:pl-1a2b3c4d:0\",\"canonicalContentId\":\"youtube:aaa\",\"jobId\":\"s000000000001\"},"
+            + "{\"index\":1,\"contentId\":\"share:pl-1a2b3c4d:1\",\"canonicalContentId\":\"youtube:bbb\",\"jobId\":null,\"state\":\"failed\",\"failure\":\"unavailable\"},"
+            + "{\"index\":2,\"contentId\":\"share:pl-1a2b3c4d:2\",\"canonicalContentId\":\"youtube:ccc\",\"jobId\":\"s000000000003\"}]}";
+
+    @Test public void aPlaylistIsFollowedByTheScreensShareIndexAndItsOwnIds() throws Exception {
+        api.sharePlaylistBody = CANONICAL_PLAYLIST;
+        api.shareStatusBody = "{\"state\":\"streaming\",\"quickstart\":true,\"fileReady\":false,\"progress\":0.3}";
+        JSONObject r = cap.call(new JSONObject().put("op", "share-status").put("jobId", "pl-1a2b3c4d")
+                .put("heldIndex", 2).put("heldContentId", "youtube:ccc")).body;
+        JSONObject job = r.getJSONObject("job");
+        assertEquals(2, job.getJSONObject("playlist").getInt("index"));
+        assertEquals(Arrays.asList("sharePlaylist pl-1a2b3c4d", "shareStatus s000000000003"), api.calls);
+        assertEquals("youtube:ccc", job.getString("canonicalContentId"));
+        assertEquals("youtube:list/PLx", job.getString("playlistContentId"));
+        assertEquals("the refused item, by both its ids", "[\"youtube:bbb\",\"share:pl-1a2b3c4d:1\"]", job.getJSONArray("unavailable").toString());
+        assertTrue(job.getBoolean("quickstart"));
+    }
+
+    @Test public void theShownVideoWinsOverAStaleIndexHint() throws Exception {
+        api.sharePlaylistBody = CANONICAL_PLAYLIST;
+        api.shareStatusBody = "{\"state\":\"ready\"}";
+        JSONObject r = cap.call(new JSONObject().put("op", "share-status").put("jobId", "pl-1a2b3c4d")
+                .put("heldIndex", 0).put("heldContentId", "youtube:ccc")).body;
+        assertEquals(2, r.getJSONObject("job").getJSONObject("playlist").getInt("index"));
+    }
+
+    @Test public void aJobsOwnIdIsKeptForAPlayAfterHomeForgetsTheJob() throws Exception {
+        ShareCanonical.clearForTests();
+        api.shareStatusBody = "{\"id\":\"" + JOB + "\",\"state\":\"ready\",\"canonicalContentId\":\"youtube:abc123\"}";
+        status(JOB);
+        assertEquals("youtube:abc123", ShareCanonical.of("share:" + JOB));
+        ShareCanonical.clearForTests();
+    }
+
     @Test public void aPlaylistItemWithNoJobYetAsksNoJobAndReadsAsStarting() throws Exception {
         api.sharePlaylistBody = "{\"id\":\"pl-1a2b3c4d\",\"title\":\"Piano\",\"count\":1,\"items\":[{\"index\":0,\"contentId\":\"share:pl-1a2b3c4d:0\",\"jobId\":null,\"title\":\"One\"}]}";
         JSONObject r = status("pl-1a2b3c4d");

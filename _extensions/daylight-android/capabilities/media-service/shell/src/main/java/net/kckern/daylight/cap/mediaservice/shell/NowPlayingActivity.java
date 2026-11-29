@@ -53,6 +53,7 @@ import net.kckern.daylight.shellkit.NowPlayingNote;
 import net.kckern.daylight.shellkit.ShareHandoff;
 import net.kckern.daylight.shellkit.PayloadReady;
 import net.kckern.daylight.shellkit.PlaylistArtwork;
+import net.kckern.daylight.shellkit.Motion;
 import net.kckern.daylight.shellkit.Space;
 import net.kckern.daylight.shellkit.ThemeColors;
 import net.kckern.daylight.shellkit.UiTelemetry;
@@ -1008,7 +1009,7 @@ public class NowPlayingActivity extends Activity {
     private float remoteArtPlaceholder() {
         MediaController c = controller;
         MediaItem item = c == null ? null : c.getCurrentMediaItem();
-        boolean film = item != null && item.mediaId != null && !item.mediaId.startsWith("share:");
+        boolean film = item != null && item.mediaId != null && shareOf(item) == null;
         return ArtFrame.placeholder(true, remoteArtBackdrop, film);
     }
 
@@ -1198,6 +1199,13 @@ public class NowPlayingActivity extends Activity {
             ((ViewGroup) videoSpinner.getParent()).removeView(videoSpinner);
             artFrame.addView(videoSurface, 0, new FrameLayout.LayoutParams(-1, -1));
             artFrame.addView(videoSpinner, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        }
+        // The HD mark goes with the picture: in the fullscreen layer, over its own controls' layer; back in the frame after.
+        if (upgradeMark != null) {
+            ((ViewGroup) upgradeMark.getParent()).removeView(upgradeMark);
+            FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(-2, dp(Space.L), Gravity.BOTTOM | Gravity.START);
+            if (on) fsLayer.addView(upgradeMark, ml); else artFrame.addView(upgradeMark, ml);
+            insetHeight = -1;
         }
         col.setVisibility(on ? View.GONE : View.VISIBLE);
         fsLayer.setActive(on);
@@ -1688,7 +1696,8 @@ public class NowPlayingActivity extends Activity {
     private static void stripShare(Intent intent) {
         if (intent == null) return;
         for (String name : new String[] { ShareHandoff.EXTRA_SHARE_JOB, ShareHandoff.EXTRA_SHARE_TARGET, ShareHandoff.EXTRA_SHARE_TITLE,
-                ShareHandoff.EXTRA_SHARE_ART, ShareHandoff.EXTRA_SHARE_CHANNEL, ShareHandoff.EXTRA_SHARE_DURATION_SEC }) intent.removeExtra(name);
+                ShareHandoff.EXTRA_SHARE_ART, ShareHandoff.EXTRA_SHARE_CHANNEL, ShareHandoff.EXTRA_SHARE_DURATION_SEC,
+                ShareHandoff.EXTRA_SHARE_CONTENT_ID }) intent.removeExtra(name);
     }
 
     /**
@@ -1700,13 +1709,14 @@ public class NowPlayingActivity extends Activity {
         if (intent == null || !intent.hasExtra(ShareHandoff.EXTRA_SHARE_JOB)) return false;
         ShareStart s = ShareStart.of(intent.getStringExtra(ShareHandoff.EXTRA_SHARE_JOB), intent.getStringExtra(ShareHandoff.EXTRA_SHARE_TARGET),
                 intent.getStringExtra(ShareHandoff.EXTRA_SHARE_TITLE), intent.getStringExtra(ShareHandoff.EXTRA_SHARE_ART),
-                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_CHANNEL), intent.getIntExtra(ShareHandoff.EXTRA_SHARE_DURATION_SEC, 0));
+                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_CHANNEL), intent.getIntExtra(ShareHandoff.EXTRA_SHARE_DURATION_SEC, 0),
+                intent.getStringExtra(ShareHandoff.EXTRA_SHARE_CONTENT_ID));
         stripShare(intent);
         if (s == null) {
             note("share.refused");
             return false;
         }
-        note("share.taken", "to", s.onThisPhone() ? "phone" : "screen");
+        note("share.taken", "to", s.onThisPhone() ? "phone" : "screen", "contentId", s.canonicalId);
         beginShare(s);
         return true;
     }
@@ -1732,6 +1742,7 @@ public class NowPlayingActivity extends Activity {
         ShareRun run = share;
         if (run == null) return;
         Starting s = Starting.share(target, now, run.mediaId(), run.title(), run.channel(), run.art());
+        s.shareMatch = run.match();
         s.previousFromNote(NowPlayingNote.forTarget(target));
         s.live(run.line(targetName));
         failedStart = null;
@@ -1748,10 +1759,15 @@ public class NowPlayingActivity extends Activity {
         // Read on the main thread: heldContentId() asks the MediaController, which throws off it (every playlist poll
         // threw "wrong thread" on the io thread, read as "Can't reach home", and the hand-off gave up).
         final String held = run.isPlaylist() ? heldContentId() : "";
+        // A playlist is followed by the item the screen's session says it is on (currentItem.share.playlist.index) and the
+        // video's own id it shows; the legacy id goes too, for an older payload.
+        ShareRef heldShare = run.isPlaylist() ? heldShare() : null;
+        final int heldIndex = heldShare != null && run.jobId().equals(heldShare.playlistId) ? heldShare.index : -1;
+        final String shownId = heldIndex >= 0 && !held.startsWith("share:") ? held : "";
         shareAsked = true;
         io.execute(() -> {
             JSONObject reply = null;
-            try { reply = new JSONObject(media.shareStatus(job, held, 6000)); }
+            try { reply = new JSONObject(media.shareStatus(job, held, heldIndex, shownId, 6000)); }
             catch (Exception unreachable) { Log.w(TAG, "share status " + job + ": " + unreachable); /* the run counts it */ }
             if (reply != null && !"ok".equals(reply.optString("result", ""))) Log.w(TAG, "share status " + job + ": " + reply.optString("result", "?"));
             final JSONObject answer = reply;
@@ -1763,8 +1779,11 @@ public class NowPlayingActivity extends Activity {
         shareAsked = false;
         if (share != run || !run.jobId().equals(job) || !started) return;
         ShareRun.Step step = run.onReply(reply, SystemClock.elapsedRealtime(), heldContentId());
+        ShareUnavailable.note(reply);
         // What the status knew of the video (a title, a cover) fills a frame that lacked it.
         Starting s = starting;
+        // The status may name the share's own id: the frame lands on the screen's video under it from now on.
+        if (s != null && s.isShare()) s.shareMatch = run.match();
         if (s != null && s.isShare() && !s.shareFailed()) {
             if (!run.title().equals(s.title) || (s.art.isEmpty() && !run.art().isEmpty())) showShareStart(s.askedAt);
             s = starting;
@@ -1819,6 +1838,7 @@ public class NowPlayingActivity extends Activity {
         if (run == null) return;
         if (starting == null || !starting.isShare()) {
             Starting s = Starting.share(target, SystemClock.elapsedRealtime(), run.mediaId(), run.title(), run.channel(), run.art());
+            s.shareMatch = run.match();
             starting = s;
             frame = null;
         }
@@ -1932,15 +1952,17 @@ public class NowPlayingActivity extends Activity {
         out.putString(SAVED_SHARE + "title", share.savedTitle());
         out.putString(SAVED_SHARE + "art", share.art());
         out.putString(SAVED_SHARE + "channel", share.channel());
+        out.putString(SAVED_SHARE + "contentId", share.canonicalId());
     }
 
     private void restoreShare(Bundle saved) {
         ShareStart s = ShareStart.of(saved.getString(SAVED_SHARE + "job"), saved.getString(SAVED_SHARE + "target"),
-                saved.getString(SAVED_SHARE + "title"), saved.getString(SAVED_SHARE + "art"), saved.getString(SAVED_SHARE + "channel"), 0);
+                saved.getString(SAVED_SHARE + "title"), saved.getString(SAVED_SHARE + "art"), saved.getString(SAVED_SHARE + "channel"), 0,
+                saved.getString(SAVED_SHARE + "contentId"));
         if (s == null || !s.target.equals(target)) return;
         share = ShareRun.restore(s, SystemClock.elapsedRealtime());
         if (starting == null || !starting.isShare()) showShareStart(SystemClock.elapsedRealtime());
-        else starting.live(share.line(targetName));
+        else { starting.shareMatch = share.match(); starting.live(share.line(targetName)); }
     }
 
     /** Shows what an opening intent says was just tapped, from the first frame (see Starting). */
@@ -2076,7 +2098,7 @@ public class NowPlayingActivity extends Activity {
         // unless it is still the item that played before the tap (Starting.landed).
         boolean playingAWhile = itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
         return starting.landed(currentId, NodeItems.listId(current), request, itemChangedAt >= starting.askedAt,
-                nameMatches, playingAWhile, starting.reloadedSinceAnswer(Math.max(connectedAt, itemChangedAt)));
+                nameMatches, playingAWhile, starting.reloadedSinceAnswer(Math.max(connectedAt, itemChangedAt)), shareOf(current));
     }
 
     /**
@@ -2495,15 +2517,230 @@ public class NowPlayingActivity extends Activity {
         enable(b, enabled);
     }
 
+    // ── a share's HD upgrade (ShareUpgrade): the mark, the inset, the swap ─────────
+
+    private final ShareUpgrade upgrade = new ShareUpgrade();
+    private boolean upgradeAsked;
+    /** This phone reloaded the share on its file: the frame grows back once the player is ready again (or after a while). */
+    private boolean upgradeExpandPending;
+    private long upgradeSwapAt;
+    private boolean insetShown, insetBackdrop;
+    private int insetHeight = -1;
+    private LinearLayout upgradeMark;
+    private TextView upgradeWords;
+    private android.widget.ProgressBar upgradeBar;
+    /** After a swap the player may take this long to be ready on the file before the frame grows back anyway. */
+    private static final long UPGRADE_EXPAND_GIVE_UP_MS = 8_000;
+
+    /** The "HD" mark: a small dark pill (the words and a thin bar), at the bottom-start corner of the picture's frame. */
+    private void buildUpgradeMark() {
+        upgradeMark = new LinearLayout(this);
+        upgradeMark.setOrientation(LinearLayout.HORIZONTAL);
+        upgradeMark.setGravity(Gravity.CENTER_VERTICAL);
+        upgradeMark.setPadding(dp(Space.S), 0, dp(Space.S), 0);
+        upgradeMark.setBackground(DaylightTheme.round(0xb3000000, dp(Space.S)));
+        upgradeMark.setVisibility(View.GONE);
+        upgradeMark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        UiTelemetry.tag(upgradeMark, "video.hd-upgrade");
+        upgradeWords = new TextView(this);
+        upgradeWords.setTextColor(0xffffffff);
+        upgradeWords.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        upgradeWords.setTypeface(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD));
+        upgradeWords.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        upgradeMark.addView(upgradeWords, new LinearLayout.LayoutParams(-2, -2));
+        upgradeBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        upgradeBar.setMax(100);
+        upgradeBar.setProgressTintList(ColorStateList.valueOf(0xffffffff));
+        upgradeBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x66ffffff));
+        upgradeBar.setIndeterminateTintList(ColorStateList.valueOf(0xffffffff));
+        upgradeBar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(32), dp(Space.XS));
+        bl.setMarginStart(dp(Space.S));
+        upgradeMark.addView(upgradeBar, bl);
+        artFrame.addView(upgradeMark, new FrameLayout.LayoutParams(-2, dp(Space.L), Gravity.BOTTOM | Gravity.START));
+    }
+
+    /**
+     * Follows the share the player holds while its HD file downloads: asks its job every few seconds, shows the mark,
+     * insets this phone's own picture, reloads it on the file when ready (the swap) and lets the frame grow back. Every
+     * tick; one question at a time; nothing is sent to a screen.
+     */
+    private void updateUpgrade(MediaController c) {
+        if (upgradeMark == null) return;
+        long now = SystemClock.elapsedRealtime();
+        MediaItem cur = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        // While starting, nothing provisional is on screen yet: the Starting frame has the share.
+        ShareRef ref = cur == null || starting != null ? null : shareOf(cur);
+        onUpgrade(upgrade.watch(ref, !remote(), now), now);
+        // Mirroring a screen: the mark is what the screen's session says it shows (currentItem.share.upgrade).
+        if (remote()) onUpgrade(upgrade.onScreen(ref, now), now);
+        if (!upgradeAsked && io != null && upgrade.mayAsk(now)) {
+            final ShareRef r = upgrade.ref();
+            final String key = upgrade.key();
+            final String id = r.statusId();
+            final int index = r.playlist() ? r.index : -1;
+            final String held = r.playlist() ? r.playlistId + ":" + r.index : "";
+            final String shown = r.playlist() && cur != null && !cur.mediaId.startsWith("share:") && !isRequest(cur.mediaId) ? cur.mediaId : "";
+            upgradeAsked = true;
+            io.execute(() -> {
+                JSONObject reply = null;
+                try { reply = new JSONObject(media.shareStatus(id, held, index, shown, 6000)); } catch (Exception unreachable) { /* asked again in a while */ }
+                final JSONObject answer = reply;
+                main.post(() -> {
+                    upgradeAsked = false;
+                    ShareUnavailable.note(answer);
+                    long at = SystemClock.elapsedRealtime();
+                    if (key.equals(upgrade.key())) onUpgrade(upgrade.onReply(answer, at), at);
+                    drawUpgrade();
+                });
+            });
+        }
+        if (upgradeExpandPending) {
+            boolean ready = c != null && cur != null && !isRequest(cur.mediaId) && c.getPlaybackState() == Player.STATE_READY;
+            if (ready || now - upgradeSwapAt > UPGRADE_EXPAND_GIVE_UP_MS) {
+                upgradeExpandPending = false;
+                onUpgrade(upgrade.swapped(now), now);
+            }
+        }
+        drawUpgrade();
+    }
+
+    private void onUpgrade(ShareUpgrade.Event e, long now) {
+        switch (e) {
+            case SHOWN:
+                note("share.upgrade.shown", "item", upgrade.key(), "percent", upgrade.percent(), "inset", upgrade.inset());
+                break;
+            case SWAP:
+                swapShareToFile(now);
+                break;
+            case CLEARED:
+                upgradeExpandPending = false;
+                note("share.upgrade.cleared", "item", upgrade.key(), "reason", upgrade.clearReason(), "shownMs", upgrade.shownForMs());
+                break;
+            default:
+                break;
+        }
+    }
+
+    /**
+     * The share's file is ready while this phone plays the stream: the same item again, at its place, which home now
+     * answers with the file (the share source serves the file once it is there). A paused share stays paused. The inset
+     * covers the reload's cut; the frame grows back once the player is ready on the file.
+     */
+    private void swapShareToFile(long now) {
+        MediaController c = controller;
+        MediaItem cur = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        ShareRef ref = shareOf(cur);
+        if (remote() || cur == null || ref == null || ref.playlist() || isRequest(cur.mediaId)) {
+            note("share.upgrade.swap-skipped", "item", upgrade.key(), "why", cur == null ? "no-item" : "not-a-share");
+            onUpgrade(upgrade.swapped(now), now);
+            return;
+        }
+        long at = Math.max(0, c.getCurrentPosition());
+        boolean playing = c.getPlayWhenReady();
+        note("share.upgrade.swap", "item", upgrade.key(), "positionMs", at, "paused", !playing);
+        upgradeExpandPending = true;
+        upgradeSwapAt = now;
+        c.setMediaItem(playRequest("p:" + cur.mediaId, false), at);
+        c.prepare();
+        c.setPlayWhenReady(playing);
+    }
+
+    /** The mark's words and bar, its place, and the picture's inset (this phone only), as the upgrade stands. */
+    private void drawUpgrade() {
+        if (upgradeMark == null) return;
+        // Through the swap's reload the player briefly holds a request, not a video: the mark and the inset stay.
+        // Under the error overlay the mark is not drawn (the swap still comes, and plays the file).
+        boolean show = upgrade.showing() && (isVideo() || upgradeExpandPending) && videoError.getVisibility() != View.VISIBLE;
+        if (show) {
+            String words = upgrade.words();
+            if (!words.contentEquals(upgradeWords.getText())) upgradeWords.setText(words);
+            int p = upgrade.percent();
+            upgradeBar.setIndeterminate(p < 0);
+            if (p >= 0) upgradeBar.setProgress(p);
+            upgradeMark.setContentDescription(upgrade.description());
+        }
+        if (show != (upgradeMark.getVisibility() == View.VISIBLE)) {
+            upgradeMark.animate().cancel();
+            if (show) {
+                upgradeMark.setAlpha(0f);
+                upgradeMark.setVisibility(View.VISIBLE);
+                upgradeMark.animate().alpha(1f).setDuration(Motion.SHORT_MS).start();
+            } else {
+                upgradeMark.animate().alpha(0f).setDuration(UpgradeInset.EXPAND_MS)
+                        .withEndAction(() -> { upgradeMark.setVisibility(View.GONE); upgradeMark.setAlpha(1f); }).start();
+            }
+        }
+        boolean inset = show && upgrade.inset() && !remote();
+        int h = videoSurface.getHeight(), w = videoSurface.getWidth();
+        if (inset != insetShown) {
+            insetShown = inset;
+            insetHeight = h;
+            videoSurface.animate().cancel();
+            videoSurface.animate().scaleX(inset ? UpgradeInset.SCALE : 1f).scaleY(inset ? UpgradeInset.SCALE : 1f)
+                    .translationY(UpgradeInset.translationY(h, inset))
+                    .setDuration(inset ? Motion.MOVE_MS : UpgradeInset.EXPAND_MS).setInterpolator(Motion.standard()).start();
+        } else if (inset && h != insetHeight) {
+            // The window changed under an inset picture (a rotation, fullscreen): the same inset in the new frame.
+            insetHeight = h;
+            videoSurface.setScaleX(UpgradeInset.SCALE);
+            videoSurface.setScaleY(UpgradeInset.SCALE);
+            videoSurface.setTranslationY(UpgradeInset.translationY(h, true));
+        }
+        // On dark behind the inset picture (fullscreen is black already); a layout pass may clear it, so it is checked each time.
+        if (inset && (!insetBackdrop || artFrame.getBackground() == null)) {
+            insetBackdrop = true;
+            artFrame.setBackgroundColor(0xff000000);
+        } else if (!inset && insetBackdrop) {
+            insetBackdrop = false;
+            artFrame.setBackground(null);
+        }
+        // The mark in the margin under the inset picture; over the corner of a screen's poster otherwise.
+        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) upgradeMark.getLayoutParams();
+        int start = inset ? Math.max(dp(Space.XS), UpgradeInset.sideMargin(w)) : dp(Space.S);
+        int bottom = inset ? Math.max(dp(2), (UpgradeInset.bottomMargin(h) - dp(Space.L)) / 2) : dp(Space.S);
+        if (lp.getMarginStart() != start || lp.bottomMargin != bottom) {
+            lp.setMarginStart(start);
+            lp.bottomMargin = bottom;
+            upgradeMark.setLayoutParams(lp);
+        }
+    }
+
     /** The display-only frame for a playlist item that is not playing yet (ItemStartingFrame): it only reads, never sends. */
     private final ItemStartingFrame itemFrame = new ItemStartingFrame();
     private boolean itemAsked;
     private long itemAskedAt;
 
+    /**
+     * The share the player's current item carries: a screen's item names it in its metadata (ScreenPlayer, from
+     * {@code currentItem.share}); an item under a legacy id ("share:<job>", "share:pl-<id>:<i>") in its id. Null for none.
+     */
+    static ShareRef shareOf(MediaItem item) {
+        if (item == null) return null;
+        android.os.Bundle x = item.mediaMetadata.extras;
+        if (x != null) {
+            ShareRef s = ShareRef.of(x.getString(ShareRef.EXTRA_JOB), x.getString(ShareRef.EXTRA_PLAYLIST), x.getInt(ShareRef.EXTRA_INDEX, -1));
+            if (s != null) return s.withUpgrade(x.getBoolean(ShareRef.EXTRA_UPGRADE, false), x.getFloat(ShareRef.EXTRA_UPGRADE_PROGRESS, -1f));
+        }
+        return ShareRef.ofLegacy(item.mediaId);
+    }
+
+    /** The share the controller's current item carries (shareOf), or null. Main thread. */
+    private ShareRef heldShare() {
+        MediaController c = controller;
+        MediaItem item = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        return shareOf(item);
+    }
+
     private void updateItemFrame(MediaController c) {
         if (c == null || c.getMediaItemCount() == 0 || c.getCurrentMediaItem() == null) { itemFrame.onPlayer(null, false, false, 0); return; }
         boolean was = itemFrame.active();
-        boolean active = itemFrame.onPlayer(ItemStartingFrame.contentIdOf(c.getCurrentMediaItem().mediaId), c.isPlaying(),
+        MediaItem current = c.getCurrentMediaItem();
+        ShareRef held = shareOf(current);
+        // A screen's playlist item is the video's own id with its share as metadata; an older one shows a legacy id.
+        String shown = held != null && held.playlist() && !current.mediaId.startsWith("share:")
+                ? current.mediaId : ItemStartingFrame.contentIdOf(current.mediaId);
+        boolean active = itemFrame.onPlayer(shown, held, c.isPlaying(),
                 c.getPlaybackState() == Player.STATE_BUFFERING, Math.max(0, c.getCurrentPosition()));
         if (!active) { itemAsked = false; return; }
         long now = SystemClock.elapsedRealtime();
@@ -2511,12 +2748,17 @@ public class NowPlayingActivity extends Activity {
         if (!itemAsked && io != null && now - itemAskedAt >= 1000 && itemFrame.mayAsk(now)) {
             itemAsked = true;
             itemAskedAt = now;
-            final String playlist = itemFrame.pollPlaylist(), held = itemFrame.heldContentId();
+            final String playlist = itemFrame.pollPlaylist(), heldId = itemFrame.heldContentId(), shownId = itemFrame.shownContentId();
+            final int heldIndex = itemFrame.heldIndex();
             io.execute(() -> {
                 JSONObject reply = null;
-                try { reply = new JSONObject(media.shareStatus(playlist, held, 6000)); } catch (Exception unreachable) { /* the frame keeps its words */ }
+                try { reply = new JSONObject(media.shareStatus(playlist, heldId, heldIndex, shownId, 6000)); } catch (Exception unreachable) { /* the frame keeps its words */ }
                 final JSONObject answer = reply;
-                main.post(() -> { itemAsked = false; if (held.equals(itemFrame.heldContentId())) itemFrame.onReply(answer, SystemClock.elapsedRealtime()); });
+                main.post(() -> {
+                    itemAsked = false;
+                    ShareUnavailable.note(answer);
+                    if (heldId.equals(itemFrame.heldContentId())) itemFrame.onReply(answer, SystemClock.elapsedRealtime());
+                });
             });
         }
         String words = itemFrame.words(remote() ? targetName : "this phone");
@@ -2532,6 +2774,7 @@ public class NowPlayingActivity extends Activity {
     private void tickPosition() {
         main.removeCallbacks(ticker);
         updateItemFrame(controller);
+        updateUpgrade(controller);
         if (!FullscreenPill.withoutClock(VideoHeal.notice()).equals(lastHealNotice)) renderVideoStage();
         MediaController c = controller;
         // Landing is the render's job, on the next frame: only when it would land (a share still waiting on its landing
@@ -3769,6 +4012,7 @@ public class NowPlayingActivity extends Activity {
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, dp(36), Gravity.BOTTOM | Gravity.END);
         badgeLp.setMargins(0, 0, dp(Space.M), dp(Space.M));
         artFrame.addView(lyricsBadge, badgeLp);
+        buildUpgradeMark();
         swipeToSkip(artFrame);
         stageBox.addView(artFrame, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         lyricsView = new LyricsView(this);

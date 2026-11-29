@@ -23,6 +23,8 @@ final class ShareStart {
     final String art;
     final String channel;
     final int durationSec;
+    /** The share's own content id (what a screen plays for it: "youtube:abc", "youtube:list/PL…"); "" when the hand-off had none. */
+    String canonicalId = "";
 
     private ShareStart(String jobId, String target, String title, boolean titleKnown, String art, String channel, int durationSec) {
         this.jobId = jobId;
@@ -32,6 +34,13 @@ final class ShareStart {
         this.art = art;
         this.channel = channel;
         this.durationSec = durationSec;
+    }
+
+    /** As {@link #of(String, String, String, String, String, int)}, with the share's own content id (ShareHandoff.EXTRA_SHARE_CONTENT_ID). */
+    static ShareStart of(String rawJobId, String target, String title, String art, String channel, int durationSec, String contentId) {
+        ShareStart s = of(rawJobId, target, title, art, channel, durationSec);
+        if (s != null) s.canonicalId = net.kckern.daylight.shellkit.ShareHandoff.contentId(contentId);
+        return s;
     }
 
     /** The hand-off, or null when the job or the target is not one. */
@@ -69,7 +78,7 @@ final class ShareStart {
         return t.length() > max ? t.substring(0, max) : t;
     }
 
-    /** The backend's content id for this job. */
+    /** The backend's legacy content id for this job (this phone plays a share under it; old screens show it). */
     String contentId() { return "share:" + jobId; }
 
     /** The play request id: a leaf with no container. */

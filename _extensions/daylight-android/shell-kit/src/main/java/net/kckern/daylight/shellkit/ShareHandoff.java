@@ -35,9 +35,23 @@ public final class ShareHandoff {
     public static final String EXTRA_SHARE_CHANNEL = "net.kckern.daylight.EXTRA_SHARE_CHANNEL";
     /** Int: the video's length in whole seconds. Optional; absent when unknown. */
     public static final String EXTRA_SHARE_DURATION_SEC = "net.kckern.daylight.EXTRA_SHARE_DURATION_SEC";
+    /**
+     * String: the share's own content id, what a screen plays for it ("youtube:abc" for a video, "youtube:list/PL…" for
+     * a playlist), so Now playing knows the share when the screen shows it. Optional: an older server names none, and the
+     * job id alone is followed then. Never a legacy "share:" id.
+     */
+    public static final String EXTRA_SHARE_CONTENT_ID = "net.kckern.daylight.EXTRA_SHARE_CONTENT_ID";
 
     private static final Pattern JOB = Pattern.compile("s[0-9a-f]{12}|pl-[0-9a-f]{8}");
     private static final Pattern TARGET = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
+    private static final Pattern CONTENT = Pattern.compile("[a-z][a-z0-9-]{0,31}:[A-Za-z0-9_./-]{1,260}");
+
+    /** {@code id} when it is a share's own content id as the backend names one; "" otherwise (a legacy "share:" id too). */
+    public static String contentId(String id) {
+        if (id == null) return "";
+        String s = id.trim();
+        return s.length() <= 300 && !s.startsWith("share:") && CONTENT.matcher(s).matches() ? s : "";
+    }
 
     private ShareHandoff() { }
 
@@ -47,6 +61,12 @@ public final class ShareHandoff {
      * less is left out.
      */
     public static Map<String, Object> extras(String jobId, String target, String title, String art, String channel, int durationSec) {
+        return extras(jobId, target, title, art, channel, durationSec, null);
+    }
+
+    /** As above, with the share's own content id ({@link #EXTRA_SHARE_CONTENT_ID}); one that is not one is left out. */
+    public static Map<String, Object> extras(String jobId, String target, String title, String art, String channel, int durationSec,
+                                             String contentId) {
         if (jobId == null || !JOB.matcher(jobId).matches()) return null;
         if (target == null || !TARGET.matcher(target).matches()) return null;
         Map<String, Object> out = new LinkedHashMap<>();
@@ -56,6 +76,7 @@ public final class ShareHandoff {
         put(out, EXTRA_SHARE_ART, art);
         put(out, EXTRA_SHARE_CHANNEL, channel);
         if (durationSec > 0) out.put(EXTRA_SHARE_DURATION_SEC, durationSec);
+        put(out, EXTRA_SHARE_CONTENT_ID, contentId(contentId));
         return out;
     }
 
@@ -65,7 +86,13 @@ public final class ShareHandoff {
 
     /** The intent that opens Now playing for a share; null when there is nothing to hand off. */
     public static Intent intent(Context context, String jobId, String target, String title, String art, String channel, int durationSec) {
-        Map<String, Object> extras = extras(jobId, target, title, art, channel, durationSec);
+        return intent(context, jobId, target, title, art, channel, durationSec, null);
+    }
+
+    /** As above, with the share's own content id. */
+    public static Intent intent(Context context, String jobId, String target, String title, String art, String channel, int durationSec,
+                                String contentId) {
+        Map<String, Object> extras = extras(jobId, target, title, art, channel, durationSec, contentId);
         if (extras == null) return null;
         Intent intent = new Intent().setClassName(context, NOW_PLAYING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         for (Map.Entry<String, Object> e : extras.entrySet()) {

@@ -35,6 +35,23 @@ public class ShareAnswersTest {
         assertEquals(ShareAnswers.Kind.SENT, a.kind);
         assertEquals("s0123456789ab", a.jobId);
         assertEquals("screen-a", a.target);
+        assertNull("an older server names no own id", a.contentId);
+    }
+
+    @Test public void aSentShareCarriesItsOwnContentId() {
+        ShareAnswers.Send a = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\",\"duplicate\":false,"
+                + "\"share\":{\"kind\":\"video\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\",\"canonicalContentId\":\"youtube:qr0f6t2UbOo\"}}");
+        assertEquals("youtube:qr0f6t2UbOo", a.contentId);
+        ShareAnswers.Send pl = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\","
+                + "\"share\":{\"kind\":\"playlist\",\"playlistId\":\"pl-1a2b3c4d\",\"target\":\"screen-a\",\"canonicalContentId\":\"youtube:list/PLx\"}}");
+        assertEquals("pl-1a2b3c4d", pl.jobId);
+        assertEquals("youtube:list/PLx", pl.contentId);
+        ShareAnswers.Send legacy = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\","
+                + "\"share\":{\"kind\":\"video\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\",\"canonicalContentId\":\"share:s0123456789ab\"}}");
+        assertNull(legacy.contentId);
+        ShareAnswers.Send noJob = ShareAnswers.send("{\"ok\":true,\"state\":\"sent\","
+                + "\"share\":{\"kind\":\"video\",\"jobId\":\"../x\",\"target\":\"screen-a\",\"canonicalContentId\":\"youtube:abc\"}}");
+        assertNull("no job, nothing to follow", noJob.contentId);
     }
 
     @Test public void aSentShareWithNoSummaryHasNoJob() {

@@ -248,7 +248,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
     /** Whether the share on the screen is one this phone started (it has the hand-off's art and by-line). */
     private boolean startedHere() {
         ScreenSnapshot.Entry e = snap.currentEntry();
-        return e != null && ScreenShareHint.of(e.contentId) != null;
+        return e != null && ScreenShareHint.of(e) != null;
     }
 
     /** Feeds an answer (or the loss of contact) to each control's intent. */
@@ -366,6 +366,19 @@ final class ScreenPlayer extends SimpleBasePlayer {
             android.os.Bundle extras = new android.os.Bundle();
             extras.putBoolean(NodeItems.EXTRA_VIDEO, true);
             if (!e.backdrop.isEmpty()) extras.putString(NodeItems.EXTRA_BACKDROP, e.backdrop);
+            // The share the screen says the item carries (currentItem.share): Now playing follows a share by it, never by the id alone.
+            if (e.share != null) {
+                if (!e.share.jobId.isEmpty()) extras.putString(ShareRef.EXTRA_JOB, e.share.jobId);
+                if (e.share.playlist()) {
+                    extras.putString(ShareRef.EXTRA_PLAYLIST, e.share.playlistId);
+                    extras.putInt(ShareRef.EXTRA_INDEX, e.share.index);
+                }
+                // The screen's own provisional frame (currentItem.share.upgrade): the phone's HD mark mirrors it exactly.
+                if (e.share.upgrade) {
+                    extras.putBoolean(ShareRef.EXTRA_UPGRADE, true);
+                    extras.putFloat(ShareRef.EXTRA_UPGRADE_PROGRESS, e.share.upgradeProgress);
+                }
+            }
             meta.setExtras(extras);
         }
         String art = ScreenShareHint.art(e);

@@ -30,6 +30,34 @@ public class SharePlaylistFollowTest {
         assertEquals(2, SharePlaylistFollow.current(items(), "pl-1a2b3c4d", "pl-1a2b3c4d:2"));
     }
 
+    private static JSONArray canonicalItems() throws Exception {
+        return new JSONArray("[{\"index\":0,\"canonicalContentId\":\"youtube:aaa\",\"jobId\":\"s000000000001\"},"
+                + "{\"index\":1,\"canonicalContentId\":\"youtube:bbb\",\"jobId\":null},"
+                + "{\"index\":2,\"canonicalContentId\":\"youtube:aaa\",\"jobId\":null},"
+                + "{\"index\":3,\"canonicalContentId\":\"youtube:ccc\",\"jobId\":null}]");
+    }
+
+    @Test public void theScreensShareIndexPicksTheItem() throws Exception {
+        assertEquals(3, SharePlaylistFollow.current(canonicalItems(), "pl-1a2b3c4d", 3, "", ""));
+        assertEquals(1, SharePlaylistFollow.current(canonicalItems(), "pl-1a2b3c4d", 1, "", "share:pl-1a2b3c4d:3"));
+    }
+
+    @Test public void theShownVideoIsFoundNearestTheHintWhenListedTwice() throws Exception {
+        assertEquals(2, SharePlaylistFollow.current(canonicalItems(), "pl-1a2b3c4d", 2, "youtube:aaa", ""));
+        assertEquals(0, SharePlaylistFollow.current(canonicalItems(), "pl-1a2b3c4d", 0, "youtube:aaa", ""));
+        assertEquals("a stale hint: the video wins", 3, SharePlaylistFollow.current(canonicalItems(), "pl-1a2b3c4d", 1, "youtube:ccc", ""));
+        assertEquals("a video not in the record: the hint", 1, SharePlaylistFollow.current(canonicalItems(), "pl-1a2b3c4d", 1, "youtube:zzz", ""));
+    }
+
+    @Test public void onlyAServicesOwnIdIsCanonical() {
+        assertEquals("youtube:abc", SharePlaylistFollow.canonical("youtube:abc"));
+        assertEquals("youtube:list/PL_x-1/abc", SharePlaylistFollow.canonical("youtube:list/PL_x-1/abc"));
+        assertEquals("", SharePlaylistFollow.canonical("share:s0123456789ab"));
+        assertEquals("", SharePlaylistFollow.canonical(null));
+        assertEquals("", SharePlaylistFollow.canonical("null"));
+        assertEquals("", SharePlaylistFollow.canonical("youtube:a b"));
+    }
+
     @Test public void withNothingHeldItIsTheFirstWithAJob() throws Exception {
         assertEquals(0, SharePlaylistFollow.current(items(), "pl-1a2b3c4d", ""));
         JSONArray late = new JSONArray("[{\"index\":0,\"jobId\":null},{\"index\":1,\"jobId\":\"s000000000002\"}]");

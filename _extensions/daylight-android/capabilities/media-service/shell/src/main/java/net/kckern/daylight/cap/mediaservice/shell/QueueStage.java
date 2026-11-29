@@ -317,7 +317,9 @@ final class QueueStage {
         boolean kept = q != null && item != null && playsOffline(item);
         boolean needsNet = q != null && !online && !kept && !isNow;
         CharSequence by = item == null ? null : item.mediaMetadata.artist;
-        String byLine = needsNet ? "Needs a connection" : r.region == Region.RADIO
+        // An item of a shared playlist the service refuses: the screen skips it, so it never looks playable here.
+        boolean refused = item != null && !isNow && ShareUnavailable.has(item.mediaId);
+        String byLine = refused ? ShareUnavailable.WORDS : needsNet ? "Needs a connection" : r.region == Region.RADIO
                 ? (TextUtils.isEmpty(by) ? "Radio" : "Radio · " + by) : by == null ? "" : by.toString();
         if (!byLine.isEmpty()) row.supporting(byLine, 1);
         LinearLayout controls = new LinearLayout(activity);
@@ -333,7 +335,7 @@ final class QueueStage {
             ol.setMarginEnd(dp(Space.XS));
             controls.addView(off, ol);
         }
-        if (needsNet) row.setAlpha(0.45f);
+        if (needsNet || refused) row.setAlpha(0.45f);
         if (q != null && upcoming && !isNow) {
             ImageView handle = new ImageView(activity);
             handle.setImageResource(R.drawable.daylight_q_drag);
