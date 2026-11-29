@@ -47,6 +47,23 @@ describe('EconomyCorrections', () => {
     await waitFor(() => expect(api.corrections.plan).toHaveBeenCalledWith({ kind: 'reprice', weeks: ['2026-11-23'], people: ['kid-two'], reason: 'rate fix' }));
   });
 
+  it('before the ledger switch: the banner, and Preview is not offered', async () => {
+    api.overview.mockResolvedValue({ ok: true, value: { ...ROSTER, ledgerStore: 'per-user' } });
+    renderPage(<EconomyCorrections />, { path: PATH, at: AT });
+    expect(await screen.findByTestId('ledger-not-switched')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled());
+  });
+
+  it('lists the weeks a reprice did not compare', async () => {
+    renderPage(<EconomyCorrections />, { path: PATH, at: AT });
+    await screen.findByRole('tab', { name: 'Reprice' });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'rate fix' } });
+    api.corrections.plan.mockResolvedValue({ ok: true, value: { ...REPRICE, notCompared: [{ person: 'kid-two', week: '2026-11-23', reason: 'held', held: 2 }] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    const note = await screen.findByTestId('not-compared');
+    expect(note).toHaveTextContent('2026-11-23: 2 earning lines are still open or unreadable, so nothing is taken back for this week');
+  });
+
   it('previews per-child lines with the week, written-off amounts and totals, then applies', async () => {
     renderPage(<EconomyCorrections />, { path: PATH, at: AT });
     fireEvent.change(await screen.findByLabelText('Reason'), { target: { value: 'rate fix' } });

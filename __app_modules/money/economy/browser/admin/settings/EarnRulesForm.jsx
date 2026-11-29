@@ -183,6 +183,17 @@ export function rowDiff(r) {
   const diff = Object.fromEntries(currencies.map((c) => [c, Math.round(((Number(r?.owed?.[c]) || 0) - (Number(r?.paid?.[c]) || 0)) * 1e6) / 1e6]));
   return { currencies, diff };
 }
+/**
+ * Where a what-if row leads: Reprice when silver was overpaid (it claws back
+ * silver only), Backfill when anything is owed, Adjust (the child's page)
+ * when only gems were overpaid; nothing without a difference.
+ */
+export function whatIfAction(d, changed) {
+  if (!changed.length) return null;
+  if (d.diff.silver < 0) return { kind: 'reprice', label: 'Reprice…' };
+  if (changed.some((c) => d.diff[c] > 0)) return { kind: 'backfill', label: 'Backfill…' };
+  return { kind: 'adjust', label: 'Adjust…' };
+}
 const pick = (m, keys) => Object.fromEntries(keys.map((k) => [k, Number(m?.[k]) || 0]));
 
 function WhatIf({ logger }) {
@@ -212,9 +223,11 @@ function WhatIf({ logger }) {
               <Table.Thead><Table.Tr><Table.Th>Who</Table.Th><Table.Th>Week</Table.Th><Table.Th>Paid · under current rules · difference</Table.Th><Table.Th /></Table.Tr></Table.Thead>
               <Table.Tbody>
                 {value.rows.map((r) => {
+                  const unknown = r.owed == null;
                   const d = rowDiff(r);
-                  const changed = d.currencies.filter((c) => d.diff[c] !== 0);
-                  const kind = changed.some((c) => d.diff[c] < 0) ? 'reprice' : 'backfill';
+                  const changed = unknown ? [] : d.currencies.filter((c) => d.diff[c] !== 0);
+                  const action = whatIfAction(d, changed);
+                  const kidLink = `/admin/economy/kids/${encodeURIComponent(r.person)}`;
                   return (
                     <Table.Tr key={`${r.person}-${r.week}`} data-person={r.person}>
                       <Table.Td><PersonBadge id={r.person} name={names[r.person]} size={22} /></Table.Td>
@@ -222,20 +235,26 @@ function WhatIf({ logger }) {
                       <Table.Td>
                         <Group gap={6} wrap="wrap">
                           <Text size="sm">paid</Text><Amounts values={pick(r.paid, d.currencies)} />
-                          <Text size="sm">· under current rules</Text><Amounts values={pick(r.owed, d.currencies)} />
-                          <Text size="sm">·</Text>
-                          {notLive ? <Text size="sm" c="dimmed">not compared until the ledger switch</Text>
-                            : changed.length === 0 ? <Badge variant="light" color="green">no difference</Badge>
-                              : <Amounts values={pick(d.diff, changed)} signed />}
+                          {unknown ? <Text size="sm" c="dimmed">· not compared: the earnings preview does not know this child</Text> : (
+                            <>
+                              <Text size="sm">· under current rules</Text><Amounts values={pick(r.owed, d.currencies)} />
+                              <Text size="sm">·</Text>
+                              {notLive ? <Text size="sm" c="dimmed">not compared until the ledger switch</Text>
+                                : changed.length === 0 ? <Badge variant="light" color="green">no difference</Badge>
+                                  : <Amounts values={pick(d.diff, changed)} signed />}
+                            </>
+                          )}
                         </Group>
                       </Table.Td>
                       <Table.Td>
-                        {changed.length > 0 && (notLive ? (
-                          <Text size="sm" c="dimmed" aria-disabled="true" title="Backfill and reprice wait for the ledger switch">{kind === 'backfill' ? 'Backfill…' : 'Reprice…'}</Text>
+                        {action && (notLive ? (
+                          <Text size="sm" c="dimmed" aria-disabled="true" title="Corrections wait for the ledger switch">{action.label}</Text>
+                        ) : action.kind === 'adjust' ? (
+                          <Anchor component={Link} size="sm" to={kidLink} title="Reprice takes back silver only; gems are corrected with an adjustment">Adjust…</Anchor>
                         ) : (
                           <Anchor component={Link} size="sm"
-                            to={`/admin/economy/corrections?kind=${kind}&week=${encodeURIComponent(r.week)}&person=${encodeURIComponent(r.person)}`}>
-                            {kind === 'backfill' ? 'Backfill…' : 'Reprice…'}
+                            to={`/admin/economy/corrections?kind=${action.kind}&week=${encodeURIComponent(r.week)}&person=${encodeURIComponent(r.person)}`}>
+                            {action.label}
                           </Anchor>
                         ))}
                       </Table.Td>
@@ -246,6 +265,12 @@ function WhatIf({ logger }) {
             </Table>
           )
         ))}
+        {asked !== null && (value?.rows || []).length > 0 && (
+          <Text size="xs" c="dimmed" data-testid="what-if-note">
+            Backfill pays only the earning lines the payout has not paid yet; a week left short by an undone backfill or a reversal
+            plans nothing there, so use Adjust on the child's page. Reprice takes back silver only; a gems difference is an adjustment too.
+          </Text>
+        )}
       </Stack>
     </SectionCard>
   );

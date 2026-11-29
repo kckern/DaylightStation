@@ -12,7 +12,7 @@ import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { SectionCard } from '@/lib/ui/cards.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import {
-  Amount, Amounts, ApplyCorrection, LedgerNotSwitchedBanner, PersonBadge, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
+  Amount, Amounts, ApplyCorrection, LedgerNotSwitchedBanner, PersonBadge, journalNotLive, rosterKids, formatUsd, formatWhen, notifyFail, notifyOk, useLoad, usePageLogger,
 } from '../components.jsx';
 
 /** The journal's tranches (domain/market/journal.mjs TRANCHES). */
@@ -140,7 +140,8 @@ function KidDetail({ id, logger }) {
       <Group justify="space-between">
         <Group gap="sm"><PersonBadge id={kid.person} name={kid.name} size={40} /><Badge variant="light">{kid.mode}</Badge></Group>
         <Group>
-          <Button onClick={() => setModal('adjust')}>Adjust…</Button>
+          <Button onClick={() => setModal('adjust')} disabled={journalNotLive(kid.ledgerStore)}
+            title={journalNotLive(kid.ledgerStore) ? 'Adjustments wait for the ledger switch' : undefined}>Adjust…</Button>
           <Button variant="default" onClick={() => setModal('time')} disabled={!!freeTimeBlocked} title={freeTimeBlocked || undefined}>Free time…</Button>
         </Group>
       </Group>

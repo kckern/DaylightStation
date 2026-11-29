@@ -19,7 +19,7 @@ import {
 import { LoadingState, ErrorState, EmptyState } from '@/lib/ui/states.jsx';
 import { economyAdminApi } from '../economyAdminApi.js';
 import {
-  Amounts, ApplyCorrection, BatchPreview, batchGrandTotals, formatWhen, notifyFail, notifyOk,
+  Amounts, ApplyCorrection, BatchPreview, LedgerNotSwitchedBanner, batchGrandTotals, formatWhen, journalNotLive, notifyFail, notifyOk,
   rosterKids, useLoad, usePageLogger,
 } from '../components.jsx';
 
@@ -291,6 +291,8 @@ function CorrectionsPage({ params }) {
   const { value: overview } = useLoad(() => economyAdminApi.overview());
   const { value: settings } = useLoad(() => economyAdminApi.settings.get());
   const currencies = currenciesFrom(settings);
+  // Before the ledger switch every correction is refused (PRECONDITION): say so and do not offer Preview.
+  const notLive = journalNotLive(overview?.ledgerStore);
   const kids = rosterKids(overview);
   const names = Object.fromEntries(kids.map((k) => [k.person, k.name]));
   const personOptions = kids.map((k) => ({ value: k.person, label: k.name || k.person }));
@@ -322,6 +324,7 @@ function CorrectionsPage({ params }) {
   return (
     <Stack gap="md" className="economy-admin economy-admin-corrections">
       <Title order={2}>Corrections</Title>
+      <LedgerNotSwitchedBanner ledgerStore={overview?.ledgerStore} />
       <Tabs value={kind} onChange={switchKind}>
         <Tabs.List>{KINDS.map((k) => <Tabs.Tab key={k.value} value={k.value}>{k.label}</Tabs.Tab>)}</Tabs.List>
       </Tabs>
@@ -338,7 +341,8 @@ function CorrectionsPage({ params }) {
         <ApplyCorrection batch={batch} names={names} logger={logger} onApplied={applied}
           onCancel={() => setBatch(null)} explainRefusal={(r) => <PreconditionNote r={r} />} />
       ) : (
-        <Group><Button onClick={preview} loading={busy} disabled={!canPlan(kind, form)}>Preview</Button></Group>
+        <Group><Button onClick={preview} loading={busy} disabled={notLive || !canPlan(kind, form)}
+          title={notLive ? 'Corrections wait for the ledger switch' : undefined}>Preview</Button></Group>
       )}
 
       {result && (

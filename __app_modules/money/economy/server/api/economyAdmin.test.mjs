@@ -14,6 +14,7 @@ import { stringify } from 'yaml';
 import { ensureDir, writeFileAtomic, loadYaml } from '#system/utils/FileIO.mjs';
 import { createMarketRuntime } from '../composition/marketRuntime.mjs';
 import { walletId, houseId } from '../domain/market/journal.mjs';
+import { legacyToJournalSpec } from '../domain/market/legacyMapping.mjs';
 
 const MARKET = {
   mode: 'live',
@@ -160,6 +161,9 @@ describe('economy Admin API', () => {
   });
 
   it('corrections: plan → apply → undo, as the admin', async () => {
+    // Before the ledger switch every kind is refused.
+    expect((await http.post('/a/corrections/plan').send({ kind: 'adjust', person: 'kid-one', currency: 'silver', delta: 4, reason: 'r' }).expect(409)).body.code).toBe('PRECONDITION');
+    bootStore = 'journal';
     const plan = (await http.post('/a/corrections/plan').send({ kind: 'adjust', person: 'kid-one', currency: 'silver', delta: 4, reason: 'missed chore' }).expect(200)).body;
     expect(plan).toMatchObject({ status: 'planned', actor: 'grown-up' });
     const applied = (await http.post(`/a/corrections/${plan.id}/apply`).send({}).expect(200)).body;
@@ -191,11 +195,12 @@ describe('economy Admin API', () => {
   });
 
   it('earn-rules what-if: paid from the journal week, owed from the bound preview', async () => {
-    await fund('kid-one', 5);
+    // A payout of this week's line, as the earning side writes it through the journal bridge.
+    await rt.ledger.post(legacyToJournalSpec('kid-one', { id: 'legacy_1', at: '2026-11-25T20:00:00.000Z', kind: 'earn', currency: 'silver', delta: 5, ref: 'earn:kid-one:korean:2026-11-23:on-time', source: 'payout', action: 'payout:korean' }), { bypassMode: true });
     const r = (await http.get('/a/earn-rules/what-if?week=2026-11-25').expect(200)).body;
     expect(r.rows).toEqual([
-      { person: 'kid-one', week: '2026-11-25', paid: { silver: 5, gems: 0 }, owed: { silver: 12 } },
-      { person: 'kid-two', week: '2026-11-25', paid: { silver: 0, gems: 0 }, owed: { silver: 0 } },
+      { person: 'kid-one', week: '2026-11-23', paid: { silver: 5, gems: 0 }, owed: { silver: 12 } },
+      { person: 'kid-two', week: '2026-11-23', paid: { silver: 0, gems: 0 }, owed: { silver: 0 } },
     ].map((row) => ({ ...row, owed: { ...row.owed, gems: 0 } })));
     expect(r.ledgerStore).toBe('per-user');
     expect((await http.get('/a/kids/kid-one').expect(200)).body.ledgerStore).toBe('per-user');
@@ -231,6 +236,8 @@ describe('economy Admin API', () => {
     const sw = (await http.post('/a/waiting/switches').send({ spending_paused: true }).expect(200)).body;
     expect(sw).toMatchObject({ spending_paused: true, _by: 'admin:grown-up' });
     await http.post('/a/waiting/switches').send({}).expect(400);
+    expect((await http.post('/a/waiting/cash-in').send({ person: 'kid-one', usd: 2 }).expect(409)).body.code).toBe('PRECONDITION');
+    bootStore = 'journal';
     const ci = (await http.post('/a/waiting/cash-in').send({ person: 'kid-one', usd: 2 }).expect(200)).body;
     expect(ci).toMatchObject({ action: 'cash-in', createdByParent: 'admin:grown-up' });
   });

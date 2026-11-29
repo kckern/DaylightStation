@@ -60,6 +60,12 @@ describe('EconomyKids', () => {
     expect(await screen.findByTestId('ledger-not-switched')).toBeInTheDocument();
   });
 
+  it('one child before the ledger switch: Adjust is not offered', async () => {
+    api.kid.mockResolvedValue({ ok: true, value: { ...KID, ledgerStore: 'per-user' } });
+    kidPage();
+    expect(await screen.findByRole('button', { name: 'Adjust…' })).toBeDisabled();
+  });
+
   it('shows one child: balances by tranche, game time, savings, certificates, history', async () => {
     kidPage();
     expect(await screen.findByText('Game time: 45 min')).toBeInTheDocument();

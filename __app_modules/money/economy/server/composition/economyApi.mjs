@@ -60,16 +60,11 @@ export function createEconomyApi({ configService, logger = console, clock = () =
   // The store is chosen once, here; a config edit takes effect at the next restart.
   const ledgerStore = ledgerChoice === 'journal' ? 'journal' : 'per-user';
   logger.info?.('economy.ledger.store', { store: ledgerStore });
-  // Guarded: a failing Admin bind is logged and never fails boot (the
-  // Admin's routes then answer 503 or read the defaults).
-  try {
-    market.bindAdmin({
-      ledgerStore: () => ledgerStore,
-      configuredLedgerStore: () => (configService.getHouseholdAppConfig?.(null, 'economy')?.ledger === 'journal' ? 'journal' : 'per-user'),
-    });
-  } catch (error) {
-    logger.error?.('economy.admin.unavailable', { error: error.message, stage: 'bind' });
-  }
+  // bindAdmin logs a failing bind itself (economy.admin.bind-failed) and never throws.
+  market.bindAdmin({
+    ledgerStore: () => ledgerStore,
+    configuredLedgerStore: () => (configService.getHouseholdAppConfig?.(null, 'economy')?.ledger === 'journal' ? 'journal' : 'per-user'),
+  });
   const economyService = new EconomyService({
     datastore,
     configProjection,

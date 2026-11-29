@@ -53,6 +53,7 @@ import { walletId, houseId, movementLines, allocateDebit, reversalOf, parseAccou
 import { currencyTable } from '../../domain/market/config.mjs';
 import { MARKET_DEFAULTS } from '../../domain/market/defaults.mjs';
 import { toUnits, fromUnits, snap } from '../../domain/market/amounts.mjs';
+import { weekWindowFor } from '../../../../../learning/school/server/study-calendar.mjs';
 
 const STATE = 'batches';
 const KINDS = ['adjust', 'reverse', 'backfill', 'reprice'];
@@ -97,7 +98,7 @@ export class CorrectionsService {
    * reprice plan from. `people` defaults to everyone the people port lists.
    */
   async weekRows({ weeks, people = null }) {
-    return this.#rows(weeks, people);
+    return (await this.#rows(weeks, people)).rows;
   }
 
   async #save(batch) {
@@ -116,8 +117,11 @@ export class CorrectionsService {
       journalCount: this.#ledger.transactions().length,
       status: 'planned',
     };
-    if ((kind === 'backfill' || kind === 'reprice') && this.#ledgerStore() !== 'journal') {
-      throw fail('PRECONDITION', "backfill and reprice need the ledger on the journal; until then 'paid' would read too low");
+    // Until the ledger switch the children's coins live in the per-user
+    // ledgers: a correction posted to the journal would change figures no
+    // child sees, and backfill/reprice would read 'paid' too low.
+    if (this.#ledgerStore() !== 'journal') {
+      throw fail('PRECONDITION', "corrections need the ledger on the journal; until the ledger switch the children's coins are in the per-user ledgers");
     }
     let extra;
     if (kind === 'adjust') extra = this.#planAdjust({ ...args, reason });
@@ -175,30 +179,43 @@ export class CorrectionsService {
     return (await this.#people.list()) || [];
   }
 
+  /**
+   * Checked weeks, each as its school week's Monday, without repeats: any
+   * day of a week names the same week everywhere (rows, batch lines,
+   * clawback keys, the payout's correction stamp).
+   */
   #checkWeeks(weeks) {
     if (!Array.isArray(weeks) || !weeks.length) throw fail('NO_WEEKS', 'name the weeks to correct');
     const bad = weeks.find((w) => !isDay(w));
     if (bad !== undefined) throw fail('BAD_REQUEST', `week "${bad}" is not a YYYY-MM-DD date`);
     if (!this.#earnings) throw fail('NO_EARNINGS', 'corrections over weeks need the earnings port');
+    return [...new Set(weeks.map((w) => weekWindowFor(w).from))];
   }
 
+  /**
+   * Rows per person per (normalized) week. `owed` is null when the earnings
+   * preview cannot say (a person off the school roster): such a row is shown
+   * but never compared.
+   */
   async #rows(weeks, people) {
-    this.#checkWeeks(weeks);
+    const list = this.#checkWeeks(weeks);
     const rows = [];
     const prec = this.#precision('silver');
     for (const person of await this.#targets(people)) {
-      for (const week of weeks) {
+      for (const week of list) {
         const [paidRaw, owedRaw] = await Promise.all([this.#earnings.weekPaid(person, week), this.#earnings.weekOwed(person, week)]);
         // Every currency either side names; silver always.
         const currencies = [...new Set(['silver', ...Object.keys(paidRaw || {}), ...Object.keys(owedRaw || {})])];
-        const paid = {}; const owed = {};
-        for (const c of currencies) { paid[c] = Number(paidRaw?.[c]) || 0; owed[c] = Number(owedRaw?.[c]) || 0; }
+        const paid = {};
+        for (const c of currencies) paid[c] = Number(paidRaw?.[c]) || 0;
+        let owed = null;
+        if (owedRaw != null) { owed = {}; for (const c of currencies) owed[c] = Number(owedRaw?.[c]) || 0; }
         const clawed = this.#clawedBack(person, week);
         if (clawed) paid.silver = fromUnits(toUnits(paid.silver, prec) - toUnits(clawed, prec), prec);
         rows.push({ person, week, paid, owed });
       }
     }
-    return rows;
+    return { weeks: list, rows };
   }
 
   /** What applied, not undone reprice batches clawed back of one person's week (silver, taken or written off). */
@@ -206,17 +223,20 @@ export class CorrectionsService {
     let total = 0;
     for (const b of Object.values(this.#store.readState(STATE))) {
       if (b.kind !== 'reprice' || b.status !== 'applied') continue;
-      for (const p of b.people || []) if (p.person === person) total += Number(p.clawback?.[week]) || 0;
+      for (const p of b.people || []) {
+        if (p.person !== person) continue;
+        for (const [w, amount] of Object.entries(p.clawback || {})) if (isDay(w) && weekWindowFor(w).from === week) total += Number(amount) || 0;
+      }
     }
     return total;
   }
 
-  /** The payout's dry run for one person's week: the lines it would mint now. */
+  /** The payout's dry run for one person's week: the lines it would mint now, and how many lines it holds (pending, indeterminate). */
   async #wouldPay(person, week) {
     if (typeof this.#earnings?.settleWeek !== 'function') throw fail('NO_EARNINGS', 'backfill and reprice need the payout (settleWeek) port');
     const r = await this.#earnings.settleWeek({ person, week, dryRun: true });
     if (r?.mode === 'off') throw fail('PRECONDITION', 'payouts are off (earn catalog mode off); nothing would pay');
-    return (r?.lines || []).filter((l) => l.amount > 0);
+    return { lines: (r?.lines || []).filter((l) => l.amount > 0), held: Number(r?.held) || 0 };
   }
 
   #payLine(person, week, l, reason) {
@@ -224,26 +244,35 @@ export class CorrectionsService {
   }
 
   async #planBackfill({ weeks, people, reason }) {
-    this.#checkWeeks(weeks);
+    const list = this.#checkWeeks(weeks);
     const out = [];
     for (const person of await this.#targets(people)) {
       const lines = [];
-      for (const week of weeks) {
-        for (const l of await this.#wouldPay(person, week)) lines.push(this.#payLine(person, week, l, reason || `backfill ${week}`));
+      for (const week of list) {
+        for (const l of (await this.#wouldPay(person, week)).lines) lines.push(this.#payLine(person, week, l, reason || `backfill ${week}`));
       }
       if (lines.length) out.push({ person, lines, writtenOff: 0 });
     }
-    return { weeks, people: out };
+    return { weeks: list, people: out };
   }
 
   async #planReprice({ weeks, people, reason }) {
-    const rows = await this.#rows(weeks, people);
+    const { weeks: list, rows } = await this.#rows(weeks, people);
     const why = reason || 'reprice';
     const paying = new Map(); // person → lines
+    // A week the preview cannot fully see is never clawed back: its owed is
+    // unknown (null) or some of its lines are still held (pending,
+    // indeterminate), so paid over owed may be money not yet accounted for.
+    const notCompared = [];
+    const compared = [];
     for (const r of rows) {
-      const lines = (await this.#wouldPay(r.person, r.week)).map((l) => this.#payLine(r.person, r.week, l, why));
+      const would = await this.#wouldPay(r.person, r.week);
+      const lines = would.lines.map((l) => this.#payLine(r.person, r.week, l, why));
       r.paying = { silver: lines.filter((l) => l.currency === 'silver').reduce((a, l) => a + l.delta, 0) };
       if (lines.length) paying.set(r.person, [...(paying.get(r.person) || []), ...lines]);
+      if (r.owed == null) notCompared.push({ person: r.person, week: r.week, reason: 'no-owed', held: would.held });
+      else if (would.held > 0) notCompared.push({ person: r.person, week: r.week, reason: 'held', held: would.held });
+      else compared.push(r);
     }
     const balances = {};
     for (const p of new Set(rows.map((r) => r.person))) {
@@ -252,7 +281,7 @@ export class CorrectionsService {
       balances[p] = { silver: this.#ledger.balance(walletId(p, 'silver')) + extra, gold: this.#ledger.balance(walletId(p, 'gold')) };
     }
     const closeRate = Number(this.#closeRate?.());
-    const claw = planReprice({ rows, balances, closeRate, reason: why, goldPrecision: this.#precision('gold'), silverPrecision: this.#precision('silver') });
+    const claw = planReprice({ rows: compared, balances, closeRate, reason: why, goldPrecision: this.#precision('gold'), silverPrecision: this.#precision('silver') });
     const byPerson = new Map();
     for (const [person, lines] of paying) byPerson.set(person, { person, lines: [...lines], writtenOff: 0 });
     for (const c of claw.people) {
@@ -262,7 +291,7 @@ export class CorrectionsService {
       e.clawback = c.clawback;
       byPerson.set(c.person, e);
     }
-    return { weeks, people: [...byPerson.values()] };
+    return { weeks: list, people: [...byPerson.values()], notCompared };
   }
 
   /* ---------- apply ---------- */
@@ -334,6 +363,10 @@ export class CorrectionsService {
   }
 
   async apply({ id, actor, confirm = false }) {
+    // The whole apply runs under the market store's lock, including a payout
+    // batch's settles and their earnings-preview (evidence) reads: nothing
+    // else posts between the check and the posting, at the cost of holding
+    // the lock for those reads.
     return this.#store.withLock(async () => {
       const batch = this.get(id);
       if (!batch) throw fail('UNKNOWN_BATCH', `no correction batch ${id}`);
@@ -345,7 +378,14 @@ export class CorrectionsService {
       // clawback ref posts once), then the bookkeeping.
       const already = this.#posted(id);
       if (already.length) {
-        if (pays.length) await this.#postPayBatch(batch, actor, pays, { resume: true });
+        if (pays.length) {
+          const resumed = await this.#postPayBatch(batch, actor, pays, { resume: true });
+          // A dry run now (catalog or market) posts nothing, not even the clawback alone.
+          if (resumed.dryRun) {
+            this.#logger.info('economy.admin.corrections.dry-run', { id, kind: batch.kind, actor, resume: true });
+            return { ...batch, dryRun: true, txns: resumed.txns };
+          }
+        }
         const all = this.#posted(id);
         const done = await this.#save({
           ...batch, status: 'applied', appliedBy: all[0].authorized_by.person ?? actor,
@@ -355,6 +395,7 @@ export class CorrectionsService {
         this.#logger.warn('economy.admin.corrections.recovered', { id, kind: batch.kind, actor, status: 'applied', refs: done.postedRefs });
         return done;
       }
+      if (this.#ledgerStore() !== 'journal') throw fail('PRECONDITION', "corrections need the ledger on the journal; until the ledger switch the children's coins are in the per-user ledgers");
       this.#fresh(batch);
       const over = this.#overThreshold(batch);
       if (over.length && !confirm) throw fail('NEEDS_CONFIRM', 'this batch moves more than the confirm threshold; confirm to apply', { over });
@@ -414,7 +455,7 @@ export class CorrectionsService {
     const key = (l) => `${l.ref}|${l.currency}|${l.amount ?? l.delta}`;
     for (const g of pays) {
       const now = await this.#earnings.settleWeek({ person: g.person, week: g.week, dryRun: true });
-      if (now?.mode === 'dry-run' && !resume) return { dryRun: true, txns: [] };
+      if (now?.mode === 'dry-run') return { dryRun: true, txns: [] };
       if (resume) continue;
       const want = g.lines.map(key).sort().join(',');
       const have = (now?.lines || []).filter((l) => l.amount > 0).map(key).sort().join(',');

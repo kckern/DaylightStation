@@ -6,7 +6,8 @@
  * evidence, not the preview's 60 s cache.
  *
  *   settleWeek({ person, week, dryRun?, correction? })
- *     → { mode, reason, lines: [{ ref, currency, amount, kind, ruleId, txnId? }] }
+ *     → { mode, reason, held, lines: [{ ref, currency, amount, kind, ruleId, txnId? }] }
+ *   held: the lines settle would not pay yet (pending, indeterminate)
  */
 export function payoutSettleWeek(payout) {
   if (typeof payout?.settle !== 'function') throw new Error('payoutSettleWeek needs a PayoutService');
@@ -16,6 +17,7 @@ export function payoutSettleWeek(payout) {
     return {
       mode: r?.mode ?? null,
       reason: r?.reason ?? null,
+      held: Number(r?.held) || 0,
       lines: list.map((l) => ({ ref: l.ref, currency: l.currency, amount: l.amount, kind: l.kind ?? null, ruleId: l.ruleId ?? null, ...(l.txnId ? { txnId: l.txnId } : {}) })),
     };
   };

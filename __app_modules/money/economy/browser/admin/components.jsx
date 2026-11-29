@@ -178,7 +178,24 @@ export function BatchPreview({ batch, names = {} }) {
   const people = batch?.people || [];
   const rows = people.flatMap((p) => (p.lines || []).map((l, i) => ({ key: `${p.person}-${l.currency}-${l.week || ''}-${i}`, person: p.person, ...l })));
   const writtenOff = people.filter((p) => Number(p.writtenOff) > 0);
-  if (!rows.length && !writtenOff.length) return <Text size="sm" c="dimmed">This correction posts nothing.</Text>;
+  const notCompared = batch?.notCompared || [];
+  const notComparedNote = notCompared.length > 0 && (
+    <Alert color="gray" title="Not compared" data-testid="not-compared">
+      <Stack gap={4}>
+        {notCompared.map((n) => (
+          <Group key={`${n.person}-${n.week}`} gap="xs" wrap="nowrap" data-not-compared={n.person}>
+            <PersonBadge id={n.person} name={names[n.person]} size={20} />
+            <Text size="sm">{n.week}: {n.reason === 'held'
+              ? `${n.held} earning line${n.held === 1 ? ' is' : 's are'} still open or unreadable, so nothing is taken back for this week`
+              : 'the earnings preview does not know this child, so nothing is taken back for this week'}</Text>
+          </Group>
+        ))}
+      </Stack>
+    </Alert>
+  );
+  if (!rows.length && !writtenOff.length) {
+    return <Stack gap="xs"><Text size="sm" c="dimmed">This correction posts nothing.</Text>{notComparedNote}</Stack>;
+  }
   const withWeek = rows.some((r) => r.week);
   const totals = batchTotals(batch);
   return (
@@ -207,6 +224,7 @@ export function BatchPreview({ batch, names = {} }) {
           ))}
         </Table.Tbody>
       </Table>
+      {notComparedNote}
       {Object.keys(totals).length > 0 && (
         <Stack gap={4} aria-label="Correction totals">
           {Object.entries(totals).map(([person, by]) => (

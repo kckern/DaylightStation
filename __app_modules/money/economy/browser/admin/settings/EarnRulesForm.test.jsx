@@ -138,6 +138,24 @@ describe('EarnRulesForm', () => {
     expect(within(two).getByRole('link', { name: 'Reprice…' })).toHaveAttribute('href', '/admin/economy/corrections?kind=reprice&week=2026-11-23&person=kid-two');
   });
 
+  it('what-if: gems overpaid alone leads to Adjust (reprice takes silver only); an unknown child is not compared', async () => {
+    api.earnRules.whatIf.mockResolvedValue({ ok: true, value: { ledgerStore: 'journal', rows: [
+      { person: 'kid-one', week: '2026-11-23', paid: { silver: 5, gems: 3 }, owed: { silver: 5, gems: 1 } },
+      { person: 'kid-two', week: '2026-11-23', paid: { silver: 4, gems: 0 }, owed: null },
+    ] } });
+    renderPage(<EarnRulesForm />);
+    await screen.findByDisplayValue('Korean (each day done)');
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    const table = await screen.findByLabelText('What if');
+    const one = table.querySelector('[data-person="kid-one"]');
+    expect(within(one).queryByRole('link', { name: 'Reprice…' })).toBeNull();
+    expect(within(one).getByRole('link', { name: 'Adjust…' })).toHaveAttribute('href', '/admin/economy/kids/kid-one');
+    const two = table.querySelector('[data-person="kid-two"]');
+    expect(within(two).getByText(/not compared: the earnings preview does not know this child/)).toBeInTheDocument();
+    expect(within(two).queryByRole('link')).toBeNull();
+    expect(screen.getByTestId('what-if-note')).toHaveTextContent('Backfill pays only the earning lines the payout has not paid yet');
+  });
+
   it('what-if before the ledger switch: a banner, no differences and no Backfill or Reprice', async () => {
     api.earnRules.whatIf.mockResolvedValue({ ok: true, value: { ledgerStore: 'per-user', rows: [
       { person: 'kid-one', week: '2026-11-23', paid: { silver: 0 }, owed: { silver: 26 } },

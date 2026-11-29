@@ -440,19 +440,44 @@ compares paid and owed per child for a week in every currency either names
 positive) or Reprice (any negative) in Corrections.
 
 **Corrections over weeks.** `reprice` and the what-if read `paid` from the
-journal (`application/admin/weekPaid.mjs`: positive silver and gems on the
-wallet from `payout` and `prize` transactions in the Monday→Sunday study
-week, household timezone and 4am boundary; a batch payout counts in the week
-it paid for (`authorized_by.week`); a reversal takes back what it reversed and
-a reversed reversal puts it back), less what applied, not undone reprice
-batches clawed back of that week. `owed` is the earnings preview's
-`totals.silver` and `totals.gems` (0 for anyone off the school roster).
-Backfill pays from the payout's own per-ref figures, not from `owed − paid`:
-a gap the what-if shows that no earning line would pay (an undone backfill, a
-reversed payout) is not backfilled. Before `ledger: journal` the journal holds only
-what the migration moved, so `paid` would read low: `backfill` and `reprice`
-are refused `409 PRECONDITION` unless the running store (chosen at boot) is
-the journal. Weeks are `YYYY-MM-DD` study days (400 otherwise).
+journal the way the payout counts it (`application/admin/weekPaid.mjs`):
+per earning-line ref, through each transaction's legacy entry and
+`paidRefOf` (an earn/prize pays its ref, an `adjust` under `reverse:<ref>`
+un-pays it), silver and gems. Only earning-line refs count
+(`earn:<learner>:<rule>:<week Monday>:<timeliness>[:gems]`): a pass refund, a
+school session's `earn()` or a hand-made earn are not payouts. An entry
+counts in the week its ref names, however late it posted (last week's grace
+settle, a ring-contest prize, a workout finished after the rollover); a ref
+without a date falls back to the batch's `authorized_by.week`, then the study
+day it posted. A journal reversal takes back what it reversed, and a reversed
+reversal puts it back. From that, `paid` less what applied, not undone
+reprice batches clawed back of the week. `owed` is the earnings preview's
+`totals.silver` and `totals.gems`, read fresh (the same evidence as the
+payout's dry run), or `null` for anyone the preview does not know (off the
+school roster): such a row is shown and never compared. A reprice also skips
+the clawback for any week whose payout dry run still holds lines (pending,
+indeterminate) and lists those weeks, and the unknown ones, in the batch's
+`notCompared` (`{person, week, reason: held|no-owed, held}`), which the
+preview shows. Backfill pays from the payout's own per-ref figures, not from
+`owed − paid`: a gap the what-if shows that no earning line would pay (an
+undone backfill, a reversed payout) is not backfilled; the what-if says to
+use Adjust there, and for a week overpaid in gems only (reprice takes back
+silver only). Weeks are `YYYY-MM-DD` study days (400 otherwise); any day
+names its school week, so each is turned into its Monday and repeats are
+dropped, everywhere (rows, batch lines, clawback keys, the correction stamp).
+
+**Before the ledger switch** (the running store, chosen at boot, is not
+`journal`) the journal holds only what the migration moved: every
+correction kind, at plan and again at apply, and the Admin's cash-in are
+refused `409 PRECONDITION`. The Corrections page shows the ledger-switch
+banner and no Preview; a child's page does not offer Adjust. A free grant
+(game time, no coins) and the market's own waiting items (approvals,
+certificates) are governed by the market mode as before.
+
+Apply runs under the market store's lock throughout, a payout batch's
+settles and their evidence reads included, so nothing else posts between
+the check and the posting. A crash-resumed payout batch that finds a dry run
+now (catalog or market) posts nothing, not even its clawback.
 The close rate for a clawback is the `silver-to-gold` source, else the economy
 `week_close.convert[0].rate`, else 0.1.
 

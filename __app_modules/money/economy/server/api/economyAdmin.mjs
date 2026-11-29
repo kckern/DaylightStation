@@ -155,6 +155,8 @@ export function createEconomyAdminRouter({ settings, corrections, read, earnRule
     const { person, usd } = req.body || {};
     if (!person) throw refusal('BAD_REQUEST', 'person is required');
     if (!(Number(usd) > 0)) throw refusal('BAD_AMOUNT', 'usd must be positive');
+    // Cash-in credits the journal wallet: before the ledger switch the child's coins are elsewhere.
+    if (read.ledgerStore?.() !== 'journal') throw refusal('PRECONDITION', "cash-in needs the ledger on the journal; until the ledger switch the children's coins are in the per-user ledgers");
     return intents.create({ owner: person, action: 'cash-in', details: { usd: Number(usd) }, createdByParent: parent });
   }));
   router.post('/waiting/free-grant', route((req, { actor }) => {

@@ -33,7 +33,7 @@ function payoutStack(m, lines, { people = ['kid-one', 'kid-two'], mode = 'live' 
       return {
         learnerId,
         windows: { school: { from: monday, to: monday } },
-        lines: (lines[`${learnerId}:${monday}`] || []).map((l) => ({ ruleId: l.rule, kind: 'unit', status: 'earned', amount: { silver: l.silver || 0, gems: l.gems || 0 }, ref: `earn:${learnerId}:${l.rule}:${monday}:on-time`, timeliness: 'on-time' })),
+        lines: (lines[`${learnerId}:${monday}`] || []).map((l) => ({ ruleId: l.rule, kind: l.kind || 'unit', status: l.status || 'earned', amount: { silver: l.silver || 0, gems: l.gems || 0 }, ref: `earn:${learnerId}:${l.rule}:${monday}:on-time`, timeliness: 'on-time' })),
       };
     },
     roster: async () => ({ learners: [] }),
@@ -48,8 +48,8 @@ function payoutSetup({ lines = {}, owed = null, people = ['kid-one', 'kid-two'],
   const stack = payoutStack(m, lines, { people, mode });
   // What the preview says is owed: the earned lines' silver, unless overridden.
   const owedOf = (p, w) => {
-    if (owed) return { silver: owed[`${p}:${mondayOf(w)}`] ?? 0 };
-    return { silver: (lines[`${p}:${mondayOf(w)}`] || []).reduce((a, l) => a + (l.silver || 0), 0) };
+    if (owed) { const v = owed[`${p}:${mondayOf(w)}`]; return v === null ? null : { silver: v ?? 0 }; }
+    return { silver: (lines[`${p}:${mondayOf(w)}`] || []).filter((l) => !l.status || l.status === 'earned').reduce((a, l) => a + (l.silver || 0), 0) };
   };
   let n = 0;
   const logger = { info: vi.fn(), warn: vi.fn() };
@@ -381,6 +381,69 @@ describe('CorrectionsService: backfill and reprice pay through the payout', () =
     expect(again.people[0].clawback).toEqual({ [W3]: 5 });
   });
 
+  it('a payout posted in a later week counts in the week its ref names: reprice of [B] or [A, B] claws back nothing', async () => {
+    // Week A's ring-contest prize posts in week B, beside week B's own payout.
+    const t = payoutSetup({ lines: { [`kid-one:${W2}`]: [{ rule: 'contest', silver: 10, kind: 'ring-contest' }], [`kid-one:${W3}`]: [{ rule: 'chores', silver: 5 }] } });
+    await t.payout.settle({ learnerId: 'kid-one', week: W3 });
+    await t.payout.settle({ learnerId: 'kid-one', week: W2 }); // posted 2026-11-25, in week B
+    expect(t.bal('kid-one', 'silver')).toBe(15);
+    expect((await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: [W3], people: ['kid-one'] })).people).toEqual([]);
+    expect((await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: [W2, W3], people: ['kid-one'] })).people).toEqual([]);
+  });
+
+  it('any day of a week names that week: one row per week, and a reprice by another day plans nothing', async () => {
+    const t = payoutSetup({ lines: { [`kid-one:${W2}`]: [{ rule: 'chores', silver: 9 }] } });
+    await t.payout.settle({ learnerId: 'kid-one', week: W2 });
+    t.lines[`kid-one:${W2}`] = [{ rule: 'chores', silver: 4 }];
+    expect(await t.svc.weekRows({ weeks: ['2026-11-16', '2026-11-18'], people: ['kid-one'] })).toHaveLength(1);
+    const first = await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: ['2026-11-18', '2026-11-20'], people: ['kid-one'] });
+    expect(first.weeks).toEqual([W2]);
+    expect(first.people[0].clawback).toEqual({ [W2]: 5 });
+    await t.svc.apply({ id: first.id, actor: 'grown-up' });
+    expect((await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: ['2026-11-16'], people: ['kid-one'] })).people).toEqual([]);
+  });
+
+  it('reprice never claws back a week it cannot see: held lines, or a person the preview does not know', async () => {
+    const t = payoutSetup({
+      lines: { [`kid-one:${W3}`]: [{ rule: 'chores', silver: 9 }, { rule: 'math', status: 'pending' }], [`kid-two:${W3}`]: [{ rule: 'chores', silver: 6 }] },
+    });
+    await t.payout.settle({ learnerId: 'kid-one', week: W3 });
+    await t.payout.settle({ learnerId: 'kid-two', week: W3 });
+    t.lines[`kid-one:${W3}`] = [{ rule: 'chores', silver: 4 }, { rule: 'math', status: 'pending' }];
+    const b = await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: [W3] });
+    expect(b.people).toEqual([]);
+    expect(b.notCompared).toEqual([{ person: 'kid-one', week: W3, reason: 'held', held: 1 }]);
+    const t2 = payoutSetup({ lines: { [`kid-one:${W3}`]: [{ rule: 'chores', silver: 9 }] }, owed: { [`kid-one:${W3}`]: null } });
+    await t2.payout.settle({ learnerId: 'kid-one', week: W3 });
+    const b2 = await t2.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: [W3], people: ['kid-one'] });
+    expect(b2.people).toEqual([]);
+    expect(b2.notCompared).toEqual([{ person: 'kid-one', week: W3, reason: 'no-owed', held: 0 }]);
+    expect((await t2.svc.weekRows({ weeks: [W3], people: ['kid-one'] }))[0].owed).toBeNull();
+  });
+
+  it('a crash part-way, then a catalog dry run: the retry posts nothing, not even the clawback', async () => {
+    const t = payoutSetup({ lines: { [`kid-one:${W3}`]: [{ rule: 'chores', silver: 9 }], [`kid-two:${W3}`]: [{ rule: 'chores', silver: 3 }] } });
+    await t.payout.settle({ learnerId: 'kid-one', week: W3 });
+    t.lines[`kid-one:${W3}`] = [{ rule: 'chores', silver: 4 }];
+    const b = await t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: [W3] });
+    expect(b.people.map((p) => p.person).sort()).toEqual(['kid-one', 'kid-two']);
+    // Pay kid-two, then die before the clawback.
+    const post = t.ledger.post.bind(t.ledger);
+    t.ledger.post = async (specs, opts) => {
+      if (!opts?.bypassMode) throw new Error('crash');
+      return post(specs, opts);
+    };
+    await expect(t.svc.apply({ id: b.id, actor: 'grown-up' })).rejects.toThrow('crash');
+    t.ledger.post = post;
+    expect(t.bal('kid-two', 'silver')).toBe(3);
+    t.state.mode = 'dry-run';
+    expect(await t.svc.apply({ id: b.id, actor: 'grown-up' })).toMatchObject({ dryRun: true, status: 'planned' });
+    expect(t.bal('kid-one', 'silver')).toBe(9);
+    t.state.mode = 'live';
+    expect((await t.svc.apply({ id: b.id, actor: 'grown-up' })).status).toBe('applied');
+    expect(t.bal('kid-one', 'silver')).toBe(4);
+  });
+
   it('backfill sums on the silver grid (nothing owed, nothing planned)', async () => {
     const t = payoutSetup({ lines: {} });
     const b = await t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: [W3], people: ['kid-one'] });
@@ -553,11 +616,24 @@ describe('CorrectionsService: weekRows', () => {
 });
 
 describe('CorrectionsService: preconditions', () => {
-  it('backfill and reprice need the journal ledger; adjust does not', async () => {
+  it('every kind needs the journal ledger, at plan and at apply', async () => {
     const t = setup({ ledgerStore: 'per-user', owed: { 'kid-one:2026-11-23': 9 } });
+    await t.fund('kid-one', 'silver', 3);
     await expect(t.svc.plan({ kind: 'backfill', actor: 'grown-up', weeks: ['2026-11-23'] })).rejects.toMatchObject({ code: 'PRECONDITION' });
     await expect(t.svc.plan({ kind: 'reprice', actor: 'grown-up', weeks: ['2026-11-23'] })).rejects.toMatchObject({ code: 'PRECONDITION' });
-    await expect(t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'silver', delta: 1, reason: 'r' })).resolves.toMatchObject({ status: 'planned' });
+    await expect(t.svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'silver', delta: 1, reason: 'r' })).rejects.toMatchObject({ code: 'PRECONDITION' });
+    await expect(t.svc.plan({ kind: 'reverse', actor: 'grown-up', txnId: t.ledger.transactions()[0].id, reason: 'r' })).rejects.toMatchObject({ code: 'PRECONDITION' });
+    expect(t.svc.list()).toEqual([]);
+  });
+
+  it('a batch planned on the journal is refused at apply once the running store is not', async () => {
+    let store = 'journal';
+    const t = setup();
+    const svc = new CorrectionsService({ ledger: t.ledger, people: { list: async () => ['kid-one'] }, closeRate: () => 0.1, newId: () => 'bx', ledgerStore: () => store });
+    await svc.plan({ kind: 'adjust', actor: 'grown-up', person: 'kid-one', currency: 'silver', delta: 1, reason: 'r' });
+    store = 'per-user';
+    await expect(svc.apply({ id: 'bx', actor: 'grown-up' })).rejects.toMatchObject({ code: 'PRECONDITION' });
+    expect(t.bal('kid-one', 'silver')).toBe(0);
   });
 
   it('weeks must be real YYYY-MM-DD dates', async () => {
