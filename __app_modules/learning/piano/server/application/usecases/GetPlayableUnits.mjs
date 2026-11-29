@@ -49,6 +49,8 @@ const numericOrder = (value) => (Number.isFinite(Number(value)) ? Number(value) 
  * Dependencies (fitnessPlayableService, userVideoProgressStore, configProjection)
  * are constructor-injected at the composition root.
  */
+
+
 export class GetPlayableUnits {
   #fitnessPlayableService;
   #userVideoProgressStore;
@@ -58,6 +60,8 @@ export class GetPlayableUnits {
   #curriculumIndex;
   #schoolAssignments;
   #clock;
+  /** learner|course|lesson -> UTC day it was last logged (the container holds one instance). */
+  #loggedOverrides = new Map();
 
   /**
    * `curriculumIndex` is INJECTED (Decision D1: a use case never imports a
@@ -242,7 +246,10 @@ export class GetPlayableUnits {
             if (exempt) {
               coProgressLock.exemptLessonIds = [exempt];
               // A parent WILL ask why the pacing rule let this one through.
-              this.#logger.info?.('piano.co-progress.assigned-override', {
+              // Once per (learner, course, lesson, day) answers that; this read
+              // runs thousands of times a day and had logged the same answer
+              // 39K times in a week.
+              if (this.#firstOverrideToday(`${userId}|${compoundId}|${exempt}`)) this.#logger.info?.('piano.co-progress.assigned-override', {
                 userId, courseId: compoundId, lessonId: exempt,
                 waitingForId: coProgressLock.waitingForId, aheadBy, buffer: rule.buffer,
               });
@@ -309,6 +316,15 @@ export class GetPlayableUnits {
     const next = credit.find((item) => !item.userWatched);
     const key = next?.plex ?? next?.id ?? null;
     return key == null ? null : String(key);
+  }
+
+  #firstOverrideToday(key) {
+    const nowMs = this.#nowMs();
+    const day = new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString().slice(0, 10);
+    if (this.#loggedOverrides.get(key) === day) return false;
+    if (this.#loggedOverrides.size > 500) this.#loggedOverrides.clear();
+    this.#loggedOverrides.set(key, day);
+    return true;
   }
 
   #nowMs() {

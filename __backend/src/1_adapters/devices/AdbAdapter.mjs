@@ -103,7 +103,9 @@ export class AdbAdapter {
 
     if (!result.ok && this.#isDeviceNotFound(result.error)) {
       this.#logger.debug?.('adb.shell.disconnected', { serial: this.#serial, command });
-      this.#logger.info?.('adb.shell.autoReconnect', { serial: this.#serial, command });
+      // Info once per absence; while the device is already known to be away
+      // every poll tries this again (1K lines a day with the Shield off).
+      this.#logger[this.#unreachable ? 'debug' : 'info']?.('adb.shell.autoReconnect', { serial: this.#serial, command });
       const reconnect = await this.connect();
       if (reconnect.ok) {
         const retry = await this.#exec(adbCommand);

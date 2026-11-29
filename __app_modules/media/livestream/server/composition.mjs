@@ -33,6 +33,8 @@ export async function installLivestream({ configService, rootLogger, eventBus, m
     channelManager,
     logger: rootLogger.child({ module: 'livestream-api' }),
   });
+  // Event-driven module: a boot line tells an idle week from one it never started.
+  rootLogger.child({ module: 'livestream' }).info?.('livestream.ready', {});
 
 
 }

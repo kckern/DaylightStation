@@ -28,3 +28,39 @@ describe('WebSocketEventBus — broadcast log line', () => {
     expect(broadcastLine(logger)).toMatchObject({ topic: 'state-gates', event: 'GateStateChanged', learnerId: null });
   });
 });
+
+describe('broadcastLogWindow — stream topics are counted, not lined', async () => {
+  const { createBroadcastLogWindow } = await import('#adapters/eventbus/broadcastLogWindow.mjs');
+
+  function makeWindow() {
+    let now = 0;
+    const logger = { info: vi.fn() };
+    const win = createBroadcastLogWindow({ logger, clock: () => now, windowMs: 60_000, linesPerTopic: 2 });
+    return { win, logger, advance: (ms) => { now += ms; } };
+  }
+  const lines = (logger, name) => logger.info.mock.calls.filter(([e]) => e === name).map(([, d]) => d);
+
+  it('never lines a stream topic, and summarizes it once the window closes', () => {
+    const { win, logger, advance } = makeWindow();
+    for (let i = 0; i < 50; i++) win.record({ topic: 'pressure-mat', sentCount: i % 10 ? 2 : 0, clientCount: 4 });
+    expect(lines(logger, 'eventbus.broadcast')).toHaveLength(0);
+    advance(60_000);
+    win.flushIfDue();
+    expect(lines(logger, 'eventbus.window')).toEqual([
+      expect.objectContaining({ topics: { 'pressure-mat': { count: 50, sent: 90, unheard: 5 } } }),
+    ]);
+  });
+
+  it('lines a low-rate topic up to its budget, and summarizes only past it', () => {
+    const { win, logger, advance } = makeWindow();
+    win.record({ topic: 'school', sentCount: 1, clientCount: 1, event: 'a' });
+    advance(60_000);
+    win.flushIfDue();
+    expect(lines(logger, 'eventbus.broadcast')).toHaveLength(1);
+    expect(lines(logger, 'eventbus.window')).toHaveLength(0);
+    for (let i = 0; i < 5; i++) win.record({ topic: 'school', sentCount: 1, clientCount: 1 });
+    expect(lines(logger, 'eventbus.broadcast')).toHaveLength(3);
+    win.flush();
+    expect(lines(logger, 'eventbus.window')[0].topics.school).toEqual({ count: 5, sent: 5, unheard: 0 });
+  });
+});

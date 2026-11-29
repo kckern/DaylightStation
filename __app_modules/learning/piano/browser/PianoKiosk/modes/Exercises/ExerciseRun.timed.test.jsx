@@ -173,9 +173,9 @@ describe('a timed run paints the judge, not the held key', () => {
     // Still no green anywhere once it is over.
     expect(document.querySelectorAll('.sequence-note-hit')).toHaveLength(0);
     // The judge's numbers ride on the trace and in one summary line.
-    expect(h.log.info).toHaveBeenCalledWith('piano.exercise-observation', expect.objectContaining({
+    expect(h.log.sampled).toHaveBeenCalledWith('piano.exercise-observation', expect.objectContaining({
       eventType: 'offbeat', side: 'late', driftMs: 450,
-    }));
+    }), expect.objectContaining({ maxPerMinute: 20 }));
     expect(h.log.info).toHaveBeenCalledWith('piano.exercise-timing-summary', expect.objectContaining({
       kind: 'timing', late: 4, early: 0, medianDriftMs: 450, windowMs: 200,
       // The first off-beat note is forgiven to half credit: 0.5 of 4.

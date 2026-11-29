@@ -177,7 +177,7 @@ export async function fetchMediaInfo({ contentId, plex, media, shuffle, maxVideo
     if (!signal?.aborted) {
       playbackLog('fetch-media-failed', {
         ...requestFacts,
-        error: error?.message,
+        error: error?.message || String(error),
         httpStatus: error?.message?.match(/^HTTP (\d+)/)?.[1],
       }, { level: 'error' });
     }

@@ -208,3 +208,33 @@ describe('global mount', () => {
     expect(responses(h.logger).map((r) => r.path)).toEqual(expect.arrayContaining(['/api/v1/share/preview']));
   });
 });
+
+describe('requestLoggerMiddleware — full paths and polls', () => {
+  function mounted() {
+    const logger = { sampled: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const app = express();
+    const api = express.Router();
+    const supervision = express.Router();
+    supervision.get('/bootstrap', (req, res) => res.json({ ok: true }));
+    supervision.get('/broken', (req, res) => res.status(502).end());
+    api.use('/supervision', supervision);
+    app.use('/api/v1', requestLoggerMiddleware({ logger }), api);
+    return { app, logger };
+  }
+
+  test('logs the full path, not the nested router\'s relative one', async () => {
+    const { app, logger } = mounted();
+    await request(app).get('/api/v1/supervision/broken?token=secret');
+    const line = logger.warn.mock.calls.find(([e]) => e === 'http.response')[1];
+    expect(line).toMatchObject({ path: '/api/v1/supervision/broken', route: '/supervision/broken', status: 502 });
+    expect(JSON.stringify(line)).not.toContain('secret');
+  });
+
+  test('sends a successful poll to the aggregate only, with status left out of it', async () => {
+    const { app, logger } = mounted();
+    await request(app).get('/api/v1/supervision/bootstrap');
+    expect(logger.sampled).toHaveBeenCalledWith('http.response.poll', expect.objectContaining({ path: '/api/v1/supervision/bootstrap' }),
+      expect.objectContaining({ maxPerMinute: 0, aggregateOmit: ['status'] }));
+    expect(logger.sampled.mock.calls.filter(([e]) => e === 'http.response')).toHaveLength(0);
+  });
+});

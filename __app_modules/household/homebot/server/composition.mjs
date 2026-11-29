@@ -31,6 +31,9 @@ export function createHomebotServices(config) {
     logger
   });
 
+  // Event-driven module: a boot line tells an idle week from one it never started.
+  logger.info?.('homebot.ready', { messaging: !!telegramAdapter, ai: !!aiGateway });
+
   return {
     homebotContainer,
     householdRepository

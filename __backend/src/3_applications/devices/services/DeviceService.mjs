@@ -51,7 +51,7 @@ export class DeviceService {
       try {
         const device = await this.#deviceFactory.build(deviceId, config);
         this.#devices.set(deviceId, device);
-        this.#logger.info?.('deviceService.deviceRegistered', {
+        this.#logger.debug?.('deviceService.deviceRegistered', {
           deviceId,
           type: config.type,
           capabilities: device.getCapabilities()
@@ -63,6 +63,8 @@ export class DeviceService {
         });
       }
     }
+    // One line per boot for the whole fleet instead of one per device.
+    this.#logger.info?.('deviceService.ready', { registered: [...this.#devices.keys()] });
   }
 
   /**

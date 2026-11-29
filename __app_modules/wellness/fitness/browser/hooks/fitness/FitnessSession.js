@@ -2460,13 +2460,10 @@ export class FitnessSession {
     this.lastActivityTime = now;
     this.endTime = null;
     
-    // DEBUG: Log session start with stack trace (throttled: first 5 only)
-    if ((this._debugStartCount = (this._debugStartCount || 0) + 1) <= 5) {
-      const stack = new Error().stack?.split('\n').slice(1, 6).map(s => s.trim()).join(' <- ');
-      console.error(`🟢 SESSION_START [${this._debugStartCount}/5]: ${this.sessionId}, reason="${reason}"`, { stack });
-    }
-
-    getLogger().warn('fitness.session.started', {
+    // A session start is lifecycle, not a warning. (Its old raw console.error
+    // twin, "🟢 SESSION_START", reached the store only as a stringified args
+    // array; this line carries the same facts as fields.)
+    getLogger().info('fitness.session.started', {
       sessionId: this.sessionId,
       reason,
       timestamp: now
@@ -3093,7 +3090,7 @@ export class FitnessSession {
 
     // MEMORY LEAK FIX: Prevent recursive loop when _collectTimelineTick -> _checkEmptyRosterTimeout -> endSession
     if (this._isEndingSession) {
-      console.warn('[FitnessSession] endSession() called recursively, skipping');
+      getLogger().warn('fitness.session.end_recursive', { sessionId: this.sessionId, reason });
       return false;
     }
     this._isEndingSession = true;
@@ -3109,12 +3106,7 @@ export class FitnessSession {
       this._transportGap = null;
     }
 
-    // DEBUG: Capture stack trace to identify what's triggering early session ends (throttled: first 5 only)
     const durationMs = this.endTime - this.startTime;
-    if ((this._debugEndCount = (this._debugEndCount || 0) + 1) <= 5) {
-      const stack = new Error().stack?.split('\n').slice(1, 6).map(s => s.trim()).join(' <- ');
-      console.error(`🛑 SESSION_END [${this._debugEndCount}/5]: ${this.sessionId} after ${durationMs}ms, reason="${reason}"`, { stack });
-    }
 
     // Observers close their current runs before the immutable final snapshot.
     for (const callback of this._sessionEndingCallbacks) {
@@ -3242,18 +3234,10 @@ export class FitnessSession {
     // Check userMetricMap for any user with this entityId
     for (const [userId, entry] of userMetricMap) {
       if (entry?.entityId === entityId && activeHRSet.has(userId)) {
-        console.log('[FitnessSession] Entity is active:', { entityId, userId, hasActiveHR: true });
         return true;
       }
     }
-    // Debug: log why entity wasn't found active
-    const entriesWithEntity = [...userMetricMap.entries()].filter(([_, e]) => e?.entityId);
-    const activeUsers = [...activeHRSet];
-    console.log('[FitnessSession] Entity NOT active:', { 
-      entityId, 
-      entriesWithEntity: entriesWithEntity.map(([u, e]) => ({ userId: u, entityId: e.entityId })),
-      activeUsers 
-    });
+    getLogger().debug('fitness.session.entity_inactive', { entityId, activeUsers: [...activeHRSet] });
     return false;
   }
 
@@ -3938,11 +3922,6 @@ export class FitnessSession {
       const now = Date.now();
       if (this._lastAutosaveAt && (now - this._lastAutosaveAt) < this._autosaveIntervalMs) return;
     }
-    // DEBUG: Log autosave (throttled: first 3 only)
-    if ((this._debugAutosaveCount = (this._debugAutosaveCount || 0) + 1) <= 3) {
-      const elapsed = this.startTime ? Date.now() - this.startTime : 0;
-      console.error(`💾 AUTOSAVE [${this._debugAutosaveCount}/3]: ${this.sessionId} at ${elapsed}ms`);
-    }
     getLogger().debug('fitness.session.autosave', { sessionId: this.sessionId, force });
     this._maybeTickTimeline();
     const snapshot = this.summary;
@@ -4265,10 +4244,7 @@ export class FitnessSession {
     const snapshot = ledger.snapshot();
     const removedDevices = [];
 
-    // DEBUG: Log cleanup attempt (throttled)
-    if ((this._debugCleanupCount = (this._debugCleanupCount || 0) + 1) <= 5) {
-      console.error(`🧹 CLEANUP_ORPHANS [${this._debugCleanupCount}/5]: checking ${snapshot.length} ledger entries`);
-    }
+    getLogger().debug('fitness.session.cleanup_orphans', { sessionId: this.sessionId, entries: snapshot.length });
 
     snapshot.forEach((entry) => {
       if (!entry) return;
@@ -4276,11 +4252,12 @@ export class FitnessSession {
       const user = slug ? this.userManager.getUser(slug) : null;
       const deviceMatches = user?.ownsHrDevice?.(entry.deviceId) ?? false;
       if (!user || !deviceMatches) {
-        // DEBUG: Log each removal (always - these are critical)
-        console.error(`🗑️ LEDGER_REMOVE: device=${entry.deviceId}, slug=${slug}, reason=${!user ? 'user-missing' : 'device-mismatch'}`, {
+        getLogger().warn('fitness.session.ledger_removed', {
+          sessionId: this.sessionId,
+          deviceId: entry.deviceId,
+          slug,
+          reason: !user ? 'user-missing' : 'device-mismatch',
           hrDeviceIds: user?.hrDeviceIds ? [...user.hrDeviceIds] : null,
-          entryDeviceId: entry.deviceId,
-          hasUser: !!user
         });
         ledger.remove(entry.deviceId);
         removedDevices.push(entry.deviceId);

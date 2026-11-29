@@ -6,8 +6,15 @@
  * URL. Parameter values are intentionally absent from request logs as they can
  * contain private URLs, overlay messages, or speech text.
  */
+/** A device that stays away is re-reported this often (matches AdbAdapter). */
+const UNREACHABLE_REPORT_MS = 60 * 60 * 1000;
+const AWAY_CODES = new Set(['TIMEOUT', 'UNREACHABLE']);
+
 export class FullyKioskRestClient {
   #host;
+  /** { since, failures, reportedAt } while the device is not answering */
+  #away = null;
+  #now;
   #port;
   #password;
   #httpClient;
@@ -21,6 +28,7 @@ export class FullyKioskRestClient {
     this.#password = password || '';
     this.#httpClient = httpClient;
     this.#logger = logger;
+    this.#now = Date.now;
   }
 
   async command(command, params = {}, { json = true, binary = false, timeout = 10_000 } = {}) {
@@ -121,6 +129,13 @@ export class FullyKioskRestClient {
   }
 
   #success(command, startedAt) {
+    const away = this.#away;
+    if (away) {
+      this.#away = null;
+      this.#logger.info?.('fullykiosk.device.reachable', {
+        host: this.#host, awayMs: this.#now() - away.since, failures: away.failures,
+      });
+    }
     this.#logger.debug?.('fullykiosk.rest.response', {
       command,
       ok: true,
@@ -137,14 +152,37 @@ export class FullyKioskRestClient {
    * you can see the body.
    */
   #failure(code, error, { command, status, startedAt, detail } = {}) {
-    this.#logger.warn?.('fullykiosk.rest.response', {
+    const fields = {
       command,
       ok: false,
       code,
       status,
       durationMs: Date.now() - startedAt,
       ...(detail ? { detail } : {}),
-    });
+    };
+    // A switched-off kiosk fails every poll. The first failure is a warning,
+    // one more each hour it stays away, and the rest are debug; the return is
+    // `fullykiosk.device.reachable`. Before 2026-11-28 a Shield left off for
+    // two days wrote ~13K identical warnings. A rejection (auth, command) is
+    // never folded: each one is a different answer from a device that is up.
+    if (AWAY_CODES.has(code)) {
+      const now = this.#now();
+      const away = this.#away;
+      if (away) {
+        away.failures++;
+        if (now - away.reportedAt < UNREACHABLE_REPORT_MS) {
+          this.#logger.debug?.('fullykiosk.rest.response', { ...fields, repeat: true });
+          return { ok: false, code, error: detail ? `${error}: ${detail}` : error };
+        }
+        away.reportedAt = now;
+        this.#logger.warn?.('fullykiosk.device.stillUnreachable', {
+          host: this.#host, awayMs: now - away.since, failures: away.failures, code,
+        });
+        return { ok: false, code, error: detail ? `${error}: ${detail}` : error };
+      }
+      this.#away = { since: now, failures: 1, reportedAt: now };
+    }
+    this.#logger.warn?.('fullykiosk.rest.response', fields);
     return { ok: false, code, error: detail ? `${error}: ${detail}` : error };
   }
 }

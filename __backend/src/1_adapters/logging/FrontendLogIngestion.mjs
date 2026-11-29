@@ -183,12 +183,27 @@ function normalizeEvent(event, clientMeta = {}) {
     context: {
       source: 'frontend',
       app: event.context?.app || event.context?.logger || 'frontend',
-      ...event.context,
+      ...normalizeSource(event.context),
       ip: clientMeta.ip,
       userAgent: clientMeta.userAgent
     },
     tags: event.tags || []
   };
+}
+
+/**
+ * `context.source` says which KIND of client wrote the line. Components had
+ * been putting their own names there (`PlayerOverlayLoading`, `FitnessContext`,
+ * `VoiceMemoRecorder`…, 4K lines a week), so `context.source:frontend` silently
+ * missed them. A value outside the client kinds moves to `component` (unless
+ * one is already set) and the source stays `frontend`.
+ */
+const CLIENT_SOURCES = new Set(['frontend', 'android', 'piano-bridge', 'satellite']);
+function normalizeSource(context) {
+  if (!context || typeof context !== 'object') return {};
+  const { source, ...rest } = context;
+  if (source == null || CLIENT_SOURCES.has(source)) return context;
+  return { ...rest, component: rest.component ?? String(source) };
 }
 
 function normalizeLevel(level) {

@@ -24,14 +24,16 @@ export class ReconciliationProcessor {
       throw new Error('ReconciliationProcessor requires healthStore');
     }
     this.#healthStore = config.healthStore;
-    this.#logger = config.logger || console;
+    // `module` so these lines are findable: they had none (3K a week under bare `api`).
+    this.#logger = config.logger?.child ? config.logger.child({ module: 'health-reconciliation' }) : (config.logger || console);
     this.#nutritionItemsReader = config.nutritionItemsReader || null;
     this.#bodyScans = config.bodyScans || null;
   }
 
   async process(userId, options = {}) {
     const windowDays = options.windowDays || 14;
-    this.#logger.info?.('reconciliation.process.start', { userId, windowDays });
+    // Start and BMR are steps of one run; `complete` is the line per run.
+    this.#logger.debug?.('reconciliation.process.start', { userId, windowDays });
 
     const [weightData, nutritionData, fitnessData, stravaData, existingRecon] = await Promise.all([
       this.#healthStore.loadWeightData(userId),
@@ -68,7 +70,7 @@ export class ReconciliationProcessor {
     const seedBmr = anchored
       ? CalorieReconciliationService.computeAnchoredBmr(scan, ffmNow)
       : CalorieReconciliationService.computeSeedBmr(latestWeight?.lbs_adjusted_average, latestWeight?.fat_percent_adjusted_average);
-    this.#logger.info?.('reconciliation.process.bmr', { userId, anchored, seedBmr, scanDate: scan?.date ?? null });
+    this.#logger.debug?.('reconciliation.process.bmr', { userId, anchored, seedBmr, scanDate: scan?.date ?? null });
 
     if (!seedBmr) {
       this.#logger.warn?.('reconciliation.process.no_seed_bmr', { userId });

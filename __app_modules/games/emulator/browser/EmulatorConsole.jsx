@@ -548,7 +548,8 @@ export function EmulatorConsole({
     emulatorCountRef.current += 1;
     if (now - consumedLogAtRef.current >= 80) {
       consumedLogAtRef.current = now;
-      logger.info('emulator.input.consumed', { player, index, value });
+      // Sampled: held buttons still sent ~12 a second, past the ingest budget.
+      logger.sampled('emulator.input.consumed', { player, index, value }, { maxPerMinute: 20, aggregate: true });
     }
   }, [logger]);
 
@@ -571,7 +572,7 @@ export function EmulatorConsole({
         if (sig !== lastSig) {
           lastSig = sig;
           browserCountRef.current += 1;
-          active.forEach((a) => logger.info('emulator.gamepad.input', a));
+          active.forEach((a) => logger.sampled('emulator.gamepad.input', a, { maxPerMinute: 20, aggregate: true }));
         }
       }
       const next = {
@@ -660,6 +661,7 @@ export function EmulatorConsole({
           logger.info('emulator.fault.healed', { kind: event.kind });
         } else if (event.type === 'fault' || event.type === 'unrecovered') {
           logger.error('emulator.fault.unrecovered', {
+            reason: event.kind ?? event.type,
             kind: event.kind,
             tier: event.tier ?? 'risky',
             attempts: event.attempts ?? 0,

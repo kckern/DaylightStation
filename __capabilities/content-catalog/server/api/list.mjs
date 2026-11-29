@@ -414,7 +414,7 @@ export function createListRouter(config) {
         localId=alias.canonicalContentId.slice(separator+1);
       }
 
-      logger.info?.('list.request', { source, localId, modifiers, ip: req.ip });
+      logger.debug?.('list.request', { source, localId, modifiers, ip: req.ip });
 
       const participantLaunchVersion = req.get('X-Daylight-Participant-Launch-Version') === '1' ? 1 : null;
       const viewer = await viewerForRequest(req);

@@ -21,6 +21,7 @@ import {
   buildDeviceStateBroadcast,
   validateCommandEnvelope,
 } from '#shared-contracts/media/envelopes.mjs';
+import { createBroadcastLogWindow } from './broadcastLogWindow.mjs';
 
 // client-control:<clientId> topic prefix — delivered per connection identity.
 const CLIENT_CONTROL_PREFIX = 'client-control:';
@@ -84,6 +85,7 @@ export class WebSocketEventBus {
   #observeUpgrade;
   #running = false;
   #pingInterval = null;
+  #broadcastLog;
 
   // Internal pub/sub
   #subscribers = new Map(); // topic -> handler[]
@@ -135,7 +137,9 @@ export class WebSocketEventBus {
    */
   constructor(options = {}) {
     this.#path = options.path || '/ws';
-    this.#logger = options.logger || console;
+    // `module: eventbus`: 1.24M lines a week had no module at all.
+    this.#logger = options.logger?.child ? options.logger.child({ module: 'eventbus' }) : (options.logger || console);
+    this.#broadcastLog = createBroadcastLogWindow({ logger: this.#logger });
     this.#allowedOrigins = options.allowedOrigins instanceof Set
       ? options.allowedOrigins
       : originAllowList(options.allowedOrigins || [], { logger: this.#logger });
@@ -230,6 +234,8 @@ export class WebSocketEventBus {
     //    broadcasts to consume) sees no traffic for >45s and force-closes a perfectly
     //    healthy socket every ~60s. This heartbeat resets that watchdog.
     this.#pingInterval = setInterval(() => {
+      // The broadcast summary rides this tick so a quiet bus still flushes.
+      this.#broadcastLog.flushIfDue();
       const beat = JSON.stringify({ type: 'heartbeat', ts: Date.now() });
       for (const [clientId, { ws }] of this.#clients) {
         if (ws._wsPongReceived === false) {
@@ -280,6 +286,8 @@ export class WebSocketEventBus {
     if (!this.#running) return;
 
     this.#logger.info?.('eventbus.stopping');
+
+    this.#broadcastLog.flush();
 
     // Stop ping interval
     if (this.#pingInterval) {
@@ -638,14 +646,16 @@ export class WebSocketEventBus {
       }
     }
 
-    this.#logger.info?.('eventbus.broadcast', {
+    // Low-rate topics keep a line per push; stream topics are counted into a
+    // per-minute `eventbus.window` summary (see broadcastLogWindow.mjs).
+    this.#broadcastLog.record({
       topic,
       // Which push this was, so the log store can tell a story-read from a
       // coins-changed on the same topic.
       event: payload?.event ?? payload?.kind ?? null,
       learnerId: payload?.learnerId ?? null,
       sentCount,
-      clientCount: this.#clients.size
+      clientCount: this.#clients.size,
     });
 
     return sentCount;
@@ -1113,7 +1123,7 @@ export class WebSocketEventBus {
             || this.#subscriptionAuthorizer(clientId, topic, message) !== false);
           const rejectedTopics = targetTopics.filter(topic => !allowedTopics.includes(topic));
           this.subscribeClient(clientId, allowedTopics);
-          this.#logger.info?.('eventbus.client_subscribed', { clientId, topics: allowedTopics, rejectedTopics });
+          this.#logger.debug?.('eventbus.client_subscribed', { clientId, topics: allowedTopics, rejectedTopics });
         for (const handler of this.#subscriptionHandlers) {
           try {
             handler(clientId, allowedTopics);

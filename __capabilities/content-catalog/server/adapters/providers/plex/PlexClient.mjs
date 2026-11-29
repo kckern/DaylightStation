@@ -34,6 +34,10 @@ function boundedSignal(signal, deadline) {
 /**
  * Low-level Plex API client for making authenticated requests to Plex Media Server.
  */
+
+/** A metadata read at or above this always gets its own log line. */
+const SLOW_METADATA_MS = 1000;
+
 export class PlexClient {
   #host;
   #token;
@@ -81,6 +85,20 @@ export class PlexClient {
    * @param {boolean} [options.includeToken] - Whether to append token as query param (default: false, uses header)
    * @returns {Promise<Object>} JSON response
    */
+  /**
+   * Every decision, and every SLOW metadata read, gets its own line. A fast
+   * metadata read is sampled: a few lines a minute plus the sampler's
+   * per-minute aggregate, whose ratingKey buckets show the keys being
+   * re-fetched hundreds of times.
+   */
+  #logPhaseCompleted(fields) {
+    if (fields.phase !== 'metadata' || fields.elapsedMs >= SLOW_METADATA_MS || !this.#logger.sampled) {
+      this.#logger.info?.('plex.request.phase-completed', fields);
+      return;
+    }
+    this.#logger.sampled('plex.request.phase-completed', fields, { maxPerMinute: 3, aggregate: true });
+  }
+
   async request(path, options = {}) {
     let url = `${this.#host}${path}`;
     // Log only recognized startup phase fields, never an authenticated URL
@@ -98,7 +116,11 @@ export class PlexClient {
       ...(sessionId && /^[A-Za-z0-9._~:-]{1,200}$/.test(sessionId) ? { sessionIdentifier: sessionId } : {}),
     } : null;
     const startedAt = Date.now();
-    if (phaseFields) this.#logger.info?.('plex.request.phase-started', phaseFields);
+    // Metadata reads are ~300K a week and almost all fast: their started line
+    // said nothing the completion does not. The decision phase keeps it,
+    // because a decision that never completes is the startup hang it exists
+    // to show.
+    if (phaseFields?.phase === 'decision') this.#logger.info?.('plex.request.phase-started', phaseFields);
 
     // Always include token as query param when available to support reverse proxies
     if (this.#token) {
@@ -116,7 +138,7 @@ export class PlexClient {
         ...(bounded.signal ? { signal: bounded.signal } : {})
       });
 
-      if (phaseFields) this.#logger.info?.('plex.request.phase-completed', {
+      if (phaseFields) this.#logPhaseCompleted({
         ...phaseFields, elapsedMs: Date.now() - startedAt, status: response.status ?? null,
       });
 

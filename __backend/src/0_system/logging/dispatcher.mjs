@@ -25,6 +25,19 @@ let globalTimezone = null;
 
 export const LEVEL_PRIORITY = { debug: 0, info: 1, warn: 2, error: 3 };
 
+
+/**
+ * Fields that say WHY an error happened. An error line with none of them is
+ * marked `causeMissing: true`, so `level:error AND data.causeMissing:true`
+ * lists every call site that still needs one (2,273 such lines in the week
+ * audited on 2026-11-28). Marked, never dropped.
+ */
+const CAUSE_KEYS = ['error', 'reason', 'message', 'code', 'status', 'errorMessage', 'err', 'detail', 'stack', 'kind'];
+function hasCause(data) {
+  if (!data || typeof data !== 'object') return false;
+  return CAUSE_KEYS.some((key) => data[key] != null && data[key] !== '');
+}
+
 export class LogDispatcher {
   constructor(config = {}) {
     this.transports = [];
@@ -102,12 +115,14 @@ export class LogDispatcher {
     if (!event?.event || typeof event.event !== 'string') {
       return null;
     }
+    const level = event.level || 'info';
+    const data = event.data || {};
     return {
       ts: event.ts || getLocalTimestamp(),
-      level: event.level || 'info',
+      level,
       event: event.event,
       message: event.message,
-      data: event.data || {},
+      data: level === 'error' && !hasCause(data) ? { ...data, causeMissing: true } : data,
       context: event.context || {},
       tags: event.tags || []
     };

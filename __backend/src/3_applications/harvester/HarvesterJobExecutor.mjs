@@ -56,7 +56,9 @@ export class HarvesterJobExecutor {
 
     const username = options.username;
 
-    log.info?.('harvester.executor.start', {
+    // Debug: HarvesterService logs harvester.harvest.start/complete for the
+    // same run; the executor keeps only its error and failed lines at info+.
+    log.debug?.('harvester.executor.start', {
       serviceId,
       executionId,
       username: username || '(default)',
@@ -83,7 +85,7 @@ export class HarvesterJobExecutor {
       throw new Error(reason);
     }
 
-    log.info?.('harvester.executor.complete', {
+    log.debug?.('harvester.executor.complete', {
       serviceId,
       executionId,
       status: result?.status,

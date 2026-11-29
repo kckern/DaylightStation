@@ -107,7 +107,7 @@ export function createInfoRouter(config) {
       path: rawPath
     });
 
-    logger.info?.('info.request', { source, localId, compoundId, ip: req.ip });
+    logger.debug?.('info.request', { source, localId, compoundId, ip: req.ip });
 
     const outcome = await contentAccessService.info(compoundId, resolvedSource || source);
 

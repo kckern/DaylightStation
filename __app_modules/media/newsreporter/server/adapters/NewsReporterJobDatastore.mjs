@@ -22,6 +22,8 @@ const BUCKET = 'newsreporter';
 export class NewsReporterJobDatastore extends IJobDatastore {
   #configService;
   #logger;
+  /** The job set last logged, so the line says when it CHANGES, not every poll. */
+  #lastLoggedJobs = null;
 
   /**
    * @param {{ configService: { getHouseholdAppConfig: Function }, logger?: object }} deps
@@ -57,7 +59,14 @@ export class NewsReporterJobDatastore extends IJobDatastore {
         bucket: BUCKET,
       })
     );
-    this.#logger.info?.('scheduler.jobStore.newsreporter_loaded', { count: jobs.length });
+    // getJob() and the scheduler call this every few seconds (110K identical
+    // lines a week). Log the job set when it changes: at boot, and when a
+    // reporter is enabled, disabled or rescheduled.
+    const signature = jobs.map((j) => `${j.id}@${j.schedule}`).join(',');
+    if (signature !== this.#lastLoggedJobs) {
+      this.#lastLoggedJobs = signature;
+      this.#logger.info?.('scheduler.jobStore.newsreporter_loaded', { count: jobs.length, jobs: jobs.map((j) => j.id) });
+    }
     return jobs;
   }
 

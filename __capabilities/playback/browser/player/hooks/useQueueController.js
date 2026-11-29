@@ -395,7 +395,7 @@ export function useQueueController({ play, queue, clear, shuffle, onError, conte
       // arrays and inline-media fall-throughs must remain silent no-ops to
       // preserve pre-existing consumer behavior.
       if (fetchedFromApi && validQueue.length === 0 && newQueue.length === 0 && contentRef) {
-        playbackLog('queue-init-empty', { contentRef }, { level: 'error' });
+        playbackLog('queue-init-empty', { contentRef, reason: 'queue-resolved-to-no-items' }, { level: 'error' });
         if (typeof onError === 'function' && isAuthorized()) {
           onError({ kind: 'empty-queue', contentRef });
         }
@@ -454,7 +454,7 @@ export function useQueueController({ play, queue, clear, shuffle, onError, conte
       }
       playbackLog('queue-init-failed', {
         contentRef,
-        error: error?.message,
+        error: error?.message || String(error),
         apiSource: apiError?.source,
         apiLocalId: apiError?.localId,
         apiDetail: apiError?.error,

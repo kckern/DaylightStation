@@ -286,7 +286,9 @@ export class GamepadAdapter {
     if (this._lastPollAt != null && (now - this._lastPollAt) > STALE_POLL_GAP_MS) {
       // Loop was frozen (WebView backgrounded). Re-seed all gamepads so any
       // out-of-band button changes during the freeze become the new baseline.
-      logger().info('gamepad.stale-poll-reseed', { gapMs: Math.round(now - this._lastPollAt) });
+      // Routine on a WebView that throttles rAF: the Portal logged this every
+      // few seconds (14K stored + 44K dropped at ingest a week). Debug.
+      logger().debug('gamepad.stale-poll-reseed', { gapMs: Math.round(now - this._lastPollAt) });
       this._invalidateAllSeeds();
     }
     this._lastPollAt = now;

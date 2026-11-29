@@ -625,6 +625,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
     ensureDir(outputDir);
 
     // Codec preference order: HEVC -> AVC -> any
+    let lastFailure = null;
     const codecAttempts = ['hevc', 'avc', 'any'];
 
     for (const codec of codecAttempts) {
@@ -665,6 +666,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
         // Find downloaded file
         const filePath = this.#findDownloadedFile(outputDir);
         if (!filePath) {
+          lastFailure = 'no file found';
           this.#logger.warn?.('ytdlp.noFileFound', { provider: source.provider, codec });
           continue;
         }
@@ -672,6 +674,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
         // Verify codec
         const validCodec = await this.#verifyCodec(filePath);
         if (!validCodec) {
+          lastFailure = 'invalid codec';
           this.#logger.warn?.('ytdlp.invalidCodec', { provider: source.provider, filePath });
           deleteFile(filePath);
           continue;
@@ -692,6 +695,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
         };
 
       } catch (e) {
+        lastFailure = e.message;
         this.#logger.warn?.('ytdlp.downloadError', {
           provider: source.provider,
           codec,
@@ -709,7 +713,9 @@ export class YtDlpAdapter extends IVideoSourceGateway {
     this.#logger.error?.('ytdlp.downloadFailed', {
       provider: source.provider,
       url,
-      attempts: codecAttempts.length
+      attempts: codecAttempts.length,
+      // What the last attempt died of; the per-attempt warnings carry the rest.
+      reason: lastFailure ?? 'unknown',
     });
 
     return {

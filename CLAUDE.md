@@ -513,6 +513,19 @@ If the hostname is unreachable (off-network), go in over SSH instead:
 | `_msg` | The dotted event name |
 | `data.*` | Event payload fields, individually queryable |
 
+**Summaries instead of per-event lines** (since 2026-11-28; the audit that drove
+it is `ops:docs/_wip/audits/2026-11-28-log-quality-audit.md`):
+
+| Looking for | Read |
+|-------------|------|
+| Bus broadcasts on stream topics (`pressure-mat`, `fitness`, `midi`, `playback-hub:status`, …) | `eventbus.window` — once a minute, per topic `{count, sent, unheard}`. Low-rate topics still get `eventbus.broadcast` lines (up to 10 per topic per minute). |
+| Plex metadata reads | `plex.request.phase-completed` is always lined when ≥1 s or failed; fast ones are sampled, with hot ratingKeys in `plex.request.phase-completed.aggregated`. The decision phase keeps its started/completed pair. |
+| Successful supervision polls / filter-worker claims | `http.response.poll.aggregated` (counts only). Failures are still `http.response` warns. |
+| Request paths | `http.response` `data.path` is the full path (`/api/v1/…`); `data.route` groups below the mount. |
+| Which screen wrote a frontend line | `context.deviceId` (fleet name) and `context.clientId` (exactly the `X-Daylight-Device` value, joinable to `http.response` `data.deviceId`). |
+| Error lines that say nothing about why | `level:error AND data.causeMissing:true` — the dispatcher marks them; fix the call site. |
+| A kiosk that stopped answering | `fullykiosk.device.stillUnreachable` / `fullykiosk.device.reachable`, `adb.device.stillUnreachable` / `adb.device.reachable` — not one line per poll. |
+
 Useful LogsQL: `_time:5m`, `AND`/`OR`/`NOT`, `field:value`, `"exact phrase"`,
 `| stats by ("context.app") count()` for aggregation, `| limit N`.
 

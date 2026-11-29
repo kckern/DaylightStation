@@ -26,6 +26,15 @@ const AREA_ASSIGNMENTS_TEMPLATE = [
   '{{ {"areas": ns.areas, "assignments": ns.assignments} | tojson }}',
 ].join('');
 
+
+/** `entity_id` of a service call, as logged: a string, or a list capped at 10. */
+function entityFields(data) {
+  const id = data?.entity_id;
+  if (typeof id === 'string') return { entityId: id };
+  if (Array.isArray(id)) return { entityId: id.slice(0, 10).join(','), entityCount: id.length };
+  return {};
+}
+
 export class HomeAssistantAdapter {
   #baseUrl;
   #token;
@@ -237,7 +246,9 @@ export class HomeAssistantAdapter {
 
       const response = await this.#apiPost(`/api/services/${domain}/${service}`, data, options);
 
-      this.#logger.info?.('ha.callService.success', { domain, service });
+      // Which entity: `{domain, service}` alone could not say what turned off
+      // at 21:40. Ids only, never the payload (`options.sensitive` covers that).
+      this.#logger.info?.('ha.callService.success', { domain, service, ...entityFields(data) });
       return { ok: true, data: options.sensitive?{redacted:true}:response };
     } catch (error) {
       this.#logger.error?.('ha.callService.error', {

@@ -27,7 +27,7 @@ export function CircleOfFifths({ pitchClasses = [], detectedKey, rootPc, size = 
   const rootSlot = useMemo(() => (rootPc == null ? -1 : slotOfPitchClass(rootPc)), [rootPc]);
 
   logger.sampled('circle.render', { active: active.size, key: detectedKey, root: rootPc },
-    { maxPerMinute: 30, aggregate: true });
+    { maxPerMinute: 10, aggregate: true });
 
   const cx = size / 2;
   const cy = size / 2;

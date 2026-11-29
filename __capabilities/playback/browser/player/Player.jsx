@@ -509,6 +509,7 @@ const Player = forwardRef(function Player(props, ref) {
     if (activeSource || queueSnapshot.items.length > 0) return;
     const timeout = setTimeout(() => {
       playbackLog('player-no-source-timeout', {
+        reason: 'no-playable-source-within-30s',
         isQueue,
         queueLength: playQueue?.length ?? 0,
         hasPlay: !!play,

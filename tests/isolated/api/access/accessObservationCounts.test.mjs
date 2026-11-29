@@ -64,3 +64,19 @@ describe('access observation windows', () => {
     ]);
   });
 });
+
+describe('access.household.unresolved', () => {
+  it('warns once per host per hour, across inventory windows', () => {
+    let now = 0;
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const counts = createAccessObservationCounts({ logger, clock: () => now, writerId: 'test', intervalMs: 60_000 });
+    for (let minute = 0; minute < 59; minute++) {
+      now = minute * 60_000;
+      counts.recordResolution({ host: 'fallback.example', householdId: 'default', resolution: 'fallback' });
+    }
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    now = 60 * 60_000;
+    counts.recordResolution({ host: 'fallback.example', householdId: 'default', resolution: 'fallback' });
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+});

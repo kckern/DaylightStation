@@ -106,12 +106,15 @@ function outranks(record, body, existing) {
   return a === b ? body > existing.body : a > b;
 }
 
+
 export class YamlTokenRegistry extends ITokenRegistry {
   #configService;
   #writeChain = Promise.resolve();
   #now;
   #graceMs;
   #logger;
+  /** Colliding record pairs already reported. */
+  #loggedCollisions = new Set();
   #lastSweepMs = -Infinity;
   #lastRebuildMs = -Infinity;
   /** The walk in flight, so concurrent misses share one readdir. */
@@ -174,9 +177,18 @@ export class YamlTokenRegistry extends ITokenRegistry {
       // Two live records on one code. Whichever the panel opens, the other
       // child's printed page is now a lie — name it rather than let the wrong
       // lesson start with nothing in the log to explain it.
-      this.#logger?.warn?.('school.tokens.access-code-collision', {
-        code, existing: existing.body, body,
-      });
+      // Once per colliding pair: the index is rebuilt on reads, and this had
+      // re-logged one pair about once a minute for four days. The code itself
+      // is never logged — it is what opens a child's lesson at the panel; the
+      // two record ids are enough to find the collision.
+      const pair = [existing.body, body].sort().join('|');
+      if (!this.#loggedCollisions.has(pair)) {
+        if (this.#loggedCollisions.size > 500) this.#loggedCollisions.clear();
+        this.#loggedCollisions.add(pair);
+        this.#logger?.warn?.('school.tokens.access-code-collision', {
+          existing: existing.body, body, codeLength: String(code).length,
+        });
+      }
       if (!outranks(record, body, existing)) return;
     }
     this.#bodyByCode.set(code, { body, issuedAt: record.issuedAt ?? null });

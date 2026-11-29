@@ -40,7 +40,7 @@ export function ChordNamePanel({
   const shown = useStableChord(chord, { settleMs, holdMs });
 
   logger.sampled('chord.identify', { quality: chord.quality, name: chord.displayName },
-    { maxPerMinute: 30, aggregate: true });
+    { maxPerMinute: 10, aggregate: true });
 
   const hasName = !!shown.displayName;
   const held = hasName && !chord.displayName; // showing a lingering (released) chord

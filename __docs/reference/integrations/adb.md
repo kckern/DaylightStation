@@ -544,7 +544,7 @@ Low-level shell recovery also emits:
 | Event | Level | Meaning |
 |---|---|---|
 | `adb.shell.disconnected` | debug | First shell attempt found a cold/offline device |
-| `adb.shell.autoReconnect` | info | One reconnect is being attempted |
+| `adb.shell.autoReconnect` | info / debug | One reconnect is being attempted (debug while the device is already known to be away) |
 | `adb.shell.recovered` | info | Reconnect and command retry both succeeded |
 | `adb.exec.error` | error | A command ultimately failed or was not a reconnectable miss |
 

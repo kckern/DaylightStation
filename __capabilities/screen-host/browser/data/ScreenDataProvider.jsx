@@ -91,9 +91,10 @@ export function ScreenDataProvider({ sources = {}, persistKey, persist, cacheVer
       if (!res.ok) return;
       const data = await res.json();
       setStore(prev => ({ ...prev, [key]: data }));
-      logger().sampled('screendataprovider.fetched', {
+      // Routine: a failed fetch is the line that matters (warn, below).
+      logger().debug('screendataprovider.fetched', {
         key, ms: Math.round(performance.now() - startedAt),
-      }, { maxPerMinute: 20, aggregate: true });
+      });
       if (persistSet.has(key)) writeCache(persistKey, key, url, cacheVersion, data);
     } catch (err) {
       logger().warn('screendataprovider.fetch-failed', { key, url, error: err.message });

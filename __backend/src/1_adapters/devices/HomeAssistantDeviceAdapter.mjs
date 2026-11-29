@@ -270,6 +270,7 @@ export class HomeAssistantDeviceAdapter extends IDeviceControl {
 
     // All attempts exhausted — display did not turn on
     this.#logger.error?.('device.ha.powerOn.allAttemptsFailed', {
+      reason: 'state-sensor-never-reported-on',
       displayId, maxAttempts, elapsedMs: Date.now() - startTime
     });
 

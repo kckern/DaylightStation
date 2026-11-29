@@ -30,6 +30,20 @@ describe('ingestFrontendLogs', () => {
     });
   });
 
+  describe('context.source', () => {
+    test('a component name in source moves to component; the source stays frontend', () => {
+      ingestFrontendLogs({ event: 'overlay.shown', level: 'info', context: { source: 'PlayerOverlayLoading' } });
+      expect(dispatchedEvents[0].context).toMatchObject({ source: 'frontend', component: 'PlayerOverlayLoading' });
+    });
+
+    test('a client kind is kept, and an existing component is not overwritten', () => {
+      ingestFrontendLogs({ event: 'bridge.wifi', level: 'info', context: { source: 'piano-bridge' } });
+      ingestFrontendLogs({ event: 'x', level: 'info', context: { source: 'FitnessContext', component: 'roster' } });
+      expect(dispatchedEvents[0].context.source).toBe('piano-bridge');
+      expect(dispatchedEvents[1].context).toMatchObject({ source: 'frontend', component: 'roster' });
+    });
+  });
+
   describe('payload normalization', () => {
     test('handles null payload', () => {
       const result = ingestFrontendLogs(null);
@@ -168,5 +182,22 @@ describe('ingestFrontendLogs', () => {
 
       expect(dispatchedEvents[0].event).toBe('nested.event');
     });
+  });
+});
+
+describe('error lines without a cause', () => {
+  let events;
+  beforeEach(() => {
+    resetLogging();
+    events = [];
+    initializeLogging({ defaultLevel: 'debug' }).addTransport({ name: 'mock', send: (e) => events.push(e) });
+  });
+  afterEach(() => resetLogging());
+
+  test('are marked causeMissing, and an error with a reason is not', () => {
+    ingestFrontendLogs({ event: 'thing.failed', level: 'error', data: { id: 1 } });
+    ingestFrontendLogs({ event: 'thing.failed', level: 'error', data: { reason: 'timeout' } });
+    ingestFrontendLogs({ event: 'thing.slow', level: 'warn', data: {} });
+    expect(events.map((e) => e.data.causeMissing ?? false)).toEqual([true, false, false]);
   });
 });

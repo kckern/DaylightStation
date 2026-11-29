@@ -295,6 +295,14 @@ export class ProxyService {
       res.once('close', onClientClose);
 
       const requestStartedAtMs = Date.now();
+      // Which request failed, for the error lines. Pathname only: the query
+      // string carries the upstream credential the adapter added.
+      const requestIdentity = () => ({
+        target: targetUrl.pathname,
+        method: req.method,
+        deviceId: req.deviceId ?? null,
+        elapsedMs: Date.now() - requestStartedAtMs,
+      });
       const proxyReq = this.#request(protocol, options, (proxyRes) => {
         const statusCode = proxyRes.statusCode;
         // Stop watching the client once the upstream body is fully delivered.
@@ -399,7 +407,7 @@ export class ProxyService {
           this.#logger.warn?.('proxy.imageFallback', {
             service: serviceName,
             statusCode,
-            url: targetUrl.href,
+            target: targetUrl.pathname,
           });
           sendPlaceholderSvg(res);
           resolve();
@@ -438,7 +446,8 @@ export class ProxyService {
         this.#logger.error?.('proxy.error', {
           service: serviceName,
           error: err.message,
-          attempt
+          attempt,
+          ...requestIdentity(),
         });
 
         if (isImageProxy) {
@@ -457,8 +466,13 @@ export class ProxyService {
         proxyReq.destroy();
         this.#logger.error?.('proxy.timeout', {
           service: serviceName,
+          // `reason`/`target` say WHAT timed out: before 2026-11-28 this line
+          // carried only the service, and 1,800 Plex timeouts in two days
+          // could not be traced to an item or a screen.
+          reason: 'upstream-timeout',
           timeout,
-          attempt
+          attempt,
+          ...requestIdentity(),
         });
 
         if (isImageProxy) {
@@ -566,7 +580,7 @@ export class ProxyService {
 
         if (statusCode >= 400 && isImageProxy) {
           proxyRes.resume();
-          this.#logger.warn?.('proxy.imageFallback', { service: serviceName, statusCode, url: targetUrl.href });
+          this.#logger.warn?.('proxy.imageFallback', { service: serviceName, statusCode, target: targetUrl.pathname });
           sendPlaceholderSvg(res);
           resolve();
           return;

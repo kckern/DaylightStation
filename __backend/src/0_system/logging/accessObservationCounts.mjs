@@ -14,7 +14,11 @@ export function createAccessObservationCounts({
   let sequence = 0;
   let overflow = false;
   let rows = new Map();
-  const diagnosedFallbacks = new Set();
+  // host -> when its fallback was last warned. Kept across windows: a host
+  // that never resolves is a config fact, and clearing this every minute had
+  // re-warned each such host ~once a minute (7.2K warnings a week).
+  const diagnosedFallbacks = new Map();
+  const REDIAGNOSE_MS = 60 * 60 * 1000;
 
   function flush(now = clock()) {
     while (now >= end) {
@@ -22,7 +26,6 @@ export function createAccessObservationCounts({
         writerId, sequence: ++sequence, start, end, overflow, observations: [...rows.values()],
       });
       rows = new Map();
-      diagnosedFallbacks.clear();
       overflow = false;
       // Leave a gap when the writer missed more than a full subsequent window.
       start = now >= end + 2 * intervalMs ? Math.floor(now / intervalMs) * intervalMs : end;
@@ -55,8 +58,11 @@ export function createAccessObservationCounts({
       if (resolution !== 'fallback') return;
       flush();
       const normalizedHost = observationHost(host);
-      if (diagnosedFallbacks.has(normalizedHost) || diagnosedFallbacks.size >= maxHosts) return;
-      diagnosedFallbacks.add(normalizedHost);
+      const now = clock();
+      const last = diagnosedFallbacks.get(normalizedHost);
+      if (last != null && now - last < REDIAGNOSE_MS) return;
+      if (last == null && diagnosedFallbacks.size >= maxHosts) return;
+      diagnosedFallbacks.set(normalizedHost, now);
       logger.warn('access.household.unresolved', { host: normalizedHost, householdId });
     },
     start() {

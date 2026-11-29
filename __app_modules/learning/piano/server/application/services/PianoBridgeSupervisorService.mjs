@@ -353,6 +353,7 @@ export class PianoBridgeSupervisorService {
     if (this.#linkMissingSince !== null) return;
     if (!this.#alertedOneWay && now - this.#oneWaySince >= this.#oneWayAlertAfterMs) {
       this.#logger.error?.('piano-bridge.supervisor.one-way', {
+        reason: 'keys-reach-the-bridge-not-the-screen',
         deviceId: this.#deviceId, ble: health.ble, forMs: now - this.#oneWaySince,
       });
       this.#alertedOneWay = await this.#push('one-way', { since: new Date(this.#oneWaySince).toISOString() });

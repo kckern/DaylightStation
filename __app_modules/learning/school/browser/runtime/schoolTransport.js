@@ -5,6 +5,23 @@ const clone = value => {
   try { return value == null ? value : structuredClone(value); } catch { return value; }
 };
 
+/**
+ * The first two path segments below `base`, each one that could be an id or a
+ * grant (a digit, or 17+ characters) replaced by `:id`. No query, ever.
+ * `/api/v1/school/selfservice/rewards?x` -> `/selfservice/rewards`.
+ */
+export function endpointOf(url, base) {
+  try {
+    const pathname = new URL(String(url), 'http://school.invalid').pathname;
+    const below = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+    const parts = below.split('/').filter(Boolean).slice(0, 2)
+      .map((seg) => (/\d/.test(seg) || seg.length > 16 ? ':id' : seg));
+    return `/${parts.join('/')}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Status-aware, surface-owned transport. Only in-flight, uncancellable GETs are shared. */
 export function createSchoolTransport({
   base = '/api/v1/school', deviceId = null,
@@ -12,9 +29,13 @@ export function createSchoolTransport({
 } = {}) {
   const pending = new Map();
   let generation = 0;
-  const diagnostic = (kind, method, status) => {
+  const diagnostic = (kind, method, status, url) => {
     // Never log URLs, bodies, exception messages or headers: they can contain grants or learner text.
-    (logger ?? getLogger().child({ component: 'school-transport' })).warn('school.transport.failed', { kind, method, status });
+    // `endpoint` is the shape of the path only (see endpointOf), so a failure
+    // can be traced to an API without carrying any id or grant.
+    (logger ?? getLogger().child({ component: 'school-transport' })).warn('school.transport.failed', {
+      kind, method, status, endpoint: endpointOf(url, base),
+    });
   };
 
   async function send(url, { method, body, raw, headers, signal, timeoutMs, responseType }) {
@@ -48,7 +69,7 @@ export function createSchoolTransport({
           } catch (error) {
             if (error?.name === 'AbortError' || controller.signal.aborted) throw error;
             const kind = responseType === 'json' || !response.ok ? 'invalid-json' : 'invalid-response';
-            diagnostic(kind, method, response.status);
+            diagnostic(kind, method, response.status, url);
             return { ok: false, status: response.status, data: null, error: { kind } };
           }
         }
@@ -61,7 +82,7 @@ export function createSchoolTransport({
       return await Promise.race([operation(), aborted]);
     } catch (error) {
       const kind = timedOut ? 'timeout' : controller.signal.aborted || error?.name === 'AbortError' ? 'aborted' : 'network';
-      diagnostic(kind, method, 0);
+      diagnostic(kind, method, 0, url);
       return { ok: false, status: 0, data: null, error: { kind } };
     } finally {
       clearTimeout(timer);
