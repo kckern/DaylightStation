@@ -434,7 +434,7 @@ describe('Playable capability', () => {
       expect(item.active).toBe(true);
     });
 
-    it('should default other flags to false', () => {
+    it("defaults shuffle and continuous to false, and leaves resume unsaid (null)", () => {
       const item = new PlayableItem({
         id: 'plex:123',
         source: 'plex',
@@ -444,8 +444,20 @@ describe('Playable capability', () => {
       });
       expect(item.shuffle).toBe(false);
       expect(item.continuous).toBe(false);
-      expect(item.resume).toBe(false);
+      expect(item.resume).toBeNull();
     });
   });
 
+});
+
+describe('Playable resume flag', () => {
+  it('is null when not given: "not said" must not read as "do not resume"', () => {
+    const item = new PlayableItem({ id: 'plex:1', source: 'plex', localId: '1', title: 'T', mediaType: 'video', mediaUrl: '/x' });
+    expect(item.resume).toBeNull();
+  });
+  it('keeps an explicit false or true', () => {
+    const base = { id: 'plex:1', source: 'plex', localId: '1', title: 'T', mediaType: 'video', mediaUrl: '/x' };
+    expect(new PlayableItem({ ...base, resume: false }).resume).toBe(false);
+    expect(new PlayableItem({ ...base, resume: true }).resume).toBe(true);
+  });
 });

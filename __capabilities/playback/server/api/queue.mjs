@@ -41,7 +41,9 @@ export function toQueueItem(item) {
     // Behavior flags
     shuffle: item.shuffle || false,
     continuous: item.continuous || false,
-    resume: item.resume || false,
+    // Only when the source decided: the Player forwards resume:false to /play,
+    // which then starts from 0, so a default false made queued titles never resume.
+    ...(typeof item.resume === 'boolean' ? { resume: item.resume } : {}),
     active: item.active !== false,
     ...(item.shader && { shader: item.shader }),
 

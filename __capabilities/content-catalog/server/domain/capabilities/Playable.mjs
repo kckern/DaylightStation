@@ -28,7 +28,7 @@ export class PlayableItem extends Item {
    * @param {number} [props.watchProgress] - Explicit watch progress percentage (0-100)
    * @param {boolean} [props.shuffle] - Whether to shuffle playback (default: false)
    * @param {boolean} [props.continuous] - Whether to play continuously (default: false)
-   * @param {boolean} [props.resume] - Whether to resume from last position (default: false)
+   * @param {boolean} [props.resume] - true/false when the source decides; null (default) leaves it to /play's saved position
    * @param {boolean} [props.active] - Whether item is active for queue filtering (default: true)
    * @param {string} [props.storagePath] - Override storage path for progress lookup (e.g., 'scriptures' instead of source name)
    */
@@ -50,7 +50,9 @@ export class PlayableItem extends Item {
     // Behavior flags
     this.shuffle = props.shuffle || false;
     this.continuous = props.continuous || false;
-    this.resume = props.resume || false;
+    // null = the source did not say. A default of false read as "do not resume"
+    // once the queue handed it to the Player, so no queued title ever resumed.
+    this.resume = typeof props.resume === 'boolean' ? props.resume : null;
     this.active = props.active !== false; // defaults to true
     this.storagePath = props.storagePath ?? null;
     // Which file the audio is ("<partId>:<updatedAt>" for Plex), when the source knows:

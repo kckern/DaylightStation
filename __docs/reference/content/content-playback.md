@@ -128,6 +128,12 @@ nothing is an ordered work and every container keeps the order above.
   was heard to its end: a finished book plays again from the top;
 - with no listening times, the first part not finished; with nothing heard, 0.
 
+A queue item carries `resume` only when its source decided (`true`, or `false`
+for a surround part or a list's `resume: false`). Without it the Player asks `/play`
+with the server default, so a queued title (a program's watchlist pick) resumes
+at its saved place. The Player forwards `resume: false` to `/play`, which then drops
+the saved position, so a blanket `false` would restart every queued title.
+
 `?limit=N` on an ordered work starts its window at the start, so `?limit=1`
 answers the part to play and `startIndex` is 0 in that window.
 

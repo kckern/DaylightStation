@@ -78,3 +78,24 @@ describe('toQueueItem', () => {
     });
   });
 });
+
+describe('toQueueItem resume flag', () => {
+  // The Player forwards an item's `resume: false` to /play, which then drops the
+  // saved position: a default of false made every queued title (a program, a
+  // watchlist) start from 0 even when it was 77% watched.
+  it('omits resume when the source did not set it, so /play resumes', async () => {
+    const { PlayableItem } = await import('../../../__capabilities/content-catalog/server/domain/capabilities/Playable.mjs');
+    const item = new PlayableItem({ id: 'plex:1', source: 'plex', localId: '1', title: 'Episode', mediaType: 'video', mediaUrl: '/x', duration: 3762, resumable: true, resumePosition: 2914 });
+    const qi = toQueueItem(item);
+    expect(qi).not.toHaveProperty('resume');
+    expect(qi.resumePosition).toBe(2914);
+  });
+
+  it('keeps an explicit resume: false (a surround part starts at its own top)', () => {
+    expect(toQueueItem({ id: 'plex:2', title: 'Part', resume: false }).resume).toBe(false);
+  });
+
+  it('keeps an explicit resume: true', () => {
+    expect(toQueueItem({ id: 'plex:3', title: 'Talk', resume: true }).resume).toBe(true);
+  });
+});
