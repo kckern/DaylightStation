@@ -10,6 +10,9 @@ const LEVELS = CONNECT_FOUR_OPPONENTS.map((opponent) => opponent.depth);
 // starved worker takes several times its solo wall clock, so the searching
 // tests carry a ceiling sized for that load rather than the 20s default.
 const SEARCH_TIMEOUT_MS = 60_000;
+// Vitest has no public flag for "coverage is being collected"; the worker's
+// resolved config is the one place that says so. Absent (another runner), off.
+const COVERAGE_ON = globalThis.__vitest_worker__?.config?.coverage?.enabled === true;
 
 /** Play a position out between two rungs; returns the winner (1 red, 2 yellow). */
 function playFrom(moves, levelRed, levelYellow) {
@@ -86,16 +89,28 @@ test('every rung answers well inside the adapter budget', () => {
     // load ~25). The 2.2s regression this guards is CPU, so it still fails.
     // This THREAD's CPU: vitest runs files on worker threads, and the
     // process-wide figure counts every other file running beside this one.
-    const before = process.threadCpuUsage();
-    chooseColumn(game.board, { player: game.turn, level: 7 });
-    const spent = process.threadCpuUsage(before);
-    const elapsed = Math.round((spent.user + spent.system) / 1000);
-    // Solo it is 175-245 ms of CPU (2026-11-29); the full nightly sweep, at load ~40, measured 949 ms of
-    // the SAME thread's CPU (contention inflates CPU time too: shared caches, throttled clocks). 1500 ms
-    // is 6x the solo figure and still fails the 2.2 s regression.
-    expect(elapsed, `rung 7 after [${moves.join(',')}] took ${elapsed}ms`).toBeLessThan(1500);
+    // Best of three: contention inflates even this thread's CPU (shared caches,
+    // throttled clocks) and V8 block coverage adds counters to every hot loop,
+    // so a single sample read 1689 ms in the Sunday coverage sweep at load ~17.
+    // That inflation is noise on top of the search, never below it, so the
+    // fastest of three is the honest figure; the 2.2 s regression is slow on
+    // every sample and still fails.
+    let elapsed = Infinity;
+    for (let sample = 0; sample < 3; sample += 1) {
+      const before = process.threadCpuUsage();
+      chooseColumn(game.board, { player: game.turn, level: 7 });
+      const spent = process.threadCpuUsage(before);
+      elapsed = Math.min(elapsed, Math.round((spent.user + spent.system) / 1000));
+    }
+    // Solo it is 175-360 ms of CPU (2026-11-29); the full nightly sweep, at load ~40, measured 949 ms of
+    // the SAME thread's CPU in one sample. 1500 ms is 4x the solo figure and still fails the 2.2 s regression.
+    // V8 coverage (the weekly gate run) counts every block the search enters: measured 650-1170 ms
+    // for the same searches, about 3.3x, deterministically. The ceiling scales with it, as the
+    // regression would (~7 s under coverage).
+    expect(elapsed, `rung 7 after [${moves.join(',')}] took ${elapsed}ms${COVERAGE_ON ? ' (coverage on)' : ''}`)
+      .toBeLessThan(COVERAGE_ON ? 1500 * 3 : 1500);
   }
-});
+}, SEARCH_TIMEOUT_MS);
 
 test('hints search for red without inheriting the opponent seat', () => {
   // The hint calls the same function with player 1; it must reason for red.

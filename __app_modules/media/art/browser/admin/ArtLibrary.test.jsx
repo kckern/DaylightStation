@@ -12,6 +12,16 @@ import ArtLibrary from "./ArtLibrary.jsx";
 
 const renderLib = () => render(<MantineProvider><ArtLibrary /></MantineProvider>);
 
+// The work's title paints in a commit whose passive effects (the one that
+// re-binds the window keydown listener to the focused work) can still be
+// pending when the text is found: under a loaded gate a key pressed then hits
+// the previous listener, whose `focused` is null, and mutate() quietly does
+// nothing. An empty act() flushes those effects before any key is pressed.
+const shown = async () => {
+  await screen.findByText('Sunrise');
+  await act(async () => {});
+};
+
 beforeEach(() => {
   api.mockReset();
   api.mockImplementation((path) => {
@@ -52,7 +62,7 @@ describe('ArtLibrary', () => {
 
   it('keeps saved visible for 800 ms after the most recent completed save', async () => {
     renderLib();
-    await screen.findByText('Sunrise');
+    await shown();
     vi.useFakeTimers();
     try {
       await act(async () => fireEvent.keyDown(window, { key: 'x' }));
@@ -69,7 +79,7 @@ describe('ArtLibrary', () => {
 
   it('does not start feedback when a save completes after exiting Art Library', async () => {
     const { unmount } = renderLib();
-    await screen.findByText('Sunrise');
+    await shown();
     let finishSave;
     api.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve; }));
     fireEvent.keyDown(window, { key: 'x' });
@@ -85,7 +95,7 @@ describe('ArtLibrary', () => {
 
   it('pressing "1" applies the first quick-tag via PATCH', async () => {
     renderLib();
-    await waitFor(() => expect(screen.getByText('Sunrise')).toBeTruthy());
+    await shown();
     fireEvent.keyDown(window, { key: '1' });
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith('api/v1/admin/art/works/a', { tags: ['impressionism'] }, 'PATCH'));
@@ -93,7 +103,7 @@ describe('ArtLibrary', () => {
 
   it('pressing "x" toggles hidden via PATCH', async () => {
     renderLib();
-    await waitFor(() => expect(screen.getByText('Sunrise')).toBeTruthy());
+    await shown();
     fireEvent.keyDown(window, { key: 'x' });
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith('api/v1/admin/art/works/a', { hidden: true }, 'PATCH'));
