@@ -1580,19 +1580,24 @@ describe('timed practice groove at 1920x1200 in real Chromium', () => {
   async function chooseFullSpeed() { await chooseSpeed('100%'); }
 
   // Two rails (2026-11-24): the lab's status line on top, the score, the coach rail (rep progress) at the
-  // bottom. The keyboard row is drawn only for a learner whose keys are lit on every take.
+  // bottom. The keyboard row sits between the score and the coach rail for every learner (2026-11-28;
+  // only `keyboardHints: never` and the pitch-free rhythm step draw none).
   async function assertRunGeometry() {
     const lab = await probe.one('.piano-learn-lab');
     const status = await probe.one('.piano-learn-lab__toolbar');
     const stage = await probe.one(stageSelector);
     const rail = await probe.one('.piano-learn-lab__rail');
     const score = await probe.one('.piano-score-passage');
-    for (const box of [lab, status, stage, rail, score]) expect(inside(box, canvas), say(box)).toBe(true);
+    expect(await probe.count('.piano-exercise-run__keys')).toBe(1);
+    const keys = await probe.one('.piano-exercise-run__keys');
+    for (const box of [lab, status, stage, rail, score, keys]) expect(inside(box, canvas), say(box)).toBe(true);
     expect(inside(score, stage), `notation ${say(score)} escapes stage ${say(stage)}`).toBe(true);
     expect(rail.painted).toBe(true);
-    expect(await probe.count('.piano-exercise-run__keys')).toBe(0);
+    expect(keys.painted, `the keyboard row is not visible: ${say(keys)}`).toBe(true);
     expect(overlaps(stage, rail), 'the music stage overlaps rep progress').toBe(false);
     expect(overlaps(stage, status), 'the music stage overlaps the status line').toBe(false);
+    expect(overlaps(stage, keys), 'the music stage overlaps the keyboard row').toBe(false);
+    expect(overlaps(keys, rail), 'the keyboard row overlaps rep progress').toBe(false);
     expect(Math.abs(lab.bottom - rail.bottom), 'the coach rail must remain pinned to the bottom').toBeLessThan(1);
     return { stage, rail, status };
   }

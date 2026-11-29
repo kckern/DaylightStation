@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * usePeek — the press-and-hold audition engine (Task 5.2, design §7).
  *

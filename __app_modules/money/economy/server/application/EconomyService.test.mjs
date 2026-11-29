@@ -8,6 +8,11 @@ import { EconomyService } from "./EconomyService.mjs";
 import { EconomyConfigProjection } from '../adapters/config/EconomyConfigProjection.mjs';
 import { createTransaction, isPayoutEntry } from "../domain/index.mjs";
 import { ValidationError } from '#domains/core/errors/index.mjs';
+// Cases that write or corrupt the per-user shard files directly: they test the
+// legacy file layout, which the journal-backed store replaces (its own migration
+// and store tests cover that path). EconomyService.journal.test.mjs sets the env.
+const legacyFileOnly = process.env.ECONOMY_LEDGER_UNDER_TEST === 'journal' ? it.skip : it;
+
 
 const USER = 'test-user';
 // A fresh directory per test: a fixed tmp path is shared with concurrent runs in other worktrees.
@@ -219,7 +224,7 @@ describe('multi-currency balances', () => {
     await expect(makeService().peekBalance('nobody')).rejects.toThrow(/unknown user/);
   });
 
-  it('legacy entries without a currency count as silver', async () => {
+  legacyFileOnly('legacy entries without a currency count as silver', async () => {
     writeDay('2026-07-17', [
       { id: 'txn_old', at: '2026-07-17T10:00:00.000Z', kind: 'deposit', delta: 10, action: 'parent-deposit', source: 'admin', ref: null },
       { id: 'txn_gold', at: '2026-07-17T11:00:00.000Z', kind: 'convert', delta: 3, action: 'week-close', source: 'economy', ref: null, currency: 'gold' },
@@ -229,7 +234,7 @@ describe('multi-currency balances', () => {
     expect(res.balances).toEqual({ silver: 10, gold: 3, gems: 0 });
   });
 
-  it('the wallet snapshot carries balances, stamped by the injected clock', async () => {
+  legacyFileOnly('the wallet snapshot carries balances, stamped by the injected clock', async () => {
     const svc = new EconomyService({
       datastore: new YamlEconomyDatastore({ configService }),
       configProjection: new EconomyConfigProjection({ configService }),
@@ -242,7 +247,7 @@ describe('multi-currency balances', () => {
     expect(fs.existsSync(path.join(ledgerDir(), '2026-10-19.yml'))).toBe(true);
   });
 
-  it('getHistory lists entries newest first, optionally since a time, legacy ones as silver', async () => {
+  legacyFileOnly('getHistory lists entries newest first, optionally since a time, legacy ones as silver', async () => {
     writeDay('2026-10-17', [{ id: 'txn_1', at: '2026-10-17T10:00:00.000Z', kind: 'deposit', delta: 2, action: 'parent-deposit', source: 'admin', ref: null }]);
     writeDay('2026-10-18', [
       { id: 'txn_2', at: '2026-10-18T09:00:00.000Z', kind: 'earn', delta: 1, action: 'x', source: 't', ref: null, currency: 'silver' },
@@ -257,7 +262,7 @@ describe('multi-currency balances', () => {
     await expect(svc.getHistory(USER, { since: 'not a date' })).rejects.toThrow(/since/);
   });
 
-  it('getHistory keeps same-timestamp entries newest-appended first and keeps an unreadable time, logged', async () => {
+  legacyFileOnly('getHistory keeps same-timestamp entries newest-appended first and keeps an unreadable time, logged', async () => {
     const at = '2026-10-18T09:00:00.000Z';
     writeDay('2026-10-18', [
       { id: 'txn_a', at, kind: 'earn', delta: 1, action: 'x', source: 't', ref: null },
@@ -444,7 +449,7 @@ describe('mint (payouts)', () => {
     expect((await svc.getBalance(USER)).balance).toBe(5);
   });
 
-  it('fails closed on a corrupt past shard: rejects and writes nothing', async () => {
+  legacyFileOnly('fails closed on a corrupt past shard: rejects and writes nothing', async () => {
     const svc = makeService();
     const dir = path.join(USER_DIR, 'apps', 'economy', 'ledger');
     fs.mkdirSync(dir, { recursive: true });
@@ -453,7 +458,7 @@ describe('mint (payouts)', () => {
     expect(fs.readdirSync(dir)).toEqual(['2026-01-05.yml']);
   });
 
-  it('adjust fails closed on a corrupt past shard too', async () => {
+  legacyFileOnly('adjust fails closed on a corrupt past shard too', async () => {
     const svc = makeService();
     const dir = path.join(USER_DIR, 'apps', 'economy', 'ledger');
     fs.mkdirSync(dir, { recursive: true });

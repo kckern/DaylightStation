@@ -30,8 +30,11 @@ async function getListState(page) {
  */
 async function waitForListReady(page) {
   await page.waitForSelector('.item-row', { timeout: 15000 });
-  // Wait for content metadata to resolve
-  await page.waitForTimeout(2000);
+  // The first row's drag handle + drop zone are what the drags grab
+  await expect(page.locator('[data-testid="item-row-0-0"] .col-content-drag')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('[data-testid="item-row-0-0"] .content-drop-zone')).toBeAttached();
+  // Wait for content metadata to resolve (ContentDisplay renders a shimmer while loading)
+  await expect(page.locator('.item-row .avatar-shimmer')).toHaveCount(0, { timeout: 15000 });
 }
 
 /**
@@ -52,7 +55,7 @@ async function getRowInputText(page, sectionIndex, itemIndex) {
  * Helper: perform a content drag from source to destination
  * Uses dnd-kit's pointer sensor by simulating mouse events on the content drag handle
  */
-async function performContentDrag(page, srcSection, srcIndex, dstSection, dstIndex) {
+async function performContentDrag(page, srcSection, srcIndex, dstSection, dstIndex, { expectSwap = true } = {}) {
   const srcHandle = page.locator(`[data-testid="item-row-${srcSection}-${srcIndex}"] .col-content-drag`);
   const dstDropZone = page.locator(`[data-testid="item-row-${dstSection}-${dstIndex}"] .content-drop-zone`);
 
@@ -73,13 +76,24 @@ async function performContentDrag(page, srcSection, srcIndex, dstSection, dstInd
   await page.mouse.down();
   // Move slowly enough for dnd-kit to register the drag
   await page.mouse.move(srcCenter.x, srcCenter.y + 5, { steps: 3 });
+  // deliberate: pointer cadence — dnd-kit's PointerSensor needs a held, moving pointer to activate
   await page.waitForTimeout(100);
   await page.mouse.move(dstCenter.x, dstCenter.y, { steps: 10 });
+  // deliberate: pointer cadence — let dnd-kit register the drop target before release
   await page.waitForTimeout(100);
-  await page.mouse.up();
 
-  // Wait for the swap to complete (API call + fetchList)
-  await page.waitForTimeout(1500);
+  // Wait for the swap to complete (the single atomic swap PUT)
+  const swapResponse = expectSwap
+    ? page.waitForResponse(
+      (r) => r.url().includes('/items/swap') && r.request().method() === 'PUT',
+      { timeout: 15000 }
+    )
+    : null;
+  await page.mouse.up();
+  if (swapResponse) {
+    const res = await swapResponse;
+    expect(res.ok(), `swap PUT for ${srcSection}-${srcIndex} -> ${dstSection}-${dstIndex} failed: ${res.status()}`).toBe(true);
+  }
 }
 
 
@@ -194,9 +208,11 @@ test.describe('Content DnD swap persistence', () => {
 
     // Immediately attempt second swap: 3 → 2 (should be blocked by lock or handled correctly)
     // Don't wait — this tests the race condition
-    await performContentDrag(page, 0, 3, 0, 2);
+    // (it may legitimately be blocked, so no swap request is required of it)
+    await performContentDrag(page, 0, 3, 0, 2, { expectSwap: false });
 
-    // Wait for all operations to settle
+    // deliberate: settle window — the second drag may be blocked (no request,
+    // nothing to wait on) or in flight; give either outcome time to land
     await page.waitForTimeout(3000);
 
     // Get state from API (source of truth)
@@ -296,14 +312,8 @@ test.describe('Content DnD swap persistence', () => {
     console.log(`Swap 0↔1 applied: ${swap01Applied}`);
     console.log(`Swap 2↔3 applied: ${swap23Applied}`);
 
-    // At minimum, no data should be lost. Ideally both swaps apply.
-    // If only one applied, that's a concurrency bug (read-mutate-write race between two requests)
-    if (!swap01Applied || !swap23Applied) {
-      console.warn('CONCURRENCY ISSUE: One or both concurrent swaps were lost!');
-      console.warn('This indicates the backend read-mutate-write is not serialized');
-    }
-
-    // Restore: swap everything back
+    // Restore first (so a failed assertion below never leaves the list mutated):
+    // swap back whatever applied
     if (swap01Applied) {
       await page.request.put(`${API_URL}/items/swap`, {
         data: { a: { section: 0, index: 0 }, b: { section: 0, index: 1 } }
@@ -317,6 +327,12 @@ test.describe('Content DnD swap persistence', () => {
 
     const restored = await getListState(page);
     console.log('Restored:', restored.slice(0, 4).map(i => i.input));
+    expect(restored.slice(0, 4).map(i => i.input), 'restore did not return the list to its initial order').toEqual(inputs);
+
+    // No data was lost (above); both swaps must also have applied. If only one
+    // did, the backend read-mutate-write is not serialized across requests.
+    expect(swap01Applied, 'concurrent swap 0<->1 was lost (read-mutate-write race)').toBe(true);
+    expect(swap23Applied, 'concurrent swap 2<->3 was lost (read-mutate-write race)').toBe(true);
   });
 
 });

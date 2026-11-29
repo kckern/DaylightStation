@@ -56,9 +56,11 @@ export function createBleepTone({ createContext = sharedContext, level = 0.25, r
       try {
         g = ctx.createGain();
         g.gain.setValueAtTime(0, t);
-        const v = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
+        // `volume` may exceed 1: a screen's loudness leveling lifted the film by up to
+        // +12 dB (x4), and the bleep follows it; the tone itself never passes full scale.
+        const v = Number.isFinite(volume) ? Math.min(4, Math.max(0, volume)) : 1;
         const l = Number.isFinite(own) ? Math.min(1, Math.max(0, own)) : levelNow();
-        g.gain.linearRampToValueAtTime(l * v, t + rampSec);
+        g.gain.linearRampToValueAtTime(Math.min(1, l * v), t + rampSec);
         o = ctx.createOscillator();
         o.type = 'sine';
         o.frequency.setValueAtTime(BLEEP_HZ, t);

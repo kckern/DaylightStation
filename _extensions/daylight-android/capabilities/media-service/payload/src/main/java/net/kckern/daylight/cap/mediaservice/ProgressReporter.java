@@ -24,6 +24,12 @@ final class ProgressReporter {
         final long seconds;
         final double percent;
         final boolean naturalEnd;
+        /** When this position was heard on the phone (epoch ms); 0 when not known. */
+        long observedAt;
+        /** The playback speed (home counts listened time at it); 1 is not sent. */
+        double rate = 1.0;
+        /** This player's run, so home pairs consecutive reports of one session; "" is not sent. */
+        String sessionId = "";
 
         Report(String contentId, String title, String listId, long seconds, double percent, boolean naturalEnd) {
             this.contentId = contentId;
@@ -49,6 +55,11 @@ final class ProgressReporter {
                     .put("title", title)
                     .put("listId", listId == null || listId.isEmpty() ? JSONObject.NULL : listId);
             if (naturalEnd) body.put("naturalEnd", true);
+            // When it was heard, not when it arrives: a report sent late (kept while offline)
+            // must not move the place back past a newer one from another player.
+            if (observedAt > 0) body.put("observedAt", observedAt);
+            if (rate > 0 && Math.abs(rate - 1.0) > 0.001) body.put("rate", Math.round(rate * 100) / 100.0);
+            if (!sessionId.isEmpty()) body.put("sessionId", sessionId);
             return body;
         }
     }
@@ -66,6 +77,8 @@ final class ProgressReporter {
     synchronized List<Report> onEvent(String eventId, String eventTitle, String eventListId,
                                       long eventPositionMs, long eventDurationMs, String state, long nowMs) {
         List<Report> out = new ArrayList<>();
+        // A shared video is ephemeral: nothing is reported for it, and it is not tracked.
+        if (Ephemeral.isShare(eventId)) return out;
         boolean playing = "playing".equals(state);
         boolean ending = "ended".equals(state);
         boolean transition = "transition".equals(state);

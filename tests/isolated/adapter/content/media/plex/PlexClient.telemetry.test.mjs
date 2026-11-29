@@ -21,12 +21,12 @@ describe('Plex startup phase telemetry', () => {
     await vi.advanceTimersByTimeAsync(29800);
     const starts = log.info.mock.calls.filter(([event]) => event === 'plex.request.phase-started');
     const ends = () => log.info.mock.calls.filter(([event]) => event === 'plex.request.phase-completed');
-    expect(starts.map(([, fields]) => fields.phase)).toEqual(['metadata', 'decision']);
+    expect(starts.map(([, fields]) => fields.phase)).toEqual(['decision']);
     expect(ends()).toHaveLength(1);
     finish({ status:200, data:{ MediaContainer:{ generalDecisionCode:'1001' } } });
     await expect(request).resolves.toMatchObject({ MediaContainer:{ generalDecisionCode:'1001' } });
     expect(ends()[1][1]).toMatchObject({ phase:'decision', ratingKey:'697368', elapsedMs:29800, status:200, sessionIdentifier:'probe-1' });
-    expect(ends()[1][1].requestId).toBe(starts[1][1].requestId);
+    expect(ends()[1][1].requestId).toBe(starts[0][1].requestId);
     expect(JSON.stringify(log.info.mock.calls)).not.toMatch(/private-token|private-query|plex\.test|X-Plex-Token/);
   });
 
@@ -44,6 +44,25 @@ describe('Plex startup phase telemetry', () => {
     await rejected;
     expect(log.error).toHaveBeenCalledWith('plex.request.phase-failed', expect.objectContaining({ phase:'decision', elapsedMs:30000, code:'TIMEOUT' }));
     expect(JSON.stringify(log.error.mock.calls)).not.toMatch(/private-token|plex\.test|X-Plex-Token/);
+  });
+
+  it('samples fast metadata reads but always lines a slow one', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const log = { ...logger(), sampled: vi.fn() };
+    let delay = 0;
+    const http = { get: () => new Promise(resolve => setTimeout(() => resolve({ status:200, data:{} }), delay)) };
+    const client = new PlexClient({ host:'http://plex.test', token:'t' }, { httpClient:http, logger:log });
+    const fast = client.getMetadata('1');
+    await vi.advanceTimersByTimeAsync(0);
+    await fast;
+    delay = 1500;
+    const slow = client.getMetadata('2');
+    await vi.advanceTimersByTimeAsync(1500);
+    await slow;
+    expect(log.sampled).toHaveBeenCalledWith('plex.request.phase-completed', expect.objectContaining({ ratingKey:'1' }), expect.objectContaining({ maxPerMinute:3 }));
+    expect(log.info).toHaveBeenCalledWith('plex.request.phase-completed', expect.objectContaining({ ratingKey:'2', elapsedMs:1500 }));
+    expect(log.info.mock.calls.filter(([e]) => e === 'plex.request.phase-started')).toHaveLength(0);
   });
 
   it('uses the injected adapter logger for its real metadata and decision requests', async () => {

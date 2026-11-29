@@ -1,6 +1,7 @@
+// @vitest-environment node
 // __backend/src/3_applications/fitness/unlockService.test.mjs
 
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   initUnlockService,
@@ -40,7 +41,7 @@ function makeFakeBus() {
 }
 
 test('initUnlockService broadcasts the request topic on requestUnlock', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   const bus = makeFakeBus();
   const svc = initUnlockService({ biometricGateway: gateway(bus, 1000) });
 
@@ -57,7 +58,7 @@ test('initUnlockService broadcasts the request topic on requestUnlock', async (t
 });
 
 test('an inbound fitness.unlock.result resolves the matching pending request', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   const bus = makeFakeBus();
   const svc = initUnlockService({ biometricGateway: gateway(bus, 1000) });
 
@@ -77,7 +78,7 @@ test('an inbound fitness.unlock.result resolves the matching pending request', a
 });
 
 test('a stub (not-implemented) result resolves as not matched', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   const bus = makeFakeBus();
   const svc = initUnlockService({ biometricGateway: gateway(bus, 1000) });
 
@@ -97,7 +98,7 @@ test('a stub (not-implemented) result resolves as not matched', async (t) => {
 });
 
 test('inbound results for unknown topics or requestIds are ignored', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   const bus = makeFakeBus();
   const svc = initUnlockService({ biometricGateway: gateway(bus, 50) });
 
@@ -115,7 +116,7 @@ test('inbound results for unknown topics or requestIds are ignored', async (t) =
 });
 
 test('initUnlockService is a singleton and getUnlockService returns it', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   const bus = makeFakeBus();
   const first = initUnlockService({ biometricGateway: gateway(bus, 1000) });
   const second = initUnlockService({ biometricGateway: gateway(makeFakeBus(), 999) });
@@ -124,19 +125,19 @@ test('initUnlockService is a singleton and getUnlockService returns it', async (
 });
 
 test('initUnlockService throws without a usable biometric gateway', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   assert.throws(() => initUnlockService({ biometricGateway: null }), /biometricGateway/);
 });
 
 test('initUnlockService throws when the biometric gateway lacks requestUnlock', async (t) => {
   // Both broadcast() and onClientMessage() are mandatory: validating only the
   // former would let init succeed while every reply silently vanished.
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   assert.throws(() => initUnlockService({ biometricGateway: {} }), /biometricGateway/);
 });
 
 test('per-call timeoutMs overrides the broker default', async (t) => {
-  t.after(_resetUnlockServiceForTests);
+  t.onTestFinished(_resetUnlockServiceForTests);
   const svc = initUnlockService({ biometricGateway: gateway(makeFakeBus(), 10000) });
   const start = Date.now();
   // No reply ever arrives; a short per-call timeout should settle well before

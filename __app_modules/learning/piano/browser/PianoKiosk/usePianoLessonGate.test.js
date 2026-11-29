@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -36,4 +36,17 @@ public class CarControlsTest {
         assertFalse(CarControls.longForm(null, 0));                 // unknown length, no list
         assertTrue(CarControls.longForm(null, CarControls.LONG_FORM_MS));
     }
+
+    @Test public void aVideoIsNeverLongFormAudio() {
+        assertFalse("a 2-hour film", CarControls.longForm(true, "", 2 * 60 * 60_000L));
+        assertFalse("a film from a list", CarControls.longForm(true, "shows", 0));
+        assertTrue("audio unchanged", CarControls.longForm(false, "", CarControls.LONG_FORM_MS));
+    }
+
+    /** A video of 23 minutes is not long-form audio: Next is a real next item, not a 10 s jump. */
+    @Test public void aLongVideoKeepsItsRealNext() {
+        assertFalse(CarControls.longForm(true, "", 23 * 60_000L));
+        assertFalse(CarControls.longForm(true, "plex:700", 23 * 60_000L));
+        assertTrue("its mp3 copy of the same minutes would be", CarControls.longForm(false, "", 23 * 60_000L));
+    }
 }

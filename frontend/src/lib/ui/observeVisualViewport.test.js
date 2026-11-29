@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/lib/ui/observeVisualViewport.test.js
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { observeVisualViewport } from './observeVisualViewport.js';

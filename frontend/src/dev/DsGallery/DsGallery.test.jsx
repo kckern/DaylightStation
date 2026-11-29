@@ -43,6 +43,17 @@ describe('DsGallery', () => {
     expect(await screen.findByText('This cannot be undone.')).toBeTruthy();
   });
 
+  it('shows the top of a long list (plus the selected row), then More expands the rest', () => {
+    renderGallery();
+    const list = screen.getByTestId('gallery-long-list');
+    expect([...list.querySelectorAll('li')].map(li => li.textContent)).toEqual([
+      'Living room', 'Office', 'Garage', 'Attic (selected)', 'More (2)',
+    ]);
+    fireEvent.click(screen.getByTestId('gallery-list-more'));
+    expect(list.querySelectorAll('li')).toHaveLength(6);
+    expect(screen.queryByTestId('gallery-list-more')).toBeNull();
+  });
+
   it('shows a toast', async () => {
     renderGallery();
     fireEvent.click(screen.getByRole('button', { name: 'Info toast' }));

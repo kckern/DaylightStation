@@ -15,7 +15,7 @@
  * bypassed — the adapter then opens a REAL socket and prints. See the header of
  * ThermalPrinterAdapter.flush.test.mjs.
  */
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 
 /** A transport whose connect NEVER completes on its own — the test fires it. */
@@ -37,7 +37,7 @@ class LateNetwork {
 }
 
 const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-const quietLogger = () => ({ info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() });
 
 /** The adapter waits 500ms between queued jobs before it opens. */
 const PAST_QUEUE_DELAY = 800;
@@ -101,41 +101,41 @@ describe('ThermalPrinterAdapter abort-on-timeout contract', () => {
 
 describe('connect timeout default', () => {
   it('a default-constructed adapter is still waiting at 10s and has given up by 25s', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const adapter = new ThermalPrinterAdapter(
         { host: '10.20.30.50', port: 9100 },              // NO explicit timeout
         { logger: quietLogger(), createTransport: (h, p) => new LateNetwork(h, p) },
       );
-      const settled = jest.fn();
+      const settled = vi.fn();
       const printing = adapter.print(textJob).then(settled);
 
-      await jest.advanceTimersByTimeAsync(10000);
+      await vi.advanceTimersByTimeAsync(10000);
       // Would already have resolved false under the old 5s default.
       expect(settled).not.toHaveBeenCalled();
 
-      await jest.advanceTimersByTimeAsync(15000);
+      await vi.advanceTimersByTimeAsync(15000);
       await printing;
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({ dispatched: false }));
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('still honours an explicit timeout from config', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const adapter = new ThermalPrinterAdapter(
         { host: '10.20.30.50', port: 9100, timeout: 250 },
         { logger: quietLogger(), createTransport: (h, p) => new LateNetwork(h, p) },
       );
-      const settled = jest.fn();
+      const settled = vi.fn();
       const printing = adapter.print(textJob).then(settled);
-      await jest.advanceTimersByTimeAsync(1000);   // past the 500ms queue delay + 250ms
+      await vi.advanceTimersByTimeAsync(1000);   // past the 500ms queue delay + 250ms
       await printing;
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({ dispatched: false }));
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -146,24 +146,24 @@ describe('connect timeout default', () => {
     // old 5000 default and DEFAULT_CONNECT_TIMEOUT_MS (20000) so a pass here
     // can't be a coincidence of either constant.
     const PRODUCTION_STYLE_TIMEOUT = 12000;
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const adapter = new ThermalPrinterAdapter(
         { host: '10.20.30.50', port: 9100, timeout: PRODUCTION_STYLE_TIMEOUT },
         { logger: quietLogger(), createTransport: (h, p) => new LateNetwork(h, p) },
       );
-      const settled = jest.fn();
+      const settled = vi.fn();
       const printing = adapter.print(textJob).then(settled);
 
-      await jest.advanceTimersByTimeAsync(11000);
+      await vi.advanceTimersByTimeAsync(11000);
       // Would already have resolved false under DEFAULT_CONNECT_TIMEOUT_MS.
       expect(settled).not.toHaveBeenCalled();
 
-      await jest.advanceTimersByTimeAsync(3000);
+      await vi.advanceTimersByTimeAsync(3000);
       await printing;
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({ dispatched: false }));
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 });

@@ -23,7 +23,7 @@ import { FlingButton } from "./FlingButton.jsx";
 
 const devices = [
   { id: 'office-tv', name: 'Office TV', location: 'Office', content_control: {} },
-  { id: 'den-tv', name: 'Den TV', fleet: true },
+  { id: 'den-tv', name: 'Den TV', fleet: true, content_control: { type: 'websocket' } },
   { id: 'browser:other', name: 'A phone' },
 ];
 
@@ -123,7 +123,7 @@ describe('FlingButton picker', () => {
     expect(screen.getByTestId('fling-target-den-tv')).toBeInTheDocument();
     expect(screen.queryByTestId('fling-target-browser:other')).toBeNull();
     expect(screen.queryByTestId('fling-start-choice')).toBeNull();
-    expect(log.calls.flingOpened?.[0]?.[0]).toMatchObject({ contentId: 'plex:42', targetIds: ['office-tv', 'den-tv'], offerChoice: false });
+    expect(log.calls.flingOpened?.[0]?.[0]).toMatchObject({ contentId: 'plex:42', targetIds: ['den-tv', 'office-tv'] /* by name */, offerChoice: false });
 
     await act(async () => { fireEvent.click(screen.getByTestId('fling-target-office-tv')); });
     expect(handOff).toHaveBeenCalledWith('office-tv', { mode: 'transfer', startAt: 0, play: true });
@@ -231,5 +231,20 @@ describe('FlingButton picker', () => {
     fireEvent.click(screen.getByTestId('fling-button'));
     await screen.findByTestId('fling-target-office-tv');
     expect(screen.queryByTestId('fling-start-choice')).toBeNull();
+  });
+});
+
+describe('FlingButton: smart long list', () => {
+  it('shows three screens and puts the rest under More', async () => {
+    localStorage.clear();
+    const house = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => ({ id: `tv-${x}`, name: `TV ${x.toUpperCase()}`, content_control: {} }));
+    renderFling({ fleetDevices: house });
+    fireEvent.click(screen.getByTestId('fling-button'));
+    await screen.findByTestId('fling-target-tv-a');
+    expect(screen.getAllByTestId(/^fling-target-/).map((el) => el.dataset.testid)).toEqual(['fling-target-tv-a', 'fling-target-tv-b', 'fling-target-tv-c']);
+    expect(screen.getByTestId('fling-more')).toHaveTextContent('More (3)');
+    fireEvent.click(screen.getByTestId('fling-more'));
+    expect(screen.getAllByTestId(/^fling-target-/)).toHaveLength(6);
+    expect(log.calls.listMoreExpanded?.[0]?.[0]).toEqual({ surface: 'fling', shown: 3, hidden: 3 });
   });
 });

@@ -31,6 +31,10 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       nowTimestamp: nowTs24,
       runtime: new ProgressWriteRuntime(),
       playLedger,
+      // Continue listening (lookup spec §13): the threshold and the library kinds
+      // that make an item a book or a talk, read per answer so a reload applies.
+      continueConfig: () => configService.getHouseholdAppConfig?.(null, 'media')?.continue ?? null,
+      libraryKinds: () => configService.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds ?? null,
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }
@@ -123,5 +127,60 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
     }
   }
 
+  // Track extras for players: the loudness waveform + audio quality, and lyrics
+  // (the source's own first, then LRCLIB unless media config `lyrics.lrclib: false`),
+  // with looked-up lyrics cached under <data>/system/cache/lyrics.
+  // See __docs/reference/media/media-app-technical.md (Track extras).
+  {
+    const { createTrackRouter } = await import("../api/track.mjs");
+    const { TrackExtrasService } = await import("../application/TrackExtrasService.mjs");
+    const { LrclibLyricsAdapter } = await import("../adapters/lyrics/LrclibLyricsAdapter.mjs");
+    const { FileLyricsCache } = await import("../adapters/lyrics/FileLyricsCache.mjs");
+    const trackLogger = rootLogger.child({ module: 'track-extras' });
+    const trackExtras = new TrackExtrasService({
+      registry: contentRegistry,
+      lrclib: new LrclibLyricsAdapter(),
+      cache: new FileLyricsCache({ dir: path.join(configService.getDataDir(), 'system', 'cache', 'lyrics') }),
+      lrclibEnabled: () => (configService.getHouseholdAppConfig(undefined, 'media') || {})?.lyrics?.lrclib !== false,
+      logger: trackLogger,
+    });
+    // Audiobook chapters: the file's own (Plex), else the same book in Audiobookshelf,
+    // matched by folder + one file + length; cached under <data>/system/cache/chapters.
+    let trackChapters = null;
+    {
+      const { TrackChaptersService } = await import("../application/TrackChaptersService.mjs");
+      let books = null;
+      const absHost = configService.resolveServiceUrl?.('audiobookshelf');
+      const absAuth = configService.getHouseholdAuth?.('audiobookshelf');
+      if (absHost && absAuth?.token) {
+        const { default: axios } = await import('axios');
+        const { AudiobookshelfClient } = await import("../../../../../__capabilities/content-catalog/server/adapters/providers/readable/audiobookshelf/AudiobookshelfClient.mjs");
+        const { AudiobookshelfBooks } = await import("../adapters/chapters/AudiobookshelfBooks.mjs");
+        books = new AudiobookshelfBooks({ client: new AudiobookshelfClient({ host: absHost, token: absAuth.token }, { httpClient: axios.create({ timeout: 8000 }) }) });
+      }
+      trackChapters = new TrackChaptersService({
+        registry: contentRegistry,
+        books,
+        cache: new FileLyricsCache({ dir: path.join(configService.getDataDir(), 'system', 'cache', 'chapters') }),
+        logger: trackLogger,
+      });
+    }
+    v1Routers.track = createTrackRouter({ trackExtras, trackChapters, logger: trackLogger });
+  }
+
   return { householdMediaMemory, mediaHouse };
+}
+
+/**
+ * A player's queue saved as a household list (the phone's Queue → Save as playlist):
+ * POST /api/v1/media/household/playlists on the media router. Mounted from the app once
+ * the list management service exists (it is composed after the media runtime).
+ */
+export async function mountHouseholdPlaylists({ v1Routers, listManagementService, rootLogger }) {
+  if (!v1Routers?.media || !listManagementService) return;
+  const { createHouseholdPlaylistsRouter } = await import("../api/householdPlaylists.mjs");
+  v1Routers.media.use(createHouseholdPlaylistsRouter({
+    listManagementService,
+    logger: rootLogger.child({ module: 'media-api' }),
+  }));
 }

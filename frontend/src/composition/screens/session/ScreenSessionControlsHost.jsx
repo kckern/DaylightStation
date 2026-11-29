@@ -5,6 +5,7 @@
 // policy, answers `media:session-control` commands, persists the session for
 // power-cut survival, and renders the on-screen surfaces (screen notes with
 // Put it back, the next-episode countdown, the sleep fade).
+import { usePlaybackSurface } from '../../../../../__capabilities/playback/browser/public.mjs';
 import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { getActionBus } from "../../../../../__capabilities/screen-host/browser/input.mjs";
 import { useScreenOverlay } from "../../../../../__capabilities/screen-host/browser/overlays.mjs";
@@ -20,6 +21,7 @@ import {
 } from "../../../../../__capabilities/screen-host/browser/session.mjs";
 import { parseAutoplayParams, AUTOPLAY_ACTIONS } from '../../../lib/parseAutoplayParams.js';
 import getLogger from '../../../lib/logging/Logger.js';
+import { DaylightAPI } from '../../../lib/api.mjs';
 import { ScreenPlayerFeaturesHost } from './ScreenPlayerFeaturesHost.jsx';
 import './ScreenSessionControls.css';
 
@@ -33,6 +35,8 @@ const RESTORE_TIMEOUT_MS = 8_000;
 const PERSIST_THROTTLE_MS = 2_000;
 const SPOT_PERSIST_INTERVAL_MS = 5_000;
 const NOTE_VISIBLE_MS = 10_000;
+// Inputs that can press an on-screen button (PlaybackSurfaceContext).
+const NOTE_BUTTON_INPUTS = new Set(['touch', 'pointer', 'remote']);
 
 export function requestRestore(snapshot, { autoplay, reason }) {
   const bus = getActionBus();
@@ -83,6 +87,42 @@ export function ScreenSessionControlsHost({ controls, source }) {
     return () => { unregister(); logger().info('unmounted', { ownerId }); };
   }, [controls, source, resolveContinuation, ownerId]);
 
+  // --- Power off (end of queue `off`) ---------------------------------------
+  // The port is bound at once on any device screen, so a cast's `off` (sent by
+  // WakeAndLoad only to a device with power control) is never lost to a slow
+  // status call. Media is OFFERED `off` only once the backend confirms the
+  // device's power control — the same /device/:id/off the House view's Off uses.
+  useEffect(() => {
+    if (!controls || !ownerId || String(ownerId).startsWith('browser:')) return undefined;
+    controls.setPorts({
+      powerOff: async (reason) => {
+        try {
+          const result = await DaylightAPI(`api/v1/device/${encodeURIComponent(ownerId)}/off`);
+          return result?.ok === false ? { ok: false, error: result.error ?? null } : { ok: true };
+        } catch (error) {
+          logger().warn('power-off.failed', { ownerId, reason, error: error?.message });
+          return { ok: false, code: error?.code ?? null, error: error?.message ?? null };
+        }
+      },
+    });
+    let cancelled = false;
+    let timer = null;
+    const check = (attempt) => {
+      DaylightAPI(`api/v1/device/${encodeURIComponent(ownerId)}`).then((device) => {
+        if (cancelled) return;
+        const offered = device?.capabilities?.deviceControl === true;
+        logger().info('power-off.capability', { ownerId, offered });
+        controls.setPowerOffOffered(offered);
+      }).catch((error) => {
+        if (cancelled) return;
+        logger().warn('power-off.capability-failed', { ownerId, attempt, error: error?.message });
+        if (attempt < 5) timer = setTimeout(() => check(attempt + 1), 5_000 * (attempt + 1));
+      });
+    };
+    check(0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [controls, ownerId]);
+
   // --- Commands ------------------------------------------------------------
   useEffect(() => {
     if (!controls) return undefined;
@@ -114,6 +154,9 @@ export function ScreenSessionControlsHost({ controls, source }) {
       bus.subscribe('media:seek-abs', interruptFor('media:seek-abs')),
       bus.subscribe('media:seek-rel', interruptFor('media:seek-rel')),
       bus.subscribe('media:queue-op', interruptFor('media:queue-op')),
+      // A cast says what happens when its programme plays through (WS or a
+      // cold-wake URL both arrive here as a queue op).
+      bus.subscribe('media:queue-op', (payload) => controls.applyCastEnd?.(payload)),
       bus.subscribe('media:session-control', onSessionControl),
       bus.subscribe('media:play', onLocalPlayback),
       bus.subscribe('media:queue', onLocalPlayback),
@@ -257,8 +300,16 @@ function useTick(active) {
 export function ScreenSessionSurfaces({ controls }) {
   const state = useControlsState(controls);
   const now = Date.now();
-  const latest = state.notes[0] ?? null;
-  const noteVisible = !!latest && (now - Date.parse(latest.at) < NOTE_VISIBLE_MS || !!latest.putBack);
+  // A screen declares how it is operated (screen config `input.type`). Where
+  // nobody can press a button (numpad: no OK or arrows; none), a note offers
+  // none, and a "replaced" note — which only repeats what the room just saw
+  // change — is not shown at all. 2026-11-28, office screen.
+  const { input, keys } = usePlaybackSurface();
+  const canPress = NOTE_BUTTON_INPUTS.has(input);
+  const latestNote = state.notes[0] ?? null;
+  const latest = latestNote && (canPress || latestNote.kind !== 'replaced') ? latestNote : null;
+  const putBack = canPress ? latest?.putBack : null;
+  const noteVisible = !!latest && (now - Date.parse(latest.at) < NOTE_VISIBLE_MS || !!putBack);
   const countdown = state.countdown;
   const fading = state.sleepTimer?.fading;
   const status = state.endOfQueueStatus;
@@ -296,15 +347,17 @@ export function ScreenSessionSurfaces({ controls }) {
       </div>
       {countdown && (
         <CountdownPrompt countdown={countdown} remaining={remaining} onCancel={cancelCountdown}
+          canPress={canPress} keyLine={input === 'numpad' ? `Press ${keys?.back || 'back'} to cancel.` : null}
           onStartNow={() => controls.handleSession('start-next-now', {})} />
       )}
       <div className="screen-session-notes" aria-live="polite">
         {noteVisible && (
           <div className="screen-session-note" role="status" data-testid="screen-note" data-note-kind={latest.kind}>
             <span className="screen-session-note__label" data-testid="screen-note-label">
-              {latest.label}{latest.count > 1 ? ` (${latest.count}×)` : ''}
+              {/* No "(2×)": a repeat from the same device tells someone on the couch nothing. */}
+              {latest.label}
             </span>
-            {latest.putBack && (
+            {putBack && (
               <OkButton className="screen-session-note__action" data-testid="screen-note-put-back" capture={latest.kind !== 'paused'}
                 onClick={() => controls.handleSession('put-back', { noteId: latest.id })}>Put it back</OkButton>
             )}
@@ -313,8 +366,10 @@ export function ScreenSessionSurfaces({ controls }) {
         {fading && (
           <div className="screen-session-note" role="status" data-testid="screen-sleep-fading">
             <span>Sleep timer — stopping</span>
-            <OkButton className="screen-session-note__action" data-testid="screen-sleep-keep-playing"
-              onClick={() => controls.handleSession('cancel-sleep-timer', {})}>Keep playing</OkButton>
+            {canPress && (
+              <OkButton className="screen-session-note__action" data-testid="screen-sleep-keep-playing"
+                onClick={() => controls.handleSession('cancel-sleep-timer', {})}>Keep playing</OkButton>
+            )}
           </div>
         )}
         {statusVisible && (
@@ -361,17 +416,22 @@ function OkButton({ children, onClick, capture = true, ...rest }) {
 }
 
 /** The next-episode countdown: modal for D-pad/OK; Cancel holds focus; Back cancels too. */
-function CountdownPrompt({ countdown, remaining, onCancel, onStartNow }) {
+function CountdownPrompt({ countdown, remaining, onCancel, onStartNow, canPress = true, keyLine = null }) {
   const rootRef = useRef(null);
   useScopedRemoteControls(rootRef, { onEscape: onCancel });
   return (
     <div ref={rootRef} className="screen-session-countdown" aria-live="off" data-testid="screen-next-countdown">
       <div className="screen-session-countdown__label">Next episode in <span aria-hidden="true" data-testid="screen-next-countdown-seconds">{remaining}</span></div>
       <div className="screen-session-countdown__title">{countdown.next.title ?? countdown.next.contentId}</div>
-      <div className="screen-session-countdown__actions">
-        <button type="button" autoFocus data-testid="screen-next-countdown-cancel" onClick={onCancel}>Cancel</button>
-        <button type="button" data-testid="screen-next-countdown-start" onClick={onStartNow}>Play now</button>
-      </div>
+      {canPress ? (
+        <div className="screen-session-countdown__actions">
+          <button type="button" autoFocus data-testid="screen-next-countdown-cancel" onClick={onCancel}>Cancel</button>
+          <button type="button" data-testid="screen-next-countdown-start" onClick={onStartNow}>Play now</button>
+        </div>
+      ) : keyLine ? (
+        // A numpad has no OK: name its own back key (which cancels), no buttons.
+        <div className="screen-session-countdown__keys" data-testid="screen-next-countdown-keys">{keyLine}</div>
+      ) : null}
     </div>
   );
 }

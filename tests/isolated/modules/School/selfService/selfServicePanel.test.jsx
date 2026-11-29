@@ -56,7 +56,7 @@ const actMock = vi.fn();
 const openSessionMock = vi.fn();
 const screenConfigMock = vi.fn();
 
-vi.mock("../../../../../__app_modules/learning/school/browser/schoolApi.js", () => ({
+vi.mock("../../../../../__app_modules/learning/school/browser/schoolApi.js", () => { const endpoints = {
   schoolApi: {
     roster: vi.fn(async () => ({ ok: true, status: 200, data: [{ id: 'kid1', name: 'Alpha', birthyear: 2016 }] })),
     banks: vi.fn(async () => ({
@@ -88,18 +88,19 @@ vi.mock("../../../../../__app_modules/learning/school/browser/schoolApi.js", () 
     screenSchoolConfig: (...a) => screenConfigMock(...a),
   },
   default: {},
-}));
+}; return { ...endpoints, createSchoolApi: () => endpoints.schoolApi }; });
 
 const coursesMock = vi.fn();
 const dayMock = vi.fn();
-vi.mock("../../../../../__app_modules/learning/school/browser/Programs/SentenceLadder/languageApi.js", () => ({
-  languageApi: {
+vi.mock("../../../../../__app_modules/learning/school/browser/Programs/SentenceLadder/languageApi.js", () => {
+  const languageApi = {
     courses: (...a) => coursesMock(...a),
     day: (...a) => dayMock(...a),
     log: vi.fn(), roll: vi.fn(), pacing: vi.fn(), history: vi.fn(), recording: vi.fn(),
     audioUrl: () => '', recordingUrl: () => '',
-  },
-}));
+  };
+  return { languageApi, createLanguageApi: () => languageApi };
+});
 
 vi.mock('#frontend/modules/Player/Player.jsx', () => ({
   default: ({ play }) => <div data-testid="player-stub">Player: {play?.contentId ?? 'none'}</div>,

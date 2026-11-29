@@ -102,6 +102,26 @@ describe('MQTTSelectorAdapter', () => {
     });
   });
 
+  describe('reconnect', () => {
+    it('schedules one retry per refused connection, though mqtt.js reports it as error AND close', () => {
+      vi.useFakeTimers();
+      const clients=[];
+      const connect=vi.fn(()=>{const handlers=new Map();const client={handlers,on:vi.fn((name,fn)=>{handlers.set(name,fn);return client}),end:vi.fn(),removeAllListeners:vi.fn()};clients.push(client);return client});
+      const adapter=new MQTTSelectorAdapter({host:'mqtt',reconnectIntervalMs:1000},{selectors:SELECTORS,logger,connect});
+      try{
+        adapter.init();
+        const refused=Object.assign(new Error('connect ECONNREFUSED'),{code:'ECONNREFUSED'});
+        clients[0].handlers.get('error')(refused);
+        clients[0].handlers.get('close')();
+        expect(adapter.getStatus().reconnectAttempts).toBe(1);
+        vi.advanceTimersByTime(1000);
+        expect(connect).toHaveBeenCalledTimes(2);
+        vi.advanceTimersByTime(60_000);
+        expect(connect).toHaveBeenCalledTimes(2);
+      }finally{adapter.close();vi.useRealTimers()}
+    });
+  });
+
   describe('getStatus', () => {
     it('returns configured/connected/topics', () => {
       const status = makeAdapter().getStatus();

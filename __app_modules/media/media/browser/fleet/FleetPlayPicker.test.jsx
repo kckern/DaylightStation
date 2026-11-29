@@ -170,8 +170,10 @@ describe('FleetPlayPicker', () => {
     });
     renderPicker();
 
-    expect(screen.getByText('Plex did not answer')).toBeVisible();
-    fireEvent.click(screen.getByTestId('stream-status-retry-plex'));
+    // An everything search: one quiet line, no row naming the source.
+    expect(screen.queryByText('Plex did not answer')).toBeNull();
+    expect(screen.getByTestId('search-failure-note')).toHaveTextContent("Some libraries didn't answer");
+    fireEvent.click(screen.getByTestId('search-failure-note-retry'));
     expect(retry).toHaveBeenCalledWith('plex');
     expect(screen.queryByTestId('search-empty')).toBeNull();
   });
@@ -192,5 +194,34 @@ describe('FleetPlayPicker', () => {
     const { onClose } = renderPicker();
     fireEvent.pointerDown(screen.getByTestId('fleet-play-input-livingroom-tv'));
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('FleetPlayPicker: habits and the smart long list', () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `plex:${i}`, title: `Sonic ${i}`, type: 'movie' }));
+
+  beforeEach(async () => {
+    localStorage.clear();
+    const { resetHabitsStoreForTests } = await import('../habits/mediaHabits.js');
+    resetHabitsStoreForTests();
+  });
+
+  it('puts what was picked for these words before first (rankByHabits)', async () => {
+    const { habitsStore } = await import('../habits/mediaHabits.js');
+    habitsStore().recordPick('sonic', many[9]);
+    search.value = baseSearch({ results: many });
+    renderPicker();
+    typeQuery('sonic');
+    const rows = screen.getAllByTestId(/^fleet-play-result-/);
+    expect(rows[0]).toHaveAttribute('data-testid', 'fleet-play-result-plex:9');
+  });
+
+  it('shows eight results, then Show all N', () => {
+    search.value = baseSearch({ results: many });
+    renderPicker();
+    expect(screen.getAllByTestId(/^fleet-play-result-/)).toHaveLength(8);
+    expect(screen.getByTestId('fleet-play-results-livingroom-tv-more')).toHaveTextContent('Show all 12');
+    fireEvent.click(screen.getByTestId('fleet-play-results-livingroom-tv-more'));
+    expect(screen.getAllByTestId(/^fleet-play-result-/)).toHaveLength(12);
   });
 });

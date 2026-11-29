@@ -23,6 +23,27 @@ function readSessionParam(req) {
   return typeof raw === 'string' && raw !== '' ? raw : null;
 }
 
+const MAX_SCOPE_PARAM = 200;
+const scopeParam = (raw) => (typeof raw === 'string' && raw !== '' && raw.length <= MAX_SCOPE_PARAM ? raw : null);
+
+/**
+ * What the client reported about where it plays, for playback risk memory:
+ * `?display=` (the screen / device id; else the X-Daylight-Device header the
+ * deviceResolver stamped, never its User-Agent fallback) and `?client=` (a
+ * browser-family profile string). Optional and never a reason to fail a play:
+ * a missing or malformed value reads as null.
+ *
+ * @param {import('express').Request} req
+ * @returns {{display: string|null, client: string|null}}
+ */
+function readReportedScope(req) {
+  const headerDisplay = req.deviceIdSource === 'header' ? scopeParam(req.deviceId) : null;
+  return {
+    display: scopeParam(req.query?.display) ?? headerDisplay,
+    client: scopeParam(req.query?.client),
+  };
+}
+
 /**
  * Create play API router for retrieving playable media info
  *
@@ -63,7 +84,9 @@ export function createPlayRouter(config) {
     // A piano lesson's good-faith state (a MIDI log, up to 200 notes) is not
     // repeated into the log store on every post; its size stands in for it.
     const gf = req.body?.practice?.goodFaith;
-    logger.info?.('play.log.request_received', {
+    // Debug: `play.log.updated` is the line per progress beat; this one
+    // repeated it with the whole request body (12K lines a week).
+    logger.debug?.('play.log.request_received', {
       body: gf ? { ...req.body, practice: { ...req.body.practice, goodFaith: { notes: Array.isArray(gf.notes) ? gf.notes.length : 0 } } } : req.body,
       headers: { 'content-type': req.headers['content-type'] }
     });
@@ -153,6 +176,7 @@ export function createPlayRouter(config) {
         resume: req.query.resume === 'false' ? false : undefined,
         session: readSessionParam(req),
         bookmark: req.query.bookmark === 'true',
+        reported: readReportedScope(req),
       });
       if (result.kind === 'unknown_source') {
         logger.warn?.('play.source.unknown', { compoundId, source, rawPath, ip: req.ip });
@@ -186,6 +210,7 @@ export function createPlayRouter(config) {
       resume: req.query.resume === 'false' ? false : undefined,
       session: readSessionParam(req),
       bookmark: req.query.bookmark === 'true',
+      reported: readReportedScope(req),
     });
     if (result.kind === 'unknown_source') {
       return res.status(404).json({ error: `Unknown source: ${source}` });

@@ -44,9 +44,9 @@ beforeAll(async () => {
  css=out.join('\n').replace(/@font-face\s*\{[^}]*\}/g,'');
  const {chromium}=await import('playwright');browser=await chromium.launch();fs.mkdirSync(ARTIFACTS,{recursive:true});
 },180000);
-afterAll(async()=>{await browser?.close();});
-async function open(viewport={width:1280,height:800}){
- const f=pianoCoachFixture(); f.pieceNotes=[]; const service=new PianoLearnCoachService({...f,skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+afterAll(async()=>{await browser?.close();},60000); // closing Chromium under parallel journeys outruns the 20 s default
+async function open(viewport={width:1280,height:800},{seed=null}={}){
+ const f=pianoCoachFixture(); f.pieceNotes=[]; if(seed)for(const[k,v]of seed)f.records.set(k,structuredClone(v)); const service=new PianoLearnCoachService({...f,skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.exposeFunction('__request',async({url,body,method})=>{
   const [,user]=url.match(/users\/([^/]+)/)??[];
   if(f.offline && method==='POST')throw new Error('offline');
@@ -73,9 +73,17 @@ const openStep=async(page,step)=>{await openPassage(page);await page.locator('bu
 // The Gold lap's steps are drawn only once the passage is Bronze (laps): earn it with a clean check, land back on the
 // score, then open the path's "A in time" token (it opens on the rhythm step) and tap the step wanted.
 const goldTake=[[60,48],[62,50],[64,52],[65,53],[60,48],[62,50],[64,52],[65,53]].flatMap(([r,l])=>[[r],[r,l],[l],[]]);
-const openGold=async(page,step)=>{await openStep(page,'On your own');
+const walkToSilver=async(page)=>{await openStep(page,'On your own');
  await page.evaluate(async(list)=>{for(const frame of list){window.__hold(frame);await new Promise(r=>setTimeout(r,70));}},goldTake);
- await curtain(page,'Piece Silver!').waitFor({timeout:15000});await page.locator('.piano-learn-coach').waitFor({state:'detached',timeout:20000});
+ await curtain(page,'Piece Silver!').waitFor({timeout:15000});await page.locator('.piano-learn-coach').waitFor({state:'detached',timeout:20000});};
+// Earning Silver for real takes a clean take and the piece ceremony (PIECE_CEREMONY_MS, 7.6 s): ~15 s, and
+// eight tests here only need the Gold steps it unlocks. So it is walked once per file, and those pages open on
+// the practice state that walk saved (LearnCoach.journey covers earning Silver and its ceremony).
+let silverRecords=null;
+async function openSilver(){
+ if(!silverRecords){const{page,f}=await open();try{await walkToSilver(page);silverRecords=new Map([...f.records].map(([k,v])=>[k,structuredClone(v)]));}finally{await page.close();}}
+ const opened=await open(undefined,{seed:silverRecords});opened.page.__silver=true;return opened;}
+const openGold=async(page,step)=>{if(!page.__silver)await walkToSilver(page);
  await page.getByRole('button',{name:'A in time, bars 1–2',exact:true}).click({timeout:15000});await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Tap the rhythm'}).waitFor();await armed(page);
  if(step!=='Rhythm'){await page.locator('button.drill-cluster').and(page.getByRole('button',{name:STEP_NAMES[step],exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:STEP_NAMES[step]}).waitFor();await armed(page);}};
 const STEP_NAMES={'On your own':'Play it on your own','100%':'Play at score tempo','Rhythm':'Tap the rhythm'};
@@ -111,7 +119,7 @@ const logged=(page,name)=>page.evaluate((event)=>window.__logs.filter(l=>l.event
 
 describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  it('keeps every band fixed before, during and after a take, with state-aware actions and an icon result',async()=>{
-  const{page,errors}=await open();try{
+  const{page,errors}=await openSilver();try{
    await openGold(page,'Rhythm');
    // The Gold lap: rhythm, beat, each hand at the lowest rung, then the timed rungs. Open the second timed rung.
    const names=await page.locator('button.drill-cluster').evaluateAll(list=>list.map(b=>b.getAttribute('aria-label')));
@@ -165,7 +173,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  },180000);
 
  it('a pass at a chosen faster tempo lights, then credits, every rung up to it',async()=>{
-  const{page,f,errors}=await open();try{
+  const{page,f,errors}=await openSilver();try{
    await openGold(page,'Rhythm');
    const names=await page.locator('button.drill-cluster').evaluateAll(list=>list.map(b=>b.getAttribute('aria-label')));
    const timed=names.map((n,i)=>[n,i]).filter(([n])=>n==='Play with the beat').map(([,i])=>i);
@@ -193,7 +201,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  },180000);
 
  it('the rhythm step goes down as well as up, can be skipped, and its result shows taps and the beat',async()=>{
-  const{page,errors}=await open();try{
+  const{page,errors}=await openSilver();try{
    await openGold(page,'Rhythm');
    const ready=await bands(page);
    const step=parseInt(await page.locator('.piano-learn-speed strong').innerText(),10);
@@ -221,7 +229,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  },180000);
 
  it('Listen plays the passage inside the drill: Pause and Stop, a moving cursor, no take, no layout change',async()=>{
-  const{page,f,errors}=await open();try{
+  const{page,f,errors}=await openSilver();try{
    await openGold(page,'Rhythm');
    const names=await page.locator('button.drill-cluster').evaluateAll(list=>list.map(b=>b.getAttribute('aria-label')));
    await timedStep(page,names.indexOf('Play with the beat'));
@@ -255,7 +263,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  },180000);
 
  it('the click volume is one button opening four big levels',async()=>{
-  const{page,errors}=await open();try{
+  const{page,errors}=await openSilver();try{
    await openGold(page,'Rhythm');
    await page.getByRole('button',{name:/^Click volume/}).click();
    const levels=page.getByRole('group',{name:'Click volume levels'});await levels.waitFor();
@@ -270,7 +278,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
 
 // ── Two rails instead of five (2026-11-24, plan Task 5) ─────────────────────────────────────────────
 // A status line on top (64 CSS px here), the score, a coach rail at the bottom (72): coins | steps | ladder.
-const RAILS={status:'.piano-learn-lab__toolbar',prompt:'.piano-learn-lab__prompt',score:'.piano-exercise-run__stage',rail:'.piano-learn-lab__rail',coins:'.piano-learn-lab__rail-start',steps:'.piano-learn-lab__rail-middle',ladder:'.piano-learn-lab__rail-end'};
+const RAILS={status:'.piano-learn-lab__toolbar',prompt:'.piano-learn-lab__prompt',score:'.piano-exercise-run__stage',rail:'.piano-learn-lab__rail',keys:'.piano-exercise-run__keys',coins:'.piano-learn-lab__rail-start',steps:'.piano-learn-lab__rail-middle',ladder:'.piano-learn-lab__rail-end'};
 const rails=(page)=>page.evaluate((map)=>Object.fromEntries(Object.entries(map).map(([name,sel])=>{const el=document.querySelector(sel);const b=el?.getBoundingClientRect();return[name,b?[Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)]:null];})),RAILS);
 const within=(inner,outer)=>inner[0]>=outer[0]&&inner[1]>=outer[1]&&inner[0]+inner[2]<=outer[0]+outer[2]&&inner[1]+inner[3]<=outer[1]+outer[3];
 const overlaps=(a,b)=>a[0]<b[0]+b[2]&&b[0]<a[0]+a[2]&&a[1]<b[1]+b[3]&&b[1]<a[1]+a[3];
@@ -292,13 +300,17 @@ const missedTake=async(page)=>{await playAt(page,await page.locator('.piano-lear
 
 describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
  it('the drill has two rails: status line and coach rail, fixed heights, in every state',async()=>{
-  const{page,errors}=await open();try{
+  const{page,errors}=await openSilver();try{
    await timedGold(page);
    const ready=await rails(page);for(const box of Object.values(ready))expect(box).not.toBeNull();
    // The status line is the top 64 px, the coach rail the bottom 72; the old bands are gone.
    expect([ready.status[1],ready.status[3]]).toEqual([0,64]);
    expect([ready.rail[1]+ready.rail[3],ready.rail[3]]).toEqual([800,72]);
-   expect(await page.locator('.piano-exercise-run__keys, .piano-passage-path:not(.piano-passage-path--rail), .drill-progress__head').count()).toBe(0);
+   // The keyboard row is drawn for every learner (2026-11-28), between the score and the coach rail, and
+   // holds its box in every state like the rails (it is in RAILS); the old bands stay gone.
+   expect(await page.locator('.piano-exercise-run__keys').count()).toBe(1);
+   expect(ready.keys[1]).toBeGreaterThanOrEqual(ready.score[1]+ready.score[3]);expect(ready.keys[1]+ready.keys[3]).toBeLessThanOrEqual(ready.rail[1]);
+   expect(await page.locator('.piano-passage-path:not(.piano-passage-path--rail), .drill-progress__head').count()).toBe(0);
    const dot=()=>boxOf(page,'.piano-learn-lab__rail .drill-cluster[data-active]');const dotReady=await dot();
    expect(await fits(page)).toBe(true);
    await shot(page,'rails-1-ready');
@@ -342,7 +354,7 @@ describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
  },180000);
 
  it('the result docks in the coach rail\'s middle zone and the score never resizes',async()=>{
-  const{page,errors}=await open();try{
+  const{page,errors}=await openSilver();try{
    await timedGold(page);
    const scale=()=>page.locator('.piano-score-passage .musicxml-renderer__svg svg').first().evaluate(svg=>Math.round(svg.getScreenCTM().a*1000));
    const before={score:await boxOf(page,RAILS.score),steps:await boxOf(page,RAILS.steps),scale:await scale()};
@@ -363,7 +375,7 @@ describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
  },180000);
 
  it('the Right/Wrong count is never drawn over notation',async()=>{
-  const{page,errors}=await open();try{
+  const{page,errors}=await openSilver();try{
    await timedGold(page);
    const score=await boxOf(page,RAILS.score);const rail=await boxOf(page,RAILS.rail);const dotBefore=await boxOf(page,'.piano-learn-lab__rail .drill-cluster[data-active]');
    // A take with notes in it: the live count, mid-take, is on the rail.
@@ -384,11 +396,13 @@ describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
   }finally{await page.close();}
  },180000);
 
- it('score share ≥ 75% of the canvas',async()=>{
-  const{page,errors}=await open();try{
+ it('score share ≥ 70% of the canvas, with the keyboard row',async()=>{
+  const{page,errors}=await openSilver();try{
    await timedGold(page);
    const [, , width, height]=await boxOf(page,RAILS.score);
-   expect(width*height/(1280*800)).toBeGreaterThanOrEqual(0.75);
+   // With the keyboard row drawn for every learner (2026-11-28) the score's share is about 72% of the
+   // tablet canvas (sheet-music-player.md, "Two rails"); it was 75%+ while the row was off by default.
+   expect(width*height/(1280*800)).toBeGreaterThanOrEqual(0.70);
    expect(errors).toEqual([]);
   }finally{await page.close();}
  },180000);

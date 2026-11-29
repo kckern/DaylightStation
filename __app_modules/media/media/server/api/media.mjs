@@ -14,13 +14,25 @@
  *
  * Household media memory (__docs/reference/media/media-app-technical.md §2.4):
  * - GET    /household/recent       — Played on any screen, newest first
- * - GET    /household/carry-on     — Unfinished + next episodes; nowOn
+ * - GET    /household/carry-on     — Unfinished + next episodes; nowOn (long audio is
+ *                                     Continue listening's rows, the answer below)
+ * - GET    /household/continue     — Continue listening (lookup spec §13): long audio heard
+ *                                     for ≥ continue.minListenedMin, one row per book
+ *                                     or series; {items, reviewCount, minListenedMin}
+ * - GET    /household/continue/review — Entries from before listened time was measured,
+ *                                     not yet decided
+ * - POST   /household/continue/review — Decide {contentId, decision: keep|clear} or
+ *                                     {all: true, decision}; answers {decided, decision}
  * - GET    /household/favourites   — Household favourites
  * - POST   /household/favourites   — Add {id, kind?, title?, thumbnail?, type?}
  * - DELETE /household/favourites   — Remove {id} (body or ?id=)
  * - GET    /household/removed      — Ids removed from the household list
  * - POST   /household/removed      — Remove {id} from the household list
  * - DELETE /household/removed      — Restore {id} (undo)
+ * - POST   /household/continue/hide — Hide {contentId} from Continue listening (the
+ *                                     removed list: back by itself when played after
+ *                                     hiddenAt); answers {contentId, hiddenAt}
+ * - DELETE /household/continue/hide/:contentId — Undo of the hide
  * - POST   /household/watched      — Mark {contentId, watched: boolean}
  * - GET    /household/plays        — Play ledger (?deviceId=&from=&to=&limit=)
  */
@@ -256,6 +268,30 @@ export function createMediaRouter(config) {
     res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit }));
   }));
 
+  router.get('/household/continue', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    res.json(await householdMediaMemory.continueListening({ householdId: resolveHid(req), limit: req.query.limit }));
+  }));
+
+  router.get('/household/continue/review', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    res.json(await householdMediaMemory.continueReview({ householdId: resolveHid(req) }));
+  }));
+
+  router.post('/household/continue/review', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    const { decision, all } = req.body || {};
+    if (decision !== 'keep' && decision !== 'clear') return res.status(400).json({ error: 'decision must be keep or clear' });
+    const contentId = idFrom(req, 'contentId');
+    if (all !== true && !contentId) return res.status(400).json({ error: 'contentId (or all: true) is required' });
+    if (all === true && decision !== 'clear') return res.status(400).json({ error: 'all applies to clear only' });
+    const result = await householdMediaMemory.decideContinueReview({
+      householdId: resolveHid(req), contentId, all: all === true, decision,
+    });
+    logger.info?.('media.continue.review', { decision, all: all === true, count: result.decided.length, householdId: resolveHid(req) ?? null });
+    res.json(result);
+  }));
+
   router.get('/household/plays', asyncHandler(async (req, res) => {
     if (!requireHouseholdMemory(res)) return;
     const { deviceId, from, to, limit } = req.query;
@@ -309,6 +345,27 @@ export function createMediaRouter(config) {
     const id = idFrom(req);
     if (!id) return res.status(400).json({ error: 'id is required' });
     res.json(await householdMediaMemory.restoreToList(resolveHid(req), id));
+  }));
+
+  // Continue listening's hide (the phone, lookup spec §10). One truth with the web's
+  // "Remove": the household's removed list, so carry-on and recent leave the item out on
+  // every device until it is played again after the hide.
+  router.post('/household/continue/hide', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    const contentId = idFrom(req, 'contentId');
+    if (!contentId) return res.status(400).json({ error: 'contentId is required' });
+    const { removedAt } = await householdMediaMemory.removeFromList(resolveHid(req), contentId);
+    logger.info?.('media.continue.hide', { contentId, householdId: resolveHid(req) ?? null });
+    res.json({ contentId, hiddenAt: removedAt });
+  }));
+
+  router.delete('/household/continue/hide/:contentId', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    const contentId = String(req.params.contentId || '').trim();
+    if (!contentId) return res.status(400).json({ error: 'contentId is required' });
+    const { restored } = await householdMediaMemory.restoreToList(resolveHid(req), contentId);
+    logger.info?.('media.continue.unhide', { contentId, restored, householdId: resolveHid(req) ?? null });
+    res.json({ contentId, restored });
   }));
 
   router.post('/household/watched', asyncHandler(async (req, res) => {

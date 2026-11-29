@@ -59,7 +59,8 @@ describe('AppsConfigService — write-then-read agreement (real app ids)', () =>
   it('fitness (colocated: household/fitness/config.yml) — write lands where read looks', () => {
     write('household/fitness/config.yml', 'marker: original\n');
 
-    const res = service.writeAppConfig('fitness', { parsed: { marker: 'updated', governance: { enabled: true } } });
+    const { revision } = service.readAppConfig('fitness');
+    const res = service.writeAppConfig('fitness', { parsed: { marker: 'updated', governance: { enabled: true } }, expectedRevision: revision });
     expect(res.ok).toBe(true);
     expect(res.configPath).toBe('household/fitness/config.yml');
 
@@ -70,7 +71,8 @@ describe('AppsConfigService — write-then-read agreement (real app ids)', () =>
   it('finance (colocated: household/finance/config.yml) — write lands where read looks', () => {
     write('household/finance/config.yml', 'marker: original\n');
 
-    const res = service.writeAppConfig('finance', { parsed: { marker: 'updated', payroll: { account_id: 732539 } } });
+    const { revision } = service.readAppConfig('finance');
+    const res = service.writeAppConfig('finance', { parsed: { marker: 'updated', payroll: { account_id: 732539 } }, expectedRevision: revision });
     expect(res.ok).toBe(true);
     expect(res.configPath).toBe('household/finance/config.yml');
 
@@ -90,7 +92,9 @@ describe('AppsConfigService — stale-map write guard', () => {
 
     let caught;
     try {
-      service.writeAppConfig('fitness', { parsed: { marker: 'should-not-land' } });
+      // expectedRevision null = "create it; nothing is there yet", which passes the
+      // revision check and so reaches the directory guard.
+      service.writeAppConfig('fitness', { parsed: { marker: 'should-not-land' }, expectedRevision: null });
     } catch (err) {
       caught = err;
     }
@@ -103,6 +107,40 @@ describe('AppsConfigService — stale-map write guard', () => {
 
   it('still throws ValidationError for a genuinely unknown app id (pre-existing behavior, unchanged)', () => {
     expect(() => service.writeAppConfig('not-a-real-app', { parsed: {} })).toThrow();
+  });
+});
+
+// 2026-11-21: writes carry the revision the editor read, so a save made from a
+// stale read cannot overwrite a newer file.
+describe('AppsConfigService — expected revision', () => {
+  it('refuses a write that names no expected revision, and leaves the file alone', () => {
+    write('household/fitness/config.yml', 'marker: original\n');
+    let caught;
+    try { service.writeAppConfig('fitness', { parsed: { marker: 'blind' } }); } catch (err) { caught = err; }
+    expect(caught?.name).toBe('ValidationError');
+    expect(caught?.code).toBe('PRECONDITION_REQUIRED');
+    expect(service.readAppConfig('fitness').parsed).toEqual({ marker: 'original' });
+  });
+
+  it('refuses a write from a stale read with ConflictError, and keeps the newer file', () => {
+    write('household/fitness/config.yml', 'marker: original\n');
+    const stale = service.readAppConfig('fitness').revision;
+    const first = service.writeAppConfig('fitness', { parsed: { marker: 'newer' }, expectedRevision: stale });
+    expect(first.revision).not.toBe(stale);
+
+    let caught;
+    try { service.writeAppConfig('fitness', { parsed: { marker: 'from-stale-read' }, expectedRevision: stale }); } catch (err) { caught = err; }
+    expect(caught?.name).toBe('ConflictError');
+    expect(service.readAppConfig('fitness').parsed).toEqual({ marker: 'newer' });
+  });
+
+  it('returns the new revision, which the next write can use', () => {
+    write('household/fitness/config.yml', 'marker: original\n');
+    const first = service.writeAppConfig('fitness', { parsed: { marker: 'one' }, expectedRevision: service.readAppConfig('fitness').revision });
+    expect(first.revision).toBe(service.readAppConfig('fitness').revision);
+    const second = service.writeAppConfig('fitness', { parsed: { marker: 'two' }, expectedRevision: first.revision });
+    expect(second.ok).toBe(true);
+    expect(service.readAppConfig('fitness').parsed).toEqual({ marker: 'two' });
   });
 });
 

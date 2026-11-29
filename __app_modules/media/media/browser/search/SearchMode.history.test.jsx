@@ -117,6 +117,11 @@ import { CastTargetProvider } from "../cast/CastTargetProvider.jsx";
 import { NavProvider, useNav } from "../shell/NavProvider.jsx";
 import { SearchMode } from "./SearchMode.jsx";
 import { createLocalSessionController } from "../session/LocalSessionController.js";
+import { habitsStore as seedHabits } from "../habits/mediaHabits.js";
+
+// These tests describe a browser that has chosen to watch here: with nothing
+// chosen, a film's ▶ asks where (Play on…) instead — see habits/playDestination.js.
+beforeEach(() => { seedHabits().recordScreen('video', []); });
 
 // Reads the REAL NavProvider so "where did the user end up" is an assertion on
 // the live nav state, not on a spy's arguments.
@@ -150,7 +155,7 @@ const probe = () => screen.getByTestId('nav-probe');
 
 beforeEach(() => {
   vi.clearAllMocks();
-  localStorage.clear();
+  localStorage.clear(); seedHabits().recordScreen('video', []);
   dispatches = new Map();
   dispatchResult = Promise.resolve([]);
   controllerFetch = vi.fn(async () => ({
@@ -235,7 +240,21 @@ describe('SearchMode history × dispatch', () => {
     expect(top.params.containerItem).toMatchObject({ id: 'plex:663508' });
   });
 
-  it('a leaf Play mutates playback while SearchMode and its marker stay open', async () => {
+  it('a leaf tap is a look: it opens the detail page in the marker entry\'s place and plays nothing', async () => {
+    comboState = { search: 'bluey', results: [LEAF] };
+    const backSpy = vi.spyOn(window.history, 'back');
+
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('search-mode-result-plex:685088'));
+
+    expect(screen.queryByTestId('search-mode')).not.toBeInTheDocument();
+    expect(probe()).toHaveAttribute('data-view', 'detail');
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(window.history.state.mediaNavStack.map((e) => e.view)).toEqual(['home', 'detail']);
+    expect(queuePlayNow).not.toHaveBeenCalled();
+  });
+
+  it('a leaf\'s own ▶ mutates playback while SearchMode and its marker stay open', async () => {
     comboState = { search: 'bluey', results: [LEAF] };
     const pushSpy = vi.spyOn(window.history, 'pushState');
     const backSpy = vi.spyOn(window.history, 'back');
@@ -244,14 +263,13 @@ describe('SearchMode history × dispatch', () => {
     await screen.findByTestId('search-mode-result-plex:685088');
     expect(pushSpy).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByTestId('search-mode-result-plex:685088'));
+    fireEvent.click(screen.getByTestId('result-play-all-plex:685088'));
 
-    // Leaf -> play locally: playback changes, but navigation does not.
-    // Search therefore retains ownership of its original marker.
-    expect(queuePlayNow).toHaveBeenCalledWith(
-      expect.objectContaining({ contentId: 'plex:685088' }),
-      { clearRest: true }
-    );
+    // Leaf ▶ -> play locally: playback changes, but navigation does not.
+    // Search therefore retains ownership of its original marker. (This
+    // harness has only the queue facade, whose explicit Play Now keeps the
+    // tail — the same verb as ⋯ Play Now.)
+    expect(queuePlayNow).toHaveBeenCalledWith(expect.objectContaining({ contentId: 'plex:685088' }));
     expect(localController.getSnapshot()).toMatchObject({
       state: 'loading',
       currentItem: { contentId: 'plex:685088', title: 'Bluey' },
@@ -307,9 +325,9 @@ describe('SearchMode history × dispatch', () => {
     comboState = { search: 'bluey', results: [LEAF] };
     dispatchResult = Promise.resolve(['dispatch-1']);
     const { rerender } = render(<Harness />);
-    await waitFor(() => expect(screen.getByTestId('destination-line-name')).toHaveTextContent('Living Room TV'));
+    await screen.findByTestId('search-destination-chip');
 
-    fireEvent.click(await screen.findByTestId('search-mode-result-plex:685088'));
+    fireEvent.click(await screen.findByTestId('result-play-all-plex:685088'));
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     await waitFor(() => expect(dispatchToTarget).toHaveBeenCalledWith(expect.objectContaining({
       targetIds: ['livingroom-tv'],
@@ -330,9 +348,9 @@ describe('SearchMode history × dispatch', () => {
     comboState = { search: 'bluey', results: [LEAF] };
     dispatchResult = Promise.resolve(['dispatch-2']);
     const { rerender } = render(<Harness />);
-    await waitFor(() => expect(screen.getByTestId('destination-line-name')).toHaveTextContent('Living Room TV'));
+    await screen.findByTestId('search-destination-chip');
 
-    fireEvent.click(await screen.findByTestId('search-mode-result-plex:685088'));
+    fireEvent.click(await screen.findByTestId('result-play-all-plex:685088'));
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     await act(async () => { await dispatchResult; });
     dispatches.set('dispatch-2', { status: 'failed', error: 'receiver unavailable' });
@@ -352,6 +370,7 @@ describe('SearchMode history × dispatch', () => {
 
     render(<Harness />);
     fireEvent.click(await screen.findByTestId('result-more-plex:685088'));
+    fireEvent.click(await screen.findByTestId('result-action-more-plex:685088-more'));
     fireEvent.click(await screen.findByTestId('result-action-detail-plex:685088'));
 
     expect(probe()).toHaveAttribute('data-view', 'detail');

@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { markFirstUseDone } from './lib/firstUse.mjs';
+import { aimAt, stepChip } from './lib/aim.mjs';
+import { playResult } from './lib/search.mjs';
 
 test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 
@@ -38,29 +40,26 @@ async function startArrival(context, sender, phone) {
   if (phone) {
     await sender.getByTestId('media-search-launcher').click();
     const searchMode = sender.getByTestId('search-mode');
-    await searchMode.getByTestId('destination-line').click();
-    await sender.getByTestId('picker-device-acceptance-media').click();
-    await sender.getByTestId('picker-submit').click();
-    await expect(searchMode.getByTestId('destination-line-name')).toHaveText(/^Playing on Acceptance receiver/);
+    await stepChip(searchMode.getByTestId('search-destination-chip'), '▶ Acceptance receiver');
     input = searchMode.getByTestId('search-mode-input');
     result = searchMode.getByTestId('search-mode-result-plex:55854');
   } else {
-    await sender.getByTestId('cast-target-chip').click();
-    await sender.getByTestId('cast-mode-fork').check();
-    await sender.getByTestId('cast-target-checkbox-acceptance-media').check();
-    await sender.getByTestId('cast-target-chip').click();
+    await aimAt(sender, 'acceptance-media', { fork: true });
     input = sender.getByRole('textbox', { name: 'Search media…' });
     result = sender.getByTestId('combobox-option-plex:55854');
   }
   await input.fill('arrival');
   await expect(result).toBeVisible({ timeout: 30000 });
-  await result.click();
+  // Aimed at the receiver: the row opens its info view, PLAY plays there.
+  await playResult(sender, result);
   const native = receiver.locator('.video-player video');
   await expect(native).toHaveCount(1);
   await expect.poll(() => native.evaluate(element => element.readyState >= 2 && !element.paused && element.currentTime > 0),
     { timeout: 30000 }).toBe(true);
   await expect.poll(async () => (await receiverState(sender))?.snapshot?.state, { timeout: 30000 }).toBe('playing');
-  if (phone) await sender.getByTestId('search-mode-close').click();
+  // The info view replaced the phone's search sheet; close it if it is still up.
+  const close = sender.getByTestId('search-mode-close');
+  if (phone && await close.isVisible().catch(() => false)) await close.click();
   return { receiver, native };
 }
 
@@ -92,7 +91,10 @@ for (const [label, viewport, phone] of sizes) {
 
       for (const view of views) {
         await page.goto(`/media${view.query}`, { waitUntil: 'domcontentloaded' });
-        await expect(page.getByTestId(view.root)).toBeVisible();
+        // Each goto is a full reload of the dev acceptance server's unbundled
+        // modules; under load a cold view takes longer than the 5 s default
+        // (2026-11-27: 314 module loads over 1.5 s in one run of this journey).
+        await expect(page.getByTestId(view.root)).toBeVisible({ timeout: 30000 });
         if (view.title) await expect(page.getByRole('heading', { name: view.title })).toBeVisible();
         if (view.nowPlaying) await expect(page.getByTestId('now-playing-title')).toHaveText(view.nowPlaying);
         const indicator = page.getByTestId('house-indicator');

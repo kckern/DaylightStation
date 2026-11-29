@@ -25,6 +25,7 @@ import { readContentPosition } from '../player/lib/recovery/contentTimeline.js';
 // screen (same defensive posture as SessionSource).
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 import { normalizePlaybackQuality } from '../../../../shared/contracts/media/playbackQuality.mjs';
+import { readItemShare, shareOfItem } from '../../../../shared/contracts/media/shareRef.mjs';
 
 let _logger;
 function logger() {
@@ -187,6 +188,41 @@ export function createPlayerSessionBridge({
     } catch {
       return null;
     }
+  };
+
+  // A held play request (Player.getRequestHold): the installed intro holds the
+  // title's play request while its source is still being prepared (a shared
+  // video being fetched). Nothing plays yet, and a Player reused from the
+  // previous item may still expose that item's node, so the hold, not the
+  // node, says what the screen is doing. Only a hold for the current queue
+  // entry counts.
+  const readRequestHold = () => {
+    const handle = readHandle();
+    if (!handle || typeof handle.getRequestHold !== 'function') return null;
+    let hold = null;
+    try { hold = handle.getRequestHold() ?? null; } catch { return null; }
+    if (!hold || typeof hold !== 'object' || typeof hold.contentId !== 'string') return null;
+    const queue = readQueueSnapshot();
+    const current = Number.isInteger(queue?.currentIndex) && queue.currentIndex >= 0
+      ? queue.items?.[queue.currentIndex] : null;
+    const currentId = current?.contentId ?? normalizePlayableItem(readNowPlayingMeta()?.item ?? null, readHint())?.contentId ?? null;
+    return currentId != null && String(currentId) === hold.contentId ? hold : null;
+  };
+
+  // The installed intro's frame says the playing source is provisional
+  // (Player.getProvisional): a shared video playing from its stream while its
+  // file is fetched. Only for the current item, as the hold.
+  const readProvisional = () => {
+    const handle = readHandle();
+    if (!handle || typeof handle.getProvisional !== 'function') return null;
+    let p = null;
+    try { p = handle.getProvisional() ?? null; } catch { return null; }
+    if (!p || typeof p !== 'object' || typeof p.contentId !== 'string') return null;
+    const queue = readQueueSnapshot();
+    const current = Number.isInteger(queue?.currentIndex) && queue.currentIndex >= 0
+      ? queue.items?.[queue.currentIndex] : null;
+    const currentId = current?.contentId ?? normalizePlayableItem(readNowPlayingMeta()?.item ?? null, readHint())?.contentId ?? null;
+    return currentId != null && String(currentId) === p.contentId ? p : null;
   };
 
   const nativeError = (el) => {
@@ -486,6 +522,8 @@ export function createPlayerSessionBridge({
       const ownerState = handle.getOwnerState?.();
       if (ownerState) return ownerState;
     } catch { /* native state fallback below */ }
+    // A held request is a load in progress, whatever node is still exposed.
+    if (readRequestHold()) return 'loading';
     const el = readMediaEl();
     // No media element yet (still resolving /play, or a non-AV format like an
     // image slideshow) — report loading rather than lying about playback.
@@ -498,7 +536,7 @@ export function createPlayerSessionBridge({
       // stand-in element says whether its own clock is running. Without this
       // a running slideshow read "Buffering" forever on every Remote.
       const native = typeof HTMLMediaElement !== 'undefined' && el instanceof HTMLMediaElement;
-      if (!native && getCurrentItem()?.format === 'image') return 'playing';
+      if (!native && getCurrentItem(null)?.format === 'image') return 'playing';
       return observedPlaying ? 'playing' : 'buffering';
     } catch {
       return 'loading';
@@ -508,6 +546,7 @@ export function createPlayerSessionBridge({
   const getPosition = () => {
     const handle = readHandle();
     if (!handle) return 0;
+    if (readRequestHold()) return 0;
     try {
       const meta = readNowPlayingMeta()?.item ?? readHint();
       const t = typeof handle.getContentTime === 'function' ? handle.getContentTime()
@@ -557,7 +596,8 @@ export function createPlayerSessionBridge({
     return config;
   };
 
-  const getCurrentItem = (current = null) => {
+  // `current`: the captured queue entry when a capture asks (one queue read per capture); undefined reads it.
+  const getCurrentItem = (current = undefined) => {
     const nowPlaying = readNowPlayingMeta();
     if (nowPlaying?.stopped === true && nowPlaying.item === null) return null;
     const hint = current?.qualityOverrides ? { ...readHint(), ...current } : readHint();
@@ -566,6 +606,34 @@ export function createPlayerSessionBridge({
     if (item.duration == null) {
       const d = getDuration();
       if (d != null) item.duration = d;
+    }
+    // The share this item came from (contract: currentItem.share, shareRef.mjs): the queue item's own
+    // share, and while the intro holds the request what the job's fetch is doing.
+    let entry = current;
+    if (entry === undefined) {
+      const captured = readQueueSnapshot();
+      entry = Number.isInteger(captured?.currentIndex) && captured.currentIndex >= 0 ? captured.items?.[captured.currentIndex] : null;
+    }
+    const itemShare = readItemShare(entry?.contentId === item.contentId ? entry.share : null)
+      ?? shareOfItem(nowPlaying?.item) ?? shareOfItem(hint);
+    const hold = readRequestHold();
+    const held = hold?.kind === 'share' && typeof hold.jobId === 'string';
+    if (itemShare || held) {
+      const share = itemShare ? { ...itemShare } : { jobId: null, playlist: null };
+      if (held) {
+        const progress = Number(hold.progress);
+        share.jobId = hold.jobId;
+        share.state = typeof hold.state === 'string' && hold.state ? hold.state : 'pending';
+        share.progress = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+      }
+      // Not held, and playing a stand-in while the file is fetched: the fetch's progress (null: not known yet).
+      const provisional = held ? null : readProvisional();
+      if (provisional) {
+        const p = Number(provisional.progress);
+        share.upgrade = { progress: provisional.progress != null && Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : null };
+      }
+      if (share.playlist === null) delete share.playlist;
+      item.share = share;
     }
     return item;
   };
@@ -591,6 +659,12 @@ export function createPlayerSessionBridge({
     getPosition,
     getDuration,
     getConfig,
+    // The bound Player's own media element (Player.getMediaElement), read live on every call: the share
+    // upgrade's seamless handoff prepares the file under it and the screen host's swap reads its source.
+    // Without it every consumer saw null and the handoff fell back to a remount on every screen.
+    getMediaElement: () => {
+      try { return readHandle()?.getMediaElement?.() ?? null; } catch { return null; }
+    },
     // Subtitles and audio language (RQ-STEER-14) on the bound Player.
     setTracks: (selection) => readHandle()?.setTracks?.(selection) ?? null,
     subscribe(cb) {
@@ -776,7 +850,9 @@ export function createPlayerSessionBridge({
       }
 
       const item = getCurrentItem();
-      const itemKey = item ? `${item.contentId}|${item.title ?? ''}` : null;
+      // A held share's fetch state is part of the item (progress rides the heartbeat).
+      // The provisional frame coming or going is part of it too (its progress rides the heartbeat).
+      const itemKey = item ? `${item.contentId}|${item.title ?? ''}|${item.share?.jobId ?? ''}|${item.share?.state ?? ''}|${item.share?.upgrade ? 'upgrade' : ''}` : null;
       if (itemKey !== lastItemKey) {
         lastItemKey = itemKey;
         emitQueue();

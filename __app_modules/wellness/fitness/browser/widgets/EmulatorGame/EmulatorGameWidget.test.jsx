@@ -184,7 +184,7 @@ describe('EmulatorGameWidget arcade shell', () => {
     await waitFor(() => expect(screen.getByLabelText('Example Quest')).toBeTruthy());
     expect(screen.queryByTestId('console')).toBeNull();
     expect(window.__emulatorCapturingGamepad).toBeFalsy(); // arcade keeps the pad
-    expect(api).toHaveBeenCalledWith('api/v1/emulator/library');
+    expect(api).toHaveBeenCalledWith('api/v1/emulator/library', {}, 'GET', expect.anything());
   });
 
   it('launches a no-save game on tap: open gate, controls, no persistence, pad captured', async () => {
@@ -286,6 +286,65 @@ describe('EmulatorGameWidget arcade shell', () => {
     await screen.findByTestId('console');
     unmount();
     expect(window.__emulatorCapturingGamepad).toBeFalsy();
+  });
+});
+
+describe('EmulatorGameWidget paid play (household market)', () => {
+  function marketRoutes({ grant = { ok: true }, usage = { action: 'continue', remainingMs: 600000 } } = {}) {
+    const calls = [];
+    api.mockImplementation(async (path, data, method) => {
+      calls.push([path, data, method]);
+      if (path === 'api/v1/emulator/library') return { ...libraryWith('none'), settings: { paidPlay: true } };
+      if (path === 'api/v1/economy/market/intents') return { id: 'int_1', state: 'open', expiresAt: new Date(Date.now() + 60000).toISOString() };
+      if (path === 'api/v1/economy/market/intents/int_1') return { id: 'int_1', state: 'done', owner: 'user_5', expiresAt: new Date(Date.now() + 60000).toISOString() };
+      if (path === 'api/v1/economy/market/grants') {
+        if (!grant.ok) { const e = new Error('HTTP 402'); e.status = 402; e.body = { code: 'NO_TIME', error: 'no time' }; throw e; }
+        return { id: 'grant_1', remainingMs: 600000, state: 'open' };
+      }
+      if (path.endsWith('/usage')) return usage;
+      if (path.endsWith('/close')) return { state: 'closed' };
+      return {};
+    });
+    return calls;
+  }
+
+  it('replaces the admin gate: a touch at the reader opens a self-metered grant, then the game', async () => {
+    devHost.value = false;
+    const calls = marketRoutes();
+    render(<EmulatorGameWidget fitnessContext={fitnessContext} deviceId="garage-tv" onClose={() => {}} config={{}} onMount={() => {}} />);
+    await waitFor(() => expect(screen.getByLabelText('Example Quest')).toBeTruthy());
+    fireEvent.pointerDown(screen.getByLabelText('Example Quest'));
+    await screen.findByTestId('console', {}, { timeout: 3000 });
+    expect(identity.registerAdmin).not.toHaveBeenCalled();
+    expect(calls.find((c) => c[0] === 'api/v1/economy/market/intents')[1]).toMatchObject({ owner: '*', action: 'identify', details: { device: 'garage-tv' } });
+    expect(calls.find((c) => c[0] === 'api/v1/economy/market/grants')[1]).toMatchObject({ intentId: 'int_1', device: 'garage-tv', meter: 'self' });
+    await waitFor(() => expect(screen.getByTestId('console').dataset.timer).toBe('10:00'));
+    fireEvent.click(screen.getByTestId('exit'));
+    await waitFor(() => expect(calls.some((c) => c[0] === 'api/v1/economy/market/grants/grant_1/close')).toBe(true));
+  });
+
+  it('no prepaid time: the game does not start and the child is told where to buy it', async () => {
+    devHost.value = false;
+    marketRoutes({ grant: { ok: false } });
+    render(<EmulatorGameWidget fitnessContext={fitnessContext} deviceId="garage-tv" onClose={() => {}} config={{}} onMount={() => {}} />);
+    await waitFor(() => expect(screen.getByLabelText('Example Quest')).toBeTruthy());
+    fireEvent.pointerDown(screen.getByLabelText('Example Quest'));
+    await screen.findByText('No game time left. Buy some at the Bank.', {}, { timeout: 3000 });
+    expect(screen.queryByTestId('console')).toBeNull();
+  });
+
+  it('the market saying stop ends the game', async () => {
+    devHost.value = false;
+    const calls = marketRoutes({ usage: { action: 'stop', remainingMs: 0 } });
+    render(<EmulatorGameWidget fitnessContext={fitnessContext} deviceId="garage-tv" onClose={() => {}} config={{}} onMount={() => {}} />);
+    await waitFor(() => expect(screen.getByLabelText('Example Quest')).toBeTruthy());
+    fireEvent.pointerDown(screen.getByLabelText('Example Quest'));
+    await screen.findByTestId('console', {}, { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('play-signal'));
+    await waitFor(() => expect(screen.queryByTestId('console')).toBeNull(), { timeout: 3000 });
+    expect(saveBarrier.wait).toHaveBeenCalled();
+    await screen.findByText('Game time is over.');
+    expect(calls.some((c) => c[0] === 'api/v1/economy/market/grants/grant_1/close' && c[1].reason === 'expired')).toBe(true);
   });
 });
 

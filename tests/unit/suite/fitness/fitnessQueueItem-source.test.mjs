@@ -1,5 +1,5 @@
 // tests/unit/suite/fitness/fitnessQueueItem-source.test.mjs
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 
 /**
  * Reproduces the type resolution logic from FitnessPlayer.jsx line 846:

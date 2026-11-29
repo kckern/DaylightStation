@@ -265,7 +265,7 @@ swallowed.
 | `newsreporter.sink.emit` / `newsreporter.sink.error` | Per-sink outcome. |
 | `newsreporter.executor.start` / `.complete` / `.error` | Scheduler dispatch. |
 | `newsreporter.api.run` / `.not_found` | Manual-run endpoint. |
-| `scheduler.jobStore.newsreporter_loaded` / `scheduler.jobStore.id_collision` | Job surfacing / collision. |
+| `scheduler.jobStore.newsreporter_loaded` / `scheduler.jobStore.id_collision` | Job surfacing (logged when the job set changes, with `jobs`, not on every poll) / collision. |
 
 ## File map
 

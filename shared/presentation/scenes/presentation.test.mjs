@@ -1,7 +1,8 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import { test } from 'vitest';
 import YAML from 'yaml';
 import {
   compileTopDownScene,
@@ -256,7 +257,7 @@ function topologyCatalog() {
   };
 }
 
-test('strict v2 catalog and all mounted showcase scenes compile deterministically', { skip: mountedSkip }, () => {
+test.skipIf(mountedSkip)('strict v2 catalog and all mounted showcase scenes compile deterministically', () => {
   const catalog = loadMountedCatalog();
   assert.deepEqual(validatePresentationCatalog(catalog), { valid: true, errors: [] });
   const files = fs.readdirSync(path.join(showcaseRoot, 'scenes')).filter((file) => file.endsWith('.yml')).sort();
@@ -280,7 +281,7 @@ test('strict v2 catalog and all mounted showcase scenes compile deterministicall
   assert.ok(semanticPlan.diagnostics.inside_corners_resolved >= 4, 'semantic scene retains compound concavity coverage after organic coastline generation');
 });
 
-test('v2 scenes reject per-placement scale, z, depth, and shadow escape hatches', { skip: mountedSkip }, () => {
+test.skipIf(mountedSkip)('v2 scenes reject per-placement scale, z, depth, and shadow escape hatches', () => {
   const catalog = loadMountedCatalog();
   const scene = YAML.parse(fs.readFileSync(path.join(showcaseRoot, 'scenes/08-free-coastal-farm.yml'), 'utf8'));
   for (const [field, value] of [['scale', 2], ['z', 99], ['depth_sort', true], ['shadow', { size: [2, 2] }]]) {

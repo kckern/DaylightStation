@@ -28,7 +28,7 @@ test('the phone is a personal build that lists quick-input and car-actions', () 
     'media-service', 'android-auto', 'quick-input', 'car-actions']);
 });
 
-test('the phone asks for exactly these fifteen permissions', () => {
+test('the phone asks for exactly these seventeen permissions', () => {
   const names = new Set([...BASE.map((p) => `android.permission.${p}`), ...permissionsFor(phone, capabilities).map((p) => p.name),
     ...(phone.permissions || [])]);
   assert.deepEqual([...names].sort(), [
@@ -38,9 +38,12 @@ test('the phone asks for exactly these fifteen permissions', () => {
     'android.permission.BLUETOOTH_CONNECT',
     'android.permission.CAMERA',
     'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.FOREGROUND_SERVICE_MICROPHONE',
     'android.permission.INTERNET',
+    // One-tap actions: a game's shortcut ends another game's RetroArch first (GameLaunchActivity). A normal permission.
+    'android.permission.KILL_BACKGROUND_PROCESSES',
     'android.permission.MODIFY_AUDIO_SETTINGS',
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.RECEIVE_BOOT_COMPLETED',
@@ -60,7 +63,7 @@ test('a photo is taken by the meal camera or the system camera app, so the phone
     'android.permission.FOREGROUND_SERVICE_MICROPHONE', 'android.permission.ACCESS_NETWORK_STATE']);
 });
 
-test('another app can reach exactly these twelve components of the phone build', () => {
+test('another app can reach exactly these thirteen components of the phone build', () => {
   const exported = ['net.kckern.daylight.shell.BootReceiver', ...phone.capabilities.flatMap((name) => capabilities[name]?.exported || [])];
   assert.deepEqual(exported.sort(), [
     'androidx.media3.session.MediaButtonReceiver',
@@ -71,6 +74,7 @@ test('another app can reach exactly these twelve components of the phone build',
     'net.kckern.daylight.cap.onetap.shell.ActionTileService$Tile2',
     'net.kckern.daylight.cap.onetap.shell.ActionTileService$Tile3',
     'net.kckern.daylight.cap.onetap.shell.ActionTileService$Tile4',
+    'net.kckern.daylight.cap.quickinput.shell.ShareActivity',
     'net.kckern.daylight.cap.webviewhost.shell.KioskActivity',
     'net.kckern.daylight.cap.widgets.shell.ButtonWidgetConfigActivity',
     'net.kckern.daylight.cap.widgets.shell.PhoneHomeActivity',
@@ -90,27 +94,37 @@ test('the widget chooser is exported and Freematics setup is private', () => {
     'activity net.kckern.daylight.cap.widgets.shell.FreematicsActivity exported=false permission=null',
     'activity net.kckern.daylight.cap.widgets.shell.PhoneHomeActivity exported=true permission=null',
     'receiver net.kckern.daylight.cap.widgets.shell.ButtonWidgetProvider exported=false permission=null',
+    'service net.kckern.daylight.cap.widgets.shell.TelemetryJob exported=false permission=android.permission.BIND_JOB_SERVICE',
   ]);
 });
 
-test('nothing of quick-input is exported: a capture starts inside the app or not at all', () => {
-  assert.equal(capabilities['quick-input'].exported, undefined);
+test('quick-input exports only the share sheet entry: a capture starts inside the app or not at all', () => {
+  assert.deepEqual(capabilities['quick-input'].exported, ['net.kckern.daylight.cap.quickinput.shell.ShareActivity']);
   const own = Object.entries(EXPECTED_COMPONENTS).filter(([key]) => key.includes('.cap.quickinput.'));
   assert.deepEqual(own.map(([key]) => key).sort(), [
     'activity net.kckern.daylight.cap.quickinput.shell.CaptureStatusActivity',
     'activity net.kckern.daylight.cap.quickinput.shell.MealCameraActivity',
     'activity net.kckern.daylight.cap.quickinput.shell.PhotoCaptureActivity',
     'activity net.kckern.daylight.cap.quickinput.shell.RecordActivity',
+    'activity net.kckern.daylight.cap.quickinput.shell.ShareActivity',
     'activity net.kckern.daylight.cap.quickinput.shell.TextInputActivity',
     'provider net.kckern.daylight.cap.quickinput.shell.InputFileProvider',
     'service net.kckern.daylight.cap.quickinput.shell.MemoRecorderService',
     'service net.kckern.daylight.cap.quickinput.shell.UploadJob',
   ]);
   for (const [key, row] of own) {
-    assert.equal(row.exported, false, key);
+    // The share sheet starts ShareActivity for another app; it sends nothing until the owner taps a target.
+    assert.equal(row.exported, key.endsWith('.ShareActivity'), key);
     // The job service is bound only by the system's job scheduler, which holds BIND_JOB_SERVICE.
     assert.equal(row.permission, key.endsWith('.UploadJob') ? 'android.permission.BIND_JOB_SERVICE' : null, key);
   }
+});
+
+test('the phone keeps one fallback share destination; live targets come from the backend', () => {
+  const lines = Object.entries(phone.defaults).filter(([k]) => k.startsWith('input.dest.')).map(([, v]) => v);
+  const shares = lines.filter((v) => /^share(-|\|)/.test(v));
+  assert.equal(shares.length, 1, 'no static per-screen share line: the sheet reads the live list');
+  assert.match(shares[0], /^share\|[^|]+\|text\|\/api\/v1\/share\/text$/);
 });
 
 test('the phone enables Call prompts and keeps general web capture off', () => {
@@ -166,10 +180,11 @@ test('the car screen added one exported gate, its closed car service, three clos
   assert.ok(capabilities['car-actions'].requires.includes('quick-input'));
 });
 
-test('a pinned media shortcut is recorded through one closed receiver, and one-tap-actions exports only its tiles', () => {
+test('a pinned media shortcut is recorded through one closed receiver, a game shortcut lands on one closed activity, and one-tap-actions exports only its tiles', () => {
   const own = Object.entries(EXPECTED_COMPONENTS).filter(([key]) => key.includes('.cap.onetap.'));
   assert.deepEqual(own.filter(([, row]) => !row.exported).map(([key, row]) => `${key} permission=${row.permission}`),
-    ['receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver permission=null']);
+    ['receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver permission=null',
+      'activity net.kckern.daylight.cap.onetap.shell.GameLaunchActivity permission=null']);
   assert.equal(own.filter(([, row]) => row.exported).length, 4);
 });
 
@@ -177,15 +192,27 @@ test('playing with no window adds one service of media-service, not exported, an
   assert.deepEqual(capabilities['media-service'].exported, ['net.kckern.daylight.cap.mediaservice.shell.DaylightMediaService',
     'androidx.media3.session.MediaButtonReceiver']);
   assert.deepEqual(capabilities['media-service'].permissions, ['android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
-    'android.permission.ACCESS_NETWORK_STATE']);
+    'android.permission.FOREGROUND_SERVICE_DATA_SYNC', 'android.permission.ACCESS_NETWORK_STATE']);
   const own = Object.entries(EXPECTED_COMPONENTS).filter(([key]) => key.includes('.cap.mediaservice.'));
   assert.deepEqual(own.map(([key, row]) => `${key} exported=${row.exported} permission=${row.permission}`).sort(), [
+    'activity net.kckern.daylight.cap.mediaservice.shell.BrowseActivity exported=false permission=null',
+    'activity net.kckern.daylight.cap.mediaservice.shell.DownloadsActivity exported=false permission=null',
+    'activity net.kckern.daylight.cap.mediaservice.shell.NowPlayingActivity exported=false permission=null',
     'activity net.kckern.daylight.cap.mediaservice.shell.PlayActivity exported=false permission=null',
     'service net.kckern.daylight.cap.mediaservice.shell.DaylightMediaService exported=true permission=null',
+    'service net.kckern.daylight.cap.mediaservice.shell.KeepJob exported=false permission=android.permission.BIND_JOB_SERVICE',
+    'service net.kckern.daylight.cap.mediaservice.shell.KeepService exported=false permission=null',
     'service net.kckern.daylight.cap.mediaservice.shell.PlayActionService exported=false permission=null',
+    'service net.kckern.daylight.cap.mediaservice.shell.RemoteControlService exported=false permission=null',
   ]);
+  assert.deepEqual(EXPECTED_COMPONENTS['service net.kckern.daylight.cap.mediaservice.shell.RemoteControlService'].foregroundServiceType,
+    ['mediaPlayback']);
   assert.deepEqual(EXPECTED_COMPONENTS['service net.kckern.daylight.cap.mediaservice.shell.PlayActionService'].foregroundServiceType,
     ['mediaPlayback']);
+  assert.deepEqual(EXPECTED_COMPONENTS['service net.kckern.daylight.cap.mediaservice.shell.KeepService'].foregroundServiceType,
+    ['dataSync']);
+  // Media3's PlatformScheduler is not used (its job starts a foreground service from the background).
+  assert.equal(EXPECTED_COMPONENTS['service androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService'], undefined);
 });
 
 test('the setup screen has direct destinations for Home and Lifelog', () => {

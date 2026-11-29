@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, describe, expect, it } from 'vitest';
 import { saveBuzzerBindings, loadBuzzerBindings, forgetBuzzerBindings } from './buzzerBindingStore.js';
 

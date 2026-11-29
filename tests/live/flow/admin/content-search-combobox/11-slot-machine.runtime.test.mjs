@@ -61,7 +61,8 @@ test.describe('Slot Machine Query Tests', () => {
 async function executeWithStress(page, query, stress) {
   const input = ComboboxLocators.input(page);
 
-  try {
+  // No try/catch: a search that never completes under stress is the failure this suite looks for.
+  {
     switch (stress) {
       case 'normal':
         await ComboboxActions.search(page, query);
@@ -72,29 +73,27 @@ async function executeWithStress(page, query, stress) {
         for (const char of query) {
           await page.keyboard.type(char, { delay: 0 });
         }
-        await page.waitForTimeout(400); // debounce
+        await page.waitForTimeout(400); // deliberate: let the search debounce fire before waiting on adapters
         break;
 
       case 'mid-stream-change':
         await input.fill('decoy:interrupt');
-        await page.waitForTimeout(100);
+        await page.waitForTimeout(100); // deliberate: the stress is changing the query 100ms into a stream
         await ComboboxActions.search(page, query);
         break;
 
       case 'backspace-retype':
         await input.fill(query + 'xxx');
-        await page.waitForTimeout(100);
+        await page.waitForTimeout(100); // deliberate: the stress is editing the query 100ms into a stream
         for (let i = 0; i < 3; i++) {
           await page.keyboard.press('Backspace');
         }
-        await page.waitForTimeout(400); // debounce
+        await page.waitForTimeout(400); // deliberate: let the search debounce fire before waiting on adapters
         break;
     }
 
     // Wait for ALL adapters to finish (not just first results)
     await ComboboxActions.waitForAllAdaptersComplete(page, 20000);
-  } catch {
-    // Timeout acceptable for stress tests
   }
 }
 
@@ -106,20 +105,17 @@ async function collectResults(page) {
   let count = 0;
   const results = [];
 
-  try {
-    const options = ComboboxLocators.options(page);
-    count = await options.count();
+  // No try/catch: a closed page is a failure, not zero results.
+  const options = ComboboxLocators.options(page);
+  count = await options.count();
 
-    for (let i = 0; i < Math.min(count, 5); i++) {
-      const opt = options.nth(i);
-      results.push({
-        badge: await ComboboxLocators.optionBadge(opt).textContent().catch(() => null),
-        type: await opt.getAttribute('data-content-type').catch(() => null),
-        mediaType: await opt.getAttribute('data-media-type').catch(() => null),
-      });
-    }
-  } catch {
-    // Page may have closed
+  for (let i = 0; i < Math.min(count, 5); i++) {
+    const opt = options.nth(i);
+    results.push({
+      badge: await ComboboxLocators.optionBadge(opt).textContent().catch(() => null),
+      type: await opt.getAttribute('data-content-type').catch(() => null),
+      mediaType: await opt.getAttribute('data-media-type').catch(() => null),
+    });
   }
 
   return { count, results };

@@ -1,5 +1,7 @@
 import { vi, describe, test, expect, beforeEach } from 'vitest';
 import { ImmichAdapter } from "../../../../../../__capabilities/content-catalog/server/adapters/providers/gallery/immich/ImmichAdapter.mjs";
+import { toQueueItem } from "../../../../../../__capabilities/playback/server/api/queue.mjs";
+import { createContentTimeline, validateMovieCompletion, readContentPosition } from "../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js";
 
 describe('ImmichAdapter', () => {
   const mockHttpClient = {
@@ -23,6 +25,22 @@ describe('ImmichAdapter', () => {
       expect(mockHttpClient.post.mock.calls[0][1]).toMatchObject({ tagIds: ['tag-id'], page: 1 });
       expect(mockHttpClient.post.mock.calls[1][1]).toMatchObject({ tagIds: ['tag-id'], page: 2 });
       expect(mockHttpClient.post.mock.calls[0][1]).not.toHaveProperty('takenAfter');
+    });
+
+    test('a named instance searches person ids across every page under its own prefix and proxy', async () => {
+      mockHttpClient.post
+        .mockResolvedValueOnce({ data: { assets: { items: [{ id: 'a', type: 'IMAGE', originalFileName: 'a.jpg' }], nextPage: '2' } } })
+        .mockResolvedValueOnce({ data: { assets: { items: [{ id: 'b', type: 'IMAGE', originalFileName: 'b.jpg' }], nextPage: null } } });
+      const adapter = new ImmichAdapter(
+        { source: 'familyphotos', host: 'http://family', apiKey: 'key' },
+        { httpClient: mockHttpClient }
+      );
+      const result = await adapter.search({ personIds: ['person-1'] });
+      expect(result.items.map(i => i.id)).toEqual(['familyphotos:a', 'familyphotos:b']);
+      expect(result.items[0].source).toBe('familyphotos');
+      expect(result.items[0].mediaUrl).toBe('/api/v1/proxy/familyphotos/assets/a/thumbnail?size=preview');
+      expect(mockHttpClient.post.mock.calls[0][1]).toMatchObject({ personIds: ['person-1'], page: 1, withPeople: true });
+      expect(mockHttpClient.post.mock.calls[1][1]).toMatchObject({ personIds: ['person-1'], page: 2 });
     });
 
     test('an unknown tag never falls back to an unfiltered library search', async () => {
@@ -110,6 +128,33 @@ describe('ImmichAdapter', () => {
       expect(result.mediaUrl).toBe('/api/v1/proxy/immich/assets/video-123/video/playback');
       expect(result.metadata.localDateTime).toBe('2018-10-08T16:08:28');
       expect(result.metadata.captureTimeZone).toBe('UTC');
+    });
+
+    // A queued Immich video plays straight from its queue entry (SinglePlayer's
+    // resolved-Immich direct path skips /play), so describePlayback never runs:
+    // the item itself carries its whole-file timeline into the queue entry.
+    test('a video carries its whole-file timeline into the queue entry, so it reaches content-end', async () => {
+      mockHttpClient.get.mockResolvedValue({ data: { id: 'x', type: 'VIDEO', originalFileName: 'x.mp4', duration: '00:00:30.000' } });
+      const adapter = new ImmichAdapter({ host: 'http://localhost:2283', apiKey: 'test-key' }, { httpClient: mockHttpClient });
+      const item = await adapter.getItem('immich:x');
+      expect(item.contentTimeline).toEqual({
+        expectedEndSeconds: 30, provenance: 'catalog', clipStartSeconds: null, clipEndSeconds: null,
+        rendererStartSeconds: 0, contentStartSeconds: 0,
+      });
+      const entry = toQueueItem(item);
+      expect(entry).toMatchObject({ contentId: 'immich:x', format: 'video', duration: 30 });
+      // As SinglePlayer builds it for the direct path (withTracks).
+      const t = entry.contentTimeline;
+      const timeline = createContentTimeline({ catalogDurationSeconds: t.expectedEndSeconds, rendererStartSeconds: t.rendererStartSeconds, contentStartSeconds: t.contentStartSeconds });
+      expect(readContentPosition(12, timeline)).toBe(12);
+      expect(validateMovieCompletion({ timeline, nativeSeconds: 29.6 })).toEqual({ complete: true, reason: 'content-end' });
+    });
+
+    test('an image carries no timeline', async () => {
+      mockHttpClient.get.mockResolvedValue({ data: { id: 'p', type: 'IMAGE', originalFileName: 'p.jpg' } });
+      const adapter = new ImmichAdapter({ host: 'http://localhost:2283', apiKey: 'test-key' }, { httpClient: mockHttpClient });
+      const item = await adapter.getItem('immich:p');
+      expect(item.contentTimeline).toBeUndefined();
     });
 
     test('returns null for non-existent asset', async () => {
@@ -369,6 +414,32 @@ describe('ImmichAdapter', () => {
       );
       const result = await adapter.getItem('immich:no-exif');
       expect(result.metadata.exif).toBeUndefined();
+    });
+  });
+
+  // 2026-11-27: every text search fetched the people list with one statistics
+  // request per named person (~145), plus every tag and album: 1.6 s cold, so
+  // the first search after a restart missed the 3 s budget. The lists are
+  // loaded once (prepareSearch at boot) and reused.
+  describe('search name lists', () => {
+    test('prepareSearch loads people, tags and albums once; searches reuse them', async () => {
+      mockHttpClient.get.mockImplementation(async (url) => {
+        if (url.endsWith('/api/people')) return { data: { people: [{ id: 'p-1', name: 'Hymn Choir' }] } };
+        if (url.includes('/statistics')) return { data: { assets: 12 } };
+        if (url.endsWith('/api/tags')) return { data: [{ id: 't-1', name: 'hymnal' }] };
+        if (url.endsWith('/api/albums')) return { data: [{ id: 'al-1', albumName: 'Hymn night', assetCount: 3 }] };
+        throw new Error(`unexpected ${url}`);
+      });
+      mockHttpClient.post.mockResolvedValue({ data: { assets: { items: [], nextPage: null } } });
+      const adapter = new ImmichAdapter({ host: 'http://immich', apiKey: 'key' }, { httpClient: mockHttpClient });
+
+      expect(await adapter.prepareSearch()).toEqual({ entries: 3 });
+      mockHttpClient.get.mockClear();
+
+      const first = await adapter.search({ text: 'hymn' });
+      await adapter.search({ text: 'choir' });
+      expect(mockHttpClient.get).not.toHaveBeenCalled();
+      expect(first.items.map((i) => i.title)).toEqual(['Hymn Choir', 'hymnal', 'Hymn night']);
     });
   });
 });

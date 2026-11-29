@@ -1,8 +1,9 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import YAML from 'yaml';
 import { CURATED_PREFABS, applyPrefabCuration, planPrefabCuration } from "./piano-producer-prefabs.cli.mjs";
 

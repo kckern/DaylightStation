@@ -4,7 +4,7 @@
 // requirement is proven against the actual shared scope state a mounted
 // SearchMode and its nested ScopeChips both read — a per-component mock of
 // useSearchContext can't express "two components share one scope" the way a
-// real Provider does. ScopeChips and DestinationLine mount as-is (per Task
+// real Provider does. ScopeChips and the destination chip mount as-is (per Task
 // 13's interface contract); only their own leaf dependencies (fleet devices,
 // the dismiss-layer registrar, the device picker sheet body) are stubbed.
 // useContentCombobox and useContentDispatch are mocked at the hook boundary:
@@ -50,9 +50,10 @@ vi.mock("../shell/NavProvider.jsx", () => ({
 // that merely records a call. ──
 let comboState = { search: null, results: [] };
 let comboExtra = {};
+let comboArgs = null;
 const handleInputSpy = vi.fn();
 vi.mock("../../../../../__capabilities/content-catalog/browser/picker-controller.mjs", () => ({
-  useContentCombobox: (args) => ({
+  useContentCombobox: (args) => (comboArgs = args, {
     state: { search: comboState.search, results: comboState.results },
     handleInput: (text) => handleInputSpy(text),
     select: (item) => args.onChange(item.id, item),
@@ -60,6 +61,8 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker-controller
     pendingSources: comboExtra.pendingSources ?? [],
     sourceErrors: comboExtra.sourceErrors ?? [],
     fellBackToAll: comboExtra.fellBackToAll ?? false,
+    scopeEmpty: comboExtra.scopeEmpty ?? false,
+    widenSearch: comboExtra.widenSearch ?? (() => {}),
   }),
 }));
 
@@ -103,22 +106,39 @@ vi.mock("../../../../../frontend/src/lib/api.mjs", () => ({
   DaylightAPI: vi.fn(async (path) => (path === 'api/v1/media/config' ? { searchScopes: scopeConfig } : {})),
 }));
 
+// ── A pasted link's card (link/useLinkResult.js has its own suite) ──
+let linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
+const linkWords = vi.fn();
+vi.mock("./link/useLinkResult.js", () => ({
+  useLinkResult: (words) => { linkWords(words); return linkResult; },
+  isLinkItem: (item) => String(item?.id ?? '').startsWith('share-link:'),
+}));
+
 import mediaLog from "../logging/mediaLog.js";
 import { SearchProvider } from "./SearchProvider.jsx";
 import { CastTargetProvider } from "../cast/CastTargetProvider.jsx";
+import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { SearchMode } from "./SearchMode.jsx";
 import { Button } from '@/lib/ui/Button.jsx';
+import { habitsStore as seedHabits } from "../habits/mediaHabits.js";
+import { rememberSearch, recentSearches, resetRecentSearchesCache } from "./recentSearches.js";
+
+// These tests describe a browser that has chosen to watch here: with nothing
+// chosen, a film's ▶ asks where (Play on…) instead — see habits/playDestination.js.
+beforeEach(() => { seedHabits().recordScreen('video', []); });
 
 // Mirrors how MediaAppShell actually wires this: SearchProvider/CastTargetProvider
 // stay mounted across the app's life; only SearchMode's presence toggles.
 function Harness({ initialOpen = true }) {
   const [open, setOpen] = useState(initialOpen);
+  const [returned, setReturned] = useState(false);
   return (
     <MantineProvider>
       <CastTargetProvider>
         <SearchProvider>
-          <Button bare data-testid="harness-reopen" onClick={() => setOpen(true)}>reopen</Button>
-          {open && <SearchMode onClose={() => setOpen(false)} />}
+          <Button bare data-testid="harness-reopen" onClick={() => { setReturned(false); setOpen(true); }}>reopen</Button>
+          <Button bare data-testid="harness-return" onClick={() => { setReturned(true); setOpen(true); }}>return</Button>
+          {open && <SearchMode keepScope={returned} onClose={() => setOpen(false)} />}
         </SearchProvider>
       </CastTargetProvider>
     </MantineProvider>
@@ -130,10 +150,11 @@ beforeEach(() => {
   dispatchLeafVerbMock.mockReset();
   playContainerAsQueueMock.mockReset();
   navPush.mockReset();
-  localStorage.clear();
+  localStorage.clear(); resetRecentSearchesCache(); seedHabits().recordScreen('video', []);
   comboState = { search: null, results: [] };
   comboExtra = {};
   fleetDevices = [];
+  linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
   scopeConfig = [
     { key: 'all', label: 'All', params: '' },
     { key: 'ambient', label: 'Ambient', params: 'source=plex&plex.libraryId=9' },
@@ -192,6 +213,18 @@ describe('SearchMode', () => {
     expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('coming back from an info view the search opened keeps the narrowing (same search session)', async () => {
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('scope-chip-ambient'));
+    expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
+    // The sheet unmounts while the info view shows, then comes back.
+    fireEvent.click(screen.getByTestId('search-mode-close'));
+    fireEvent.click(screen.getByTestId('harness-return'));
+    await screen.findByTestId('scope-chip-ambient');
+    expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('scope-chip-all')).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('✕ closes the surface', async () => {
     render(<Harness />);
     await screen.findByTestId('search-mode');
@@ -247,7 +280,7 @@ describe('SearchMode', () => {
     expect(dispatchMock).toHaveBeenCalledWith(
       'plex:685088',
       expect.objectContaining({ id: 'plex:685088', title: 'Bluey' }),
-      { replaceHistoryEntry: true }
+      { replaceHistoryEntry: true, from: 'search', via: 'tap' }
     );
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     expect(screen.getByTestId('search-mode-input')).toHaveValue('bluey');
@@ -321,11 +354,112 @@ describe('SearchMode', () => {
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
   });
 
-  it('mounts ScopeChips, DestinationLine, and StreamStatusLine', async () => {
+  it('mounts ScopeChips and the destination chip in the input row', async () => {
     render(<Harness />);
     await screen.findByTestId('search-mode');
     expect(screen.getByTestId('scope-chips')).toBeInTheDocument();
-    expect(screen.getByTestId('destination-line')).toBeInTheDocument();
+    const chip = screen.getByTestId('search-destination-chip');
+    expect(chip.closest('.search-mode-header')).toContainElement(screen.getByTestId('search-mode-input'));
+    expect(chip).toHaveTextContent('▶ This device');
+    expect(screen.queryByTestId('destination-line')).toBeNull();
+    expect(screen.queryByTestId('search-learned-where')).toBeNull();
+  });
+
+  it('Alt+↓ in the input opens the destination list; a pick sets the destination and focus returns to the box', async () => {
+    const devices = [
+      { id: 'office-tv', type: 'linux-pc', name: 'Office Screen', content_control: { provider: 'ws' } },
+      { id: 'livingroom-tv', type: 'shield-tv', name: 'Living Room TV', content_control: { provider: 'fully-kiosk' } },
+    ];
+    seedHabits().recordScreen('video', ['office-tv']);
+    render(
+      <FleetContext.Provider value={{ devices, loading: false, error: null, identity: { deviceId: 'browser:me' } }}>
+        <Harness />
+      </FleetContext.Provider>
+    );
+    const input = await screen.findByTestId('search-mode-input');
+    act(() => { fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true }); });
+    expect(screen.getByTestId('dest-list')).toBeInTheDocument();
+    act(() => { fireEvent.click(screen.getByTestId('dest-list-row-livingroom-tv')); });
+    expect(screen.queryByTestId('dest-list')).toBeNull();
+    expect(screen.getByTestId('search-destination-chip')).toHaveTextContent('▶ Living Room TV');
+    expect(document.activeElement).toBe(input);
+    // Still searching: the pick never closes Search.
+    expect(screen.getByTestId('search-mode')).toBeInTheDocument();
+  });
+
+  it('Tab / Shift+Tab in the input cycle the chip and keep focus in the box', async () => {
+    const devices = [
+      { id: 'office-tv', type: 'linux-pc', name: 'Office Screen', content_control: { provider: 'ws' } },
+      { id: 'livingroom-tv', type: 'shield-tv', name: 'Living Room TV', content_control: { provider: 'fully-kiosk' } },
+    ];
+    seedHabits().recordScreen('video', ['office-tv']);
+    render(
+      <FleetContext.Provider value={{ devices, loading: false, error: null, identity: { deviceId: 'browser:me' } }}>
+        <Harness />
+      </FleetContext.Provider>
+    );
+    const input = await screen.findByTestId('search-mode-input');
+    const chip = () => screen.getByTestId('search-destination-chip');
+    // Unaimed, the chip already names the learned screen; Tab moves on from it.
+    expect(chip()).toHaveTextContent('▶ Office Screen');
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(false);
+    expect(chip()).toHaveTextContent('▶ Living Room TV');
+    expect(mediaLog.searchDestinationCycled).toHaveBeenCalledWith({ from: 'unaimed', to: 'livingroom-tv', via: 'tab' });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(chip()).toHaveTextContent('▶ This device');
+    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+    expect(chip()).toHaveTextContent('▶ Living Room TV');
+    // A tap on the chip cycles too.
+    fireEvent.click(chip());
+    expect(chip()).toHaveTextContent('▶ This device');
+    expect(screen.getByTestId('search-mode')).toBeInTheDocument();
+  });
+
+  // Owner ruling 2026-11-27: the empty box shows recent searches (and
+  // Continue), and words are remembered only when acted on.
+  describe('recent searches in the empty box', () => {
+    it('lists them with their scope tag; a tap reruns the words in that scope; × and Clear forget', async () => {
+      rememberSearch({ text: 'bluey', scopeKey: 'all', scopeLabel: 'All' }, 1);
+      rememberSearch({ text: 'rain', scopeKey: 'ambient', scopeLabel: 'Ambient' }, 2);
+      comboState = { search: '', results: [] };
+      render(<Harness />);
+      const first = await screen.findByTestId('search-mode-recent-0');
+      expect(first).toHaveTextContent('rain');
+      expect(first).toHaveTextContent('· Ambient');
+      expect(screen.getByTestId('search-mode-recent-1')).toHaveTextContent('bluey');
+      expect(screen.queryByTestId('search-mode-hint')).toBeNull();
+
+      fireEvent.click(first);
+      expect(handleInputSpy).toHaveBeenCalledWith('rain');
+      await waitFor(() => expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true'));
+
+      fireEvent.click(screen.getByTestId('search-mode-recent-forget-1'));
+      expect(recentSearches().map((e) => e.text)).toEqual(['rain']);
+      fireEvent.click(screen.getByTestId('search-mode-recent-clear'));
+      expect(recentSearches()).toEqual([]);
+      await waitFor(() => expect(screen.queryByTestId('search-mode-recents')).toBeNull());
+      expect(screen.getByTestId('search-mode-hint')).toBeInTheDocument();
+    });
+
+    it('ArrowDown from the box goes into the list', async () => {
+      rememberSearch({ text: 'rain', scopeKey: 'ambient', scopeLabel: 'Ambient' }, 1);
+      comboState = { search: '', results: [] };
+      render(<Harness />);
+      await screen.findByTestId('search-mode-recent-0');
+      fireEvent.keyDown(screen.getByTestId('search-mode-input'), { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(screen.getByTestId('search-mode-recent-0'));
+    });
+
+    it('remembers the words with their scope only when a result is acted on', async () => {
+      comboState = { search: 'bluey', results: [{ id: 'plex:685088', title: 'Bluey', type: 'episode', thumbnail: null }] };
+      dispatchMock.mockReturnValue('local');
+      render(<Harness />);
+      await screen.findByTestId('search-mode-result-plex:685088');
+      fireEvent.click(await screen.findByTestId('scope-chip-ambient'));
+      expect(recentSearches()).toEqual([]);
+      fireEvent.click(screen.getByTestId('search-mode-result-plex:685088'));
+      expect(recentSearches().map((e) => [e.text, e.scopeKey, e.scopeLabel])).toEqual([['bluey', 'ambient', 'Ambient']]);
+    });
   });
 
   // ── Fix round (Important 2): the D5 widening notice. The hook widened
@@ -384,6 +518,27 @@ describe('SearchMode', () => {
       expect(screen.queryByTestId('search-mode-widening-notice')).toBeNull();
     });
 
+    // 2026-11-27: a picked scope is honoured — the phone says the scope came
+    // up empty and offers the wider search; it never runs it unasked.
+    it('asks the hook to offer, not widen, for a picked scope', async () => {
+      await renderWidened({ results: [], fellBackToAll: false });
+      expect(comboArgs.widenOnEmpty).toBe('offer');
+    });
+
+    it('an empty picked scope names the words and the scope, with one Search everything action', async () => {
+      const widenSearch = vi.fn();
+      comboState = { search: 'nephi', results: [] };
+      comboExtra = { scopeEmpty: true, widenSearch };
+      render(<Harness />);
+      fireEvent.click(await screen.findByTestId('scope-chip-ambient'));
+
+      expect(screen.getByTestId('search-mode-scope-empty')).toHaveTextContent('Nothing for “nephi” in Ambient');
+      expect(screen.queryByTestId('search-mode-empty')).toBeNull();
+      expect(screen.getByTestId('search-mode-empty-announcement')).toHaveTextContent('Nothing for “nephi” in Ambient');
+      fireEvent.click(screen.getByTestId('search-mode-widen'));
+      expect(widenSearch).toHaveBeenCalledWith('tap');
+    });
+
     it('renders no notice when the search never widened', async () => {
       await renderWidened({
         results: [{ id: 'plex:685088', title: 'Bluey', type: 'episode', thumbnail: null }],
@@ -408,7 +563,7 @@ describe('SearchMode', () => {
       expect(dispatchMock).toHaveBeenCalledWith(
         'plex:663508',
         expect.objectContaining({ id: 'plex:663508' }),
-        { replaceHistoryEntry: true }
+        { replaceHistoryEntry: true, from: 'search', via: 'tap' }
       );
       expect(playContainerAsQueueMock).not.toHaveBeenCalled();
     });
@@ -437,14 +592,14 @@ describe('SearchMode', () => {
       expect(screen.getByTestId('result-more-plex:663508')).toBeInTheDocument();
     });
 
-    it('a leaf row never shows the container ▶', async () => {
+    it('a leaf row has its own ▶, which names where it plays', async () => {
       comboState = {
         search: 'bluey',
         results: [{ id: 'plex:685088', title: 'Bluey', type: 'episode', thumbnail: null }],
       };
       render(<Harness />);
       await screen.findByTestId('search-mode-result-plex:685088');
-      expect(screen.queryByTestId('result-play-all-plex:685088')).toBeNull();
+      expect(screen.getByTestId('result-play-all-plex:685088')).toHaveAccessibleName(/^Play Bluey (here|on .+)$/);
     });
 
     it('⋯ on a leaf: Play Next follows the aim and keeps the surface open', async () => {
@@ -469,6 +624,7 @@ describe('SearchMode', () => {
       render(<Harness />);
       await screen.findByTestId('result-more-plex:685088');
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
+      fireEvent.click(await screen.findByTestId('result-action-more-plex:685088-more'));
       fireEvent.click(await screen.findByTestId('result-action-upNext-plex:685088'));
 
       expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playFirst', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
@@ -517,6 +673,7 @@ describe('SearchMode', () => {
       render(<Harness />);
       await screen.findByTestId('result-more-plex:685088');
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
+      fireEvent.click(await screen.findByTestId('result-action-more-plex:685088-more'));
       fireEvent.click(await screen.findByTestId('result-action-detail-plex:685088'));
 
       // `replaceEntry` (fix round, Critical 1): "Open detail" navigates, so it
@@ -549,7 +706,7 @@ describe('SearchMode — Add to this queue (STEER.1b/AC7)', () => {
     comboState = { search: 'hos', results: [{ id: 'plex:266151', title: 'Hospital', type: 'episode' }] };
     render(<AddToHarness />);
     expect(await screen.findByTestId('search-add-to-banner')).toHaveTextContent('Adding to the queue on Living Room TV');
-    expect(screen.queryByTestId('destination-line')).toBeNull();
+    expect(screen.queryByTestId('search-destination-chip')).toBeNull();
     fireEvent.click(screen.getByTestId('search-mode-result-plex:266151').querySelector('button') ?? screen.getByTestId('search-mode-result-plex:266151'));
     await waitFor(() => expect(addToScreenMock).toHaveBeenCalledWith('livingroom-tv', 'plex:266151', expect.objectContaining({ title: 'Hospital' })));
     expect(dispatchMock).not.toHaveBeenCalled();
@@ -557,5 +714,59 @@ describe('SearchMode — Add to this queue (STEER.1b/AC7)', () => {
     expect(mediaLog.addToQueueClosed).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'livingroom-tv', reason: 'added' }));
     // The aim is untouched.
     expect(JSON.parse(localStorage.getItem('media-app.cast-target')).targetIds).toEqual(['kitchen']);
+  });
+});
+
+describe('SearchMode: smart long list (eight, then Show all N)', () => {
+  it('shows eight results and Show all N; expanding focuses the ninth and stays until search closes', async () => {
+    comboState = {
+      search: 'sonic',
+      results: Array.from({ length: 11 }, (_, i) => ({ id: `plex:${i}`, title: `Sonic ${i}`, type: 'movie', thumbnail: null })),
+    };
+    render(<Harness />);
+    await screen.findByTestId('search-mode-result-plex:0');
+    expect(screen.getAllByTestId(/^search-mode-result-plex:\d+$/)).toHaveLength(8);
+    const more = screen.getByTestId('search-mode-results-more');
+    expect(more).toHaveTextContent('Show all 11');
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^search-mode-result-plex:\d+$/)).toHaveLength(11);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('search-mode-result-plex:8')));
+    expect(mediaLog.listMoreExpanded).toHaveBeenCalledWith({ surface: 'search-mode', shown: 8, hidden: 3 });
+  });
+});
+
+
+describe('SearchMode: a pasted video link', () => {
+  const URL = 'https://youtu.be/jNQXAC9IVRw?si=x';
+  const item = { id: `share-link:${URL}`, title: 'Me at the zoo', thumbnail: 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg', mediaType: 'video', itemType: 'leaf' };
+
+  it('shows ONE card above the results, with no "No results" line, and its ▶ and ⋯ play it on a screen', async () => {
+    const playPrimary = vi.fn();
+    const onAction = vi.fn(() => true);
+    linkResult = {
+      item, playPrimary, onAction,
+      rowLabels: { play: 'Office', playTitle: 'Play Me at the zoo on Office', playElsewhere: true, subtitle: 'jawed · 0:19', menu: [{ kind: 'linkPlayOn:office-tv', label: 'Play on Office' }] },
+    };
+    comboState = { search: URL, results: [] };
+    render(<Harness />);
+    expect(linkWords).toHaveBeenLastCalledWith(URL);
+    const card = await screen.findByTestId('search-mode-link');
+    expect(card.textContent).toContain('Me at the zoo');
+    expect(card.textContent).toContain('jawed · 0:19');
+    expect(screen.queryByTestId('search-mode-empty')).toBeNull();
+    fireEvent.click(screen.getByTestId(`result-play-all-${item.id}`));
+    expect(playPrimary).toHaveBeenCalledTimes(1);
+    expect(dispatchLeafVerbMock).not.toHaveBeenCalled();
+    expect(dispatchMock).not.toHaveBeenCalled();
+  });
+
+  it('sits above the normal results, which still show', async () => {
+    linkResult = { item, playPrimary: vi.fn(), onAction: vi.fn(), rowLabels: { play: 'Office', playElsewhere: true, menu: [] } };
+    comboState = { search: URL, results: [{ id: 'plex:1', title: 'Zoo Day', type: 'movie', itemType: 'leaf' }] };
+    render(<Harness />);
+    const list = await screen.findByTestId('search-mode-results');
+    const rows = [...list.querySelectorAll('li.result-row')];
+    expect(rows[0].getAttribute('data-testid')).toBe('search-mode-link');
+    expect(list.textContent).toContain('Zoo Day');
   });
 });

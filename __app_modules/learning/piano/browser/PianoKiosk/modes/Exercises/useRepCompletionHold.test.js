@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import useRepCompletionHold, { REP_HOLD_MS } from './useRepCompletionHold.js';

@@ -4,12 +4,19 @@
     <!-- Needed for a media foreground service from target 34; declared now so a later
          target bump is a config change. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The same, for the downloads service (dataSync) from target 34. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Search's retry on the network's return and the queue's offline check read the network
+         (the shell declares it too; declared here so the capability says what it uses). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <queries>
         <package android:name="com.google.android.projection.gearhead" />
     </queries>
 
-    <application>
+    <!-- Android Settings → this app → Storage → "Manage space" opens On this phone, so Clear
+         storage is not the only way to free room. -->
+    <application android:manageSpaceActivity="net.kckern.daylight.cap.mediaservice.shell.DownloadsActivity">
         <!-- Exported: a car (Android Auto), the system's media controls and Bluetooth reach
              it by binding it, and no permission exists that only they hold. So any app can
              try: who is accepted is decided per connection (ControllerPolicy: this app, the
@@ -45,8 +52,67 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- Not exported: started by this app only, when the payload has accepted a keyed
-             media link. No window of its own. -->
+        <!-- Not exported: downloads kept on this phone ("Keep on this phone", KeepStore).
+             Started only by this app's own Now playing menu; Media3's DownloadService runs
+             in the foreground with a progress notification while it works. -->
+        <service
+            android:name="net.kckern.daylight.cap.mediaservice.shell.KeepService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Not exported: only the system's job scheduler binds these. KeepJob keeps the
+             phone's downloads in line with what is kept, app closed (a keep from the web, a
+             retry that is due, a daily re-sync of kept playlists on Wi-Fi, a weekly check of
+             every kept file, and the downloads themselves while Wi-Fi and storage allow:
+             KeepScheduler, never Media3's PlatformScheduler, which starts a foreground service
+             from the background). -->
+        <!-- Not exported: lookup and browse (search, the library, a collection's page),
+             opened by this app (the Play tab, Now playing's artist and album lines) and by
+             the media/open link through the link activity. -->
+        <activity android:name="net.kckern.daylight.cap.mediaservice.shell.BrowseActivity"
+            android:exported="false"
+            android:label="Library"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Daylight.WithTitle" />
+        <!-- Not exported: On this phone (kept items, room, Remove), opened by this app, the
+             download notification and Android Settings' Manage space (the system). -->
+        <activity android:name="net.kckern.daylight.cap.mediaservice.shell.DownloadsActivity"
+            android:exported="false"
+            android:label="On this phone"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Daylight.WithTitle" />
+        <service android:name="net.kckern.daylight.cap.mediaservice.shell.KeepJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Not exported: the phone as a remote for one screen's session (a second Media3
+             session beside the one above). Bound by this app's Now playing screen; the
+             system reaches it only through its media notification. The action lets a
+             SessionToken find it; with exported="false" no other app can bind it. -->
+        <service
+            android:name="net.kckern.daylight.cap.mediaservice.shell.RemoteControlService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Not exported: the Now playing screen, for this phone's playback or a screen's.
+             Opened by this app only: the setup screen, a player: one-tap action through the
+             payload, and both media notifications. -->
+        <activity
+            android:name="net.kckern.daylight.cap.mediaservice.shell.NowPlayingActivity"
+            android:exported="false"
+            android:label="Now playing"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/Theme.Daylight" />
+
+        <!-- Not exported: started by this app only, when an older payload has accepted a
+             keyed media link. No window of its own: it opens Now playing, which starts the
+             item, and finishes. -->
         <activity
             android:name="net.kckern.daylight.cap.mediaservice.shell.PlayActivity"
             android:exported="false"

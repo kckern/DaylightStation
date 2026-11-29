@@ -301,6 +301,31 @@ and the in-page bridge in
 
 ---
 
+### The `phone-inbox` provider (the household phone app)
+
+Not a kiosk: the phone app has no control API and no socket, so a Play-on send waits
+in an inbox the app long-polls (`GET /api/v1/device/<id>/commands`) and is answered
+with `POST /api/v1/device/<id>/ack`. Contract: `__docs/reference/media/media-app-technical.md`
+§4.12.
+
+```yaml
+phone:
+  type: phone
+  name: Phone
+  content_control:
+    provider: phone-inbox
+```
+
+No host or port: the app reaches the backend, never the other way round. Its polls,
+acks and keep reports carry the device's own token (`Authorization: Bearer`), checked
+against the household auth file `daylight-android` (`<deviceId>.token`, the same file the
+build reads; re-read on a miss, so a rotation needs no restart), or the file
+`content_control.auth_ref` names. A wrong token is always refused; a request with no
+token is let in while `content_control.allow_unauthenticated` is not `false` (default:
+let in, for phone builds that do not send one yet; set `false` once they all do). Each
+install names itself (`installId`, `model`) and receives only its own commands. Other
+keys of the phone's entry (`quick_input`, …) are unaffected.
+
 ## Backend Files
 
 | File | Purpose |
@@ -519,7 +544,7 @@ Low-level shell recovery also emits:
 | Event | Level | Meaning |
 |---|---|---|
 | `adb.shell.disconnected` | debug | First shell attempt found a cold/offline device |
-| `adb.shell.autoReconnect` | info | One reconnect is being attempted |
+| `adb.shell.autoReconnect` | info / debug | One reconnect is being attempted (debug while the device is already known to be away) |
 | `adb.shell.recovered` | info | Reconnect and command retry both succeeded |
 | `adb.exec.error` | error | A command ultimately failed or was not a reconnectable miss |
 

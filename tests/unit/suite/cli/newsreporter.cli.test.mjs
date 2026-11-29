@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { parse, buildBody } from '#backend/../cli/newsreporter.cli.mjs';
 
 describe('newsreporter CLI arg parser', () => {

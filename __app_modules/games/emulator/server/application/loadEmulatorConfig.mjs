@@ -19,6 +19,12 @@ const CORE_NATIVE = {
   segamd: { width: 320, height: 224 },
   genesis: { width: 320, height: 224 },
   genesis_plus_gx: { width: 320, height: 224 },
+  // NES: 256x240 is the whole frame fceumm outputs (overscan included).
+  nes: { width: 256, height: 240 },
+  fceumm: { width: 256, height: 240 },
+  // SNES: 256x224 is the standard (non-hi-res, NTSC) display.
+  snes: { width: 256, height: 224 },
+  snes9x: { width: 256, height: 224 },
 };
 const DEFAULT_NATIVE = { width: 160, height: 144 };
 
@@ -233,6 +239,14 @@ export function loadEmulatorConfig({
     autosaveSeconds: num(rawSettings.autosaveSeconds, 15),
     idleRelockMinutes: num(rawSettings.idleRelockMinutes, 10),
     adminGate: rawSettings.adminGate !== false,
+    // Paid play (household market): a child's prepaid game time, confirmed at
+    // the reader, replaces the admin gate in the browser arcade. Off unless set.
+    paidPlay: rawSettings.paidPlay === true,
+    // Declared fleet screens (devices.yml ids) with a fingerprint reader: a
+    // scan there lets that screen read and write the scanned player's saves for
+    // a while (EmulatorAccessPolicy). Absent = no screen writes anyone's saves.
+    identityScreens: (Array.isArray(rawSettings.identityScreens) ? rawSettings.identityScreens : [])
+      .filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()),
   };
   // Turning the gate off opens every game to anyone with a controller. That can
   // be a household's choice — and it is also exactly what a test override left

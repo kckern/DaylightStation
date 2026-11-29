@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import express from 'express';
 import request from './memory-http/request.mjs';
 import { createEmulatorRouter } from '../../__app_modules/games/emulator/server/api/emulator.mjs';
+import { EmulatorAccessPolicy, createPlayerVerification } from '../../__app_modules/games/emulator/server/application/EmulatorAccessPolicy.mjs';
 import { EmulatorCheckpointService } from '../../__app_modules/games/emulator/server/application/EmulatorCheckpointService.mjs';
 import { FilesystemEmulatorCheckpointRepository } from '../../__app_modules/games/emulator/server/adapters/FilesystemEmulatorCheckpointRepository.mjs';
 import { FilesystemEmulatorSaveRepository } from '../../__app_modules/games/emulator/server/adapters/FilesystemEmulatorSaveRepository.mjs';
@@ -25,7 +26,9 @@ export function createEmulatorCheckpointHarness() {
     loadConfig: () => ({ systems: { gb: { core: 'gb' } }, games: [{ id: key.gameId, system: 'gb', saveMode: 'battery' }] }), makeId: randomUUID,
   });
   const app = express();
-  app.use('/api/v1/emulator', createEmulatorRouter({ emulatorResources: {}, emulatorLibrary: { getLibrary: () => ({ games: [] }) }, checkpointService: service }));
+  // Signed in as the harness player: the access policy lets a person touch their own saves.
+  app.use((req, _res, next) => { req.user = { sub: key.user }; next(); });
+  app.use('/api/v1/emulator', createEmulatorRouter({ access: new EmulatorAccessPolicy({ verification: createPlayerVerification() }), emulatorResources: {}, emulatorLibrary: { getLibrary: () => ({ games: [] }) }, checkpointService: service }));
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
     calls.push({ url, method: options.method ?? 'GET' });

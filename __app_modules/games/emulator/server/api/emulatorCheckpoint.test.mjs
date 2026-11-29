@@ -8,6 +8,7 @@ import express from 'express';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from '../../../../../tests/_lib/memory-http/request.mjs';
 import { createEmulatorRouter } from './emulator.mjs';
+import { EmulatorAccessPolicy, createPlayerVerification } from '../application/EmulatorAccessPolicy.mjs';
 import { EmulatorCheckpointService } from '../application/EmulatorCheckpointService.mjs';
 import { FilesystemEmulatorCheckpointRepository } from '../adapters/FilesystemEmulatorCheckpointRepository.mjs';
 import { FilesystemEmulatorAssetRepository } from '../adapters/FilesystemEmulatorAssetRepository.mjs';
@@ -26,7 +27,9 @@ beforeEach(() => {
     loadConfig: () => ({ systems: { gb: { core: 'gb' } }, games: [{ id: 'example-quest', system: 'gb', saveMode: 'battery', saveOwner: 'user_5' }] }),
   });
   app = express();
-  app.use('/api/v1/emulator', createEmulatorRouter({ emulatorResources: {}, emulatorLibrary: { getLibrary: () => ({ games: [] }) }, checkpointService: service }));
+  // Signed in as the save owner: the access policy lets a person touch their own saves.
+  app.use((req, _res, next) => { req.user = { sub: 'user_5' }; next(); });
+  app.use('/api/v1/emulator', createEmulatorRouter({ access: new EmulatorAccessPolicy({ verification: createPlayerVerification() }), emulatorResources: {}, emulatorLibrary: { getLibrary: () => ({ games: [] }) }, checkpointService: service }));
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 const payload = (description, extra = {}) => ({

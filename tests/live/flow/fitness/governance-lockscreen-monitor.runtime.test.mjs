@@ -343,6 +343,7 @@ test.describe('Governance Lock Screen Monitor', () => {
 
       // Get devices first
       const devices = await sim.getDevices();
+      expect(devices.length, 'the fitness simulator lists no HR devices: configure HR devices for the household').toBeGreaterThan(0);
       recordEvent('DEVICES_ENUMERATED', { count: devices.length });
 
       // ═══════════════════════════════════════════════════════════════
@@ -478,7 +479,7 @@ test.describe('Governance Lock Screen Monitor', () => {
           }
         }
 
-        await page.waitForTimeout(30);
+        await page.waitForTimeout(30); // deliberate: 30 ms sampling interval, the hydration sequence is the measurement
       }
 
       // Report hydration sequence
@@ -512,11 +513,11 @@ test.describe('Governance Lock Screen Monitor', () => {
       recordEvent('SETTING_COOL_ZONE_START');
       for (let i = 1; i < devices.length; i++) { // Start from 1, device 0 already set
         await sim.setZone(devices[i].deviceId, 'cool');
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(200); // deliberate: paces the simulated HR devices joining one after another
       }
       recordEvent('SETTING_COOL_ZONE_COMPLETE');
 
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(500); // deliberate: the cool readings land before the snapshot that records them
       await checkState();
 
       // ═══════════════════════════════════════════════════════════════
@@ -530,7 +531,7 @@ test.describe('Governance Lock Screen Monitor', () => {
 
         // Poll for state changes
         for (let j = 0; j < 6; j++) {
-          await page.waitForTimeout(400);
+          await page.waitForTimeout(400); // deliberate: sampling interval, each state change on the way to unlock is recorded
           const state = await checkState();
           if (!state.visible) break;
         }
@@ -540,7 +541,7 @@ test.describe('Governance Lock Screen Monitor', () => {
 
       // Final poll to ensure unlock is captured
       for (let i = 0; i < 10 && lastState.visible; i++) {
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(300); // deliberate: sampling interval while the unlock is captured
         await checkState();
       }
 

@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/screen-framework/input/adapters/NumpadAdapter.test.js
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ActionBus } from '../ActionBus.js';

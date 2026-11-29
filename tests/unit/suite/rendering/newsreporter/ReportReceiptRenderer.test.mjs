@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { ReportReceiptRenderer } from "../../../../../__app_modules/media/newsreporter/server/rendering/ReportReceiptRenderer.mjs";
 
 const r = new ReportReceiptRenderer();

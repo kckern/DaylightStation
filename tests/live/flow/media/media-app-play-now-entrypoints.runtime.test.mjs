@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { expectStarted } from './lib/receivers.mjs';
 import { revealBrowseRow } from '../../../_lib/mediaBrowseScroll.mjs';
 import { resetHouseholdAt } from './lib/household.mjs';
+import { aimAt } from './lib/aim.mjs';
+import { playResult, playResultHere } from './lib/search.mjs';
 test.beforeEach(async ({ request, baseURL }) => { await resetHouseholdAt(request, baseURL); });
 
 test.use({ viewport: { width: 1440, height: 900 }, trace: 'retain-on-failure' });
@@ -30,22 +33,17 @@ async function prepareQueuedArrival({ context, sender }) {
   // virtual receiver is aimed; the test never seeds app storage.
   const search = sender.getByRole('textbox', { name: 'Search media…' });
   await search.fill('arrival');
-  await sender.getByTestId('combobox-option-plex:55854').click();
+  await playResultHere(sender, sender.getByTestId('combobox-option-plex:55854'));
   const localVideo = sender.locator('.video-player video');
   await expect(localVideo).toBeVisible({ timeout: 60000 });
   await expect.poll(() => localVideo.evaluate(video => video.readyState >= 2 && video.currentTime > 0), { timeout: 30000 })
     .toBe(true);
 
-  await expect(sender.getByTestId('cast-target-chip')).toBeVisible({ timeout: 30000 });
-  await sender.getByTestId('cast-target-chip').click();
-  await expect(sender.getByTestId('cast-target-checkbox-acceptance-media')).toBeVisible();
-  await sender.getByTestId('cast-target-checkbox-acceptance-media').check();
-  await sender.getByTestId('cast-target-chip').click();
-  await expect(sender.getByTestId('cast-popover')).toBeHidden();
+  await aimAt(sender, 'acceptance-media');
 
   // Seed the actual receiver with Arrival plus the queued Disclosure tail.
   await search.fill('arrival');
-  await sender.getByTestId('combobox-option-plex:55854').click();
+  await playResult(sender, sender.getByTestId('combobox-option-plex:55854'));
   await expect.poll(() => loads.length, { timeout: 10000 }).toBe(1);
   const native = receiver.locator('.video-player video');
   await expect(native).toBeVisible({ timeout: 60000 });
@@ -75,31 +73,28 @@ async function openPlayNowEntry(sender, entry) {
     await expect(sender.getByTestId('browse-view')).toBeVisible();
     await sender.getByTestId('browse-open-plex:library/sections/6/all').click();
     await expect(await revealBrowseRow(sender, 'browse-row-plex:55854')).toBeVisible({ timeout: 30000 });
-    await sender.getByTestId('result-play-now-plex:55854').click();
-  } else if (entry === 'Detail') {
-    await sender.getByTestId('app-nav-browse').click();
-    await expect(sender.getByTestId('browse-view')).toBeVisible();
-    await sender.getByTestId('browse-open-plex:').click();
-    await sender.getByTestId('browse-open-plex:library/sections/6/all').click();
-    await revealBrowseRow(sender, 'browse-row-plex:55854');
-    await sender.getByTestId('browse-detail-plex:55854').click();
-    await expect(sender.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
-    await sender.getByTestId('detail-play-now').click();
+    // Arrival is already on the screen, so its row reads "On Acceptance receiver"
+    // (pause/resume) instead of ▶: Play Now is in the row's ⋯ menu.
+    await sender.getByTestId('result-more-plex:55854').click();
+    await sender.getByTestId('result-action-playNow-plex:55854').click();
   } else {
     // Home's Recent is the household's list, answered by the seeded household
     // backend of the acceptance server (Arrival is in the seed). The tap is real.
     await sender.getByTestId('app-nav-browse').click();
     await sender.getByTestId('app-nav-home').click();
     await expect(sender.getByTestId('home-tile-recent-plex:55854')).toBeVisible({ timeout: 10000 });
-    await sender.getByTestId('home-tile-recent-plex:55854-picture').click();
+    // Arrival is already on the screen, so the tile's disc pauses it ("On
+    // <screen>"); a fresh start is the tile's ⋯ Play Now.
+    await sender.getByTestId('home-tile-recent-plex:55854').getByRole('button', { name: /More actions for/ }).click();
+    await sender.getByTestId('home-tile-recent-plex:55854-verb-playNow').click();
   }
 }
 
-test('Browse, Detail, and Recent Play Now each starts a fresh receiver visit and retains the queued tail', async ({ context, page: sender }) => {
-  test.setTimeout(240000);
+test('Browse and Recent Play Now each starts a fresh receiver visit and retains the queued tail; Detail offers Start over on the same visit', async ({ context, page: sender }) => {
+  test.setTimeout(300000);
   const { receiver, native, loads } = await prepareQueuedArrival({ context, sender });
 
-  for (const entry of ['Browse leaf', 'Detail', 'Recents']) {
+  for (const entry of ['Browse leaf', 'Recents']) {
     const before = await receiverState(sender);
     const beforeOwner = before.snapshot.meta.playbackOwner;
     const startTime = await native.evaluate(video => video.currentTime);
@@ -145,7 +140,36 @@ test('Browse, Detail, and Recent Play Now each starts a fresh receiver visit and
     await expect.poll(() => newNative.evaluate((video, time) => !video.paused && video.currentTime > time, nativeStart.currentTime), { timeout: 30000 })
       .toBe(true);
     expect(afterVisit.snapshot.queue.items.at(-1).queueItemId).toBe(before.snapshot.queue.items.at(-1).queueItemId);
-    await expect(sender.getByTestId(`dispatch-row-${dispatchId}`)).toContainText('Playing on Acceptance receiver', { timeout: 30000 });
+    await expectStarted(sender, { screen: 'Acceptance receiver' });
   }
+
+  // Detail: the item is already on the screen, so its PLAY is the explicit
+  // "Start over on <screen>" (spec: already playing is shown). It restarts the
+  // current visit from the beginning: a transport seek to 0, no new load, the
+  // same queue entry, the tail kept.
+  const before = await receiverState(sender);
+  const visit = before.snapshot.queue.items[before.snapshot.queue.currentIndex];
+  const video = receiver.locator('.video-player video');
+  await expect.poll(() => video.evaluate(el => !el.paused && el.currentTime > 10), { timeout: 30000 }).toBe(true);
+  const beforeLoadCount = loads.length;
+  await sender.getByTestId('app-nav-browse').click();
+  await expect(sender.getByTestId('browse-view')).toBeVisible();
+  await sender.getByTestId('browse-open-plex:').click();
+  await sender.getByTestId('browse-open-plex:library/sections/6/all').click();
+  await revealBrowseRow(sender, 'browse-row-plex:55854');
+  await sender.getByTestId('browse-open-plex:55854').click();
+  await expect(sender.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
+  const play = sender.getByTestId('detail-play-now');
+  await expect(play).toHaveText(/Start over on Acceptance receiver/);
+  const seek = sender.waitForRequest(r => r.method() === 'POST' && r.url().includes('/api/v1/device/acceptance-media/session/transport')
+    && r.postDataJSON()?.action === 'seekAbs');
+  await play.click();
+  expect((await seek).postDataJSON()).toMatchObject({ action: 'seekAbs', value: 0 });
+  await expect.poll(() => video.evaluate(el => el.currentTime < 10), { timeout: 30000 }).toBe(true);
+  await expect.poll(() => video.evaluate(el => !el.paused && el.currentTime > 1), { timeout: 30000 }).toBe(true);
+  const after = await receiverState(sender);
+  expect(after.snapshot.queue.items[after.snapshot.queue.currentIndex].queueItemId).toBe(visit.queueItemId);
+  expect(after.snapshot.queue.items.at(-1).queueItemId).toBe(before.snapshot.queue.items.at(-1).queueItemId);
+  expect(loads.length, 'Start over restarts the visit; it loads nothing').toBe(beforeLoadCount);
   await receiver.close();
 });

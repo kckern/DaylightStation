@@ -6,6 +6,11 @@ import { YamlEconomyDatastore } from "../adapters/persistence/YamlEconomyDatasto
 import { EconomyService } from "./EconomyService.mjs";
 import { EconomyConfigProjection } from '../adapters/config/EconomyConfigProjection.mjs';
 import { EntityNotFoundError, ValidationError } from '#domains/core/errors/index.mjs';
+// Cases that write or corrupt the per-user shard files directly: they test the
+// legacy file layout, which the journal-backed store replaces (its own migration
+// and store tests cover that path). EconomyService.journal.test.mjs sets the env.
+const legacyFileOnly = process.env.ECONOMY_LEDGER_UNDER_TEST === 'journal' ? it.skip : it;
+
 
 const USER = 'test-user';
 const OTHER = 'other-user';
@@ -328,7 +333,7 @@ describe('EconomyService passes: the refund window and the active limit', () => 
     expect(ledger().filter((t) => t.kind === 'earn')).toEqual([]);
     expect((await svc.getBalance(USER)).balances.silver).toBe(7);
   });
-  it('an older purchase marker without the limit expires at 30 minutes', async () => {
+  legacyFileOnly('an older purchase marker without the limit expires at 30 minutes', async () => {
     const svc = makeService();
     await fundSilver(svc, 5);
     await svc.buyPass(USER, { privilege: 'piano.games', coin: 'silver' });
@@ -366,7 +371,7 @@ describe('EconomyService.activePass', () => {
     await expect(svc.buyPass(USER, { privilege: 'piano.games', coin: 'silver' }))
       .resolves.toMatchObject({ pass: { passId: `pass:${USER}:2026-10-21` } });
   });
-  it('a corrupt shard today: passesToday throws CORRUPT_LEDGER; activePass fails closed (null) and logs it', async () => {
+  legacyFileOnly('a corrupt shard today: passesToday throws CORRUPT_LEDGER; activePass fails closed (null) and logs it', async () => {
     const logger = quiet();
     const svc = makeService({ logger });
     await fundSilver(svc, 5);
@@ -377,7 +382,7 @@ describe('EconomyService.activePass', () => {
     expect(await svc.activePass(USER, { privilege: 'piano.games' })).toBeNull();
     expect(logger.warn).toHaveBeenCalledWith('economy.pass.ledger-unreadable', expect.objectContaining({ learnerId: USER, studyDay: DAY }));
   });
-  it('a used pass never reads active again: purchase in shard D, consume in D+1, D+1 corrupt', async () => {
+  legacyFileOnly('a used pass never reads active again: purchase in shard D, consume in D+1, D+1 corrupt', async () => {
     const svc = makeService();
     await fundSilver(svc, 5);
     at('2026-10-20T23:50:00.000Z');

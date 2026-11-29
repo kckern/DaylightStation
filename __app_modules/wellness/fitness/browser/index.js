@@ -20,6 +20,7 @@ import * as DancePartyWidget from "./widgets/DancePartyWidget/index.jsx";
 import * as FingerprintManager from "./widgets/FingerprintManager/index.jsx";
 import * as EmulatorGame from "./widgets/EmulatorGame/index.jsx";
 import * as FitnessInstruction from "./widgets/FitnessInstruction/index.jsx";
+import * as Bank from "./widgets/Bank/index.jsx";
 
 // Maps new fitness: registry keys to module definitions
 const REGISTRY_KEYS = {
@@ -40,6 +41,7 @@ const REGISTRY_KEYS = {
   'fitness:fingerprint-manager': FingerprintManager,
   'fitness:emulator': EmulatorGame,
   'fitness:instruction': FitnessInstruction,
+  'fitness:bank': Bank,
 };
 
 // Maps old manifest IDs to new registry keys
@@ -61,6 +63,7 @@ const LEGACY_ID_MAP = {
   'fingerprint_manager': 'fitness:fingerprint-manager',
   'emulator': 'fitness:emulator',
   'fitness_instruction': 'fitness:instruction',
+  'bank': 'fitness:bank',
 };
 
 // Register all modules into the unified widget registry

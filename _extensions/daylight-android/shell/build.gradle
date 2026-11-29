@@ -8,12 +8,14 @@ def tokens = net.kckern.daylight.build.ControlTokens.load(tokensPath ? new File(
 
 android {
     namespace 'net.kckern.daylight.shell'
-    compileSdk 33
+    compileSdk rootProject.ext.compileSdk
     // Without an NDK the packaging step cannot strip a capability's native libraries and
     // ships them with debug symbols, several times their size. Only used when a device has ABIs.
     ndkVersion rootProject.ext.ndkVersion
 
     defaultConfig { minSdk 26 }
+    // The flavors below write BuildConfig fields; AGP 8 generates BuildConfig only when asked.
+    buildFeatures { buildConfig true }
 
     flavorDimensions 'device'
     productFlavors {
@@ -26,6 +28,9 @@ android {
                 versionCode d.shellVersionCode
                 versionName d.shellVersionName
                 buildConfigField 'String', 'DEVICE_ID', "\"${d.id}\""
+                // The name Android shows for the app (launcher, Settings, share sheet, the car,
+                // the notification group): the device file's label:, default "Home" (D16).
+                manifestPlaceholders.appLabel = d.label
                 buildConfigField 'int', 'LIFELINE_PORT', "${d.lifelinePort}"
                 // lan, loopback or none: where the lifeline listens, if anywhere. The payload reads the same
                 // value from its generated DeviceConfig for the control server.
@@ -37,6 +42,15 @@ android {
                 // A device that listens nowhere (control.bind none) gets no token compiled in:
                 // an APK can be read by every app on the device it is installed on.
                 buildConfigField 'String', 'CONTROL_TOKEN', "\"${d.controlBind == 'none' ? '' : tokens.tokenFor(d.id)}\""
+                // The inbox token (the backend's command inbox, polled by a phone): the same
+                // per-device token, compiled in only for a device without a control API. It is
+                // readable by apps on the device itself and grants only this device's inbox:
+                // its Play-on and Keep commands, never a control API.
+                // -PemulatorInbox: a build for an emulator carries the '<id>-emulator' token
+                // (its own entry in the tokens file), never the device's own.
+                def inboxId = project.hasProperty('emulatorInbox') ? "${d.id}-emulator" : d.id
+                buildConfigField 'String', 'INBOX_TOKEN', "\"${d.controlBind == 'none' && tokens.has(inboxId) ? tokens.tokenFor(inboxId) : ''}\""
+                buildConfigField 'boolean', 'INBOX_EMULATOR', "${project.hasProperty('emulatorInbox')}"
                 if (!d.abis.isEmpty()) ndk { abiFilters(*d.abis) }
             }
         }
@@ -108,19 +122,53 @@ catalog.devices().each { d ->
     tasks.matching { it.name ==~ "process${d.id.capitalize()}(Debug|Release)(Main)?Manifest" }.all { it.dependsOn gen }
 }
 
+// Each device's theme: block as resources in its flavor source set, where they outrank
+// shell-kit's default tokens (buildSrc ThemeSource; the defaults are shell-kit res/values
+// and res/values-night). A device with no block gets empty files: the defaults stand.
+catalog.devices().each { d ->
+    def dir = new File(buildDir, "generated/theme/${d.id}")
+    def files = net.kckern.daylight.build.ThemeSource.render(d.theme)
+    def gen = tasks.create("generate${d.id.capitalize()}Theme") {
+        inputs.property('files', files.toString())
+        outputs.dir dir
+        doLast {
+            files.each { path, xml ->
+                def f = new File(dir, path)
+                f.parentFile.mkdirs()
+                f.setText(xml, 'UTF-8')
+            }
+        }
+    }
+    android.sourceSets.getByName(d.id).res.srcDir dir
+    // Every task of the device's variants that reads resource directories (merge, package,
+    // mapSourceSetPaths, extractDeepLinks, lint, ...) must depend on it: Gradle 8 fails a task
+    // that reads another's output undeclared. The task is a few small writes, so all of them.
+    tasks.matching { it.name.contains(d.id.capitalize()) && it.name != gen.name }.all { it.dependsOn gen }
+}
+
 // The build-level check of what installing would do to a device: each device's MERGED
 // manifest (the one in its APK) is read back and held to MergedManifestCheck's rules.
 // Part of `check`, so `./gradlew build` fails on a manifest that adds a home candidate.
+// The merged manifest comes from the variant API (MERGED_MANIFEST), which carries the task
+// dependency and the file's real location (AGP 8 moved it under processXDebugManifest/).
+def mergedManifests = [:]
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { v ->
+        mergedManifests[v.flavorName] = v.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
+    }
+}
 def mergedManifestChecks = catalog.devices().collect { d ->
     def cap = d.id.capitalize()
     tasks.register("check${cap}MergedManifest") {
         group = 'verification'
         description = "Checks the merged manifest of the ${d.id} debug APK."
+        // Read lazily: the variant callback that fills mergedManifests runs after this task
+        // may have been configured.
         dependsOn "process${cap}DebugManifest"
-        def merged = new File(buildDir, "intermediates/merged_manifests/${d.id}Debug/AndroidManifest.xml")
-        inputs.file(merged)
+        inputs.files(providers.provider { mergedManifests[d.id]?.get() })
         outputs.upToDateWhen { false }
         doLast {
+            def merged = mergedManifests[d.id].get().asFile
             if (!merged.isFile()) throw new GradleException("no merged manifest at ${merged}")
             // A device with control.bind none is also held to its exact list of permissions
             // and exported components; every device to the backup rules.

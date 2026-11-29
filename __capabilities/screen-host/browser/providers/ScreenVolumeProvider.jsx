@@ -3,7 +3,7 @@ import {
   ScreenVolumeContext,
   _publishMasterState,
 } from '../../../../frontend/src/lib/volume/ScreenVolumeContext.js';
-import { volumeCurve } from './volumeCurve.js';
+import { volumeCurve, decibelGain } from './volumeCurve.js';
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 
 const clamp = (n) => {
@@ -42,6 +42,7 @@ export function ScreenVolumeProvider({
   outputCeiling = 1,
   curveExponent = 1,
   curve = null,
+  rangeDb = null,
   fixed = false,
 }) {
   // Fixed mode (e.g. living-room TV where hardware controls volume):
@@ -72,9 +73,12 @@ export function ScreenVolumeProvider({
   // back to (master ** curveExponent): curveExponent=2 is a perceptual curve,
   // curveExponent=1 is plain linear. Either way × outputCeiling caps the max
   // amplitude. master remains the user-facing level (HUD, persistence, mute).
-  const shaped = curve
-    ? volumeCurve(master, curve)
-    : Math.pow(master, curveExponent);
+  // `rangeDb` (a decibel dial: every step the same loudness change) wins over both.
+  const shaped = Number(rangeDb) > 0
+    ? decibelGain(master, rangeDb)
+    : curve
+      ? volumeCurve(master, curve)
+      : Math.pow(master, curveExponent);
   const effectiveMaster = shaped * clamp(outputCeiling) * fade;
 
   // Mirror state into module scope for non-React consumers (sound effects, etc).

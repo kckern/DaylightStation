@@ -5,12 +5,12 @@
  * No Plex credential is loaded: the existing Plex passthrough supplies auth.
  */
 import express from 'express';
-import { build, createServer, preview } from 'vite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { getAppPort } from './configHelper.mjs';
 import { PlexAdapter } from "../../__capabilities/content-catalog/server/adapters/providers/plex/PlexAdapter.mjs";
 import { HttpClient } from '../../__backend/src/0_system/services/HttpClient.mjs';
@@ -25,6 +25,14 @@ import { createAcceptancePlaybackRead } from './media-redesign-playback-read.mjs
 import { createMediaOrdinaryDeviceFixture } from './media-ordinary-device-fixture.mjs';
 import { createAllowlistedCatalog, seedAllowlist } from './media-household-fixture.mjs';
 import { RegistryContentCatalogGateway } from "../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs";
+
+// Vite comes from the FRONTEND's install (the version frontend/vite.config.js
+// is written for), never from whatever the root node_modules happens to hold:
+// a hoisted Vite 8 (Rolldown) there fails the dep scan on @mediapipe/pose
+// ("Pose" is not exported) where the frontend's Vite 6 builds it fine.
+const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url));
+const vitePackageDir = path.dirname(frontendRequire.resolve('vite/package.json'));
+const { build, createServer, preview } = await import(pathToFileURL(path.join(vitePackageDir, 'dist/node/index.js')).href);
 
 const upstream = `http://127.0.0.1:${getAppPort()}`;
 const logger = createLogger({ app: 'media-redesign-acceptance' });
@@ -188,10 +196,14 @@ app.use('/api/v1/play', createPlayRouter({
 // as well as its runtime test selector; titles alone are not stable identity.
 // 266151/266152: two adjacent short episodes (Bluey S1E2/E3) for the screen
 // next-episode countdown and end-of-queue journeys.
-// 665638/665639: two adjacent episodes of one show with many subtitle streams
-// (3 Body Problem S1E1/E2) for the subtitles/audio language journey;
-// 703558: a film with three audio languages (French, Turkish, English).
-export const BRANCH_ALLOWED_TITLES = ['55854', '697368', '675677', '584614', '266151', '266152', '665638', '665639', '703558'];
+// 374045/374046: two adjacent episodes of one show with many subtitle streams
+// (Maid S1E1/E2) for the subtitles journey; 665638/665639 (3 Body Problem
+// S1E1/E2) stay queueable titles in the steer journey;
+// 703558: a film with three audio languages (French, Turkish, English);
+// 592905–592910: the six tracks of the album "Baby Joy Joy" (plex:592904), the
+// whole-collection journeys' collection, so a collection start can play.
+export const BRANCH_ALLOWED_TITLES = ['55854', '697368', '675677', '584614', '266151', '266152', '374045', '374046', '665638', '665639', '703558',
+  '592905', '592906', '592907', '592908', '592909', '592910'];
 
 // A photo slideshow for the music-behind journey (RQ-PLAY-12): three
 // public-domain paintings from the household art collection, served as an
@@ -442,6 +454,13 @@ export function createAcceptancePreviewPlugin({ app, allowedTitles, policy, sour
     const path = new URL(req.url, upstream).pathname;
     if (req.method === 'POST' && path === '/api/v1/media-source/check') {
       return answerMediaSourceCheck(req, res, { allowedTitles, upstream, probeFetch: sourceProbeFetch });
+    }
+    // Supervision (parental access) is off for the acceptance household: the
+    // app's SupervisionHost waits on this before it draws anything, and the
+    // allowlist below would refuse it, parking every journey on "Checking access…".
+    if (req.method === 'GET' && path === '/api/v1/supervision/bootstrap') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ enabled: false }));
     }
     if (req.method === 'GET' && serveSlideshowFixture(path, res)) return;
     if (req.method === 'GET' && serveLiveFixture(path, req, res)) return;

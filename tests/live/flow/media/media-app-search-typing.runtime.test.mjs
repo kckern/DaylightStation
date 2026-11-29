@@ -12,6 +12,19 @@ test.describe('MediaApp — typing in search while playback is active', () => {
     await markFirstUseDone(page);
   });
 
+  // 2026-11-28: a state update in the box wrapper's CAPTURE phase (the pasted
+  // link lookup) re-rendered the controlled box with its old value before its
+  // onChange ran, so React dropped the key: "silly symphony" typed left "l".
+  // Only real key events show it (jsdom's act() batching hides it).
+  test('every typed letter stays in the idle desktop box', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/media');
+    const input = page.getByRole('textbox', { name: 'Search media…' });
+    await input.click();
+    await input.pressSequentially('silly symphony', { delay: 40 });
+    await expect(input).toHaveValue('silly symphony');
+  });
+
   test('Backspace and Space edit the query instead of driving the player', async ({ page }) => {
     await page.goto('/media');
 

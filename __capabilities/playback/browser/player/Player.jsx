@@ -3,6 +3,7 @@ import { createRecoveryIdentity, recoverySessionKey, sameRecoveryTarget } from '
 import { getRecoveryLedger } from './lib/recoveryLedger.js';
 import { createContentTimeline, toContentSeconds, readContentPosition, validateMovieCompletion } from './lib/recovery/contentTimeline.js';
 import { normalizePlaybackQuality, withPlaybackQuality, playbackQualityChange, supportsPlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
+import { shareFromParams, withItemShares, itemShare } from '@shared-contracts/media/shareRef.mjs';
 import React, { useRef, useCallback, useState, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle } from 'react';
 import PropTypes from 'prop-types';
 import './styles/Player.scss';
@@ -10,7 +11,9 @@ import { useQueueController } from './hooks/useQueueController.js';
 import { SinglePlayer } from './components/SinglePlayer.jsx';
 import { AudioLayer } from './components/AudioLayer.jsx';
 import { AmbientLayer } from './components/AmbientLayer.jsx';
-import { HeldPlaybackQualityDialog } from './components/HeldPlaybackQualityDialog.jsx';
+import { usePlaybackSurface } from './PlaybackSurfaceContext.js';
+import { useAudioLeveling } from './hooks/useAudioLeveling.js';
+import { useAutoHeldRecovery } from './hooks/useAutoHeldRecovery.js';
 import { PlayerOverlayLoading } from './components/PlayerOverlayLoading.jsx';
 import { holdsAfterGaveUp } from './lib/sourceAvailability.js';
 import { useSourceWaitSkipKeys, playerIsHitTarget } from "../player-support/useSourceWaitSkipKeys.js";
@@ -35,17 +38,23 @@ import { changedKeyComponent } from './lib/keyChange.js';
 import { createIdentityChurnCounter } from './lib/identityChurn.js';
 import { getLogger } from '../../../../frontend/src/lib/logging/Logger.js';
 import { OnDeckCard } from './components/OnDeckCard.jsx';
+import { advanceSteps } from './advanceSteps.js';
 import { getPlayerQueueOpRegistry } from './lib/queueOpRegistry.js';
 import { getNaturalEndPolicy } from './lib/naturalEndPolicy.js';
 import { AuxiliaryPlayerContext } from './lib/auxiliaryPlayerContext.js';
 import { getTrackOwner, hasTrackOwners, subscribeTrackOwners } from './lib/trackPolicy.js';
 import { trackEngineFor } from './lib/engineTracks.js';
-import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection } from './lib/playerTracks.js';
+import { applyRememberedTracks, trackStateFor, checkSelection, rememberSelection, sidecarFor } from './lib/playerTracks.js';
+import { subtitleDelivery } from '@shared-contracts/media/subtitles.mjs';
+import { isPlaybackRate } from '@shared-contracts/media/commands.mjs';
+import { SubtitleOverlay } from './components/SubtitleOverlay.jsx';
 import { usePlayerConfig } from './hooks/usePlayerConfig.js';
+import { useQualityLadder } from './hooks/useQualityLadder.js';
 import { REVIEW_ACTIVE } from "../player-support/reviewParams.js";
 import { DaylightAPI } from '../../../../frontend/src/lib/api.mjs';
 import { seekToLiveEdge } from "../media/liveEdge.js";
 import { problemClearedByPlaying } from './lib/lastProblem.js';
+import { queueStartIndex } from './lib/queueStart.js';
 import { getActionBus } from "../../../../frontend/src/lib/input/ActionBus.js";
 import {
   hasNativePlaybackRenderer,
@@ -100,6 +109,11 @@ const prepareRendererBoundaryOperation = (request = {}) => {
 const SHADER_ALIASES = { dark: 'blackout', minimal: 'focused', regular: 'default', screensaver: 'focused' };
 const PLAYBACK_START_QUEUE_OPS = ['play-now', 'play-next'];
 
+// A held film that plays this many seconds forward on its own clears its hold;
+// a larger jump between samples is a seek landing, not playback.
+const HELD_PROGRESS_CLEAR_SEC = 3;
+const HELD_PROGRESS_JUMP_SEC = 30;
+
 async function resolveQueueCommand(contentId, { clearRest, quality, signal }) {
   if (clearRest) {
     try {
@@ -108,7 +122,8 @@ async function resolveQueueCommand(contentId, { clearRest, quality, signal }) {
       if (Array.isArray(queue?.items) && queue.items.length > 0) {
         const items = queue.items.map(item => item.format === 'audio' || item.mediaType === 'audio'
           ? item : withPlaybackQuality(item, quality));
-        return { queue: { items, audio: queue.audio || null } };
+        // startIndex: an ordered work (a book) keeps its order and starts there.
+        return { queue: { items, audio: queue.audio || null, startIndex: queueStartIndex(queue, items.length) } };
       }
     } catch {
       // Leaf content may not expose a collection endpoint.
@@ -210,6 +225,9 @@ const Player = forwardRef(function Player(props, ref) {
   const issuedOwnerRevisionsRef = useRef({ playbackRevision: 0, queueRevision: 0 });
   const itemActionStopRevisionRef = useRef(0);
   const ownerStoppedRef = useRef(false);
+  // Where a seek put a STOPPED item's playhead: Play's fresh visit starts there
+  // (a Stop leaves the item in place at its start; a seek moves it).
+  const stoppedSeekRef = useRef(null);
   const pendingQueueLookupsRef = useRef(new Map());
   const retireQueueLookups = useCallback((ops) => {
     const lookups = pendingQueueLookupsRef.current;
@@ -348,7 +366,9 @@ const Player = forwardRef(function Player(props, ref) {
     if (typeof gate === 'function') { gate(run); return undefined; }
     return run();
   }, [rawAdvance, beginRecoveryVisit]);
-  const { onDeck: onDeckCfg } = usePlayerConfig();
+  const { onDeck: onDeckCfg, adaptiveQuality } = usePlayerConfig();
+  const ladderSeekRef = useRef(null);
+  const ladderDeliveryRef = useRef(null);
 
   const hasNextQueueItem = useMemo(() => (
     isQueue
@@ -489,6 +509,7 @@ const Player = forwardRef(function Player(props, ref) {
     if (activeSource || queueSnapshot.items.length > 0) return;
     const timeout = setTimeout(() => {
       playbackLog('player-no-source-timeout', {
+        reason: 'no-playable-source-within-30s',
         isQueue,
         queueLength: playQueue?.length ?? 0,
         hasPlay: !!play,
@@ -561,7 +582,22 @@ const Player = forwardRef(function Player(props, ref) {
     ? String(singlePlayerProps.contentId)
     : resolveContentId(singlePlayerProps);
 
-  const [resolvedMeta, setResolvedMeta] = useState(null);
+  // The renderer's resolved meta (the /play answer) belongs to ONE item. It is
+  // held with the item it was resolved for and read only while that item is
+  // current: the reset effect below clears it after commit, but the first render
+  // of a new item runs before that, and anything it seeds from the meta then is
+  // the outgoing item's. On 2026-11-28 that seeded the new item's seek intent
+  // with the previous film's resume (257 s), so a film starting from the top
+  // was taken for a resume and its intro (the provenance scene) never showed.
+  const resolvedMetaOwner = `${currentMediaGuid ?? ''}|${requestedRendererContentId ?? ''}`;
+  const [resolvedMetaState, setResolvedMetaState] = useState(null);
+  const resolvedMeta = resolvedMetaState && resolvedMetaState.owner === resolvedMetaOwner
+    ? resolvedMetaState.meta : null;
+  const resolvedMetaOwnerRef = useRef(resolvedMetaOwner);
+  resolvedMetaOwnerRef.current = resolvedMetaOwner;
+  const setResolvedMeta = useCallback((meta) => {
+    setResolvedMetaState(meta ? { owner: resolvedMetaOwnerRef.current, meta } : null);
+  }, []);
   const [mediaAccess, setMediaAccess] = useState(() => createDefaultMediaAccess());
   const [playbackMetrics, setPlaybackMetrics] = useState(() => createDefaultPlaybackMetrics());
   const [remountState, setRemountState] = useState(() => ({
@@ -937,20 +973,40 @@ const Player = forwardRef(function Player(props, ref) {
     }
     setResolvedMeta(singlePlayerProps?.qualityOverrides
       ? withPlaybackQuality(meta, singlePlayerProps.qualityOverrides) : meta);
-  }, [singlePlayerProps?.qualityOverrides]);
+  }, [singlePlayerProps?.qualityOverrides, setResolvedMeta]);
 
   // --- Subtitles and audio language (RQ-STEER-14) ---------------------------
   // Opt-in: everything below is inert unless an owner claims this Player
   // (lib/trackPolicy.js). With no owner the resolver returns the item as is.
   const appliedTracksRef = useRef(null); // { contentId, applied }
+  // What a person chose on THIS item, by stream id: { contentId, selection,
+  // burnSubtitle? }. The next resolve of that item uses it as is — the
+  // remembered preference only matches by language and name, and two tracks
+  // can share both (plex:655577: "English" PGS 1444227 and "English" SRT
+  // 1444228 — the SRT was chosen, the PGS was minted and burned).
+  const explicitTracksRef = useRef(null);
+  // A TEXT subtitle the Player draws itself (components/SubtitleOverlay.jsx):
+  // { contentId, streamId, url, label, language, codec }.
+  const [sidecarSubtitle, setSidecarSubtitle] = useState(null);
+  const sidecarSubtitleRef = useRef(null);
+  sidecarSubtitleRef.current = sidecarSubtitle;
+  const sidecarFallbackRef = useRef(new Set()); // contentId:streamId already burned after a failed sidecar
   const resolvedMetaRef = useRef(null);
   resolvedMetaRef.current = resolvedMeta;
   const resolveTracks = useCallback((info) => {
     const owner = getTrackOwner(playerInstanceId);
     if (!owner || !info) return info;
-    const out = applyRememberedTracks(info, (key) => owner.getPreference?.(key) ?? null);
-    appliedTracksRef.current = { contentId: info.id ?? info.contentId ?? null, applied: out.applied };
-    if (out.applied) playbackLog('tracks.remembered-applied', { contentId: info.id ?? null, ...out.applied }, { level: 'info' });
+    const contentId = info.id ?? info.contentId ?? null;
+    const pinned = explicitTracksRef.current;
+    if (pinned && pinned.contentId !== contentId) explicitTracksRef.current = null;
+    const explicit = pinned?.contentId === contentId ? pinned : null;
+    const out = applyRememberedTracks(info, (key) => owner.getPreference?.(key) ?? null, {
+      explicit: explicit?.selection ?? null, burnSubtitle: explicit?.burnSubtitle === true,
+    });
+    appliedTracksRef.current = { contentId, applied: out.applied };
+    setSidecarSubtitle(out.sidecar ?? null);
+    if (out.applied) playbackLog('tracks.remembered-applied', { contentId: info.id ?? null, explicit: !!explicit, ...out.applied }, { level: 'info' });
+    if (out.sidecar) playbackLog('subtitles.sidecar-chosen', { contentId, streamId: out.sidecar.streamId, codec: out.sidecar.codec, explicit: !!explicit, on: 'resolve' }, { level: 'info' });
     return out.info;
   }, [playerInstanceId]);
   const currentTrackState = useCallback(() => {
@@ -959,8 +1015,8 @@ const Player = forwardRef(function Player(props, ref) {
     const applied = appliedTracksRef.current?.contentId === contentId ? appliedTracksRef.current.applied : null;
     let engine = null;
     try { engine = trackEngineFor(mediaAccessRef.current?.getTrackEngine?.() ?? null); } catch { engine = null; }
-    return { state: trackStateFor(resolvedMeta, { applied, engine }), engine };
-  }, [resolvedMeta]);
+    return { state: trackStateFor(resolvedMeta, { applied, engine, sidecar: sidecarSubtitle }), engine };
+  }, [resolvedMeta, sidecarSubtitle]);
   const lastPublishedTracksRef = useRef(null);
   useEffect(() => {
     // The owner may bind this Player after it mounts (the screen registers its
@@ -991,6 +1047,8 @@ const Player = forwardRef(function Player(props, ref) {
     if (!observation || !sameRecoveryTarget(observation.target, recoveryIdentity.getTarget())) return;
     getLogger().sampled('playback.delivery-observation', deliveryObservationSummary(observation),
       { maxPerMinute: 12, aggregate: true });
+    // The quality ladder reads fragment timing to tell encoder from link.
+    ladderDeliveryRef.current?.(observation);
     props.onDeliveryObservation?.(observation);
   }, [recoveryIdentity, props.onDeliveryObservation]);
 
@@ -1792,7 +1850,7 @@ const Player = forwardRef(function Player(props, ref) {
   // RELY.5a/AC4: what this Player last gave up on (and what plays instead),
   // published in the screen's session snapshot so whoever sent or steered this
   // screen can be told. A record, not a live state: it carries its own time.
-  // The item a screen is HOLDING after the maximum wait (Tap to Retry + Skip).
+  // The item a screen is HOLDING after the maximum wait (the held card).
   const [refusalHeldGuid, setRefusalHeldGuid] = useState(null);
   const finiteVideo = (effectiveMeta?.mediaType === 'video'
     || ['video', 'hls_video', 'dash_video'].includes(effectiveMeta?.format))
@@ -1801,6 +1859,25 @@ const Player = forwardRef(function Player(props, ref) {
   useEffect(() => {
     if (heldFailure && heldFailure.target.visitId !== recoveryIdentity.getTarget().visitId) setHeldFailure(null);
   }, [heldFailure, recoveryIdentity, recoveryIdentity.getTarget()]);
+  // A held film that plays on its own is no longer held. 2026-11-28 09:51
+  // office: the jolt ladder gave up 6 ms before its remount's stream arrived
+  // (Plex took 13.9 s to decide); the film then played for minutes behind
+  // "The video stopped loading". Only continuous forward playback counts: a
+  // pause, a step back or a jump (a seek landing) restarts the measure.
+  const heldProgressRef = useRef(null);
+  useEffect(() => {
+    if (!heldFailure) { heldProgressRef.current = null; return; }
+    const seconds = Number(playbackMetrics.seconds);
+    if (!Number.isFinite(seconds) || playbackMetrics.isPaused) { heldProgressRef.current = null; return; }
+    const base = heldProgressRef.current;
+    if (base == null || seconds < base || seconds - base > HELD_PROGRESS_JUMP_SEC) { heldProgressRef.current = seconds; return; }
+    if (seconds - base < HELD_PROGRESS_CLEAR_SEC) return;
+    playbackLog('held-cleared-by-playback', { reason: heldFailure.reason ?? null, from: base, at: seconds }, { level: 'info' });
+    heldProgressRef.current = null;
+    lastProblemRef.current = null;
+    setHeldFailure(null);
+    setRefusalHeldGuid(null);
+  }, [heldFailure, playbackMetrics.seconds, playbackMetrics.isPaused]);
   // A phone steering this screen must be able to see it is PARKED on a refused
   // video (the `waiting` problem kind Media already labels), not just silent.
   const publishHeldProblem = useCallback((reason) => {
@@ -1821,7 +1898,7 @@ const Player = forwardRef(function Player(props, ref) {
   }, [currentMediaGuid, refusalHeldGuid]);
   const handleResilienceExhausted = useCallback(({ reason, attempts, waitKey: exhaustedWaitKey }) => {
     // A screen never gives a refused video up to its queue, even after the
-    // maximum wait: it stays on "Tap to Retry" (and Skip) until someone decides.
+    // maximum wait: it stays on the held card until someone decides.
     if (finiteVideo || reason === 'early-eof' || reason === 'timeline-unverified' || holdsAfterGaveUp({ reason, hold: holdRefusals })) {
       playbackLog('resilience-exhausted-hold', {
         reason, attempts, ...describeWaitKey(exhaustedWaitKey), action: 'hold', queueRemaining: playQueue?.length ?? 0,
@@ -1870,6 +1947,49 @@ const Player = forwardRef(function Player(props, ref) {
     }
   }, [isQueue, hasNextQueueItem, advance, clear, playQueue, onResilienceEvent, effectiveMeta, currentMediaGuid, holdRefusals, publishHeldProblem, finiteVideo, recoveryIdentity]);
 
+  // The installed intro holding this title's play request (a shared video
+  // still being fetched: SinglePlayer onRequestHold). The session bridge reads
+  // it through getRequestHold, and no startup deadline runs while it holds:
+  // nothing was asked to play yet, so a reload would only restart the intro.
+  // A hold belongs to the item it was made for: once the queue moves on
+  // (a keyed remount), a hold the outgoing SinglePlayer never withdrew holds
+  // nothing, so neither the published hold nor the deadline gate keep it.
+  const requestHoldRef = useRef(null);
+  const requestedContentIdRef = useRef(requestedRendererContentId);
+  requestedContentIdRef.current = requestedRendererContentId;
+  const [requestHold, setRequestHold] = useState(null);
+  const requestHeld = Boolean(requestHold && requestHold.contentId === requestedRendererContentId);
+  const readRequestHold = () => {
+    const hold = requestHoldRef.current;
+    return hold && hold.contentId === requestedContentIdRef.current ? { ...hold } : null;
+  };
+  const handleRequestHold = useCallback((hold) => {
+    const prev = requestHoldRef.current;
+    const next = hold && typeof hold === 'object' ? { ...hold } : null;
+    requestHoldRef.current = next;
+    setRequestHold(next);
+    if (Boolean(prev) !== Boolean(next)) {
+      playbackLog(next ? 'request-hold.start' : 'request-hold.end', {
+        contentId: next?.contentId ?? prev?.contentId ?? null,
+        kind: next?.kind ?? prev?.kind ?? null,
+        state: next?.state ?? prev?.state ?? null,
+      }, { level: 'info' });
+    }
+  }, []);
+
+  // The installed intro's frame saying the playing source stands in for a
+  // better one being prepared (SinglePlayer onProvisional: a shared video on
+  // its stream while the file is fetched). Published like the hold
+  // (getProvisional), and only for the item it was made for.
+  const provisionalRef = useRef(null);
+  const readProvisional = () => {
+    const p = provisionalRef.current;
+    return p && p.contentId === requestedContentIdRef.current ? { ...p } : null;
+  };
+  const handleProvisional = useCallback((p) => {
+    provisionalRef.current = p && typeof p === 'object' ? { ...p } : null;
+  }, []);
+
   // Self-contained formats (titlecard, etc.) have no media element —
   // suppress the resilience overlay which would never exit startup.
   const isSelfContainedFormat = effectiveMeta?.format === 'titlecard';
@@ -1907,6 +2027,7 @@ const Player = forwardRef(function Player(props, ref) {
     externalStalled: effectiveMeta ? playbackMetrics.stalled : null,
     // Self-contained formats (titlecard) have no media element — disable resilience monitoring
     held: heldForCurrentVisit,
+    requestHeld,
     disabled: isSelfContainedFormat
   });
 
@@ -2232,11 +2353,14 @@ const Player = forwardRef(function Player(props, ref) {
     && (!overlayProps?.pauseOverlayActive || overlayProps?.stalled === true || heldForCurrentVisit);
   const skipPillShowingRef = useRef(false);
   skipPillShowingRef.current = skipPillShowing;
+  // Skip keys act only when something comes next: on the last item a skip is
+  // just an exit, and every host already has one (Back, ✕, keypad 4).
+  const skipHasNextRef = useRef(false);
   const playerShellRef = useRef(null);
   // The sleep shader sets pointer-events on while a screen sleeps; a Player
   // underneath must not eat the wake key (OK) meant for the screen.
   const canConsumeSkipKey = useCallback(() => {
-    if (!skipPillShowingRef.current) return false;
+    if (!skipPillShowingRef.current || !skipHasNextRef.current) return false;
     return playerIsHitTarget(playerShellRef.current);
   }, []);
   useSourceWaitSkipKeys({
@@ -2367,6 +2491,7 @@ const Player = forwardRef(function Player(props, ref) {
     issueOwnerRevision({ playback: true });
     cancelPendingRendererOperation('stop');
     ownerStoppedRef.current = true;
+    stoppedSeekRef.current = null;
     const el = _getMediaElFallback();
     try { el?.pause?.(); } catch { /* best-effort native Stop */ }
     try { if (el) el.currentTime = 0; } catch { /* non-seekable source */ }
@@ -2392,10 +2517,14 @@ const Player = forwardRef(function Player(props, ref) {
       // A new visit commits a fresh native binding. Retired callbacks remain
       // tied to the stopped visit instead of inheriting this Play's target.
       const observerIds = [...mountedOperationObserversRef.current.keys()];
+      // A seek made while stopped (a Remote moving the playhead, then Play)
+      // is where this visit starts; otherwise the item's start.
+      const seekedTo = stoppedSeekRef.current;
+      stoppedSeekRef.current = null;
       return beginRendererBoundary({
         operationId: `owner-restart-${++rendererOperationSequenceRef.current}`,
         expectedContentId: mountedMediaRegistrationRef.current.resolvedContentId ?? completionAssetId,
-        targetSeconds: effectiveMeta?.segment?.start ?? 0,
+        targetSeconds: Number.isFinite(seekedTo) ? seekedTo : (effectiveMeta?.segment?.start ?? 0),
         autoplay: true,
         requiredObserverIds: observerIds,
         requireObserver: observerIds.length > 0,
@@ -2420,7 +2549,12 @@ const Player = forwardRef(function Player(props, ref) {
     );
   }, [issueOwnerRevision, withTransport, acceptRecoveryIntent]);
 
+  // While a video is HELD (recovery stopped), play/pause means "try again":
+  // the element has nothing to play, and the office keypad has no other way
+  // to say it (heldRecoveryModel names this key).
+  const heldRetryRef = useRef(null);
   const toggleOwner = useCallback(() => {
+    if (heldRetryRef.current?.()) return true;
     acceptRecoveryIntent('play');
     ownerStoppedRef.current = false;
     issueOwnerRevision({ playback: true });
@@ -2435,10 +2569,13 @@ const Player = forwardRef(function Player(props, ref) {
   }, [issueOwnerRevision, withTransport, acceptRecoveryIntent]);
 
   const seekOwner = useCallback((seconds) => {
+    // A person's seek: its first stalls are startup, not a delivery deficit.
+    ladderSeekRef.current?.('user');
     if (!Number.isFinite(seconds)) return false;
     acceptRecoveryIntent('seek');
     // Seeking away from a completed end makes the next end a new completion.
     completedMediaKeyRef.current = null;
+    if (ownerStoppedRef.current) stoppedSeekRef.current = seconds;
     withTransport(
       (api) => api.seek?.(seconds),
       () => { const el = _getMediaElFallback(); if (el) el.currentTime = seconds; },
@@ -2467,7 +2604,11 @@ const Player = forwardRef(function Player(props, ref) {
     if (!prepared.valid) return { ok: false, code: 'INVALID_SNAPSHOT', errors: prepared.errors };
     const adopted = prepared.snapshot;
     const adoptedCurrent = adopted.queue.items[adopted.queue.currentIndex] ?? null;
-    const boundaryRequest = adoptedCurrent?.contentId == null ? null : {
+    // A live item has no position to carry (a move, a restore): it mounts at
+    // its live edge, with no renderer boundary or start seek, as a local
+    // adoption does (PlayerBridge). The boundary refuses live by design.
+    const adoptsLive = adoptedCurrent?.isLive === true || adopted.currentItem?.isLive === true;
+    const boundaryRequest = adoptedCurrent?.contentId == null || adoptsLive ? null : {
       operationId: options.operationId ?? options.transferId,
       expectedContentId: adoptedCurrent.contentId,
       targetSeconds: adopted.position,
@@ -2492,7 +2633,8 @@ const Player = forwardRef(function Player(props, ref) {
     else ownerStoppedRef.current = false;
     adoptQueueSnapshot(adopted);
     setQueueHasAdvanced(true);
-    setTargetTimeSeconds(adopted.position);
+    setTargetTimeSeconds(adoptsLive ? null : adopted.position);
+    if (adoptsLive) playbackLog('adopt-live-edge', { contentId: adoptedCurrent?.contentId ?? null }, { level: 'info' });
     pendingAdoptedConfigRef.current = {
       config: adopted.config,
       queueItemId: adopted.queue.executionOrder[0] ?? null,
@@ -2513,18 +2655,13 @@ const Player = forwardRef(function Player(props, ref) {
     if (result?.ok !== false) { setHeldFailure(null); lastProblemRef.current = null; }
     return result ?? { ok: true };
   }, [resilienceControllerRef, recoveryIdentity, overlayProps?.onRetryFromExhausted]);
-  const [heldQualityRequest, setHeldQualityRequest] = useState(null);
-  const heldQualityReturnFocus = useRef(null);
+  // Quality from the held card: a host with its own dialog (MediaApp) opens
+  // it; everywhere else the card offers one "Lower quality" rung, applied
+  // straight to the current item (no desktop form on a TV).
   const openHeldQuality = useCallback(() => {
-    if (typeof props.onOpenPlaybackQuality === 'function') { props.onOpenPlaybackQuality(); return; }
-    heldQualityReturnFocus.current = document.activeElement;
-    setHeldQualityRequest({ mode: 'playing', item: effectiveMeta,
-      initial: normalizePlaybackQuality(effectiveMeta), target: recoveryIdentity.getTarget() });
-  }, [props.onOpenPlaybackQuality, effectiveMeta, recoveryIdentity]);
-  const applyHeldQuality = useCallback((quality) => {
-    if (!heldQualityRequest || !sameRecoveryTarget(heldQualityRequest.target, recoveryIdentity.getTarget())) {
-      return { ok: false, code: 'PLAYBACK_CHANGED' };
-    }
+    if (typeof props.onOpenPlaybackQuality === 'function') props.onOpenPlaybackQuality();
+  }, [props.onOpenPlaybackQuality]);
+  const applyQualityToCurrent = useCallback((quality, { reason = 'manual-quality', target } = {}) => {
     const item = { ...effectiveMeta, contentId: effectiveMeta.contentId ?? effectiveMeta.assetId,
       format: effectiveMeta.format ?? 'video' };
     const ownedQueue = queueSnapshot.items.length ? queueSnapshot : {
@@ -2543,11 +2680,99 @@ const Player = forwardRef(function Player(props, ref) {
       meta: { ownerId: playerInstanceId, updatedAt: new Date().toISOString() } };
     const result = playbackQualityChange(snapshot, { contentId: item.contentId, quality });
     if (!result.ok) return result;
-    const adopted = adoptSessionSnapshot(result.snapshot, { reason: 'manual-quality', autoplay: !paused });
-    if (adopted.ok) { setHeldQualityRequest(null); setHeldFailure(null); lastProblemRef.current = null; }
+    const adopted = adoptSessionSnapshot(result.snapshot, { reason, target, autoplay: !paused });
+    if (adopted.ok) { setHeldFailure(null); lastProblemRef.current = null; }
     return adopted;
-  }, [heldQualityRequest, recoveryIdentity, effectiveMeta, queueSnapshot, currentMediaGuid, playbackMetrics,
+  }, [effectiveMeta, queueSnapshot, currentMediaGuid, playbackMetrics,
     playerInstanceId, shuffleOn, repeatMode, effectiveShader, sessionVolume, sessionPlaybackRate, adoptSessionSnapshot, overlayProps?.userIntent, explicitStartSeconds]);
+  const lowerHeldQuality = useCallback((resolution) => {
+    playbackLog('held-quality-lowered', { maxResolution: resolution }, { level: 'info' });
+    // A quality change replaces every override, so carry the ones already in
+    // force (a launch bitrate cap, a forced transcode) and lower only the height.
+    return applyQualityToCurrent({ ...normalizePlaybackQuality(effectiveMeta), maxResolution: resolution });
+  }, [applyQualityToCurrent, effectiveMeta]);
+
+  // Automatic quality step-down (shared/contracts/media/qualityLadder.mjs):
+  // recurring stalls with the buffer growing below real time on a video
+  // re-encode replace the stream at a lower rung, keeping position, pause and
+  // tracks (the same adoption as Quality, as a recovery action). Off unless
+  // player config `adaptive_quality.enabled`. 2026-11-27: a film starved for
+  // 8 minutes at 0.68x real time and nothing reacted.
+  const qualityLadder = useQualityLadder({
+    policy: adaptiveQuality,
+    visitKey: currentMediaGuid,
+    mediaKey: effectiveMeta?.contentId ?? effectiveMeta?.assetId ?? null,
+    readContext: () => {
+      let quality = {};
+      try { quality = normalizePlaybackQuality(effectiveMeta || {}); } catch { quality = {}; }
+      return {
+        expectedConversion: effectiveMeta?.expectedConversion ?? null,
+        // 'risk-memory' when the server started this visit at a remembered rung.
+        qualitySource: effectiveMeta?.qualitySource ?? null,
+        quality,
+        playingHeight: Number(_getMediaElFallback()?.videoHeight) || null,
+      };
+    },
+    // A step replaces every override, so it carries the ones in force
+    // (a person's bitrate cap, adaptive) and lowers resolution and bitrate.
+    applyStep: (rung) => {
+      let inForce = {};
+      try { inForce = normalizePlaybackQuality(effectiveMeta || {}); } catch { inForce = {}; }
+      return applyQualityToCurrent({ ...inForce, ...rung },
+        { reason: 'recovery-quality', target: recoveryIdentity.getTarget() });
+    },
+  });
+  ladderSeekRef.current = qualityLadder.recordSeek;
+  ladderDeliveryRef.current = qualityLadder.recordDelivery;
+
+  // What the held card may offer here (heldRecoveryModel): how this surface is
+  // operated, what comes next in this Player's own queue, the playing height.
+  const { input: surfaceInput, leveling: surfaceLeveling } = usePlaybackSurface();
+  // Loudness leveling, on the screens that ask for it (screen config `audio.leveling`).
+  // A renderer registering its element (mediaAccess) is the remount signal.
+  // An auxiliary Player (music behind a slideshow, a brief) always plays directly.
+  const getLevelingMediaEl = useCallback(() => _getMediaElFallback(), []);
+  // A routed element whose audio context closed can never sound again: reload the
+  // same item at its position, on a new element.
+  const reloadForLostAudio = useCallback((reason) => {
+    const seconds = Number(_getMediaElFallback()?.currentTime);
+    playbackLog('audio-leveling.reload', { reason, seconds: Number.isFinite(seconds) ? seconds : null }, { level: 'warn' });
+    forceSinglePlayerRemount({ seekSeconds: Number.isFinite(seconds) ? seconds : 0, reason: 'audio-context-closed', source: 'audio-leveling' });
+  }, [forceSinglePlayerRemount]);
+  useAudioLeveling({
+    enabled: surfaceLeveling === true && !auxiliary, getMediaEl: getLevelingMediaEl,
+    signal: mediaAccess, item: effectiveMeta, onLost: reloadForLostAudio,
+  });
+  const heldExhausted = heldForCurrentVisit || overlayProps?.isExhausted === true;
+  const heldNext = useMemo(() => {
+    if (!(isQueue && hasNextQueueItem)) return null;
+    const nextId = queueSnapshot.executionOrder?.[1];
+    const entry = nextId != null ? queueSnapshot.items.find((it) => it.queueItemId === nextId) : null;
+    return { title: entry?.title ?? entry?.label ?? null };
+  }, [isQueue, hasNextQueueItem, queueSnapshot]);
+  // The picture height, remembered per item: the ladder's last remount leaves
+  // a fresh element with no frame (videoHeight 0) at exactly the moment the
+  // card needs to know whether a lower rung exists.
+  const lastVideoHeightRef = useRef({ guid: null, height: null });
+  const liveVideoHeight = Number(_getMediaElFallback()?.videoHeight) || 0;
+  if (liveVideoHeight > 0) lastVideoHeightRef.current = { guid: currentMediaGuid, height: liveVideoHeight };
+  const heldVideoHeight = heldExhausted && lastVideoHeightRef.current.guid === currentMediaGuid
+    ? lastVideoHeightRef.current.height : null;
+  skipHasNextRef.current = Boolean(heldNext);
+  // While held, play/pause is "try again" — but during the rolling-cap
+  // cooldown it is swallowed: a retry would be refused, and play on the dead
+  // element does nothing either (the card shows when it will work).
+  const heldCooldown = (overlayProps?.retryAfterMs ?? 0) > 0;
+  heldRetryRef.current = heldExhausted
+    ? () => { if (!heldCooldown) retryHeldPlayback(); return true; }
+    : null;
+  const autoHeld = useAutoHeldRecovery({
+    active: surfaceInput === 'none' && heldExhausted,
+    mediaKey: currentMediaGuid,
+    retry: () => retryHeldPlayback(),
+    skip: heldNext ? () => skipRefusedSource({ key: 'auto' }) : null,
+  });
+
   useImperativeHandle(isValidImperativeRef ? ref : null, () => ({
     retryMediaResilience: retryHeldPlayback,
     getRecoveryIdentity: () => recoveryIdentity,
@@ -2563,14 +2788,17 @@ const Player = forwardRef(function Player(props, ref) {
     // of the duplicate-completion key so the item's next end is a new end.
     releaseCompletion: () => { completedMediaKeyRef.current = null; },
     toggle: toggleOwner,
-    // Fix 1 (bugbash 3A): Expose advance() for external track skip control
+    // Fix 1 (bugbash 3A): Expose advance() for external track skip control.
+    // Several entries forward is one move (one curtain); see advanceSteps.js.
     advance: (count = 1) => {
       ownerStoppedRef.current = false;
-      const advanceFn = isQueue ? advance : singleAdvance;
-      if (typeof advanceFn === 'function') {
-        if (isQueue && Number(count) < 0) advanceFn(Number(count));
-        else for (let i = 0; i < Math.max(1, count); i++) advanceFn();
-      }
+      advanceSteps(count, {
+        isQueue,
+        hasOnDeck: Boolean(onDeck),
+        queueLength: Array.isArray(playQueue) ? playQueue.length : null,
+        advance,
+        singleAdvance,
+      });
     },
     // Original content time is opt-in; legacy transport getCurrentTime stays native.
     getContentTime: () => readContentPosition(_getMediaElFallback()?.currentTime, nowPlayingRef.current?.item?.contentTimeline),
@@ -2589,8 +2817,13 @@ const Player = forwardRef(function Player(props, ref) {
     setVolume: setOwnerVolume,
     setPlaybackRate: setOwnerPlaybackRate,
     getVolume: () => sessionVolume,
-    getPlaybackRate: () => sessionPlaybackRate,
+    // What the element actually plays at (session > item > queue > 1).
+    getPlaybackRate: () => effectivePlaybackRate,
     getMediaElement: _getMediaElFallback,
+    // What the installed intro holds this title's play request for, or null.
+    getRequestHold: readRequestHold,
+    // What the installed intro's frame says is provisional ({ contentId, progress }), or null.
+    getProvisional: readProvisional,
     getMountedContentId: () => {
       const el = _getMediaElFallback();
       if (!el || typeof el !== 'object') return null;
@@ -2638,10 +2871,32 @@ const Player = forwardRef(function Player(props, ref) {
       rememberSelection(resolvedMetaRef.current, state, selection,
         (key) => owner.getPreference?.(key) ?? null, (key, pref) => owner.setPreference?.(key, pref));
       if (state.source === 'plex') {
-        // Plex plays the part's selected streams: re-mint at the same spot
-        // (pause state is carried by the remount).
+        const contentId = state.contentId;
+        const applied = appliedTracksRef.current?.contentId === contentId ? appliedTracksRef.current.applied : null;
+        const burned = !!applied?.subtitle && applied.subtitle !== 'off';
+        const chosen = selection.subtitle && selection.subtitle !== 'off'
+          ? state.subtitles.find((t) => t.id === selection.subtitle) ?? null : null;
+        // A sidecar that already failed on this item is burned instead.
+        const failedBefore = !!chosen && sidecarFallbackRef.current.has(`${contentId}:${chosen.id}`);
+        const sidecar = chosen && !failedBefore && subtitleDelivery(chosen) === 'sidecar' ? sidecarFor(resolvedMetaRef.current, chosen) : null;
+        const audioChange = selection.audio != null && selection.audio !== state.selected.audio;
+        explicitTracksRef.current = { contentId, selection: { ...selection }, ...(failedBefore ? { burnSubtitle: true } : {}) };
+        if (!audioChange && !burned && (sidecar || selection.subtitle === 'off')) {
+          // A text subtitle on or off: the Player draws it; the stream is
+          // left exactly as it is (no re-mint, no re-encode).
+          const before = sidecarSubtitleRef.current;
+          setSidecarSubtitle(sidecar);
+          lastPublishedTracksRef.current = null;
+          playbackLog('tracks.selected', { contentId, source: 'plex', appliedBy: 'sidecar', ...selection }, { level: 'info' });
+          if (sidecar) playbackLog('subtitles.sidecar-chosen', { contentId, streamId: sidecar.streamId, codec: sidecar.codec, explicit: true, on: 'select' }, { level: 'info' });
+          else if (before) playbackLog('subtitles.sidecar-detached', { contentId, streamId: before.streamId }, { level: 'info' });
+          return { ok: true, appliedBy: 'sidecar' };
+        }
+        // Audio, an image subtitle, or taking a burned subtitle off: Plex
+        // plays the part's selected streams, so re-mint at the same spot
+        // (pause state is carried by the remount) with exactly this choice.
         const seconds = Number(withTransport((api) => api.getCurrentTime?.()) ?? _getMediaElFallback()?.currentTime ?? 0);
-        playbackLog('tracks.selected', { contentId: state.contentId, source: 'plex', seconds, ...selection }, { level: 'info' });
+        playbackLog('tracks.selected', { contentId, source: 'plex', appliedBy: 'restream', seconds, ...selection }, { level: 'info' });
         forceSinglePlayerRemount({ seekSeconds: Number.isFinite(seconds) ? seconds : 0, reason: 'track-change', source: 'tracks' });
         return { ok: true, appliedBy: 'restream' };
       }
@@ -2707,7 +2962,7 @@ const Player = forwardRef(function Player(props, ref) {
         fromContentId: effectiveMeta?.contentId ?? effectiveMeta?.assetId ?? null,
       }, { level: 'info' });
     },
-  }), [recoveryIdentity, externalRecoveryIdentity, acceptRecoveryIntent, beginRecoveryVisit, isQueue, isShuffle, shuffleOn, repeatMode, advance, singleAdvance, rawJumpTo, sessionVolume, sessionPlaybackRate, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.assetId, effectiveMeta?.contentId, resilienceControllerRef, withTransport, queueSnapshot, playerInstanceId, queueShader, issueOwnerRevision, adoptQueueSnapshot, applyQueueSnapshot, setTargetTimeSeconds, setShader, setShaderUserCycled, inspectRendererBoundaryRequest, beginRendererBoundary, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, currentTrackState, forceSinglePlayerRemount, adoptSessionSnapshot, retryHeldPlayback]);
+  }), [recoveryIdentity, externalRecoveryIdentity, acceptRecoveryIntent, beginRecoveryVisit, isQueue, isShuffle, shuffleOn, repeatMode, advance, singleAdvance, rawJumpTo, sessionVolume, sessionPlaybackRate, effectivePlaybackRate, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.assetId, effectiveMeta?.contentId, resilienceControllerRef, withTransport, queueSnapshot, playerInstanceId, queueShader, issueOwnerRevision, adoptQueueSnapshot, applyQueueSnapshot, setTargetTimeSeconds, setShader, setShaderUserCycled, inspectRendererBoundaryRequest, beginRendererBoundary, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, currentTrackState, forceSinglePlayerRemount, adoptSessionSnapshot, retryHeldPlayback, onDeck, playQueue]);
 
   useEffect(() => () => {
     clearRemountTimer();
@@ -2733,6 +2988,7 @@ const Player = forwardRef(function Player(props, ref) {
       }
       else if (setting === 'repeat') { setRepeatMode(value); setIsContinuous(value === 'all'); }
       else if (setting === 'volume') setOwnerVolume(Math.max(0, Math.min(1, Number(value) / 100)));
+      else if (setting === 'playbackRate') setOwnerPlaybackRate(Number(value));
       playbackLog('remote-config-applied', { setting, value });
       return;
     }
@@ -2772,6 +3028,29 @@ const Player = forwardRef(function Player(props, ref) {
       }
       return;
     }
+    if (op === 'set-rate') {
+      // A remote's speed (transport `rate`). The rate is the owner's session
+      // rate (kept per show/collection, else per queue or item), so a recovery
+      // remount of the same item keeps it. Acked by its outcome.
+      const fail = (code, error) => getActionBus().emit('command-handler-error', { commandId: payload.commandId, code, error });
+      if (!isPlaybackRate(payload.value)) return fail('INVALID_RATE', 'Playback speed must be from 0.25 to 4 in steps of 0.05');
+      const format = effectiveMeta?.format ?? activeSource?.format;
+      const mediaType = effectiveMeta?.mediaType ?? activeSource?.mediaType;
+      if (effectiveMeta?.isLive === true || activeSource?.isLive === true) {
+        playbackLog('remote-rate-refused', { reason: 'live', value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', 'Playback speed cannot change on a live stream');
+      }
+      // Only a native video or audio renderer applies a rate: a readalong or
+      // singalong scroller, an image, an app or an embed would ignore it.
+      if (!hasNativePlaybackRenderer(format ?? mediaType ?? 'video')) {
+        playbackLog('remote-rate-refused', { reason: 'renderer', format: format ?? mediaType ?? null, value: payload.value }, { level: 'info' });
+        return fail('RATE_UNSUPPORTED', "Playback speed can't change for this item");
+      }
+      setOwnerPlaybackRate(payload.value);
+      playbackLog('remote-rate-applied', { value: payload.value, contentId: effectiveMeta?.contentId ?? activeSource?.contentId ?? null }, { level: 'info' });
+      getActionBus().emit('media:session-control-applied', { commandId: payload.commandId });
+      return;
+    }
     if (op === 'skip-prev') {
       ownerStoppedRef.current = false;
       advance(-1);
@@ -2792,7 +3071,12 @@ const Player = forwardRef(function Player(props, ref) {
     const controller = new AbortController();
     const { signal } = controller;
     pendingQueueLookupsRef.current.set(controller, op);
-    const resolved = await resolveQueueCommand(contentId, { clearRest: op === 'play-now' && payload.clearRest, quality, signal })
+    // A share's load (shareJob / sharePlaylist): each item it produced carries the share as metadata.
+    const share = shareFromParams(payload);
+    // A single shared video is not resolved here: its intro holds the play request until the fetch has
+    // something to play, and SinglePlayer asks /play then (resolving it now would only pick a stream).
+    const singleShare = Boolean(share?.jobId) && !share.playlist && !(op === 'play-now' && payload.clearRest);
+    const resolved = await (singleShare ? Promise.resolve({ info: { contentId } }) : resolveQueueCommand(contentId, { clearRest: op === 'play-now' && payload.clearRest, quality, signal }))
       .catch(() => null)
       .finally(() => pendingQueueLookupsRef.current.delete(controller));
     if (signal.aborted) {
@@ -2809,7 +3093,7 @@ const Player = forwardRef(function Player(props, ref) {
     if (resolvedQueue) {
       ownerStoppedRef.current = false;
       setQueueHasAdvanced(true);
-      replaceQueue(resolvedQueue.items, { audio: resolvedQueue.audio });
+      replaceQueue(withItemShares(resolvedQueue.items, share, payload.origin ?? null), { audio: resolvedQueue.audio, startIndex: resolvedQueue.startIndex });
       const aliased = SHADER_ALIASES[requestedShader] ?? requestedShader;
       if (aliased && classes.includes(aliased)) {
         setShader(aliased);
@@ -2827,6 +3111,8 @@ const Player = forwardRef(function Player(props, ref) {
       contentId,
       thumbnail: info.thumbnail || `/api/v1/display/${contentId}`,
       title: info.title || contentId,
+      // A share plays from its start (shareRef.withItemShares), never from the household's playhead.
+      ...(share ? { share: itemShare(share, 0, payload.origin ?? null), resume: false } : {}),
     };
 
     // Add mutates only the queue tail. In particular, it must not run the
@@ -2895,7 +3181,7 @@ const Player = forwardRef(function Player(props, ref) {
     }
 
     pushOnDeck(item, { displaceToQueue: !!onDeckCfg?.displace_to_queue });
-  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
+  }, [queueSnapshot, applyQueueSnapshot, issueOwnerRevision, setRepeatMode, setIsContinuous, setOwnerVolume, setOwnerPlaybackRate, effectiveMeta?.format, effectiveMeta?.mediaType, effectiveMeta?.contentId, activeSource?.format, activeSource?.mediaType, activeSource?.contentId, playQueue, onDeck, onDeckCfg, pushOnDeck, flashOnDeck, playNow, replaceQueue, append, playerInstanceId, queueShader, classes, setShader, setShaderUserCycled, stopOwner, playOwner, pauseOwner, toggleOwner, seekOwner, seekOwnerRelative, advance, isQueue, singleAdvance, effectiveMeta?.isLive, activeSource?.isLive, beginRecoveryVisit, retryHeldPlayback, retireQueueLookups]);
 
   // Register once in mount order while the ref supplies the latest stateful
   // callback. Re-registering on every queue change would let a background
@@ -2915,11 +3201,20 @@ const Player = forwardRef(function Player(props, ref) {
       <PlayerOverlayLoading
         {...overlayProps}
         held={heldForCurrentVisit}
+        // The quality ladder's step says why the picture is reloading.
+        linkNotice={qualityLadder.notice ?? overlayProps.linkNotice}
         isExhausted={heldForCurrentVisit || overlayProps.isExhausted}
         shouldRender={heldForCurrentVisit || overlayProps.shouldRender}
         isVisible={heldForCurrentVisit || overlayProps.isVisible}
         onRetryFromExhausted={() => retryHeldPlayback()}
-        onOpenQuality={heldForCurrentVisit && supportsPlaybackQuality(effectiveMeta) ? openHeldQuality : null}
+        onOpenQuality={typeof props.onOpenPlaybackQuality === 'function' ? openHeldQuality : null}
+        qualityHost={typeof props.onOpenPlaybackQuality === 'function'}
+        canChangeQuality={supportsPlaybackQuality(effectiveMeta)}
+        onLowerQuality={lowerHeldQuality}
+        videoHeight={heldVideoHeight}
+        next={heldNext}
+        autoAttempt={autoHeld.attempt}
+        autoRetryInSec={autoHeld.retryInSec}
         onSkipSource={sourceWaitSkippable ? skipRefusedSource : null}
         effectiveMetaIsNull={!effectiveMeta}
         suppressForBlackout={suppressOverlaysForBlackout}
@@ -2930,10 +3225,6 @@ const Player = forwardRef(function Player(props, ref) {
         suppressForBlackout={suppressOverlaysForBlackout}
         suppressPauseOverlay={props.suppressPauseOverlay}
       />
-      {heldQualityRequest && !suppressOverlaysForBlackout && <HeldPlaybackQualityDialog
-        request={heldQualityRequest} onApply={applyHeldQuality}
-        returnFocus={heldQualityReturnFocus.current} onClose={() => setHeldQualityRequest(null)}
-      />}
       <PlayerOverlayStateDebug {...overlayProps} />
       <PlayerOverlayAutoplayBlocked
         autoplayBlocked={mediaAccess.autoplayBlocked}
@@ -2977,7 +3268,10 @@ const Player = forwardRef(function Player(props, ref) {
     onRegisterMediaAccess: rendererRegistration.onRegisterMediaAccess,
     onRegisterResilienceBridge: handleRegisterResilienceBridge,
     onRequestRecovery: handleRequestRecovery,
+    onRequestHold: handleRequestHold,
+    onProvisional: handleProvisional,
     onTerminalCandidate,
+    onStallEvidence: qualityLadder.onStallEvidence,
     recoveryHeld: heldForCurrentVisit,
     seekToIntentSeconds: targetTimeSeconds,
     onSeekRequestConsumed: handleSeekRequestConsumed,
@@ -3064,6 +3358,26 @@ const Player = forwardRef(function Player(props, ref) {
     ? effectiveMeta.ambientVolume
     : 0.1;
 
+  // Sidecar subtitles follow the Player's content clock; drawn only for the
+  // item they belong to.
+  const currentContentId = resolvedMeta ? (resolvedMeta.id ?? resolvedMeta.contentId ?? null) : null;
+  const activeSidecar = sidecarSubtitle && sidecarSubtitle.contentId === currentContentId ? sidecarSubtitle : null;
+  const subtitleTime = () => {
+    const t = withTransport((api) => api.getCurrentTime?.());
+    return Number.isFinite(t) ? t : (_getMediaElFallback()?.currentTime ?? null);
+  };
+  const handleSidecarFailed = (failed) => {
+    // The sidecar could not be read: burn that subtitle in instead, once.
+    const key = `${failed?.contentId}:${failed?.streamId}`;
+    if (!failed?.streamId || sidecarFallbackRef.current.has(key) || sidecarSubtitleRef.current?.url !== failed.url) return;
+    sidecarFallbackRef.current.add(key);
+    explicitTracksRef.current = { contentId: failed.contentId, selection: { subtitle: failed.streamId }, burnSubtitle: true };
+    setSidecarSubtitle(null);
+    const seconds = Number(subtitleTime() ?? 0);
+    playbackLog('subtitles.sidecar-fallback-burn', { contentId: failed.contentId, streamId: failed.streamId, seconds }, { level: 'warn' });
+    forceSinglePlayerRemount({ seekSeconds: Number.isFinite(seconds) ? seconds : 0, reason: 'track-change', source: 'subtitle-sidecar-failed' });
+  };
+
   const mainContent = sanitizedSinglePlayerProps ? (
     <SinglePlayer
       key={singlePlayerKey}
@@ -3089,6 +3403,9 @@ const Player = forwardRef(function Player(props, ref) {
       )}
       {overlayElements}
       {mainContent}
+      {activeSidecar && (
+        <SubtitleOverlay sidecar={activeSidecar} getTime={subtitleTime} onFailed={handleSidecarFailed} />
+      )}
       <OnDeckCard key={onDeckFlashKey} item={onDeck} flashKey={onDeckFlashKey} />
     </div>
   );

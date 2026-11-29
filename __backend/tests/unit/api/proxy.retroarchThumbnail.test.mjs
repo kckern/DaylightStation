@@ -1,10 +1,11 @@
+// @vitest-environment node
 // __backend/tests/unit/api/proxy.retroarchThumbnail.test.mjs
 //
 // Disk cache + retry for /proxy/retroarch/thumbnail/*.
 // Eliminates repeated X-plore round-trips and surfaces real failures (503) so
 // the client can retry, instead of returning a placeholder SVG that masks them.
 
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, beforeAll as before, afterAll as after, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import express from 'express';
 import { wireRequest } from '../../../../tests/_lib/memory-http/http-wire.mjs';

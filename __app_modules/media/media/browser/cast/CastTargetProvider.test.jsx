@@ -13,15 +13,18 @@ vi.mock("../logging/mediaLog.js", () => {
 });
 
 function Probe() {
-  const { mode, targetIds, setMode, toggleTarget, clearTargets } = useCastTarget();
+  const { mode, targetIds, here, setMode, toggleTarget, clearTargets, setTargets } = useCastTarget();
   return (
     <div>
       <span data-testid="mode">{mode}</span>
+      <span data-testid="here">{here ? 'here' : 'unaimed'}</span>
+      <button data-testid="set-here" onClick={() => setTargets([], { here: true })}>here</button>
       <span data-testid="targets">{targetIds.join(',')}</span>
       <button data-testid="set-fork" onClick={() => setMode('fork')}>fork</button>
       <button data-testid="toggle-lr" onClick={() => toggleTarget('lr')}>lr</button>
       <button data-testid="toggle-ot" onClick={() => toggleTarget('ot')}>ot</button>
       <button data-testid="clear" onClick={clearTargets}>clear</button>
+      <button data-testid="set-two" onClick={() => setTargets(['a', 'b'])}>two</button>
     </div>
   );
 }
@@ -71,6 +74,38 @@ describe('CastTargetProvider', () => {
     expect(screen.getByTestId('targets')).toHaveTextContent('lr');
   });
 
+  it('setTargets replaces the set and logs search-cycle activity', async () => {
+    render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    act(() => { screen.getByTestId('toggle-lr').click(); });
+    act(() => { screen.getByTestId('set-two').click(); });
+    expect(screen.getByTestId('targets')).toHaveTextContent('a,b');
+    const { default: log } = await import("../logging/mediaLog.js");
+    expect(log.aimActivity).toHaveBeenCalledWith(expect.objectContaining({ source: 'search-cycle', targetIds: ['a', 'b'] }));
+  });
+
+  it('This device is an explicit, persisted choice distinct from nothing aimed', () => {
+    const { unmount } = render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
+    act(() => { screen.getByTestId('set-here').click(); });
+    expect(screen.getByTestId('here')).toHaveTextContent('here');
+    expect(screen.getByTestId('targets')).toHaveTextContent('');
+    unmount();
+
+    const second = render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    expect(screen.getByTestId('here')).toHaveTextContent('here');
+    // Aiming at a screen ends it; so does clearing back to nothing aimed.
+    act(() => { screen.getByTestId('set-two').click(); });
+    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
+    act(() => { screen.getByTestId('set-here').click(); });
+    act(() => { screen.getByTestId('toggle-lr').click(); });
+    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
+    act(() => { screen.getByTestId('clear').click(); });
+    act(() => { screen.getByTestId('set-here').click(); });
+    act(() => { screen.getByTestId('clear').click(); });
+    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
+    second.unmount();
+  });
+
   it('clearTargets empties the array', () => {
     render(<CastTargetProvider><Probe /></CastTargetProvider>);
     act(() => { screen.getByTestId('toggle-lr').click(); });
@@ -78,17 +113,17 @@ describe('CastTargetProvider', () => {
     expect(screen.getByTestId('targets')).toHaveTextContent('');
   });
 
-  it('shows This device on its first layout pass when the restored aim is expired', () => {
+  it('restores an aim set three hours ago (sticky, no idle expiry)', () => {
     const now = 1_700_000_000_000;
     vi.spyOn(Date, 'now').mockReturnValue(now);
     localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({
-      mode: 'fork', targetIds: ['office'], activityAt: now - (2 * 60 * 60 * 1000),
+      mode: 'fork', targetIds: ['office'], activityAt: now - (3 * 60 * 60 * 1000),
     }));
     const onInitial = vi.fn();
 
     render(<CastTargetProvider><InitialProbe onInitial={onInitial} /></CastTargetProvider>);
 
-    expect(onInitial.mock.calls[0]).toEqual([{ mode: 'fork', targetIds: [] }]);
+    expect(onInitial.mock.calls[0]).toEqual([{ mode: 'fork', targetIds: ['office'] }]);
   });
 
   it('renews the persisted idle lease from a real pointer interaction', () => {
@@ -105,7 +140,7 @@ describe('CastTargetProvider', () => {
     });
   });
 
-  it('returns to This device on reload after a known two-hour idle observation', () => {
+  it('keeps the aim on reload after a known two-hour idle observation', () => {
     const now = 1_700_000_000_000;
     vi.spyOn(Date, 'now').mockReturnValue(now);
     localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({
@@ -123,8 +158,8 @@ describe('CastTargetProvider', () => {
       </ClientIdentityContext.Provider>
     );
 
-    expect(screen.getByTestId('targets')).toBeEmptyDOMElement();
-    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({ targetIds: [] });
+    expect(screen.getByTestId('targets')).toHaveTextContent('office');
+    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({ targetIds: ['office'] });
   });
 
   it('retains an otherwise-expired aim on first layout when matching sent playback is active', () => {

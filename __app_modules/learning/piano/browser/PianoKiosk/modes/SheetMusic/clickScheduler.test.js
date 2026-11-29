@@ -136,6 +136,21 @@ describe('createClickScheduler', () => {
     expect(blips.length).toBe(1);
   });
 
+  it('stop also silences clicks already queued ahead (a retry never hears the old take\'s beat)', () => {
+    const ac = fakeCtx();
+    const queued = [];
+    const s = createClickScheduler({
+      getCtx: () => ac,
+      lookaheadS: 1.2,
+      scheduleBlip: (_a, t) => { const h = { t, cancelled: false, cancel() { h.cancelled = true; } }; queued.push(h); return h; },
+    });
+    s.start(120); // beats at 0.08, 0.58, 1.08 inside the 1.2 s lookahead
+    expect(queued.length).toBe(3);
+    ac.currentTime = 0.3; // the first click has sounded, two are still queued
+    s.stop();
+    expect(queued.map((h) => h.cancelled)).toEqual([false, true, true]);
+  });
+
   describe('anchored grid (start(bpm, { anchorEpochMs, leadMs }))', () => {
     // Epoch 1_000_000 ms ↔ audio clock 10 s. performance.timeOrigin 999_000, so
     // performanceTime 1000 ms is epoch 1_000_000.
@@ -179,6 +194,17 @@ describe('createClickScheduler', () => {
         { t: 20.7, accent: true },  // n=4 → beat one of bar 2
         { t: 21.2, accent: false }, // n=5
       ]);
+      s.stop();
+    });
+
+    it('notBeforeEpochMs: no beat before that instant, phase still from the anchor (Polish count-in)', () => {
+      const ac = { ...fakeCtx(), currentTime: 5 };
+      const beats = [];
+      const s = createClickScheduler({ getCtx: () => ac, scheduleBlip: (_a, t) => beats.push(+t.toFixed(3)), lookaheadS: 3, now: () => EPOCH });
+      // Anchor now, 120 bpm; the count-in owns the first 2 s, so the click starts at +2 s (beat 4).
+      const info = s.start(120, { anchorEpochMs: EPOCH, leadMs: 0, notBeforeEpochMs: EPOCH + 2000 });
+      expect(info.skipped).toBe(4);
+      expect(beats).toEqual([7, 7.5]);
       s.stop();
     });
 

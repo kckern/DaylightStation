@@ -26,13 +26,9 @@ test.describe('TVApp Menu and Playback', () => {
     });
     sharedPage = await sharedContext.newPage();
 
-    // Enable autoplay for audio/video
-    try {
-      const cdp = await sharedContext.newCDPSession(sharedPage);
-      await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
-    } catch (e) {
-      console.log('Could not set autoplay policy:', e.message);
-    }
+    // Enable autoplay for audio/video (the playback test depends on it)
+    const cdp = await sharedContext.newCDPSession(sharedPage);
+    await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
   });
 
   test.afterAll(async () => {
@@ -94,8 +90,11 @@ test.describe('TVApp Menu and Playback', () => {
 
     console.log('Player element appeared');
 
-    // Wait a bit for playback to initialize
-    await sharedPage.waitForTimeout(3000);
+    // Wait for playback to initialize: a media element with a source
+    await expect.poll(() => sharedPage.evaluate(() => {
+      const media = document.querySelector('video') || document.querySelector('audio');
+      return !!media?.src;
+    }), { timeout: 15000, message: 'No video/audio element with a src appeared for the Morning Program queue' }).toBe(true);
 
     // Check for media element
     const mediaState = await sharedPage.evaluate(() => {
@@ -139,11 +138,8 @@ test.describe('TVApp Menu and Playback', () => {
       });
     };
 
-    let state = await getMediaTime();
-    if (!state) {
-      console.log('No media element found, skipping playback test');
-      return;
-    }
+    const state = await getMediaTime();
+    expect(state, 'No media element on the page (the queue test above should have started one)').toBeTruthy();
 
     // Try to play if paused
     if (state.paused) {
@@ -152,37 +148,16 @@ test.describe('TVApp Menu and Playback', () => {
         const media = document.querySelector('video') || document.querySelector('audio');
         if (media) media.play().catch(() => {});
       });
-      await sharedPage.waitForTimeout(1000);
     }
 
-    // Monitor playback for 5 seconds
+    // Pass once media has advanced or is ready to play (a short intro track may
+    // hand over to the next queue item, so readyState counts too)
     const startTime = state.currentTime;
-    let playingCount = 0;
-
-    for (let i = 0; i < 5; i++) {
-      await sharedPage.waitForTimeout(1000);
-      state = await getMediaTime();
-
-      if (!state) break;
-
-      const delta = state.currentTime - startTime;
-      const isPlaying = !state.paused && delta > 0.5;
-      if (isPlaying) playingCount++;
-
-      console.log(`[${i + 1}s] time=${state.currentTime.toFixed(2)}s, paused=${state.paused}, delta=${delta.toFixed(2)}s`);
-
-      if (playingCount >= 2) {
-        console.log('Media is playing!');
-        break;
-      }
-    }
-
-    // Pass if media advanced or is ready to play
-    const finalState = await getMediaTime();
-    const advanced = finalState && (finalState.currentTime > startTime + 0.5);
-    const ready = finalState && finalState.readyState >= 3;
-
-    expect(advanced || ready).toBe(true);
+    await expect.poll(async () => {
+      const now = await getMediaTime();
+      if (!now) return false;
+      return now.currentTime > startTime + 0.5 || now.readyState >= 3;
+    }, { timeout: 10000, message: 'Media neither advanced nor became ready to play' }).toBe(true);
   });
 
 });

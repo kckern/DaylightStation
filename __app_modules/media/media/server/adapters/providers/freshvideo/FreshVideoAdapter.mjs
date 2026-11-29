@@ -25,6 +25,11 @@ export class FreshVideoAdapter {
   get prefixes() { return [{ prefix: 'freshvideo' }]; }
   getCapabilities() { return ['playable']; }
 
+  /** Timeline origins: the item it picks is a files: video, described by the file adapter. */
+  describePlayback(item, quality) {
+    return this.#fileAdapter?.describePlayback?.(item, quality) ?? {};
+  }
+
   /**
    * Resolve a freshvideo source to the latest unwatched video.
    * @param {string} id - e.g. "freshvideo:teded" or "teded"

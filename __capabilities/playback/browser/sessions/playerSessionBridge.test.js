@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // Tests for the fleet state-bridge chain: playerSessionRegistry →
 // playerSessionBridge → registrySessionSource. This is what makes a screen
 // device (living room TV / office) publish real device-state instead of
@@ -7,6 +8,7 @@ import { createPlayerSessionRegistry } from './playerSessionRegistry.js';
 import { createPlayerSessionBridge, normalizePlayableItem } from './playerSessionBridge.js';
 import { createRegistrySessionSource } from './registrySessionSource.js';
 import { createSessionSource } from './SessionSource.js';
+import { validatePlayableItem } from '../../../../shared/contracts/media/shapes.mjs';
 
 it('publishes the active quality policy including an explicit false', () => {
   expect(normalizePlayableItem({ contentId: 'plex:42', format: 'hls_video', maxResolution: '720', transcode: 'force', adaptive: false }))
@@ -104,6 +106,23 @@ describe('createPlayerSessionBridge', () => {
     bridge.start();
     return bridge;
   }
+
+  it("exposes the bound Player's media element, read live, through the registered player", () => {
+    const first = makeMediaEl();
+    let handle = makeHandle({ el: first });
+    const bridge = startBridge(() => handle);
+    vi.advanceTimersByTime(1000);
+    const { player } = registry.getCurrent();
+    expect(player.getMediaElement()).toBe(first);
+    // A remount swaps the element; the adapter follows the handle, not a captured element.
+    const second = makeMediaEl();
+    handle = { ...makeHandle({ el: second }) };
+    expect(player.getMediaElement()).toBe(second);
+    // A handle whose getter throws reads as no element, never as a throw into the consumer.
+    handle = { ...makeHandle(), getMediaElement: () => { throw new Error('torn down'); } };
+    expect(player.getMediaElement()).toBeNull();
+    bridge.stop();
+  });
 
   it('registers when the handle appears and unregisters when it disappears', () => {
     let handle = null;
@@ -841,5 +860,157 @@ describe('authoritative screen capture', () => {
       expect(captured.position).toBe(expected);
       expect(captured.currentItem.contentTimeline.expectedEndSeconds).toBe(5895);
     } finally { bridge.stop(); }
+  });
+
+  // A shared video's intro holds the play request while the video is fetched:
+  // nothing plays yet, so the screen says it is loading, at 0, and what the
+  // fetch is doing (currentItem.share). A Player reused from the previous
+  // item still exposes that item's node; it must not speak for the held one.
+  describe('a held request (a shared video still being fetched)', () => {
+    const shareQueue = { items: [{ queueItemId: 'q-share', contentId: 'share:s000000000001', format: 'video', priority: 'queue' }], currentIndex: 0, upNextCount: 0 };
+    const shareMeta = { contentId: 'share:s000000000001', format: 'video', title: 'A shared video', duration: 1609 };
+    let registry;
+    beforeEach(() => { vi.useFakeTimers(); registry = createPlayerSessionRegistry(); });
+    afterEach(() => vi.useRealTimers());
+    const startBridge = (getHandle) => {
+      const bridge = createPlayerSessionBridge({ getPlayerHandle: getHandle, registry, pollMs: 1000 });
+      bridge.start();
+      return bridge;
+    };
+
+    function heldHandle({ el = makeMediaEl(), hold }) {
+      return {
+        ...makeHandle({ el, meta: shareMeta, time: 41, queueSnapshot: shareQueue }),
+        getContentTime: () => 41,
+        getMountedContentId: () => 'share:s000000000001',
+        getPlaybackIdentity: () => ({ ownerInstanceId: 'screen-player', playbackRevision: 2, queueRevision: 2 }),
+        getRequestHold: () => hold,
+      };
+    }
+
+    it('publishes loading at 0 with the fetch progress while the intro holds the request', () => {
+      const hold = { contentId: 'share:s000000000001', kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.4 };
+      // The previous item's node, still exposed, unpaused and advancing.
+      const stale = makeMediaEl({ paused: false });
+      const bridge = startBridge(() => heldHandle({ el: stale, hold }));
+      vi.advanceTimersByTime(1000);
+      const source = createSessionSource({ player: bridge.player, queueController: bridge.queueController, ownerId: 'office-tv', sessionId: 's-1' });
+      const snap = source.getSnapshot();
+      expect(snap.state).toBe('loading');
+      expect(snap.position).toBe(0);
+      expect(snap.currentItem).toMatchObject({ contentId: 'share:s000000000001', share: { jobId: 's000000000001', state: 'downloading', progress: 0.4 } });
+      expect(bridge.player.getState()).toBe('loading');
+      expect(bridge.player.getPosition()).toBe(0);
+      bridge.stop();
+    });
+
+    it('a hold for another item (stale) does not hold this one', () => {
+      const hold = { contentId: 'share:s000000000009', kind: 'share', jobId: 's000000000009', state: 'downloading', progress: 0.1 };
+      const bridge = startBridge(() => heldHandle({ hold }));
+      vi.advanceTimersByTime(1000);
+      expect(bridge.player.getState()).not.toBe('loading');
+      expect(bridge.queueController.getCurrentItem().share).toBeUndefined();
+      bridge.stop();
+    });
+
+    it('once the hold lifts the share publishes the element\'s own time, and it advances', () => {
+      const el = makeMediaEl({ paused: false });
+      let t = 41;
+      const handle = { ...heldHandle({ el, hold: null }), getContentTime: () => t };
+      const bridge = startBridge(() => handle);
+      vi.advanceTimersByTime(1000);
+      const source = createSessionSource({ player: bridge.player, queueController: bridge.queueController, ownerId: 'office-tv', sessionId: 's-1' });
+      expect(source.getSnapshot().position).toBe(41);
+      t = 46;
+      expect(source.getSnapshot().position).toBe(46);
+      expect(source.getSnapshot().currentItem.share).toBeUndefined();
+      bridge.stop();
+    });
+
+    // A share plays the video's own id; the queue item carries the share (shareRef.mjs).
+    describe('a share under the video\'s own id', () => {
+      const canonicalQueue = (share) => ({ items: [{ queueItemId: 'q-1', contentId: 'youtube:qr0f6t2UbOo', format: 'video', priority: 'queue', share }], currentIndex: 0, upNextCount: 0 });
+      const canonicalHandle = ({ share, hold = null, el = makeMediaEl({ paused: false }) }) => ({
+        ...makeHandle({ el, meta: { contentId: 'youtube:qr0f6t2UbOo', format: 'video', title: 'V' }, time: 12, queueSnapshot: canonicalQueue(share) }),
+        getContentTime: () => 12,
+        getMountedContentId: () => 'youtube:qr0f6t2UbOo',
+        getPlaybackIdentity: () => ({ ownerInstanceId: 'screen-player', playbackRevision: 1, queueRevision: 1 }),
+        getRequestHold: () => hold,
+      });
+
+      it('publishes currentItem.share from the queue item while it plays (not only while held)', () => {
+        const bridge = startBridge(() => canonicalHandle({ share: { jobId: 's000000000001', playlist: null } }));
+        vi.advanceTimersByTime(1000);
+        const source = createSessionSource({ player: bridge.player, queueController: bridge.queueController, ownerId: 'office-tv', sessionId: 's-1' });
+        const snap = source.getSnapshot();
+        expect(snap.currentItem).toMatchObject({ contentId: 'youtube:qr0f6t2UbOo', share: { jobId: 's000000000001' } });
+        expect(snap.currentItem.share).not.toHaveProperty('state');
+        expect(validatePlayableItem(snap.currentItem).valid).toBe(true);
+        bridge.stop();
+      });
+
+      it('while held it adds the job\'s state and progress; a playlist item keeps its place', () => {
+        const hold = { contentId: 'youtube:qr0f6t2UbOo', kind: 'share', jobId: 's000000000002', state: 'downloading', progress: 0.25 };
+        const bridge = startBridge(() => canonicalHandle({ share: { jobId: null, playlist: { id: 'pl-0a1b2c3d', index: 1 } }, hold }));
+        vi.advanceTimersByTime(1000);
+        const item = bridge.queueController.getCurrentItem();
+        expect(item.share).toEqual({ jobId: 's000000000002', playlist: { id: 'pl-0a1b2c3d', index: 1 }, state: 'downloading', progress: 0.25 });
+        expect(validatePlayableItem(item).valid).toBe(true);
+        bridge.stop();
+      });
+
+      // The provisional frame (the stream standing in while the file is fetched): the fetch's progress, not held.
+      it('while the stream stands in for the file it publishes share.upgrade with the fetch progress, paused or not', () => {
+        let provisional = { contentId: 'youtube:qr0f6t2UbOo', progress: 0.37 };
+        const handle = { ...canonicalHandle({ share: { jobId: 's000000000001', playlist: null }, el: makeMediaEl({ paused: true }) }), getProvisional: () => provisional };
+        const bridge = startBridge(() => handle);
+        vi.advanceTimersByTime(1000);
+        const source = createSessionSource({ player: bridge.player, queueController: bridge.queueController, ownerId: 'office-tv', sessionId: 's-1' });
+        let snap = source.getSnapshot();
+        // A pause leaves the session on the share (the backend's "moved on" rule never sees it go).
+        expect(snap.state).toBe('paused');
+        expect(snap.currentItem.share).toEqual({ jobId: 's000000000001', upgrade: { progress: 0.37 } });
+        expect(validatePlayableItem(snap.currentItem).valid).toBe(true);
+        provisional = { contentId: 'youtube:qr0f6t2UbOo', progress: null };
+        expect(bridge.queueController.getCurrentItem().share.upgrade).toEqual({ progress: null });
+        provisional = { contentId: 'youtube:another0000', progress: 0.5 };   // another item's: not this one
+        expect(bridge.queueController.getCurrentItem().share).not.toHaveProperty('upgrade');
+        provisional = null;
+        snap = source.getSnapshot();
+        expect(snap.currentItem.share).toEqual({ jobId: 's000000000001' });
+        bridge.stop();
+      });
+
+      it('a held share publishes the hold, never an upgrade', () => {
+        const hold = { contentId: 'youtube:qr0f6t2UbOo', kind: 'share', jobId: 's000000000001', state: 'downloading', progress: 0.2 };
+        const handle = { ...canonicalHandle({ share: { jobId: 's000000000001', playlist: null }, hold }), getProvisional: () => ({ contentId: 'youtube:qr0f6t2UbOo', progress: 0.2 }) };
+        const bridge = startBridge(() => handle);
+        vi.advanceTimersByTime(1000);
+        expect(bridge.queueController.getCurrentItem().share).toEqual({ jobId: 's000000000001', state: 'downloading', progress: 0.2 });
+        bridge.stop();
+      });
+
+      it('the same id with no share on its queue item publishes no share', () => {
+        const bridge = startBridge(() => canonicalHandle({ share: undefined }));
+        vi.advanceTimersByTime(1000);
+        expect(bridge.queueController.getCurrentItem().share).toBeUndefined();
+        bridge.stop();
+      });
+    });
+
+    it('an ordinary Plex video is unchanged: native state, the Player\'s content time, no share field', () => {
+      const el = makeMediaEl({ paused: true });
+      const handle = {
+        ...makeHandle({ el, meta: { contentId: 'plex:662169', format: 'dash_video', title: 'A film', duration: 5895 }, time: 300 }),
+        getContentTime: () => 300,
+        getRequestHold: () => null,
+      };
+      const bridge = startBridge(() => handle);
+      vi.advanceTimersByTime(1000);
+      expect(bridge.player.getState()).toBe('paused');
+      expect(bridge.player.getPosition()).toBe(300);
+      expect(bridge.queueController.getCurrentItem()).toEqual({ contentId: 'plex:662169', format: 'dash_video', title: 'A film', duration: 5895 });
+      bridge.stop();
+    });
   });
 });

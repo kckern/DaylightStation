@@ -11,6 +11,8 @@ import { EarnRulesService } from "../application/EarnRulesService.mjs";
 import { BankService } from "../application/BankService.mjs";
 import { EventBusEconomyEvents } from "../adapters/eventbus/EventBusEconomyEvents.mjs";
 import { createEconomyRouter } from "../api/economy.mjs";
+import { createMarketRuntime } from "./marketRuntime.mjs";
+import { JournalEconomyDatastore } from "../adapters/persistence/JournalEconomyDatastore.mjs";
 
 /**
  * Create the economy application service + API router.
@@ -27,7 +29,7 @@ import { createEconomyRouter } from "../api/economy.mjs";
  *   that moves a balance or a pass publishes `economy.coins-changed {userId}`.
  *   Without it nobody is told.
  * @returns {{ economyService: EconomyService, earnRulesService: EarnRulesService, bankService: BankService,
- *   configProjection: EconomyConfigProjection, studyCalendar: {timezone: string|null, boundaryHour: number},
+ *   configProjection: EconomyConfigProjection, ledgerStore: 'journal'|'per-user', studyCalendar: {timezone: string|null, boundaryHour: number},
  *   useEvidenceLabels: (fn: (userId: string) => Promise<Map<string,string>|null>) => void,
  *   useSheetRewards: (fn: (args: {learnerId: string, unit: object}) => Promise<object|null>) => void,
  *   rewardFor: (args: {learnerId: string, unit: object}) => Promise<{silver: number, gems: number}|null>,
@@ -45,14 +47,33 @@ export function createEconomyApi({ configService, logger = console, clock = () =
   }
   const configProjection = new EconomyConfigProjection({ configService, logger });
   const studyCalendar = Object.freeze({ timezone: timezone ?? null, boundaryHour });
+  const economyEvents = eventBus ? new EventBusEconomyEvents({ eventBus, logger }) : null;
+  // The market (spending side). Its journal is the household ledger once the
+  // economy config says `ledger: journal` (after the one-time migration);
+  // until then the per-user ledgers stay the earning side's store.
+  const market = createMarketRuntime({ configService, logger, eventBus, economyEvents, timezone, boundaryHour, clock: () => clock().getTime() });
+  const perUserDatastore = new YamlEconomyDatastore({ configService });
+  const ledgerChoice = configService.getHouseholdAppConfig?.(null, 'economy')?.ledger ?? 'per-user';
+  const datastore = ledgerChoice === 'journal'
+    ? new JournalEconomyDatastore({ legacy: perUserDatastore, ledger: market.ledger, hasUser: (id) => !!configService.getUserProfile?.(id) })
+    : perUserDatastore;
+  // The store is chosen once, here; a config edit takes effect at the next restart.
+  const ledgerStore = ledgerChoice === 'journal' ? 'journal' : 'per-user';
+  logger.info?.('economy.ledger.store', { store: ledgerStore });
+  // bindAdmin logs a failing bind itself (economy.admin.bind-failed) and never throws.
+  market.bindAdmin({
+    ledgerStore: () => ledgerStore,
+    configuredLedgerStore: () => (configService.getHouseholdAppConfig?.(null, 'economy')?.ledger === 'journal' ? 'journal' : 'per-user'),
+  });
   const economyService = new EconomyService({
-    datastore: new YamlEconomyDatastore({ configService }),
+    datastore,
     configProjection,
     clock,
     ...studyCalendar,
-    events: eventBus ? new EventBusEconomyEvents({ eventBus, logger }) : null,
+    events: economyEvents,
     logger,
   });
+  market.bind({ legacyDatastore: perUserDatastore });
   // The household earn rules (weekly earnings preview; the future payout).
   // Built here so every surface that edits or reads them shares one instance.
   const earnRulesService = new EarnRulesService({
@@ -81,13 +102,14 @@ export function createEconomyApi({ configService, logger = console, clock = () =
   // Late-bound for the same reason as `rewardFor`: null until the runtime binds it.
   let earningsQuote = null;
   return {
-    economyService, earnRulesService, bankService, configProjection, studyCalendar,
+    economyService, earnRulesService, bankService, configProjection, studyCalendar, ledgerStore,
     useEvidenceLabels(fn) { evidenceLabels = typeof fn === 'function' ? fn : null; },
     useSheetRewards(fn) { sheetRewards = typeof fn === 'function' ? fn : null; },
     rewardFor: async (args) => (sheetRewards ? sheetRewards(args) : null),
     useEarningsQuote(service) { earningsQuote = service && typeof service.quote === 'function' ? service : null; },
     earningsQuote: () => earningsQuote,
-    router: createEconomyRouter({ economyService, bankService, logger }),
+    market,
+    router: (() => { const r = createEconomyRouter({ economyService, bankService, logger }); r.use('/market', market.router); return r; })(),
   };
 }
 

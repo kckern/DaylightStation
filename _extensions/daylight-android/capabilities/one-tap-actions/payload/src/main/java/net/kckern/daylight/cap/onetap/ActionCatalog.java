@@ -20,7 +20,13 @@ import java.util.regex.Pattern;
  *   input:<kind>:<dest> a quick input (voice, text or photo) to a configured destination
  *   input:status       open capture status
  *   media:<contentId>   play natively
+ *   player:[target]     the Now playing screen: player: (the last target), player:local
+ *                       (this phone) or player:<device id> (a screen's remote)
  *   api:/api/...        an empty POST to that backend path, and a message with the outcome
+ *   game:<system>:<rom> start RetroArch on a ROM in /sdcard/Games (RetroArchGame), e.g.
+ *                       game:genesis:Sonic the Hedgehog (JUE) [!].bin. A game downloaded
+ *                       in the Games tab is a GAME action too (DownloadedGames, with()),
+ *                       never a settings line
  *   location:share      "On my way": a reserved slot. It says the feature is not built yet
  *                       and does nothing else (no permission, no request, no state)
  *
@@ -28,7 +34,7 @@ import java.util.regex.Pattern;
  * arrives in a link, an intent or from a page can add one or change what one does.
  */
 final class ActionCatalog {
-    enum Kind { OPEN, BOOKMARK, MEMO, INPUT, MEDIA, API, LOCATION }
+    enum Kind { OPEN, BOOKMARK, MEMO, INPUT, MEDIA, PLAYER, API, LOCATION, GAME }
 
     static final class Action {
         final String id;
@@ -46,14 +52,14 @@ final class ActionCatalog {
             this.value = value;
         }
 
-        /** The link kind of the capability that performs this action, or null for one this capability runs (api:, location:). */
+        /** The link kind of the capability that performs this action, or null for one this capability runs (api:, location:, game:). */
         String linkKind() {
             switch (kind) {
                 case OPEN: return "open";
                 case BOOKMARK: return "bookmark";
                 case MEMO: return "memo";
                 case INPUT: return "input";
-                case MEDIA: return "media";
+                case MEDIA: case PLAYER: return "media";
                 default: return null;
             }
         }
@@ -64,6 +70,7 @@ final class ActionCatalog {
                 case BOOKMARK: case MEMO: return value;
                 case INPUT: return "status".equals(value) ? value : value.substring(0, value.indexOf(':'));
                 case MEDIA: return "play";
+                case PLAYER: return "now-playing";
                 default: return "";
             }
         }
@@ -73,6 +80,7 @@ final class ActionCatalog {
             Map<String, String> query = new LinkedHashMap<>();
             if (kind == Kind.OPEN) query.put("path", value);
             if (kind == Kind.MEDIA) query.put("id", value);
+            if (kind == Kind.PLAYER && !value.isEmpty()) query.put("target", value);
             if (kind == Kind.INPUT && !"status".equals(value)) query.put("to", value.substring(value.indexOf(':') + 1));
             return query;
         }
@@ -85,6 +93,8 @@ final class ActionCatalog {
     /** An API path: segments of unreserved characters, and an optional plain query. */
     private static final Pattern API_PATH = Pattern.compile("/api(/[A-Za-z0-9._~-]+)+/?(\\?[A-Za-z0-9._~&=,:-]*)?");
     /** What a quick input is, and the id of where it goes. Whether that destination exists is the quick-input capability's to say. */
+    /** A screen's device id, as the household registry spells them (office-tv). */
+    private static final Pattern DEVICE = Pattern.compile("[a-z0-9][a-z0-9-]{0,63}");
     private static final Pattern INPUT = Pattern.compile("(voice|text|photo):[a-z][a-z0-9-]{0,31}");
     private final List<Action> actions;
 
@@ -105,6 +115,20 @@ final class ActionCatalog {
         List<Action> out = new ArrayList<>(actions);
         for (PinnedMedia.Entry e : pinned.all()) {
             if (find(e.id) == null) out.add(new Action(e.id, e.label, "play", Kind.MEDIA, e.contentId));
+        }
+        return new ActionCatalog(out);
+    }
+
+    /**
+     * This catalog and these actions after it (the downloaded games). One whose id is
+     * already in the catalog is left out: what is there first wins.
+     */
+    ActionCatalog with(List<Action> more) {
+        List<Action> out = new ArrayList<>(actions);
+        for (Action a : more) {
+            boolean taken = false;
+            for (Action b : out) taken |= b.id.equals(a.id);
+            if (!taken) out.add(a);
         }
         return new ActionCatalog(out);
     }
@@ -182,6 +206,14 @@ final class ActionCatalog {
             case "media":
                 if (!CONTENT_ID.matcher(rest).matches()) throw new IllegalArgumentException("media: needs a content id such as plex:12345");
                 return new Action(id, label, icon, Kind.MEDIA, rest);
+            case "player":
+                if (!rest.isEmpty() && !"local".equals(rest) && !DEVICE.matcher(rest).matches()) {
+                    throw new IllegalArgumentException("player: needs nothing, local, or a screen's device id");
+                }
+                return new Action(id, label, icon, Kind.PLAYER, rest);
+            case "game":
+                RetroArchGame.of(rest);     // throws, naming what is wrong, for a line it cannot start
+                return new Action(id, label, icon, Kind.GAME, rest);
             case "location":
                 if (!"share".equals(rest)) throw new IllegalArgumentException("location: only 'share' is supported");
                 return new Action(id, label, icon, Kind.LOCATION, rest);
@@ -192,7 +224,7 @@ final class ActionCatalog {
                 }
                 return new Action(id, label, icon, Kind.API, rest);
             default:
-                throw new IllegalArgumentException("unknown target; use open:, bookmark:, memo:, input:, media:, api: or location:");
+                throw new IllegalArgumentException("unknown target; use open:, bookmark:, memo:, input:, media:, player:, api:, game: or location:");
         }
     }
 }

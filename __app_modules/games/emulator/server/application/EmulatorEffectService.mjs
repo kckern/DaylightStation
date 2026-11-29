@@ -25,6 +25,11 @@
  * (default 3 s) because rapid bursts wedge the garage strips' Zigbee radios.
  * A request that arrives inside that window is coalesced: Mario dipping into a
  * pipe and straight back out inside 3 s changes nothing.
+ *
+ * Entered effects are written to a state store, so a backend restart while an
+ * effect is entered does not forget it: the exit that follows still restores the
+ * snapshot, an enter that follows does not snapshot the effect's own lights over
+ * it, and `resume()` re-arms the max_seconds safety net and the zone hold.
  */
 
 const DEFAULT_MIN_INTERVAL_MS = 3000;
@@ -54,10 +59,16 @@ function normalizeStep(step) {
 /**
  * Normalize the registry YAML. Invalid effects and steps are dropped with a
  * warning so a typo never runs half an effect.
- * @returns {{ minIntervalMs:number, effects: Map<string, object> }}
+ * `screens` lists the declared fleet screens (devices.yml ids) allowed to run
+ * effects at all. Absent or empty means none may: effects drive real lights,
+ * so a registry without the list is closed, not open.
+ * @returns {{ minIntervalMs:number, effects: Map<string, object>, screens: string[] }}
  */
 export function normalizeEffectRegistry(raw, logger = NOOP_LOGGER) {
   const effects = new Map();
+  const screens = (Array.isArray(raw?.screens) ? raw.screens : [])
+    .filter((id) => typeof id === 'string' && id.trim())
+    .map((id) => id.trim());
   const minIntervalMs = Number.isFinite(raw?.min_interval_ms) && raw.min_interval_ms >= 0
     ? raw.min_interval_ms : DEFAULT_MIN_INTERVAL_MS;
   for (const [id, def] of Object.entries(raw?.effects ?? {})) {
@@ -89,7 +100,7 @@ export function normalizeEffectRegistry(raw, logger = NOOP_LOGGER) {
       maxMs: (Number.isFinite(def.max_seconds) && def.max_seconds > 0 ? def.max_seconds : DEFAULT_MAX_SECONDS) * 1000,
     });
   }
-  return { minIntervalMs, effects };
+  return { minIntervalMs, effects, screens };
 }
 
 export class EmulatorEffectService {
@@ -100,6 +111,8 @@ export class EmulatorEffectService {
   #now;
   #setTimer;
   #clearTimer;
+  #stateRepository;
+  #persisted = null;
   /** effect id → { applied, desired, busy, lastAt, waitTimer, ttlTimer, game } */
   #state = new Map();
 
@@ -112,9 +125,10 @@ export class EmulatorEffectService {
    * @param {() => number} [deps.now]
    * @param {(fn, ms) => any} deps.setTimer one-shot timer (from composition)
    * @param {(handle) => void} deps.clearTimer
+   * @param {object|null} [deps.stateRepository] { read(), write(state) } — entered effects across restarts
    */
   constructor({ readRegistry, haGateway, lightingHold = null, logger = NOOP_LOGGER,
-    now = () => Date.now(), setTimer, clearTimer } = {}) {
+    now = () => Date.now(), setTimer, clearTimer, stateRepository = null } = {}) {
     if (typeof readRegistry !== 'function') throw new Error('EmulatorEffectService requires readRegistry');
     if (typeof setTimer !== 'function' || typeof clearTimer !== 'function') {
       throw new Error('EmulatorEffectService requires setTimer and clearTimer');
@@ -126,6 +140,77 @@ export class EmulatorEffectService {
     this.#now = now;
     this.#setTimer = setTimer;
     this.#clearTimer = clearTimer;
+    this.#stateRepository = stateRepository;
+  }
+
+  /** Entered effects as stored, read once per process. */
+  #stored() {
+    if (this.#persisted) return this.#persisted;
+    let raw = {};
+    try { raw = this.#stateRepository?.read?.() ?? {}; } catch (err) {
+      this.#logger.warn('emulator.effects.state_unreadable', { error: err?.message });
+    }
+    this.#persisted = {};
+    for (const [id, entry] of Object.entries(raw)) {
+      if (ID.test(id) && entry?.applied === 'enter' && Number.isFinite(entry.enteredAt)) {
+        this.#persisted[id] = { applied: 'enter', enteredAt: entry.enteredAt, game: typeof entry.game === 'string' ? entry.game : null };
+      }
+    }
+    return this.#persisted;
+  }
+
+  #save() {
+    if (!this.#stateRepository) return;
+    const state = {};
+    for (const [id, s] of this.#state) {
+      if (s.applied === 'enter') state[id] = { applied: 'enter', enteredAt: s.enteredAt, game: s.game };
+    }
+    this.#persisted = state;
+    try { this.#stateRepository.write(state); } catch (err) {
+      this.#logger.warn('emulator.effects.state_write_failed', { error: err?.message });
+    }
+  }
+
+  #armTtl(effect, s, ms) {
+    if (s.ttlTimer != null) this.#clearTimer(s.ttlTimer);
+    s.ttlTimer = this.#setTimer(() => {
+      s.ttlTimer = null;
+      this.#logger.warn('emulator.effects.max_duration', { effect: effect.id, game: s.game, maxMs: effect.maxMs });
+      this.request(effect.id, 'exit', { game: s.game, reason: 'max-duration' });
+    }, Math.max(0, ms));
+  }
+
+  /**
+   * After a restart: every effect still entered gets its zone hold back and the
+   * rest of its max_seconds; one already past it exits now. An entered id no
+   * longer in the registry is forgotten (there is nothing to run for it).
+   */
+  resume() {
+    const stored = this.#stored();
+    const ids = Object.keys(stored);
+    if (!ids.length) return;
+    const { effects, minIntervalMs } = this.#registry();
+    let dropped = false;
+    for (const id of ids) {
+      const effect = effects.get(id);
+      if (!effect) {
+        this.#logger.warn('emulator.effects.resume_unknown', { effect: id });
+        this.#state.delete(id);
+        delete stored[id];
+        dropped = true;
+        continue;
+      }
+      const s = this.#slot(id);
+      const left = s.enteredAt + effect.maxMs - this.#now();
+      this.#logger.info('emulator.effects.resumed', { effect: id, game: s.game, leftMs: Math.max(0, left) });
+      if (effect.holdZoneLighting) this.#lightingHold?.hold?.(`arcade:${id}`);
+      if (left > 0) this.#armTtl(effect, s, left);
+      else {
+        s.desired = 'exit';
+        this.#pump(id, effect, minIntervalMs);
+      }
+    }
+    if (dropped) this.#save();
   }
 
   #registry() {
@@ -139,7 +224,10 @@ export class EmulatorEffectService {
   #slot(id) {
     let s = this.#state.get(id);
     if (!s) {
-      s = { applied: 'exit', desired: 'exit', busy: false, lastAt: -Infinity, waitTimer: null, ttlTimer: null, game: null };
+      const kept = this.#stored()[id];
+      s = kept
+        ? { applied: 'enter', desired: 'enter', busy: false, lastAt: -Infinity, waitTimer: null, ttlTimer: null, game: kept.game, enteredAt: kept.enteredAt }
+        : { applied: 'exit', desired: 'exit', busy: false, lastAt: -Infinity, waitTimer: null, ttlTimer: null, game: null, enteredAt: null };
       this.#state.set(id, s);
     }
     return s;
@@ -196,6 +284,8 @@ export class EmulatorEffectService {
         s.busy = false;
         s.applied = phase;
         s.lastAt = this.#now();
+        s.enteredAt = phase === 'enter' ? s.lastAt : null;
+        this.#save();
         if (s.desired !== s.applied) this.#pump(id, effect, minIntervalMs);
       });
     return 'applying';
@@ -221,12 +311,7 @@ export class EmulatorEffectService {
         await this.#call('scene', 'create', { scene_id: restoreScene, snapshot_entities: effect.snapshot }, ctx);
       }
       await this.#runSteps(effect.enter, ctx);
-      if (s.ttlTimer != null) this.#clearTimer(s.ttlTimer);
-      s.ttlTimer = this.#setTimer(() => {
-        s.ttlTimer = null;
-        this.#logger.warn('emulator.effects.max_duration', { ...ctx, maxMs: effect.maxMs });
-        this.request(effect.id, 'exit', { game: s.game, reason: 'max-duration' });
-      }, effect.maxMs);
+      this.#armTtl(effect, s, effect.maxMs);
     } else {
       if (s.ttlTimer != null) { this.#clearTimer(s.ttlTimer); s.ttlTimer = null; }
       await this.#runSteps(effect.exit, ctx);
@@ -248,6 +333,11 @@ export class EmulatorEffectService {
   }
 
   /** Current phase of every effect that has been touched (for diagnostics). */
+  /** The fleet screens effects.yml lets run effects (read per call: edits apply live). */
+  allowedScreens() {
+    return this.#registry().screens;
+  }
+
   getStatus() {
     return Object.fromEntries([...this.#state].map(([id, s]) => [id, { applied: s.applied, desired: s.desired, game: s.game }]));
   }

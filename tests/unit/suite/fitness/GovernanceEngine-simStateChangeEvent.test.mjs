@@ -1,8 +1,8 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
-  default: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn() }),
-  getLogger: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), sampled: jest.fn() })
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
+  default: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() }),
+  getLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() })
 }));
 const { GovernanceEngine } = await import("../../../../__app_modules/wellness/fitness/browser/hooks/fitness/GovernanceEngine.js");
 
@@ -15,7 +15,7 @@ describe('GovernanceEngine.onCycleStateChange callback', () => {
   });
 
   it('calls onCycleStateChange when cycleState mutates between calls to _updateGlobalState', () => {
-    const cb = jest.fn();
+    const cb = vi.fn();
     engine.onCycleStateChange = cb;
     engine.challengeState = {
       activeChallenge: { type: 'cycle', cycleState: 'init', equipment: 'bike_b', rider: 'user_2' }
@@ -39,7 +39,7 @@ describe('GovernanceEngine.onCycleStateChange callback', () => {
   });
 
   it('fires when challenge transitions from active to null (clear)', () => {
-    const cb = jest.fn();
+    const cb = vi.fn();
     engine.onCycleStateChange = cb;
     engine.challengeState = {
       activeChallenge: { type: 'cycle', cycleState: 'maintain', equipment: 'x', rider: 'a' }
@@ -53,7 +53,11 @@ describe('GovernanceEngine.onCycleStateChange callback', () => {
   });
 
   it('fires onCycleStateChange when tickManualCycle runs and cycle signature changes', () => {
-    const cb = jest.fn();
+    // Cadence samples only count while fresh against the engine clock
+    // (CYCLE_SENSOR_FRESHNESS_MS), so drive the clock alongside the sample ts.
+    let clock = 100;
+    engine = new GovernanceEngine({ roster: [], snapshot: { zoneConfig: [] } }, { now: () => clock });
+    const cb = vi.fn();
     engine.onCycleStateChange = cb;
     engine.media = null; // hits no-media early-return → tickManualCycle path
     engine._latestInputs = {
@@ -84,6 +88,7 @@ describe('GovernanceEngine.onCycleStateChange callback', () => {
     const callsAfterFirst = cb.mock.calls.length;
 
     // A newer cadence sample whose filtered value clears the threshold advances init → ramp.
+    clock = 101;
     engine._latestInputs.equipmentCadenceMap.bike_b = { rpm: 100, ts: 101, connected: true };
     engine.evaluate({});
     expect(cb.mock.calls.length).toBeGreaterThan(callsAfterFirst);

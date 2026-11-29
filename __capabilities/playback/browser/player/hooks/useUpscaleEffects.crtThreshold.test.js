@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { renderHook, act } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { useUpscaleEffects } from './useUpscaleEffects.js';

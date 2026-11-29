@@ -209,21 +209,29 @@ describe('ContentCombobox result actions — real focus ownership', () => {
 
   it('retains query/results through nested device and submit actions across two destination picker cycles but closes on ordinary outside pointer', async () => {
     const { input } = await renderSearchedCombobox();
+    // The picker's row reads "Room · status" under the name; press that
+    // nested line (a child of the row's button), not the button itself.
+    const roomLine = (room) => screen.findByText((text, el) => el?.classList?.contains('cast-row__meta') && text.startsWith(`${room} ·`));
 
-    for (const location of ['Playroom', 'Living Room']) {
-      pointerActivate(screen.getByTestId('destination-line'));
-      const nestedDeviceChild = await screen.findByText(location);
-      expect(input).toHaveValue('bluey');
-      expect(nestedDeviceChild).toHaveClass('cast-tile-location');
-      pointerActivate(nestedDeviceChild);
-      await waitFor(() => expect(input).toHaveValue('bluey'));
-      await waitFor(() => expect(screen.getByTestId('result-more-plex:leaf-1')).toBeInTheDocument());
+    // Cycle 1: in single-select a tap on the row is the choice.
+    pointerActivate(screen.getByTestId('destination-line'));
+    const playroom = await roomLine('Playroom');
+    expect(input).toHaveValue('bluey');
+    pointerActivate(playroom);
+    await waitFor(() => expect(screen.queryByTestId('destination-sheet')).toBeNull());
+    expect(input).toHaveValue('bluey');
+    expect(screen.getByTestId('result-more-plex:leaf-1')).toBeInTheDocument();
 
-      pointerActivate(screen.getByTestId('picker-submit'));
-      await waitFor(() => expect(screen.queryByTestId('destination-sheet')).toBeNull());
-      expect(input).toHaveValue('bluey');
-      expect(screen.getByTestId('result-more-plex:leaf-1')).toBeInTheDocument();
-    }
+    // Cycle 2: several screens — the nested line toggles, the submit sends.
+    pointerActivate(screen.getByTestId('destination-line'));
+    pointerActivate(await screen.findByTestId('picker-multi-toggle'));
+    pointerActivate(await roomLine('Living Room'));
+    await waitFor(() => expect(input).toHaveValue('bluey'));
+    expect(screen.getByTestId('result-more-plex:leaf-1')).toBeInTheDocument();
+    pointerActivate(screen.getByTestId('picker-submit'));
+    await waitFor(() => expect(screen.queryByTestId('destination-sheet')).toBeNull());
+    expect(input).toHaveValue('bluey');
+    expect(screen.getByTestId('result-more-plex:leaf-1')).toBeInTheDocument();
 
     pointerActivate(screen.getByTestId('outside-surface'));
     await waitFor(() => expect(input).toHaveValue(''));
@@ -403,6 +411,24 @@ describe('ContentCombobox result actions — real focus ownership', () => {
     await waitFor(() => expect(screen.queryByTestId('result-action-add-plex:leaf-1')).toBeNull());
     pointerActivate(screen.getByTestId(outsideId));
     await waitFor(() => expect(input).toHaveValue(''));
+  });
+
+  it('Tab inside an open More menu never reaches onTabKey (only the input cycles)', async () => {
+    const onTabKey = vi.fn(() => true);
+    const { input } = await renderSearchedCombobox({ onTabKey });
+    pointerActivate(screen.getByTestId('result-more-plex:leaf-1'));
+    const add = await screen.findByTestId('result-action-add-plex:leaf-1');
+    const menu = screen.getByTestId('result-more-menu-plex:leaf-1');
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+
+    fireEvent.keyDown(add, { key: 'Tab' });
+    fireEvent.keyDown(document.activeElement, { key: 'Tab', shiftKey: true });
+    expect(onTabKey).not.toHaveBeenCalled();
+
+    // Back in the input, Tab is the input's again.
+    act(() => input.focus());
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(onTabKey).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the ordinary Tab close policy outside the action-menu boundary', async () => {

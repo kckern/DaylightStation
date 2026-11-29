@@ -2,9 +2,15 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Office Screen Input Parity', () => {
   test.beforeEach(async ({ page }) => {
+    // NumpadAdapter.attach() fetches the keymap, then installs its keydown handler
+    const keymapLoaded = page.waitForResponse(
+      res => res.url().includes('/api/v1/home/keyboard/'),
+      { timeout: 15000 }
+    );
     await page.goto('/screen/office');
-    await page.waitForSelector('.screen-root', { timeout: 15000 });
-    await page.waitForTimeout(2000);
+    await page.waitForSelector('.screen-root:not(.screen-root--loading)', { timeout: 15000 });
+    const keymapRes = await keymapLoaded;
+    expect(keymapRes.ok(), 'office numpad keymap should load').toBe(true);
   });
 
   test('Digit4 (escape at home) reloads the page', async ({ page }) => {
@@ -33,10 +39,8 @@ test.describe('Office Screen Input Parity', () => {
     // Open menu
     await page.keyboard.press('k');
     await page.waitForSelector('.screen-overlay--fullscreen', { timeout: 5000 });
-    await page.waitForTimeout(500);
 
-    // Get the initially selected index
-    const indexBefore = await page.evaluate(() => {
+    const selectedIndex = () => page.evaluate(() => {
       const items = [...document.querySelectorAll('.menu-item, .menu-row')];
       return items.findIndex(el =>
         el.classList.contains('selected') ||
@@ -45,23 +49,17 @@ test.describe('Office Screen Input Parity', () => {
         el.classList.contains('active')
       );
     });
+
+    // Get the initially selected index (once the menu's items have rendered)
+    await expect.poll(selectedIndex, { timeout: 10000, message: 'menu should render with a selected item' })
+      .toBeGreaterThanOrEqual(0);
+    const indexBefore = await selectedIndex();
 
     // Press k again — with duplicate:'navigate', dispatches ArrowRight to advance
     await page.keyboard.press('k');
-    await page.waitForTimeout(300);
-
-    // Selection should have moved down by 1
-    const indexAfter = await page.evaluate(() => {
-      const items = [...document.querySelectorAll('.menu-item, .menu-row')];
-      return items.findIndex(el =>
-        el.classList.contains('selected') ||
-        el.classList.contains('menu-item--selected') ||
-        el.getAttribute('data-selected') === 'true' ||
-        el.classList.contains('active')
-      );
-    });
 
     // The selected index should have advanced (wraps around if at end)
-    expect(indexAfter).not.toBe(indexBefore);
+    await expect.poll(selectedIndex, { timeout: 5000, message: 'second k should advance the selection' })
+      .not.toBe(indexBefore);
   });
 });

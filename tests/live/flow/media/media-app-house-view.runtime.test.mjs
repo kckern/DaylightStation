@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOUSE_FIXTURE_TITLE } from '../../../_lib/media-house-fixture.mjs';
+import { playResult, playResultHere, answerSpotChooser } from './lib/search.mjs';
 
 // House view, naming, screen admin and routine history (Media P1/P2 batch C)
 // against a REAL mounted virtual receiver and the REAL house router/services.
@@ -117,12 +118,12 @@ test('HOUSE.2a/5a, PLAY.10a, STEER.11a: every row shows start status and who sta
 
     // RQ-PLAY-10: the row says Add only is on, and anyone can switch it off.
     expect((await call(request, 'PUT', `${base}/session/add-only`, { enabled: true })).status).toBe(200);
-    await expect(observer.page.getByTestId(`house-add-only-${DEVICE}`)).toContainText('Add only is on', { timeout: 15000 });
+    await expect(observer.page.getByTestId(`house-add-only-${DEVICE}`)).toContainText('Queue what others send is on', { timeout: 15000 });
     await shot(observer.page, 'house-row-add-only-tablet');
     await observer.page.getByTestId(`house-add-only-off-${DEVICE}`).click();
     await expect.poll(async () => (await state(request))?.controls?.addOnly, { timeout: 15000 }).toBe(false);
     await expect(observer.page.getByTestId(`house-add-only-${DEVICE}`)).toHaveCount(0, { timeout: 15000 });
-    await expect(observer.page.getByTestId('dispatch-tray')).toContainText('Add only is off on Acceptance receiver');
+    await expect(observer.page.getByTestId('dispatch-tray')).toContainText('Stopped queueing what others send on Acceptance receiver');
 
     // RQ-STEER-13: Pause all from the house view, Resume all brings back exactly it.
     await observer.page.getByTestId('house-pause-all').click();
@@ -164,8 +165,12 @@ test('STEER.11a on the handle: Pause all / Resume all reaches this device and th
     // And something playing here, so the handle is up.
     await phone.page.getByTestId('media-search-launcher').click();
     await phone.page.getByTestId('search-mode-input').fill(HOUSE_FIXTURE_TITLE.query);
+    // Here on purpose. The film is already on the screen, so its info view's
+    // PLAY is "Start over on <screen>"; Play here plays it on this device.
     await phone.page.getByTestId(`search-mode-result-${HOUSE_FIXTURE_TITLE.id}`).click();
-    await phone.page.getByTestId('search-mode-close').click();
+    await expect(phone.page.getByTestId('detail-play-now')).toHaveText(/Start over on Acceptance receiver/, { timeout: 30000 });
+    await phone.page.getByTestId('detail-play-here').click();
+    await answerSpotChooser(phone.page);
     const native = phone.page.locator('.video-player video');
     await expect.poll(() => native.evaluate(v => !v.paused && v.currentTime > 0).catch(() => false), { timeout: 90000 }).toBe(true);
     const menu = phone.page.getByTestId('mini-house-menu');
@@ -288,7 +293,8 @@ test('HOUSE.4a/6a + AUTO.4a: renaming a routine target warns first; add, merge/u
     await page.getByTestId(`screen-admin-merge-${dupId}`).click();
     await page.getByRole('radio', { name: `Admin tablet ${RUN}`, exact: true }).check();
     await shot(page, 'admin-merge-confirm-tablet');
-    await page.getByTestId('confirm-ok').click();
+    // The shared confirmation names its buttons (ConfirmModal has no test ids).
+    await page.getByRole('dialog').getByRole('button', { name: 'Merge', exact: true }).click();
     await expect(page.getByTestId(`screen-admin-aliases-${adminId}`)).toContainText(`Includes Old tablet ${RUN}`);
     await expect(page.getByTestId(`screen-admin-item-${dupId}`)).toHaveCount(0);
     await shot(page, 'admin-merged-tablet');
@@ -298,11 +304,11 @@ test('HOUSE.4a/6a + AUTO.4a: renaming a routine target warns first; add, merge/u
     // Retire: the routines that point at a screen are shown first.
     await page.getByTestId(`screen-admin-retire-fleet:${DEVICE}`).click();
     await expect(page.getByTestId('screen-admin-retire-routines')).toContainText('Acceptance button: Morning');
-    await page.getByTestId('confirm-cancel').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
     const addedId = (await added.getAttribute('data-testid')).replace('screen-admin-item-', '');
     await page.getByTestId(`screen-admin-retire-${addedId}`).click();
     await expect(page.getByTestId('screen-admin-retire-routines')).toContainText('No routines point at it.');
-    await page.getByTestId('confirm-ok').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Retire', exact: true }).click();
     await expect(page.getByTestId(`screen-admin-retired-${addedId}`)).toBeAttached();
     await page.getByTestId('screen-admin-retired').locator('summary').click();
     await shot(page, 'admin-retired-tablet');

@@ -1,5 +1,6 @@
+// @vitest-environment node
 // __backend/src/3_applications/fitness/manageAccessPolicy.test.mjs
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { resolveManageAccess } from "./manageAccessPolicy.mjs";
 

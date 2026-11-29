@@ -52,7 +52,7 @@ public class AnswersTest {
         List<BrowseAnswer.Entry> root = BrowseAnswer.starting();
         assertEquals(1, root.size());
         assertEquals(BrowseAnswer.STARTING_ID, root.get(0).id);
-        assertEquals("Daylight is starting", root.get(0).title);
+        assertEquals("Starting up…", root.get(0).title);
         assertTrue("a car shows the root's children as tabs, which are browsable", root.get(0).browsable);
         assertFalse(root.get(0).playable);
     }
@@ -67,6 +67,9 @@ public class AnswersTest {
         assertEquals(120_000, answer.startPositionMs);
         TrackAnswer.Track two = answer.tracks.get(1);
         assertEquals("plex:12", two.id);
+        assertFalse("music unless the payload says long-form", two.longForm);
+        assertTrue(TrackAnswer.parse("{\"ok\":true,\"tracks\":[{\"id\":\"plex:21\",\"url\":\"https://kiosk.example/s/21\","
+                + "\"title\":\"Chapter 1\",\"durationMs\":480000,\"longForm\":true}]}").tracks.get(0).longForm);
         assertEquals("https://kiosk.example/s/12", two.url);
         assertEquals("A", two.artist);
         assertEquals("B", two.album);
@@ -88,5 +91,19 @@ public class AnswersTest {
         assertEquals(0, answer.startPositionMs);
         try { TrackAnswer.parse("{\"ok\":true,\"tracks\":[]}"); fail("an empty queue is not something to play"); }
         catch (BrowseAnswer.Failed expected) { }
+    }
+
+    @Test public void aVideoTrackKeepsItsKindAndMimeAndAnAudioTrackHasNone() throws Exception {
+        TrackAnswer a = TrackAnswer.parse("{\"ok\":true,\"tracks\":["
+                + "{\"id\":\"plex:30\",\"url\":\"https://kiosk.example/api/v1/proxy/plex/stream/30\",\"title\":\"A film\",\"video\":true,"
+                + "\"format\":\"hls_video\",\"mime\":\"application/x-mpegURL\"},"
+                + "{\"id\":\"plex:31\",\"url\":\"https://kiosk.example/p/file.mp4\",\"video\":true,\"format\":\"video\"},"
+                + "{\"id\":\"plex:32\",\"url\":\"https://kiosk.example/s/32\"}]}");
+        assertTrue(a.tracks.get(0).video);
+        assertEquals("application/x-mpegURL", a.tracks.get(0).mime);
+        assertTrue(a.tracks.get(1).video);
+        assertNull(a.tracks.get(1).mime);
+        assertFalse(a.tracks.get(2).video);
+        assertNull(a.tracks.get(2).mime);
     }
 }

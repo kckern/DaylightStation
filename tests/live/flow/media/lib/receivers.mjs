@@ -148,9 +148,24 @@ export async function openHouse(page, viewport) {
 export async function openRemote(page, id, viewport) {
   await gotoMedia(page);
   await openHouse(page, viewport);
-  await expect(page.getByTestId(`fleet-peek-${id}`)).toBeVisible({ timeout: 30000 });
+  await showFleetCard(page, `fleet-peek-${id}`);
   await page.getByTestId(`fleet-peek-${id}`).click();
   await expect(page.getByTestId('peek-panel')).toBeVisible();
+}
+
+/**
+ * Wait for something on a Devices card. Devices leads with what is on now; a
+ * screen with no page open sits behind "Off or not heard from (k)"
+ * (`fleet-more`), which this opens when the card is behind it.
+ */
+export async function showFleetCard(page, testId, { timeout = 30000 } = {}) {
+  const target = page.getByTestId(testId);
+  await expect(async () => {
+    if (await target.isVisible().catch(() => false)) return;
+    const more = page.getByTestId('fleet-more');
+    if (await more.isVisible().catch(() => false)) await more.click();
+    await expect(target).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout });
 }
 
 export async function newAppPage(browser, viewport = VIEWPORTS.laptop) {
@@ -166,4 +181,41 @@ export async function newAppPage(browser, viewport = VIEWPORTS.laptop) {
 export async function warmMedia(browser) {
   const { context, page } = await newAppPage(browser, VIEWPORTS.laptop);
   try { await gotoMedia(page); } finally { await context.close(); }
+}
+
+/**
+ * The newest start on a screen is shown by the screen handle ("▶ <title> ·
+ * <screen>": Starting on … → Playing), not by an outcome row — the tray leaves
+ * that one record to the handle (DispatchProgressTray handleOwnsPlays).
+ */
+export function screenHandle(page, screen) {
+  return page.getByTestId('screen-handle').filter({ hasText: screen }).first();
+}
+
+export async function expectHandlePlaying(page, { screen, title = null, timeout = 60000 }) {
+  const handle = screenHandle(page, screen);
+  if (title) await expect(handle.getByTestId('screen-handle-title')).toContainText(title, { timeout });
+  await expect(handle.getByTestId('screen-handle-state')).toHaveText(/^Playing/, { timeout });
+  return handle;
+}
+
+/**
+ * A start on a screen, wherever the page shows it: the screen handle for the
+ * newest one (title · screen, Playing), an outcome row for any older one
+ * (confirmed, naming both). `title` may be omitted.
+ */
+export function startOutcome(page, { screen, title = null }) {
+  let rows = page.locator('[data-testid="screen-handle"], [data-testid^="dispatch-row-"]').filter({ hasText: screen });
+  if (title) rows = rows.filter({ hasText: title });
+  return rows.first();
+}
+
+export async function expectStarted(page, { screen, title = null, timeout = 60000 }) {
+  await expect.poll(() => page.evaluate(({ screen, title }) => {
+    const has = (el) => el.textContent.includes(screen) && (!title || el.textContent.includes(title));
+    const handles = [...document.querySelectorAll('[data-testid="screen-handle"]')].filter(has);
+    if (handles.some((h) => h.dataset.status === 'playing'
+      || /^Playing/.test(h.querySelector('[data-testid="screen-handle-state"]')?.textContent ?? ''))) return true;
+    return [...document.querySelectorAll('[data-testid^="dispatch-row-"][data-phase="confirmed"]')].some(has);
+  }, { screen, title }), { timeout, message: `${title ?? 'a start'} on ${screen} should read Playing` }).toBe(true);
 }

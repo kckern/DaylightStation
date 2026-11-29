@@ -25,6 +25,7 @@ import {
   timestampEpoch,
   compareTimestamps,
 } from "../../../../../__capabilities/playback/server/spot-history.mjs";
+import { isEphemeralContentId } from "../../../../../__capabilities/playback/server/ephemeral-content.mjs";
 import { ValidationError } from '#domains/core/errors/index.mjs';
 
 export const FAVOURITE_KINDS = Object.freeze(['item', 'collection']);
@@ -40,6 +41,7 @@ export const FAVOURITE_KINDS = Object.freeze(['item', 'collection']);
 export function addFavourite(list, entry, at) {
   const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
   if (!id) throw new ValidationError('Favourite requires an id', { code: 'MISSING_ID', field: 'id' });
+  if (isEphemeralContentId(id)) throw new ValidationError('A shared video is not kept, so it cannot be a favourite', { code: 'EPHEMERAL', field: 'id' });
   const kind = entry.kind ?? 'item';
   if (!FAVOURITE_KINDS.includes(kind)) {
     throw new ValidationError(`Favourite kind must be one of ${FAVOURITE_KINDS.join(', ')}`, { code: 'INVALID_KIND', field: 'kind' });
@@ -121,7 +123,7 @@ function allSpotsOf(record) {
 function latestPerContent(records) {
   const groups = new Map();
   for (const record of records || []) {
-    if (!record?.contentId) continue;
+    if (!record?.contentId || isEphemeralContentId(record.contentId)) continue;
     if (!groups.has(record.contentId)) groups.set(record.contentId, []);
     groups.get(record.contentId).push(record);
   }

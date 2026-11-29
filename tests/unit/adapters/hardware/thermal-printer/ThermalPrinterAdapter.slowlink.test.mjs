@@ -14,12 +14,12 @@
  * Transport is INJECTED, never module-mocked — see the header of
  * ThermalPrinterAdapter.claimtier.test.mjs for why that matters (real paper).
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 
 const HEALTHY = [0x16, 0x12, 0x12, 0x12];
 const ESC_AT = Buffer.from([0x1b, 0x40]);
-const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
 
 /**
  * Each `DLE EOT` query is answered after `delayFor(nthQuery)` ms, or never

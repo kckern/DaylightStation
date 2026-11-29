@@ -22,12 +22,12 @@ describe('YamlHouseholdMediaListsDatastore', () => {
   });
 
   test('round-trips favourites and removed ids per household', async () => {
-    const favs = [{ id: 'plex:1', kind: 'collection', title: 'Cartoons', thumbnail: null, type: 'collection', addedAt: 't' }];
+    const favs = [{ id: 'plex:1', kind: 'collection', title: 'Cartoons', thumbnail: null, type: 'collection', addedAt: '2026-11-20T10:00:00.000Z' }];
     await store.saveFavourites(favs);
-    await store.saveRemoved({ 'plex:2': { removedAt: 't' } });
-    await store.saveFavourites([{ id: 'plex:9', kind: 'item', addedAt: 't' }], 'other');
+    await store.saveRemoved({ 'plex:2': { removedAt: '2026-11-20T10:00:00.000Z' } });
+    await store.saveFavourites([{ id: 'plex:9', kind: 'item', addedAt: '2026-11-20T10:00:00.000Z' }], 'other');
     expect(await store.loadFavourites()).toEqual(favs);
-    expect(await store.loadRemoved()).toEqual({ 'plex:2': { removedAt: 't' } });
+    expect(await store.loadRemoved()).toEqual({ 'plex:2': { removedAt: '2026-11-20T10:00:00.000Z' } });
     expect((await store.loadFavourites('other')).map((f) => f.id)).toEqual(['plex:9']);
     expect(existsSync(join(dir, 'household', 'media', 'favourites.yml'))).toBe(true);
     expect(readFileSync(join(dir, 'household', 'media', 'removed.yml'), 'utf8')).toContain('plex:2');

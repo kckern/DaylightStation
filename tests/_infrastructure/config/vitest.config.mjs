@@ -50,6 +50,8 @@ export default {
   ],
   resolve: {
     alias: {
+      // `// @vitest-environment daylight-dom` in a Node spec that needs a DOM (see `projects`).
+      'vitest-environment-daylight-dom': path.resolve(__dirname, 'tests/_infrastructure/frontend-env.mjs'),
       '#frontend': path.resolve(__dirname, 'frontend/src'),
       '@': path.resolve(__dirname, 'frontend/src'),
       '@gaming': path.resolve(__dirname, 'frontend/src/modules/Gaming'),
@@ -114,11 +116,17 @@ export default {
     // MessagePort transport doesn't exhibit the race: 6/6 clean sweeps, same
     // test counts and duration.
     pool: 'threads',
+    // A passing test's console output is dropped; a failing test's is printed
+    // beside its failure. A full run used to print ~1.3 MB of app log lines
+    // (PlaybackLogger debug, error-handler lines from tests that provoke a
+    // 500 on purpose), which buried the failures. The app loggers write through
+    // console under vitest so this applies to them. `VITEST_LOGS=1` shows everything.
+    silent: process.env.VITEST_LOGS ? false : 'passed-only',
     environment: path.resolve(__dirname, 'tests/_infrastructure/frontend-env.mjs'),
     // Loads @testing-library/jest-dom matchers so `expect(el).toBeInTheDocument()` works.
     setupFiles: [path.resolve(__dirname, 'frontend/src/test-setup.js')],
-    // Warns (never fails) when the gitignored flags and Solar icons were never
-    // generated in this checkout; see vitest.generatedAssets.mjs.
+    // Generates the gitignored flags and Solar icons when this checkout lacks
+    // them (a fresh worktree); see vitest.generatedAssets.mjs.
     globalSetup: [path.resolve(__dirname, 'tests/_infrastructure/config/vitest.generatedAssets.mjs')],
     // `.claude/worktrees/` and `.worktrees/` hold isolated feature worktrees with
     // their own copies of every test file. A glob run would otherwise collect (and
@@ -158,39 +166,22 @@ export default {
       // gate's own walk collects.
       '**/__backend/shared/**',
       '**/__backend/shared-contracts/**',
-      // `node:test` files, not vitest ones. A directory-glob vitest run
-      // collects them and reports "no test suite found", which reads as a
-      // failure and trains everyone to skim past the gate's failing list —
-      // the exact habit that lets a real regression through. Each one below
-      // was RUN under `node --test` and passes; excluding it here fixes the
-      // reporting, not the coverage. Converting them to vitest is a bigger
-      // change than the noise justifies.
-      //
-      // EVERY entry here must be earned by running the file under
-      // `node --test` FIRST. "No test suite found" is not proof a file is
-      // harmless — see the pianoGames note below, where that assumption
-      // would have buried a real bug.
-      //
-      // Listed file by file, deliberately, rather than globbing
-      // `**/rubiksCube/*.test.mjs`: a directory pattern would also swallow a
-      // future *vitest* file added beside them, silently dropping it from
-      // the gate. Silent exclusion is the failure mode this block exists to
-      // fix, so it must not introduce one.
-      '**/nfcTapIngress.shutdown.test.mjs',
-      '**/rubiksCube/courseCatalog.test.mjs',
-      '**/rubiksCube/physicalCube.test.mjs',
-      '**/rubiksCube/RubiksCubeCourseService.test.mjs',
-      // Also a node:test worker integration; verified with node --test.
-      '**/rubiksCube/KociembaCubeRecoverySolver.test.mjs',
-      //
-      // NOT EXCLUDED, deliberately: `pianoGames.test.mjs` is a sibling
-      // `node:test` file with the same "no test suite found" symptom, but
-      // under `node --test` it fails 3 of 5 real tests (OpponentLadder
-      // rejects entries built by PianoGamesContainer.recordGame, plus a
-      // 'Level 1' vs 'Diglett' mismatch). That is a genuine bug, not glob
-      // noise — see ops:docs/_wip/bugs/2026-08-26-pianogames-ladder-series-
-      // entries-rejected.md. Excluding it would hide the failure instead of
-      // just fixing how it is reported.
+      // No per-file exclusions for other runners any more. The node:test files
+      // that used to be listed here (rubiksCube, nfcTapIngress, pianoGames) were
+      // converted to vitest on 2026-11-28, so they run with everything else. A
+      // file owned by another runner now belongs in a self-contained package
+      // (its own package.json and `npm test`), which the nightly gate runs.
+    ],
+    // Two environments, by file. Until 2026-11-29 every file got the happy-dom
+    // environment, the ~4,800 plain Node specs included: building it was the
+    // largest single cost of a sweep (a 237-file Node sample: 150 s with it,
+    // 105 s without, environment setup 109 s -> 1 s). JSX specs keep the DOM; the
+    // rest run in Node, and a Node spec that does need a DOM says so on its
+    // first lines with `// @vitest-environment daylight-dom` (the alias above
+    // resolves the name to frontend-env.mjs: vitest reads only a NAME there).
+    projects: [
+      { extends: true, test: { name: 'dom', include: ['**/*.{test,spec}.?(c|m)[jt]sx'], environment: path.resolve(__dirname, 'tests/_infrastructure/frontend-env.mjs') } },
+      { extends: true, test: { name: 'node', include: ['**/*.{test,spec}.?(c|m)[jt]s'], environment: 'node' } },
     ],
   },
 };

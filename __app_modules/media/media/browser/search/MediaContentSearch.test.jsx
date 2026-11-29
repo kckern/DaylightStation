@@ -3,7 +3,7 @@
 // useContentDispatch and the destination it chose is logged.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 
 // Mutable holders — factories close over these but only read at render time.
 const dispatch = vi.fn();
@@ -79,20 +79,61 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker.mjs", () =
         <Button bare data-testid="more-play-next" onClick={() => props.onMore?.('playNext', leaf)}>play next</Button>
         <Button bare data-testid="more-play-now" onClick={() => props.onMore?.('playNow', leaf)}>play now</Button>
         <Button bare data-testid="more-add" onClick={() => props.onMore?.('add', leaf)}>add</Button>
-        <Button bare data-testid="more-detail" onClick={() => props.onMore?.('detail', leaf)}>open detail</Button>
+        <Button bare data-testid="more-detail" onClick={() => { globalThis.__lastMoreReturn = props.onMore?.('detail', leaf); }}>open detail</Button>
         <Button bare data-testid="close-search" onClick={() => props.onClose?.('escape')}>close</Button>
+        {/* Mirrors ContentCombobox's opt-in Tab contract: the input's own
+            keydown asks onTabKey first; unhandled, Tab closes the search. */}
+        <input
+          data-testid="mock-search-input"
+          onKeyDown={(e) => {
+            if (e.key !== 'Tab') return;
+            if (props.onTabKey?.(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
+            props.onClose?.('tab');
+          }}
+        />
+        <div data-testid="mock-input-accessory">{props.inputAccessory}</div>
+        <div role="menu" data-testid="mock-more-menu"><Button bare role="menuitem" data-testid="mock-menu-item">Play next</Button></div>
       </>
     );
   },
 }));
 
 vi.mock("../../../../../frontend/src/lib/logging/Logger.js", () => {
-  const getLogger = () => ({ child: () => ({ info }) });
+  const logger = { info, debug: () => {}, warn: () => {}, error: () => {}, sampled: () => {} };
+  logger.child = () => logger;
+  const getLogger = () => logger;
   return { default: getLogger, getLogger };
 });
 
+// ── A pasted link's card (link/useLinkResult.js has its own suite) ──
+let linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
+const linkWords = vi.fn();
+vi.mock("./link/useLinkResult.js", () => ({
+  useLinkResult: (words) => { linkWords(words); return linkResult; },
+  isLinkItem: (item) => String(item?.id ?? '').startsWith('share-link:'),
+}));
+
 import { MediaContentSearch } from "./MediaContentSearch.jsx";
 import { Button } from '@/lib/ui/Button.jsx';
+import { MantineProvider } from '@mantine/core';
+import { CastTargetProvider, CAST_TARGET_KEY } from "../cast/CastTargetProvider.jsx";
+import { FleetContext } from "../fleet/FleetProvider.jsx";
+import { resetHabitsStoreForTests } from "../habits/mediaHabits.js";
+
+const office = { id: 'office-tv', type: 'linux-pc', name: 'Office Screen', content_control: { provider: 'ws' } };
+const livingRoom = { id: 'livingroom-tv', type: 'shield-tv', name: 'Living Room TV', content_control: { provider: 'fully-kiosk' } };
+function fleet(devices = [office, livingRoom]) {
+  return { devices, loading: false, error: null, refresh: vi.fn(), identity: { clientId: 'me', deviceId: 'browser:me' } };
+}
+function withAim(ui, devices) {
+  return (
+    <MantineProvider>
+      <FleetContext.Provider value={fleet(devices)}>
+        <CastTargetProvider>{ui}</CastTargetProvider>
+      </FleetContext.Provider>
+    </MantineProvider>
+  );
+}
 
 beforeEach(() => {
   dispatch.mockReset();
@@ -107,6 +148,7 @@ beforeEach(() => {
   navPush.mockReset();
   notificationsShow.mockReset();
   comboboxProps = undefined;
+  linkResult = { item: null, rowLabels: null, onAction: () => false, playPrimary: () => {} };
   searchContext = {
     scopes: [{ key: 'all', label: 'All', params: '' }],
     currentScopeKey: 'all',
@@ -132,7 +174,8 @@ describe('MediaContentSearch', () => {
 
     expect(dispatch).toHaveBeenCalledWith(
       'plex:685088',
-      { id: 'plex:685088', title: 'Episode 3', type: 'episode' }
+      { id: 'plex:685088', title: 'Episode 3', type: 'episode' },
+      { from: 'search', via: 'tap' }
     );
     expect(info).toHaveBeenCalledWith('dispatch', {
       contentId: 'plex:685088',
@@ -186,7 +229,7 @@ describe('MediaContentSearch', () => {
     expect(comboboxProps.fallbackSearchParams).toBe('');
   });
 
-  it('resets the desktop scope when the transient search closes', () => {
+  it('keeps the desktop scope when the search closes (the kept query keeps its scope)', () => {
     const resetScope = vi.fn();
     searchContext = {
       scopes: [{ key: 'all', label: 'All', params: '' }, { key: 'video', label: 'Video', params: 'mediaType=video' }],
@@ -199,7 +242,7 @@ describe('MediaContentSearch', () => {
     render(<MediaContentSearch />);
 
     fireEvent.click(screen.getByTestId('close-search'));
-    expect(resetScope).toHaveBeenCalledWith('escape');
+    expect(resetScope).not.toHaveBeenCalled();
   });
 
   // ── Task 14 (spec D6): the desktop half of the same tap grammar — a
@@ -212,7 +255,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('pick-container'));
 
-      expect(dispatch).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }));
+      expect(dispatch).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }), { from: 'search', via: 'tap' });
       expect(playContainerAsQueue).not.toHaveBeenCalled();
     });
 
@@ -273,12 +316,122 @@ describe('MediaContentSearch', () => {
       expect(queuePlayNow).not.toHaveBeenCalled();
     });
 
-    it('⋯ Open detail pushes the detail view, touching no queue applier', () => {
+    it('⋯ Open detail pushes the detail view from search (Back returns), touching no queue applier', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('more-detail'));
 
-      expect(navPush).toHaveBeenCalledWith('detail', { contentId: 'plex:685088' });
+      expect(navPush).toHaveBeenCalledWith('detail', { contentId: 'plex:685088', from: 'search' });
+      // …and asks the picker to close (its words are kept), like a select.
+      expect(globalThis.__lastMoreReturn).toBe('close');
       expect(queuePlayNow).not.toHaveBeenCalled();
     });
+  });
+
+  // ── The destination lives in the search box; Tab cycles it ──
+  describe('destination chip', () => {
+    beforeEach(() => {
+      localStorage.clear();
+      resetHabitsStoreForTests();
+      localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['office-tv'], activityAt: Date.now() }));
+    });
+    const chipText = () => screen.getByTestId('search-destination-chip').textContent;
+
+    it('mounts the chip inside the search input and opts in to Tab', () => {
+      render(withAim(<MediaContentSearch />));
+      expect(screen.getByTestId('mock-input-accessory')).toContainElement(screen.getByTestId('search-destination-chip'));
+      expect(typeof comboboxProps.onTabKey).toBe('function');
+      expect(chipText()).toBe('▶ Office Screen');
+    });
+
+    it('typing then Tab moves the chip on; Shift+Tab moves it back; the search stays open', () => {
+      const onClose = vi.fn();
+      render(withAim(<MediaContentSearch />));
+      const input = screen.getByTestId('mock-search-input');
+      fireEvent.change(input, { target: { value: 'termin' } });
+
+      expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(false);
+      expect(chipText()).toBe('▶ This device');
+      fireEvent.keyDown(input, { key: 'Tab' });
+      expect(chipText()).toBe('▶ Living Room TV');
+      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+      expect(chipText()).toBe('▶ This device');
+      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+      expect(chipText()).toBe('▶ Office Screen');
+      expect(onClose).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith('search.destination-cycled', { from: 'local', to: 'livingroom-tv', via: 'tab' });
+    });
+
+    it('a click on the chip cycles too, logged as a click', () => {
+      render(withAim(<MediaContentSearch />));
+      fireEvent.click(screen.getByTestId('search-destination-chip'));
+      expect(chipText()).toBe('▶ This device');
+      expect(info).toHaveBeenCalledWith('search.destination-cycled', { from: 'office-tv', to: 'local', via: 'click' });
+    });
+
+    it('Alt+↓ in the box opens the destination list (not a move through the results) and keeps the search open', () => {
+      render(withAim(<MediaContentSearch />));
+      const input = screen.getByTestId('mock-search-input');
+      expect(screen.queryByTestId('dest-list')).toBeNull();
+      expect(comboboxProps.destinationInteractionActive).toBe(false);
+      let notPrevented;
+      act(() => { notPrevented = fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true }); });
+      expect(notPrevented).toBe(false);
+      expect(screen.getByTestId('dest-list')).toBeInTheDocument();
+      // While the list is open the search's words, results and list stay put.
+      expect(comboboxProps.destinationInteractionActive).toBe(true);
+      act(() => { fireEvent.keyDown(document.activeElement, { key: 'Escape' }); });
+      expect(screen.queryByTestId('dest-list')).toBeNull();
+      // A plain ↓ is still the results' own key.
+      expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(true);
+      expect(screen.queryByTestId('dest-list')).toBeNull();
+    });
+
+    it('Tab inside a ⋯ menu does not cycle the destination', () => {
+      render(withAim(<MediaContentSearch />));
+      fireEvent.keyDown(screen.getByTestId('mock-menu-item'), { key: 'Tab' });
+      expect(chipText()).toBe('▶ Office Screen');
+      expect(info).not.toHaveBeenCalledWith('search.destination-cycled', expect.anything());
+    });
+
+    it('the aimed screen leaving the fleet falls back to where ▶ would go', () => {
+      const { rerender } = render(withAim(<MediaContentSearch />));
+      expect(chipText()).toBe('▶ Office Screen');
+      rerender(withAim(<MediaContentSearch />, [livingRoom]));
+      expect(chipText()).toBe('▶ Choose a screen');
+    });
+
+    it('without an aim provider Tab is left to the combobox (closes as before)', () => {
+      render(<MediaContentSearch />);
+      expect(screen.queryByTestId('search-destination-chip')).toBeNull();
+      expect(comboboxProps.onTabKey?.(1) ?? false).toBe(false);
+    });
+  });
+});
+
+
+describe('MediaContentSearch: a pasted video link', () => {
+  const URL = 'https://youtu.be/jNQXAC9IVRw';
+  const item = { id: `share-link:${URL}`, title: 'Me at the zoo', mediaType: 'video', itemType: 'leaf' };
+  const labels = { play: 'Office Screen', playElsewhere: true, menu: [{ kind: 'linkPlayOn:office-tv', label: 'Play on Office Screen' }] };
+
+  it('the box\'s words reach the link lookup; its card leads the results only for those words', () => {
+    const playPrimary = vi.fn();
+    const onAction = vi.fn(() => true);
+    linkResult = { item, rowLabels: labels, playPrimary, onAction };
+    render(withAim(<MediaContentSearch />));
+    fireEvent.input(screen.getByTestId('mock-search-input'), { target: { value: URL } });
+    expect(linkWords).toHaveBeenLastCalledWith(URL);
+    const found = [{ id: 'plex:1', title: 'Zoo Day', type: 'movie' }];
+    expect(comboboxProps.transformResults(found, { query: URL }).map((r) => r.id)).toEqual([item.id, 'plex:1']);
+    expect(comboboxProps.transformResults(found, { query: 'zoo' }).map((r) => r.id)).toEqual(['plex:1']);
+    expect(comboboxProps.resultRowLabels(item)).toBe(labels);
+    // ▶ and ⋯ play it on a screen; a tap on the card dispatches nothing.
+    comboboxProps.onPlayAll(item);
+    expect(playPrimary).toHaveBeenCalledTimes(1);
+    comboboxProps.onAction({ kind: 'linkPlayOn:office-tv', item });
+    expect(onAction).toHaveBeenCalledWith('linkPlayOn:office-tv');
+    comboboxProps.onChange(item.id, item);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(dispatchLeafVerb).not.toHaveBeenCalled();
   });
 });

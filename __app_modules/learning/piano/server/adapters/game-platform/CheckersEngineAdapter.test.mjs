@@ -1,11 +1,12 @@
-import test from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createCheckersEngine } from "./CheckersEngineAdapter.mjs";
 import { legalMoves, replayGame } from "../../../../../../__capabilities/gaming/portable/rulesets/checkers/engine.mjs";
 
 test('worker-backed Checkers adapter returns a legal move', async (context) => {
   const engine = createCheckersEngine();
-  context.after(() => engine.dispose());
+  context.onTestFinished(() => engine.dispose());
   // Human opening move 20 -> 16 leaves Black to move.
   const transcript = { moves: [{ from: 20, to: 16 }] };
   const game = replayGame(transcript);
@@ -17,7 +18,7 @@ test('worker-backed Checkers adapter returns a legal move', async (context) => {
 
 test('Checkers adapter refuses invalid or wrong-turn transcripts', async (context) => {
   const engine = createCheckersEngine();
-  context.after(() => engine.dispose());
+  context.onTestFinished(() => engine.dispose());
   assert.equal(await engine.chooseMove({ transcript: { moves: [] } }), null);
   assert.equal(await engine.chooseMove({ transcript: { moves: [{ from: 0, to: 31 }] } }), null);
 });

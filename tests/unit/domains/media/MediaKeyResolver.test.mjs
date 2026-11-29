@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeEach } from 'vitest';
 
 import { MediaKeyResolver } from "../../../../__app_modules/media/media/server/domain/MediaKeyResolver.mjs";
 import { UnknownMediaSourceError, UnresolvableMediaKeyError } from "../../../../__app_modules/media/media/server/domain/errors.mjs";

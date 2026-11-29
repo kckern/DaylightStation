@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import {
   allowedUploadFolders,
   checkCollision,
@@ -235,7 +236,7 @@ describe('linear-time screening of hostile input', () => {
   for (const [name, xml, code] of cases) {
     it(`${name} finishes in under ${BOUND_MS} ms`, (t) => {
       const { result, ms } = timed(() => checkUploadXml(xml));
-      t.diagnostic(`${name}: ${ms.toFixed(1)} ms over ${(xml.length / 1e6).toFixed(2)} MB`);
+      t.annotate(`${name}: ${ms.toFixed(1)} ms over ${(xml.length / 1e6).toFixed(2)} MB`);
       assert.ok(ms < BOUND_MS, `${name} took ${ms.toFixed(0)} ms`);
       assert.equal(result.ok ? null : result.code, code);
     });
@@ -244,7 +245,7 @@ describe('linear-time screening of hostile input', () => {
   it('scoreHeader stays fast on a large hostile header', (t) => {
     const xml = '<work-title>'.repeat(300_000) + '<creator type="composer" '.repeat(50_000) + '<movement-title>'.repeat(300_000);
     const { result, ms } = timed(() => scoreHeader(xml));
-    t.diagnostic(`scoreHeader: ${ms.toFixed(1)} ms`);
+    t.annotate(`scoreHeader: ${ms.toFixed(1)} ms`);
     assert.ok(ms < BOUND_MS, `${ms.toFixed(0)} ms`);
     assert.deepEqual(result, { title: null, composer: null });
   });
@@ -283,14 +284,29 @@ describe('exact close tags and leading whitespace', () => {
     assert.equal(scoreHeader('<work-title>A<work-titles>B</work-titles>C</work-title>').title, 'ABC');
   });
 
-  it('skips 32 MB of leading whitespace quickly', (t) => {
-    const xml = `﻿${' \n\t'.repeat(32 * 1024 * 1024 / 3)}<score-partwise><note><pitch/></note></score-partwise>`;
-    const start = performance.now();
-    const result = checkUploadXml(xml);
-    const ms = performance.now() - start;
-    t.diagnostic(`32 MB leading whitespace: ${ms.toFixed(1)} ms`);
-    assert.ok(ms < 100, `${ms.toFixed(0)} ms`);
-    assert.equal(result.ok, true);
+  // Linear, measured as scaling rather than one wall-clock budget: a fixed
+  // 100 ms ceiling failed on a loaded host (116 ms) with nothing wrong. Four
+  // times the whitespace must cost about four times as much (a quadratic
+  // skip would cost ~16x); the absolute ceiling only catches a hang.
+  it('skips 32 MB of leading whitespace in linear time', (t) => {
+    const build = (mb) => `\uFEFF${' \n\t'.repeat(mb * 1024 * 1024 / 3)}<score-partwise><note><pitch/></note></score-partwise>`;
+    const best = (xml) => {
+      let ms = Infinity; let result;
+      for (let i = 0; i < 3; i += 1) {
+        const start = performance.now();
+        result = checkUploadXml(xml);
+        ms = Math.min(ms, performance.now() - start);
+      }
+      return { ms, result };
+    };
+    const small = best(build(8));
+    const large = best(build(32));
+    t.annotate(`leading whitespace: 8 MB ${small.ms.toFixed(1)} ms, 32 MB ${large.ms.toFixed(1)} ms`);
+    assert.equal(small.result.ok, true);
+    assert.equal(large.result.ok, true);
+    assert.ok(large.ms < 2000, `32 MB took ${large.ms.toFixed(0)} ms`);
+    assert.ok(large.ms < Math.max(small.ms, 1) * 8,
+      `4x the input cost ${(large.ms / small.ms).toFixed(1)}x the time (8 MB ${small.ms.toFixed(1)} ms, 32 MB ${large.ms.toFixed(1)} ms)`);
   });
 
   it('refuses a root pushed past the 64 KiB prefix', () => {

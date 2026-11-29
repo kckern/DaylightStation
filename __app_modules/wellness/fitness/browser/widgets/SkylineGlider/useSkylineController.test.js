@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { it,expect,vi,afterEach } from 'vitest';
 import { renderHook,act } from '@testing-library/react';
 import { createSelectorInputRouter } from '../../lib/selectorInputRouter.js';

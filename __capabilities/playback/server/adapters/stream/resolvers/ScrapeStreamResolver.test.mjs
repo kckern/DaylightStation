@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { ScrapeStreamResolver } from "./ScrapeStreamResolver.mjs";
 import { StreamProfile } from "../../../../../content-catalog/server/domain/value-objects/StreamProfile.mjs";

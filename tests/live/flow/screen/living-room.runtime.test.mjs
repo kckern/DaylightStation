@@ -32,9 +32,8 @@ test.describe('Living Room Screen — Menu Widget', () => {
 
     // Navigate right — active item should change
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(500);
-    const secondLabel = await getActiveLabel();
-    expect(secondLabel).not.toBe(firstLabel);
+    await expect.poll(getActiveLabel, { timeout: 5000, message: 'ArrowRight should move the active item' })
+      .not.toBe(firstLabel);
   });
 
   test('android items render with disabled class (no FKB in headless)', async ({ page }) => {
@@ -65,8 +64,8 @@ test.describe('Living Room Screen — Menu Item Selection', () => {
 
     for (let i = 0; i < targetIdx; i++) {
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(50);
     }
+    await expect(items.nth(targetIdx), 'target menu item should be active before Enter').toHaveClass(/\bactive\b/, { timeout: 5000 });
 
     await page.keyboard.press('Enter');
 
@@ -97,8 +96,8 @@ test.describe('Living Room Screen — Menu Item Selection', () => {
 
     for (let i = 0; i < androidIdx; i++) {
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(50);
     }
+    await expect(items.nth(androidIdx), 'target menu item should be active before Enter').toHaveClass(/\bactive\b/, { timeout: 5000 });
 
     await page.keyboard.press('Enter');
 
@@ -124,8 +123,8 @@ test.describe('Living Room Screen — Menu Item Selection', () => {
 
     for (let i = 0; i < androidIdx; i++) {
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(50);
     }
+    await expect(items.nth(androidIdx), 'target menu item should be active before Enter').toHaveClass(/\bactive\b/, { timeout: 5000 });
 
     await page.keyboard.press('Enter');
     await page.waitForSelector('.android-launch-card', { timeout: 5000 });
@@ -178,8 +177,8 @@ test.describe('Living Room Screen — Escape Navigation', () => {
 
     for (let i = 0; i < listIdx; i++) {
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(50);
     }
+    await expect(items.nth(listIdx), 'target menu item should be active before Enter').toHaveClass(/\bactive\b/, { timeout: 5000 });
     await page.keyboard.press('Enter');
 
     // Wait for submenu/show view to appear

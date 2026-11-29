@@ -3,12 +3,18 @@
 // the item's kind — stills 16:9, posters 2:3, music 1:1), a title that wraps to
 // two lines, ONE muted meta line with the most useful fact, a thin progress
 // bar on the art's bottom edge for unfinished items, and the ⋯ menu with every
-// verb (in the title row, never over the art). The art and the title both follow the tap rule they are given; there
-// is no per-tile Play bar.
+// verb (in the title row, never over the art). The art and the title OPEN the
+// item (a look); the small ▶ disc on the art's corner is the one deliberate
+// play, and its accessible name says where it plays ("Play Sonic on Office
+// Screen"). No Play bar, no slab: a disc on the thumbnail.
 import React, { useState } from 'react';
-import { UnstyledButton } from '@mantine/core';
+import { Loader, UnstyledButton } from '@mantine/core';
+import { IconPlayerPlayFilled, IconPlayerPauseFilled, IconCast, IconCheck } from '@tabler/icons-react';
+import { useUnwatchedCount } from "./unwatchedCounts.js";
 import { ItemMenu } from "../household/ItemMenu.jsx";
 import { tileKind } from "./tilePresentation.js";
+import { usePlayingOn } from "../fleet/usePlayingOn.js";
+import { useStartingOn } from "../cast/useStartingOn.js";
 
 // Plex serves an audiobook as an "album" with a book cover (taller than wide):
 // a poster on a square tile would lose its title, so art that is clearly
@@ -19,6 +25,7 @@ export function HomeTile({
   item, title: titleOverride = null, meta = null, size = 'normal', onPicture, pictureLabel,
   onVerb, favourite, watched = null, removable = false, testId, progress = null,
   editions = null, onEdition = null, continueLabel = null, kind: kindOverride = null,
+  onPlay = null, playLabel = null, playElsewhere = false,
 }) {
   const title = titleOverride ?? item?.title ?? 'Untitled';
   const pictureName = pictureLabel ?? title;
@@ -31,6 +38,27 @@ export function HomeTile({
   const thumbnailFailed = Boolean(item?.thumbnail) && failedThumbnail === item.thumbnail;
   let kind = kindOverride ?? tileKind(item);
   if (kind === 'square' && hasPortraitArtwork) kind = 'poster';
+  // Addendum item 5: on a screen now → "On <screen>", the disc pauses (or
+  // resumes) it there and the menu opens its controls — never a fresh ▶.
+  // Addendum item 6: the disc alone spins while this item's start is in flight.
+  const { playingOnFor, toggle, open } = usePlayingOn();
+  const { isStarting } = useStartingOn();
+  const on = item?.id ? playingOnFor(item.id) : null;
+  const starting = !!item?.id && isStarting(item.id);
+  const onLine = on ? `On ${on.name}` : null;
+  // Watch marks: a show or season's unwatched count, or ✓ when all of it (or
+  // this finished item) is watched.
+  const unwatched = useUnwatchedCount(item);
+  const allWatched = unwatched ? unwatched.total > 0 && unwatched.unwatched === 0 : watched === true;
+  const badge = unwatched && unwatched.unwatched > 0
+    ? { text: unwatched.unwatched > 99 ? '99+' : String(unwatched.unwatched), label: `${unwatched.unwatched} unwatched` }
+    : allWatched ? { text: null, label: 'Watched' } : null;
+  const metaLines = (Array.isArray(meta) ? meta : [meta]).filter(Boolean)
+    .filter((line) => !onLine || line !== `Now on ${on.name}`);
+  const verb = (k) => (k === 'openScreen' && on ? open(on) : onVerb?.(k));
+  const discLabel = on
+    ? `${on.paused ? 'Resume' : 'Pause'} ${title} on ${on.name}`
+    : (playLabel ?? `Play ${title}`);
   return (
     <div className={`home-tile home-tile--${size} home-tile--${kind}`} data-testid={testId} data-kind={kind}>
       <div className="home-tile-art">
@@ -62,21 +90,45 @@ export function HomeTile({
               <span className="home-tile-progress-fill" style={{ width: `${Math.min(100, Math.max(2, progress))}%` }} />
             </span>
           )}
+          {badge && (
+            <span className="home-tile-badge" data-testid={`${testId}-badge`} role="img" aria-label={badge.label}>
+              {badge.text ?? <IconCheck size={14} aria-hidden />}
+            </span>
+          )}
         </UnstyledButton>
+        {onPlay && (
+          <UnstyledButton
+            className={`home-tile-play${on ? ' home-tile-play--on' : ''}`}
+            data-testid={`${testId}-play`}
+            data-busy={starting || undefined}
+            aria-busy={starting || undefined}
+            disabled={starting}
+            aria-label={discLabel}
+            title={discLabel}
+            onClick={(event) => { event.stopPropagation(); if (on) toggle(on, item.id); else onPlay(); }}
+          >
+            {starting
+              ? <Loader size={16} color="gray" aria-hidden />
+              : on
+                ? (on.paused ? <IconPlayerPlayFilled size={16} aria-hidden /> : <IconPlayerPauseFilled size={16} aria-hidden />)
+                : playElsewhere ? <IconCast size={18} aria-hidden /> : <IconPlayerPlayFilled size={16} aria-hidden />}
+          </UnstyledButton>
+        )}
       </div>
       <div className="home-tile-head">
         <div className="home-tile-body">
           {/* The title is a second way to the same action; the picture button is
               the keyboard/AT path, so this one stays out of the tab order. */}
           <span className="home-tile-title" title={title} onClick={onPicture} role="presentation">{title}</span>
-          {(Array.isArray(meta) ? meta : [meta]).filter(Boolean).map((line, i) => (
+          {onLine && <span className="home-tile-line home-tile-line--on" data-testid={`${testId}-on`}>{onLine}</span>}
+          {metaLines.map((line, i) => (
             <span key={i} className="home-tile-line" data-testid={`${testId}-line-${i}`}>{line}</span>
           ))}
         </div>
         <div className="home-tile-more">
           <ItemMenu
             item={item}
-            onVerb={onVerb}
+            onVerb={verb}
             favourite={favourite}
             watched={watched}
             removable={removable}
@@ -84,6 +136,7 @@ export function HomeTile({
             editions={editions}
             onEdition={onEdition}
             continueLabel={continueLabel}
+            playingOn={on}
           />
         </div>
       </div>

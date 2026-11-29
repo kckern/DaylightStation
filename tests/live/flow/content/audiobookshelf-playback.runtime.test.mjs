@@ -70,26 +70,18 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
       }
     });
 
-    // Handle case where Audiobookshelf isn't configured
-    if (response.status() === 404) {
-      const body = await response.json();
-      console.log(`⚠️  Audiobookshelf not configured: ${body.error}`);
-      test.skip(true, 'Audiobookshelf adapter not configured');
-      return;
-    }
-
-    expect(response.ok()).toBe(true);
+    // An unconfigured Audiobookshelf adapter answers 404: that is a failure, not a skip.
+    expect(
+      response.status(),
+      'Audiobookshelf adapter is not configured: add an abs integration in data/household/config/integrations.yml'
+    ).not.toBe(404);
+    expect(response.ok(), `search failed: HTTP ${response.status()}`).toBe(true);
     const data = await response.json();
 
     console.log(`📊 Search results: ${data.total} total, ${data.items?.length || 0} returned`);
     console.log(`   Sources searched: ${data.sources?.join(', ')}`);
 
-    // Skip if no audiobooks found
-    if (!data.items || data.items.length === 0) {
-      console.log('⚠️  No audiobooks found in Audiobookshelf');
-      test.skip(true, 'No audiobooks available in Audiobookshelf');
-      return;
-    }
+    expect(data.items?.length, 'No audiobooks available in Audiobookshelf').toBeGreaterThan(0);
 
     const audiobook = data.items[0];
     discoveredAudiobookId = audiobook.id;
@@ -106,11 +98,7 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
   // TEST 2: TV app loads with Audiobookshelf audiobook
   // ═══════════════════════════════════════════════════════════════════════════
   test('TV app plays Audiobookshelf audiobook', async () => {
-    // Skip if no audiobook was discovered
-    if (!discoveredAudiobookId) {
-      test.skip(true, 'No audiobook discovered in previous test');
-      return;
-    }
+    expect(discoveredAudiobookId, 'No audiobook discovered in previous test').toBeTruthy();
 
     const playUrl = `${BASE_URL}/tv?play=${discoveredAudiobookId}`;
     console.log(`\n▶️  Opening TV app: ${playUrl}`);
@@ -122,12 +110,8 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
 
     console.log('✅ Page loaded');
 
-    // Wait for audio/video element to appear (with timeout)
-    try {
-      await sharedPage.locator('audio, video').first().waitFor({ timeout: 10000 });
-    } catch {
-      console.log('⚠️  No media element appeared within 10s');
-    }
+    // Wait for audio/video element to appear; a missing element fails here.
+    await sharedPage.locator('audio, video').first().waitFor({ state: 'attached', timeout: 10000 });
 
     // Check for audio element (audiobooks use audio, not video)
     const audioExists = await sharedPage.locator('audio').count();
@@ -157,11 +141,7 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
   // TEST 3: Audio actually plays for 10+ seconds
   // ═══════════════════════════════════════════════════════════════════════════
   test('Audio loads and plays', async () => {
-    // Skip if no audiobook was discovered
-    if (!discoveredAudiobookId) {
-      test.skip(true, 'No audiobook discovered');
-      return;
-    }
+    expect(discoveredAudiobookId, 'No audiobook discovered in previous test').toBeTruthy();
 
     // Try audio element first, fall back to video
     let media = sharedPage.locator('audio').first();
@@ -182,7 +162,7 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
 
     // Wait for audio to have metadata and start playing
     console.log('\n⏳ Waiting for audio to load...');
-    await sharedPage.waitForTimeout(5000);
+    await expect.poll(() => media.evaluate(el => el.readyState), { timeout: 15000 }).toBeGreaterThanOrEqual(1);
 
     const mediaState = await media.evaluate(el => ({
       paused: el.paused,
@@ -207,6 +187,7 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
 
     // Let audio play for 10+ seconds (shorter than video since audiobooks are longer)
     console.log('\n🎧 Letting audio play for 10 seconds...');
+    // deliberate: measures playback progress over a fixed 10s window
     await sharedPage.waitForTimeout(10000);
 
     const finalState = await media.evaluate(el => ({
@@ -220,13 +201,9 @@ test.describe('Audiobookshelf Audiobook Playback', () => {
     console.log(`   - Time: ${finalState.currentTime?.toFixed(2)}s`);
     console.log(`   - Duration: ${isNaN(finalState.duration) ? 'unknown' : Math.round(finalState.duration / 60) + ' min'}`);
 
-    // Audio should have progressed
-    if (!finalState.paused) {
-      expect(finalState.currentTime).toBeGreaterThan(5);
-      console.log(`\n✅ Audio played successfully for ${finalState.currentTime.toFixed(1)} seconds`);
-    } else {
-      console.log('\n⚠️  Audio is paused');
-    }
+    // Audio should be playing and have progressed
+    expect(finalState.paused, 'audio is paused after the 10s play window').toBe(false);
+    expect(finalState.currentTime).toBeGreaterThan(5);
 
     console.log('\n✅ Audiobookshelf audiobook playback test completed successfully');
   });

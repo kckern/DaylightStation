@@ -1,7 +1,9 @@
 # Phone build: on-device acceptance
 
-**Nothing in this checklist has been run.** The phone build passes its unit tests,
-lint and the build verifier, and has never been installed. Every expectation below
+**Most of this checklist has not been run.** The phone build passes its unit tests,
+lint and the build verifier. Build 49 has been installed and observed on Android 17
+with Apex as the launcher (see the [phone capabilities](../../reference/android/phone.md)),
+but no line below is marked verified yet. Every expectation below
 is from Android's documentation and from the backend's code as read. Mark each line
 "verified on the phone, <date>" or write down what happened instead. A line that
 was not run is "not run".
@@ -9,8 +11,8 @@ was not run is "not run".
 See the [phone capabilities](../../reference/android/phone.md) and [build instructions](../../../_extensions/daylight-android/README.md).
 
 Needs the owner's go-ahead before step A2. What installing does: the package
-`net.kckern.daylight.phone` is added to the owner's phone with a persistent
-"Daylight" notification, four quick-settings tiles the owner may add, two widgets
+`net.kckern.daylight.phone` is added to the owner's phone (no permanent
+notification: the shell service starts on demand), four quick-settings tiles the owner may add, two widgets
 (four buttons, and a one-action button), launcher shortcuts, and a list of actions
 in Android Auto. `adb uninstall net.kckern.daylight.phone` removes all of it,
 including any quick input (a recording, typed text, a photo) not yet uploaded.
@@ -391,7 +393,7 @@ category built on Car App Library 1.3.0-rc01. Record the result either way.
    whether "Daylight" appears a second time as a non-media app. If it does not: check
    that the unknown-sources developer setting is on, look in the head unit's full
    app list, and read `adb logcat -d | grep -i -E 'CarApp|Daylight-Car'`. Record what
-   was seen; the next step (a newer library and compileSdk 34) is the owner's call.
+   was seen; the next step (a newer library, which the compileSdk 35 build accepts) is the owner's call.
 2. **The first connection is refused by design, and that is the pinning step.** Open
    the car list: Android Auto reports the app could not start (every call it makes is
    refused at the gate, `CarHostGateService`, until its certificate is pinned).
@@ -603,6 +605,70 @@ The steps below use the Journal button. Step 18 repeats the first two for Meal.
 10. With the phone locked, tap the Meal photo tile: the unlock is asked for first.
 11. A very large capture (the camera's highest resolution): it still arrives, and
     logcat shows no `OutOfMemoryError`. Record the queued file's size.
+
+## F4. Sharing from other apps (share router)
+
+Needs shell 114 or later, the backend's share router (`share/config.yml`, the phone bound
+with `quick_input.share` in the devices file) and a screen nobody is watching.
+
+1. In YouTube, open a short video, tap Share, then Daylight. A small window shows
+   the video's title line, **Send to Living room TV** and **Office** below it.
+   Nothing is in `files/inputs/inbox` yet.
+2. Tap **Send to Living room TV**. The toast says "Sent to Living room TV". Within
+   seconds the TV wakes on the YouTube logo, and the lines reach in as the video
+   is fetched (`share.video.progress` in the log store). They meet when the file
+   is in, and the video plays. Capture status lists the share as accepted.
+3. Share again and tap **Office**: it plays on the office screen.
+4. Share from a browser a page that is not a video: the capture is parked, and
+   Capture status says it was refused. Nothing plays.
+5. Share, then tap Cancel: nothing is queued. The same with the back button.
+6. Force-stop the app, then share: the window says "Getting ready…" briefly, then
+   shows the destinations.
+7. Share a private (unavailable) video: the TV shows the scene, the lines pull back,
+   the screen goes back to what it showed after about 5 s, and a notification says
+   the share did not play.
+8. With the phone offline (VPN off), share a video, wait 11 minutes, reconnect: the
+   share is refused as stale and parked; nothing plays.
+
+## F5. Now playing and the screen remote
+
+Needs shell 115 or later and a screen that is on (the office screen is the easiest).
+
+**Run on an emulator, 2026-11-25** (API 33, Pixel 6 profile, the real backend): steps
+1 to 6 passed against the office screen (pause, play, stop, clear, volume 100 → 95 →
+100, the "Paused by Phone" and "Stopped by Phone" notes) and the living-room TV ("is
+not on"); local Talks played, the media notification opened Now playing, Next moved to
+the next talk and Stop cleared the phone's queue. Android's media card showed the
+screen as **Other device**. Still to do on the real phone: the lock-screen card, and
+the hardware volume keys with the screen off. An emulator only takes a new payload
+under the same shell version after `adb shell pm clear net.kckern.daylight.phone`.
+
+1. Open Daylight, the **Play** tab, **Now playing**. The strip reads **This phone**, then
+   the screens. With nothing playing on the phone it says "Nothing playing on this phone".
+2. Share a short video to the office screen (F4). In Now playing tap the office screen's
+   chip: the title, art and position match the screen within a second; the queue lists
+   the share.
+3. Pause, play, back 10, forward 10 and drag the seek bar: each lands on the screen, and
+   the screen's note reads "Paused by Phone" after the pause. `remote command transport
+   pause -> 200` is in `adb logcat -s Daylight-Media`.
+4. Lock the phone. The lock screen shows the screen's card; play/pause there drives the
+   screen. The volume keys change the screen's volume (Now playing shows the level).
+5. Turn the screen off (or unplug it). Within 15 s Now playing says "Office Screen is
+   off", greys the controls and keeps the last item.
+6. Play something on the phone (a Drive playlist), tap the media notification: Now
+   playing opens on **This phone** with the phone's queue.
+7. D-pad: with a screen-framework screen as the target, tap the pad button (top right).
+   On the living-room TV open the FHE menu: Up/Down move the highlight, OK opens, Back
+   steps out; hold Down and the highlight runs. In Charades, Left/Right/OK drive the
+   stage buttons. A screen with an old page (not reloaded since the deploy) answers
+   "<screen> did not respond".
+
+**D-pad end to end, 2026-11-25** (prod 07f4372841, emulator → office screen): `remote
+input navigate down|left -> 200`, `select -> 200`; the office page received `ArrowLeft`
+and `Enter` keydowns marked `__remoteSynthetic` (its dashboard has no ActionBus owner, so
+the keydown fallback). The living-room TV was off; it gets the new page on its next
+wake-and-load. A screen page only picks up new code when it reloads: after a deploy, the
+office page was reloaded through its browser's DevTools (`Page.reload` on port 9222).
 
 ## G. Notifications
 

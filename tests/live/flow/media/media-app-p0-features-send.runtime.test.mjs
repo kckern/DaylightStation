@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { markFirstUseDone } from './lib/firstUse.mjs';
 import { searchFor, isPhone } from './lib/mediaDriver.mjs';
+import { aimAt } from './lib/aim.mjs';
+import { playResult } from './lib/search.mjs';
 
 // Sending something to another screen while this device plays (P0 features):
 //   PLACE.6a/AC2  item-level Play on… asks Move or Keep, pre-set to the remembered choice
@@ -56,6 +58,7 @@ async function openReceiver(context, request) {
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
       if (await ready()) return receiver;
+      // deliberate: poll interval for the backend receiver-ready probe (loop reloads on deadline)
       await receiver.waitForTimeout(1000);
     }
   }
@@ -103,34 +106,37 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     await playLiveHere(page);
 
     // ---- Keep ----
+    // Move or Keep is one "Stop it here" switch in Play on…, set before the tap
+    // (a tap on a screen sends at once).
     await openPlayOn(page, 'Arrival', ARRIVAL);
-    const move = page.getByTestId('picker-mode-transfer');
-    const keep = page.getByTestId('picker-mode-fork');
-    await expect(move).toContainText(/stop playing here/i);
-    await expect(keep).toHaveText('Keep playing here too');
-    await expect(move).toHaveAttribute('aria-checked', 'true'); // pre-set to the usual (default) choice
-    const box = await keep.boundingBox();
+    const stopHere = page.getByRole('switch', { name: 'Stop it here' });
+    const stopLabel = page.getByTestId('dispatch-target-picker').locator('label', { hasText: 'Stop it here' });
+    await expect(stopHere).toBeChecked(); // pre-set to the usual (default) choice: Move
+    const box = await stopLabel.boundingBox();
     expect(box.height, '44 px target').toBeGreaterThanOrEqual(44);
-    await keep.click();
-    await expect(keep).toHaveAttribute('aria-checked', 'true');
-    await page.getByTestId(`picker-device-${DEVICE}`).click();
+    await stopLabel.click();
+    await expect(stopHere).not.toBeChecked();
     await page.screenshot({ path: path.join(EVIDENCE, `play-on-ask-${size}.png`) });
-    await page.getByTestId('picker-submit').click();
+    await page.getByTestId(`picker-device-${DEVICE}`).click();
     await expect.poll(async () => (await state(request))?.currentItem?.contentId, { timeout: 120000 }).toBe(ARRIVAL);
     await expect.poll(async () => (await state(request))?.state, { timeout: 120000 }).toBe('playing');
     // This device did exactly what the choice said: it kept playing.
+    // deliberate: negative check — give a wrong "stop here" 4s to take effect
     await page.waitForTimeout(4000);
     expect((await media(page))?.paused).toBe(false);
+    await closeSearchIfOpen(page); // the phone's search sheet covers the handle
     await expect(page.getByTestId('mini-toggle')).toHaveAccessibleName('Pause');
 
     // ---- Remembered, then Move ----
     await reloadAndResumeHere(page);
     await openPlayOn(page, 'Disclosure Day', DISCLOSURE);
-    await expect(page.getByTestId('picker-mode-fork')).toHaveAttribute('aria-checked', 'true'); // last choice, shown before confirming
-    await page.getByTestId('picker-mode-transfer').click();
-    await expect(page.getByTestId('picker-mode-transfer')).toHaveAttribute('aria-checked', 'true');
+    await expect(stopHere).not.toBeChecked(); // last choice, shown before confirming
+    await stopLabel.click();
+    await expect(stopHere).toBeChecked();
     await page.getByTestId(`picker-device-${DEVICE}`).click();
-    await page.getByTestId('picker-submit').click();
+    // The screen is playing Arrival: its row asks "Replace …?" first.
+    const replace = page.getByTestId(`picker-replace-${DEVICE}`);
+    if (await replace.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) await replace.click();
     await expect.poll(async () => (await state(request))?.currentItem?.contentId, { timeout: 120000 }).toBe(DISCLOSURE);
     await expect.poll(async () => (await media(page))?.paused ?? true, { timeout: 30000, message: 'Move should stop this device once the screen accepted' }).toBe(true);
     await expect(page.getByTestId('mini-state')).not.toContainText(/Playing on/);
@@ -142,14 +148,18 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     await page.getByTestId('mini-toggle').click();
     await expect.poll(async () => (await media(page))?.paused, { timeout: 60000 }).toBe(false);
     await openPlayOn(page, 'Arrival', ARRIVAL);
-    await page.getByTestId('picker-mode-transfer').click();
+    await expect(stopHere).toBeChecked(); // Move, remembered
     await page.getByTestId(`picker-device-${OFFLINE}`).click();
-    await page.getByTestId('picker-submit').click();
-    await expect(page.getByTestId('dispatch-tray')).toContainText('Acceptance guest room TV', { timeout: 30000 });
+    // The start names that screen (the screen handle shows the newest start on a screen).
+    const attempt = page.locator('[data-testid="screen-handle"], [data-testid="dispatch-tray"]').filter({ hasText: 'Acceptance guest room TV' }).first();
+    await expect(attempt).toBeVisible({ timeout: 30000 });
     // That screen never plays it (it is not there), so Move must not have stopped this device.
+    // deliberate: negative check — the absent screen never confirms; wait out the window a wrong stop would land in
     await page.waitForTimeout(20000);
-    await expect(page.getByTestId('dispatch-tray')).not.toContainText(/Playing on Acceptance guest room TV/);
+    await expect(attempt).not.toContainText(/Playing on Acceptance guest room TV/);
+    await expect(page.getByTestId('screen-handle').filter({ hasText: 'Acceptance guest room TV' }).getByTestId('screen-handle-state')).not.toHaveText(/^Playing/);
     expect((await media(page))?.paused, 'this device keeps playing when the screen never confirmed').toBe(false);
+    await closeSearchIfOpen(page); // the phone's search sheet covers the handle
     await expect(page.getByTestId('mini-toggle')).toHaveAccessibleName('Pause');
     await receiver.close();
   });
@@ -164,19 +174,21 @@ test('[HOUSE.2a/AC2+AC4, PLACE.7a/AC1+AC2] the house row\'s Move here brings tha
     // The screen plays Hospital with Keepy Uppy queued behind it, built the way a person would:
     // aim at the screen, play one, add the next.
     await openMedia(sender, '/media');
-    await sender.getByTestId('cast-target-chip').click();
-    await sender.getByTestId(`cast-target-checkbox-${DEVICE}`).check();
-    await sender.getByTestId('cast-target-chip').click();
+    await aimAt(sender, DEVICE);
     const search = sender.getByRole('textbox', { name: 'Search media…' });
     await search.fill('hospital');
-    await sender.getByTestId(`combobox-option-${HOSPITAL}`).click();
+    await playResult(sender, sender.getByTestId(`combobox-option-${HOSPITAL}`));
     await expect.poll(async () => (await state(request))?.currentItem?.contentId, { timeout: 120000 }).toBe(HOSPITAL);
     await expect.poll(async () => (await state(request))?.state, { timeout: 120000 }).toBe('playing');
     await search.fill('keepy uppy');
     await sender.getByTestId(`result-more-${KEEPY_UPPY}`).click();
     await sender.getByTestId(`result-action-add-${KEEPY_UPPY}`).click();
     await expect.poll(async () => (await state(request))?.queue?.items?.map((i) => i.contentId), { timeout: 30000 }).toEqual([HOSPITAL, KEEPY_UPPY]);
-    await receiver.waitForTimeout(6000); // let it be somewhere past the start
+    // let it be somewhere past the start
+    await expect.poll(async () => (await state(request))?.position ?? 0, {
+      message: 'the screen never got past the start of Hospital',
+      timeout: 60000,
+    }).toBeGreaterThanOrEqual(5);
     const before = await state(request);
 
     await sender.getByTestId('app-nav-fleet').click();

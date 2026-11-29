@@ -404,16 +404,17 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
     logger().debug('media.queue-op.unhandled', { op, contentId: payload?.contentId });
   }, [showOverlay, dismissOverlay, isMediaDuplicate, itemActions, sessionSource, ensurePlaybackOwner]);
 
-  // --- Remote shuffle / repeat / volume (`config` command -> media:config-set) ---
+  // --- Remote shuffle / repeat / volume / playback speed (`config` command -> media:config-set) ---
   // Only the playback-config settings are handled here; shader and the session-control settings
   // (addOnly, endOfQueue, stopAfterCurrent) have their own paths and are ignored.
   const handleMediaConfigSet = useCallback((payload = {}) => {
     const { setting, value, commandId } = payload;
-    if (!['shuffle', 'repeat', 'volume'].includes(setting)) return;
+    if (!['shuffle', 'repeat', 'volume', 'playbackRate'].includes(setting)) return;
     const fail = (code, error) => getActionBus().emit('command-handler-error', { commandId, code, error });
     if (setting === 'shuffle' && typeof value !== 'boolean') return fail('INVALID_VALUE', 'shuffle requires a boolean');
     if (setting === 'repeat' && !['off', 'one', 'all'].includes(value)) return fail('INVALID_VALUE', 'repeat requires off|one|all');
     if (setting === 'volume' && !Number.isFinite(Number(value))) return fail('INVALID_VALUE', 'volume requires a number');
+    if (setting === 'playbackRate' && !(Number.isFinite(value) && value > 0)) return fail('INVALID_VALUE', 'playbackRate requires a positive number');
     const dispatched = getPlayerQueueOpRegistry().dispatch({ op: 'set-config', setting, value, commandId });
     logger().info('media.config-set.dispatched', { setting, value, dispatched });
     if (!dispatched) fail('QUEUE_OWNER_UNAVAILABLE', 'No player is available to apply this setting');
@@ -445,6 +446,19 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
         commandId: payload?.commandId,
         code: 'PLAYBACK_OWNER_UNAVAILABLE',
         error: 'No playback owner is available to go live',
+      });
+    }
+  }, []);
+
+  // A remote's playback speed (transport `rate`): the Player applies it and
+  // acks by its outcome (refused for a live stream or an embed).
+  const handleMediaSetRate = useCallback((payload) => {
+    if (!getPlayerQueueOpRegistry().dispatch({ op: 'set-rate', value: payload?.value, commandId: payload?.commandId })) {
+      logger().warn('media.set-rate.no-owner', { value: payload?.value ?? null });
+      getActionBus().emit('command-handler-error', {
+        commandId: payload?.commandId,
+        code: 'PLAYBACK_OWNER_UNAVAILABLE',
+        error: 'No playback owner is available to change the speed',
       });
     }
   }, []);
@@ -835,6 +849,7 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
   useScreenAction('media:seek-abs', handleMediaSeekAbs);
   useScreenAction('media:seek-rel', handleMediaSeekRel);
   useScreenAction('media:go-live', handleMediaGoLive);
+  useScreenAction('media:set-rate', handleMediaSetRate);
   useScreenAction('media:playback', handleMediaPlayback);
   useScreenAction('media:rate', handleMediaRate);
   useScreenAction('display:volume', handleVolume);

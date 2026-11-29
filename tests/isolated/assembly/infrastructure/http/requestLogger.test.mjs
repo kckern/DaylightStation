@@ -27,6 +27,8 @@ function harness(options = {}) {
   });
   app.get('/boom', (req, res) => res.status(500).json({ error: 'nope' }));
   app.get('/missing', (req, res) => res.status(404).end());
+  app.get('/api/v1/share/preview', (req, res) => res.json({ ok: true }));
+  app.get('/api/v1/share/preview-fail', (req, res) => res.status(404).json({}));
 
   return { app, logger };
 }
@@ -130,8 +132,11 @@ describe('requestLoggerMiddleware', () => {
     await new Promise((resolve) => {
       const req = http.get({ port, path: '/never' }, () => {});
       req.on('error', () => {});
-      setTimeout(() => { req.destroy(); setTimeout(resolve, 60); }, 30);
+      setTimeout(() => { req.destroy(); resolve(); }, 30);
     });
+    // Wait for the server to see the close, not a fixed 60 ms: on a loaded host
+    // the 'close' event can land later, and the fixed wait failed intermittently.
+    await vi.waitFor(() => expect(responses(logger).length).toBeGreaterThan(0), { timeout: 5000, interval: 20 });
     await new Promise((resolve) => server.close(resolve));
 
     const lines = responses(logger);
@@ -193,5 +198,60 @@ describe('global mount', () => {
       .filter((f) => f.endsWith('.mjs'))
       .filter((f) => /router\.use\(\s*requestLoggerMiddleware\(/.test(fs.readFileSync(routers + f, 'utf8')));
     expect(offenders).toEqual([]);
+  });
+
+  // The phone sends the whole shared link (tracking parameters, perhaps a private
+  // playlist token) in the query of the preview request: no line may carry it.
+  test('never records the query string of a share preview request', async () => {
+    const h = harness();
+    await request(h.app).get('/api/v1/share/preview').query({ url: 'https://youtu.be/dQw4w9WgXcQ?si=trackingsecret&list=PLprivatetokensecret' });
+    await request(h.app).get('/api/v1/share/preview-fail').query({ url: 'https://example.com/?token=querysecret' });
+    const serialized = JSON.stringify([...responses(h.logger), ...h.logger.info.mock.calls, ...h.logger.debug.mock.calls]);
+    for (const secret of ['trackingsecret', 'privatetokensecret', 'querysecret', 'youtu.be', 'si=']) expect(serialized).not.toContain(secret);
+    expect(responses(h.logger).map((r) => r.path)).toEqual(expect.arrayContaining(['/api/v1/share/preview']));
+  });
+});
+
+describe('requestLoggerMiddleware — full paths and polls', () => {
+  function mounted() {
+    const logger = { sampled: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const app = express();
+    const api = express.Router();
+    const supervision = express.Router();
+    supervision.get('/bootstrap', (req, res) => res.json({ ok: true }));
+    supervision.get('/broken', (req, res) => res.status(502).end());
+    api.use('/supervision', supervision);
+    app.use('/api/v1', requestLoggerMiddleware({ logger }), api);
+    return { app, logger };
+  }
+
+  test('logs the full path, not the nested router\'s relative one', async () => {
+    const { app, logger } = mounted();
+    await request(app).get('/api/v1/supervision/broken?token=secret');
+    const line = logger.warn.mock.calls.find(([e]) => e === 'http.response')[1];
+    expect(line).toMatchObject({ path: '/api/v1/supervision/broken', route: '/supervision/broken', status: 502 });
+    expect(JSON.stringify(line)).not.toContain('secret');
+  });
+
+  test('sends a successful poll to the aggregate only, with status left out of it', async () => {
+    const { app, logger } = mounted();
+    await request(app).get('/api/v1/supervision/bootstrap');
+    expect(logger.sampled).toHaveBeenCalledWith('http.response.poll', expect.objectContaining({ path: '/api/v1/supervision/bootstrap' }),
+      expect.objectContaining({ maxPerMinute: 0, aggregateOmit: ['status'] }));
+    expect(logger.sampled.mock.calls.filter(([e]) => e === 'http.response')).toHaveLength(0);
+  });
+});
+
+describe('requestLoggerMiddleware — harness traffic', () => {
+  test('a headless browser request is tagged harness; a screen request is not', async () => {
+    const logger = { sampled: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const app = express();
+    app.use(requestLoggerMiddleware({ logger }));
+    app.get('/x', (req, res) => res.status(404).end());
+    await request(app).get('/x').set('User-Agent', 'Mozilla/5.0 HeadlessChrome/147.0');
+    await request(app).get('/x').set('User-Agent', 'Mozilla/5.0 Firefox/160.0');
+    const [a, b] = logger.warn.mock.calls.map(([, d]) => d);
+    expect(a.harness).toBe(true);
+    expect(b).not.toHaveProperty('harness');
   });
 });

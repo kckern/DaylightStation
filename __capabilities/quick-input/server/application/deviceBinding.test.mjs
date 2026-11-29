@@ -1,4 +1,5 @@
-import test from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { boundUsers, isBoundDevice } from './deviceBinding.mjs';
 import { recordedTime, localDayParts } from './recordedTime.mjs';

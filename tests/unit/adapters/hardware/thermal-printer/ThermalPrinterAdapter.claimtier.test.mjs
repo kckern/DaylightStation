@@ -15,8 +15,8 @@
  *
  * NOTE ON MOCKING: the transport is INJECTED via `options.createTransport`,
  * never module-mocked. `escpos-network` is CJS, so this ESM adapter's import of
- * it resolves through interop and neither `jest.mock` nor
- * `jest.unstable_mockModule` intercepts it — measured 2026-08-22, the mock
+ * it resolves through interop and (when these ran under Jest) neither
+ * `jest.mock` nor `jest.unstable_mockModule` intercepted it — measured 2026-08-22, the mock
  * factory is never even invoked and the adapter opens a REAL socket to the
  * configured printer IP and prints physical paper. See the header of
  * ThermalPrinterAdapter.flush.test.mjs.
@@ -25,7 +25,7 @@
  * `read` attaches to the underlying socket, while its EventEmitter surface
  * never re-emits what the socket received.
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 
 /**
@@ -42,7 +42,7 @@ const PAPER_OUT = [0x16, 0x12, 0x12, 0x72]; // bits 5+6 of DLE EOT 4 = roll end
 const ESC_AT = Buffer.from([0x1b, 0x40]);       // ESC @ — job init
 const AUTO_CUT = Buffer.from([0x1d, 0x56, 0x00]); // GS V 0 — the cutter
 
-const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
 
 /**
  * A transport that answers `DLE EOT` queries from a scripted sequence of reply

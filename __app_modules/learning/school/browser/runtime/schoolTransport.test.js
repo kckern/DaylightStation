@@ -70,6 +70,14 @@ describe('school transport status and cancellation', () => {
     expect(await transport.request('/null')).toEqual({ ok: true, status: 200, data: null });
     expect(await transport.request('/empty')).toEqual({ ok: true, status: 204, data: null });
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('secret');
+    expect(logger.warn.mock.calls[0][1]).toMatchObject({ kind: 'invalid-json', endpoint: '/bad' });
+  });
+
+  it('names a failing endpoint by its shape, never an id or a grant', async () => {
+    const { endpointOf } = await import('./schoolTransport.js');
+    expect(endpointOf('/api/v1/school/selfservice/rewards?grant=x', '/api/v1/school')).toBe('/selfservice/rewards');
+    expect(endpointOf('/api/v1/school/learners/kid42/day', '/api/v1/school')).toBe('/learners/:id');
+    expect(endpointOf('/api/v1/school/panel/ZFTE6ZT9BU298T6TX', '/api/v1/school')).toBe('/panel/:id');
   });
 
   it('settles timeouts and caller aborts even when fetch never settles', async () => {

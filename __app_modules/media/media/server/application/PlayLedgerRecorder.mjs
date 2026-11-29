@@ -14,6 +14,7 @@
  * Advisory: a ledger failure is logged and never reaches play/log's caller.
  */
 import { PlaybackSessionRegistry } from "../../../../../__capabilities/playback/server/public.mjs";
+import { isEphemeralContentId } from "../../../../../__capabilities/playback/server/ephemeral-content.mjs";
 import { buildPlayLedgerRow, selectPlays, PLAY_LEDGER_RETENTION_DAYS } from "../domain/playLedger.mjs";
 
 const DEFAULT_RESUME_GAP_MS = 15 * 60 * 1000;
@@ -53,6 +54,13 @@ export class PlayLedgerRecorder {
    */
   async observe({ deviceId, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null }) {
     if (!deviceId || !contentId) return { opened: false, written: false };
+    // A shared video is played once and kept nowhere: never a start in the ledger. But
+    // the screen IS now playing it, not what it played before, so that earlier
+    // session closes (no row is written; "now playing" must not keep reporting X).
+    if (isEphemeralContentId(contentId) || metadata?.ephemeral === true) {
+      this.#registry.close({ surfaceId: deviceId, at: atEpoch });
+      return { opened: false, written: false };
+    }
     // Keep the registry bounded: sessions quiet past the resume gap are gone
     // (and the next report for them is a new start anyway).
     this.#registry.reapStale({ now: atEpoch, ttlMs: this.#resumeGapMs });
@@ -117,7 +125,8 @@ export class PlayLedgerRecorder {
       return Number.isFinite(t) ? new Date(t + deltaDays * DAY_MS).toISOString().slice(0, 10) : null;
     };
     const rows = await this.#store.list({ fromDay: dayOf(fromIso, -1), toDay: to ? dayOf(to, 1) : null });
-    return selectPlays(rows, { deviceId, from: fromIso, to, limit });
+    // Rows written before shares were kept out of the ledger are dropped on the way out.
+    return selectPlays(rows.filter((r) => !isEphemeralContentId(r?.contentId)), { deviceId, from: fromIso, to, limit });
   }
 }
 

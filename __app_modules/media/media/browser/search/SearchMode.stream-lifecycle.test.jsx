@@ -98,7 +98,9 @@ describe('SearchMode streaming lifecycle', () => {
     });
 
     expect(await screen.findByText('Arrival')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('stream-status-retry-abs'));
+    // All: no row per source, one quiet line after the results.
+    expect(screen.queryByTestId('stream-status-retry-abs')).toBeNull();
+    fireEvent.click(screen.getByTestId('search-failure-note-retry'));
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
     expect(MockEventSource.instances[1].url).toContain('source=abs');
     expect(MockEventSource.instances[1].url).toContain('scope=kids');
@@ -112,7 +114,9 @@ describe('SearchMode streaming lifecycle', () => {
     await screen.findByTestId('scope-chip-all');
     const input = await screen.findByTestId('search-mode-input');
     fireEvent.change(input, { target: { value: 'arrival' } });
-    expect(screen.getByTestId('search-mode-loading')).toHaveTextContent('Searching...');
+    expect(screen.getByTestId('search-mode-loading')).toHaveTextContent('Searching…');
+    // Addendum item 4: the pending list keeps its shape — skeleton rows.
+    expect(screen.getAllByTestId('search-mode-skeleton-row').length).toBeGreaterThan(0);
     expect(screen.queryByTestId('search-mode-empty')).toBeNull();
 
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
@@ -125,9 +129,31 @@ describe('SearchMode streaming lifecycle', () => {
 
     fireEvent.click(screen.getByTestId('scope-chip-family'));
     await waitFor(() => expect(oldStream.readyState).toBe(2));
-    expect(screen.getByTestId('search-mode-loading')).toHaveTextContent('Searching...');
+    expect(screen.getByTestId('search-mode-loading')).toHaveTextContent('Searching…');
     expect(screen.queryByText('Arrival')).toBeNull();
     expect(screen.queryByTestId('search-mode-empty')).toBeNull();
+  });
+
+  it('an empty picked scope stays in that scope until the person taps Search everything', async () => {
+    // RED (2026-11-27): Books › Scripture settled empty and the hook streamed
+    // an unscoped search on its own; unrelated results appeared under the chip.
+    render(<Harness />);
+    await screen.findByTestId('scope-chip-family');
+    fireEvent.click(screen.getByTestId('scope-chip-family'));
+    await issueSearch('nephi');
+    act(() => {
+      MockEventSource.instances[0].simulateMessage({ event: 'results', source: 'plex', items: [], pending: [] });
+      MockEventSource.instances[0].simulateMessage({ event: 'complete' });
+    });
+
+    expect(await screen.findByTestId('search-mode-scope-empty')).toHaveTextContent('Nothing for “nephi” in Family');
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(screen.queryByTestId('search-mode-widening-notice')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('search-mode-widen'));
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    expect(MockEventSource.instances[1].url).toContain('scope=kids');
+    expect(MockEventSource.instances[1].url).not.toContain('scope=family');
   });
 
   it('does not tell phone users a failed widened search found nothing anywhere', async () => {
@@ -141,6 +167,8 @@ describe('SearchMode streaming lifecycle', () => {
       MockEventSource.instances[0].simulateMessage({ event: 'results', source: 'plex', items: [], pending: [] });
       MockEventSource.instances[0].simulateMessage({ event: 'complete' });
     });
+    // A picked scope never widens on its own (2026-11-27): the person asks.
+    fireEvent.click(await screen.findByTestId('search-mode-widen'));
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
     act(() => MockEventSource.instances[1].simulateError());
 
@@ -161,6 +189,8 @@ describe('SearchMode streaming lifecycle', () => {
       MockEventSource.instances[0].simulateMessage({ event: 'results', source: 'plex', items: [], pending: [] });
       MockEventSource.instances[0].simulateMessage({ event: 'complete' });
     });
+    // A picked scope never widens on its own (2026-11-27): the person asks.
+    fireEvent.click(await screen.findByTestId('search-mode-widen'));
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
     act(() => {
       MockEventSource.instances[1].simulateMessage({ event: 'source_error', source: 'plex', error: 'offline', pending: [] });
@@ -173,9 +203,9 @@ describe('SearchMode streaming lifecycle', () => {
       MockEventSource.instances[2].simulateMessage({ event: 'complete' });
     });
 
-    expect(await screen.findByTestId('stream-status-retry-plex')).toBeInTheDocument();
+    expect(await screen.findByTestId('search-failure-note-retry')).toBeInTheDocument();
     expect(screen.getByTestId('search-mode-widening-notice'))
-      .toHaveTextContent('Not in Family — From everything: results may be incomplete. Retry the source above.');
+      .toHaveTextContent('Not in Family — From everything: results may be incomplete.');
     expect(screen.queryByText(/nothing found anywhere else either/i)).toBeNull();
     expect(screen.queryByTestId('search-mode-empty')).toBeNull();
   });

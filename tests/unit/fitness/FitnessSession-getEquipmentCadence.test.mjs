@@ -1,14 +1,14 @@
-import { describe, it, expect, jest, beforeAll, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
 // Mock the Logger to prevent side effects
-jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
+vi.doMock('#frontend/lib/logging/Logger.js', () => ({
   default: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   }),
   getLogger: () => ({
-    debug: jest.fn(), info: jest.fn(), warn: jest.fn(),
-    error: jest.fn(), sampled: jest.fn()
+    debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
+    error: vi.fn(), sampled: vi.fn()
   })
 }));
 
@@ -23,10 +23,10 @@ jest.unstable_mockModule('#frontend/lib/logging/Logger.js', () => ({
  *   and checks staleness against FITNESS_TIMEOUTS.rpmZero.
  *
  * Return contract:
- *   { rpm: number, connected: boolean }
+ *   { rpm: number, connected: boolean, ts?: number }  (ts = the packet time a live reading came from)
  *     - unknown equipmentId                            -> { rpm: 0, connected: false }
  *     - equipment in catalog but no device reading yet -> { rpm: 0, connected: false }
- *     - fresh device reading                            -> { rpm, connected: true }
+ *     - fresh device reading                            -> { rpm, connected: true, ts }
  *     - reading older than FITNESS_TIMEOUTS.rpmZero    -> { rpm: 0, connected: false }
  */
 
@@ -71,7 +71,7 @@ describe('FitnessSession.getEquipmentCadence', () => {
 
     const result = session.getEquipmentCadence('bike-1');
 
-    expect(result).toEqual({ rpm: 82, connected: true });
+    expect(result).toEqual({ rpm: 82, connected: true, ts: expect.any(Number) });
   });
 
   it('returns { rpm: 0, connected: false } for missing equipment', () => {
@@ -123,7 +123,7 @@ describe('FitnessSession.getEquipmentCadence', () => {
       timestamp: Date.now()
     });
 
-    expect(session.getEquipmentCadence(100)).toEqual({ rpm: 64, connected: true });
-    expect(session.getEquipmentCadence('100')).toEqual({ rpm: 64, connected: true });
+    expect(session.getEquipmentCadence(100)).toEqual({ rpm: 64, connected: true, ts: expect.any(Number) });
+    expect(session.getEquipmentCadence('100')).toEqual({ rpm: 64, connected: true, ts: expect.any(Number) });
   });
 });

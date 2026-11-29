@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { attributeAllowed, checkSvg, elementAllowed, MAX_POSTER_BYTES } from './svgSafety.mjs';
 
 const NS = 'xmlns="http://www.w3.org/2000/svg"';
@@ -204,30 +205,54 @@ describe('checkSvg: specific codes', () => {
 });
 
 describe('checkSvg: stays linear on hostile inputs at the size cap', () => {
-  const fill = (unit, budget = MAX_POSTER_BYTES - 200) => unit.repeat(Math.floor(budget / unit.length));
+  // Each input is built at a scale k in (0, 1]; k = 1 is the size cap. Linearity
+  // is judged by how the cost grows from k = 1/4 to k = 1, not by a fixed
+  // wall-clock budget, which a loaded host overruns (a 100 ms ceiling failed at
+  // 105-150 ms under load). A quadratic scan costs ~16x for 4x the input.
+  const fill = (unit, k) => unit.repeat(Math.floor(((MAX_POSTER_BYTES - 200) * k) / unit.length));
+  const n = (count, k) => Math.floor(count * k);
   const hostile = {
-    'open attribute quotes': `<svg ${NS}>${fill('<g a="')}`,
-    'open comments': `<svg ${NS}>${fill('<!-')}`,
-    'open tags': `<svg ${NS}>${fill('<g ')}`,
-    'deep nesting': `<svg ${NS}>${fill('<g>')}`,
-    'url( in one attribute': `<svg ${NS}><rect fill="${fill('url(#')}"/></svg>`,
-    'url(#a) repeated': `<svg ${NS}><g clip-path="${fill('url(#a)')}"/></svg>`,
-    'open CDATA': `<svg ${NS}>${fill('<![CDATA[')}`,
-    'stray close tags': `<svg ${NS}>${fill('</')}`,
-    'whitespace': fill(' '),
-    'many attributes': `<svg ${NS}><g ${Array.from({ length: 20000 }, (_, i) => `a${i}="1"`).join(' ')}/></svg>`,
-    'unterminated comment': `<svg ${NS}><!--${'-'.repeat(290000)}`,
-    'attributes without end': `<svg${' a="1"'.repeat(48000)}`,
-    'long name': `<svg${'x'.repeat(299000)}>`,
-    'balanced nesting 40k': `<svg ${NS}>${'<g>'.repeat(30000)}${'</g>'.repeat(30000)}</svg>`,
-    'entities in text': `<svg ${NS}><text>${fill('&amp;')}</text></svg>`,
+    'open attribute quotes': (k) => `<svg ${NS}>${fill('<g a="', k)}`,
+    'open comments': (k) => `<svg ${NS}>${fill('<!-', k)}`,
+    'open tags': (k) => `<svg ${NS}>${fill('<g ', k)}`,
+    'deep nesting': (k) => `<svg ${NS}>${fill('<g>', k)}`,
+    'url( in one attribute': (k) => `<svg ${NS}><rect fill="${fill('url(#', k)}"/></svg>`,
+    'url(#a) repeated': (k) => `<svg ${NS}><g clip-path="${fill('url(#a)', k)}"/></svg>`,
+    'open CDATA': (k) => `<svg ${NS}>${fill('<![CDATA[', k)}`,
+    'stray close tags': (k) => `<svg ${NS}>${fill('</', k)}`,
+    'whitespace': (k) => fill(' ', k),
+    'many attributes': (k) => `<svg ${NS}><g ${Array.from({ length: n(20000, k) }, (_, i) => `a${i}="1"`).join(' ')}/></svg>`,
+    'unterminated comment': (k) => `<svg ${NS}><!--${'-'.repeat(n(290000, k))}`,
+    'attributes without end': (k) => `<svg${' a="1"'.repeat(n(48000, k))}`,
+    'long name': (k) => `<svg${'x'.repeat(n(299000, k))}>`,
+    'balanced nesting 40k': (k) => `<svg ${NS}>${'<g>'.repeat(n(30000, k))}${'</g>'.repeat(n(30000, k))}</svg>`,
+    'entities in text': (k) => `<svg ${NS}><text>${fill('&amp;', k)}</text></svg>`,
   };
-  for (const [name, text] of Object.entries(hostile)) {
-    it(name, () => {
+  const bestOf5 = (text) => {
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
       checkSvg(text);
-      const ms = performance.now() - t0;
-      assert.ok(ms < 100, `${name} took ${ms.toFixed(1)} ms`);
+      best = Math.min(best, performance.now() - t0);
+    }
+    return best;
+  };
+  for (const [name, build] of Object.entries(hostile)) {
+    it(name, () => {
+      // A 1 ms floor on the small run keeps timer noise from inventing a ratio.
+      const measure = () => {
+        const quarter = bestOf5(build(0.25));
+        const full = bestOf5(build(1));
+        return { quarter, full, linear: full < 8 * Math.max(quarter, 1) };
+      };
+      // Measured once more before failing: in the loaded nightly sweep a 1.9 ms parse read 10 ms on all
+      // three tries (2026-11-29). Noise rarely repeats; a real non-linear cost fails both times.
+      let m = measure();
+      if (!m.linear) m = measure();
+      const { quarter, full } = m;
+      assert.ok(m.linear, `${name}: ${full.toFixed(1)} ms at the cap vs ${quarter.toFixed(1)} ms at a quarter`);
+      // A hang still fails outright.
+      assert.ok(full < 2000, `${name} took ${full.toFixed(1)} ms`);
     });
   }
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { NewsReporterJobExecutor } from "../../../../../__app_modules/media/newsreporter/server/application/NewsReporterJobExecutor.mjs";
 
 const nullLogger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} };

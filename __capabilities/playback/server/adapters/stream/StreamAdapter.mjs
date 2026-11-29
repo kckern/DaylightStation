@@ -1,5 +1,6 @@
 import { Item } from "../../../../content-catalog/server/items.mjs";
 import { decodeStreamUrl } from "../../domain/streamUrlCodec.mjs";
+import { wholeMediaTimeline } from "../../../../content-catalog/server/items.mjs";
 
 /**
  * Vendor-blind content source for arbitrary online URLs.
@@ -44,12 +45,14 @@ export class StreamAdapter {
       id: `stream:${token}`,
       title: result.title || profile?.name || url,
       thumbnail: result.poster || null,
-      metadata: { contentFormat: result.format, sourceUrl: url },
+      // `metadata.live` is how a live item reaches the player (as plex-live's).
+      metadata: { contentFormat: result.format, sourceUrl: url, ...(result.isLive === true ? { live: true } : {}) },
     });
     // Item does not whitelist these — assign as own props (read by PlayResponseService):
     item.mediaUrl = mediaUrl;
     item.mediaType = result.format;
     item.duration = result.duration ?? null;
+    if (result.isLive === true) item.isLive = true;
     return item;
   }
 
@@ -63,6 +66,9 @@ export class StreamAdapter {
       return null;
     }
   }
+
+  /** Timeline origins: a resolved recording plays whole; a stream with no known length (live) describes none. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
 
   async resolvePlayables(id) {
     const item = await this.getItem(id);

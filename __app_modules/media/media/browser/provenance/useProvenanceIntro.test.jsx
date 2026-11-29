@@ -106,3 +106,44 @@ describe('useProvenanceIntro', () => {
     expect(container.querySelector('.provenance-handoff')).toBeNull();
   });
 });
+
+describe('useProvenanceIntro: one scene per run of the same show', () => {
+  let resetRun;
+  beforeEach(async () => { ({ resetRun } = await import('./provenanceRun.js')); resetRun(); });
+
+  const episode = (n) => ({ media: { assetId: `plex:${n}`, duration: 400 }, isPlex: true });
+  const ready = (titleKey) => { state.status = 'ready'; state.data = { ...PROV, titleKey, startSec: 0 }; };
+
+  it('the first episode of a show opens with the scene; the next one straight after does not', () => {
+    ready('show-1');
+    const first = renderHook(() => useProvenanceIntro(episode(101)));
+    expect(first.result.current.status).toBe('ready');
+    first.unmount();
+    const second = renderHook(() => useProvenanceIntro(episode(102)));
+    expect(second.result.current.status).toBe('none');
+  });
+
+  it('another show opens with its own scene', () => {
+    ready('show-1');
+    renderHook(() => useProvenanceIntro(episode(101))).unmount();
+    ready('show-2');
+    expect(renderHook(() => useProvenanceIntro(episode(201))).result.current.status).toBe('ready');
+  });
+
+  it('the same show after the run has lapsed opens with the scene again', () => {
+    vi.useFakeTimers();
+    try {
+      ready('show-1');
+      renderHook(() => useProvenanceIntro(episode(101))).unmount();
+      vi.advanceTimersByTime((400 + 16 * 60) * 1000);
+      expect(renderHook(() => useProvenanceIntro(episode(102))).result.current.status).toBe('ready');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the first episode keeps its scene on a re-render after it extends the run', () => {
+    ready('show-1');
+    const first = renderHook(() => useProvenanceIntro(episode(101)));
+    first.rerender();
+    expect(first.result.current.status).toBe('ready');
+  });
+});

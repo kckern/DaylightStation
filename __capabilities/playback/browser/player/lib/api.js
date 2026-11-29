@@ -1,4 +1,5 @@
 import { DaylightAPI } from '../../../../../frontend/src/lib/api.mjs';
+import { resolvePlaybackDisplayId } from './playbackDisplayId.js';
 import { playbackLog, setPlexSessionIdentity } from './playbackLogger.js';
 import { getLogger } from '../../../../../frontend/src/lib/logging/Logger.js';
 import { normalizePlaybackQuality } from '../../../../../shared/contracts/media/playbackQuality.mjs';
@@ -103,6 +104,10 @@ export async function fetchMediaInfo({ contentId, plex, media, shuffle, maxVideo
   const queryCommon = Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, String(value)]));
   if (session !== undefined && session !== null) queryCommon.session = session;
   if (resume === false) queryCommon.resume = 'false';
+  // Which display asks: the server's playback risk memory may start a film it
+  // has seen starve here at a lower rung (playback-quality.md, Risk memory).
+  const display = resolvePlaybackDisplayId();
+  if (display) queryCommon.display = display;
 
   const requestSeq = ++_requestSeq;
   const startedAt = Date.now();
@@ -172,7 +177,7 @@ export async function fetchMediaInfo({ contentId, plex, media, shuffle, maxVideo
     if (!signal?.aborted) {
       playbackLog('fetch-media-failed', {
         ...requestFacts,
-        error: error?.message,
+        error: error?.message || String(error),
         httpStatus: error?.message?.match(/^HTTP (\d+)/)?.[1],
       }, { level: 'error' });
     }

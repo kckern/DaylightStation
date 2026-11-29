@@ -11,6 +11,12 @@ import { test, expect } from '@playwright/test';
 
 const BASE = 'https://daylightlocal.kckern.net';
 
+/** Wait until the routed view has replaced its loading skeletons (`LoadingState` → `.ds-state--loading`). */
+async function waitForViewLoaded(page) {
+  await expect(page.locator('#life-page-content')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#life-page-content .ds-state--loading')).toHaveCount(0, { timeout: 15000 });
+}
+
 // ─── Group 1: SPA Load & Navigation ─────────────────────────────────────────
 
 test.describe('Life App — SPA & Navigation', () => {
@@ -47,8 +53,8 @@ test.describe('Life App — SPA & Navigation', () => {
   });
 
   test('Dashboard renders layout', async () => {
-    await page.waitForTimeout(3000); // let React render after API attempts
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Dashboard main content: "${bodyText.slice(0, 400)}"`);
   });
 
@@ -62,87 +68,91 @@ test.describe('Life App — SPA & Navigation', () => {
   test('Purpose view loads', async () => {
     await page.click('nav >> text="Purpose"');
     await page.waitForURL('**/life/plan', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Purpose view: "${bodyText.slice(0, 300)}"`);
   });
 
   test('Goals view loads', async () => {
     await page.click('nav >> text="Goals"');
     await page.waitForURL('**/life/plan/goals', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Goals view: "${bodyText.slice(0, 300)}"`);
   });
 
   test('Beliefs view loads', async () => {
     await page.click('nav >> text="Beliefs"');
     await page.waitForURL('**/life/plan/beliefs', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Beliefs view: "${bodyText.slice(0, 300)}"`);
   });
 
   test('Values view loads', async () => {
     await page.click('nav >> text="Values"');
     await page.waitForURL('**/life/plan/values', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Values view: "${bodyText.slice(0, 300)}"`);
   });
 
   test('Qualities view loads', async () => {
     await page.click('nav >> text="Qualities"');
     await page.waitForURL('**/life/plan/qualities', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Qualities view: "${bodyText.slice(0, 300)}"`);
   });
 
   test('Ceremonies view loads', async () => {
     await page.click('nav >> text="Ceremonies"');
     await page.waitForURL('**/life/plan/ceremonies', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Ceremonies view: "${bodyText.slice(0, 300)}"`);
   });
 
   test('Log view loads with scope selector', async () => {
     await page.click('nav >> text="Log"');
     await page.waitForURL('**/life/log', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Log view: "${bodyText.slice(0, 300)}"`);
-    const hasScope = await page.locator('text=/day|week|month/i').count();
-    console.log(`[AUDIT] Scope selector elements: ${hasScope}`);
+    await expect(page.locator('main').getByText(/day|week|month/i).first(),
+      'Log view shows no day/week/month scope selector').toBeVisible({ timeout: 5000 });
   });
 
   test('Coach view loads with chat interface', async () => {
     await page.click('nav >> text="Coach"');
     await page.waitForURL('**/life/coach', { timeout: 5000 });
-    await page.waitForTimeout(2000);
-    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 }).catch(() => '');
+    await waitForViewLoaded(page);
+    const bodyText = await page.locator('main').first().textContent({ timeout: 5000 });
     console.log(`[AUDIT] Coach view: "${bodyText.slice(0, 300)}"`);
-    const hasInput = await page.locator('input, textarea').count();
-    console.log(`[AUDIT] Coach input elements: ${hasInput}`);
+    // AgentChatSurface composer (`.coach-chat__composer`) renders a textarea
+    await expect(page.locator('main .coach-chat__composer textarea'),
+      'Coach view has no chat composer').toBeVisible({ timeout: 10000 });
   });
 
   test('console errors during navigation', async () => {
     const errors = [];
+    const pageErrors = [];
     page.on('console', msg => {
       if (msg.type() === 'error') errors.push(msg.text());
     });
-    page.on('pageerror', err => errors.push(err.message));
+    page.on('pageerror', err => pageErrors.push(err.message));
 
     await page.goto(`${BASE}/life/now`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await page.waitForTimeout(3000);
+    await waitForViewLoaded(page);
     await page.goto(`${BASE}/life/plan`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await page.waitForTimeout(3000);
+    await waitForViewLoaded(page);
 
+    // Console errors are an audit log; uncaught page errors are a failure.
     console.log(`[AUDIT] Console errors: ${errors.length}`);
     for (const err of errors.slice(0, 10)) {
       console.log(`[AUDIT]   error: ${err.slice(0, 200)}`);
     }
+    expect(pageErrors, `Uncaught page errors:\n${pageErrors.join('\n')}`).toEqual([]);
   });
 });
 
@@ -158,8 +168,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/plan → ${status} (${body.length} bytes)`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    if (status === 504) console.log('[AUDIT]   CRITICAL: route not mounted in api.mjs');
-    expect([200, 404, 504]).toContain(status);
+    expect([200, 404], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/health', async ({ request }) => {
@@ -171,7 +180,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/health → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/now', async ({ request }) => {
@@ -183,7 +192,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/now → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/plan/goals', async ({ request }) => {
@@ -195,7 +204,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/plan/goals → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/plan/beliefs', async ({ request }) => {
@@ -207,7 +216,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/plan/beliefs → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/plan/cadence', async ({ request }) => {
@@ -219,7 +228,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/plan/cadence → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/now/drift', async ({ request }) => {
@@ -231,7 +240,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/now/drift → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('GET /api/v1/life/schedule/json', async ({ request }) => {
@@ -243,7 +252,7 @@ test.describe('Life App — API Reads', () => {
     const body = await resp.text();
     console.log(`[AUDIT] GET /life/schedule/json → ${status}`);
     console.log(`[AUDIT]   preview: ${body.slice(0, 200)}`);
-    expect([200, 504]).toContain(status);
+    expect([200], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 });
 
@@ -259,9 +268,8 @@ test.describe('Life App — API Writes', () => {
     const status = resp.status();
     const body = await resp.text();
     console.log(`[AUDIT] PATCH /plan/purpose → ${status}: ${body.slice(0, 200)}`);
-    if (status === 504) console.log('[AUDIT]   WRITE BLOCKED: route not mounted');
     if (status === 404) console.log('[AUDIT]   WRITE BLOCKED: no lifeplan.yml for user');
-    expect([200, 404, 504]).toContain(status);
+    expect([200, 404], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('POST /api/v1/life/plan/feedback', async ({ request }) => {
@@ -273,7 +281,7 @@ test.describe('Life App — API Writes', () => {
     const status = resp.status();
     const body = await resp.text();
     console.log(`[AUDIT] POST /plan/feedback → ${status}: ${body.slice(0, 200)}`);
-    expect([200, 404, 501, 504]).toContain(status);
+    expect([200, 404, 501], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('POST /api/v1/life/plan/goals/nonexistent/transition', async ({ request }) => {
@@ -285,7 +293,7 @@ test.describe('Life App — API Writes', () => {
     const status = resp.status();
     const body = await resp.text();
     console.log(`[AUDIT] POST /plan/goals/transition → ${status}: ${body.slice(0, 200)}`);
-    expect([200, 400, 404, 504]).toContain(status);
+    expect([200, 400, 404], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('POST /api/v1/life/plan/ceremony/unit_intention/complete', async ({ request }) => {
@@ -297,7 +305,7 @@ test.describe('Life App — API Writes', () => {
     const status = resp.status();
     const body = await resp.text();
     console.log(`[AUDIT] POST /ceremony/complete → ${status}: ${body.slice(0, 200)}`);
-    expect([200, 400, 501, 504]).toContain(status);
+    expect([200, 400, 501], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 
   test('POST /api/v1/life/plan/beliefs/nonexistent/evidence', async ({ request }) => {
@@ -309,6 +317,6 @@ test.describe('Life App — API Writes', () => {
     const status = resp.status();
     const body = await resp.text();
     console.log(`[AUDIT] POST /beliefs/evidence → ${status}: ${body.slice(0, 200)}`);
-    expect([200, 400, 404, 504]).toContain(status);
+    expect([200, 400, 404], `unexpected status ${status} (504 = life router not mounted): ${body.slice(0, 200)}`).toContain(status);
   });
 });

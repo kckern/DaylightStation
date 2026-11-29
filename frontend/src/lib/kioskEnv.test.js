@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { isKioskEnv, isLocalDevHost, __resetKioskEnvCache } from './kioskEnv.js';
 

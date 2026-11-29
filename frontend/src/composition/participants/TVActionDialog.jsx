@@ -1,17 +1,24 @@
-import React, {useEffect, useRef} from 'react';
+import React, {useLayoutEffect, useRef} from 'react';
 import './TVActionDialog.css';
 import {getActionBus} from '../../../../__capabilities/screen-host/browser/input.mjs';
 
 const reveal = control => control?.scrollIntoView?.({block:'nearest', inline:'nearest'});
 const focus = control => { control?.focus(); reveal(control); };
 
-/** A visible dialog owns semantic and keyboard input until it unmounts. */
+/**
+ * A visible dialog owns semantic and keyboard input until it unmounts.
+ *
+ * Layout effects, not passive ones: focus and the input capture must be in place
+ * in the same commit that puts the dialog on screen. A passive effect runs a task
+ * later, so a press arriving in between (a remote held down, a busy device) went
+ * to whatever owned input before — the dialog was visible but deaf.
+ */
 export function TVActionDialog({children, label, onBack, focusKey, role='dialog'}) {
   const root = useRef(null);
   const back = useRef(onBack);
   back.current = onBack;
-  useEffect(() => { focus(root.current?.querySelector('[data-tv-scroll], button:not(:disabled)')); }, [focusKey]);
-  useEffect(() => {
+  useLayoutEffect(() => { focus(root.current?.querySelector('[data-tv-scroll], button:not(:disabled)')); }, [focusKey]);
+  useLayoutEffect(() => {
     const perform = key => {
       if (['Escape','GoBack','BrowserBack'].includes(key)) { back.current?.(); return; }
       const controls = [...root.current.querySelectorAll('[data-tv-scroll], button:not(:disabled)')];

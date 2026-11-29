@@ -8,6 +8,7 @@ import { getNaturalEndPolicy } from '../../../../../__capabilities/playback/brow
 import { createScreenSessionControls } from '../../../../../__capabilities/screen-host/browser/session/screenSessionControls.js';
 import { ScreenSessionControlsHost } from './ScreenSessionControlsHost.jsx';
 import { ScreenPlayer } from '../publishers/ScreenPlayer.jsx';
+import { PlaybackSurfaceProvider } from '../../../../../__capabilities/playback/browser/public.mjs';
 
 const overlayState = vi.hoisted(() => ({ hasOverlay: false, component: null }));
 vi.mock('../../../../../__capabilities/screen-host/browser/overlays/ScreenOverlayProvider.jsx', () => ({ useScreenOverlay: () => ({ hasOverlay: overlayState.hasOverlay, fullscreenComponent: overlayState.component }) }));
@@ -35,10 +36,11 @@ function makeSource(initial) {
   };
 }
 
-function mount(source, controls = createScreenSessionControls({ ownerId: 'tv' })) {
+function mount(source, controls = createScreenSessionControls({ ownerId: 'tv' }), { input, keys } = {}) {
+  const host = <ScreenSessionControlsHost controls={controls} source={source} />;
   const view = render(
     <ScreenVolumeProvider defaultMaster={1}>
-      <ScreenSessionControlsHost controls={controls} source={source} />
+      {input ? <PlaybackSurfaceProvider input={input} keys={keys}>{host}</PlaybackSurfaceProvider> : host}
     </ScreenVolumeProvider>,
   );
   return { controls, view };
@@ -138,6 +140,60 @@ describe('ScreenSessionControlsHost', () => {
     expect(restore).toHaveBeenCalledWith(expect.objectContaining({ reason: 'put-back', autoplay: true }));
     await act(async () => { await Promise.resolve(); });
     expect(view.queryByTestId('screen-note-put-back')).toBeNull();
+  });
+
+  it('a TV note carries no repeat count and no machine id', () => {
+    const { controls, view } = mount(makeSource(playing));
+    const origin = { kind: 'device', id: 'browser:4778f429-df3d-4e73-a483-c87db3335d15' };
+    act(() => {
+      controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:2' }, origin });
+      controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:3' }, origin });
+    });
+    expect(controls.toPublished().notes[0].count).toBe(2);
+    expect(view.getByTestId('screen-note').textContent).not.toMatch(/×|4778f429/);
+    expect(view.getByTestId('screen-note-label').textContent).toBe('Replaced by another device');
+  });
+
+  // 2026-11-28, owner on the office screen (office.yml input: numpad — no OK,
+  // no arrows): "Replaced by another device [Put it back]" offered a button no
+  // key could press, and told the room what it had just watched happen.
+  describe('notes follow the screen\'s declared input', () => {
+    const replaceFrom = (controls) => act(() => {
+      controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:2' }, origin: { kind: 'device', id: 'browser:x' } });
+    });
+
+    it.each(['numpad', 'none'])('%s: a replace shows no note at all', (input) => {
+      const { controls, view } = mount(makeSource(playing), undefined, { input });
+      replaceFrom(controls);
+      expect(view.queryByTestId('screen-note')).toBeNull();
+    });
+
+    it.each(['numpad', 'none'])('%s: other notes are text only and leave after 10 s', (input) => {
+      const { controls, view } = mount(makeSource(playing), undefined, { input });
+      act(() => { controls.noteRemoteCommand({ command: 'transport', params: { action: 'stop' }, origin: { kind: 'routine', name: 'Bedtime' } }); });
+      expect(view.getByTestId('screen-note-label').textContent).toBe('Stopped by Bedtime');
+      expect(view.queryByTestId('screen-note-put-back')).toBeNull();
+      act(() => { vi.advanceTimersByTime(11_000); });
+      expect(view.queryByTestId('screen-note')).toBeNull();
+    });
+
+    it('numpad: the next-episode countdown has no buttons; it names the keypad\'s back key, and back still cancels', () => {
+      const { controls, view } = mount(makeSource(playing), undefined, { input: 'numpad', keys: { toggle: 'play/pause', back: 'back' } });
+      const actions = { advance: vi.fn(), stop: vi.fn(), finish: vi.fn(), restartQueue: vi.fn() };
+      act(() => { controls.naturalEndPolicy({ isQueue: true, current: { contentId: 'plex:1', title: 'Ep 1', type: 'episode' }, next: { contentId: 'plex:2', title: 'Ep 2', type: 'episode' } }, actions); });
+      const prompt = view.getByTestId('screen-next-countdown');
+      expect(prompt.querySelector('button, kbd, [role="button"], [tabindex]')).toBeNull();
+      expect(prompt.textContent).toContain('Press back to cancel.');
+      act(() => { getActionBus().emit('escape', {}); });
+      expect(actions.stop).toHaveBeenCalled();
+    });
+
+    it('remote: a replace keeps its note and Put it back', () => {
+      const { controls, view } = mount(makeSource(playing), undefined, { input: 'remote' });
+      replaceFrom(controls);
+      expect(view.getByTestId('screen-note-label').textContent).toBe('Replaced by another device');
+      expect(view.getByTestId('screen-note-put-back')).toBeTruthy();
+    });
   });
 
   it('a transport command on the bus interrupts a countdown (B4)', () => {

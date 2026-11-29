@@ -141,17 +141,29 @@ export class PayoutService {
    * One learner's week. `week` is any study day in it; null is the preview's
    * own current study day (4 am boundary). `fresh` bypasses the preview's
    * 60 s achievement cache (a workout that just became final must be seen now). A preview or ledger failure throws.
+   *
+   * The Admin's backfill and reprice pay through here, so a correction pays
+   * exactly the per-ref shortfall a settle would, under the same refs:
+   *   dryRun      what this settle would mint (`wouldMint`), whatever the
+   *               mode is (still nothing when off), with no per-line logs
+   *   correction  `{ batch, week, actor }` stamped on every minted entry's
+   *               meta; the journal bridge turns it into the transaction's
+   *               `authorized_by` (legacyToJournalSpec)
    * @returns {Promise<{minted: object[], skipped: number, held: number, mode: string, wouldMint?: object[], reason?: string}>}
    */
-  async settle({ learnerId, week = null, fresh = false }) {
+  async settle({ learnerId, week = null, fresh = false, dryRun = false, correction = null }) {
     const mode = this.#mode();
     if (mode === 'off') {
       this.#logger.debug?.('economy.payout.off', { learnerId });
-      return { minted: [], skipped: 0, held: 0, mode };
+      return { minted: [], skipped: 0, held: 0, mode, ...(dryRun ? { wouldMint: [] } : {}) };
     }
-    if (!this.#isUser(learnerId)) return { minted: [], skipped: 0, held: 0, mode, reason: 'not-a-user' };
+    if (!this.#isUser(learnerId)) return { minted: [], skipped: 0, held: 0, mode, reason: 'not-a-user', ...(dryRun ? { wouldMint: [] } : {}) };
     const result = await this.#preview.preview({ learnerId, week, ...(fresh ? { fresh: true } : {}) });
-    return this.#pay(learnerId, result, mode);
+    if (dryRun) {
+      const out = await this.#pay(learnerId, result, 'dry-run', { quiet: true });
+      return { ...out, mode };
+    }
+    return this.#pay(learnerId, result, mode, { correction });
   }
 
   /** Every learner on the roster, from one roster read. A learner that fails is logged and skipped. */
@@ -181,13 +193,13 @@ export class PayoutService {
     return { learners, mode };
   }
 
-  async #pay(learnerId, result, mode) {
+  async #pay(learnerId, result, mode, { quiet = false, correction = null } = {}) {
     const owed = [];
     let held = 0;
     for (const line of result?.lines ?? []) {
       if (HELD.has(line.status)) {
         held += 1;
-        this.#logChange('info', 'economy.payout.held', `${learnerId}|${line.ref}`, line.status,
+        if (!quiet) this.#logChange('info', 'economy.payout.held', `${learnerId}|${line.ref}`, line.status,
           { learnerId, ref: line.ref, status: line.status, ruleId: line.ruleId });
         continue;
       }
@@ -234,6 +246,7 @@ export class PayoutService {
       // A ring line's later steps share this ref: count what this step pays.
       paid.set(key, entry.amount);
       if (mode === 'dry-run') {
+        if (quiet) { wouldMint.push({ ...entry, amount: shortfall }); continue; }
         this.#logChange('info', 'economy.payout.would-mint', `${learnerId}|${entry.ref}`, `would-mint|${shortfall}`,
           { learnerId, ref: entry.ref, currency: entry.currency, amount: shortfall, ruleId: entry.ruleId });
         wouldMint.push({ ...entry, amount: shortfall });
@@ -241,13 +254,15 @@ export class PayoutService {
       }
       const res = await this.#economy.mint(learnerId, {
         currency: entry.currency, amount: entry.amount, kind: entry.kind, ref: entry.ref,
-        ruleId: entry.ruleId, timeliness: entry.timeliness, evidenceRef: entry.evidenceRef, source: 'payout', meta: entry.meta,
+        ruleId: entry.ruleId, timeliness: entry.timeliness, evidenceRef: entry.evidenceRef, source: 'payout',
+        meta: correction ? { ...(entry.meta ?? {}), correction } : entry.meta,
       });
       if (res.minted > 0) minted.push({ ...entry, amount: res.minted, txnId: res.txnId });
       else skipped += 1;
     }
 
     const weekId = result?.windows?.school?.from ?? null;
+    if (quiet) return { minted, wouldMint, skipped, held, mode };
     const counts = { minted: minted.length, wouldMint: wouldMint.length, skipped, held };
     const summaryKey = `${learnerId}|${weekId}`;
     const countsKey = JSON.stringify(counts);

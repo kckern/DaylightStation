@@ -153,7 +153,10 @@ export class ArtworkRemediation {
       enqueued = Object.keys(this.#queue.load(userId).items).filter(key => !before.has(key)).length;
     }
     const summary = { scanned: rows.length, broken: candidates.length, enqueued, sinceDays, dryRun };
-    this.#logger.info?.('artwork.queue.sweep', { userId, ...summary });
+    // The minute sweep almost always finds nothing; only a sweep that found
+    // or queued something is worth a line (29K no-op lines a week before).
+    const level = summary.broken > 0 || summary.enqueued > 0 ? 'info' : 'debug';
+    this.#logger[level]?.('artwork.queue.sweep', { userId, ...summary });
     return { ...summary, candidates };
   }
 

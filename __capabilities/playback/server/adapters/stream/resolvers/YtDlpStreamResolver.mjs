@@ -22,6 +22,7 @@ export class YtDlpStreamResolver extends IStreamResolver {
       title: info.title ?? null,
       duration: info.duration ?? null,
       poster: info.thumbnail ?? null,
+      isLive: info.is_live === true,
     });
   }
 }

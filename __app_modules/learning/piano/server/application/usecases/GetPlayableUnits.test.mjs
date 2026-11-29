@@ -123,6 +123,13 @@ describe("GetPlayableUnits — today's assigned lesson overrides the co-progress
     );
   });
 
+  it('logs the override once per day, however often the projection is read', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    const units = build({ watched: AHEAD_BY_BUFFER, programs: PIANO_PROGRAM, logger });
+    for (let i = 0; i < 5; i++) await units.execute({ courseId: COURSE, userId: AHEAD });
+    expect(logger.info.mock.calls.filter(([e]) => e === 'piano.co-progress.assigned-override')).toHaveLength(1);
+  });
+
   it('exempts ONLY the assigned lesson, never the rest of the course', async () => {
     const outcome = await build({
       watched: { [AHEAD]: ['100', '101'], [BEHIND]: [] },

@@ -6,8 +6,9 @@
 // scope control and the icon cluster the instant the field got focus (the
 // one moment scope mattered). That rule is deleted. On mobile the dock is
 // now a launcher (Dock.jsx); tapping it mounts this component instead, which
-// gets the whole screen: ✕ + input (autofocus), DestinationLine, ScopeChips,
-// StreamStatusLine, then a results list filling the rest.
+// gets the whole screen: ✕ + input (autofocus) + the destination chip (where
+// ▶ plays; Tab in the box or a tap on it cycles it — DestinationChip.jsx),
+// ScopeChips, StreamStatusLine, then a results list filling the rest.
 //
 // Rendered by the shell (MediaAppShell.jsx), not a route — it overlays
 // whatever view is current. Playback and queue actions keep it mounted so
@@ -17,22 +18,25 @@
 // Reuses the useContentCombobox HOOK for search state/transport/dedupe/D5
 // fallback, but NOT the ContentCombobox popover component — a Mantine
 // Combobox portal doesn't fit a full-screen surface. Results render via the
-// shared ResultRow (Content/combobox/ResultRow.jsx — Task 14, spec D6): a
-// leaf tap plays now, a container tap browses; the trailing ▶/⋯ are the
-// explicit verbs (play-as-queue for containers; Play Now/Play Next/Up Next/
-// Add to Queue/Open detail for leaves). Tapping a row dispatches via the
+// shared ResultRow (Content/combobox/ResultRow.jsx): a tap is a LOOK — a
+// leaf opens its detail page, a container its list — and the trailing ▶ that
+// names a screen ("▶ Office Screen") is the one deliberate play; ⋯ holds the
+// rest (Play here, Play Next, Up Next, Add to Queue, Open detail). Results
+// this person picked for these words before come first (habits/). Tapping a row dispatches via the
 // same useContentDispatch path MediaContentSearch already uses.
+import { useWatchPhoneKeeps } from "../cast/usePhoneKeeps.jsx";
+import { isKeepable } from "../cast/phoneKeeps.js";
 import { LoadErrorLine } from "../shared/LoadErrorLine.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '@mantine/core';
+import { ActionIcon, Button, UnstyledButton } from '@mantine/core';
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useContentCombobox } from "../../../../../__capabilities/content-catalog/browser/picker-controller.mjs";
-import { StreamStatusLine } from "../../../../../__capabilities/content-catalog/browser/search-status.mjs";
+import { StreamStatusLine, SourceFailureNote, SearchSkeletonRows } from "../../../../../__capabilities/content-catalog/browser/search-status.mjs";
 import { ResultRow } from "../../../../../__capabilities/content-catalog/browser/result-row.mjs";
 import { useSearchContext } from "./useSearchContext.js";
 import { ScopeChips } from "./ScopeChips.jsx";
-import { DestinationLine } from "../cast/DestinationLine.jsx";
+import { DestinationChip, useDestinationCycle } from "./DestinationChip.jsx";
 import { useContentDispatch } from "./useContentDispatch.js";
 import { useSessionController } from "../controller/useSessionController.js";
 import { useNav } from "../shell/NavProvider.jsx";
@@ -47,8 +51,37 @@ import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
 import { ItemDestinationPicker } from "../actions/ItemDestinationPicker.jsx";
 import { Button as DsButton } from '@/lib/ui/Button.jsx';
 import { useHouseholdResultActions } from "../household/useHouseholdResultActions.js";
+import { usePlayDestination } from "../habits/usePlayDestination.js";
+import { rankByHabits } from "../habits/mediaHabits.js";
+import { TopMoreList } from '@/lib/ui/TopMore.jsx';
+import { SEARCH_RESULTS_SHOWN } from "./searchLimits.js";
+import { isContainer } from "../../../../../__capabilities/content-catalog/browser/combobox-state.mjs";
+import { useSearchRecents } from "./useSearchRecents.js";
+import { useLinkResult } from "./link/useLinkResult.js";
 import "./Search.scss";
 import "../shell/SessionControls.scss";
+
+// A pasted video link's one result (link/useLinkResult.js): the shared row, its ▶
+// and ⋯ play it on a screen as a share. A tap is a look, and the only thing to
+// look at is where it can play, so it opens the ⋯ list.
+function LinkResultRow({ link }) {
+  const moreTriggerRef = useRef(null);
+  return (
+    <ResultRow
+      item={link.item}
+      title={link.item.title}
+      subtitle={link.rowLabels.subtitle}
+      thumbnail={link.item.thumbnail}
+      onTap={() => moreTriggerRef.current?.click()}
+      onPlayAll={link.playPrimary}
+      rowLabels={link.rowLabels}
+      onAction={({ kind }) => link.onAction(kind)}
+      MoreMenu={ActionMenu}
+      moreTriggerRef={moreTriggerRef}
+      testId="search-mode-link-result"
+    />
+  );
+}
 
 function SearchResultRow({ onAction, ...props }) {
   const moreTriggerRef = useRef(null);
@@ -65,15 +98,44 @@ function SearchResultRow({ onAction, ...props }) {
 // `addTo` ({ deviceId, name }) opens this search for ONE addition to that
 // screen's queue (STEER.1b/AC7, RQ-STEER-22): every pick is added there, the
 // aim is untouched, and the surface closes once the addition is sent.
-export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
+// The phone search surface unmounts when it closes; its last words live
+// here for this tab so the next open starts from them.
+const LAST_SEARCH_KEY = 'media-app.last-search';
+function lastSearchText() {
+  try { return sessionStorage.getItem(LAST_SEARCH_KEY) || ''; } catch { return ''; }
+}
+function rememberSearchText(text) {
+  try {
+    if (text) sessionStorage.setItem(LAST_SEARCH_KEY, text);
+    else sessionStorage.removeItem(LAST_SEARCH_KEY);
+  } catch { /* private mode: nothing kept */ }
+}
+
+export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScope = false }) {
   const [oneShotAction, setOneShotAction] = useState(null);
-  const { scopes, currentScopeKey, currentScope, resetScope } = useSearchContext();
+  const { scopes, currentScopeKey, currentScope, resetScope, setScopeKey } = useSearchContext();
   const { dispatch, dispatchLeafVerb, playContainerAsQueue, addToScreen } = useContentDispatch();
-  const { rowLabelsFor, continueFor } = useRowLabels();
+  const { rowLabelsFor, continueFor, screenFor } = useRowLabels();
   const { extraActions, runHousehold } = useHouseholdResultActions();
   const { queue } = useSessionController('local');
   const { push } = useNav();
+  const { scoresFor, rememberedFor, recordPick } = usePlayDestination();
+  const { cycle: cycleDestination } = useDestinationCycle();
+  // The careful choice: the chip's ▾ list, also opened by Alt+↓ in the box.
+  const [destListOpen, setDestListOpen] = useState(false);
   const log = useMemo(() => getLogger().child({ component: 'search-mode' }), []);
+  // The words on screen when a row is opened or played (set below, read by
+  // the handlers, which are defined before the combobox that owns the text).
+  const searchTextRef = useRef('');
+  // The empty box offers Continue and recent searches (owner ruling
+  // 2026-11-27); words are remembered with their scope only when acted on.
+  const recents = useSearchRecents({ enabled: !addTo, allScopeKey: scopes[0]?.key ?? null });
+  const currentScopeRef = useRef(currentScope);
+  currentScopeRef.current = currentScope;
+  const rememberWords = useCallback(() => {
+    const words = searchTextRef.current;
+    if (!addTo && words && words.trim().length >= 2) recents.remember(words.trim(), currentScopeRef.current);
+  }, [recents, addTo]);
   const dialogRef = useRef(null);
   const searchInputRef = useRef(null);
   const handleDialogKeys = useDialogFocus(true, dialogRef, searchInputRef);
@@ -152,16 +214,17 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
     if (!id) return; // clear/empty commits are no-ops for a transient picker
     if (addTo) { addOnce(id, item, 'tap'); return; }
     log.info('select', { contentId: id, title: item?.title ?? null, type: item?.type ?? null });
-    const route = dispatch(id, item, { replaceHistoryEntry: true });
+    recordPick(searchTextRef.current, { ...item, id }, 'open');
+    rememberWords();
+    // From search: the info view lands on its PLAY, and Back from it reopens
+    // this search with the same words (MediaAppShell).
+    const route = dispatch(id, item, { replaceHistoryEntry: true, from: 'search', via: 'tap' });
     log.info('dispatch', { contentId: id, route });
-    // Every route reports its own outcome through the one outcome system
-    // (useContentDispatch → DispatchProvider): quiet "Playing X here" for
-    // this device, named with progress for a far screen.
-    // Playback is not navigation: keep the surface (and therefore the exact
-    // query/scope plus its marker entry) alive. A container row is the one
-    // route that navigates, so it hands the marker entry to Browse and exits.
-    if (route === 'browse') closeSurface('dispatch', { navigated: true });
-  }, [dispatch, log, closeSurface, addTo, addOnce]);
+    // A tap is a look: a collection opens its list, an item its detail page —
+    // both navigate, so the marker entry is handed over and the surface
+    // exits. (A camera shown here is the one tap that does not navigate.)
+    if (route === 'browse' || route === 'detail') closeSurface('dispatch', { navigated: true });
+  }, [dispatch, log, closeSurface, addTo, addOnce, recordPick, rememberWords]);
 
   // Trailing ▶ on a container row (Task 14, spec D6): explicitly send the
   // whole container to the current destination, replacing the queue. This is
@@ -171,17 +234,32 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
     if (!id) return;
     if (addTo) { addOnce(id, item, 'playAll'); return; }
     log.info('select', { contentId: id, title: item?.title ?? null, type: item?.type ?? null, verb: 'playAll' });
+    recordPick(searchTextRef.current, item, 'play');
+    rememberWords();
+    // A playable row's own ▶: play it where the ▶ says. Playback is not
+    // navigation, so Search stays open for the next pick.
+    // A film nobody has chosen a screen for asks where (its ▶ read "Play on…").
+    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, returnFocusRef: searchInputRef }); };
+    if (!isContainer(item)) {
+      const route = dispatchLeafVerb('playNow', id, item);
+      ask(route);
+      log.info('dispatch', { contentId: id, route, verb: 'play' });
+      return;
+    }
     // FIND.8b/AC2: with a part under way the inline play IS "Continue S2E7".
     const cont = continueFor(item);
     if (cont) {
       mediaLog.collectionContinued({ collectionId: id, contentId: cont.contentId, label: cont.label });
-      const route = dispatchLeafVerb('playNow', cont.contentId, { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' });
+      const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
+      const route = dispatchLeafVerb('playNow', cont.contentId, episode);
+      ask(route, episode);
       log.info('dispatch', { contentId: cont.contentId, route, verb: 'continue' });
       return;
     }
     const route = playContainerAsQueue(id, item);
+    ask(route);
     log.info('dispatch', { contentId: id, route, verb: 'playAll' });
-  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, addTo, addOnce]);
+  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, addTo, addOnce, recordPick, rememberWords]);
 
   // Trailing ⋯ on a leaf row: Play Now / Play Next / Up Next / Add to Queue
   // / Open detail. Reuses the exact appliers BrowseView rows use (queueOps
@@ -191,7 +269,14 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
     if (!id) return;
     log.info('row_action', { contentId: id, action });
     if (addTo && action !== 'detail' && action !== 'details') { addOnce(id, item, action); return; }
+    if (['playNow', 'playHere', 'playOn', 'detail', 'details'].includes(action)) { recordPick(searchTextRef.current, item, action); rememberWords(); }
     if (runHousehold(action, item)) return;
+    if (action === 'openScreen') {
+      const deviceId = screenFor(item);
+      if (deviceId) { pushOverSurface('peek', { deviceId }); closeSurface('dispatch', { navigated: true }); }
+      return;
+    }
+    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { targetIds: [] }); return; }
     if (action === 'playOn' || action === 'addOn') {
       const returnFocusRef = {
         get current() {
@@ -203,21 +288,25 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
       return;
     }
     if (action !== 'detail' && action !== 'details') {
-      dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item);
+      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item);
+      if (route === 'ask') setOneShotAction({ kind: 'playOn', item, returnFocusRef: searchInputRef });
       return;
     }
     applyResultRowVerb('detail', item, { queue, push: pushOverSurface });
     // 'detail' is the only verb that navigates; queue mutations leave search
     // and its marker untouched.
     if (action === 'detail' || action === 'details') closeSurface('dispatch', { navigated: true });
-  }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold]);
+  }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold, recordPick, screenFor, rememberWords]);
 
   const combo = useContentCombobox({
     value: '',
     onChange: handleChange,
     searchParams: currentScope?.params ?? '',
-    // D5: scopes[0] is the catalog-wide ("All") scope by convention.
+    // D5: scopes[0] is the catalog-wide ("All") scope by convention. A picked
+    // scope is honoured: empty reads "Nothing for … in ‹scope›" and offers
+    // Search everything (2026-11-27), it never widens on its own.
     fallbackSearchParams: scopes[0]?.params ?? '',
+    widenOnEmpty: 'offer',
     scopeKey: currentScopeKey,
     scopeLabel: currentScope?.label ?? null,
     appResults: true,
@@ -227,18 +316,42 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
   });
   const {
     state, searchState, handleInput, isSearching, pendingSources, sourceErrors,
-    streamError, retrySource = () => {}, fellBackToAll,
+    streamError, retrySource = () => {}, fellBackToAll, searchSettled,
+    scopeEmpty = false, widenSearch = () => {},
   } = combo;
-  const results = useMemo(() => collapseResultEditions(state.results), [state.results]);
   const searchText = state.search ?? '';
+  searchTextRef.current = searchText;
+  // A pasted YouTube link or video id: one result for it, above the rest.
+  const link = useLinkResult(addTo ? '' : searchText);
+  // Written only once the open has restored the last words (below), so the
+  // first, empty render does not erase them.
+  const restoredRef = useRef(false);
+  useEffect(() => { if (!addTo && restoredRef.current) rememberSearchText(searchText); }, [searchText, addTo]);
+  // What this person picked for these words before comes first.
+  // A remembered pick holds row 1 from the first keystroke, in the
+  // catalog-wide scope only (see MediaContentSearch).
+  const wholeCatalog = currentScopeKey == null || currentScopeKey === scopes[0]?.key;
+  const results = useMemo(
+    () => rankByHabits(collapseResultEditions(state.results), scoresFor(searchText), wholeCatalog && isSearching ? rememberedFor(searchText) : null),
+    [state.results, scoresFor, rememberedFor, searchText, wholeCatalog, isSearching],
+  );
+  // Keep on Phone states stay fresh only while keepable rows are shown.
+  useWatchPhoneKeeps(null, { always: results.some(isKeepable) });
 
   // Every open resets scope to catalog-wide (spec D1: scope never carries
   // over from a prior search session). This is a
   // mount-once effect — SearchMode is only ever in the tree while open (the
-  // shell conditionally mounts it), so mount === open.
+  // shell conditionally mounts it), so mount === open. Coming BACK from an
+  // info view this search opened is the same search session, not a new one
+  // (`keepScope`): the words, results and narrowing all stay.
   useEffect(() => {
-    resetScope();
+    if (!keepScope) resetScope();
     mediaLog.searchModeEntered({});
+    // Reopening search shows the last words and what they find: going back to
+    // the same search is the common case; ✕ in the box clears it.
+    const last = lastSearchText();
+    if (last && !addTo) handleInput(last);
+    restoredRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally once per mount
   }, []);
 
@@ -264,14 +377,49 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
     retrySource(source);
   }, [retrySource, searchText, log]);
 
-  const showHint = results.length === 0 && !isSearching && searchText.trim().length < 2;
+  // The empty box: Continue, then recent searches, at once from cache.
+  const idleActive = !addTo && searchText === '' && (recents.continueItems.length + recents.searches.length) > 0;
+  const idleShownRef = useRef(false);
+  useEffect(() => {
+    if (!idleActive) { idleShownRef.current = false; return; }
+    if (idleShownRef.current) return;
+    idleShownRef.current = true;
+    log.info('search.recents-shown', { continue: recents.continueItems.length, searches: recents.searches.length });
+  }, [idleActive]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recentsRef = useRef(null);
+  const pickRecentSearch = useCallback((entry, via) => {
+    log.info('search.recent-picked', { kind: 'search', scopeKey: entry.scopeKey ?? null, via });
+    const known = scopes.some((sc) => sc.key === entry.scopeKey || (sc.children || []).some((c) => c.key === entry.scopeKey));
+    if (entry.scopeKey && known) setScopeKey?.(entry.scopeKey);
+    else resetScope?.();
+    handleInput(entry.text);
+    searchInputRef.current?.focus();
+  }, [log, scopes, setScopeKey, resetScope, handleInput]);
+  // ↓ from the box goes into the list; ↑ / ↓ move between its rows.
+  const moveInRecents = useCallback((dir, from = null) => {
+    const rows = [...(recentsRef.current?.querySelectorAll('[data-recents-row]') ?? [])];
+    if (!rows.length) return false;
+    const at = from ? rows.indexOf(from) : -1;
+    const next = at + dir;
+    if (next < 0) { searchInputRef.current?.focus(); return true; }
+    rows[Math.min(next, rows.length - 1)]?.focus();
+    return true;
+  }, []);
+  const showHint = !idleActive && results.length === 0 && !isSearching && searchText.trim().length < 2;
   // A completed transport can still retain an individually failed source.
   // Keep that recovery state distinct from a successful empty search.
   const hasUnresolvedSourceFailures = sourceErrors.length > 0;
   // The widening notice below already explains an empty widened search in
   // scope-aware wording, so the generic empty line would only repeat it.
-  const showEmpty = results.length === 0 && !isSearching && !streamError && !hasUnresolvedSourceFailures && searchText.trim().length >= 2 && !fellBackToAll;
-  const emptyMessage = `No results for “${searchText}”. Try a different word or change the scope.`;
+  // Addendum item 4: until the words typed are the words searched, the list
+  // holds its shape (skeleton rows) and never says "No results".
+  const awaitingResults = searchText.trim().length >= 2 && searchSettled === false && !streamError;
+  // A picked scope that came up empty offers the wider search instead.
+  const showScopeEmpty = scopeEmpty && results.length === 0 && !isSearching && !streamError;
+  const showEmpty = !showScopeEmpty && !link.item && results.length === 0 && !isSearching && !awaitingResults && !streamError && !hasUnresolvedSourceFailures && searchText.trim().length >= 2 && !fellBackToAll;
+  const emptyMessage = showScopeEmpty
+    ? `Nothing for “${searchText}” in ${currentScope?.label || 'this scope'}`
+    : `No results for “${searchText}”. Try a different word or change the scope.`;
   // D5 widening notice (Finding 2 of the final review). The hook widens a
   // scope that settled empty and ContentCombobox says so on desktop — but this
   // surface, the one the whole remediation exists for, rendered nothing: the
@@ -307,14 +455,37 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
           aria-label="Search media"
           value={searchText}
           onChange={(e) => handleInput(e.target.value)}
+          // Tab / Shift+Tab in the box cycle where ▶ plays (an add-to-one-screen
+          // search has no destination to change).
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' && e.altKey && !addTo) {
+              // Stopped here: the same keydown reaching the document would
+              // read as a press outside the list it just opened.
+              e.preventDefault();
+              e.stopPropagation();
+              setDestListOpen(true);
+              return;
+            }
+            if (e.key === 'ArrowDown' && idleActive) { if (moveInRecents(1)) e.preventDefault(); return; }
+            if (e.key !== 'Tab' || addTo || e.altKey || e.ctrlKey || e.metaKey) return;
+            if (cycleDestination(e.shiftKey ? -1 : 1, 'tab')) e.preventDefault();
+          }}
         />
+        {!addTo && (
+          <DestinationChip
+            compact
+            listOpen={destListOpen}
+            onListOpenChange={setDestListOpen}
+            returnFocusRef={searchInputRef}
+          />
+        )}
       </div>
 
-      {addTo ? (
+      {addTo && (
         <div className="search-mode-add-to" data-testid="search-add-to-banner" role="status">
           Adding to the queue on <strong>{addTo.name ?? 'this screen'}</strong> — just this once; your aim doesn&apos;t change.
         </div>
-      ) : <DestinationLine surface="search-mode" />}
+      )}
 
       <div className="search-mode-scope">
         <ScopeChips />
@@ -336,10 +507,11 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
           ? { active: true, from: scopeThatCameUpEmpty, resultCount: results.length, testId: 'search-mode-widening-notice' }
           : null}
         onRetry={handleStreamRetry}
+        scopeParams={currentScope?.params ?? ''}
       />
 
       <div className="media-sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="search-mode-empty-announcement">
-        {showEmpty ? emptyMessage : ''}
+        {showEmpty || showScopeEmpty ? emptyMessage : ''}
       </div>
 
       {streamError && (
@@ -350,15 +522,122 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
         {showHint && (
           <li className="search-mode-hint" data-testid="search-mode-hint">Type to search…</li>
         )}
-        {isSearching && results.length === 0 && (
-          <li className="search-mode-hint" data-testid="search-mode-loading">Searching...</li>
+        {idleActive && (
+          <li
+            className="search-mode-recents"
+            data-testid="search-mode-recents"
+            ref={recentsRef}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+              const row = e.target.closest?.('[data-recents-row]');
+              if (!row) return;
+              e.preventDefault();
+              moveInRecents(e.key === 'ArrowDown' ? 1 : -1, row);
+            }}
+          >
+            {recents.continueItems.length > 0 && (
+              <>
+                <div className="search-mode-recents-head">Continue</div>
+                <ul className="search-mode-recents-list">
+                  {recents.continueItems.map((item) => (
+                    <li key={item.id} className="result-row" data-recents-row tabIndex={-1}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); log.info('search.recent-picked', { kind: 'continue', contentId: item.id, via: 'keyboard' }); handleChange(item.id, item); } }}>
+                      <SearchResultRow
+                        item={item}
+                        title={displayTitle(item)}
+                        subtitle={rowLabelsFor(item)?.subtitle ?? resultSubtitle(item)}
+                        thumbnail={item.thumbnail}
+                        onTap={() => { log.info('search.recent-picked', { kind: 'continue', contentId: item.id, via: 'tap' }); handleChange(item.id, item); }}
+                        onPlayAll={() => handlePlayAll(item)}
+                        rowLabels={rowLabelsFor(item)}
+                        onAction={handleMore}
+                        extraActions={extraActions}
+                        testId={`search-mode-continue-${item.id}`}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {recents.searches.length > 0 && (
+              <>
+                <div className="search-mode-recents-head">
+                  <span>Recent searches</span>
+                  <UnstyledButton className="search-mode-recents-clear" data-testid="search-mode-recent-clear" onClick={() => recents.clear()}>
+                    Clear
+                  </UnstyledButton>
+                </div>
+                <ul className="search-mode-recents-list">
+                  {recents.searches.map((entry, j) => (
+                    <li key={entry.key} className="search-mode-recent">
+                      <UnstyledButton
+                        className="search-mode-recent-pick"
+                        data-recents-row
+                        data-testid={`search-mode-recent-${j}`}
+                        onClick={(e) => pickRecentSearch(entry, e.detail === 0 ? 'keyboard' : 'tap')}
+                      >
+                        <UiIcon name="search" size={16} />
+                        <span className="search-mode-recent-text">{entry.text}</span>
+                        {entry.tag && <span className="search-mode-recent-tag">· {entry.tag}</span>}
+                      </UnstyledButton>
+                      <ActionIcon
+                        variant="subtle"
+                        size="lg"
+                        aria-label={`Forget ${entry.text}`}
+                        data-testid={`search-mode-recent-forget-${j}`}
+                        onClick={() => recents.forget(entry.text)}
+                      >
+                        <UiIcon name="close" size={16} />
+                      </ActionIcon>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </li>
+        )}
+        {(isSearching || awaitingResults) && results.length === 0 && (
+          <li className="search-mode-skeleton" data-testid="search-mode-loading">
+            <SearchSkeletonRows testId="search-mode-skeleton" />
+          </li>
         )}
         {showEmpty && (
           <li className="search-mode-hint" data-testid="search-mode-empty">
             {emptyMessage}
           </li>
         )}
-        {results.map((item) => (
+        {showScopeEmpty && (
+          <li className="search-mode-scope-empty" data-testid="search-mode-scope-empty">
+            <span className="search-mode-hint">{emptyMessage}</span>
+            <Button
+              variant="default"
+              size="md"
+              className="search-mode-widen"
+              data-testid="search-mode-widen"
+              onClick={() => widenSearch('tap')}
+            >
+              Search everything
+            </Button>
+          </li>
+        )}
+        {link.item && (
+          <li className="result-row search-mode-link" data-testid="search-mode-link">
+            <LinkResultRow link={link} />
+          </li>
+        )}
+        {/* Smart long lists: the first eight, then Show all N (stays open
+            until search closes). */}
+        <TopMoreList
+          items={results}
+          n={SEARCH_RESULTS_SHOWN}
+          // Results stream in and re-rank: the first eight are the first eight.
+          stable={false}
+          moreAs="li"
+          testId="search-mode-results"
+          moreClassName="search-mode-show-all"
+          moreLabel={() => `Show all ${results.length}`}
+          onExpand={(counts) => mediaLog.listMoreExpanded({ surface: 'search-mode', ...counts })}
+          renderItem={(item) => (
           <li key={item.id} className="result-row">
             <SearchResultRow
               item={item}
@@ -377,7 +656,19 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus }) {
               testId={`search-mode-result-${item.id}`}
             />
           </li>
-        ))}
+          )}
+        />
+        {/* Everything-search failures: one quiet line after the results,
+            never a row per source above them (failurePlacement). */}
+        {!isSearching && sourceErrors.length > 0 && (
+          <li className="search-mode-failure-note">
+            <SourceFailureNote
+              failedSources={sourceErrors.map(({ source }) => source)}
+              scopeParams={currentScope?.params ?? ''}
+              onRetry={handleStreamRetry}
+            />
+          </li>
+        )}
       </ul>
       <ItemDestinationPicker
         action={oneShotAction}

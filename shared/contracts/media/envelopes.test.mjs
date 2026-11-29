@@ -174,6 +174,19 @@ describe('validateCommandEnvelope — happy paths', () => {
     expect(validateCommandEnvelope(env).valid).toBe(true);
   });
 
+  it('accepts a config playbackRate envelope and rejects one out of range', () => {
+    const ok = buildCommandEnvelope({
+      targetDevice: 'tv-1', command: 'config', params: { setting: 'playbackRate', value: 1.5 }, commandId: 'c9r',
+    });
+    expect(validateCommandEnvelope(ok).valid).toBe(true);
+    for (const value of [0, 5, '2', null]) {
+      const bad = buildCommandEnvelope({
+        targetDevice: 'tv-1', command: 'config', params: { setting: 'playbackRate', value }, commandId: 'c9s',
+      });
+      expect(validateCommandEnvelope(bad).valid).toBe(false);
+    }
+  });
+
   it('accepts an adopt-snapshot envelope', () => {
     const env = buildCommandEnvelope({
       targetDevice: 'tv-1',
@@ -192,6 +205,23 @@ describe('validateCommandEnvelope — happy paths', () => {
       commandId: 'c11',
     });
     expect(validateCommandEnvelope(env).valid).toBe(true);
+  });
+});
+
+describe('validateCommandEnvelope — input (phone D-pad)', () => {
+  const input = (params) => buildCommandEnvelope({ targetDevice: 'tv-1', command: 'input', params, commandId: 'i1' });
+  it('accepts navigate with a direction, select and escape', () => {
+    for (const direction of ['up', 'down', 'left', 'right']) {
+      expect(validateCommandEnvelope(input({ action: 'navigate', direction })).valid).toBe(true);
+    }
+    expect(validateCommandEnvelope(input({ action: 'select' })).valid).toBe(true);
+    expect(validateCommandEnvelope(input({ action: 'escape' })).valid).toBe(true);
+  });
+  it('rejects navigate without a direction, a direction on select, and unknown actions', () => {
+    expect(validateCommandEnvelope(input({ action: 'navigate' })).valid).toBe(false);
+    expect(validateCommandEnvelope(input({ action: 'navigate', direction: 'diagonal' })).valid).toBe(false);
+    expect(validateCommandEnvelope(input({ action: 'select', direction: 'up' })).valid).toBe(false);
+    expect(validateCommandEnvelope(input({ action: 'type', text: 'x' })).valid).toBe(false);
   });
 });
 
@@ -248,6 +278,19 @@ describe('validateCommandEnvelope — failure cases', () => {
       ts: new Date().toISOString(),
     });
     expect(r.valid).toBe(false);
+  });
+
+  it('a transport rate carries a speed in range and on step', () => {
+    const env = (value) => validateCommandEnvelope({
+      type: 'command', targetDevice: 'tv-1', commandId: 'c1', command: 'transport',
+      params: { action: 'rate', ...(value === undefined ? {} : { value }) }, ts: new Date().toISOString(),
+    });
+    expect(env(1.5).valid).toBe(true);
+    expect(env(0.75).valid).toBe(true);
+    expect(env(undefined).valid).toBe(false);
+    expect(env(5).valid).toBe(false);
+    expect(env(1.01).valid).toBe(false);
+    expect(env('1.5').valid).toBe(false);
   });
 
   it('rejects a transport seekAbs missing value', () => {

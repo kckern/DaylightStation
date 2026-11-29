@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { expectStarted } from './lib/receivers.mjs';
 import { markFirstUseDone } from './lib/firstUse.mjs';
+import { aimAt, aimHere } from './lib/aim.mjs';
+import { playResult, openRowMenuAll } from './lib/search.mjs';
 
 test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 
@@ -50,7 +53,8 @@ async function openSearch(page, isPhone) {
   await expect(page.getByTestId('media-search-bar')).toBeVisible({ timeout: 30000 });
   const input = page.getByRole('textbox', { name: 'Search media…', exact: true });
   await assertDockInputGeometry(page, input);
-  await input.click();
+  // Into the box (at tablet width most of it is the destination chip).
+  await input.focus();
   return input;
 }
 
@@ -58,29 +62,19 @@ function searchSurface(page, isPhone) {
   return isPhone ? page.getByTestId('search-mode') : page.getByTestId('media-search-bar');
 }
 
-// The destination is read and changed where it lives: the destination line inside the phone's
-// search surface, the header's "Playing on <name>" control everywhere else.
+// The destination is read and changed where it lives: the destination chip inside the phone's
+// search sheet, the search box's "▶ <name>" destination chip everywhere else.
 const destinationName = (page, isPhone) => (isPhone
-  ? searchSurface(page, true).getByTestId('destination-line-name')
-  : page.getByTestId('destination-control-name'));
+  ? searchSurface(page, true).getByTestId('search-destination-chip')
+  : page.getByTestId('search-destination-chip'));
 
 async function setDestination(page, isPhone, targetId) {
   if (!isPhone) {
-    await page.getByTestId('cast-target-chip').click();
-    const target = page.getByTestId(`cast-target-checkbox-${targetId ?? 'acceptance-media'}`);
-    if (targetId) await target.check(); else await target.uncheck();
-    await page.getByTestId('cast-target-chip').click();
-    await expect(page.getByTestId('cast-popover')).toBeHidden();
+    if (targetId) await aimAt(page, targetId); else await aimHere(page);
     return;
   }
-  await searchSurface(page, isPhone).getByTestId('destination-line').click();
-  await expect(page.getByTestId('destination-sheet')).toBeVisible();
-  if (!targetId) {
-    await page.getByTestId('picker-this-device').click();
-    return;
-  }
-  await page.getByTestId(`picker-device-${targetId}`).click();
-  await page.getByTestId('picker-submit').click();
+  // Phone: the search sheet's own chip (aimAt/aimHere step it while the sheet is open).
+  if (targetId) await aimAt(page, targetId); else await aimHere(page);
 }
 
 const receiverState = page => page.evaluate(async () =>
@@ -100,14 +94,17 @@ async function resultActionIdentity(page, id) {
     { id: `result-action-add-${id}`, text: 'Add to Queue', enabled: true },
     { id: `result-action-detail-${id}`, text: 'Open detail', enabled: true },
   ];
-  await page.getByTestId(`result-more-${id}`).click();
+  // Four verbs lead the menu; Play First and Open detail are behind its More (k).
+  await openRowMenuAll(page, id);
   const menu = page.getByTestId(`result-more-menu-${id}`);
   await expect(menu).toBeVisible();
   const actual = await Promise.all(expected.map(async ({ id: actionId }) => {
     const action = page.getByTestId(actionId);
     return {
       id: actionId,
-      text: (await action.textContent())?.trim(),
+      // Verbs name the screen they act on ("Play Next on Acceptance receiver",
+      // "Play on Acceptance receiver"): compare the verb itself.
+      text: (await action.textContent())?.trim().replace(/ on .+$/, '').replace(/^Play( here)?$/, 'Play Now'),
       enabled: await action.isEnabled(),
     };
   }));
@@ -131,19 +128,14 @@ async function runResultPlayNowJourney({ context, page: sender }, chooseExplicit
     const response = await fetch('/api/v1/device/acceptance-media/receiver-ready');
     return response.ok && (await response.json()).ready;
   }), { timeout: 30000 }).toBe(true);
-  await expect(sender.getByTestId('cast-target-chip')).toBeVisible({ timeout: 30000 });
-  await sender.getByTestId('cast-target-chip').click();
-  await expect(sender.getByTestId('cast-target-checkbox-acceptance-media')).toBeVisible();
-  if (chooseExplicitFork) await sender.getByTestId('cast-mode-fork').check();
-  await sender.getByTestId('cast-target-checkbox-acceptance-media').check();
-  await sender.getByTestId('cast-target-chip').click();
-  await expect(sender.getByTestId('cast-popover')).toBeHidden();
+  await aimAt(sender, 'acceptance-media', { fork: chooseExplicitFork });
 
   const mediaSearch = sender.getByRole('textbox', { name: 'Search media…' });
   await mediaSearch.fill('arrival');
   const arrival = sender.getByTestId('combobox-option-plex:55854');
   await expect(arrival).toBeVisible({ timeout: 30000 });
-  await arrival.click();
+  // A row only opens the info view; PLAY plays.
+  await playResult(sender, arrival);
   await expect.poll(() => loads.length, { timeout: 10000 }).toBe(1);
   const native = receiver.locator('.video-player video');
   await expect(native).toBeVisible({ timeout: 60000 });
@@ -160,7 +152,7 @@ async function runResultPlayNowJourney({ context, page: sender }, chooseExplicit
     const response = await fetch('/api/v1/device/acceptance-media/receiver-state');
     return response.ok ? response.json() : null;
   }), { timeout: 60000 }).toMatchObject({ snapshot: { currentItem: { contentId: 'plex:55854' } } });
-  await expect(sender.getByTestId('dispatch-tray')).toContainText('Playing on Acceptance receiver', { timeout: 60000 });
+  await expectStarted(sender, { screen: 'Acceptance receiver' });
 
   const played = await sender.evaluate(async () => (await fetch('/api/v1/device/acceptance-media/receiver-state')).json());
   const playedOwner = played.snapshot?.meta?.playbackOwner;
@@ -295,7 +287,7 @@ async function runResultPlayNowJourney({ context, page: sender }, chooseExplicit
   expect(thirdLoadUrl.searchParams.get('queue')).toBeNull();
   const dispatchId = thirdLoadUrl.searchParams.get('dispatchId');
   expect(dispatchId).toBeTruthy();
-  await expect(sender.getByTestId(`dispatch-row-${dispatchId}`)).toContainText('Playing on Acceptance receiver', { timeout: 60000 });
+  await expectStarted(sender, { screen: 'Acceptance receiver', title: 'Arrival' });
   await receiver.close();
 }
 
@@ -334,7 +326,7 @@ for (const [surface, viewport, isPhone] of surfaces) {
     await assertSearchIdentity(sender, input, isPhone, id);
 
     await setDestination(sender, isPhone, 'acceptance-media');
-    await expect(destinationName(sender, isPhone)).toHaveText(/^(Playing on )?Acceptance receiver/);
+    await expect(destinationName(sender, isPhone)).toHaveText(/^(Playing on |▶ )?Acceptance receiver/);
     await assertSearchIdentity(sender, input, isPhone, id);
     const remotePlayActions = await resultActionIdentity(sender, id);
     await assertSearchIdentity(sender, input, isPhone, id);
@@ -372,7 +364,7 @@ for (const [surface, viewport, isPhone] of surfaces) {
       if (settled) remoteAfterPlay = state;
       return settled;
     }, { timeout: 60000 }).toBe(true);
-    await expect(sender.getByTestId('dispatch-tray')).toContainText('Playing on Acceptance receiver', { timeout: 60000 });
+    await expectStarted(sender, { screen: 'Acceptance receiver' });
     await assertSearchIdentity(sender, input, isPhone, id);
     expect(await resultActionIdentity(sender, id)).toEqual(remotePlayActions);
     await assertSearchIdentity(sender, input, isPhone, id);
@@ -413,7 +405,7 @@ for (const [surface, viewport, isPhone] of surfaces) {
     await expect(sender.getByTestId(`result-more-${id}`)).toBeVisible({ timeout: 30000 });
     await assertSearchIdentity(sender, input, isPhone, id);
     await setDestination(sender, isPhone, null);
-    await expect(destinationName(sender, isPhone)).toHaveText(/^(Playing on )?(This device|this device)/);
+    await expect(destinationName(sender, isPhone)).toHaveText(/^(Playing on |▶ )?(This device|this device)/);
     await assertSearchIdentity(sender, input, isPhone, id);
     const localPlayActions = await resultActionIdentity(sender, id);
     await assertSearchIdentity(sender, input, isPhone, id);

@@ -39,8 +39,10 @@ test.describe('Emulator Harlequin picture shader', () => {
 
   for (const { title, preset } of CASES) {
     test(`${title} runs ${preset} inside the core with intact textures`, async ({ page }) => {
-      // ?nokiosk bypasses the admin fingerprint gate so the arcade launches directly.
-      await page.goto(`${FRONTEND_URL}/fitness/module/emulator?nokiosk`);
+      // ?nokiosk bypasses the admin fingerprint gate so the arcade launches directly;
+      // device=garage-tv makes the player's requests the garage screen's, which the
+      // server admits (an unidentified page gets ROM URLs that do not load).
+      await page.goto(`${FRONTEND_URL}/fitness/module/emulator?nokiosk&device=garage-tv`);
       const card = page.getByRole('button', { name: title });
       await expect(card).toBeVisible({ timeout: 45000 });
       await card.click();

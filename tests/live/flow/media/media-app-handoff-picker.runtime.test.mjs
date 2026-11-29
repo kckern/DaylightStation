@@ -1,9 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { openPlayOn } from './lib/playerBar.mjs';
 import { markFirstUseDone } from './lib/firstUse.mjs';
+import { playResultHere } from './lib/search.mjs';
 
 test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 
-test('NowPlaying hand-off shows truthful aim plus explicit move/keep choices', async ({ page }) => {
+test('NowPlaying hand-off shows truthful aim plus an explicit move/keep choice', async ({ page }) => {
   await page.addInitScript(() => { try { (() => { const k = 'media-app.first-use-done'; const v = localStorage.getItem(k); localStorage.clear(); if (v) localStorage.setItem(k, v); })(); } catch {} });
   await page.goto('/media');
 
@@ -12,7 +14,7 @@ test('NowPlaying hand-off shows truthful aim plus explicit move/keep choices', a
   await search.fill('lonesome');
   const option = page.getByRole('option').filter({ hasText: 'Lonesome' }).first();
   await expect(option).toBeVisible({ timeout: 15000 });
-  await option.click();
+  await playResultHere(page, option); // a row only opens the info view; PLAY plays
   await expect(page.getByTestId('mini-toggle')).toBeVisible({ timeout: 15000 });
 
   // Open NowPlaying view
@@ -20,15 +22,22 @@ test('NowPlaying hand-off shows truthful aim plus explicit move/keep choices', a
   await expect(page.getByTestId('media-mini-player')).toHaveCount(0);
   await expect(page.getByTestId('queue-panel')).toBeVisible();
 
-  // NowPlaying view contains a DispatchTargetPicker for hand-off
+  // Now Playing's one Play on… opens the picker for hand-off (no inline device list).
+  await expect(page.getByTestId('handoff-section')).toHaveCount(0);
+  await openPlayOn(page);
   const handoffPicker = page.locator('[data-testid="handoff-section"] [data-testid="dispatch-target-picker"]');
   await expect(handoffPicker).toBeVisible({ timeout: 5000 });
-  // The header's destination control carries the aim on this (wide) viewport.
-  await expect(page.getByTestId('destination-control-name')).toHaveText(/this device/i);
+  // On this (wide) viewport the search box's destination chip carries the aim:
+  // This device, chosen on purpose for the play above, sticks.
+  await expect(page.getByTestId('search-destination-chip')).toHaveText(/This device/);
   const firstDevice = page.locator('[data-testid="handoff-section"] [data-testid^="picker-device-"]').first();
   await expect(firstDevice).toBeVisible();
-  await firstDevice.click();
-  await expect(handoffPicker.getByTestId('picker-mode-transfer')).toBeEnabled();
-  await expect(handoffPicker.getByTestId('picker-mode-transfer')).toHaveText(/Move playback/i);
-  await expect(handoffPicker.getByTestId('picker-mode-fork')).toHaveText(/Keep playing here too/i);
+  // Move or keep is one explicit "Stop it here" switch, said before any tap
+  // (a tap on a screen sends at once, so this journey does not tap one).
+  const stopHere = handoffPicker.getByRole('switch', { name: 'Stop it here' });
+  await expect(stopHere).toBeAttached();
+  await expect(handoffPicker.locator('label', { hasText: 'Stop it here' })).toBeVisible();
+  const before = await stopHere.isChecked();
+  await handoffPicker.locator('label', { hasText: 'Stop it here' }).click();
+  if (before) await expect(stopHere).not.toBeChecked(); else await expect(stopHere).toBeChecked();
 });

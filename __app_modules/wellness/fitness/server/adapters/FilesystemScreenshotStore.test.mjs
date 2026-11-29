@@ -84,6 +84,27 @@ describe('FilesystemScreenshotStore', () => {
       expect.objectContaining({ role: 'camera', requestedIndex: 0 }));
   });
 
+  it('warns on the first collision of a replay only, and counts the rest', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screenshot-store-'));
+    roots.push(root);
+    const screenshotsDir = path.join(root, 'screenshots');
+    const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const store = new FilesystemScreenshotStore({
+      sessionService: {
+        getStoragePaths: () => ({ sessionDate: '2026-08-28', screenshotsDir, screenshotsRelativeBase: 'x' }),
+        addSnapshot: vi.fn(async () => {}),
+      },
+      logger,
+    });
+    const capture = (index, image) => store.saveCapture({
+      sessionId: '20260828abc', role: 'camera', index, image: `data:image/jpeg;base64,${image}`, mediaType: 'image/jpeg',
+    });
+    for (let i = 0; i < 5; i++) await capture(i, 'YWFh');
+    for (let i = 0; i < 5; i++) await capture(i, 'YmJi'); // the restarted run replays 0..4
+    expect(logger.warn.mock.calls.filter(([e]) => e === 'fitness.screenshot.index_collision')).toHaveLength(1);
+    expect(logger.debug.mock.calls.filter(([e]) => e === 'fitness.screenshot.index_collision')).toHaveLength(4);
+  });
+
   it('still overwrites in place when the same capture is retried', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'screenshot-store-'));
     roots.push(root);

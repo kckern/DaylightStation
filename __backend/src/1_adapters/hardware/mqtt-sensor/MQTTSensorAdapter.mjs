@@ -325,6 +325,11 @@ export class MQTTSensorAdapter {
 
   #scheduleReconnect(brokerUrl) {
     if (this.#isShuttingDown) return;
+    // One retry per failure. With `reconnectPeriod: 0` mqtt.js reports a refused
+    // connection twice (`error` ECONNREFUSED, then `close`), and both handlers
+    // land here. Scheduling twice doubled the backoff count, leaked the first
+    // timer past close(), and started two clients for one broker.
+    if (this.#reconnectTimeout) return;
 
     if (this.#reconnectAttempts >= this.#maxReconnectAttempts) {
       this.#logger.error?.('mqtt.reconnect.exhausted', {
@@ -348,6 +353,7 @@ export class MQTTSensorAdapter {
     });
 
     this.#reconnectTimeout = setTimeout(() => {
+      this.#reconnectTimeout = null;
       this.#logger.info?.('mqtt.reconnect.attempting', { attempt: this.#reconnectAttempts });
       this.#connectToBroker(brokerUrl);
     }, backoffMs);
@@ -356,17 +362,29 @@ export class MQTTSensorAdapter {
   #connectToBroker(brokerUrl) {
     if (this.#isShuttingDown) return;
 
-    this.#client = mqtt.connect(brokerUrl, {
+    // Never leave the previous client running beside its replacement. Its
+    // listeners stay attached (an 'error' with no listener would throw), but
+    // every handler below ignores a client that is no longer the current one.
+    if (this.#client) {
+      const previous = this.#client;
+      this.#client = null;
+      previous.end?.(true);
+    }
+
+    const client = mqtt.connect(brokerUrl, {
       reconnectPeriod: 0,
       connectTimeout: 10000
     });
+    this.#client = client;
+    const isCurrent = () => this.#client === client;
 
     this.#client.on('connect', () => {
+      if (!isCurrent()) return;
       this.#logger.info?.('mqtt.connected', { broker: brokerUrl });
       this.#reconnectAttempts = 0;
 
       this.#sensorTopicMap.forEach((equipConfig, topic) => {
-        this.#client.subscribe(topic, (err) => {
+        client.subscribe(topic, (err) => {
           if (err) {
             this.#logger.error?.('mqtt.subscribe.failed', {
               topic,
@@ -381,6 +399,7 @@ export class MQTTSensorAdapter {
     });
 
     this.#client.on('message', (topic, message) => {
+      if (!isCurrent()) return;
       const equipConfig = this.#sensorTopicMap.get(topic);
       if (!equipConfig) return;
 
@@ -454,12 +473,14 @@ export class MQTTSensorAdapter {
 
     this.#client.on('error', (err) => {
       this.#logger.error?.('mqtt.error', { error: err.message, code: err.code });
+      if (!isCurrent()) return;
       if (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND') {
         this.#scheduleReconnect(brokerUrl);
       }
     });
 
     this.#client.on('close', () => {
+      if (!isCurrent()) return;
       if (this.#isShuttingDown) {
         this.#logger.info?.('mqtt.disconnected.shutdown');
         return;

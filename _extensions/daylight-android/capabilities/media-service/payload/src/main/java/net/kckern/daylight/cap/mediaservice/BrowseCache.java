@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * The last answer for each browse level, in memory. A level asked for again within
  * the fresh time is served without a request; one that cannot be loaded is served from
- * the last answer, however old; one never loaded fails, because an empty shelf would
+ * the last answer, however old (a video level excepted: its marks go stale); one never loaded fails, because an empty shelf would
  * read as an empty library. Pure: time comes in with each call.
  */
 final class BrowseCache {
@@ -32,6 +32,15 @@ final class BrowseCache {
         };
     }
 
+    /**
+     * The kept list is read from the phone's own files in a moment; held for a minute it would
+     * show a keep saved, ready or removed that long late (a car's "On this phone"). Every
+     * other level comes from home and is worth holding.
+     */
+    static boolean cacheable(MediaId.Kind kind) {
+        return kind != MediaId.Kind.KEPT;
+    }
+
     List<MediaNode> get(String key, long nowMs, Loader loader) throws Exception {
         Kept known;
         synchronized (this) { known = entries.get(key); }
@@ -40,11 +49,20 @@ final class BrowseCache {
         try {
             loaded = Collections.unmodifiableList(new ArrayList<>(loader.load()));
         } catch (Exception unreachable) {
-            if (known != null) return known.nodes;
+            // A video level carries watched marks and places: an old answer would say them wrongly, so it is never a stand-in.
+            if (known != null && !key.startsWith(VIDEO_PREFIX)) return known.nodes;
             throw unreachable;
         }
         synchronized (this) { entries.put(key, new Kept(loaded, nowMs)); }
         return loaded;
+    }
+
+    /** The key prefix of a video level (MediaServiceCapability): never served stale, dropped after a mark. */
+    static final String VIDEO_PREFIX = "v|";
+
+    /** Drops every level whose key starts with {@code prefix} (the video levels after Mark watched). */
+    synchronized void invalidatePrefix(String prefix) {
+        entries.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
     synchronized int size() { return entries.size(); }

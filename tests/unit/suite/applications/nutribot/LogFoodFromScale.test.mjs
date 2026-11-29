@@ -1,10 +1,10 @@
 // tests/unit/suite/applications/nutribot/LogFoodFromScale.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { LogFoodFromScale } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/LogFoodFromScale.mjs";
 import { normalizeScaleNutribotConfig } from '../../../../../__app_modules/wellness/health/server/scale-config.mjs';
 import { serializeNutriLog } from "../../../../../__app_modules/wellness/health/server/nutrition-records.mjs";
 
-const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 describe('LogFoodFromScale', () => {
   let messaging, foodLogStore, stateStore, useCase, saved;
@@ -12,11 +12,11 @@ describe('LogFoodFromScale', () => {
   beforeEach(() => {
     saved = [];
     messaging = {
-      sendMessage: jest.fn().mockResolvedValue({ messageId: '900' }),
-      updateMessage: jest.fn().mockResolvedValue({}),
+      sendMessage: vi.fn().mockResolvedValue({ messageId: '900' }),
+      updateMessage: vi.fn().mockResolvedValue({}),
     };
-    foodLogStore = { save: jest.fn().mockImplementation((log) => { saved.push(log); return Promise.resolve(); }) };
-    stateStore = { set: jest.fn().mockResolvedValue({}) };
+    foodLogStore = { save: vi.fn().mockImplementation((log) => { saved.push(log); return Promise.resolve(); }) };
+    stateStore = { set: vi.fn().mockResolvedValue({}) };
     useCase = new LogFoodFromScale({
       messagingGateway: messaging,
       foodLogStore,
@@ -72,7 +72,7 @@ describe('LogFoodFromScale', () => {
   });
 
   it('create path returns the sent messageId and is density-first', async () => {
-    messaging.sendMessage = jest.fn().mockResolvedValue({ messageId: 555 });
+    messaging.sendMessage = vi.fn().mockResolvedValue({ messageId: 555 });
     const res = await useCase.execute({ userId: 'kckern', conversationId: 'c', grams: 340, unit: 'g', scaleId: 'kitchen' });
     expect(res).toMatchObject({ success: true, stage: 'density', messageId: '555' });
     expect(messaging.sendMessage).toHaveBeenCalledWith('c', '⚖️ 340 g', expect.objectContaining({ inline: true }));
@@ -93,9 +93,9 @@ describe('LogFoodFromScale', () => {
       metadata: { source: 'scale', grossGrams: 210, containerId: null, densityLevel: null, messageId: '900' },
       with(patch) { return { ...this, ...patch, with: this.with }; },
     };
-    foodLogStore.findByUuid = jest.fn().mockResolvedValue(existing);
-    messaging.sendMessage = jest.fn();
-    messaging.updateMessage = jest.fn().mockResolvedValue(true);
+    foodLogStore.findByUuid = vi.fn().mockResolvedValue(existing);
+    messaging.sendMessage = vi.fn();
+    messaging.updateMessage = vi.fn().mockResolvedValue(true);
     const res = await useCase.execute({ userId: 'kckern', conversationId: 'c', grams: 340, unit: 'g', scaleId: 'kitchen', existingLogUuid: 'log1', messageId: '900' });
     expect(res).toMatchObject({ success: true, logUuid: 'log1', edited: true });
     expect(messaging.sendMessage).not.toHaveBeenCalled();
@@ -109,9 +109,9 @@ describe('LogFoodFromScale', () => {
       metadata: { source: 'scale', grossGrams: 210, containerId: null, densityLevel: 5, messageId: '900' },
       with(patch) { return { ...this, ...patch, with: this.with }; },
     };
-    foodLogStore.findByUuid = jest.fn().mockResolvedValue(touched);
-    messaging.sendMessage = jest.fn();
-    messaging.updateMessage = jest.fn();
+    foodLogStore.findByUuid = vi.fn().mockResolvedValue(touched);
+    messaging.sendMessage = vi.fn();
+    messaging.updateMessage = vi.fn();
     const res = await useCase.execute({ userId: 'kckern', conversationId: 'c', grams: 340, existingLogUuid: 'log1', messageId: '900' });
     expect(res).toMatchObject({ success: true, edited: false, touched: true });
     expect(messaging.sendMessage).not.toHaveBeenCalled();

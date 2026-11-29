@@ -28,6 +28,11 @@ const normalizeZoneId = (value) => {
 // Unattended: every eligible child must reach the startup zone once within this
 // window of joining (or of the video opening, for children already present).
 const CHILD_START_WINDOW_MS = 120_000;
+// A supervisor confirmed on their own strap stays "present" this long after
+// their last live reading, so a flickering strap or watch (a wrist sensor in
+// the garage drops for 5-12s every minute or so) does not flip the video into
+// the kids-alone start gate. Overridable: unattended_policy.supervisor_hold_seconds.
+const SUPERVISOR_HOLD_MS = 120_000;
 
 const normalizeName = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
 
@@ -2017,6 +2022,8 @@ export class GovernanceEngine {
    */
   resetSessionAlarms() {
     this._requirementLiveness = null;
+    // Session end: a supervisor seen in the last session is not present in the next.
+    this._clearSupervisorHold();
   }
 
   reset() {
@@ -2175,6 +2182,7 @@ export class GovernanceEngine {
    * Full cleanup for component unmount.
    */
   destroy() {
+    this._clearSupervisorHold();
     this.reset();
     this._cleanupPlaybackSubscription();
   }
@@ -3054,6 +3062,111 @@ export class GovernanceEngine {
   }
 
   /**
+   * Whether a supervisor is present, holding a confirmed one for
+   * `unattended_policy.supervisor_hold_seconds` (default 120) after their last
+   * live reading. Only a supervisor seen on their own strap starts the hold
+   * (classifySupervision already refuses one picked as a guest). The hold is
+   * per session: resetSessionAlarms() clears it, engine.reset() does not.
+   */
+  _supervisorPresentWithHold(liveSupervision, settings = {}) {
+    const now = this._now();
+    const configured = Number(settings.supervisor_hold_seconds);
+    const holdMs = Number.isFinite(configured) && configured >= 0 ? configured * 1000 : SUPERVISOR_HOLD_MS;
+    if (liveSupervision?.supervised) {
+      if (this._supervisorHoldLogged) {
+        getLogger().info('governance.unattended.supervisor_hold_recovered', {
+          contentId: this.media?.id ?? null,
+          supervisorIds: liveSupervision.supervisorIds,
+          goneMs: Number.isFinite(this._supervisorSeenAt) ? now - this._supervisorSeenAt : null,
+        });
+      }
+      if (this._supervisorHoldTimer) {
+        clearTimeout(this._supervisorHoldTimer);
+        this._supervisorHoldTimer = null;
+      }
+      this._supervisorSeenAt = now;
+      this._supervisorSeenIds = liveSupervision.supervisorIds;
+      this._supervisorHoldLogged = false;
+      return true;
+    }
+    if (!Number.isFinite(this._supervisorSeenAt) || holdMs <= 0) return false;
+    const goneMs = now - this._supervisorSeenAt;
+    if (goneMs < holdMs) {
+      if (!this._supervisorHoldLogged) {
+        this._supervisorHoldLogged = true;
+        // Expiry must not wait for some other pulse: with no strap pulsing,
+        // the room would stay "supervised" past the hold.
+        if (this._supervisorHoldTimer) clearTimeout(this._supervisorHoldTimer);
+        this._supervisorHoldTimer = setTimeout(() => {
+          this._supervisorHoldTimer = null;
+          this._triggerPulse();
+        }, holdMs - goneMs + 50);
+        getLogger().info('governance.unattended.supervisor_hold', {
+          contentId: this.media?.id ?? null,
+          supervisorIds: this._supervisorSeenIds || [],
+          holdMs,
+        });
+      }
+      return true;
+    }
+    if (this._supervisorHoldLogged) {
+      getLogger().info('governance.unattended.supervisor_hold_expired', {
+        contentId: this.media?.id ?? null,
+        supervisorIds: this._supervisorSeenIds || [],
+        goneMs,
+      });
+    }
+    this._supervisorSeenAt = null;
+    this._supervisorHoldLogged = false;
+    return false;
+  }
+
+  _clearSupervisorHold() {
+    if (this._supervisorHoldTimer) clearTimeout(this._supervisorHoldTimer);
+    this._supervisorHoldTimer = null;
+    this._supervisorSeenAt = null;
+    this._supervisorHoldLogged = false;
+  }
+
+  /** An in-progress challenge that belongs to the ordinary policy, not the kids-alone schedule. */
+  _keepableActiveChallenge() {
+    const active = this.challengeState.activeChallenge;
+    if (!active || active.status !== 'pending') return null;
+    if (String(active.configId || '').startsWith('__unattended')) return null;
+    return active;
+  }
+
+  /**
+   * The unattended policy switched on or off. On stand-down an ordinary
+   * challenge in progress carries on (the restored policy still schedules
+   * it). Anything else ends, recorded as cancelled — never silently dropped.
+   */
+  _endChallengeForPolicySwitch(reason) {
+    const active = this.challengeState.activeChallenge;
+    if (!active) return;
+    if (reason === 'unattended_stood_down' && this._keepableActiveChallenge()) return;
+    if (active.status === 'pending') {
+      const now = this._now();
+      this.challengeState.challengeHistory.push({
+        id: active.id, type: active.type || 'zone', status: 'cancelled', cancelReason: reason,
+        zone: active.zone ?? null, equipment: active.equipment ?? null, rider: active.rider ?? null,
+        startedAt: active.startedAt, completedAt: now,
+      });
+      if (this.challengeState.challengeHistory.length > 20) {
+        this.challengeState.challengeHistory.splice(0, this.challengeState.challengeHistory.length - 20);
+      }
+      this.session?.logEvent?.('challenge_cancelled', {
+        challengeId: active.id, type: active.type || 'zone', reason,
+      }, now);
+      getLogger().info('governance.challenge.cancelled', {
+        id: active.id, type: active.type || 'zone', reason,
+      });
+    }
+    this.challengeState.activeChallenge = null;
+    this.challengeState.videoLocked = false;
+  }
+
+  /**
    * Strengthen a governed video's policy whenever no configured parent/admin
    * is in the live roster. The first real child to reach Hot opens playback;
    * after that, configured all-child zone challenges cycle on a fixed interval.
@@ -3067,9 +3180,10 @@ export class GovernanceEngine {
     const guestIds = new Set(this._latestInputs?.guestIds || []);
     // A supervisor counts only on their own strap: one picked in the guest
     // picker (no PIN) is a guest, or a child could "pick Mom" to escape.
-    const adminPresent = classifySupervision({
+    const liveSupervision = classifySupervision({
       participantIds: activeParticipants, supervisorIds: [...superusers], guestIds: [...guestIds],
-    }).supervised;
+    });
+    const adminPresent = this._supervisorPresentWithHold(liveSupervision, settings);
     const exemptUsers = new Set((this.config?.exemptions || []).map(normalizeName));
     const eligibleChildren = activeParticipants.filter((id) =>
       !guestIds.has(id)
@@ -3093,8 +3207,12 @@ export class GovernanceEngine {
         getLogger().info('governance.unattended.stood_down', {
           contentId: this.media?.id ?? null,
           reason: adminPresent ? 'admin_present' : (eligibleChildren.length === 0 ? 'no_eligible_child' : 'disabled'),
+          keptChallengeId: this._keepableActiveChallenge()?.id ?? null,
         });
-        this.challengeState.activeChallenge = null;
+        // An ordinary challenge in progress (a cycle ride, a zone push)
+        // carries on under the restored policy; a kids-alone one ends with
+        // its policy, recorded as cancelled.
+        this._endChallengeForPolicySwitch('unattended_stood_down');
         this.challengeState.nextChallenge = null;
         this.challengeState.nextChallengeAt = null;
         this.challengeState.nextChallengeRemainingMs = null;
@@ -3120,12 +3238,15 @@ export class GovernanceEngine {
       this.meta.satisfiedOnce = false;
       this.meta.deadline = null;
       this.meta.gracePeriodTotal = null;
-      this.challengeState.activeChallenge = null;
+      getLogger().info('governance.unattended.engaged', {
+        contentId: state.mediaId,
+        endedChallengeId: this.challengeState.activeChallenge?.id ?? null,
+      });
+      this._endChallengeForPolicySwitch('unattended_engaged');
       this.challengeState.nextChallenge = null;
       this.challengeState.nextChallengeAt = null;
       this.challengeState.nextChallengeRemainingMs = null;
       this.challengeState.videoLocked = false;
-      getLogger().info('governance.unattended.engaged', { contentId: state.mediaId });
     }
 
     const startupZone = String(settings.startup_zone || 'hot').toLowerCase();
@@ -3492,8 +3613,9 @@ export class GovernanceEngine {
    * selected. This is the always-on counterpart.
    *
    * ARMED BY EVIDENCE, NOT BY ROSTER. It only bites someone this session has
-   * already watched ride: a claimed rider, with a live HR strap, who has
-   * accumulated `armSeconds` above `armMinRpm` on this equipment. That is why
+   * already watched ride: a claimed rider (with a live HR strap unless the
+   * requirement sets `require_rider_hr: false`) who has accumulated
+   * `armSeconds` above `armMinRpm` on this equipment. That is why
    * bypassing the exemption here is not a loophole — there is proof of a ride
    * in progress, and the exemption exists to excuse people from an HR TARGET,
    * not to excuse them from continuing an activity they visibly started.
@@ -3556,11 +3678,17 @@ export class GovernanceEngine {
     if (!riderId) return standDown('unclaimed');
     if ((this._latestInputs.guestIds || []).includes(riderId)) return standDown('guest-rider');
 
-    const present = (Array.isArray(activeParticipants) ? activeParticipants : []).includes(riderId);
-    if (!present) return standDown('rider_absent');
-    if (requirement.requireRiderHr
-      && (Array.isArray(hrInactiveUsers) ? hrInactiveUsers : []).includes(riderId)) {
-      return standDown('rider_hr_inactive');
+    // With `require_rider_hr: false` the machine itself is the evidence: the
+    // claimed rider need not wear a strap or be on the HR roster, because the
+    // gate only arms after `armSeconds` of real riding on this equipment
+    // (2026-11-28: a strapless child rode the tricycle, got off, and no gate
+    // ever noticed — the floor stood down as 'rider_absent' every tick).
+    if (requirement.requireRiderHr) {
+      const present = (Array.isArray(activeParticipants) ? activeParticipants : []).includes(riderId);
+      if (!present) return standDown('rider_absent');
+      if ((Array.isArray(hrInactiveUsers) ? hrInactiveUsers : []).includes(riderId)) {
+        return standDown('rider_hr_inactive');
+      }
     }
 
     const cadence = equipmentCadenceMap?.[requirement.equipment] || null;
@@ -3903,7 +4031,7 @@ export class GovernanceEngine {
       ? Math.max(0, holdMs - (now - Math.min(...holding.map((id) => challenge.zoneHold[id]))))
       : null;
 
-    const requiredCount = this._normalizeChallengeRequiredCount(challenge.rule, totalCount, activeParticipants);
+    const requiredCount = this._challengeRequiredCount(challenge, totalCount, activeParticipants);
     const cls = this._classifyParticipants(activeParticipants);
     // Owner ruling (2026-10-29): guests and exempt riders are never punished,
     // but they DO count toward winning. A guest alone in the zone satisfies the
@@ -3969,7 +4097,7 @@ export class GovernanceEngine {
       const rank = this._getZoneRank(userZoneMap?.[id]);
       return Number.isFinite(rank) && rank >= requiredRank;
     });
-    const requiredCount = this._normalizeChallengeRequiredCount(challenge.rule, totalCount, activeParticipants);
+    const requiredCount = this._challengeRequiredCount(challenge, totalCount, activeParticipants);
     if (inZone.length < requiredCount) return null;
     const setting = Number(this.config?.challenge_already_met_hold_seconds ?? 10);
     return Number.isFinite(setting) && setting > 0 ? setting : 10;
@@ -4044,6 +4172,21 @@ export class GovernanceEngine {
       }
     }
     return effectiveCount;
+  }
+
+  /**
+   * The count a running zone challenge needs. The bar is fixed when the
+   * challenge starts (challenge.requiredCount, the number the toast shows): a
+   * rider who joins or becomes a subject mid-challenge never raises it. It can
+   * still fall when riders leave, so the challenge stays winnable.
+   * Field case 2026-11-27: "some warm" started at 1 of 3; a fourth strap came
+   * online during the floor pause, the live count became 2, and one rider in
+   * Warm no longer cleared a challenge that said 1.
+   */
+  _challengeRequiredCount(challenge, totalCount, activeParticipants = []) {
+    const live = this._normalizeChallengeRequiredCount(challenge?.rule, totalCount, activeParticipants);
+    const frozen = Number(challenge?.requiredCount);
+    return Number.isFinite(frozen) && frozen > 0 ? Math.min(live, frozen) : live;
   }
 
   _normalizeChallengeRequiredCount(rule, totalCount, activeParticipants = []) {
@@ -4971,7 +5114,8 @@ export class GovernanceEngine {
       : null;
 
     if (!challengeConfig) {
-      this.challengeState.activeChallenge = null;
+      // Never a silent drop: a pending challenge ends on the record.
+      this._endChallengeForPolicySwitch('policy_has_no_challenges');
       this.challengeState.nextChallenge = null;
       this.challengeState.nextChallengeAt = null;
       this.challengeState.nextChallengeRemainingMs = null;

@@ -21,6 +21,8 @@ import { LocalStopFeedbackProvider, useLocalStopFeedbackCount } from "./LocalSto
 import { SearchLauncherContext } from "./SearchLauncherContext.js";
 import { PlaybackQualityHost } from "../quality/PlaybackQualityProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
+import { useReturnFromSearchDetail } from "../search/useReturnFromSearchDetail.js";
+import { useSpaceToggle } from "./useSpaceToggle.js";
 import "./MediaShell.scss";
 
 function ShellInner() {
@@ -35,20 +37,38 @@ function ShellInner() {
   const [searchOpen, setSearchOpen] = useState(false);
   // Add to this queue: the one search, for one addition to one screen.
   const [searchAddTo, setSearchAddTo] = useState(null);
+  // True while the sheet is open because the person came back from an info
+  // view it opened: the same search session, so its narrowing stays.
+  const [searchReturned, setSearchReturned] = useState(false);
   const searchLauncher = React.useMemo(() => ({
     // The phone tab bar's Search: the one search, at the thumb (RELY.12a).
-    openSearch: () => { setSearchAddTo(null); setSearchOpen(true); },
+    openSearch: () => { setSearchAddTo(null); setSearchReturned(false); setSearchOpen(true); },
     openAddToQueue: ({ deviceId, name = null }) => {
       if (typeof deviceId !== 'string' || !deviceId) return;
       mediaLog.addToQueueOpened({ deviceId });
       setSearchAddTo({ deviceId, name });
+      setSearchReturned(false);
       setSearchOpen(true);
     },
   }), []);
+  // Back from an info view the phone search opened: the search comes back
+  // with the same words (SearchMode restores them). On a wider screen the
+  // dock's box refocuses instead (MediaContentSearch).
+  useReturnFromSearchDetail(useCallback(({ contentId }) => {
+    if (searchOpen || searchInputRef.current?.getClientRects().length) return;
+    if (!launcherRef.current?.getClientRects().length) return;
+    setSearchAddTo(null);
+    setSearchReturned(true);
+    setSearchOpen(true);
+    mediaLog.searchReturned({ contentId, surface: 'sheet' });
+  }, [searchOpen]));
   const queueKeptCount = useLocalStopFeedbackCount();
   const baseDismiss = useCallback(() => {
     if (depth > 1) pop();
   }, [depth, pop]);
+
+  // Addendum item 8: Space = play/pause the current session, never a new start.
+  useSpaceToggle();
 
   useHotkey('/', () => {
     if (searchOpen) return false;
@@ -63,7 +83,7 @@ function ShellInner() {
     <SearchLauncherContext.Provider value={searchLauncher}>
     <DismissStackProvider onBaseDismiss={baseDismiss}>
       <PlaybackFrame className="media-shell" data-testid="media-shell"
-        header={<Dock searchInputRef={searchInputRef} launcherRef={launcherRef} destinationControlRef={destinationControlRef} onOpenSearch={() => setSearchOpen(true)} />}
+        header={<Dock searchInputRef={searchInputRef} launcherRef={launcherRef} destinationControlRef={destinationControlRef} onOpenSearch={() => { setSearchReturned(false); setSearchOpen(true); }} />}
         controls={<>
           <ReconnectingNote />
           <LocalPlaybackOutcomes />
@@ -73,7 +93,7 @@ function ShellInner() {
               never takes page space or moves anything, and never covers the
               handle's controls. Only the row's own buttons take pointer input. */}
           <div className="media-outcome-anchor" data-testid="media-outcome-anchor">
-            <DispatchProgressTray />
+            <DispatchProgressTray handleOwnsPlays />
           </div>
           <ScreenHandle />
           <MiniPlayer />
@@ -86,7 +106,7 @@ function ShellInner() {
         navigation={<TabBar />}
         overlays={<>
           <PlaybackQualityHost />
-          {searchOpen && <SearchMode restoreSearchFocus={restoreSearchFocus} addTo={searchAddTo} onClose={() => { setSearchOpen(false); setSearchAddTo(null); }} />}
+          {searchOpen && <SearchMode restoreSearchFocus={restoreSearchFocus} addTo={searchAddTo} keepScope={searchReturned} onClose={() => { setSearchOpen(false); setSearchAddTo(null); setSearchReturned(false); }} />}
         </>}
       >
         <div className="media-shell-body">

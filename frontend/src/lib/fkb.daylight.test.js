@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // The module keeps one-time bind state, so each test loads a fresh copy and

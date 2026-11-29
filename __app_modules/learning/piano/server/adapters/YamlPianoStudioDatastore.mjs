@@ -32,13 +32,13 @@ import {
   writeBinary,
   listFiles,
   listDirs,
-  readFile,
   getStats,
 } from "#system/utils/FileIO.mjs";
 import { encodeMidiFile } from './MidiFileCodec.mjs';
 import { libraryScoreLocalPath, practiceKeyOfScore } from '../../portable/music/practiceKey.mjs';
 import { hasLearnOwnerConflict } from '../../portable/music/sheetMusicLearnFile.mjs';
 import { ILoopManifestSource } from '../application/ports/ILoopManifestSource.mjs';
+import { DirectoryLoopManifestSource } from './DirectoryLoopManifestSource.mjs';
 
 export class YamlPianoStudioDatastore extends ILoopManifestSource {
   #configService;
@@ -348,28 +348,20 @@ export class YamlPianoStudioDatastore extends ILoopManifestSource {
   }
 
   // ── Loop-library manifest ────────────────────────────────────────────────────
+  #loopLibrary() {
+    return new DirectoryLoopManifestSource(path.join(this.#configService.getMediaDir(), 'midi'));
+  }
+
   readLedger() {
-    const midiDir = path.join(this.#configService.getMediaDir(), 'midi');
-    return readFile(path.join(midiDir, '_workspace', '_ledger.jsonl'));
+    return this.#loopLibrary().readLedger();
   }
 
   listBrickDocuments(types) {
-    const midiDir = path.join(this.#configService.getMediaDir(), 'midi');
-    return types.flatMap((type) => {
-      const directory = path.join(midiDir, type);
-      return listFiles(directory)
-        .filter((file) => file.endsWith('.musicxml'))
-        .map((file) => ({ type, relativePath: `${type}/${file}`, xml: readFile(path.join(directory, file)) }))
-        .filter((entry) => entry.xml != null);
-    });
+    return this.#loopLibrary().listBrickDocuments(types);
   }
 
   signature(types) {
-    const midiDir = path.join(this.#configService.getMediaDir(), 'midi');
-    return types.map((type) => {
-      const stats = getStats(path.join(midiDir, type));
-      return `${type}:${stats ? stats.mtimeMs : 0}`;
-    }).join('|');
+    return this.#loopLibrary().signature(types);
   }
 }
 

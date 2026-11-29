@@ -72,3 +72,14 @@ describe('PianoKeyboard — handChordLabel prop (5.11)', () => {
     expect(container.querySelector('.piano-keyboard__hand-label')).toBeNull();
   });
 });
+
+describe('PianoKeyboard: a miss in Learn', () => {
+  it('shows the wrong key red and pulses the owed key', () => {
+    const { container } = render(
+      <PianoKeyboard startNote={60} endNote={72} targetNotes={new Map([[64, { velocity: 1 }]])} wrongNotes={new Set([62])} dimTarget pulseTarget />,
+    );
+    expect(container.querySelector('.piano-keyboard').classList.contains('target-pulse')).toBe(true);
+    expect(container.querySelectorAll('.piano-key.wrong')).toHaveLength(1);
+    expect(container.querySelectorAll('.piano-key.target')).toHaveLength(1);
+  });
+});

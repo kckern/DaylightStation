@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { stopControl } from './lib/playerBar.mjs';
 import { markFirstUseDone } from './lib/firstUse.mjs';
+import { aimAt, aimHere, aimLabel } from './lib/aim.mjs';
 
 test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 
@@ -96,33 +98,25 @@ async function startArrivalJourney(context, sender, {
   let result;
   if (mobile) {
     // On phones the dock intentionally exposes only a Search launcher; the
-    // ordinary mobile destination control lives inside SearchMode.
+    // search sheet carries its own destination chip.
     await expect(sender.getByTestId('media-search-launcher')).toBeVisible();
     await sender.getByTestId('media-search-launcher').click();
     const searchMode = sender.getByTestId('search-mode');
     await expect(searchMode).toBeVisible();
-    await searchMode.getByTestId('destination-line').click();
-    await expect(sender.getByTestId('destination-sheet')).toBeVisible();
-    await sender.getByTestId('picker-device-acceptance-media').click();
-    await sender.getByTestId('picker-submit').click();
-    await expect(searchMode.getByTestId('destination-line-name')).toHaveText(/^Playing on Acceptance receiver/);
+    await aimAt(sender, 'acceptance-media');
+    await expect(searchMode.getByTestId('search-destination-chip')).toHaveText(/Acceptance receiver/);
     searchInput = sender.getByTestId('search-mode-input');
     result = sender.getByTestId(`search-mode-result-${media.contentId}`);
   } else {
-    await expect(sender.getByTestId('cast-target-chip')).toBeVisible({ timeout: 30000 });
-    await sender.getByTestId('cast-target-chip').click();
-    await expect(sender.getByTestId('cast-target-checkbox-acceptance-media')).toBeVisible();
-    await sender.getByTestId('cast-mode-fork').check();
-    await sender.getByTestId('cast-target-checkbox-acceptance-media').check();
-    await sender.getByTestId('cast-target-chip').click();
-    await expect(sender.getByTestId('cast-popover')).toBeHidden();
+    await aimAt(sender, 'acceptance-media', { fork: true });
     searchInput = sender.getByRole('textbox', { name: 'Search media…' });
     result = sender.getByTestId(`combobox-option-${media.contentId}`);
   }
 
   await searchInput.fill(media.query);
   await expect(result).toBeVisible({ timeout: 30000 });
-  await result.click();
+  // The row's ▶ is PLAY (selecting the row would only open its info view).
+  await sender.getByTestId(`result-play-all-${media.contentId}`).click();
   await expect.poll(() => loads.length, { timeout: 10000 }).toBe(1);
   const { searchModeDismissed = false } = await afterDispatch();
 
@@ -295,19 +289,13 @@ async function runSteerConfirmationJourney(context, sender, {
   const changeAimToThisDevice = async () => {
     if (mobile) {
       const searchMode = sender.getByTestId('search-mode');
-      await searchMode.getByTestId('destination-line').click();
-      await expect(sender.getByTestId('destination-sheet')).toBeVisible();
-      await sender.getByTestId('picker-this-device').click();
-      await expect(searchMode.getByTestId('destination-line-name')).toHaveText(/^Playing on This device/);
+      await aimHere(sender);
+      await expect(searchMode.getByTestId('search-destination-chip')).toHaveText(/This device/);
       return;
     }
-    await sender.getByTestId('cast-target-chip').click();
-    const acceptanceTarget = sender.getByTestId('cast-target-checkbox-acceptance-media');
-    await expect(acceptanceTarget).toBeChecked();
-    await acceptanceTarget.uncheck();
-    await expect(acceptanceTarget).not.toBeChecked();
-    await sender.getByTestId('cast-target-chip').click();
-    await expect(sender.getByTestId('cast-popover')).toBeHidden();
+    expect(await aimLabel(sender)).toBe('Acceptance receiver');
+    await aimHere(sender);
+    expect(await aimLabel(sender)).toBe('This device');
   };
   const { receiver, native } = await startArrivalJourney(context, sender, {
     mobile,
@@ -317,8 +305,9 @@ async function runSteerConfirmationJourney(context, sender, {
         await sender.getByTestId('search-mode-close').click();
         await expect(sender.getByTestId('search-mode')).toBeHidden();
       }
-      const steer = sender.getByRole('button', { name: 'Steer it', exact: true });
-      await expect(steer).toBeVisible();
+      // The screen's handle ("▶ Arrival · Acceptance receiver") opens its controls.
+      const steer = sender.getByTestId('screen-handle').filter({ hasText: 'Acceptance receiver' }).getByTestId('screen-handle-open');
+      await expect(steer).toBeVisible({ timeout: 30000 });
       await steer.click();
       await expect(sender.getByTestId('peek-panel')).toBeVisible();
       await expect(sender.getByTestId('peek-panel').getByRole('heading', { name: 'Acceptance receiver' })).toBeVisible();
@@ -566,7 +555,7 @@ test('Peek Stop retains the receiver queue and Play resumes the stopped item', a
   }));
   expect(queueBeforeStop.length).toBeGreaterThan(0);
   const videoHandle = await video.elementHandle();
-  const stop = sender.getByTestId('np-stop');
+  const stop = await stopControl(sender.getByTestId('peek-panel'));
   await expect(stop).toBeEnabled();
   await issueThroughControl(sender, 'stop', () => stop.click());
   await expect.poll(async () => {
@@ -604,7 +593,7 @@ test('Peek Stop retains the receiver queue and Play resumes the stopped item', a
   for (const item of queueBeforeStop) {
     const queueRow = sender.getByTestId(`queue-item-${item.queueItemId}`);
     await expect(queueRow).toBeVisible();
-    await expect(sender.getByTestId(`queue-jump-${item.queueItemId}`)).toContainText(item.title);
+    await expect(sender.getByTestId(`queue-open-${item.queueItemId}`)).toContainText(item.title);
   }
   await openQueue.click();
   await expect(queuePanel).toBeVisible();
@@ -622,7 +611,11 @@ test('Peek Stop retains the receiver queue and Play resumes the stopped item', a
     return state?.snapshot?.state === 'playing'
       && state.snapshot.currentItem?.contentId === beforeStop.snapshot.currentItem.contentId;
   }, { timeout: 20000 }).toBe(true);
-  await expect.poll(() => videoHandle.evaluate((element, time) => !element.paused
+  // Stop ends the item (currentItem null), so the receiver unmounts its
+  // player; Play mounts a fresh one. Read the screen's video as it is now,
+  // not the element that Stop retired.
+  await expect(video).toHaveCount(1);
+  await expect.poll(() => video.evaluate((element, time) => !element.paused
     && element.currentTime > time + 1, stoppedNativeTime), { timeout: 20000 }).toBe(true);
   const resumedAfterStop = await readReceiverState(sender);
   expect(resumedAfterStop.snapshot.queue.items.map(item => ({

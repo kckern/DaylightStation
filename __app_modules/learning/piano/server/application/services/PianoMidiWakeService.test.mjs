@@ -1,5 +1,6 @@
+// @vitest-environment node
 // __backend/src/3_applications/devices/services/PianoMidiWakeService.test.mjs
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { PianoMidiWakeService } from "./PianoMidiWakeService.mjs";
 import { ScreenOverrideService } from "../../../../../../__backend/src/3_applications/devices/services/ScreenOverrideService.mjs";

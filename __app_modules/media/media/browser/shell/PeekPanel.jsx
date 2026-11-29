@@ -1,9 +1,9 @@
-import { ActiveQualityButton } from "../quality/PlaybackQualityButtons.jsx";
+import { QualityMenuItem } from "../quality/PlaybackQualityButtons.jsx";
 // frontend/src/modules/Media/shell/PeekPanel.jsx
 // Remote control for one device. The shared TransportBar remains target-bound;
 // this panel supplies only the remote overlay policy (predicted state and
 // pending fields) rather than a second set of transport controls.
-import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Title, Text, Group, Stack, Badge, Menu } from '@mantine/core';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { IconPlaylistAdd, IconSwitchHorizontal } from '@tabler/icons-react';
@@ -20,15 +20,21 @@ import { useNav } from "./NavProvider.jsx";
 import { QueuePanel } from "./QueuePanel.jsx";
 import { SeekBar } from "./SeekBar.jsx";
 import { TransportBar } from "./TransportBar.jsx";
-import { remoteStatusLine } from "./stateCopy.js";
+import { remoteStatusLine, playbackStateLabel } from "./stateCopy.js";
+import { heroSubtitle } from "./nowPlayingModel.js";
 import { useRemoteStopFeedback } from "./useRemoteStopFeedback.js";
 import { SessionControlFrame } from "../controller/SessionControlFrame.jsx";
-import { GlobalAimLabel } from "../cast/AimLabel.jsx";
-import { SessionControlsPanel } from "./SessionControlsPanel.jsx";
+import { SessionControlsPanel, SessionControlMenuItems } from "./SessionControlsPanel.jsx";
 import { useSearchLauncher } from "./SearchLauncherContext.js";
 import { LineUpOffer } from "./LineUpOffer.jsx";
 import { MoveToMenu } from "./MoveToMenu.jsx";
 import { StartedByLine } from "../house/RowExtras.jsx";
+import { GlobalAimLabel } from "../cast/AimLabel.jsx";
+import { useCastTarget } from "../cast/useCastTarget.js";
+import { TopMoreMenu } from '@/lib/ui/TopMore.jsx';
+import { rankScreens, screenCanTop, SCREEN_TOP_N } from "../fleet/screenRanking.js";
+import { liveRank } from "../fleet/browserLiveness.js";
+import { usePlayDestination } from "../habits/usePlayDestination.js";
 
 export function PeekPanel({ deviceId }) {
   const { enterPeek, exitPeek } = usePeek();
@@ -56,11 +62,22 @@ export function PeekPanel({ deviceId }) {
   };
   const devices = useContext(FleetContext)?.devices ?? [];
   // Steer another screen in one step (STEER.1b/AC3): the controls move to it; my aim is untouched.
-  const otherScreens = devices.filter((d) => typeof d?.id === 'string' && d.id !== deviceId);
+  // Every screen with something on, then the few this browser uses most; the
+  // rest under More.
+  const { screenWeightsFor } = usePlayDestination();
+  const switchWeights = screenWeightsFor(null);
+  const steerable = devices.filter((d) => typeof d?.id === 'string' && d.id !== deviceId);
+  const onNowIds = steerable.filter((d) => liveRank(d) <= 1).map((d) => d.id);
+  const otherScreens = rankScreens(steerable, { preferredIds: onNowIds, weights: switchWeights });
+  const usedFirst = screenCanTop({ weights: switchWeights });
+  // The three slots are for screens beyond the ones with something on.
+  const switchCanTop = (d) => !onNowIds.includes(d.id) && usedFirst(d);
   const switchTo = (toId) => {
     mediaLog.peekSwitched({ from: deviceId, to: toId });
     push('peek', { deviceId: toId });
   };
+  const { targetIds: aimIds = [] } = useCastTarget() ?? {};
+  const aimIsThisScreen = aimIds.length === 1 && aimIds[0] === deviceId;
   const queueRef = useRef(null);
   const searchLauncher = useSearchLauncher();
   const { queueKeptCount, noteStop } = useRemoteStopFeedback(deviceId, realSnap, entry);
@@ -75,6 +92,11 @@ export function PeekPanel({ deviceId }) {
   const snap = statusView.get(deviceId);
 
   const itemTitle = snap?.currentItem?.title ?? snap?.currentItem?.contentId ?? null;
+  const heroIndex = snap?.queue?.currentIndex ?? -1;
+  const heroEntry = heroIndex >= 0 ? snap?.queue?.items?.[heroIndex] ?? null : null;
+  const heroSub = heroSubtitle(snap?.currentItem ?? null, heroEntry);
+  const heroArt = snap?.currentItem?.thumbnail ?? heroEntry?.thumbnail ?? null;
+  const [artFailed, setArtFailed] = useState(null);
   const statusLine = remoteStatusLine(snap?.state, itemTitle);
   const location = deviceLocation(device);
   const pendingFields = snap?._pending;
@@ -118,7 +140,7 @@ export function PeekPanel({ deviceId }) {
   }), [currentItemPending, pendingFields, statePending]);
 
   return (
-    <Stack data-testid="peek-panel" className="peek-panel" gap="md">
+    <Stack data-testid="peek-panel" className="peek-panel" gap="sm">
       <Group justify="space-between">
         <Button data-testid="peek-back" variant="subtle" color="gray" onClick={() => pop()}>
           <UiIcon name="back" /> {backDestination ?? 'Home'}
@@ -134,11 +156,19 @@ export function PeekPanel({ deviceId }) {
             }
           >
             <Menu.Label>Steer another screen</Menu.Label>
-            {otherScreens.map((d) => (
-              <Menu.Item key={d.id} data-testid={`peek-switch-${d.id}`} className="session-controls-menu-item" onClick={() => switchTo(d.id)}>
-                {deviceName(d, d.id)}{deviceLocation(d) ? ` · ${deviceLocation(d)}` : ''}
-              </Menu.Item>
-            ))}
+            <TopMoreMenu
+              items={otherScreens}
+              n={SCREEN_TOP_N}
+              keepIds={onNowIds}
+              canTop={switchCanTop}
+              testId="peek-switch"
+              onExpand={(counts) => mediaLog.listMoreExpanded({ surface: 'peek-switch', ...counts })}
+              renderItem={(d) => (
+                <Menu.Item key={d.id} data-testid={`peek-switch-${d.id}`} className="session-controls-menu-item" onClick={() => switchTo(d.id)}>
+                  {deviceName(d, d.id)}{deviceLocation(d) ? ` · ${deviceLocation(d)}` : ''}
+                </Menu.Item>
+              )}
+            />
           </ActionMenu>
         )}
         {entry?.isStale && <Badge color="yellow" variant="light">Out of date</Badge>}
@@ -150,18 +180,34 @@ export function PeekPanel({ deviceId }) {
       </Title>
       {location && <Text size="sm" c="dimmed" className="peek-location">{location}</Text>}
 
-      <Text
-        size="sm"
-        className="peek-status"
-        data-pending={statePending || currentItemPending ? 'true' : undefined}
-      >
-        {statusLine}
-      </Text>
-      {snap?.currentItem && (
-        <StartedByLine deviceId={deviceId} contentId={snap.currentItem.contentId ?? null} />
-      )}
+      {/* One hero for the far session (Now Playing ruling 2026-11-27): its
+          picture, the title once, a subtitle, and the state in one word. */}
+      <div className={`np-head np-head--remote${heroArt ? '' : ' np-head--bare'}`}>
+        {heroArt && artFailed !== heroArt && (
+          <img className="np-art np-art--remote" data-testid="peek-art" src={heroArt} alt="" onError={() => setArtFailed(heroArt)} />
+        )}
+        <div className="np-titles">
+          {snap?.currentItem && <h2 className="now-playing-title peek-item-title" data-testid="peek-item-title">{itemTitle}</h2>}
+          {heroSub && <div className="np-subtitle">{heroSub}</div>}
+          <Text
+            size="sm"
+            className="peek-status np-where"
+            data-pending={statePending || currentItemPending ? 'true' : undefined}
+          >
+            {/* The screen is named once, in the header; the state is a word. */}
+            {snap?.currentItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine}
+          </Text>
+          {snap?.currentItem && (
+            <StartedByLine deviceId={deviceId} contentId={snap.currentItem.contentId ?? null} />
+          )}
+        </div>
+      </div>
 
-      <GlobalAimLabel />
+      {/* The aim (where the next ▶ goes) only when it is somewhere else
+          (peek UX 2026-11-27): aimed at this very screen it repeated the
+          header's name and room, and its "Busy — started from" repeated the
+          Started by line above. */}
+      {!aimIsThisScreen && <GlobalAimLabel />}
 
       <SessionControlFrame targetKind="remote">
       {snap?.currentItem && <SeekBar
@@ -173,14 +219,22 @@ export function PeekPanel({ deviceId }) {
 
       <TransportBar
         target={{ deviceId }}
+        seekReason={false}
         snapshot={snap}
         targetLabel={deviceName(device, deviceId)}
         onCommand={handleCommand}
         pendingActions={pendingActions}
         availability={availability}
+        playOn={snap?.currentItem ? (
+          <MoveToMenu key={deviceId} sourceId={deviceId} available={availability.available !== false} title={itemTitle}
+            captureLocalMoveNavigation={captureLocalMoveNavigation} />
+        ) : null}
+        settingsItems={availability.available
+          ? <QualityMenuItem target={{ deviceId }} targetLabel={deviceName(device, deviceId)} />
+          : null}
+        moreItems={<SessionControlMenuItems target={{ deviceId }} targetName={deviceName(device, deviceId)} />}
       />
 
-      {availability.available && <ActiveQualityButton target={{ deviceId }} targetLabel={deviceName(device, deviceId)} />}
       <SessionControlsPanel target={{ deviceId }} targetName={deviceName(device, deviceId)} />
       {availability.available && <LineUpOffer target={{ deviceId }} targetName={deviceName(device, deviceId)} />}
 
@@ -202,15 +256,13 @@ export function PeekPanel({ deviceId }) {
       )}
 
       <Group gap="xs">
-        {snap?.currentItem && (
-          <MoveToMenu key={deviceId} sourceId={deviceId} available={availability.available !== false} title={itemTitle}
-            captureLocalMoveNavigation={captureLocalMoveNavigation} />
-        )}
         {searchLauncher && (
           <Button
             data-testid="peek-add-to-queue"
             className="session-controls-btn"
-            variant="light"
+            variant="default"
+            size="sm"
+            radius="xl"
             leftSection={<IconPlaylistAdd size={16} />}
             disabled={availability.available === false}
             onClick={() => searchLauncher.openAddToQueue({ deviceId, name: deviceName(device, deviceId) })}

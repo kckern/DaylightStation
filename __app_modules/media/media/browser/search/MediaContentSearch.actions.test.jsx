@@ -15,7 +15,11 @@ vi.mock("./useContentDispatch.js", () => ({
 vi.mock("../logging/mediaLog.js", () => ({
   default: new Proxy({}, { get: () => vi.fn() }),
 }));
-vi.mock("../shell/NavProvider.jsx", () => ({ useNav: () => ({ push: vi.fn() }) }));
+// Mutable so a test can walk the nav stack (home → detail → Back).
+let navState;
+const resetNav = () => { navState = { view: 'home', params: {}, depth: 1, push: vi.fn() }; };
+resetNav();
+vi.mock("../shell/NavProvider.jsx", () => ({ useNav: () => navState }));
 vi.mock("./useSearchContext.js", () => ({
   useSearchContext: () => ({
     scopes: [{ key: 'all', label: 'All', params: '' }],
@@ -82,7 +86,7 @@ function renderSearch({ onBaseDismiss = vi.fn() } = {}) {
     else if (verb === 'add') controller.queue.add(input);
     return 'local';
   });
-  render(
+  const tree = () => (
     <MantineProvider>
       <DismissStackProvider onBaseDismiss={onBaseDismiss}>
         <LocalSessionContext.Provider value={{ controller }}>
@@ -93,13 +97,19 @@ function renderSearch({ onBaseDismiss = vi.fn() } = {}) {
       </DismissStackProvider>
     </MantineProvider>
   );
-  return { controller, play, onBaseDismiss };
+  const { rerender } = render(tree());
+  // Move the (mocked) nav stack and let the search see it.
+  const navigate = (next) => { navState = { ...navState, ...next }; rerender(tree()); };
+  return { controller, play, onBaseDismiss, navigate };
 }
 
 describe('MediaContentSearch action-menu retention', () => {
   beforeEach(() => {
     dispatchContent.mockReset();
+    dispatchContent.mockReturnValue('detail');
     dispatchLeafVerb.mockReset();
+    resetNav();
+    localStorage.clear();
     resetScope.mockReset();
     vi.stubGlobal('EventSource', undefined);
     vi.stubGlobal('fetch', vi.fn(() => jsonResponse([leaf])));
@@ -107,7 +117,7 @@ describe('MediaContentSearch action-menu retention', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('keeps the exact query open after the ordinary playable-row action completes', async () => {
+  it('picking a playable row opens it (the list closes like any navigation) and plays nothing', async () => {
     const { controller } = renderSearch();
     const input = screen.getByRole('textbox', { name: 'Search media…' });
     fireEvent.focus(input);
@@ -116,9 +126,8 @@ describe('MediaContentSearch action-menu retention', () => {
     pointerActivate(await screen.findByTestId('combobox-option-plex:697368'));
 
     expect(controller.getSnapshot().currentItem.contentId).toBe('plex:existing');
-    expect(dispatchContent).toHaveBeenCalledWith('plex:697368', expect.objectContaining({ title: 'Disclosure Day' }));
-    expect(input).toHaveValue('Disclosure Day');
-    expect(screen.getByRole('listbox')).toBeVisible();
+    expect(dispatchContent).toHaveBeenCalledWith('plex:697368', expect.objectContaining({ title: 'Disclosure Day' }), { from: 'search', via: 'tap' });
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   });
 
   it('keeps the query after pointer More → Add finishes portal dismissal', async () => {
@@ -166,7 +175,7 @@ describe('MediaContentSearch action-menu retention', () => {
     await waitFor(() => expect(onBaseDismiss).toHaveBeenCalledTimes(1));
   });
 
-  it('[RELY.10a] retains the desktop draft across Escape but not base dismissal', async () => {
+  it('[RELY.10a] retains the desktop draft and its scope across Escape, without the base dismissal', async () => {
     const { onBaseDismiss } = renderSearch();
     const input = screen.getByRole('textbox', { name: 'Search media…' });
     act(() => input.focus());
@@ -177,11 +186,27 @@ describe('MediaContentSearch action-menu retention', () => {
 
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
     expect(input).toHaveValue('Frozen');
-    expect(resetScope).toHaveBeenCalledTimes(1);
+    // The kept query keeps its scope: no reset on close.
+    expect(resetScope).not.toHaveBeenCalled();
     expect(onBaseDismiss).not.toHaveBeenCalled();
     fireEvent.focus(input);
     expect(input).toHaveValue('Frozen');
     await expect(screen.getByRole('listbox')).toBeVisible();
+  });
+
+  it('a kept query reopens with the results it found, and ✕ clears it', async () => {
+    renderSearch();
+    const input = screen.getByRole('textbox', { name: 'Search media…' });
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: 'Disclosure Day' } });
+    await screen.findByTestId('combobox-option-plex:697368');
+    pointerActivate(screen.getByTestId('outside-surface'));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    fireEvent.focus(input);
+    expect(input).toHaveValue('Disclosure Day');
+    expect(await screen.findByTestId('combobox-option-plex:697368')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('combobox-clear-search'));
+    await waitFor(() => expect(input).toHaveValue(''));
   });
 
   it.each([
@@ -189,7 +214,7 @@ describe('MediaContentSearch action-menu retention', () => {
     { outsideId: 'outside-focus', addCount: 1 },
     { outsideId: 'outside-surface', addCount: 2 },
     { outsideId: 'outside-focus', addCount: 2 },
-  ])('closes on the first $outsideId pointer after $addCount pointer Add actions without reopening', async ({ outsideId, addCount }) => {
+  ])('closes on the first $outsideId pointer after $addCount pointer Add actions, keeping the query for next time', async ({ outsideId, addCount }) => {
     const { controller, play } = renderSearch();
     const input = screen.getByRole('textbox', { name: 'Search media…' });
     act(() => input.focus());
@@ -209,10 +234,11 @@ describe('MediaContentSearch action-menu retention', () => {
     const focusBeforeOutside = document.activeElement;
     pointerActivate(screen.getByTestId(outsideId));
     if (outsideId === 'outside-surface') expect(document.activeElement).toBe(focusBeforeOutside);
-    await waitFor(() => expect(input).toHaveValue(''));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
     await nextFrame();
     await nextFrame();
-    expect(input).toHaveValue('');
+    // Closed, but the words stay: going back to the same search is the common case.
+    expect(input).toHaveValue('Disclosure Day');
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(controller.getSnapshot().queue.items.map(item => item.contentId)).toEqual(
       addCount === 1 ? ['plex:existing', 'plex:697368'] : ['plex:existing', 'plex:697368', 'plex:697368']
@@ -221,5 +247,69 @@ describe('MediaContentSearch action-menu retention', () => {
     expect(controller.getSnapshot().state).toBe('paused');
     expect(play).not.toHaveBeenCalled();
     expect(dispatchContent).not.toHaveBeenCalled();
+  });
+});
+
+describe('MediaContentSearch: select opens the info view, Back returns to the same results', () => {
+  const other = { id: 'plex:111', title: 'Disclosure', source: 'plex', type: 'movie' };
+  beforeEach(() => {
+    dispatchContent.mockReset();
+    dispatchContent.mockReturnValue('detail');
+    dispatchLeafVerb.mockReset();
+    resetNav();
+    localStorage.clear();
+    vi.stubGlobal('EventSource', undefined);
+    vi.stubGlobal('fetch', vi.fn(() => jsonResponse([other, leaf])));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const highlighted = () => screen.getAllByRole('option').filter(o => o.getAttribute('data-highlighted') === 'true')
+    .map(o => o.getAttribute('data-testid'));
+
+  async function openSecondRowWithEnter() {
+    const helpers = renderSearch();
+    const input = screen.getByRole('textbox', { name: 'Search media…' });
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: 'Disclosure' } });
+    await screen.findByTestId('combobox-option-plex:697368');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    return { ...helpers, input };
+  }
+
+  it('Enter on the highlighted row opens it from search, plays nothing', async () => {
+    const { controller, play } = await openSecondRowWithEnter();
+    expect(dispatchContent).toHaveBeenCalledTimes(1);
+    expect(dispatchContent).toHaveBeenCalledWith('plex:697368', expect.objectContaining({ title: 'Disclosure Day' }), { from: 'search', via: 'enter' });
+    expect(dispatchLeafVerb).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().currentItem.contentId).toBe('plex:existing');
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+  });
+
+  it('Back from that info view puts focus in the box with the list open, same words, same row highlighted', async () => {
+    const { input, navigate } = await openSecondRowWithEnter();
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    // The info view takes focus (its PLAY), then Back pops it.
+    navigate({ view: 'detail', params: { contentId: 'plex:697368', focusPlay: true, from: 'search' }, depth: 2 });
+    act(() => screen.getByTestId('outside-focus').focus());
+    navigate({ view: 'home', params: {}, depth: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(await screen.findByRole('listbox')).toBeVisible();
+    expect(input).toHaveValue('Disclosure');
+    // The pick now ranks first for these words; the highlight follows the id.
+    await waitFor(() => expect(highlighted()).toEqual(['combobox-option-plex:697368']));
+  });
+
+  it('a detail not opened from search does not pull focus back to the box', async () => {
+    const { input, navigate } = renderSearch();
+    navigate({ view: 'detail', params: { contentId: 'plex:697368' }, depth: 2 });
+    act(() => screen.getByTestId('outside-focus').focus());
+    navigate({ view: 'home', params: {}, depth: 1 });
+    await nextFrame();
+    expect(document.activeElement).toBe(screen.getByTestId('outside-focus'));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    void input;
   });
 });

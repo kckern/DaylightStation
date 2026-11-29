@@ -94,6 +94,7 @@ final class QueueNotice {
     static String captureMessage(String state) {
         switch (state) {
             case "UNUSABLE": return "Couldn’t identify food";
+            case "EXPIRED": return "Share expired";
             case "REJECTED": return "Capture could not be used";
             case "DENIED": return "This phone isn’t allowed to send this capture";
             case "WAIT": return "Queued until the daily allowance renews";
@@ -103,8 +104,20 @@ final class QueueNotice {
             case "ACCEPTED": return "Accepted";
             case "DELIVERED": return "Delivered";
             case "LOST": return "Capture file is missing";
-            default: return "Queued";
+            // Waiting its turn: it is sent on its own, so it offers no Retry (audit).
+            default: return "Waiting to send";
         }
+    }
+
+    /** The status line of a capture for a destination: a share that cannot be used is not a meal. */
+    static String captureMessage(String state, String dest) {
+        if ("UNUSABLE".equals(state) && Destinations.isShare(dest)) return "That isn’t a video link";
+        return captureMessage(state);
+    }
+
+    static String captureAction(String state, String dest) {
+        // Nothing to replace: a share is made again from the other app.
+        return Destinations.isShare(dest) && ("UNUSABLE".equals(state) || "EXPIRED".equals(state)) ? "" : captureAction(state);
     }
 
     static String captureAction(String state) {
@@ -114,8 +127,7 @@ final class QueueNotice {
             case "LOST": return "Replace capture";
             case "RETRY":
             case "UNCERTAIN":
-            case "DENIED":
-            case "QUEUED": return "Retry";
+            case "DENIED": return "Retry";
             default: return "";
         }
     }

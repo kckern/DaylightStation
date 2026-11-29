@@ -43,6 +43,12 @@ function sampled(event, opts = SAMPLED) {
 // Per __docs/reference/media/media-app-technical.md §10.1
 export const mediaLog = {
   mounted:                info('media-app.mounted'),
+  // "Keep on Phone" (ops:docs/superpowers/plans/2026-11-26-phone-downloads-hardening.md §H)
+  phoneKeepAsked:         info('phone-keep.asked'),
+  phoneKeepFailed:        warn('phone-keep.failed'),
+  phoneKeepsRead:         debug('phone-keep.read'),
+  phoneKeepsReadFailed:   sampled('phone-keep.read-failed'),
+  phoneKeepsPageShown:    info('phone-keep.page-shown'),
   unmounted:              info('media-app.unmounted'),
   sessionCreated:         info('session.created'),
   sessionReset:           info('session.reset'),
@@ -62,6 +68,9 @@ export const mediaLog = {
   playbackError:          error('playback.error'),
   playbackAdvanced:       info('playback.advanced'),
   playbackProblem:        warn('playback.problem'),
+  playbackDuplicateSkipped: info('playback.duplicate-skipped'),
+  playbackNoticeReplaced: info('playback.notice-replaced'),
+  unwatchedCountsFailed:  warn('browse.unwatched-counts-failed'),
   playbackRecovered:      info('playback.recovered'),
   searchIssued:           debug('search.issued'),
   searchResultChunk:      debug('search.result-chunk'),
@@ -86,6 +95,12 @@ export const mediaLog = {
   outcomeUndoFailed:      warn('outcome.undo-failed'),
   outcomeUndone:          info('outcome.undone'),
   destinationChanged:     info('dispatch.destination_changed'),
+  // The search box's destination chip: one step of its cycle (Tab, Shift+Tab
+  // or a click), and an aimed screen that left the fleet being let go.
+  searchDestinationCycled: info('search.destination-cycled'),
+  searchDestinationStale: info('search.destination-stale'),
+  destListOpened:         info('dest.list-opened'),
+  destListPicked:         info('dest.list-picked'),
   aimRestored:            info('aim.restored'),
   aimActivity:            sampled('aim.activity', { maxPerMinute: 30, aggregate: true }),
   aimExpired:             info('aim.expired'),
@@ -172,15 +187,41 @@ export const mediaLog = {
   playOnChoiceChanged:    info('play-on.choice-changed'),
   playOnChoiceApplied:    info('play-on.choice-applied'),
   playOnStopHere:         info('play-on.stop-here'),
+  playOnHere:             info('play-on.here'),
+  playOnReplaceAsked:     debug('play-on.replace-asked'),
   followUpDropped:        info('dispatch.follow-up-dropped'),
   collectionContinued:    info('find.collection-continued'),
   playNextHoldOffered:    info('play-next.hold-offered'),
   playNextFrontChosen:    info('play-next.front-chosen'),
+  // Owner ruling 2026-11-26: the info view's More ⋯ (browse/DetailView.jsx).
+  detailMoreOpened:       info('detail.more-opened'),
+  detailMorePicked:       info('detail.more-picked'),
+  // Browse headers and navigation (2026-11-27).
+  parentOpened:           info('browse.parent-opened'),
+  browseHeaderShown:      info('browse.header-shown'),
+  browseSoleSeason:       info('browse.sole-season'),
+  browseSummaryExpanded:  info('browse.summary-expanded'),
+  browsePrefetched:       debug('browse.prefetched'),
+  browseCrumbOpened:      info('browse.crumb-opened'),
+  playFromStart:          info('play.from-start'),
   remoteProblemReported:  warn('remote-problem.reported'),
   screenHandleShown:      info('screen-handle.shown'),
   screenHandleHidden:     debug('screen-handle.hidden'),
   screenHandleCommand:    info('screen-handle.command'),
   screenHandleFailed:     warn('screen-handle.failed'),
+  // Addendum item 1/3: the handle following a start on a screen.
+  screenHandlePlayState:  info('screen-handle.play-state'),
+  screenHandleRetry:      info('screen-handle.retry'),
+  screenHandlePlayHere:   info('screen-handle.play-here'),
+  // Addendum item 2: the Play on… row's inline volume steps.
+  pickerVolumeStep:       info('picker.volume-step'),
+  pickerVolumeFailed:     warn('picker.volume-failed'),
+  // Addendum item 5: an item already on a screen — Pause / Open / Start over there.
+  playingOnCommand:       info('playing-on.command'),
+  playingOnFailed:        warn('playing-on.failed'),
+  // Addendum item 8: Space plays / pauses the current session.
+  spaceToggle:            info('shortcut.space-toggle'),
+  spaceToggleFailed:      warn('shortcut.space-toggle-failed'),
   shownHere:              info('find.shown-here'),
   // Fling: send what plays here to a screen from the handle (shell/FlingButton.jsx)
   flingOpened:            info('fling.opened'),
@@ -193,6 +234,44 @@ export const mediaLog = {
   // Kind and outcome only: never the content id or the label.
   homeScreenPinShown:     debug('home-screen-pin.shown'),
   homeScreenPinRequested: info('home-screen-pin.requested'),
+  // Looking vs watching (habits/): what this browser learned, and how a tap
+  // or a ▶ was read. `item.opened` is a look (never a play); `play.sent`
+  // names where a deliberate ▶ went and whether learning chose it.
+  habitPickRecorded:      info('habit.pick-recorded'),
+  habitScreenRecorded:    info('habit.screen-recorded'),
+  // A long list's "More (k)" / "Show all N" was opened (lib/ui TopMore):
+  // { surface, shown, hidden } — how often the top part was not enough.
+  listMoreExpanded:       info('list.more-expanded'),
+  habitResultsRanked:     debug('habit.results-ranked'),
+  itemOpened:             info('item.opened'),
+  // Back from an info view the search opened: the search came back
+  // (surface 'dock' = the box refocused, 'sheet' = the phone search reopened).
+  searchReturned:         info('search.returned'),
+  playSent:               info('play.sent'),
+  // Info view warm-up (cast/usePrepareStart.js): the server prepared the
+  // stream for the destination PLAY names, without touching the screen.
+  playPrepared:           info('play.prepared'),
+  playPrepareUnavailable: info('play.prepare-unavailable'),
+  playPrepareFailed:      debug('play.prepare-failed'),
+  // Info view preview (browse/InfoPreview.jsx): muted, on this device, inside
+  // the art — never a play. `seconds` is how far it got when stopped.
+  previewStarted:         info('preview.started'),
+  previewStopped:         info('preview.stopped'),
+  previewFailed:          warn('preview.failed'),
+  // Now Playing (ruling 2026-11-27, shell/NowPlayingView.jsx): the view came
+  // up ({ kind, expanded, hasQueue }); a collapsed part of the queue opened
+  // ({ part: 'earlier'|'later', count, target }); the end-of-queue choice
+  // changed ({ target, from, to }); Play on… / More ⋯ opened; expand toggled.
+  nowPlayingMounted:          info('nowplaying.mounted'),
+  nowPlayingQueueExpanded:    info('nowplaying.queue-expanded'),
+  nowPlayingEndActionChanged: info('nowplaying.end-action-changed'),
+  nowPlayingPlayOnOpened:     info('nowplaying.play-on-opened'),
+  nowPlayingMoreOpened:       debug('nowplaying.more-opened'),
+  nowPlayingExpanded:         info('nowplaying.expanded'),
+  // Stop on the bottom bar clears the item (shell/handleStop.js): { target:
+  // 'local' | <screen id>, contentId }; a screen's stop that failed or was refused.
+  miniPlayerStopped:          info('miniplayer.stopped'),
+  miniPlayerStopFailed:       warn('miniplayer.stop-failed'),
 };
 
 export default mediaLog;

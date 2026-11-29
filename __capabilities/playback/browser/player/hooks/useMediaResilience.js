@@ -28,6 +28,10 @@ export const SLOW_LINK_RECHECK_MS = 2000;
 // Media seconds that must play after a hold before the session's slow-link
 // budget is refilled.
 export const SLOW_LINK_BUDGET_CREDIT_SEC = 30;
+// After the ladder's last rung, how long a remount that has loaded nothing
+// (readyState 0) is waited for before the film is declared exhausted. Plex
+// took 13.9 s to decide a re-encode on 2026-11-28.
+export const REMOUNT_LOAD_GRACE_MS = 30_000;
 
 export { DEFAULT_MEDIA_RESILIENCE_CONFIG, MediaResilienceConfigContext, mergeMediaResilienceConfig } from './useResilienceConfig.js';
 export { RESILIENCE_STATUS } from './useResilienceState.js';
@@ -100,6 +104,10 @@ export function useMediaResilience({
   // The browser refused autoplay and is waiting for a tap: nothing is wrong with
   // the stream, so the deadline holds and no recovery attempt is spent.
   autoplayBlocked = false,
+  // The installed intro holds the title's play request (a shared video still
+  // being fetched): nothing was asked to play yet, so no startup deadline runs
+  // and no recovery is spent; a reload would only restart the intro.
+  requestHeld = false,
   // Identity changes when a renderer registers/deregisters its media element.
   // The transcode-warmup effect below bails when no element exists yet; since the
   // 2026-07-21 leak fix made `getMediaEl` identity-stable, this is what re-runs it
@@ -289,6 +297,8 @@ export function useMediaResilience({
   // the ladder survives re-renders and the driving effect can depend only on the
   // boolean `isStuck`. joltLatestRef snapshots the callbacks/values each render.
   const joltStepRef = useRef(0);
+  // When the last jolt rung fired: its remount gets REMOUNT_LOAD_GRACE_MS to load.
+  const lastRungAtRef = useRef(null);
   const joltIntentRef = useRef(null);
   const joltTimerRef = useRef(null);
   const joltLatestRef = useRef(null);
@@ -337,7 +347,7 @@ export function useMediaResilience({
     // Owner deadlines advance even with no native node. Unknown media cannot earn health credit.
     const eligible = gap !== null && gap >= 0 && gap <= 2000 && health.visible
       && userIntent !== USER_INTENT.paused && !(userIntent === USER_INTENT.seeking && isPaused)
-      && !autoplayBlocked && !sourceUnavailable;
+      && !autoplayBlocked && !sourceUnavailable && !requestHeld;
     const healthy = eligible && health.fresh && health.phase === 'playing' && health.clockAdvancing === true
       && health.presentationAdvancing !== false && externalStalled !== true && !isSeeking;
     const active = activeActionRef.current;
@@ -350,7 +360,7 @@ export function useMediaResilience({
       joltStepRef.current = 0;
       exhaustedNotifiedRef.current = false;
     }
-  }, [health, playbackSessionKey, recoveryIdentity, externalStalled, userIntent, sourceUnavailable, autoplayBlocked, isPaused, isSeeking]);
+  }, [health, playbackSessionKey, recoveryIdentity, externalStalled, userIntent, sourceUnavailable, autoplayBlocked, requestHeld, isPaused, isSeeking]);
   useEffect(() => {
     if (!recoveryIdentity) return;
     return recoveryIdentity.subscribe(target => {
@@ -627,6 +637,12 @@ export function useMediaResilience({
       return;
     }
 
+    if (requestHeld) {
+      clearTimeout(startupDeadlineRef.current);
+      startupDeadlineRef.current = null;
+      return;
+    }
+
     if (userIntent === USER_INTENT.paused) {
       // A viewer's pause stands: a deadline armed before it (e.g. by a
       // recovery already in flight) must not fire another reload (review B1).
@@ -716,7 +732,7 @@ export function useMediaResilience({
         startupDeadlineRef.current = setTimeout(onDeadline, hardRecoverLoadingGraceMs);
       }
     }
-  }, [status, playbackHealth.progressToken, playbackHealth.lastProgressSeconds, userIntent, actions, triggerRecovery, hardRecoverLoadingGraceMs, playbackSessionKey, disabled, held, hasMediaMeta, recoveryNonce, sourceUnavailable, autoplayBlocked, sourceAvailability.healable, sourceAvailability.checkNow, recoverAndRearm]);
+  }, [status, playbackHealth.progressToken, playbackHealth.lastProgressSeconds, userIntent, actions, triggerRecovery, hardRecoverLoadingGraceMs, playbackSessionKey, disabled, held, hasMediaMeta, recoveryNonce, sourceUnavailable, autoplayBlocked, requestHeld, sourceAvailability.healable, sourceAvailability.checkNow, recoverAndRearm]);
 
   // Clean up timers on unmount or waitKey change
   useEffect(() => {
@@ -1166,7 +1182,20 @@ export function useMediaResilience({
 
       const plan = stallJoltPlan(joltStepRef.current);
       if (!plan) {
-        // Ladder ran out of rungs.
+        // Ladder ran out of rungs. A remount that has not loaded anything yet
+        // is still starting, not failed: 2026-11-28 09:51 the last rung's
+        // stream waited 13.9 s on Plex's decision and the film was declared
+        // exhausted 6 ms before it arrived, then played behind the held card.
+        const lastRungAtMs = lastRungAtRef.current;
+        const sinceRungMs = lastRungAtMs == null ? null : Date.now() - lastRungAtMs;
+        const loaded = readBufferWindow(L.getMediaEl?.()).readyState;
+        if (loaded === 0 && sinceRungMs != null && sinceRungMs < REMOUNT_LOAD_GRACE_MS) {
+          playbackLog('resilience-remount-still-loading', {
+            ...L.waitKeyFields, rung: joltStepRef.current, sinceRungMs,
+          }, { level: 'info' });
+          joltTimerRef.current = setTimeout(fireRung, Math.min(STALL_JOLT_STEP_MS, REMOUNT_LOAD_GRACE_MS - sinceRungMs + 50));
+          return;
+        }
         exhaustUnlessRefused(ledger.snapshot(L.playbackSessionKey)?.count ?? joltStepRef.current);
         return;
       }
@@ -1205,6 +1234,7 @@ export function useMediaResilience({
       }
       const attempt = gate.attempt;
       joltStepRef.current += 1;
+      lastRungAtRef.current = Date.now();
       const intentSeconds = joltIntentRef.current;
       const seekToIntentMs = Number.isFinite(intentSeconds) ? Math.max(0, intentSeconds * 1000) : undefined;
       L.actions?.setStatus(STATUS.recovering);

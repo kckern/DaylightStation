@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ActionBus } from '../ActionBus.js';
 import { KeyboardAdapter } from './KeyboardAdapter.js';

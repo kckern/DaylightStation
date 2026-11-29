@@ -126,7 +126,9 @@ export function buildBezelTable(gamesConfig = null, logger = console) {
  * @param {Object} config.configService
  * @param {Object} config.eventBus
  * @param {Object} config.httpClient
- * @returns {{ trackers: ArcadeGameSessionTracker[], sessions, intents, start(): void, stop(): void }}
+ * @param {Function} [config.createAdbAdapter] `(target, deps) => adbAdapter`; defaults to AdbAdapter.
+ * @returns {{ trackers: ArcadeGameSessionTracker[], sessions, intents, start(): Promise<void>, stop(): void,
+ *   deviceReconciliation: Promise<void> }}
  */
 export function createArcadeGameSessionTracking(config) {
   const {
@@ -137,6 +139,8 @@ export function createArcadeGameSessionTracking(config) {
     scheduler = new NodeApplicationScheduler(),
     now = () => new Date().toISOString(),
     newSessionId,
+    // Seam: tests pass a fake so no real `adb` process is spawned.
+    createAdbAdapter = (target, deps) => new AdbAdapter(target, deps),
     logger = console,
   } = config || {};
 
@@ -268,7 +272,12 @@ export function createArcadeGameSessionTracking(config) {
     // ledger, and nothing at all if none was granted. Where granted time came
     // from — a parent's phone or converted tokens — is the ledger's business,
     // not the meter's.
-    grants: grants || playGrants,
+    // An injected grants port (the household market) answers first; a session
+    // it has no opinion on (null) falls back to the arcade's own grant ledger.
+    grants: grants ? {
+      forSession: async (session) => (await grants.forSession(session)) ?? (await playGrants.forSession(session)),
+      sessionEnded: (...args) => grants.sessionEnded?.(...args),
+    } : playGrants,
     terminator: new KioskArcadeGameTerminator({
       adbByDevice, kioskByDevice, packageName, logger,
     }),
@@ -330,7 +339,7 @@ export function createArcadeGameSessionTracking(config) {
     // ADB is the confirmer, not the primary channel: without it we can still see
     // that the emulator is in front, we just cannot tell playing from paused.
     const adbAdapter = fallback.provider === 'adb' && fallback.host
-      ? new AdbAdapter({ host: fallback.host, port: fallback.port }, { logger })
+      ? createAdbAdapter({ host: fallback.host, port: fallback.port }, { logger })
       : null;
     if (!adbAdapter) {
       logger.warn?.('arcade.tracking.no_adb', { deviceId });
@@ -396,6 +405,8 @@ export function createArcadeGameSessionTracking(config) {
   });
 
   const reconcile = new ReconcileOpenArcadeGameSessions({ sessions, announcer, logger });
+  /** Set by start(): device-log reconciliation running behind the trackers. */
+  let deviceReconciliation = Promise.resolve();
   const sessionMonitor = new OpenArcadeGameSessionMonitor({
     sessions,
     announcer,
@@ -468,25 +479,6 @@ export function createArcadeGameSessionTracking(config) {
         // settlement is recoverable, a meter that never starts is not.
         logger.error?.('arcade.tracking.reconcile_failed', { error: error.message });
       }
-      // Compare what the device recorded against what we saw. This never
-      // invents billable time — it surfaces sessions the meter missed and
-      // repairs attribution it could not determine live.
-      for (const { deviceId, logReader } of built) {
-        if (!logReader) continue;
-        try {
-          const found = await new ReconcileArcadeGameSessions({
-            sessions, logReader, resolveContent, logger,
-          }).execute({ deviceId, since: new Date(Date.parse(now()) - RECONCILE_WINDOW_MS).toISOString() });
-          if (found.unrecorded.length || found.enriched.length) {
-            logger.info?.('arcade.tracking.device_reconciled', {
-              deviceId, unrecorded: found.unrecorded.length, enriched: found.enriched.length,
-            });
-          }
-        } catch (error) {
-          logger.warn?.('arcade.tracking.device_reconcile_failed', { deviceId, error: error.message });
-        }
-      }
-
       // A process that died mid-session must not leave a film on the family
       // television. Recovery removes it actively rather than assuming it is gone.
       if (overlayAnnouncer) {
@@ -500,7 +492,32 @@ export function createArcadeGameSessionTracking(config) {
       trackers.forEach((t) => t.start());
       watchdog.start();
       sessionMonitor.start();
+
+      // Compare what the device recorded against what we saw. This never
+      // invents billable time — it surfaces sessions the meter missed and
+      // repairs attribution it could not determine live. It only reads
+      // sessions, so it need not finish before watching starts, and it is not
+      // awaited: it reads logs over ADB, and an unreachable kiosk costs tens of
+      // seconds of connect/retry timeouts per device. Boot awaits start(), so
+      // awaiting this here held the whole backend on the slowest kiosk.
+      // Devices run in parallel; one slow device does not delay the others.
+      deviceReconciliation = Promise.all(built.filter((b) => b.logReader).map(async ({ deviceId, logReader }) => {
+        try {
+          const found = await new ReconcileArcadeGameSessions({
+            sessions, logReader, resolveContent, logger,
+          }).execute({ deviceId, since: new Date(Date.parse(now()) - RECONCILE_WINDOW_MS).toISOString() });
+          if (found.unrecorded.length || found.enriched.length) {
+            logger.info?.('arcade.tracking.device_reconciled', {
+              deviceId, unrecorded: found.unrecorded.length, enriched: found.enriched.length,
+            });
+          }
+        } catch (error) {
+          logger.warn?.('arcade.tracking.device_reconcile_failed', { deviceId, error: error.message });
+        }
+      }));
     },
+    /** The background device-log reconciliation started by start(); never rejects. */
+    get deviceReconciliation() { return deviceReconciliation; },
     stop() { sessionMonitor.stop(); watchdog.stop(); trackers.forEach((t) => t.stop()); },
   };
 }

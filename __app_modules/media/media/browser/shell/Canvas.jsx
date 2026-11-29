@@ -9,6 +9,7 @@ import { FleetView } from "./FleetView.jsx";
 import { PeekPanel } from "./PeekPanel.jsx";
 import { ScreenAdminView } from "../house/ScreenAdminView.jsx";
 import { RoutineHistoryView } from "../house/RoutineHistoryView.jsx";
+import { PhoneKeepsView } from "../house/PhoneKeepsView.jsx";
 
 function renderView(view, params, destinationControlRef) {
   switch (view) {
@@ -16,12 +17,13 @@ function renderView(view, params, destinationControlRef) {
     case 'browse': return <BrowseView path={params.path ?? ''} label={params.label} containerItem={params.containerItem ?? null}
       breadcrumbs={params.breadcrumbs ?? []} scrollTop={params.scrollTop ?? 0} focusedId={params.focusedId ?? null}
       loadedCount={params.loadedCount ?? 0} />;
-    case 'detail': return <DetailView key={params.contentId} contentId={params.contentId} />;
+    case 'detail': return <DetailView key={params.contentId} contentId={params.contentId} focusPlay={params.focusPlay === true} />;
     case 'nowPlaying': return <NowPlayingView destinationControlRef={destinationControlRef} />;
     case 'fleet': return <FleetView />;
     case 'peek': return <PeekPanel deviceId={params.deviceId} />;
     case 'screens': return <ScreenAdminView />;
     case 'routines': return <RoutineHistoryView />;
+    case 'phone-keeps': return <PhoneKeepsView key={params.deviceId} deviceId={params.deviceId} />;
     default: return <HomeView />;
   }
 }

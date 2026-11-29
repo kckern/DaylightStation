@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * useResumeSnapshot — localStorage resume net tests (Task 8.2).
  *

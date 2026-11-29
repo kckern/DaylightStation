@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * useLoopTransport — smoke tests for the refs exposed from the hook.
  * These are intentionally minimal: the hook drives rAF + MIDI which are

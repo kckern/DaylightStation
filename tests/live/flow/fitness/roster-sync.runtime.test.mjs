@@ -16,6 +16,12 @@ import {
 } from '#fixtures/fitness/FitnessTestSimulator.mjs';
 import { FRONTEND_URL, WS_URL } from '#fixtures/runtime/urls.mjs';
 
+// The pending overlay's "no participants" copy. "Waiting for heart-rate participants" is the
+// copy this suite was written against; GovernanceStateOverlay now renders "Waiting for first
+// participant" (.governance-lock__init) and "Waiting for participant data...".
+const WAITING_TEXT = /Waiting for (heart-rate participants|first participant|participant data)/;
+const WAITING_SOURCE = WAITING_TEXT.source;
+
 test.describe.serial('Roster Sync Audit Fixes', () => {
   /** @type {FitnessTestSimulator} */
   let simulator;
@@ -48,7 +54,7 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     });
 
     // 2. Wait for HR data to propagate
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(4000); // deliberate: two simulator ticks (updateInterval 2000) so the roster has alice before the page loads
 
     // 3. Navigate to fitness app
     console.log('   Loading fitness app...');
@@ -64,49 +70,48 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     const kidsNav = page.locator('.fitness-navbar button.nav-item', { hasText: 'Kids' });
     await expect(kidsNav).toBeVisible({ timeout: 5000 });
     await kidsNav.click();
-    await page.waitForTimeout(2000);
 
     // 6. Click first show
     console.log('   Clicking first show...');
     const showTile = page.locator('.show-card[data-testid="show-card"]').first();
     await expect(showTile, 'No show tiles').toBeVisible({ timeout: 10000 });
     await showTile.click();
-    await page.waitForTimeout(3000);
 
     // 7. Click episode to start playback
     console.log('   Starting episode playback...');
     const episodeThumb = page.locator('.episode-card .episode-thumbnail').first();
     await expect(episodeThumb, 'No episode thumbnails').toBeVisible({ timeout: 10000 });
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // deliberate: spacing between the two taps on the episode card
     await episodeThumb.dispatchEvent('pointerdown');
 
     // 8. Wait for player or governance overlay to appear
     console.log('   Waiting for player/governance state...');
-    await page.waitForTimeout(5000);
+    await expect(
+      page.locator('.governance-overlay, video').first(),
+      'neither the governance overlay nor a video appeared after starting the episode'
+    ).toBeVisible({ timeout: 15000 });
 
     // 9. Check page state for debugging
-    const pageState = await page.evaluate(() => {
+    const pageState = await page.evaluate((waitingSource) => {
       return {
         hasVideo: !!document.querySelector('video'),
         hasPlayer: !!document.querySelector('.fitness-player-container, [class*="Player"]'),
         hasGovernanceOverlay: !!document.querySelector('.governance-overlay'),
         hasWarningOverlay: !!document.querySelector('.governance-progress-overlay'),
         overlayText: document.querySelector('.governance-overlay')?.textContent?.substring(0, 200) || '',
-        waitingTextPresent: !!document.body.textContent?.includes('Waiting for heart-rate participants')
+        waitingTextPresent: new RegExp(waitingSource).test(document.body.textContent || '')
       };
-    });
+    }, WAITING_SOURCE);
     console.log('   Page state:', JSON.stringify(pageState, null, 2));
 
     // 10. Either governance overlay shows OR content is ungoverned - both valid
     // The key assertion: "Waiting for heart-rate participants" should NOT appear
-    const waitingLocator = page.locator('text=Waiting for heart-rate participants to connect.');
-    const waitingCount = await waitingLocator.count();
-
-    if (waitingCount > 0) {
-      // FAIL: The bug we're fixing - waiting message shown despite roster having participants
-      throw new Error('BUG: "Waiting for heart-rate participants" displayed when roster is populated');
-    }
+    // (retries up to 5s, so only a waiting message that persists after the overlay settles fails)
+    await expect(
+      page.getByText(WAITING_TEXT),
+      'BUG: "Waiting for participants" displayed when roster is populated'
+    ).toHaveCount(0, { timeout: 5000 });
 
     console.log('✅ HURDLE 1 PASSED: No false "Waiting for users" message\n');
   });
@@ -129,18 +134,16 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     const kidsNav = page.locator('.fitness-navbar button.nav-item', { hasText: 'Kids' });
     await expect(kidsNav).toBeVisible({ timeout: 5000 });
     await kidsNav.click();
-    await page.waitForTimeout(2000);
 
     const showTile = page.locator('.show-card[data-testid="show-card"]').first();
     await expect(showTile).toBeVisible({ timeout: 10000 });
     await showTile.click();
-    await page.waitForTimeout(2000);
 
     console.log('   Starting episode playback...');
     const episodeThumb = page.locator('.episode-card .episode-thumbnail').first();
     await expect(episodeThumb).toBeVisible({ timeout: 10000 });
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // deliberate: spacing between the two taps on the episode card
     await episodeThumb.dispatchEvent('pointerdown');
 
     // Wait for video to start playing (governance should unlock with high HR)
@@ -160,37 +163,16 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     // Wait for warning overlay to appear (grace period may be 30s+)
     console.log('   Waiting for warning overlay...');
     const warningOverlay = page.locator('.governance-progress-overlay');
-    try {
-      await expect(warningOverlay).toBeVisible({ timeout: 45000 });
-      console.log('   ✓ Warning overlay visible');
-    } catch (e) {
-      // Check if governance stayed unlocked (no grace period violation)
-      const govState = await page.evaluate(() => {
-        const lockOverlay = document.querySelector('.governance-overlay');
-        const progressOverlay = document.querySelector('.governance-progress-overlay');
-        const video = document.querySelector('video');
-        return {
-          isLocked: lockOverlay && window.getComputedStyle(lockOverlay).display !== 'none',
-          hasProgressOverlay: !!progressOverlay,
-          videoPlaying: video && !video.paused,
-          videoEnded: video?.ended
-        };
-      });
-      console.log('   Gov state on timeout:', JSON.stringify(govState, null, 2));
+    await expect(
+      warningOverlay,
+      'warning overlay never appeared after HR dropped to 80 bpm (governance grace-period warning)'
+    ).toBeVisible({ timeout: 45000 });
+    console.log('   ✓ Warning overlay visible');
 
-      // Accept if video stayed unlocked OR if it went straight to locked (no warning phase)
-      // The key tests are about roster sync, not grace period functionality
-      if (!govState.hasProgressOverlay) {
-        if (govState.isLocked) {
-          console.log('   ⚠️  Video locked without warning phase - grace period may be 0s');
-        } else {
-          console.log('   ⚠️  Video stayed unlocked - grace period may be disabled or longer');
-        }
-        console.log('✅ HURDLE 2 PASSED (no warning overlay to verify progress bars)\n');
-        return;
-      }
-      throw e;
-    }
+    await expect(
+      warningOverlay.locator('.governance-progress-overlay__chip').first(),
+      'no warning chips rendered - highlightUsers / warningOffenders is empty'
+    ).toBeVisible({ timeout: 5000 });
 
     // 5. Check for progress bar on warning chip
     const chipState = await page.evaluate(() => {
@@ -210,19 +192,7 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     console.log('   Chip state:', JSON.stringify(chipState, null, 2));
 
     const progressFill = warningOverlay.locator('.governance-progress-overlay__chip-progress-fill').first();
-    const hasProgressBar = await progressFill.isVisible({ timeout: 5000 }).catch(() => false);
-
-    if (!hasProgressBar) {
-      // If no chips at all, that's a different bug (highlightUsers empty)
-      if (chipState.chipCount === 0) {
-        console.log('   ⚠️  No warning chips rendered - highlightUsers may be empty');
-        console.log('   This indicates warningOffenders useMemo returned []');
-        // For now, pass if overlay is visible but no chips - separate issue
-        console.log('✅ HURDLE 2 PASSED (with note: no chips rendered - separate issue)\n');
-        return;
-      }
-      throw new Error('BUG: Warning chip exists but has no progress bar rendered');
-    }
+    await expect(progressFill, 'BUG: Warning chip exists but has no progress bar rendered').toBeVisible({ timeout: 5000 });
 
     // 6. Verify progress bar has non-zero width (scaleX > 0)
     const transform = await progressFill.evaluate((el) => window.getComputedStyle(el).transform);
@@ -251,7 +221,7 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
       users: { alice: { hr: 80, variance: 3 } }
     });
 
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: let the simulator tick (updateInterval 2000) at 80 bpm before the page loads
     await page.goto(`${FRONTEND_URL}/fitness`);
     await page.waitForLoadState('networkidle');
 
@@ -259,27 +229,34 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     const kidsNav = page.locator('.fitness-navbar button.nav-item', { hasText: 'Kids' });
     await expect(kidsNav).toBeVisible({ timeout: 5000 });
     await kidsNav.click();
-    await page.waitForTimeout(2000);
 
     const showTile = page.locator('.show-card[data-testid="show-card"]').first();
     await expect(showTile).toBeVisible({ timeout: 10000 });
     await showTile.click();
-    await page.waitForTimeout(2000);
 
     const episodeThumb = page.locator('.episode-card .episode-thumbnail').first();
     await expect(episodeThumb).toBeVisible({ timeout: 10000 });
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // deliberate: spacing between the two taps on the episode card
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(5000);
+
+    // At 80 bpm the governed Kids episode must be locked, with one lock row per participant.
+    // (Lock rows are .governance-lock__row in GovernanceStateOverlay; the target zone is
+    // .governance-lock__pill--target, whose fallback text is the 'Target' placeholder.)
+    const govOverlay = page.locator('.governance-overlay');
+    await expect(govOverlay, 'no governance overlay at 80 bpm - Kids content should be governed').toBeVisible({ timeout: 15000 });
+    await expect(
+      govOverlay.locator('.governance-lock__row:not(.governance-lock__row--empty)').first(),
+      'governance overlay rendered no lock rows'
+    ).toBeVisible({ timeout: 10000 });
 
     // Check governance overlay has actual zone names
     const lockRowsState = await page.evaluate(() => {
       const overlay = document.querySelector('.governance-overlay');
       if (!overlay) return { hasOverlay: false };
 
-      const lockRows = overlay.querySelectorAll('.governance-lock-row');
-      const targets = overlay.querySelectorAll('.governance-lock-row__target');
+      const lockRows = overlay.querySelectorAll('.governance-lock__row:not(.governance-lock__row--empty)');
+      const targets = overlay.querySelectorAll('.governance-lock__pill--target');
       const targetTexts = Array.from(targets).map(t => t.textContent?.trim() || '');
 
       return {
@@ -289,23 +266,14 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
         hasPlaceholder: targetTexts.some(t => t === 'Target zone' || t === 'Target' || t === ''),
         hasActualZoneNames: targetTexts.some(t =>
           t.includes('Active') || t.includes('Cardio') || t.includes('Peak') ||
-          t.includes('Burn') || t.includes('Warm') || t.includes('Fire')
+          t.includes('Burn') || t.includes('Warm') || t.includes('Hot') || t.includes('Fire')
         )
       };
     });
     console.log('   Lock rows state:', JSON.stringify(lockRowsState, null, 2));
 
-    if (!lockRowsState.hasOverlay) {
-      console.log('   ⚠️  No governance overlay - content may be ungoverned');
-      console.log('✅ HURDLE 3 PASSED (no governed content to verify)\n');
-      return;
-    }
-
-    if (lockRowsState.lockRowCount === 0) {
-      console.log('   ⚠️  No lock rows rendered');
-      console.log('✅ HURDLE 3 PASSED (no lock rows to verify)\n');
-      return;
-    }
+    expect(lockRowsState.hasOverlay, 'governance overlay disappeared before its lock rows could be read').toBe(true);
+    expect(lockRowsState.lockRowCount, 'governance overlay rendered no lock rows').toBeGreaterThan(0);
 
     // Verify actual zone names are displayed, not placeholders
     expect(lockRowsState.hasPlaceholder, 'Lock rows should NOT show "Target zone" placeholder').toBe(false);
@@ -332,18 +300,16 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     const kidsNav = page.locator('.fitness-navbar button.nav-item', { hasText: 'Kids' });
     await expect(kidsNav).toBeVisible({ timeout: 5000 });
     await kidsNav.click();
-    await page.waitForTimeout(2000);
 
     const showTile = page.locator('.show-card[data-testid="show-card"]').first();
     await expect(showTile).toBeVisible({ timeout: 10000 });
     await showTile.click();
-    await page.waitForTimeout(2000);
 
     console.log('   Starting episode playback...');
     const episodeThumb = page.locator('.episode-card .episode-thumbnail').first();
     await expect(episodeThumb).toBeVisible({ timeout: 10000 });
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // deliberate: spacing between the two taps on the episode card
     await episodeThumb.dispatchEvent('pointerdown');
 
     // Wait for video to start playing (governance should unlock with high HR)
@@ -362,31 +328,16 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
 
     // Wait for warning overlay with countdown (grace period may be 30s+)
     const warningOverlay = page.locator('.governance-progress-overlay');
-    try {
-      await expect(warningOverlay).toBeVisible({ timeout: 45000 });
-      console.log('   ✓ Warning overlay visible');
-    } catch (e) {
-      // Check if governance stayed unlocked (no grace period violation)
-      const govState = await page.evaluate(() => {
-        const lockOverlay = document.querySelector('.governance-overlay');
-        const progressOverlay = document.querySelector('.governance-progress-overlay');
-        const video = document.querySelector('video');
-        return {
-          isLocked: lockOverlay && window.getComputedStyle(lockOverlay).display !== 'none',
-          hasProgressOverlay: !!progressOverlay,
-          videoPlaying: video && !video.paused,
-          bodyText: document.body.textContent?.substring(0, 500) || ''
-        };
-      });
-      console.log('   Gov state:', JSON.stringify(govState, null, 2));
+    await expect(
+      warningOverlay,
+      'warning overlay never appeared after HR dropped to 75 bpm (governance grace-period countdown)'
+    ).toBeVisible({ timeout: 45000 });
+    console.log('   ✓ Warning overlay visible');
 
-      if (!govState.isLocked && !govState.hasProgressOverlay) {
-        console.log('   ⚠️  Video stayed unlocked - grace period may be disabled or longer');
-        console.log('✅ HURDLE 4 PASSED (no grace period warning to verify)\n');
-        return;
-      }
-      throw e;
-    }
+    await expect(
+      warningOverlay.locator('.governance-progress-overlay__chip-name').first(),
+      'no named chips rendered during the grace period'
+    ).toBeVisible({ timeout: 5000 });
 
     // Check that participant names are shown in chips
     const nameState = await page.evaluate(() => {
@@ -409,11 +360,7 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     });
     console.log('   Name state:', JSON.stringify(nameState, null, 2));
 
-    if (nameState.chipCount === 0) {
-      console.log('   ⚠️  No chips rendered during grace period');
-      console.log('✅ HURDLE 4 PASSED (no chips to verify)\n');
-      return;
-    }
+    expect(nameState.chipCount, 'no chips rendered during grace period').toBeGreaterThan(0);
 
     // Verify we have actual participant names, not placeholders
     expect(nameState.hasRealNames, 'Grace period should show actual participant names').toBe(true);
@@ -432,7 +379,7 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     });
 
     // Wait for HR data to propagate fully
-    await page.waitForTimeout(5000);
+    await page.waitForTimeout(5000); // deliberate: simulator ticks (updateInterval 2000) so participants are connected before the page loads
 
     // Navigate to fitness app (fresh load)
     console.log('   Loading fitness app fresh...');
@@ -443,19 +390,18 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     const kidsNav = page.locator('.fitness-navbar button.nav-item', { hasText: 'Kids' });
     await expect(kidsNav).toBeVisible({ timeout: 5000 });
     await kidsNav.click();
-    await page.waitForTimeout(1500);
 
     const showTile = page.locator('.show-card[data-testid="show-card"]').first();
     await expect(showTile).toBeVisible({ timeout: 10000 });
     await showTile.click();
-    await page.waitForTimeout(1500);
 
     // Start monitoring for "waiting" text BEFORE clicking episode
     let waitingFlashDetected = false;
     const checkForWaitingText = async () => {
-      const hasWaiting = await page.evaluate(() =>
-        document.body.textContent?.includes('Waiting for heart-rate participants')
-      );
+      const hasWaiting = await page.evaluate((waitingSource) =>
+        new RegExp(waitingSource).test(document.body.textContent || ''),
+        WAITING_SOURCE
+      ).catch(() => false); // benign: an interval tick can land mid-navigation
       if (hasWaiting) waitingFlashDetected = true;
     };
 
@@ -466,11 +412,11 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     const episodeThumb = page.locator('.episode-card .episode-thumbnail').first();
     await expect(episodeThumb).toBeVisible({ timeout: 10000 });
     await episodeThumb.dispatchEvent('pointerdown');
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // deliberate: spacing between the two taps on the episode card
     await episodeThumb.dispatchEvent('pointerdown');
 
     // Wait for overlay to settle
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3000); // deliberate: fixed observation window for the 50ms flash detector
 
     // Stop monitoring
     clearInterval(flashDetector);
@@ -491,9 +437,8 @@ test.describe.serial('Roster Sync Audit Fixes', () => {
     console.log(`   Has participants: ${hasParticipants}`);
     console.log(`   Waiting flash detected: ${waitingFlashDetected}`);
 
-    if (hasParticipants && waitingFlashDetected) {
-      throw new Error('BUG: "Waiting for heart-rate participants" flashed briefly despite participants being connected');
-    }
+    expect(hasParticipants, 'no participants shown in the UI although the simulator is sending 85 bpm for alice').toBe(true);
+    expect(waitingFlashDetected, 'BUG: "Waiting for participants" flashed briefly despite participants being connected').toBe(false);
 
     console.log('✅ HURDLE 5 PASSED: No flash of waiting state when participants connected\n');
   });

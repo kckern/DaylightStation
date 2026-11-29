@@ -373,9 +373,12 @@ describe('Player explicit renderer boundary', () => {
     expect(mounts).toHaveLength(1);
   });
 
+  // A live current item is adopted WITHOUT a renderer boundary (it mounts at
+  // its live edge: Player.sessionPort "adopts a live current item"), so only an
+  // unsupported format is rejected here. The boundary itself still refuses
+  // live (above).
   it.each([
     ['unsupported format', { format: 'image', isLive: false }, 'UNSUPPORTED_RENDERER_FORMAT'],
-    ['live media', { format: 'video', isLive: true }, 'LIVE_EDGE_UNSUPPORTED'],
   ])('rejects %s adoption before changing owner or native state', async (_label, media, code) => {
     const ref = createRef();
     render(<Player ref={ref} play={[{ contentId: 'plex:a', format: 'video' }]} />);

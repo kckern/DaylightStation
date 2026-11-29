@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import YAML from 'yaml';
 import { buildManifest } from "../server/public.mjs";
+import { DirectoryLoopManifestSource } from "../server/adapters/DirectoryLoopManifestSource.mjs";
 
 const POP = 'chords/I⠃-V⠃-vi⠃-IV⠃.musicxml';
 const VERSE = 'chords/I⠇-V⠟-vi⠇-IV⠟.musicxml';
@@ -137,7 +138,7 @@ export async function planPrefabCuration({ root, mediaRoot }) {
   const additions = [];
   const updates = [];
   const errors = [];
-  const manifestByPath = new Map(buildManifest(midiRoot).map((entry) => [entry.path, entry]));
+  const manifestByPath = new Map(buildManifest(new DirectoryLoopManifestSource(midiRoot)).map((entry) => [entry.path, entry]));
   const validateRefs = async (kind, payload) => {
     for (const ref of refs(kind, payload)) {
       if (!await exists(join(midiRoot, ref.path))) {

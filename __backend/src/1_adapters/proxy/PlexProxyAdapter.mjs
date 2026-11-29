@@ -254,12 +254,50 @@ export class PlexProxyAdapter {
     return isMediaPartFile(path);
   }
 
+  /**
+   * What delivery telemetry a path gets (ProxyService#meterStream):
+   * `{ kind: 'stream' }` for a direct-play part, `{ kind: 'segment', ... }` for
+   * a numbered transcode media segment, null for anything else. Init headers,
+   * playlists and decisions are not media and are not counted.
+   *
+   * `mediaSeconds` is the segment length the HLS start URL REQUESTS
+   * (`secondsPerSegment=3`, PlexAdapter._buildTranscodeUrl), hence
+   * `mediaSecondsSource: 'requested'`; the playlist is not read. HLS segments
+   * live under the `base` variant. DASH (numbered stream folders) requests no
+   * length, so it carries none and its rows report no rate.
+   * @param {string} path
+   * @returns {{kind: 'stream'} | {kind: 'segment', sessionKey: string, track: string,
+   *   index: number, mediaSeconds: number|null, mediaSecondsSource: string|null} | null}
+   */
+  classifyMeteredPath(path) {
+    if (isMediaPartFile(path)) return { kind: 'stream' };
+    const pathname = String(path || '').split('?')[0];
+    const match = TRANSCODE_MEDIA_SEGMENT.exec(pathname);
+    if (!match) return null;
+    const [, sessionKey, track, index, ext] = match;
+    const hls = track === 'base' && ext === 'ts';
+    return {
+      kind: 'segment',
+      sessionKey,
+      track,
+      index: Number(index),
+      mediaSeconds: hls ? HLS_REQUESTED_SECONDS_PER_SEGMENT : null,
+      mediaSecondsSource: hls ? 'requested' : null,
+    };
+  }
+
   getTimeout() {
     return 60000; // 60 seconds
   }
 }
 
 const MEDIA_PART_404_RETRIES = 3;
+
+/** Must match `secondsPerSegment` in PlexAdapter._buildTranscodeUrl (HLS). */
+const HLS_REQUESTED_SECONDS_PER_SEGMENT = 3;
+
+/** `session/<id>/<variant>/<n>.ts|.m4s` — a numbered media segment (not `header`, not `init.m4s`). */
+const TRANSCODE_MEDIA_SEGMENT = /\/video\/:\/transcode\/universal\/session\/([^/]+)\/([^/]+)\/(\d+)\.(ts|m4s)$/;
 
 /** `/library/parts/{id}/{ts}/file.{ext}` — a direct-play media file, with or without the proxy prefix. */
 function isMediaPartFile(path) {

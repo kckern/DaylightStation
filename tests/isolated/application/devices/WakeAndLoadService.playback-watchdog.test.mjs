@@ -61,8 +61,6 @@ describe('WakeAndLoadService — playback watchdog on container dispatches', () 
       ...testApplicationRuntime(),
       deviceService: { get: () => device },
       readinessPolicy: { isReady: vi.fn() },
-      broadcast,
-      eventBus,
       screenGateway: new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast }),
       prewarmService,
       logger: makeLogger(),
@@ -76,6 +74,11 @@ describe('WakeAndLoadService — playback watchdog on container dispatches', () 
   it('runs prewarm for play= dispatches (not just queue=)', async () => {
     await svc.execute('tv', { play: 'plex:59493' });
     expect(prewarmService.prewarm).toHaveBeenCalledWith('plex:59493', expect.any(Object));
+  });
+
+  it('names the screen to prewarm, so a prepare from the info view on it is reused', async () => {
+    await svc.execute('tv', { play: 'plex:59493' });
+    expect(prewarmService.prewarm).toHaveBeenCalledWith('plex:59493', expect.objectContaining({ deviceId: 'tv', shuffle: false }));
   });
 
   it('confirms a shuffled child only with the matching operation and real playing state', async () => {

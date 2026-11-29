@@ -1,3 +1,6 @@
+// Sticky by owner ruling 2026-11-26: the destination chosen in the search box
+// stays until changed, so nothing expires an aim any more. AIM_IDLE_MS stays
+// exported (unused) and the lifetime plumbing stays so callers keep compiling.
 export const AIM_IDLE_MS = 2 * 60 * 60 * 1000;
 
 const DEFAULT_MODE = 'transfer';
@@ -19,14 +22,16 @@ function defaultState(now) {
   return {
     mode: DEFAULT_MODE,
     targetIds: [],
+    // This device chosen on purpose (vs nothing aimed); only with no targets.
+    here: false,
     activityAt: now,
     exemptionStartedAt: null,
   };
 }
 
 export function resolveAimExpiry({ idleMs, matchingPlaybackActive = false }) {
-  if (matchingPlaybackActive) return false;
-  return Number.isFinite(idleMs) && idleMs >= AIM_IDLE_MS;
+  void idleMs; void matchingPlaybackActive;
+  return false;
 }
 
 /**
@@ -44,10 +49,12 @@ export function restoreAimState(raw, { now = Date.now() } = {}) {
   }
 
   const hasActivityAt = validTimestamp(parsed.activityAt);
+  const targetIds = normalizeTargetIds(parsed.targetIds);
   return {
     state: {
       mode: normalizeMode(parsed.mode),
-      targetIds: normalizeTargetIds(parsed.targetIds),
+      targetIds,
+      here: parsed.here === true && targetIds.length === 0,
       activityAt: hasActivityAt ? parsed.activityAt : now,
       // A persisted exemption was true only at the last observed moment. A
       // reload cannot credit the unobserved interval after that moment, so a

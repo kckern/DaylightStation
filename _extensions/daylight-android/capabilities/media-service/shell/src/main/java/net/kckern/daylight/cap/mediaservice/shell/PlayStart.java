@@ -13,8 +13,8 @@ import org.json.JSONObject;
  * records it), this service keeps the foreground state for as long as the audio plays.
  */
 final class PlayStart {
-    /** Waiting for a payload (up to 8 s on a cold start) and for the player to start. */
-    static final long GIVE_UP_MS = 15_000;
+    /** A warm start's budget (PlayBudget); a start made while the payload was still coming up has more. */
+    static final long GIVE_UP_MS = PlayBudget.WARM_MS;
 
     enum Step {
         /** Keep the foreground state and look again. */
@@ -30,6 +30,10 @@ final class PlayStart {
         final String playlist;
         final long startedAt;
         final boolean shuffle;
+        /** This start's whole budget (PlayBudget.giveUpMs at the tap). */
+        final long budgetMs;
+        /** What the notice and a failure name ("Morning Mix"); empty when not known. */
+        String title = "";
         private boolean cancelled, played;
 
         Attempt(String playlist, long startedAt) {
@@ -37,10 +41,18 @@ final class PlayStart {
         }
 
         Attempt(String playlist, long startedAt, boolean shuffle) {
+            this(playlist, startedAt, shuffle, GIVE_UP_MS);
+        }
+
+        Attempt(String playlist, long startedAt, boolean shuffle, long budgetMs) {
             this.playlist = playlist;
             this.startedAt = startedAt;
             this.shuffle = shuffle;
+            this.budgetMs = budgetMs;
         }
+
+        /** What is left of the budget at {@code nowMs}. */
+        long left(long nowMs) { return PlayBudget.left(startedAt, budgetMs, nowMs); }
 
         void cancel() { cancelled = true; }
 
@@ -48,7 +60,7 @@ final class PlayStart {
 
         boolean played() { return played; }
 
-        boolean canApply(long nowMs) { return !cancelled && nowMs - startedAt < GIVE_UP_MS; }
+        boolean canApply(long nowMs) { return !cancelled && nowMs - startedAt < budgetMs; }
     }
 
     private PlayStart() { }
@@ -72,6 +84,54 @@ final class PlayStart {
         }
     }
 
+    /** The notice while starting: "Starting Morning Mix…", or the plain words when the name is not known. */
+    static String notice(String title) {
+        return title == null || title.trim().isEmpty() ? "Starting playback" : "Starting " + title.trim() + "…";
+    }
+
+    /** The one failure line, naming what did not start. */
+    static String failure(String title) {
+        return title == null || title.trim().isEmpty() ? "Could not start playback. Tap the button again to retry."
+                : "Could not start " + title.trim() + ". Tap the button again to retry.";
+    }
+
+    /** Why a start failed, when it is known (audit: one line for every cause). */
+    enum Why { UNKNOWN, STARTING, OFFLINE, HOME_SLOW, NOT_FOUND, TOO_SLOW }
+
+    /** "Could not start Morning Mix: offline. Tap the button again to retry." */
+    static String failure(String title, Why why) {
+        String cause;
+        switch (why == null ? Why.UNKNOWN : why) {
+            case STARTING: cause = "still starting up"; break;
+            case OFFLINE: cause = "offline"; break;
+            case HOME_SLOW: cause = "home isn't answering"; break;
+            case NOT_FOUND: cause = "home does not have it"; break;
+            case TOO_SLOW: cause = "it took too long"; break;
+            default: return failure(title);
+        }
+        String what = title == null || title.trim().isEmpty() ? "playback" : title.trim();
+        return "Could not start " + what + ": " + cause + ". Tap the button again to retry.";
+    }
+
+    /** The cause of a failed action lookup: the payload not up, no network, not found, or home slow. */
+    static Why whyOf(Throwable failure, boolean networkValidated) {
+        if (failure instanceof net.kckern.daylight.api.PayloadPort.NotReadyException) return Why.STARTING;
+        String m = failure == null || failure.getMessage() == null ? "" : failure.getMessage();
+        if (m.contains("not_found") || m.contains("unknown")) return Why.NOT_FOUND;
+        return networkValidated ? Why.HOME_SLOW : Why.OFFLINE;
+    }
+
+    /** The title an action's answer gives ({ok, mediaId, title?}), or "". */
+    static String title(String answer) {
+        if (answer == null) return "";
+        try {
+            String t = new JSONObject(answer).optString("title", "").trim();
+            return t.length() > 80 ? t.substring(0, 80) : t;
+        } catch (Exception notJson) {
+            return "";
+        }
+    }
+
     /**
      * @param elapsedMs          since the service was started
      * @param failed             the payload refused, no payload came, or the player failed
@@ -80,8 +140,13 @@ final class PlayStart {
      * @param mediaInForeground  the media service holds the foreground state
      */
     static Step next(long elapsedMs, boolean failed, boolean playedOnce, boolean playingNow, boolean mediaInForeground) {
+        return next(elapsedMs, GIVE_UP_MS, failed, playedOnce, playingNow, mediaInForeground);
+    }
+
+    /** As above, against this start's own budget. */
+    static Step next(long elapsedMs, long budgetMs, boolean failed, boolean playedOnce, boolean playingNow, boolean mediaInForeground) {
         if (failed) return Step.FAIL;
-        if (!playedOnce) return elapsedMs >= GIVE_UP_MS ? Step.FAIL : Step.WAIT;
+        if (!playedOnce) return elapsedMs >= budgetMs ? Step.FAIL : Step.WAIT;
         if (mediaInForeground) return Step.RELEASE;
         return playingNow ? Step.WAIT : Step.RELEASE;
     }

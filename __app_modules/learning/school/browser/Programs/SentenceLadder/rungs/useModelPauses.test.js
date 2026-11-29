@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import useModelPauses from "./useModelPauses.js";

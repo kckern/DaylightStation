@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { normalizeLearnFile, validateSegments, approvedSegments, approvalImpact } from './sheetMusicLearnFile.mjs';
 
 const SHA = 'a'.repeat(64);

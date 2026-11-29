@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { startPortalPageHeartbeat, usePortalPageHeartbeat } from './usePortalPageHeartbeat.js';

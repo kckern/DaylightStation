@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { materializeAssetCatalog, resolveApprovedAsset, resolveConnectorFrame, resolveHeightTransition, resolvePrefabLayers, resolveTerrainFrame, terrainInnerCornerKeys, terrainNeighbourMask, validateAssetCatalog } from "./assets.mjs";
 
 const catalog = {

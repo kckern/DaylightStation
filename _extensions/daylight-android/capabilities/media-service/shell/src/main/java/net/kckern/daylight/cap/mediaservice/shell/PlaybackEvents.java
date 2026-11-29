@@ -31,6 +31,11 @@ final class PlaybackEvents implements Player.Listener {
         }
     };
 
+    private java.util.function.BooleanSupplier suppressed = () -> false;
+
+    /** A debug build may post nothing (ProgressGuard): asked on every event. */
+    void suppressWhen(java.util.function.BooleanSupplier s) { suppressed = s; }
+
     PlaybackEvents(Player player, PayloadMedia media, Executor io) {
         this.player = player;
         this.media = media;
@@ -81,6 +86,15 @@ final class PlaybackEvents implements Player.Listener {
         }
     }
 
+    /**
+     * A crossfade began: the outgoing song has, for the listener, played to its end. It is
+     * reported finished (position = its length), never as cut at the fade point.
+     */
+    void finishedByFade(MediaItem item, long durationMs) {
+        if (item == null || durationMs <= 0 || durationMs == C.TIME_UNSET) return;
+        send(item, durationMs, durationMs, "ended");
+    }
+
     /** Called on the main thread; the call to the payload runs on the io executor. */
     private void send(final String state) {
         MediaItem current = player.getCurrentMediaItem();
@@ -88,12 +102,14 @@ final class PlaybackEvents implements Player.Listener {
     }
 
     private void send(MediaItem current, long position, long duration, String state) {
-        if (current == null) return;
+        if (current == null || suppressed.getAsBoolean()) return;
         final String id = current.mediaId;
         final String title = current.mediaMetadata.title == null ? "" : current.mediaMetadata.title.toString();
         final String listId = current.mediaMetadata.extras == null ? "" : current.mediaMetadata.extras.getString(NodeItems.EXTRA_LIST_ID, "");
+        // The speed it plays at: home counts listened time at it (lookup spec §13).
+        final float rate = player.getPlaybackParameters().speed;
         try {
-            io.execute(() -> media.event(id, title, listId, position, duration == C.TIME_UNSET ? 0 : duration, state));
+            io.execute(() -> media.event(id, title, listId, position, duration == C.TIME_UNSET ? 0 : duration, state, rate));
         } catch (RuntimeException stopping) {
             // The service is going away; progress is advisory.
         }

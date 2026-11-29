@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { PrinterSink } from "../../../../../__app_modules/media/newsreporter/server/application/sinks/PrinterSink.mjs";
 import { isSink } from "../../../../../__app_modules/media/newsreporter/server/application/ports/ISink.mjs";
 

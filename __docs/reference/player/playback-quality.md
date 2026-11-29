@@ -11,7 +11,7 @@ resolution or guarantee smooth playback.
 | `maxResolution` | `240`, `360`, `480`, `720`, `1080`, `1440`, `2160` (optional `p` suffix) | Maximum video resolution class. Plex currently clamps to its 1080p server ceiling. |
 | `maxVideoBitrate` | Positive integer, in **kbps** | Maximum video bitrate. Plex clamps to its 8000 kbps server ceiling. `4000` means 4 Mbps. |
 | `transcode` | `auto`, `force` | `force` disables video direct play and stream copy. `auto` uses the normal policy, subject to explicit caps. |
-| `adaptive` | `true`, `false` | Controls Plex's `autoAdjustQuality` request. `false` sends `0`. This does not enable an application resolution fallback ladder. |
+| `adaptive` | `true`, `false` | Controls Plex's `autoAdjustQuality` request. `false` sends `0`, and also opts the visit out of the automatic step-down below. |
 
 `maxVideoResolution` is an input alias for `maxResolution`. Conflicting aliases,
 invalid classes, partial numbers, and invalid booleans return HTTP 400 before a
@@ -95,14 +95,164 @@ Use a ladder that preserves the movie and its timeline:
 4. Verify advancing native time, buffer recovery and delivered dimensions. A
    successful manifest request or command acknowledgement proves neither.
 
-Steps 3–4 currently require an explicit control action. A future automatic app
-ladder still needs evidence classification and guarded quality execution. Shared
+Step 3 can run automatically (see **Automatic step-down**); step 4 is still a
+person's check. Shared
 accounting now retains an owner/visit budget across short progress and quality
 adoption: three incident actions, six per rolling ten minutes, four-second
 minimum spacing, one action in flight, and a sixty-second continuous healthy
 reset that preserves rolling history. Explicit Retry also preserves that history.
-The future automatic ladder must respect explicit quality ceilings and `adaptive=false`. Parameter propagation
-and Plex adjustment alone do not implement that app policy.
+The automatic ladder respects explicit quality ceilings and `adaptive=false`.
+
+## Automatic step-down
+
+When a re-encoded video cannot be delivered at real time, the Player lowers the
+quality itself, keeping position, pause intent and tracks. It is **off unless the
+household enables it** in the player config (`data/household/player/config.yml`,
+served by `GET /api/v1/config/player` as `adaptive_quality`):
+
+```yaml
+adaptive_quality:
+  enabled: true
+  displays: []            # display ids (?device=) or screen names (/screen/<name>); empty = every display
+  floor: "480"            # never step below this class
+  remint_first: false     # first step re-mints at the same rung before lowering
+  rungs:                  # high to low; maxVideoBitrate in kbps
+    - { max_resolution: "1080", max_video_bitrate: 8000 }
+    - { max_resolution: "1080", max_video_bitrate: 4000, when: link }  # slow link only
+    - { max_resolution: "720",  max_video_bitrate: 4000 }
+    - { max_resolution: "480",  max_video_bitrate: 2000 }
+  delivery:               # which limit a deficit is (fragment timing)
+    window_seconds: 60
+    min_slow_fragments: 3
+    encoder_wait_share: 0.6   # median first-byte share of a slow request at or above: encoder
+    link_wait_share: 0.4      # at or below: link
+  deficit:
+    window_seconds: 60    # stalls counted inside this window
+    min_stalls: 3
+    max_buffer_ahead_seconds: 1
+    min_growth_rate: 0.1  # median below this = nothing arrives (the jolt ladder's case)
+    max_growth_rate: 0.95 # median at or above this = keeping up
+    seek_settle_seconds: 5
+  dwell_seconds: 45       # time a new rung gets before it is judged
+  max_steps: 2            # per visit
+```
+
+Malformed fields keep their defaults; a bad value never switches the ladder on.
+The decision is `shared/contracts/media/qualityLadder.mjs` (pure, shared with the
+server); the Player's per-visit state is `lib/qualityLadderRunner.js` and
+`hooks/useQualityLadder.js`.
+
+- **Evidence.** Every declared stall (`playback.stalled`) reports buffer ahead and
+  buffer growth rate (media seconds per wall second). A *delivery deficit* is at
+  least `min_stalls` starved stalls inside the window whose median growth lies
+  between `min_growth_rate` and `max_growth_rate`. Stalls within the settle time
+  of the start or a person's seek do not count; the Player's own recovery seeks
+  do. A link delivering nothing is not a deficit (the jolt ladder owns it).
+- **Where it runs.** Only on a video re-encode: the play response carries
+  `expectedConversion` (`none` original file, `remux` video copied, `video`
+  re-encoded), predicted from metadata with the same gates the mint uses. A copy
+  or original cannot get cheaper by asking. Never with `adaptive=false`.
+- **Which limit.** The Player's fragment timings (`playback.delivery-observation`)
+  say what is short. Among fragments slower than the media they carry, a request
+  spent mostly waiting for its first byte means the encoder had not produced the
+  segment (2026-11-27: ~6 s first byte, ~50 ms transfer per 3 s segment); a quick
+  first byte with a slow body means the link. Too few slow fragments, a mixed
+  picture, or no timing at all (native HLS, original files) is `unknown`.
+- **The step.** For an encoder limit or an unknown one: the next rung strictly
+  below the playing resolution (`when: link` rungs skipped) — encoder work
+  scales with pixels, and a lower bitrate cap barely changes it. For a link
+  limit: the next rung with a lower bitrate at or below the playing resolution,
+  so 1080p/8000 becomes 1080p/4000 before the picture shrinks. Bitrates are
+  capped by any explicit bitrate a person set; a remembered start (risk memory)
+  climbs resolution rungs only, and keeps a remembered bitrate step's bitrate. It is
+  applied as a `recovery-quality` adoption (the Quality path), so it keeps the
+  queue visit and recovery budget. The loading overlay says "Lowering the picture
+  quality to keep the video playing" while the new rendition starts.
+- **Bounds.** Stalls before the last step do not count; the next step waits
+  `dwell_seconds`; at most `max_steps` per visit; at the floor or the cap the
+  ladder stops and ordinary recovery takes the stalls again. A new visit starts
+  fresh. Quality never steps back up within a visit.
+- **Budget.** While the ladder owns a stall (a step taken or settling) the media
+  controller skips its 1 ms nudge, which adds no throughput and would spend one of
+  the visit's three recovery actions.
+
+Log rows (`context.source:frontend`): `playback.quality.stepdown` (from, to,
+bitrates, attempt, evidence, `limit` and `limitEvidence`: slow fragments and their
+median first-byte share), `playback.quality.floor`, `playback.quality.hold`
+(ladder not applicable, once per visit and reason), `playback.quality.step-refused`,
+`playback.nudge-skipped-ladder`. Their fields are under `data.payload.*`.
+
+## Risk memory
+
+The server remembers where a play of a known-hard item should start, so the
+next play does not repeat a step-down the client ladder already made. It is
+part of the automatic ladder and is off with it (player config
+`adaptive_quality.enabled`).
+
+```yaml
+# household player config
+adaptive_quality:
+  enabled: true
+  risk_memory:
+    scope: display      # display (screen / device id) or client (browser profile string)
+    expiry_days: 7      # an entry lapses this long after its last bad play
+    demote_after: 3     # healthy plays at the start rung that raise it one rung
+```
+
+An entry is keyed by content ID, scope key and environment version. The scope
+key is `display:<id>` or `client:<profile>`, from what the client reports; the
+kind is part of the key, so changing `scope` never mixes the two. The
+environment version is the provider's transcode-policy version
+(`TRANSCODE_POLICY_VERSION` beside the Plex transcode profile, passed in by
+composition): bump it whenever caps, codec advertisement or the copy gates
+change, and everything learned under the old policy is ignored.
+
+The client reports outcomes; the call is idempotent on `incidentId`:
+
+```text
+POST /api/v1/playback/outcomes
+{
+  "incidentId": "<unique per outcome>",
+  "contentId": "plex:<rating-key>",
+  "display": "<device-id>",          // and/or "client": "<profile>"; or "scopeKey"
+  "kind": "stepped",                 // stepped | held | floor | healthy
+  "rung": {"maxResolution": "720", "maxVideoBitrate": 4000},
+  "evidence": {"stallCount": 3, "medianGrowthRate": 0.68, "windowMs": 60000}
+}
+-> 200 {"duplicate": false, "change": "recorded", "entry": {...}}
+```
+
+`stepped` and `floor` record the rung that held or was reached; `held` records
+the rung reached but never raises a remembered one; `healthy` at or above the
+start rung counts toward demotion, and reaching the top rung forgets the
+entry. Malformed bodies return 400. `display` falls back to the
+`X-Daylight-Device` header. While the policy is off nothing is written
+(`change: "disabled"`). Evidence is logged (`playback.outcome.recorded`), not
+stored.
+
+On `/api/v1/play/...`, the optional `display` and `client` query parameters (or
+the device header) select the entry. When the policy is on, the request has no
+explicit quality (no cap, no `transcode`, not `adaptive=false`) and an unexpired
+entry exists, the remembered rung becomes the play's quality exactly as explicit
+quality would: `maxResolution`/`maxVideoBitrate` on the response and in the
+stream URL, plus `qualitySource: "risk-memory"`, and `playback.start-rung` is
+logged. Explicit quality always wins. Like any cap, the ceiling forces a video
+encode; entries come only from plays that were already re-encoded.
+
+The Player (`hooks/useQualityLadder.js`) sends its display (`?device=` id,
+else the `/screen/<name>` route name) on every play request, and reports:
+`stepped` with the new rung after each applied step, `floor` once when the
+ladder ends at the floor or step cap, and `healthy` once for a visit that
+started at a remembered rung (`qualitySource: "risk-memory"`) and took no step
+in its first ten minutes. A failed report logs `playback.quality.outcome-failed`
+and never affects playback.
+
+The memory is one YAML document in the household data directory
+(`playback/risk-memory.yml`), loaded at boot into memory; the play path reads
+only that snapshot. A write re-reads the file, applies one outcome, replaces
+it atomically and refreshes the snapshot. A Dropbox conflicted copy beside it
+is never read; an unreadable file reads as empty (`playback.risk-memory.unreadable`)
+and the next write replaces it. Config changes take effect on restart.
 
 ## Quality while a movie is held
 
@@ -160,7 +310,25 @@ Catalog movie duration is preserved in `/play.contentTimeline.expectedEndSeconds
 with `provenance: catalog`, separately from observed renderer `duration`.
 The provider's presentation descriptor supplies verified renderer and content
 origins. The current Plex descriptor supplies zero origins for originals,
-full-timeline DASH, and zero-offset HLS. A resume offset in a stream URL does
+full-timeline DASH, and zero-offset HLS. Sources whose renderer plays the
+whole recording from its first second supply zero origins for a video with a
+known length (`wholeMediaTimeline`, content-catalog domain): `files:` (and the
+`freshvideo:` pick, a files video), `immich:` video assets, a resolved
+`youtube:` or `stream:` recording, and `share:` (fetched or streamed). Because a whole
+file's end is then its timeline end, its length must be the file's own:
+`files:` probes a video first (cached) and uses the progress memory's
+estimated duration only as a fallback. An Immich video in a queue plays from
+its queue entry without `/play`, so the item itself carries the full timeline
+(`wholeMediaContentTimeline`) and `toQueueItem` copies it. A `stream:` item that
+yt-dlp reports `is_live` is live (`isLive`, `metadata.live`) and describes
+none. A clip
+window over such a file (`segment`) is in the file's own clock and maps
+through those origins. A stream with no known length (live), audio, images and
+embeds describe none. `readalong:` video chapters and `talk:` videos describe
+it too: each is one file streamed whole with ranges and played from 0 by
+ContentScroller, whose registered element is the Player's clock, so without
+origins their published position froze. Their completion is not
+timeline-gated (ContentScroller advances on `ended`). A resume offset in a stream URL does
 not establish a relative timeline. A verified relative renderer maps its time
 as `nativeSeconds - rendererStartSeconds + contentStartSeconds`; these origins
 belong to its renderer generation.
@@ -179,7 +347,8 @@ callbacks stay rejected while a replacement resolves and after newer controls.
 Stop supersedes pending terminal events without spending a recovery attempt.
 Playing a stopped finite audio/video item starts a new visit through the
 existing renderer boundary, with a fresh native binding at zero or the authored
-clip start. The clip window survives a fresh full-item transport descriptor.
+clip start, or where a seek made while stopped put the playhead (a Remote that
+seeks a stopped screen and then presses Play). The clip window survives a fresh full-item transport descriptor.
 Without a catalog or clip end, ordinary EOF remains available and records
 `completion-unverified`; this does not validate the whole film.
 

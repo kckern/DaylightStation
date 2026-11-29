@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { markFirstUseDone } from './lib/firstUse.mjs';
+import { aimAt } from './lib/aim.mjs';
 
 // Steering a screen from anywhere (P0 features), against a REAL mounted virtual
 // receiver (a screen page) and the real Media app:
@@ -80,8 +81,9 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     await goTo(page, 'browse');
     const handle = page.getByTestId('screen-handle');
     await expect(handle).toBeVisible({ timeout: 30000 });
-    await expect(handle.getByTestId('screen-handle-name')).toContainText('Acceptance receiver');
-    await expect(handle).toContainText('Hospital');
+    // The handle reads "▶ <title> · <screen>", its state on the line below.
+    await expect(handle.getByTestId('screen-handle-title')).toContainText('Acceptance receiver');
+    await expect(handle.getByTestId('screen-handle-title')).toContainText('Hospital');
     const toggle = handle.getByTestId('screen-handle-toggle');
     const box = await toggle.boundingBox();
     expect(box.height, '44 px target').toBeGreaterThanOrEqual(44);
@@ -90,7 +92,7 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     // "Pausing the TV when the phone rings is one tap."
     await toggle.click();
     await expect.poll(async () => (await state(request))?.state, { timeout: 30000 }).toBe('paused');
-    await expect(handle.getByTestId('screen-handle-name')).toContainText('Paused');
+    await expect(handle.getByTestId('screen-handle-state')).toHaveText(/^Paused/);
     await expect(toggle).toHaveAccessibleName('Resume Acceptance receiver');
     await toggle.click();
     await expect.poll(async () => (await state(request))?.state, { timeout: 30000 }).toBe('playing');
@@ -116,9 +118,7 @@ test('[RELY.5a/AC4] laptop: a skip the steered screen makes on its own is report
   // the way a person adds: aim at the screen, Add to queue.
   await sendFromHouseRow(page, 'hospital', HOSPITAL);
   await expect.poll(async () => (await state(request))?.state, { timeout: 120000 }).toBe('playing');
-  await page.getByTestId('cast-target-chip').click();
-  await page.getByTestId(`cast-target-checkbox-${DEVICE}`).check();
-  await page.getByTestId('cast-target-chip').click();
+  await aimAt(page, DEVICE);
   const search = page.getByRole('textbox', { name: 'Search media…' });
   for (const [query, id] of [['faith', FAITH], ['keepy uppy', KEEPY_UPPY]]) {
     await search.fill(query);

@@ -1,4 +1,5 @@
-import test from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { QuickInputIntake } from './QuickInputIntake.mjs';
 import { QuickInputLedger, ATTEMPTS_PER_INPUT } from './QuickInputLedger.mjs';
@@ -233,4 +234,38 @@ test('a durable partial capture resumes at the byte limit and costs one attempt'
   assert.equal((await intake.execute(input())).kind, 'duplicate');
   assert.equal(resumed, 1);
   assert.deepEqual(ledger.usage('user_1'), { inputs: 1, bytes: 5, attempts: 2 });
+});
+
+test('an acknowledgement the bot returns is kept, and a duplicate answers with it', async () => {
+  const { intake, calls, store } = build({ outcome: { acknowledgement: { share: { jobId: 's000000000001' } } } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'accepted', inputId: 'i1', share: { jobId: 's000000000001' } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'duplicate', inputId: 'i1', share: { jobId: 's000000000001' } });
+  assert.equal(calls.process.length, 1);
+  assert.deepEqual(store.files.get('user_1').inputs['photo:i1'].acknowledgement, { share: { jobId: 's000000000001' } });
+});
+
+test('a record written before acknowledgements existed answers a duplicate with no extra fields', async () => {
+  const { intake, calls, ledger } = build({ outcome: { acknowledgement: { share: { jobId: 's000000000001' } } } });
+  ledger.mark('user_1', 'photo', 'i1', { saved: true });
+  assert.deepEqual(await intake.execute(input()), { kind: 'duplicate', inputId: 'i1' });
+  assert.equal(calls.process.length, 0);
+});
+
+test('a refusal can carry a failure word, kept for a retry', async () => {
+  const { intake, calls } = build({ outcome: { nothing: 'unusable_input', failure: 'not-castable' } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'unusable_input', inputId: 'i1', failure: 'not-castable' });
+  assert.deepEqual(await intake.execute(input()), { kind: 'unusable_input', inputId: 'i1', failure: 'not-castable' });
+  assert.equal(calls.process.length, 1);
+});
+
+test('a refusal with no failure word answers exactly as before', async () => {
+  const { intake } = build({ outcome: { nothing: 'unusable_input' } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'unusable_input', inputId: 'i1' });
+});
+
+test('a limit the bot itself reached answers daily_limit, and is not noted (it may be sent again)', async () => {
+  const { intake, calls } = build({ outcome: { dailyLimit: { limit: 'inputs', retryAfterSeconds: 4200 } } });
+  assert.deepEqual(await intake.execute(input()), { kind: 'daily_limit', inputId: 'i1', limit: 'inputs', retryAfterSeconds: 4200 });
+  assert.deepEqual(await intake.execute(input()), { kind: 'daily_limit', inputId: 'i1', limit: 'inputs', retryAfterSeconds: 4200 });
+  assert.equal(calls.process.length, 2);
 });

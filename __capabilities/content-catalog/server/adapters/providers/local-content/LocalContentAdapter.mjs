@@ -3,6 +3,7 @@ import path from 'path';
 import { generateReference } from 'scripture-guide';
 import { PlayableItem } from "../../../items.mjs";
 import { ListableItem } from "../../../items.mjs";
+import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { parseFile } from 'music-metadata';
@@ -266,6 +267,9 @@ export class LocalContentAdapter {
     this.scriptureResolver = config.scriptureResolver || null;
     this._durationCache = new Map();
   }
+
+  /** Timeline origins: a talk video is one file streamed whole and played from 0 (ContentScroller), so its native time is content time; audio describes none. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
 
   get source() {
     return 'local-content';

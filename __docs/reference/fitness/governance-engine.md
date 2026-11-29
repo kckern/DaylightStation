@@ -700,6 +700,16 @@ challenge. There is no "a subject must also contribute" rule on the challenge
 path (owner ruling 2026-10-29: guests are never punished, but count toward
 winning). They are still never blamed — only subjects appear in `missingUsers`.
 
+The target is fixed when a zone challenge starts: `requiredCount` on the
+challenge is the number the toast shows, and evaluation never asks for more
+(`_challengeRequiredCount` takes the smaller of that and the live count). A
+rider who joins, or whose strap comes online during a floor pause, can help
+win the challenge but cannot raise its bar. Riders leaving still lower it, so
+the challenge stays winnable. (Field case 2026-11-27: "some warm" started at 1
+of 3 subjects; a fourth strap arrived during the pause, the live count became
+ceil(0.3 × 4) = 2, and one rider in Warm no longer cleared a challenge that
+read 1.)
+
 A household member picked onto a borrowed strap from the Family tab is not a
 guest at all (`occupantType: 'member'`): they are a subject, held to challenges
 like anyone else (see `guest-mode.md`). Continuous zone requirements are satisfied by subjects
@@ -737,6 +747,20 @@ device, roster `isGuest: false`). Picking a supervisor's profile in the guest
 picker needs no PIN, so a guest-assigned supervisor is a guest: it does not
 stand the policy down, and it does not stand down or reset playback budgets
 either. This closes the "child picks Mom in the guest picker" bypass.
+
+**Supervisor hold.** Once a supervisor has been seen on their own strap in
+this session, they still count as present for
+`unattended_policy.supervisor_hold_seconds` (default 120; `0` turns it off)
+after their last live reading. A flickering strap or watch therefore does not
+throw the room into the kids-alone start gate. On 2026-11-28 a wrist sensor
+dropped for 5–16s twelve times in 18 minutes, and each drop locked the video
+behind "first child to Hot". Only a supervisor gone past the hold counts as
+having left. The hold starts only from a live, non-guest reading, so it
+cannot be started from the guest picker. It is cleared at session end
+(`resetSessionAlarms()`), not by the mid-session `engine.reset()`. Events:
+`governance.unattended.supervisor_hold` (the hold started),
+`…supervisor_hold_recovered` (back within it) and `…supervisor_hold_expired`
+(gone past it).
 
 The decision tree, evaluated against the active roster:
 
@@ -794,8 +818,19 @@ bypass the 20-BPM feasibility check that ordinary policies use: the cycle
 exists to demand effort from children who are coasting, so "nobody is close to
 Hot right now" is the moment to fire. A missed challenge locks playback until
 the rule's required count of governed children hold the target. A supervisor
-joining immediately stands this policy down and restores the normal policy;
-leaving again starts a fresh startup gate.
+joining immediately stands this policy down and restores the normal policy.
+Leaving for longer than the supervisor hold starts a fresh startup gate.
+
+A challenge in progress when the policy switches is never dropped silently.
+When the policy stands down, an ordinary challenge already running (for
+example a cycle ride) carries on under the restored policy. A kids-alone
+challenge ends. When the policy engages, the running challenge ends, because
+the start gate locks the video. Each ended challenge is written to
+`challengeHistory` as `cancelled` with `cancelReason: unattended_engaged` or
+`unattended_stood_down`, a `challenge_cancelled` session event and
+`governance.challenge.cancelled`. Before 2026-11-28 both switches nulled the
+active challenge outright, so a cycle challenge vanished mid-ride with no
+record.
 
 Ordinary (non-unattended) zone challenges are feasibility-checked at start: if
 no participant is within 20 BPM of the target the challenge is skipped
@@ -938,6 +973,7 @@ governance:
     challenge_zones: [warm, hot]
     challenge_interval_seconds: 180
     challenge_time_allowed_seconds: 90
+    supervisor_hold_seconds: 120   # a confirmed supervisor stays present this long after their last reading
   exemptions:
     - user_5  # Excluded from "all" requirements
   policies:
@@ -1227,7 +1263,8 @@ requirements:
 
 The gate is dormant until all of the following are true at once:
 
-1. The equipment is **claimed** by a rider who is an active participant. An
+1. The equipment is **claimed** by a rider who is an active participant (or,
+   with `require_rider_hr: false`, any claimed rider: see 2). An
    equipment entry's configured `rider` is the default claim and is re-applied
    at the start of **every** session (`FitnessSession.reset()` re-seeds), not
    only on page load. Before 2026-10-20 it was cleared when a session ended, so
@@ -1236,7 +1273,12 @@ The gate is dormant until all of the following are true at once:
    its grace window logs `governance.requirement.inert` once per session.
 2. That rider has a **live heart-rate strap** (`require_rider_hr`, default true).
    An exempt rider satisfies this — exemption excuses an HR *target*, not
-   presence.
+   presence. With `require_rider_hr: false` the ride itself is the evidence:
+   the claimed rider need not wear a strap or be on the HR roster, and the
+   gate arms on condition 3 alone, then trips when the rider gets off. The
+   tricycle uses this. On 2026-11-28 its rider rode with no strap and got off,
+   and the floor stood down as `rider_absent` on every tick. Guest riders are
+   still never armed.
 3. The rider has accumulated **`arm_seconds` above `arm_min_rpm`** on this
    equipment during this session.
 

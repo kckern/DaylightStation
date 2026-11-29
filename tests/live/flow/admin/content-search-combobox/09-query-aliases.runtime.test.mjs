@@ -228,12 +228,7 @@ test.describe('ContentSearchCombobox - Query Aliases', () => {
       await ComboboxActions.search(page, 'audiobooks:potter');
 
       // audiobooks search can be slow - just verify results appear or timeout gracefully
-      try {
-        await ComboboxActions.waitForStreamComplete(page, 15000);
-      } catch {
-        // Timeout is acceptable if search started
-        console.log('audiobooks: search timed out (acceptable for slow adapter)');
-      }
+      await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
       // Verify no backend errors regardless of timeout
       const backendCheck = harness.assertNoBackendErrors();

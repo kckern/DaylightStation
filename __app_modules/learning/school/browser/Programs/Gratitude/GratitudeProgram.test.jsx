@@ -1,6 +1,14 @@
 import { it,expect,vi } from 'vitest';
 import { render,screen,fireEvent,waitFor,act } from '@testing-library/react';
 import GratitudeProgram from './GratitudeProgram.jsx';
+// Submit is disabled while the program is busy (opening, saving). The textbox shows as soon as the view
+// arrives, one render before busy clears: a click in that render is ignored, as it would be for a person.
+// Under load (the nightly sweep, 2026-11-29) that render is late, so wait for Submit to be live first.
+async function clickSubmit(){
+  const button=screen.getByRole('button',{name:/Submit/});
+  await waitFor(()=>expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
 const api=vi.hoisted(()=>({open:vi.fn(),submit:vi.fn(),retry:vi.fn(),take:vi.fn(),draft:vi.fn()}));
 let receiveTake;
 vi.mock('../shared/useTakeRecorder.js',()=>({default:({onTake})=>{receiveTake=onTake;return {phase:'idle',unavailable:false,stream:null,start:vi.fn(),stop:vi.fn()};}}));
@@ -19,12 +27,33 @@ it('reuses its take identity when a saved upload loses its response',async()=>{
   expect(api.take.mock.calls[0][2]).toBe(api.take.mock.calls[1][2]);
   expect(api.take.mock.calls[0][1]).toBe(blob);expect(api.take.mock.calls[1][1]).toBe(blob);
 });
+it('shows the server refusal for a rejected take, and clears it once a take is kept',async()=>{
+  api.open.mockResolvedValue({ok:true,data:initial});api.take.mockReset();
+  api.take.mockResolvedValueOnce({ok:false,status:409,data:{error:'Gratitude is not assigned today.'}})
+    .mockResolvedValueOnce({ok:true,data:{audioRef:'child/b.webm',text:'My dog'}});
+  render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
+  await screen.findByRole('textbox');
+  await act(async()=>{await receiveTake({blob:new Blob(['a'])});});
+  expect(screen.getByRole('alert')).toHaveTextContent('Gratitude is not assigned today.');
+  await act(async()=>{await receiveTake({blob:new Blob(['b'])});});
+  await screen.findByDisplayValue('My dog');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+it('a lost upload (no server answer) stays a retryable recording, not a refusal',async()=>{
+  api.open.mockResolvedValue({ok:true,data:initial});api.take.mockReset();
+  api.take.mockResolvedValueOnce({ok:false,status:0,data:null});
+  render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
+  await screen.findByRole('textbox');
+  await act(async()=>{await receiveTake({blob:new Blob(['a'])});});
+  expect(screen.getByRole('button',{name:'Retry recording upload'})).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 it('accepts typing and displays the saved concise gratitude subject',async()=>{
   api.open.mockResolvedValue({ok:true,data:initial});
   api.submit.mockResolvedValue({ok:true,data:{...initial,phase:'completed',subject:'Toys'}});
   render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}} />);
   fireEvent.change(await screen.findByRole('textbox'),{target:{value:"I'm grateful for my toys"}});
-  fireEvent.click(screen.getByRole('button',{name:/Submit/}));
+  await clickSubmit();
   expect(await screen.findByText('Toys',{exact:true})).toBeVisible();
   expect(api.submit).toHaveBeenCalledWith('2026-11-16',expect.objectContaining({text:"I'm grateful for my toys",via:'typed'}));
 });
@@ -62,14 +91,14 @@ it('asks the follow-up with the first answer shown and sends the answer as a fol
   api.submit.mockReset().mockResolvedValueOnce({ok:true,data:followUp}).mockResolvedValueOnce({ok:true,data:{...initial,phase:'completed',subject:'Mom making pancakes'}});
   render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
   fireEvent.change(await screen.findByRole('textbox'),{target:{value:"I'm grateful for my mom"}});
-  fireEvent.click(screen.getByRole('button',{name:/Submit/}));
+  await clickSubmit();
   expect(await screen.findByText('What about your mom are you grateful for today?')).toBeVisible();
   expect(screen.getByText(/I'm grateful for my mom/)).toBeVisible();
   expect(screen.queryByText(/a little clearer/)).toBeNull();
   const box=screen.getByRole('textbox');expect(box).toHaveValue('');expect(document.activeElement).not.toBe(box);
   expect(log.followUpShown).toHaveBeenCalledWith({promptId:'gratitude-follow-up'});
   fireEvent.change(box,{target:{value:'She made me pancakes'}});
-  fireEvent.click(screen.getByRole('button',{name:/Submit/}));
+  await clickSubmit();
   expect(await screen.findByText('Mom making pancakes',{exact:true})).toBeVisible();
   expect(api.submit.mock.calls[1][1]).toMatchObject({text:'She made me pancakes',followUpOf:'a1'});
   expect(api.submit.mock.calls[1][1].attemptId).not.toBe(api.submit.mock.calls[0][1].attemptId);
@@ -87,7 +116,7 @@ it('moves a stale first-prompt tab to the follow-up on a 409 and still shows why
   api.day=vi.fn().mockResolvedValue({ok:true,data:followUp});
   render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
   fireEvent.change(await screen.findByRole('textbox'),{target:{value:'my mom'}});
-  fireEvent.click(screen.getByRole('button',{name:/Submit/}));
+  await clickSubmit();
   expect(await screen.findByText('What about your mom are you grateful for today?')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('Please answer the follow-up question.');
   expect(api.day).toHaveBeenCalledWith('2026-11-16');
@@ -100,12 +129,12 @@ it('starts a new attempt after a saved answer is retried into an unclear verdict
   api.retry.mockReset().mockResolvedValue({ok:true,data:{...pendingView,phase:'retry',reason:'unclear',draft:null}});
   render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
   fireEvent.change(await screen.findByRole('textbox'),{target:{value:'my toys'}});
-  fireEvent.click(screen.getByRole('button',{name:/Submit/}));
+  await clickSubmit();
   fireEvent.click(await screen.findByRole('button',{name:'Try saved answer again'}));
   await screen.findByText(/a little clearer/);
   expect(screen.getByRole('textbox')).toHaveValue('');
   fireEvent.change(screen.getByRole('textbox'),{target:{value:'my toys'}});
-  fireEvent.click(screen.getByRole('button',{name:/Submit/}));
+  await clickSubmit();
   await screen.findByText('Toys',{exact:true});
   expect(api.submit.mock.calls[1][1].text).toBe('my toys');
   expect(api.submit.mock.calls[1][1].attemptId).not.toBe(api.submit.mock.calls[0][1].attemptId);

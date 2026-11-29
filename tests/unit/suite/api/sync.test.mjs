@@ -1,5 +1,5 @@
 // tests/unit/suite/api/sync.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createSyncRouter } from '#api/v1/routers/sync.mjs';
@@ -10,15 +10,15 @@ describe('Sync API', () => {
 
   beforeEach(() => {
     mockSyncService = {
-      sync: jest.fn().mockResolvedValue({ synced: 30, errors: 0 }),
-      getStatus: jest.fn().mockResolvedValue({ lastSynced: '2026-02-23T10:00:00Z', itemCount: 30 })
+      sync: vi.fn().mockResolvedValue({ synced: 30, errors: 0 }),
+      getStatus: vi.fn().mockResolvedValue({ lastSynced: '2026-02-23T10:00:00Z', itemCount: 30 })
     };
 
     app = express();
     app.use(express.json());
     app.use('/api/v1/sync', createSyncRouter({
       syncService: mockSyncService,
-      logger: { info: jest.fn(), error: jest.fn() }
+      logger: { info: vi.fn(), error: vi.fn() }
     }));
   });
 

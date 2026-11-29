@@ -58,13 +58,14 @@ function makeFakeVideo({ currentTime = 100, duration = 1000 } = {}) {
   return el;
 }
 
-function Harness({ ctrlRef, apiRef, video, recoverySessionKey, recoveryIdentity, onProgress = null }) {
+function Harness({ ctrlRef, apiRef, video, recoverySessionKey, recoveryIdentity, onProgress = null, onStallEvidence = null }) {
   const api = useCommonMediaController({
     meta: { assetId: 'plex:1', title: 'T' },
     isVideo: true,
     recoverySessionKey,
     recoveryIdentity,
     onProgress,
+    onStallEvidence,
     onController: (c) => { ctrlRef.current = c; }
   });
   apiRef.current = api;
@@ -157,13 +158,13 @@ describe('useCommonMediaController stall detection + ledger-gated nudge', () => 
   });
 
   // Arms detection with a progress baseline, then freezes the playhead past softMs.
-  function renderStalled({ recoverySessionKey = SESSION_KEY, recoveryIdentity } = {}) {
+  function renderStalled({ recoverySessionKey = SESSION_KEY, recoveryIdentity, onStallEvidence = null } = {}) {
     const ctrlRef = { current: null };
     const apiRef = { current: null };
     const video = makeFakeVideo({ currentTime: 100 });
     render(
       <Harness ctrlRef={ctrlRef} apiRef={apiRef} video={video} recoverySessionKey={recoverySessionKey}
-        recoveryIdentity={recoveryIdentity} />
+        recoveryIdentity={recoveryIdentity} onStallEvidence={onStallEvidence} />
     );
     expect(ctrlRef.current.getMediaEl()).toBe(video);
     act(() => { video._ct = 100.5; video.fire('timeupdate'); video.fire('playing'); });
@@ -223,6 +224,38 @@ describe('useCommonMediaController stall detection + ledger-gated nudge', () => 
     act(() => { vi.advanceTimersByTime(60000); });
     expect(strategiesFired()).toEqual(['nudge']);
     expect(nudgeRequests().length).toBe(1);
+  });
+
+  it('a starved progressive download is not nudged: a seek cannot conjure bytes, and it spends the recovery budget', () => {
+    const { video } = renderStalled();
+    // Nothing buffered past the playhead, fetch still open (2026-11-25: Plex
+    // fed a workout in bursts; two nudges spent the session cap).
+    act(() => { video.buffered = { length: 1, start: () => 0, end: () => 100.55 }; video.readyState = 2; video.networkState = 2; });
+    act(() => { vi.advanceTimersByTime(HARD_STALL_MS); });
+    expect(strategiesFired()).toEqual([]);
+    expect(nudgeRequests()).toEqual([]);
+    expect(events.some(([e]) => e === 'playback.nudge-skipped-starved')).toBe(true);
+  });
+
+  it('reports each declared stall to the quality ladder and skips the nudge while the ladder owns it (2026-11-27)', () => {
+    const onStallEvidence = vi.fn(() => ({ action: 'step', reason: 'lower', suppressNudge: true }));
+    renderStalled({ onStallEvidence });
+    expect(onStallEvidence).toHaveBeenCalledTimes(1);
+    expect(onStallEvidence.mock.calls[0][0]).toEqual(expect.objectContaining({
+      atMs: expect.any(Number), currentTime: 100.5, stallDurationMs: expect.any(Number),
+    }));
+    expect(onStallEvidence.mock.calls[0][0]).toHaveProperty('bufferAheadSec');
+    expect(onStallEvidence.mock.calls[0][0]).toHaveProperty('growthRate');
+    act(() => { vi.advanceTimersByTime(HARD_STALL_MS); });
+    expect(strategiesFired()).toEqual([]);
+    expect(nudgeRequests()).toEqual([]);
+    expect(events.some(([e, d]) => e === 'playback.nudge-skipped-ladder' && d.ladder === 'step')).toBe(true);
+  });
+
+  it('still nudges when the ladder does not own the stall', () => {
+    renderStalled({ onStallEvidence: () => ({ action: 'none', reason: 'no-video-encode', suppressNudge: false }) });
+    act(() => { vi.advanceTimersByTime(HARD_STALL_MS); });
+    expect(strategiesFired()).toEqual(['nudge']);
   });
 
   it('falls back to the assetId as ledger scope when no session key is threaded', () => {

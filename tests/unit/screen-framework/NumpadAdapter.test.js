@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../frontend/src/lib/logging/Logger.js', () => {

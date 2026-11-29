@@ -118,7 +118,17 @@ describe('createScanDispatch — construction', () => {
     // fallback assertion above cannot see them. Dropping either registration is
     // otherwise a silent `no handler registered for "school"` at the kiosk.
     expect(harness().scanDispatch.namespaces)
-      .toEqual(['content', 'command', 'school', 'nutrition', 'product', 'book', 'worksheet']);
+      .toEqual(['content', 'command', 'school', 'economy', 'nutrition', 'product', 'book', 'worksheet']);
+  });
+
+  it('a printed market certificate (dsx:) goes to the economy redeemer', async () => {
+    const calls = [];
+    const h = harness({ economy: { redeemScan: async (a) => { calls.push(a); return { instrument: { id: 'c1', amount: { usd: 5 } } }; } } });
+    const r = await h.scanDispatch.handleScan(relayScan({ code: 'dsx:certificate:c1', device: 'kitchen' }));
+    expect(calls).toEqual([{ token: 'dsx:certificate:c1', device: 'kitchen' }]);
+    expect(r).toMatchObject({ domain: 'economy', status: 'redeemed' });
+    const refused = harness({ economy: { redeemScan: async () => { const e = new Error('This scanner cannot pay out certificates.'); e.code = 'NOT_PARENT'; throw e; } } });
+    expect(await refused.scanDispatch.handleScan(relayScan({ code: 'dsx:certificate:c1', device: 'garage' }))).toMatchObject({ domain: 'economy', status: 'refused' });
   });
 
   it('throws when a route falls back to a namespace with no handler', () => {

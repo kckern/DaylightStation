@@ -13,7 +13,7 @@
  * to the household's, labelled "Usually at this time".
  */
 import { timeOfDayGroups, assembleSuggestions } from "../domain/mediaSuggestions.mjs";
-
+import { isEphemeralContentId } from "../../../../../__capabilities/playback/server/ephemeral-content.mjs";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 // A build whose catalog lookups ran out of time is kept only this long, so
@@ -165,9 +165,11 @@ export class MediaSuggestionsService {
   async #ledgerRows() {
     if (!this.#ledger?.plays) return [];
     try {
-      return await this.#ledger.plays({
+      const rows = await this.#ledger.plays({
         from: new Date(this.#clock.now() - LEDGER_DAYS * DAY_MS).toISOString(), limit: 100000, nowEpoch: this.#clock.now(),
       });
+      // A shared video is never a habit: kept out here too, whatever the ledger holds.
+      return rows.filter((row) => !isEphemeralContentId(row?.contentId));
     } catch (error) {
       this.#logger.warn?.('media.suggestions.ledger_read_failed', { error: error.message });
       return [];
@@ -176,7 +178,7 @@ export class MediaSuggestionsService {
 
   async #favourites(householdId) {
     const { items } = await this.#memory.listFavourites(householdId);
-    return (items || []).slice(0, CANDIDATES_PER_ROW).map((f) => ({
+    return (items || []).filter((f) => !isEphemeralContentId(f?.id)).slice(0, CANDIDATES_PER_ROW).map((f) => ({
       id: f.id, kind: f.kind ?? 'item', type: f.type ?? null, title: f.title ?? null, thumbnail: f.thumbnail ?? null,
     }));
   }

@@ -222,7 +222,8 @@ A few components appear across many modes because they are the kiosk's visual vo
   voice or step turns ivory; green is kept for Hear it. Hold the chip for 550ms to open
   adult-only **Piano maintenance**, laid out by what a grown-up is doing: a health card
   (verdict, Keys / Sound / Bridge, Repair connection at its foot) with Record feedback
-  under it; **Check the sound** (Play test note, Stop stuck notes); **Tools**, each of
+  under it (children find the hold too: each recording is reviewed on its content and a
+  silly one pauses the recorder, see `__docs/reference/core/feedback-recorder.md`); **Check the sound** (Play test note, Stop stuck notes); **Tools**, each of
   which opens its own view in place of the page (Bluetooth pairing, Diagnostics, Click
   timing — one entry each in the `TOOLS` registry in `OperatorDrawer.jsx`, where Patch
   finder slots in); and a power strip along the bottom for Turn off display, Restart

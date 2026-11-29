@@ -99,6 +99,10 @@ export const useNativeAudioBridge = (config = {}) => {
     const sampleRate = format.sampleRate || 48000;
     const ctx = new AudioContext({ sampleRate });
     ctxRef.current = ctx;
+    // Building the graph awaits several times. If cleanup() ran meanwhile
+    // (disable, unmount, a dropped socket) it closed this context and nulled
+    // the ref; finishing would publish a dead stream as 'connected'.
+    const stale = () => ctxRef.current !== ctx;
 
     // Ensure context is running (Android WebView may suspend it)
     if (ctx.state === 'suspended') {
@@ -219,6 +223,7 @@ registerProcessor('bridge-processor', BridgeProcessor);`;
     } finally {
       URL.revokeObjectURL(blobUrl);
     }
+    if (stale()) return;
 
     const workletNode = new AudioWorkletNode(ctx, 'bridge-processor');
 
@@ -515,6 +520,7 @@ registerProcessor('bridge-processor', BridgeProcessor);`;
           },
         };
 
+        if (stale()) { aecState.destroy(); return; }
         aecRef.current = aecState;
         logger().info('bridge-aec-status', {
           status: 'ready', frameSize, filterLength,
@@ -624,6 +630,8 @@ registerProcessor('bridge-processor', BridgeProcessor);`;
     };
 
     ws.onmessage = async (event) => {
+      // A socket this hook already replaced or closed speaks for nothing.
+      if (wsRef.current !== ws) return;
       // First text message is the format header
       if (!headerReceived && typeof event.data === 'string') {
         headerReceived = true;
@@ -683,6 +691,11 @@ registerProcessor('bridge-processor', BridgeProcessor);`;
     };
 
     ws.onclose = (event) => {
+      // close() fires this event asynchronously. When it is the hook's own
+      // close (cleanup on unmount, disable or URL change) the socket is no
+      // longer current: tearing down here would close the replacement
+      // connection, and scheduling a retry would reconnect after unmount.
+      if (wsRef.current !== ws) return;
       logger().info('bridge-ws-close', { code: event.code, reason: event.reason });
       cleanup();
 

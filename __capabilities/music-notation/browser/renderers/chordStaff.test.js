@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi } from 'vitest';
 import { Stroke } from 'vexflow';
 import { midiToVexKey, renderChordStaff, computeChordStaffLayout, chordStaffWindow } from "./chordStaff.js";

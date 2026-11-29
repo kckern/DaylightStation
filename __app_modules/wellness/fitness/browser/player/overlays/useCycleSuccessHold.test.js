@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * useCycleSuccessHold — keep the cycle overlay visible briefly on success (§5A).
  *

@@ -6,12 +6,12 @@
  * Checked-in content and registry fixtures keep this integrated test hermetic.
  */
 
-import { jest } from '@jest/globals';
+import { vi } from 'vitest';
 import express from 'express';
 import path from 'node:path';
 import request from 'supertest';
 
-jest.unstable_mockModule('music-metadata', () => ({ parseFile: jest.fn() }));
+vi.doMock('music-metadata', () => ({ parseFile: vi.fn() }));
 
 import {
   loadTestData,

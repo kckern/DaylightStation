@@ -133,11 +133,31 @@ rule. Gems are never taken. See
 
 ## The makeup sheet
 
-Makeup work stays off today's agenda except for **one** small card. When
-something earlier this week is still recoverable, the printed agenda carries a
-single card reading, for example, `Makeup work: Mon Math, Wed English. Due
-Saturday night.` above a QR labelled `Scan to print your makeup sheet`, with a
-panel code when self-service is on.
+Makeup work stays off today's lessons. When something earlier this week is
+still recoverable, the printed agenda carries **one** makeup list and **one**
+QR under today's work:
+
+```
+MAKEUP WORK · 10 TO DO · DUE TONIGHT
+  [icon] MATH                MON TUE
+  [icon] ENGLISH                 MON
+  …
+[QR] Scan to print your 6 makeup cards     831692
+```
+
+- **The list** (`makeupListBlock` in `domain/documents/receipts.mjs`) has one
+  row per subject: its shelf icon, its name, and the missed days on the right,
+  in the order each subject was first missed. That is the same grouping the
+  sheet uses. The head counts what is owed and names the deadline. It says
+  `due tonight` when the agenda prints on the deadline day in the household
+  timezone, otherwise `due <weekday> night`. It is a `done_summary` block with
+  `mark: 'none'` (no tick) and each entry's `aside` holding the days. Until
+  2026-11-28 it was a single comma-separated sentence (`Makeup work: Mon Math,
+  Wed English. Due Saturday night.`), which printed a full week as a six-line
+  wall of text.
+- **The QR** is labelled with what it prints: `Scan to print your makeup card`
+  for one subject, `Scan to print your N makeup cards` for more, with a panel
+  code when self-service is on.
 
 - **Token.** `makeup_print`, keyed only to the learner
   (`BuildAgenda`, `domain/sessions/tokens.mjs`). It lives until the deadline

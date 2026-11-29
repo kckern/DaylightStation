@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+// @vitest-environment node
+import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { ContentQueryService } from "../../../../../__capabilities/content-catalog/server/application/ContentQueryService.mjs";
 
@@ -19,6 +20,9 @@ function serviceWithAnsweredAndPending({ result = { items: [] }, answeredCapabil
     sourcesFor: () => ['empty', 'slow'],
     searchCapabilities: (source) => ({ canonical: source === 'empty' ? answeredCapabilities : ['text'], specific: [] }),
     queryMappings: () => ({}),
+    // 'arrival' is free text, not a direct content reference.
+    parseDirectReference: () => null,
+    parseDirectReferences: () => [],
     search: (source) => (source === 'empty' ? Promise.resolve(result) : hanging),
   };
   return {

@@ -1,25 +1,25 @@
 // tests/unit/suite/api/auth.test.mjs
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { createAuthRouter } from '#api/v1/routers/auth.mjs';
 
 describe('Auth Router', () => {
   it('creates a router with required dependencies', () => {
     const mockAuthService = {
-      needsSetup: jest.fn(),
-      setup: jest.fn(),
-      login: jest.fn(),
-      generateInvite: jest.fn(),
-      resolveInviteToken: jest.fn(),
-      acceptInvite: jest.fn(),
-      getAuthConfig: jest.fn()
+      needsSetup: vi.fn(),
+      setup: vi.fn(),
+      login: vi.fn(),
+      generateInvite: vi.fn(),
+      resolveInviteToken: vi.fn(),
+      acceptInvite: vi.fn(),
+      getAuthConfig: vi.fn()
     };
 
     const router = createAuthRouter({
       authService: mockAuthService,
       jwtSecret: 'test-secret',
       jwtConfig: { issuer: 'daylight-station', expiry: '10y', algorithm: 'HS256' },
-      authPublicContext: { get: jest.fn() },
-      logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
+      authPublicContext: { get: vi.fn() },
+      logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }
     });
 
     expect(router).toBeDefined();
@@ -35,12 +35,12 @@ describe('POST /auth/token with a session store', () => {
     const jwt = (await import('jsonwebtoken')).default;
     const user = { username: 'kckern', householdId: 'default', roles: [] };
     const router = createAuthRouter({
-      authService: { needsSetup: jest.fn(), login: jest.fn(async () => user), getAuthConfig: jest.fn() },
+      authService: { needsSetup: vi.fn(), login: vi.fn(async () => user), getAuthConfig: vi.fn() },
       jwtSecret: 'test-secret',
       jwtConfig: { issuer: 'daylight-station', expiry: '10y', algorithm: 'HS256' },
-      authPublicContext: { get: jest.fn() },
-      sessionStore: { create: jest.fn(() => ({ id: 'sid-1' })), revoke: jest.fn(), list: jest.fn(() => []) },
-      logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
+      authPublicContext: { get: vi.fn() },
+      sessionStore: { create: vi.fn(() => ({ id: 'sid-1' })), revoke: vi.fn(), list: vi.fn(() => []) },
+      logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     });
     const app = express().use(express.json()).use('/auth', router);
     const res = await request(app).post('/auth/token').send({ username: 'kckern', password: 'pw' });

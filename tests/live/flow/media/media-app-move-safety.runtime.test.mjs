@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { openPlayOn, pressStop, stopHere } from './lib/playerBar.mjs';
+import { playResultHere } from './lib/search.mjs';
 
 test.use({ viewport: { width: 1440, height: 900 }, trace: 'retain-on-failure', actionTimeout: 10000 });
 test.setTimeout(90000);
@@ -32,7 +34,7 @@ async function findArrivalOption(page) {
   // the movie deterministically before it opens Detail's CastButton.
   const option = page.getByRole('option')
     .filter({ hasText: ARRIVAL })
-    .filter({ hasText: 'Movie' });
+    .filter({ hasText: 'Film' });
   await expect(option).toHaveCount(1, { timeout: 15000 });
   const testId = await option.getAttribute('data-testid');
   const contentId = testId?.replace(/^combobox-option-/, '');
@@ -40,8 +42,19 @@ async function findArrivalOption(page) {
   return { option, contentId };
 }
 
+// The hand-off picker (calm picker): one "Stop it here" switch says Move (on) or
+// Keep playing here too (off); a tap on a screen sends at once.
+async function setStopHere(picker, on) {
+  const stop = picker.getByRole('switch', { name: 'Stop it here' });
+  await expect(stop).toBeAttached();
+  if ((await stop.isChecked()) !== on) await picker.locator('label', { hasText: 'Stop it here' }).click();
+  if (on) await expect(stop).toBeChecked(); else await expect(stop).not.toBeChecked();
+}
+
 async function selectFirstDevice(picker) {
-  const device = picker.locator('[data-testid^="picker-device-"]').first();
+  // The first IDLE screen: a busy one asks before sending, and the picker leads
+  // with what is on now (an earlier journey may have left a screen playing).
+  const device = picker.locator('[data-testid^="picker-device-"]').filter({ hasNotText: /Playing|Paused|Starting/ }).first();
   await expect(device).toBeVisible();
   await device.click();
 }
@@ -64,11 +77,7 @@ test.describe('Media M0 Move safety', () => {
     // Stop path; never manipulate controller/store state directly.
     if (page.isClosed()) return;
     if (await page.getByRole('listbox').isVisible().catch(() => false)) await page.keyboard.press('Escape');
-    const expandedStop = page.getByTestId('np-stop');
-    const stop = await expandedStop.isVisible().catch(() => false)
-      ? expandedStop
-      : page.getByTestId('mini-stop');
-    if (await stop.isVisible().catch(() => false)) await stop.click();
+    await stopHere(page);
   });
 
   test('idle Arrival offers no Move, and the tile tap sends it (device call guarded)', async ({ page }) => {
@@ -95,7 +104,7 @@ test.describe('Media M0 Move safety', () => {
     await page.goto('/media');
 
     const { option } = await findArrivalOption(page);
-    await option.click();
+    await playResultHere(page, option); // a row only opens the info view; PLAY plays
     await expect(page.getByTestId('mini-player-open-nowplaying')).toBeVisible({ timeout: 30000 });
     await page.getByTestId('mini-player-open-nowplaying').click();
     await expect(page.getByTestId('now-playing-view')).toBeVisible();
@@ -115,12 +124,11 @@ test.describe('Media M0 Move safety', () => {
     expect(nativeNode, 'a real media element is required for continuity proof').toBeTruthy();
     const timeBeforePicker = await media.evaluate((node) => node.currentTime);
 
-    const handoffPicker = page.getByTestId('handoff-section').getByTestId('dispatch-target-picker');
+    const handoffPicker = (await openPlayOn(page)).getByTestId('dispatch-target-picker');
     await expect(handoffPicker).toBeVisible();
+    // Move (Stop it here on), then a tap on the screen sends.
+    await setStopHere(handoffPicker, true);
     await selectFirstDevice(handoffPicker);
-    await expect(handoffPicker.getByTestId('picker-mode-transfer')).toBeEnabled();
-    await expect(handoffPicker.getByTestId('picker-mode-fork')).toHaveText(/Keep playing here too/i);
-    await handoffPicker.getByTestId('picker-submit').click();
     await expect(handoffPicker.getByTestId('picker-dispatch-failed'))
       .toHaveText(/Playback here was kept/i);
 
@@ -137,12 +145,15 @@ test.describe('Media M0 Move safety', () => {
     ).toBeGreaterThan(timeBeforePicker + 0.25);
     expect(deviceAttempts.some(({ path }) => /\/session\/handoff$/.test(path))).toBe(true);
 
-    // Stop intentionally retains the queue. Assert the existing contract:
+    // Close the Play on… picker (it stays open to say what happened), then Stop.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('handoff-section')).toHaveCount(0);
+    // Now Playing's Stop intentionally retains the queue. Assert the existing contract:
     // native media is paused/ended and the retained queue remains reachable.
-    await page.getByTestId('np-stop').click();
+    await pressStop(page);
     await expect.poll(() => page.locator('video, audio')
       .evaluateAll((nodes) => nodes.every((node) => node.paused || node.ended))).toBe(true);
-    await expect(page.getByTestId('mini-player-open-nowplaying')).toBeVisible();
+    await expect(page.getByTestId('now-playing-title')).toContainText('Ready to play');
   });
 
   test('paused Arrival moves at the same paused native position before the unchanged source stops', async ({ page, context }) => {
@@ -170,7 +181,7 @@ test.describe('Media M0 Move safety', () => {
 
       await page.goto('/media');
       const { option } = await findArrivalOption(page);
-      await option.click();
+      await playResultHere(page, option); // a row only opens the info view; PLAY plays
       await expect(page.getByTestId('mini-player-open-nowplaying')).toBeVisible({ timeout: 30000 });
       await page.getByTestId('mini-player-open-nowplaying').click();
 
@@ -183,10 +194,12 @@ test.describe('Media M0 Move safety', () => {
       await expect.poll(() => sourceNative.evaluate(node => node.paused && !node.seeking)).toBe(true);
       const pausedAt = await sourceNative.evaluate(node => node.currentTime);
 
-      const picker = page.getByTestId('handoff-section').getByTestId('dispatch-target-picker');
+      const picker = (await openPlayOn(page)).getByTestId('dispatch-target-picker');
+      // Move (Stop it here on); the screen is busy, so its row asks "Replace …?" first.
+      await setStopHere(picker, true);
       await picker.getByTestId('picker-device-acceptance-media').click();
-      await picker.getByTestId('picker-mode-transfer').click();
-      await picker.getByTestId('picker-submit').click();
+      const replace = picker.getByTestId('picker-replace-acceptance-media');
+      if (await replace.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) await replace.click();
 
       const receiverNative = receiver.locator('.video-player video');
       await expect(receiverNative).toHaveCount(1, { timeout: 30000 });

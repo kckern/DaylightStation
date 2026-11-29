@@ -4,6 +4,8 @@ import { markFirstUseDone } from './lib/firstUse.mjs';
 test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 import { revealBrowseRow } from '../../../_lib/mediaBrowseScroll.mjs';
 import { resetHouseholdAt } from './lib/household.mjs';
+import { aimAt, aimHere } from './lib/aim.mjs';
+import { answerSpotChooser } from './lib/search.mjs';
 test.beforeEach(async ({ request, baseURL }) => { await resetHouseholdAt(request, baseURL); });
 
 // FIND.1b's result-row More → Play Now journey already proves Search locally
@@ -23,17 +25,21 @@ const entries = [
     await page.getByTestId('browse-open-plex:library/sections/6/all').click();
     const content = await revealBrowseRow(page, 'browse-row-plex:55854');
     await expect(content).toBeVisible({ timeout: 30000 });
-    return { content, action: page.getByTestId('result-play-now-plex:55854') };
+    // Arrival is on the receiver, so its row reads "On Acceptance receiver"
+    // (pause/resume) instead of ▶; Play Now is in the row's ⋯ menu.
+    await page.getByTestId('result-more-plex:55854').click();
+    return { content, action: page.getByTestId('result-action-playNow-plex:55854') };
   }],
   ['Detail', async (page, nav) => {
     await page.getByTestId(nav('browse')).click();
     await page.getByTestId('browse-open-plex:').click();
     await page.getByTestId('browse-open-plex:library/sections/6/all').click();
     await revealBrowseRow(page, 'browse-row-plex:55854');
-    await page.getByTestId('browse-detail-plex:55854').click();
+    await page.getByTestId('browse-open-plex:55854').click();
     const content = page.getByTestId('detail-view');
     await expect(content).toBeVisible({ timeout: 30000 });
-    return { content, action: page.getByTestId('detail-play-now') };
+    // On a screen already: PLAY is "Start over on <screen>"; Play here plays it here.
+    return { content, action: page.getByTestId('detail-play-here') };
   }],
   ['Home Recents', async (page, nav) => {
     // Home's Recent is the household's list (GET /api/v1/media/household/recent),
@@ -44,7 +50,10 @@ const entries = [
     await page.getByTestId(nav('home')).click();
     const content = page.getByTestId('home-tile-recent-plex:55854');
     await expect(content).toBeVisible({ timeout: 10000 });
-    return { content, action: page.getByTestId('home-tile-recent-plex:55854-picture') };
+    // Arrival is on the receiver, so the tile's disc pauses it there; a fresh
+    // start is the tile's ⋯ Play Now (a tap on its picture opens the info view).
+    await content.getByRole('button', { name: /More actions for/ }).click();
+    return { content, action: page.getByTestId('home-tile-recent-plex:55854-verb-playNow') };
   }],
 ];
 
@@ -95,33 +104,22 @@ function arrivalResult(page, phone) {
 async function setReceiverAim(page, phone) {
   if (phone) {
     const searchSurface = page.getByTestId('search-mode');
-    await searchSurface.getByTestId('destination-line').click();
-    await expect(page.getByTestId('destination-sheet')).toBeVisible();
-    await page.getByTestId('picker-device-acceptance-media').click();
-    await page.getByTestId('picker-submit').click();
-    await expect(searchSurface.getByTestId('destination-line-name')).toHaveText(/^Playing on Acceptance receiver/);
+    await aimAt(page, 'acceptance-media');
+    await expect(searchSurface.getByTestId('search-destination-chip')).toHaveText(/Acceptance receiver/);
     return;
   }
-  await page.getByTestId('cast-target-chip').click();
-  await page.getByTestId('cast-target-checkbox-acceptance-media').check();
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('cast-popover')).toBeHidden();
+  await aimAt(page, 'acceptance-media');
 }
 async function setLocalAim(page, phone) {
   if (phone) {
     await page.getByTestId('media-search-launcher').click();
     const searchSurface = page.getByTestId('search-mode');
     await expect(searchSurface).toBeVisible();
-    await searchSurface.getByTestId('destination-line').click();
-    await expect(page.getByTestId('destination-sheet')).toBeVisible();
-    await page.getByTestId('picker-this-device').click();
-    await expect(searchSurface.getByTestId('destination-line-name')).toHaveText(/^Playing on This device/);
+    await aimHere(page);
+    await expect(searchSurface.getByTestId('search-destination-chip')).toHaveText(/This device/);
     return closeSearch(page, true);
   }
-  await page.getByTestId('cast-target-chip').click();
-  await page.getByTestId('cast-target-checkbox-acceptance-media').uncheck();
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('cast-popover')).toBeHidden();
+  await aimHere(page);
 }
 
 async function prepare({ context, sender, phone }) {
@@ -146,15 +144,22 @@ async function prepare({ context, sender, phone }) {
   }), { timeout: 30000 }).toBe(true);
 
   // A native local play records the actual Recents source; no localStorage seed.
+  // A row's ▶ is PLAY (selecting the row only opens its info view); a fresh
+  // browser has no destination yet, so This device is chosen first.
   const search = await openSearch(sender, phone);
+  await aimHere(sender);
   await search.fill('arrival');
-  await arrivalResult(sender, phone).click();
+  await expect(arrivalResult(sender, phone)).toBeVisible({ timeout: 30000 });
+  await sender.getByTestId('result-play-all-plex:55854').click();
+  await answerSpotChooser(sender);
   const localVideo = sender.locator('.video-player video');
   await expect(localVideo).toBeVisible({ timeout: 60000 });
   await expect.poll(() => localVideo.evaluate(v => v.readyState >= 2 && !v.paused && v.currentTime > 0), { timeout: 30000 }).toBe(true);
   await setReceiverAim(sender, phone);
   await search.fill('arrival');
-  await arrivalResult(sender, phone).click();
+  await expect(arrivalResult(sender, phone)).toBeVisible({ timeout: 30000 });
+  await sender.getByTestId('result-play-all-plex:55854').click();
+  await answerSpotChooser(sender);
   await expect.poll(() => loads.length, { timeout: 10000 }).toBe(1);
   const native = receiver.locator('.video-player video');
   await expect(native).toBeVisible({ timeout: 60000 });
@@ -177,8 +182,9 @@ for (const [name, viewport, phone] of viewports) {
       await sender.setViewportSize(viewport);
       const { receiver, loads, transports, localPlays, localVideo } = await prepare({ context, sender, phone });
       try {
-        const { action, content } = await open(sender, area => `${phone ? 'app-tab' : 'app-nav'}-${area}`);
+        // This device first: an entry may leave its ⋯ menu open on the verb.
         await setLocalAim(sender, phone);
+        const { action, content } = await open(sender, area => `${phone ? 'app-tab' : 'app-nav'}-${area}`);
         await expect(content).toBeVisible();
         const route = sender.url();
         const before = receiverSnapshot(await receiverState(sender));
@@ -194,6 +200,7 @@ for (const [name, viewport, phone] of viewports) {
         expect(transports).toHaveLength(transportCount);
 
         await action.click();
+        await answerSpotChooser(sender);
         await expect.poll(() => localPlays.length, { timeout: 30000 }).toBe(localPlayCount + 1);
         const newLocalPlay = localPlays.at(-1);
         expect(newLocalPlay?.session).toBeTruthy();

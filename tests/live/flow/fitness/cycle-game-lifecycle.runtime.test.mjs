@@ -5,7 +5,7 @@
 import { test, expect } from '@playwright/test';
 import { FRONTEND_URL } from '#fixtures/runtime/urls.mjs';
 import { setRpm, setHR, getEquipment, setEquipmentRider, launchCycleGame } from '#testlib/FitnessSimHelper.mjs';
-import { readCycleGameEvents, hasEvent, lastEvent } from '#testlib/cycleGameLog.mjs';
+import { readCycleGameEvents, eventTime, waitForCycleEvent, lacksEvent } from '#testlib/cycleGameLog.mjs';
 import { getCycleTestBikes } from '../../../_lib/fitnessTestBikes.mjs';
 
 const [{ id: BIKE }, { id: BIKE2 } = {}] = getCycleTestBikes(); // from the household fitness config
@@ -55,6 +55,7 @@ test.describe('Cycle game lifecycle (simulator-driven)', () => {
   test.setTimeout(300000);
 
   test('distance race: assign riders, race to goal, results + record saved', async ({ page }) => {
+    const since = Date.now(); // only this run's log events count
     await boot(page);
     const eq = await getEquipment(page);
     const rider1 = eq.find((e) => e.equipmentId === BIKE).eligibleUsers[0];
@@ -79,21 +80,20 @@ test.describe('Cycle game lifecycle (simulator-driven)', () => {
       await setRpm(page, BIKE, 100);
       await setRpm(page, BIKE2, 100);
       if (await page.getByTestId('race-results').isVisible().catch(() => false)) break;
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: 1 Hz simulated cadence feed
     }
 
     await expect(page.getByTestId('race-results')).toBeVisible({ timeout: 60000 });
 
-    // logs: started, finished, saved
-    await page.waitForTimeout(1500); // allow log flush
-    const events = readCycleGameEvents();
-    expect(hasEvent(events, 'cycle_game.race_started')).toBe(true);
-    expect(hasEvent(events, 'cycle_game.race_finished')).toBe(true);
-    const saved = lastEvent(events, 'cycle_game.race_saved');
+    // logs: started, finished, saved (polled: the log reaches disk a moment later)
+    await waitForCycleEvent('cycle_game.race_started', undefined, { since });
+    await waitForCycleEvent('cycle_game.race_finished', undefined, { since });
+    const saved = await waitForCycleEvent('cycle_game.race_saved', undefined, { since });
     expect(saved?.data?.ok).toBe(true);
   });
 
   test('parked: an idle rider is parked (never eliminated) and the race still completes', async ({ page }) => {
+    const since = Date.now(); // only this run's log events count
     await boot(page);
     const eq = await getEquipment(page);
     const rider1 = eq.find((e) => e.equipmentId === BIKE).eligibleUsers[0];
@@ -112,19 +112,18 @@ test.describe('Cycle game lifecycle (simulator-driven)', () => {
       await setRpm(page, BIKE, 100);
       await setRpm(page, BIKE2, 0);
       if (await page.getByTestId('race-results').isVisible().catch(() => false)) break;
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: 1 Hz simulated cadence feed
     }
     await expect(page.getByTestId('race-results')).toBeVisible({ timeout: 90000 });
-    await page.waitForTimeout(1500);
-    const events = readCycleGameEvents();
-    expect(hasEvent(events, 'cycle_game.rider_parked')).toBe(true);
-    expect(hasEvent(events, 'cycle_game.rider_dnf')).toBe(false);
-    expect(hasEvent(events, 'cycle_game.race_finished')).toBe(true);
+    await waitForCycleEvent('cycle_game.rider_parked', undefined, { since });
+    await waitForCycleEvent('cycle_game.race_finished', undefined, { since });
+    expect(lacksEvent(readCycleGameEvents(), 'cycle_game.rider_dnf', (e) => eventTime(e) >= since)).toBe(true);
     await expect(page.getByTestId('race-results')).not.toContainText('DNF');
     await expect(page.getByTestId('race-results')).toContainText('Stopped at');
   });
 
   test('time race: clock counts down, finishes at cap, results show distance + saved', async ({ page }) => {
+    const since = Date.now(); // only this run's log events count
     await boot(page);
     const eq = await getEquipment(page);
     const rider1 = eq.find((e) => e.equipmentId === BIKE).eligibleUsers[0];
@@ -142,7 +141,7 @@ test.describe('Cycle game lifecycle (simulator-driven)', () => {
     await expect(page.getByTestId('cycle-race-screen')).toBeVisible({ timeout: 20000 });
 
     // capture the clock early — for a time race it must count DOWN toward 0
-    await page.waitForTimeout(2000);
+    await expect(page.getByTestId('race-clock')).toBeVisible({ timeout: 10000 });
     const firstClock = await page.getByTestId('race-clock').textContent();
     const toSeconds = (mmss) => {
       const [m, s] = String(mmss || '0:0').split(':').map((n) => parseInt(n, 10) || 0);
@@ -159,18 +158,16 @@ test.describe('Cycle game lifecycle (simulator-driven)', () => {
       await setRpm(page, BIKE2, 100);
       const nowClock = await page.getByTestId('race-clock').textContent({ timeout: 1000 }).catch(() => null);
       if (nowClock != null && toSeconds(nowClock) < toSeconds(firstClock)) clockDecreased = true;
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(1000); // deliberate: 1 Hz simulated cadence feed
     }
 
     expect(clockDecreased).toBe(true);
     await expect(page.getByTestId('race-results')).toBeVisible({ timeout: 120000 });
 
-    await page.waitForTimeout(1500);
-    const events = readCycleGameEvents();
-    const started = lastEvent(events, 'cycle_game.race_started');
+    const started = await waitForCycleEvent('cycle_game.race_started', undefined, { since });
     expect(started?.data?.winCondition).toBe('time');
-    expect(hasEvent(events, 'cycle_game.race_finished')).toBe(true);
-    const saved = lastEvent(events, 'cycle_game.race_saved');
+    await waitForCycleEvent('cycle_game.race_finished', undefined, { since });
+    const saved = await waitForCycleEvent('cycle_game.race_saved', undefined, { since });
     expect(saved?.data?.ok).toBe(true);
   });
 });

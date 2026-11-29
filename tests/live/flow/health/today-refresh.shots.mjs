@@ -43,10 +43,12 @@ try {
     const state = await installHealthFixtures(page, { items, foods, budgetBase: 1791, exercise: 231 });
     await page.goto(`${base}/health?date=${date}`);
     await page.getByText('Pancakes', { exact: true }).waitFor();
+    // deliberate: screenshot settle — let artwork and entry transitions finish before the capture
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${out}/${label}-today.png`, fullPage: true });
     // The add line's text stacks under the food names; its list stays meal-wide.
     await page.getByRole('combobox', { name: 'Add to Lunch' }).click();
+    // deliberate: screenshot settle — the add list's open transition has no end signal
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${out}/${label}-add-open.png`, fullPage: true });
     await page.keyboard.press('Escape');
@@ -54,7 +56,7 @@ try {
     if (label === 'desktop') {
       // Hover a row: full-row wash + the preview card above the artwork.
       await page.getByText('Peanut Butter Spread', { exact: true }).hover();
-      await page.waitForTimeout(150);
+      await page.locator('.health-row-preview__card').first().waitFor({ state: 'visible' });
       await page.screenshot({ path: `${out}/desktop-hover.png`, clip: { x: 0, y: 0, width: 1440, height: 700 } });
       // Sweep quickly across rows: there is only ever one card, at the cursor.
       const counts = [];
@@ -73,9 +75,11 @@ try {
       await page.mouse.down();
       await page.mouse.move(from.x + 30, from.y + 20, { steps: 3 });
       await page.mouse.move(dinner.x + 120, dinner.y + 30, { steps: 12 });
+      // deliberate: screenshot settle — let the drag overlay catch up to the pointer
       await page.waitForTimeout(150);
       await page.screenshot({ path: `${out}/desktop-dragging.png`, fullPage: true });
       await page.mouse.up();
+      // deliberate: screenshot settle — drop animation; the PUT count is reported, not required
       await page.waitForTimeout(500);
       await page.screenshot({ path: `${out}/desktop-dropped.png`, fullPage: true });
       const puts = state.requests.filter(r => r.method === 'PUT');
@@ -87,9 +91,11 @@ try {
       await page.mouse.down();
       await page.mouse.move(snacks.x + 20, snacks.y + 20, { steps: 3 });
       await page.mouse.move(dinnerNow.x + 120, dinnerNow.y + 30, { steps: 12 });
+      // deliberate: screenshot settle — let the drag overlay catch up to the pointer
       await page.waitForTimeout(150);
       await page.screenshot({ path: `${out}/desktop-meal-dragging.png`, clip: { x: 320, y: 140, width: 1120, height: 560 } });
       await page.mouse.up();
+      // deliberate: screenshot settle — whole-meal drop animation; the PUTs are reported, not required
       await page.waitForTimeout(600);
       await page.screenshot({ path: `${out}/desktop-meal-dropped.png`, fullPage: true });
       const mealPuts = state.requests.filter(r => r.method === 'PUT').slice(puts.length);

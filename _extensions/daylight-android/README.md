@@ -77,12 +77,23 @@ baked one.
 
 ## Build
 
-Requirements: JDK 11 and the Android SDK (platform 33 and a build-tools release).
+Requirements: JDK 17 and the Android SDK with platform 35 and build-tools 34.0.0.
+The Android Gradle Plugin downloads either one when it is missing and the SDK
+licenses are accepted.
 A device that lists `synth` also needs NDK 26.1.10909125, CMake 3.22.1 and the
 vendored sfizz tree (see "The synth's native build").
 
+The build is the Android Gradle Plugin 8.7.3 on Gradle 8.9 (the wrapper), compileSdk 35,
+Java 11 source and bytecode. Each device's `minSdk` and `targetSdk` come from its device
+file, so compiling against a newer API changes nothing at run time. Kotlin 2.0.21 and its
+Compose compiler, with the Compose BOM 2024.12.01 (Compose 1.7.6, Material 3 1.3.1) and
+activity-compose 1.9.3, are applied only by the modules that apply
+`gradle/compose-lib.gradle` (`shell-kit-compose` and the notifications shell). Every other
+module is plain Java, and a device none of whose capabilities uses them ships no Kotlin
+runtime or Compose. See `__docs/reference/android/design-system.md` ("Compose").
+
 ```bash
-export JAVA_HOME={jdk-11-home}
+export JAVA_HOME={jdk-17-home}
 export ANDROID_HOME={android-sdk}
 export DAYLIGHT_ANDROID_TOKENS={private-tokens-file}
 ```

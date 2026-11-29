@@ -1097,20 +1097,13 @@ export class PersistenceManager {
       return true;
     }
     if (this.isSaveInProgress() && !force) {
-      // DEBUG: Log when save is blocked (throttled)
-      if ((this._debugBlockedCount = (this._debugBlockedCount || 0) + 1) <= 3) {
-        console.error(`🚫 SAVE_BLOCKED [${this._debugBlockedCount}/3]: ${sessionData?.sessionId} - previous save still in progress`);
-      }
-      getLogger().warn('fitness.persistence.save_in_progress');
+      getLogger().warn('fitness.persistence.save_in_progress', { sessionId: sessionData?.sessionId ?? null });
       return false;
     }
 
     const validation = this.validateSessionPayload(sessionData);
     getLogger().debug('fitness.persistence.validation', { validation });
     if (!validation?.ok) {
-      if ((this._debugValidationCount = (this._debugValidationCount || 0) + 1) <= 3) {
-        console.error(`⚠️ VALIDATION_FAIL [${this._debugValidationCount}/3]: ${sessionData?.sessionId}, reason="${validation?.reason}"`, validation);
-      }
       const validationDetail = {
         sessionId: sessionData?.sessionId,
         reason: validation?.reason,
@@ -1383,12 +1376,16 @@ export class PersistenceManager {
     this._lastSaveAt = Date.now();
     this._saveTriggered = true;
 
-    // DEBUG: Log save attempt (throttled: first 5 only)
-    if ((this._debugSaveCount = (this._debugSaveCount || 0) + 1) <= 5) {
-      const tickCount = persistSessionData.timeline?.timebase?.tickCount || 0;
-      const seriesCount = Object.keys(persistSessionData.timeline?.series || {}).length;
-      console.error(`📤 SESSION_SAVE [${this._debugSaveCount}/5]: ${persistSessionData.session?.id}, ticks=${tickCount}, series=${seriesCount}`);
-    }
+    // What this save carried, for its success and failure lines (these were
+    // raw console.error strings — "📤 SESSION_SAVE", "❌ SESSION_SAVE_FAILED" —
+    // until 2026-11-28, so a failed save could not be filtered by session).
+    const saveFields = {
+      sessionId: persistSessionData.session?.id ?? sessionData?.sessionId ?? null,
+      ticks: persistSessionData.timeline?.timebase?.tickCount || 0,
+      series: Object.keys(persistSessionData.timeline?.series || {}).length,
+      revision: (this._successfulSaveRevision || 0) + 1,
+    };
+    const saveStartedAt = Date.now();
 
     this._lastSavePromise = this._enrichMissingPlexMetadata(persistSessionData.timeline?.events)
       .then(() => {
@@ -1405,15 +1402,15 @@ export class PersistenceManager {
         this.markSaveSucceeded(sessionData.sessionId);
         this._successfulSaveRevision = (this._successfulSaveRevision || 0) + 1;
         this._lastSuccessfulSaveAt = Date.now();
-        // DEBUG: Log success (throttled)
-        if ((this._debugSaveSuccessCount = (this._debugSaveSuccessCount || 0) + 1) <= 3) {
-          console.error(`✅ SESSION_SAVED [${this._debugSaveSuccessCount}/3]: ${persistSessionData.session?.id}`);
-        }
+        // Autosaves repeat through a session: debug, except the first.
+        getLogger()[saveFields.revision === 1 ? 'info' : 'debug']('fitness.persistence.saved', {
+          ...saveFields, elapsedMs: Date.now() - saveStartedAt,
+        });
       })
       .catch(err => {
-        // DEBUG: Always log failures (these are critical)
-        console.error(`❌ SESSION_SAVE_FAILED: ${persistSessionData.session?.id}`, err?.message || err);
-        getLogger().error('fitness.persistence.failed', { error: err.message });
+        getLogger().error('fitness.persistence.failed', {
+          ...saveFields, elapsedMs: Date.now() - saveStartedAt, error: err?.message || String(err),
+        });
       })
       .finally(() => {
         this._saveTriggered = false;

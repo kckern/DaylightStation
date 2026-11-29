@@ -18,6 +18,7 @@ import { Player as Player } from "../../../../../__app_modules/media/media/brows
 import CameraOverlay from "../../../../../__app_modules/household/camera/browser/overlay.mjs";
 import { MusicBehindLayer } from "../../../../../__capabilities/playback/browser/music-behind.mjs";
 import { requestRestore } from './ScreenSessionControlsHost.jsx';
+import { swapShareToFile } from './shareFileSwap.js';
 import getLogger from '../../../lib/logging/Logger.js';
 import './ScreenPlayerFeatures.css';
 
@@ -183,9 +184,11 @@ export function ScreenPlayerFeaturesHost({ features, source }) {
       bus.subscribe('media:queue', supersede('media:queue')),
       bus.subscribe('media:queue-op', supersede('media:queue-op')),
       bus.subscribe('media:adopt-snapshot', supersede('media:adopt-snapshot')),
+      // A quickstart share's file is ready: the intro asks this screen to swap the stream for it (answer in `request.result`).
+      bus.subscribe('media:share-file-ready', (request) => { if (request && typeof request === 'object') request.result = swapShareToFile({ source, jobId: request.jobId, contentId: request.contentId ?? null }); }),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [features]);
+  }, [features, source]);
 
   useEffect(() => {
     if (!music) return undefined;

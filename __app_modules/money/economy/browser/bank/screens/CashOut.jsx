@@ -1,0 +1,66 @@
+/**
+ * Cash out: turn earned coins into a printed certificate a parent pays in
+ * real money. The quote says how many dollars and how many coins can go
+ * (only earned coins cash out). Certificates not yet paid are listed.
+ */
+import { useEffect, useState } from 'react';
+import { Button } from '@/lib/ui/Button.jsx';
+import { marketApi } from '../../market/marketApi.js';
+import { Amount, Empty, ScreenHead, Stepper } from '../components.jsx';
+import { amountText, currencyName, dayText, usdText, wholeCoins } from '../bankFormat.js';
+
+export default function CashOut({ bank, person, confirm, onBack }) {
+  const [want, setCoins] = useState(1);
+  const [quote, setQuote] = useState(null);
+  const [error, setError] = useState(null);
+  const max = quote ? wholeCoins(quote.eligible) : 0;
+  // The smallest cash-out the bank allows (min_usd at today's rate), so the
+  // stepper never offers an amount that will be refused.
+  const minCoins = Math.max(1, quote?.minCoins ?? 1);
+  const coins = Math.max(minCoins, Math.min(want, Math.max(minCoins, max)));
+
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(async () => {
+      const r = await marketApi.cashOutQuote(person, coins);
+      if (!live) return;
+      if (r.ok) { setQuote(r.value); setError(null); } else setError(r.message);
+    }, quote ? 300 : 0);
+    return () => { live = false; clearTimeout(t); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [person, coins]);
+
+  const cur = quote?.currency || 'gold';
+  const go = () => confirm({
+    request: { owner: person, action: 'cash-out', details: { coins } },
+    title: `Cash out ${amountText(bank, cur, coins)}?`,
+    lines: [`You get a certificate for ${usdText(quote.usd)}. Give it to a grown-up to get the money.`],
+    confirmLabel: 'Yes, print it',
+    renderResult: (r) => <p className="bank-sheet__line">Your certificate{r?.certificate?.usd != null ? ` for ${usdText(r.certificate.usd)}` : ''} is printing. Take it from the printer.</p>,
+  });
+
+  const certs = (bank.instruments || []).filter((i) => i.kind === 'certificate');
+  return (
+    <div className="bank-screen">
+      <ScreenHead title="Cash out" onBack={onBack} />
+      {error && <p className="bank-preview is-refused" role="status">{error}</p>}
+      {quote && (max < 1 ? <Empty>You have no earned {currencyName(bank, cur).toLowerCase()} to cash out yet.</Empty>
+        : max < minCoins ? <Empty>You need at least {minCoins} earned {currencyName(bank, cur).toLowerCase()} to cash out.</Empty> : (
+        <article className="bank-card">
+          <p className="bank-card__label">You can cash out up to <Amount currency={cur} n={max} name={currencyName(bank, cur)} /></p>
+          <Stepper label="Coins to cash out" value={coins} min={minCoins} max={max} onChange={setCoins} />
+          <p className="bank-preview" role="status">That is {usdText(quote.usd)}.</p>
+          <Button variant="primary" className="bank-big" disabled={quote.coins !== coins} onClick={go}>Cash out</Button>
+        </article>
+      ))}
+      {certs.length > 0 && (
+        <>
+          <h3 className="bank-ask">Certificates waiting to be paid</h3>
+          <ul className="bank-list">
+            {certs.map((c) => <li key={c.id}>{c.title || 'Certificate'}: {usdText(c.amount?.usd)}{c.expiresAt ? ` · use by ${dayText(c.expiresAt)}` : ''}</li>)}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}

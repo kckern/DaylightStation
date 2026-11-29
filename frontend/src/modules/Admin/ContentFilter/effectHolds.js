@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import { effectChip } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { effectButton, plays } from './reviewScope.js';
 
@@ -102,8 +102,10 @@ export function useEffectHolds(raw, { rk, logger, gen = () => 0, now = () => Dat
     notes.current = rest; bump();
   }, []);
 
-  // Settle holds against what the server sends.
-  useEffect(() => {
+  // Settle holds against what the server sends. A layout effect: the render that drops a settled
+  // hold must follow in the same commit. As a passive effect the card stayed held for a task after
+  // the data that settled it arrived, and an A pressed in that gap was refused as "effect saving".
+  useLayoutEffect(() => {
     if (!raw || !Array.isArray(raw.rows)) return;
     const fresh = !raw.audit || raw.audit.fresh !== false;
     let changed = false;

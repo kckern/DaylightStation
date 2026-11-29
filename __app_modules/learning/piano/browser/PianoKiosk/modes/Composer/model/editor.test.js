@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect } from 'vitest';
 import { initEditor, replacePitch, serializeFromEditor, insertNote, insertRest, deleteNote, deleteBeforeCaret, setDuration, toggleDot, toggleTriplet, toggleTie, nudgePitch, midiToPitch, moveCaret, select, setAttribute, findNoteByTag }  from './editor.js';
 import { makeEmptyScore } from './score.js';

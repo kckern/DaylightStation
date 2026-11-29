@@ -717,7 +717,16 @@ export function finalizeAssessmentAttempt(attempt, { status = 'completed' } = {}
   const usedWeight = criteriaNames.reduce((sum, name) => sum + Math.max(0, rubricWeights[name] || 0), 0) || 1;
   const score = criteriaNames.reduce((sum, name) => sum + criteria[name] * Math.max(0, rubricWeights[name] || 0), 0) / usedWeight;
   const thresholds = attempt.requirement?.rubric?.criteria || {};
-  const failedCriteria = Object.entries(thresholds).filter(([name, value]) => !Number.isFinite(criteria[name]) || criteria[name] < value).map(([name]) => name);
+  let failedCriteria = Object.entries(thresholds).filter(([name, value]) => !Number.isFinite(criteria[name]) || criteria[name] < value).map(([name]) => name);
+  // Green means pass (owner, 2026-11-28): with `policy.inWindowPasses` (Learn, every step but Mastery),
+  // a take whose every note was hit inside its window, none off-beat and no wrong key, passes its
+  // timing even when the placement score is under the bar. The screen had shown every note green
+  // and still said "Try again" for a child sitting a steady 0.15 s behind the click.
+  if (attempt.policy?.inWindowPasses === true && attempt.matcher === 'timed' && failedCriteria.includes('placement')) {
+    const claims = allNotes.map((note) => attempt.hits[note.id]);
+    const allGreen = claims.every((hit) => hit && Number.isFinite(hit.driftMs) && !hit.offbeat) && attempt.wrong.length === 0;
+    if (allGreen) failedCriteria = failedCriteria.filter((name) => name !== 'placement');
+  }
   const targetBpm = Number(attempt.requirement?.gates?.pace?.target_bpm);
   const actualBpm = tempoAtQuarter(attempt.expectation.tempoMap, attempt.originQuarter);
   const pacePassed = Number.isFinite(targetBpm) ? Number.isFinite(actualBpm) && actualBpm >= targetBpm : null;

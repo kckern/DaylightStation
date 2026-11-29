@@ -19,8 +19,11 @@ test.describe('TV URL Parsing', () => {
       timeout: 30000
     });
 
-    // Wait for video to start loading
-    await page.waitForTimeout(3000);
+    // Wait for the player to request the parsed plex id
+    await expect.poll(
+      () => apiRequests.some(url => url.includes('/plex/380663') && !url.includes('plex:')),
+      { timeout: 15000, message: 'TV should call an API with /plex/380663' }
+    ).toBe(true);
 
     console.log('API Requests:', apiRequests);
 
@@ -52,14 +55,12 @@ test.describe('TV URL Parsing', () => {
       timeout: 30000
     });
 
-    await page.waitForTimeout(3000);
+    await expect.poll(
+      () => apiRequests.some(url => url.includes('/plex/380663') && !url.includes('plex:')),
+      { timeout: 15000, message: 'Digits-only play id should call an API with /plex/380663' }
+    ).toBe(true);
 
     console.log('API Requests:', apiRequests);
-
-    const correctApiCall = apiRequests.some(url =>
-      url.includes('/plex/380663') && !url.includes('plex:')
-    );
-    expect(correctApiCall).toBe(true);
 
     console.log('✓ Digits-only ID correctly defaulted to plex source');
   });
@@ -77,12 +78,12 @@ test.describe('TV URL Parsing', () => {
       timeout: 30000
     });
 
-    await page.waitForTimeout(2000);
+    await expect.poll(
+      () => apiRequests.some(url => url.includes('/info/plex/380469') || url.includes('/info/plex:380469')),
+      { timeout: 15000, message: 'list=plex:380469 should call /info/plex/380469' }
+    ).toBe(true);
 
     console.log('API Requests:', apiRequests);
-
-    const correctApiCall = apiRequests.some(url => url.includes('/info/plex/380469') || url.includes('/info/plex:380469'));
-    expect(correctApiCall).toBe(true);
 
     console.log('✓ List compound ID parsed correctly');
   });

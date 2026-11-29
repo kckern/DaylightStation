@@ -1,8 +1,11 @@
-# One-tap actions, defined once in settings (actions.1 to actions.12) and surfaced as
+# One-tap actions, defined once in settings (actions.1 to actions.16) and surfaced as
 # launcher shortcuts, pinned shortcuts and quick-settings tiles (and, through the
 # widgets capability, a home-screen widget). Owns the link kind daylight://action/<id>.
 entry: net.kckern.daylight.cap.onetap.OneTapActionsCapability
-permissions: []
+permissions:
+  # A game's pinned shortcut ends another game's RetroArch in the background before it starts its own
+  # (GameLaunchActivity, shell manifest): RetroArch cannot swap games in one process. A normal permission.
+  - android.permission.KILL_BACKGROUND_PROCESSES
 exported:
   # Bound by the system only (BIND_QUICK_SETTINGS_TILE).
   - net.kckern.daylight.cap.onetap.shell.ActionTileService$Tile1

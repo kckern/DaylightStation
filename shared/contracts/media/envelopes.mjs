@@ -4,9 +4,14 @@ import {
   isKeepMusicParam,
   isQueueOp,
   isConfigSetting,
+  PLAYBACK_RATE_MIN,
+  PLAYBACK_RATE_MAX,
   isSystemAction,
+  isInputAction,
+  isInputDirection,
   isRepeatMode,
   TRANSPORT_INTENTS,
+  isPlaybackRate,
 } from './commands.mjs';
 import { validateSessionActionParams, isEndOfQueueMode, END_OF_QUEUE_MODES, ORIGIN_NAME_MAX_LENGTH } from './sessionControls.mjs';
 import { validateSessionSnapshot, validatePlayableItem } from './shapes.mjs';
@@ -77,8 +82,11 @@ function validateOrigin(origin, errors, prefix = 'origin') {
   } else if (origin.kind === 'routine') {
     if (!isStr(origin.name)) errors.push(`${prefix}.name: required for routine origin`);
     if (origin.triggerId !== undefined && !isStr(origin.triggerId)) errors.push(`${prefix}.triggerId: must be string when present`);
+  } else if (origin.kind === 'share') {
+    // A share from a phone: the name (the sharer's) is optional.
+    if (origin.device !== undefined && !isStr(origin.device)) errors.push(`${prefix}.device: must be string when present`);
   } else {
-    errors.push(`${prefix}.kind: must be device|routine`);
+    errors.push(`${prefix}.kind: must be device|routine|share`);
   }
 }
 
@@ -96,6 +104,9 @@ function validateCommandParams(command, params, errors) {
     }
     if ((p.action === 'seekAbs' || p.action === 'seekRel') && !isNum(p.value)) {
       errors.push(`params.value: required finite number for action "${p.action}"`);
+    }
+    if (p.action === 'rate' && !isPlaybackRate(p.value)) {
+      errors.push(`params.value: required playback rate ${PLAYBACK_RATE_MIN}..${PLAYBACK_RATE_MAX} in 0.05 steps for action "rate"`);
     }
     if (p.intent !== undefined && !TRANSPORT_INTENTS.includes(p.intent)) {
       errors.push(`params.intent: must be one of ${TRANSPORT_INTENTS.join('|')} when present`);
@@ -182,6 +193,12 @@ function validateCommandParams(command, params, errors) {
           errors.push('params.value: volume requires integer 0..100');
         }
         break;
+      case 'playbackRate':
+        if (typeof p.value !== 'number' || !Number.isFinite(p.value)
+          || p.value < PLAYBACK_RATE_MIN || p.value > PLAYBACK_RATE_MAX) {
+          errors.push(`params.value: playbackRate requires a number ${PLAYBACK_RATE_MIN}..${PLAYBACK_RATE_MAX}`);
+        }
+        break;
       case 'addOnly':
       case 'stopAfterCurrent':
         if (!isBool(p.value)) errors.push(`params.value: ${p.setting} requires boolean`);
@@ -232,6 +249,20 @@ function validateCommandParams(command, params, errors) {
   if (command === 'system') {
     if (!isSystemAction(p.action)) {
       errors.push('params.action: required system action');
+    }
+    return;
+  }
+
+  if (command === 'input') {
+    if (!isInputAction(p.action)) {
+      errors.push('params.action: required input action (navigate, select, escape)');
+      return;
+    }
+    if (p.action === 'navigate' && !isInputDirection(p.direction)) {
+      errors.push('params.direction: required for navigate (up, down, left, right)');
+    }
+    if (p.action !== 'navigate' && p.direction !== undefined) {
+      errors.push('params.direction: only navigate takes a direction');
     }
     return;
   }

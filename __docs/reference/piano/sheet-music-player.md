@@ -231,6 +231,19 @@ than the piece would always slice a staff at its edge, so the score is shown as
 - **A page turned by hand** stays until the cursor next moves, so the piece can be
   browsed while stopped; while it plays, the page returns to the cursor on its
   next note.
+- **Polish's clock is the heard clock.** The count-in's clicks are planned on the
+  performance clock and mapped through the output clock with the click lead
+  (`useCountIn`, `epochToContextMap`), so they are heard when planned, not the
+  device's output latency later; the transport starts ON the count's planned last
+  beat (`play({ atPerfMs })`), not when the count's timer fires; the metronome is
+  anchored to the transport's position 0 with the same lead (`piano.click.anchored`
+  with `mode: polish`), planned when the count-in is, with no click before the run's
+  first beat (`notBeforeEpochMs`), so that beat is clicked too; a seek or a
+  rebuild-resume re-derives the grid from the transport, and a tempo change restarts
+  it from the anchor; and the run stays open `timingToleranceMs × 5` past its last
+  note (`tailMs`) so the last bar can still be played a little late. Before
+  2026-11-25 the Polish click free-ran from whenever React started it and was never
+  latency-compensated: about 0.3 s behind the grade on the piano tablet's speaker.
 - **A turn is view state only.** It moves and clips the engraving and touches no
   clock: the transport, the count-in, the metronome grid and its click lead, and
   Polish's grading all run exactly as they do without one. The slide of a cursor
@@ -376,11 +389,17 @@ Gone: `Learn <letter>`, the bars caption under the coin, the step strip's coin a
 say it), and the `SHEET MUSIC` bar while drilling. **Nothing moves between states**: every rail and
 zone keeps its height and width in ready, counting, running, paused, listening and result (checked box
 by box in real Chromium: `LearnDrillScreen.journey.test.jsx` "two rails", and the office flow's "two
-rails on the office canvas"). **The keyboard row** is drawn only for a learner whose keys are lit on
-every take, or after a wrong note, by their own entry (`sheetmusic.learners.<id>.keyboardHints: always`
-or `after-wrong`, `ExerciseRun keyboard`): a ruling of this change, since that assist is the keyboard,
-and the score's share is lower (about 72% on the tablet) for those learners alone. Without an entry the
-default after-wrong key hint went with the row (the office never had it).
+rails on the office canvas"). **The keyboard row is drawn for every learner** (owner, 2026-11-28; it
+had been off without a learner entry since 2026-11-24): dark while the take goes well, and **on a miss
+the wrong key shows red and the owed key(s) pulse** (`PianoKeyboard` `pulseTarget`, an opacity pulse;
+`ExerciseRun` sets it under the default `after-wrong` policy while the miss stands). Only
+`keyboardHints: never` removes the row; the pitch-free rhythm step draws none (the office always draws it).
+The score's share is about 72% on the tablet. **Green means pass** (owner, 2026-11-28): on every timed step but
+Mastery, a take whose every note was hit inside its window, none off-beat and no wrong key, passes its
+timing even under the 0.8 placement bar (`policy.inWindowPasses`, set by `learnPracticeRequirement`;
+decided in `assessmentAttempt.js`). The placement score is still recorded. Mastery (Gold) keeps the bar.
+The status line also names the piece after the step and bars (`piano-learn-lab__piece`, the first part to
+shrink to an ellipsis). The score's share there is about 70% of the 1280×720 canvas.
 
 - **Steps per lap.** The progress row shows only the steps of the lap the step
   being played belongs to: on the Bronze/Silver lap the hands, together and the
@@ -1139,8 +1158,14 @@ carries `reason: 'missed-cue'` on `piano.exercise-countdown-started`. The `maxCu
 
 **Tap the rhythm (a ladder step, and a recovery rung).** The first Gold step, right after the Silver check, is
 the rhythm alone (`skill: rhythm`, `rhythm: true`, cued, at score tempo, `RHYTHM_TEMPO` 100): tapping is easier
-than playing and the rhythm reads truest at score tempo. Two timing misses step it down through the slower-beat
-recovery (85, 70… the plan's speeds), and a pass climbs back up. It must be clear before the timed steps. The score is drawn as rhythm only (`toRhythmMusicXml` in
+than playing and the rhythm reads truest at score tempo. Two misses of ANY kind (pitch-free, a tap gone missing is a
+rhythm miss too) step it down through the slower-beat recovery (85, 70, 50… the plan's speeds) over the SAME bars and
+hands, each speed one level below the step itself (side by side, never nested), so a pass returns to the step it
+cleared and the drill depth is left for the bars, which shrink only at the lowest speed. Two passes at a slower speed clear the rhythm step itself (it is
+a warm-up: `canProve` accepts a rhythm pass at any tempo), so the lap moves on to the timed steps. Until 2026-11-25 a
+missed tap shrank it to one bar at score tempo and a slower pass climbed back up, which kept a child 40 takes on one
+passage. Rhythm takes are judged with Learn's wider full-credit share (0.6, `learnPracticeRequirement(…, { rhythm })`)
+at every tempo, score tempo included. It must be clear before the timed steps. The score is drawn as rhythm only (`toRhythmMusicXml` in
 `Exercises/rhythmOnly.js`, applied by `LearnLab` for any `rhythm` task): every note on its staff's middle line with
 an X notehead, no accidentals, a chord as one note; durations, rests, ties and bars unchanged. Its result copy talks
 about taps (`A tap went missing`, `Tap with the click`), never notes. A real timed take at an equal or faster tempo
@@ -1972,7 +1997,11 @@ piece, a result, the "who is practising" row. A hold ring says the hold is count
   still held when the menu closes stays out of the music until it is released.
 - **The two edge keys never reach a take**, at its start or in it: they are claimed always.
 - **Closing it gives every key back to the music.** Resume continues the same take; it never starts
-  a new one. The hold again also closes it.
+  a new one.
+- **The hold again closes Sheet Music** (the same as Leave), and the ring says so: `HOLD TO CLOSE
+  SHEET MUSIC` (`officeMenu.js` `menuHold`, logged `office-sheet-music.menu-hold-leave`). It used to
+  close only the menu, under a ring reading `HOLD TO CLOSE`, so a player trying to get out landed back
+  in the same drill each time. Close / Resume stays on C4.
 - **In a piece it carries the passage map**: the coach rail's coins at full length, the current
   passage ringed, the picker that Previous and Next move along (they name the passage they open:
   `Previous · E`). Learn draws it into the menu's map row (`KeyboardOnlyContext` `menuMapTarget`, a
@@ -2001,9 +2030,9 @@ way out on a keyboard-only screen is the launcher's hold-to-quit). Every other g
 
 **The drill on the office** is the tablet's two rails (see "Two rails" under the drill screen): a
 56px status line (the avatar, the step and its bars, the prompt slot: how to start, the count,
-`Play any key to try again`), the score, the 72px coach rail; the launcher's `SHEET MUSIC` bar is
-hidden while a drill is open and comes back in the picker. **What is not drawn:** the tablet's
-on-screen keyboard, the result's buttons, Back, the tempo track and click volume (both keep their
+`Play any key to try again`), the score, the keyboard row (for every learner: it mirrors the keys
+played), the 72px coach rail; the launcher's `SHEET MUSIC` bar is
+hidden while a drill is open and comes back in the picker. **What is not drawn:** the result's buttons, Back, the tempo track and click volume (both keep their
 defaults), the run's Pause/Listen buttons, the step dots as choices; the coins and ladder are a map,
 not controls. The office screen's recorder has **no note
 output**, so Listen is not offered and the click is the browser's WebAudio blip plus the run's visual beat
@@ -2340,11 +2369,11 @@ Each entry is that one learner's; a key off the roster (or a catch-all like `*`)
 `piece` and `collection` also decide the home strip's piece card, and a track keeps other
 children's tries out of their cards: see [Which piece](home-desk.md#which-piece).
 
-- **`keyboardHints`** brings the drill keyboard back (two rails, 2026-11-24: without an entry
-  the drill draws no keyboard, and the score gets that row). **`always`** lights the next key
+- **`keyboardHints`** sets how the drill keyboard (drawn for every learner) lights. **`always`** lights the next key
   before any mistake, on every step including the Silver check, and at full strength
   (`ExerciseRun fullKeyboardHints`, so the keyboard drops its readers' `target-dim` half shade);
-  **`after-wrong`** lights it after a wrong note, nothing on the check, half shade; **`never`**
+  **`after-wrong`** (the default) lights it after a wrong note, pulsing beside the wrong key in red,
+  nothing on the check; **`never`**
   keeps the keyboard off. The pitch-free rhythm step stays dark.
 - **`wrongNoteGhosts: true`** draws a wrong key on the staff as a see-through red copy of the
   owed notehead at the pitch played (`Exercises/scoreWrongGhost.js`, painted by

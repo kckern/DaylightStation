@@ -1,0 +1,81 @@
+// What is loading, under the provenance scene's logo: secondary, dimmer than the
+// logo and the lines. Each part fades in as it is known; nothing here moves the scene.
+// Reference: __docs/reference/media/provenance.md
+
+@use "../theme/ink" as *;
+@use "../theme/motion" as *;
+
+.share-ack {
+  position: absolute;
+  left: 50%;
+  bottom: 7%;
+  z-index: 2; // above the scene's field and lines, below nothing else in the intro layer
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  max-width: min(70%, 42rem);
+  pointer-events: none;
+  opacity: 0.78;
+  animation: share-ack-in sweep(700) ease both;
+  transition: opacity sweep(500) ease;
+
+  &--leaving { opacity: 0; }
+
+  // The provisional frame's bottom margin holds the HD mark (ShareUpgradeFrame.scss): centred in the
+  // top margin instead (the margin is `--player-frame-inset` of the height), never over the mark.
+  &--framed {
+    bottom: auto;
+    top: calc(var(--player-frame-inset, 0.25) * 50%);
+    transform: translate(-50%, -50%);
+  }
+
+  &__thumb {
+    flex: none;
+    width: 7.5rem;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 0.35rem; // data-radius: small frame, not a pill
+    opacity: 0.85;
+    animation: share-ack-in sweep(700) ease both;
+  }
+
+  &__text { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+
+  &__title {
+    font-size: 1.15rem;
+    line-height: 1.25;
+    color: chalk(0.9);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    animation: share-ack-in sweep(600) ease both;
+  }
+
+  &__channel { font-size: 0.95rem; color: chalk(0.6); animation: share-ack-in sweep(600) ease both; }
+  &__from { font-size: 0.85rem; color: chalk(0.45); }
+  &__starting { font-size: 0.85rem; color: chalk(0.6); animation: share-ack-in sweep(600) ease both; }
+}
+
+// A shared playlist's later item, still loading: its own still and title, quietly. No logo, no motion.
+.share-quiet {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.4rem;
+  pointer-events: none;
+  background: scrim(1);
+
+  &__thumb { flex: none; width: 16rem; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 0.35rem; opacity: 0.85; }
+  &__text { min-width: 0; max-width: 32rem; display: flex; flex-direction: column; gap: 0.5rem; }
+  &__title { font-size: 1.3rem; line-height: 1.25; color: chalk(0.9); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  &__status { font-size: 0.95rem; color: chalk(0.6); }
+  &__bar { height: 0.25rem; border-radius: 0.125rem; background: chalk(0.15); overflow: hidden; }
+  &__fill { height: 100%; background: chalk(0.6); }
+}
+
+@include keyframes(share-ack-in) { from { opacity: 0; } to { opacity: 1; } }

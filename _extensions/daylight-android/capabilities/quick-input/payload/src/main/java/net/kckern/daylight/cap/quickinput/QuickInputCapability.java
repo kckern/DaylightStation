@@ -138,8 +138,16 @@ public final class QuickInputCapability implements Capability {
         if ("recorded".equals(op)) return Replies.ok().put("waiting", recorded()).toString();
         String owner = captureOwner.get();
         if (!"status".equals(op) && !"retry".equals(op) && !"replace".equals(op)
-                && !"view".equals(op) && !"health".equals(op)) return Replies.err("bad_request").toString();
+                && !"view".equals(op) && !"health".equals(op) && !"share-targets".equals(op)
+                && !"share-destinations".equals(op) && !"share-remember".equals(op)
+                && !"share-preview".equals(op) && !"share-send".equals(op)) return Replies.err("bad_request").toString();
         if (owner == null || !owner.equals(body.optString("owner"))) return Replies.err("account_unavailable").toString();
+        // The share sheet's choices: ids and labels only, never a route.
+        if ("share-targets".equals(op)) return shareTargets().toString();
+        if ("share-destinations".equals(op)) return shareDestinations().toString();
+        if ("share-remember".equals(op)) return shareRemember(body.optString("id")).toString();
+        if ("share-preview".equals(op)) return sharePreview(body.optString("text")).toString();
+        if ("share-send".equals(op)) return shareSend(body.optString("destinationId"), body.optString("text"), body.optString("inputId")).toString();
         InputQueue q = requireQueue();
         switch (op) {
             case "status":
@@ -553,7 +561,7 @@ public final class QuickInputCapability implements Capability {
         KeyedOnly(String kind) { this.kind = kind; }
         @Override public String kind() { return kind; }
         @Override public JSONObject handle(String arg, Map<String, String> query, boolean keyed) throws Exception {
-            if (!keyed) return LinkEffect.refused("forbidden", "That link has expired. Open Daylight and try again.");
+            if (!keyed) return LinkEffect.refused("forbidden", "That link has expired. Try it again from the app.");
             return handle(arg, query);
         }
     }
@@ -598,9 +606,10 @@ public final class QuickInputCapability implements Capability {
             JSONObject row = new JSONObject(rows.getJSONObject(i).toString());
             String state = row.getString("state");
             row.put("destination", configured.label(row.getString("dest")));
-            row.put("message", QueueNotice.captureMessage(state));
+            String dest = row.getString("dest");
+            row.put("message", QueueNotice.captureMessage(state, dest));
             row.put("action", "DELIVERED".equals(state) && row.has("entryDate")
-                    ? "View in Health" : QueueNotice.captureAction(state));
+                    ? "View in Health" : QueueNotice.captureAction(state, dest));
             display.put(row);
         }
         if (!owner.equals(captureOwner.get())) return Replies.err("account_unavailable");
@@ -740,6 +749,110 @@ public final class QuickInputCapability implements Capability {
         List<String> lines = new ArrayList<>();
         for (int i = 1; i <= Destinations.SLOTS; i++) lines.add((String) core.settings().get(DEST + i));
         return Destinations.usable(lines, problems);
+    }
+
+    /** The state file of the share sheet's offline cache and remembered destination, in the payload's state directory. */
+    static final String SHARE_STATE_FILE = "share-destinations.json";
+    /** The media service's PayloadPort: its screens and screen-session ops give the live list (task C4). */
+    static final String MEDIA_PORT = "media";
+    /** How long the media service gets to be attached before the list is the backend's targets alone. */
+    private static final long MEDIA_WAIT_MS = 500;
+    private ShareDirectory shares;
+
+    private synchronized ShareDirectory shares() {
+        if (shares == null) {
+            queueOrNull(); // resolves the state directory
+            File file = stateDir == null ? null : new File(stateDir, SHARE_STATE_FILE);
+            shares = new ShareDirectory(http, backend::url,
+                    request -> PayloadPort.named(MEDIA_PORT).call(request, MEDIA_WAIT_MS), file, clock, this::shareFallback);
+        }
+        return shares;
+    }
+
+    /** The device file's static share line, kept so a first-run offline share still queues. */
+    private ShareDestinations.Dest shareFallback() {
+        for (Destinations.Destination d : destinations(null).shareTargets()) {
+            return new ShareDestinations.Dest(d.id, d.id, d.label, "", ShareDestinations.Group.AVAILABLE, false);
+        }
+        return null;
+    }
+
+    /**
+     * Where a share from another app may go (ShareActivity, op share-destinations): This phone, then
+     * the backend's share targets that are live screens, then the off ones; each with its id, label,
+     * device type, group (phone, available, off) and whether it is the preselected one. Never a route.
+     * Merged and cached in ShareDestinations / ShareDirectory.
+     */
+    JSONObject shareDestinations() {
+        try {
+            return shares().load().toAnswer();
+        } catch (org.json.JSONException | RuntimeException impossible) {
+            return Replies.err("bad_request");
+        }
+    }
+
+    /** The same list as the first version of the share sheet read it (op share-targets): ids and labels, no This phone. */
+    JSONObject shareTargets() {
+        try {
+            return shares().load().toLegacy();
+        } catch (org.json.JSONException | RuntimeException impossible) {
+            return Replies.err("bad_request");
+        }
+    }
+
+    /** Remembers where a share went, so the next sheet preselects it (op share-remember). */
+    JSONObject shareRemember(String id) {
+        if (id == null || !(ShareDestinations.PHONE_ID.equals(id) || Destinations.ID.matcher(id).matches())) return Replies.err("bad_request");
+        shares().remember(id);
+        return Replies.ok();
+    }
+
+    private ShareClient shareClient;
+
+    /** The share client, or null when there is nowhere to keep its scratch files (never the process's working directory). */
+    private synchronized ShareClient shareClient() {
+        if (shareClient == null) {
+            queueOrNull(); // resolves the state directory
+            if (stateDir == null) return null;
+            shareClient = new ShareClient(backend, http, clock, new File(stateDir, "share-tmp"));
+        }
+        return shareClient;
+    }
+
+    /**
+     * What the shared link is, for the sheet (op share-preview): {@code {ok, preview:{provider?, title?,
+     * channel?, thumbnail?, durationSec?}|null}}. Null for an older server, a link nothing handles, a
+     * slow answer or any failure; never an error.
+     */
+    JSONObject sharePreview(String text) {
+        try {
+            ShareClient client = shareClient();
+            return client == null ? Replies.ok().put("preview", JSONObject.NULL) : client.preview(text);
+        } catch (RuntimeException | org.json.JSONException impossible) {
+            return Replies.err("bad_request");
+        }
+    }
+
+    /**
+     * The online fast path of a share (op share-send): straight to the destination's route with the
+     * draft's input id. {@code {ok:true,state:'sent',duplicate,share|null}}, {@code {ok:true,state:'queued'}}
+     * (the shell then queues its draft: the queue sends it as before), {@code {ok:false,state:'refused',
+     * reason}} (not queued) or {@code {ok:false,state:'failed',reason:'phone_unsupported'}}.
+     */
+    JSONObject shareSend(String destinationId, String text, String inputId) {
+        try {
+            if (destinationId == null || !Destinations.isShare(destinationId) || text == null
+                    || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > Destinations.Kind.TEXT.maxBytes) {
+                return Replies.err("bad_request");
+            }
+            Destinations.Destination dest = destinations(null).find(destinationId);
+            if (dest == null || dest.kind != Destinations.Kind.TEXT) return Replies.err("bad_request");
+            ShareClient client = shareClient();
+            // With nowhere to keep anything the share is not sent from here: the shell queues its draft.
+            return client == null ? Replies.ok().put("state", "queued") : client.send(dest, text, inputId);
+        } catch (RuntimeException | org.json.JSONException impossible) {
+            return Replies.err("bad_request");
+        }
     }
 
     /** Ids, labels and kinds. No route: where the backend is reached is not for a status answer. */

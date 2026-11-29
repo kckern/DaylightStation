@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/nutribot/NutribotInputRouterScale.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NutribotInputRouter } from "../../../../../__app_modules/wellness/nutribot/server/application/services/NutribotInputRouter.mjs";
 
 function makeContainer(spies) {
@@ -21,16 +21,16 @@ describe('NutribotInputRouter scale routing', () => {
   let spies, router;
   beforeEach(() => {
     spies = {
-      stateStore: { get: jest.fn().mockResolvedValue(null) },
-      container: jest.fn().mockResolvedValue({ ok: true }),
-      density: jest.fn().mockResolvedValue({ ok: true }),
-      help: jest.fn().mockResolvedValue({ ok: true }),
-      describe: jest.fn().mockResolvedValue({ ok: true }),
-      logText: jest.fn().mockResolvedValue({ ok: true }),
-      logVoice: jest.fn().mockResolvedValue({ ok: true }),
-      revision: jest.fn().mockResolvedValue({ ok: true }),
-      logImage: jest.fn().mockResolvedValue({ ok: true }),
-      retryImage: jest.fn().mockResolvedValue({ ok: true }),
+      stateStore: { get: vi.fn().mockResolvedValue(null) },
+      container: vi.fn().mockResolvedValue({ ok: true }),
+      density: vi.fn().mockResolvedValue({ ok: true }),
+      help: vi.fn().mockResolvedValue({ ok: true }),
+      describe: vi.fn().mockResolvedValue({ ok: true }),
+      logText: vi.fn().mockResolvedValue({ ok: true }),
+      logVoice: vi.fn().mockResolvedValue({ ok: true }),
+      revision: vi.fn().mockResolvedValue({ ok: true }),
+      logImage: vi.fn().mockResolvedValue({ ok: true }),
+      retryImage: vi.fn().mockResolvedValue({ ok: true }),
     };
     router = new NutribotInputRouter(makeContainer(spies), {
       logger: { debug() {}, info() {}, warn() {}, error() {} },
@@ -68,7 +68,7 @@ describe('NutribotInputRouter scale routing', () => {
   });
 
   it('routes scale_describe text to LogScaleFoodFromText', async () => {
-    spies.stateStore.get = jest.fn().mockResolvedValue({ activeFlow: 'scale_describe', flowState: { pendingLogUuid: 'log1', openedAt: new Date().toISOString() } });
+    spies.stateStore.get = vi.fn().mockResolvedValue({ activeFlow: 'scale_describe', flowState: { pendingLogUuid: 'log1', openedAt: new Date().toISOString() } });
     await router.handleText(evt({ payload: { text: 'leftover lasagna' } }), {});
     expect(spies.describe).toHaveBeenCalledWith(expect.objectContaining({ logUuid: 'log1', text: 'leftover lasagna' }));
     expect(spies.logText).not.toHaveBeenCalled();
@@ -89,7 +89,7 @@ describe('NutribotInputRouter scale routing', () => {
       aiGatewayAvailable: false,
       logger: { debug() {}, info() {}, warn() {}, error() {} },
     });
-    const responseContext = { sendMessage: jest.fn().mockResolvedValue() };
+    const responseContext = { sendMessage: vi.fn().mockResolvedValue() };
 
     await expect(router.handleImage(evt({ payload: { fileId: 'photo-1' } }), responseContext))
       .resolves.toMatchObject({ ok: false, code: 'AI_UNAVAILABLE' });
@@ -106,7 +106,7 @@ describe('NutribotInputRouter scale routing', () => {
       aiGatewayAvailable: false,
       logger: { debug() {}, info() {}, warn() {}, error() {} },
     });
-    const responseContext = { sendMessage: jest.fn().mockResolvedValue() };
+    const responseContext = { sendMessage: vi.fn().mockResolvedValue() };
 
     await expect(invoke(router, evt({ payload: { text: 'apple', fileId: 'voice-1' } }), responseContext))
       .resolves.toMatchObject({ ok: false, code: 'AI_UNAVAILABLE' });
@@ -117,16 +117,16 @@ describe('NutribotInputRouter scale routing', () => {
 
   it('does not retry image detection through AI when unavailable', async () => {
     router = new NutribotInputRouter(makeContainer(spies), { aiGatewayAvailable: false, logger: { warn() {} } });
-    const responseContext = { sendMessage: jest.fn().mockResolvedValue() };
+    const responseContext = { sendMessage: vi.fn().mockResolvedValue() };
     await expect(router.handleCallback(evt({ payload: { callbackData: JSON.stringify({ cmd: 'ir' }) } }), responseContext))
       .resolves.toMatchObject({ code: 'AI_UNAVAILABLE' });
     expect(spies.retryImage).not.toHaveBeenCalled();
   });
 
   it('does not send scale descriptions to AI when unavailable', async () => {
-    spies.stateStore.get = jest.fn().mockResolvedValue({ activeFlow: 'scale_describe', flowState: { pendingLogUuid: 'log1', openedAt: new Date().toISOString() } });
+    spies.stateStore.get = vi.fn().mockResolvedValue({ activeFlow: 'scale_describe', flowState: { pendingLogUuid: 'log1', openedAt: new Date().toISOString() } });
     router = new NutribotInputRouter(makeContainer(spies), { aiGatewayAvailable: false, logger: { debug() {}, warn() {} } });
-    await expect(router.handleText(evt({ payload: { text: 'oatmeal' } }), { sendMessage: jest.fn().mockResolvedValue() }))
+    await expect(router.handleText(evt({ payload: { text: 'oatmeal' } }), { sendMessage: vi.fn().mockResolvedValue() }))
       .resolves.toMatchObject({ code: 'AI_UNAVAILABLE' });
     expect(spies.describe).not.toHaveBeenCalled();
   });

@@ -52,7 +52,7 @@ export default function OfficeMenu({ open, choices, activeNotes, onSelect, title
           </li>
         ))}
       </ol>
-      <p className="office-menu__foot">Play a key. While this menu is open the keys do not play music.</p>
+      <p className="office-menu__foot">Play a key. While this menu is open the keys do not play music. Hold the lowest and highest keys again to close Sheet Music.</p>
     </div>
   );
 }

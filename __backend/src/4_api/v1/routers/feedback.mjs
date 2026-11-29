@@ -8,6 +8,9 @@ import { sendLocalFileResource } from '#system/http/streamFile.mjs';
  * logs; this layer persists, transcribes (background), and serves the inbox.
  *
  *   POST   /                  → create  (body: { app, audioBase64, mimeType, durationMs, context, logs })
+ *                                429 { error: 'cooldown', until, reason } while the screen
+ *                                (context.deviceId) is cooling down after a silly recording
+ *   GET    /cooldown?device=  → { locked, until, reason } for one screen
  *   GET    /?app=             → list    ({ items: [...] }) — inbox, newest first
  *   GET    /:app/:id          → one full item (transcript, logs, context)
  *   GET    /:app/:id/audio    → the recorded audio file
@@ -22,7 +25,15 @@ export function createFeedbackRouter({ feedbackService, logger = console, sendFi
       const { app, audioBase64, mimeType, durationMs, context, logs } = req.body || {};
       if (!app) return res.status(400).json({ error: 'app required' });
       const audioBuffer = audioBase64 ? Buffer.from(audioBase64, 'base64') : null;
-      const item = await feedbackService.create({ app, audioBuffer, mimeType, durationMs, context, logs });
+      let item;
+      try {
+        item = await feedbackService.create({ app, audioBuffer, mimeType, durationMs, context, logs });
+      } catch (err) {
+        if (err?.name === 'FeedbackCooldownError') {
+          return res.status(429).json({ error: 'cooldown', until: err.until, reason: err.reason });
+        }
+        throw err;
+      }
       res.status(201).json({
         id: item.id, app: item.app, created: item.created,
         status: item.status, transcriptStatus: item.transcriptStatus,
@@ -40,6 +51,10 @@ export function createFeedbackRouter({ feedbackService, logger = console, sendFi
       logger.error?.('feedback.list.error', { error: err.message });
       sendInternalError(res, { error: err.message });
     }
+  });
+
+  router.get('/cooldown', (req, res) => {
+    res.json(feedbackService.cooldown(typeof req.query.device === 'string' ? req.query.device : null));
   });
 
   router.get('/:app/:id', (req, res) => {
@@ -61,7 +76,7 @@ export function createFeedbackRouter({ feedbackService, logger = console, sendFi
   });
 
   router.delete('/:app/:id', (req, res) => {
-    const ok = feedbackService.remove(req.params.app, req.params.id);
+    const ok = feedbackService.remove(req.params.app, req.params.id, { requester: req.ip || null });
     if (!ok) return res.status(404).json({ error: 'not found' });
     res.json({ ok: true, id: req.params.id });
   });

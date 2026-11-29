@@ -5,7 +5,7 @@
  * lifelog data using userDataService with default household and head of household.
  */
 
-import { jest } from '@jest/globals';
+import { vi } from 'vitest';
 import { LifelogAggregator } from "../../../../__capabilities/lifelog/server/application/LifelogAggregator.mjs";
 import { HarvestedLifelogSourceRegistry } from "../../../../__capabilities/lifelog/server/adapters/HarvestedLifelogSourceRegistry.mjs";
 import { DataService } from '#adapters/persistence/files/DataService.mjs';
@@ -78,9 +78,9 @@ describe('LifelogAggregator', () => {
         sourceRegistry: { availableSources: () => [], readDay: async () => [],
           readRange: async (_user, dates) => ({ days: Object.fromEntries(dates.map(date => [date, []])), availableSources: [] }) },
         logger: {
-          info: jest.fn(),
-          warn: jest.fn(),
-          debug: jest.fn(),
+          info: vi.fn(),
+          warn: vi.fn(),
+          debug: vi.fn(),
         },
       });
 
@@ -159,13 +159,13 @@ describe('LifelogAggregator', () => {
       };
 
       // Create container without the reader port.
-      const warnFn = jest.fn();
+      const warnFn = vi.fn();
       const container = new JournalistContainer(config, {
         // userLoadFile intentionally not provided.
         logger: {
-          info: jest.fn(),
+          info: vi.fn(),
           warn: warnFn,
-          debug: jest.fn(),
+          debug: vi.fn(),
         },
       });
 

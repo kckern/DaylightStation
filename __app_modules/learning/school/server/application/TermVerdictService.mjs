@@ -290,7 +290,9 @@ export class TermVerdictService {
       this.#enqueue(learnerId, () => this.#merge(learnerId, term.termId, fresh)).then(landed, landed);
     }
     if (stale.length) {
-      this.#logger.info?.('school.term-verdicts.backfill-queued', { learnerId, termId: term.termId, days: stale.length });
+      // Fires on every read that sees a stale row; the rebuild's own failure
+      // line is what matters, so this is debug (17K info lines a week before).
+      this.#logger.debug?.('school.term-verdicts.backfill-queued', { learnerId, termId: term.termId, days: stale.length });
       this.#enqueue(learnerId, () => this.#rebuildDays(learnerId, term, stale, { today })).catch((err) => {
         this.#logger.warn?.('school.term-verdicts.backfill-failed', { learnerId, error: err?.message ?? String(err) });
       });

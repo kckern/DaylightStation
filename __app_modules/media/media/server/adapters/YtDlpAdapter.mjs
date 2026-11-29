@@ -88,11 +88,149 @@ export function buildProbeArgs(url, opts = {}) {
 }
 
 /**
+ * The argv for a metadata-only run: the JSON of one video, no format selection
+ * checked and nothing downloaded, so a live, premiere or age-gated video still
+ * describes. `--` ends the options, so the URL (untrusted) is always a
+ * positional, and never a flag.
+ * @param {string} url
+ * @returns {string[]}
+ */
+export function buildDescribeArgs(url) {
+  return [
+    '--js-runtimes', 'node',
+    '--dump-single-json',
+    '--skip-download',
+    '--no-check-formats',
+    '--no-warnings',
+    '--no-playlist',
+    '--',
+    url,
+  ];
+}
+
+/**
+ * The argv for reading a playlist FLAT: its entries (id, title, length) with no video resolved, the
+ * first `limit` only. `--` ends the options, so the URL (untrusted) is always a positional.
+ */
+export function buildPlaylistArgs(url, limit = 50) {
+  const n = Math.max(1, Math.min(200, Math.floor(Number(limit)) || 50));
+  return ['--js-runtimes', 'node', '--flat-playlist', '-J', '--no-warnings', '--playlist-end', String(n), '--', url];
+}
+
+/**
+ * The playlist yt-dlp's flat read (`-J --flat-playlist`) answers, as { title, channel, count, items }.
+ * Entries yt-dlp could not name (a private or deleted video shows as `[Private video]`) are dropped;
+ * a missing length stays null; `count` is the playlist's real size, which may exceed the entries read.
+ */
+export function parsePlaylistInfo(info) {
+  const entries = Array.isArray(info?.entries) ? info.entries : [];
+  const unavailable = (e) => /^\[(?:private|deleted|unavailable)[^\]]*\]$/i.test(String(e?.title ?? '')) || e?.availability === 'private';
+  const items = entries
+    .filter((e) => e && typeof e.id === 'string' && e.id && !unavailable(e))
+    .map((e) => ({ id: e.id, title: e.title ?? null, duration: Number.isFinite(Number(e.duration)) && Number(e.duration) > 0 ? Number(e.duration) : null }));
+  return {
+    title: info?.title ?? null,
+    channel: info?.channel || info?.uploader || null,
+    count: Number(info?.playlist_count) || items.length,
+    items,
+  };
+}
+
+/**
+ * One line of the progress template `downloadOne` asks yt-dlp for:
+ *   `share-progress|<downloaded bytes>|<total bytes>|<estimated total>|<file name>`
+ * Fields yt-dlp does not know print as `NA`. null for any other line.
+ */
+export const SINGLE_PROGRESS_PREFIX = 'share-progress';
+/** Longest video a single fetch takes (3 h); longer ones are streamed. */
+export const SINGLE_MAX_DURATION_S = 3 * 3600;
+/** Largest stream a single fetch takes; larger ones are streamed. */
+export const SINGLE_MAX_FILESIZE = '6G';
+/** No new bytes (or output) for this long and the single fetch is given up. */
+export const SINGLE_STALL_MS = 90_000;
+export function parseSingleProgressLine(line) {
+  const text = String(line || '').trim();
+  if (!text.startsWith(`${SINGLE_PROGRESS_PREFIX}|`)) return null;
+  const [, done, total, estimate, ...fileParts] = text.split('|');
+  const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  return {
+    downloadedBytes: num(done) ?? 0,
+    totalBytes: num(total) ?? num(estimate),
+    file: fileParts.join('|') || null,
+  };
+}
+
+/**
+ * Overall progress of a single-video download that may fetch two streams
+ * (video, then audio) and merge them. yt-dlp reports each stream from zero, so
+ * the first file maps onto [0, firstShare] and the next onto [firstShare, 1].
+ * Never moves backwards; 1 is reported only by the caller once the file is done.
+ */
+export class SingleDownloadProgress {
+  #files = [];
+  #best = 0;
+  #firstShare;
+
+  constructor({ firstShare = 0.9 } = {}) { this.#firstShare = firstShare; }
+
+  /** @returns {number} fraction 0..0.99 */
+  update({ downloadedBytes, totalBytes, file }) {
+    if (file && !this.#files.includes(file)) this.#files.push(file);
+    const index = file ? this.#files.indexOf(file) : Math.max(0, this.#files.length - 1);
+    const within = totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0;
+    const [lo, hi] = index === 0 ? [0, this.#firstShare] : [this.#firstShare, 1];
+    const overall = Math.min(0.99, lo + within * (hi - lo));
+    if (overall > this.#best) this.#best = overall;
+    return this.#best;
+  }
+
+  get fraction() { return this.#best; }
+}
+
+/**
+ * The argv for `downloadOne` (excluding the binary). The URL is the last,
+ * discrete element and never passes through a shell (see buildProbeArgs).
+ * Prefers AVC up to `maxHeight` with m4a audio, merged to mp4, so every screen
+ * can direct-play the file.
+ */
+export function buildSingleDownloadArgs(url, { outputPath, maxHeight = 1080 } = {}) {
+  if (!outputPath || !/\.mp4$/.test(outputPath)) throw new Error('buildSingleDownloadArgs requires an .mp4 outputPath');
+  const h = Number(maxHeight) > 0 ? Math.round(Number(maxHeight)) : 1080;
+  return [
+    '--js-runtimes', 'node',
+    '--no-playlist',
+    '--no-warnings',
+    '--newline',
+    '--progress', // --print implies --quiet; keep the progress lines
+    '--no-part',
+    '--concurrent-fragments', '4',
+    // A video too long or too large to fetch is skipped (exit 0, no file): the
+    // share then streams it instead.
+    '--match-filter', `duration <= ${SINGLE_MAX_DURATION_S}`,
+    '--max-filesize', SINGLE_MAX_FILESIZE,
+    '-f', `bv*[vcodec^=avc1][height<=${h}]+ba[ext=m4a]/b[ext=mp4][height<=${h}]/bv*[height<=${h}]+ba/b`,
+    '--merge-output-format', 'mp4',
+    '--remux-video', 'mp4',
+    '--progress-template',
+    `download:${SINGLE_PROGRESS_PREFIX}|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.filename)s`,
+    '--print', 'after_move:share-done|%(filepath)s|%(title)s|%(duration)s',
+    '--no-simulate',
+    // The streams land as <name>.f<id>.<ext> and merge into <name>.mp4.
+    '-o', outputPath.replace(/\.mp4$/, '.%(ext)s'),
+    url,
+  ];
+}
+
+/**
  * yt-dlp adapter for video source downloads
  */
 export class YtDlpAdapter extends IVideoSourceGateway {
   #logger;
   #downloadRoot;
+  #spawn;
 
   /**
    * @param {Object} [deps] - Dependencies
@@ -101,6 +239,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
   constructor(deps = {}) {
     super();
     this.#logger = deps.logger || console;
+    this.#spawn = deps.spawn || child_process.spawn;
     this.#downloadRoot = deps.downloadRoot ? path.resolve(deps.downloadRoot) : null;
   }
 
@@ -386,6 +525,42 @@ export class YtDlpAdapter extends IVideoSourceGateway {
   }
 
   /**
+   * A playlist, flat: { title, channel, count, items: [{ id, title, duration }] }. No video is resolved
+   * or downloaded; killed at the budget or by the signal.
+   */
+  async describePlaylist(url, { limit = 50, timeoutMs = 8000, signal } = {}) {
+    const { stdout } = await execFileAsync('yt-dlp', buildPlaylistArgs(url, limit), {
+      timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16, killSignal: 'SIGKILL', ...(signal ? { signal } : {}),
+    });
+    return parsePlaylistInfo(JSON.parse(stdout.trim()));
+  }
+
+  /**
+   * What a video is (title, channel, thumbnail, length), without needing a
+   * playable format and without downloading. Argv array, no shell.
+   * @param {string} url - untrusted
+   * @param {{ timeoutMs?: number, signal?: AbortSignal }} [opts] - the child is killed at either
+   * @returns {Promise<{title: string|null, channel: string|null, thumbnail: string|null, duration: number|null}>}
+   */
+  async describe(url, { timeoutMs = 10000, signal } = {}) {
+    const { stdout } = await execFileAsync('yt-dlp', buildDescribeArgs(url), {
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024 * 32,
+      // SIGKILL, not the default SIGTERM: yt-dlp may be waiting on its node runtime, and a
+      // TERM it handles would leave that child running past the budget.
+      killSignal: 'SIGKILL',
+      ...(signal ? { signal } : {}),
+    });
+    const info = JSON.parse(stdout.trim());
+    return {
+      title: info.title ?? null,
+      channel: info.channel || info.uploader || null,
+      thumbnail: info.thumbnail ?? null,
+      duration: info.duration ?? null,
+    };
+  }
+
+  /**
    * Download a thumbnail image
    * @param {string} url - Thumbnail URL
    * @param {string} provider - Semantic provider identifier
@@ -450,6 +625,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
     ensureDir(outputDir);
 
     // Codec preference order: HEVC -> AVC -> any
+    let lastFailure = null;
     const codecAttempts = ['hevc', 'avc', 'any'];
 
     for (const codec of codecAttempts) {
@@ -490,6 +666,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
         // Find downloaded file
         const filePath = this.#findDownloadedFile(outputDir);
         if (!filePath) {
+          lastFailure = 'no file found';
           this.#logger.warn?.('ytdlp.noFileFound', { provider: source.provider, codec });
           continue;
         }
@@ -497,6 +674,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
         // Verify codec
         const validCodec = await this.#verifyCodec(filePath);
         if (!validCodec) {
+          lastFailure = 'invalid codec';
           this.#logger.warn?.('ytdlp.invalidCodec', { provider: source.provider, filePath });
           deleteFile(filePath);
           continue;
@@ -517,6 +695,7 @@ export class YtDlpAdapter extends IVideoSourceGateway {
         };
 
       } catch (e) {
+        lastFailure = e.message;
         this.#logger.warn?.('ytdlp.downloadError', {
           provider: source.provider,
           codec,
@@ -534,7 +713,9 @@ export class YtDlpAdapter extends IVideoSourceGateway {
     this.#logger.error?.('ytdlp.downloadFailed', {
       provider: source.provider,
       url,
-      attempts: codecAttempts.length
+      attempts: codecAttempts.length,
+      // What the last attempt died of; the per-attempt warnings carry the rest.
+      reason: lastFailure ?? 'unknown',
     });
 
     return {
@@ -542,6 +723,86 @@ export class YtDlpAdapter extends IVideoSourceGateway {
       error: `Failed to download after ${codecAttempts.length} attempts`
     };
   }
+  /**
+   * Download ONE video to an exact path, reporting real progress. For the
+   * share router: a link shared from the phone, played once and swept later.
+   *
+   * @param {string} url - A canonical watch URL built from a validated id (never shared text)
+   * @param {Object} options
+   * @param {string} options.outputPath - Where the mp4 goes (`%(ext)s` is not used)
+   * @param {number} [options.maxHeight=1080]
+   * @param {(fraction: number) => void} [options.onProgress] - 0..0.99 as bytes arrive
+   * @param {number} [options.timeoutMs=900000]
+   * @param {AbortSignal} [options.signal]
+   * @returns {Promise<{kind: 'downloaded', filePath: string, title: string|null, duration: number|null}|{kind: 'failed', error: string}>}
+   */
+  downloadOne(url, options = {}) {
+    const { outputPath, maxHeight = 1080, onProgress = null, timeoutMs = 900000, stallMs = SINGLE_STALL_MS, signal = null } = options;
+    const argv = buildSingleDownloadArgs(url, { outputPath, maxHeight });
+    ensureDir(path.dirname(outputPath));
+    const progress = new SingleDownloadProgress();
+    const startedAt = Date.now();
+    this.#logger.info?.('ytdlp.single.start', { outputPath: path.basename(outputPath), maxHeight });
+    return new Promise((resolve) => {
+      let settled = false;
+      let done = null;
+      let stderrTail = '';
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearInterval(stall);
+        signal?.removeEventListener?.('abort', onAbort);
+        if (result.kind === 'failed') {
+          for (const p of [outputPath, `${outputPath}.part`]) { try { if (fileExists(p)) deleteFile(p); } catch { /* swept later */ } }
+          this.#logger.warn?.('ytdlp.single.failed', { error: result.error, ms: Date.now() - startedAt });
+        } else {
+          this.#logger.info?.('ytdlp.single.done', { ms: Date.now() - startedAt, duration: result.duration });
+        }
+        resolve(result);
+      };
+      const child = this.#spawn('yt-dlp', argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ kind: 'failed', error: `timeout after ${timeoutMs}ms` }); }, timeoutMs);
+      const onAbort = () => { child.kill('SIGKILL'); finish({ kind: 'failed', error: 'cancelled', reason: 'cancelled' }); };
+      let lastMove = Date.now();
+      const stall = setInterval(() => {
+        if (Date.now() - lastMove < stallMs) return;
+        child.kill('SIGKILL');
+        finish({ kind: 'failed', error: `no progress for ${Math.round(stallMs / 1000)}s`, reason: 'stalled' });
+      }, Math.min(5000, stallMs));
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+      let buffer = '';
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk.toString();
+        let nl;
+        while ((nl = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          lastMove = Date.now();
+          const tick = parseSingleProgressLine(line);
+          if (tick) { onProgress?.(progress.update(tick)); continue; }
+          if (line.startsWith('share-done|')) {
+            const [, filePath, title, duration] = line.trim().split('|');
+            const d = Number(duration);
+            done = { filePath: filePath || outputPath, title: title && title !== 'NA' ? title : null, duration: Number.isFinite(d) ? d : null };
+          }
+        }
+      });
+      child.stderr.on('data', (chunk) => { lastMove = Date.now(); stderrTail = (stderrTail + chunk.toString()).slice(-600); });
+      child.on('error', (error) => finish({ kind: 'failed', error: error.message }));
+      child.on('close', (code) => {
+        if (code === 0 && fileExists(outputPath)) {
+          finish({ kind: 'downloaded', filePath: outputPath, title: done?.title ?? null, duration: done?.duration ?? null });
+          return;
+        }
+        // Exit 0 with no file: the length or size filter skipped it.
+        if (code === 0) {
+          finish({ kind: 'failed', error: 'too large or too long to fetch', reason: 'too_large' });
+          return;
+        }
+        const reason = (stderrTail.match(/ERROR:[^\n]*/) || [])[0] || `yt-dlp exited ${code}`;
+        finish({ kind: 'failed', error: reason.slice(0, 300), reason: /unavailable|private video|removed|members-only|sign in/i.test(reason) ? 'unavailable' : 'error' });
+      });
+    });
+  }
 }
-
-export default YtDlpAdapter;

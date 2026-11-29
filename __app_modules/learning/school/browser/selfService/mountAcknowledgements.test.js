@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
 const h = vi.hoisted(() => ({ ack: vi.fn() }));
 vi.mock('../schoolApi.js', () => ({ schoolApi: { selfServiceMountAck: (...args) => h.ack(...args) } }));

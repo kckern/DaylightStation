@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActionBus } from '../ActionBus.js';
 import { bindNextGamepadPress, cancelPendingGamepadBind, clearGamepadRoleBindings, restoreGamepadRoleBindings, GamepadAdapter } from './GamepadAdapter.js';

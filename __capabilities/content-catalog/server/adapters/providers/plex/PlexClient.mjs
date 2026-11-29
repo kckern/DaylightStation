@@ -34,6 +34,10 @@ function boundedSignal(signal, deadline) {
 /**
  * Low-level Plex API client for making authenticated requests to Plex Media Server.
  */
+
+/** A metadata read at or above this always gets its own log line. */
+const SLOW_METADATA_MS = 1000;
+
 export class PlexClient {
   #host;
   #token;
@@ -81,6 +85,20 @@ export class PlexClient {
    * @param {boolean} [options.includeToken] - Whether to append token as query param (default: false, uses header)
    * @returns {Promise<Object>} JSON response
    */
+  /**
+   * Every decision, and every SLOW metadata read, gets its own line. A fast
+   * metadata read is sampled: a few lines a minute plus the sampler's
+   * per-minute aggregate, whose ratingKey buckets show the keys being
+   * re-fetched hundreds of times.
+   */
+  #logPhaseCompleted(fields) {
+    if (fields.phase !== 'metadata' || fields.elapsedMs >= SLOW_METADATA_MS || !this.#logger.sampled) {
+      this.#logger.info?.('plex.request.phase-completed', fields);
+      return;
+    }
+    this.#logger.sampled('plex.request.phase-completed', fields, { maxPerMinute: 3, aggregate: true });
+  }
+
   async request(path, options = {}) {
     let url = `${this.#host}${path}`;
     // Log only recognized startup phase fields, never an authenticated URL
@@ -98,7 +116,11 @@ export class PlexClient {
       ...(sessionId && /^[A-Za-z0-9._~:-]{1,200}$/.test(sessionId) ? { sessionIdentifier: sessionId } : {}),
     } : null;
     const startedAt = Date.now();
-    if (phaseFields) this.#logger.info?.('plex.request.phase-started', phaseFields);
+    // Metadata reads are ~300K a week and almost all fast: their started line
+    // said nothing the completion does not. The decision phase keeps it,
+    // because a decision that never completes is the startup hang it exists
+    // to show.
+    if (phaseFields?.phase === 'decision') this.#logger.info?.('plex.request.phase-started', phaseFields);
 
     // Always include token as query param when available to support reverse proxies
     if (this.#token) {
@@ -116,7 +138,7 @@ export class PlexClient {
         ...(bounded.signal ? { signal: bounded.signal } : {})
       });
 
-      if (phaseFields) this.#logger.info?.('plex.request.phase-completed', {
+      if (phaseFields) this.#logPhaseCompleted({
         ...phaseFields, elapsedMs: Date.now() - startedAt, status: response.status ?? null,
       });
 
@@ -170,6 +192,42 @@ export class PlexClient {
       headers: { Accept: 'application/json', ...(this.#token ? { 'X-Plex-Token': this.#token } : {}) },
     });
     return response?.status ?? null;
+  }
+
+  /**
+   * The raw bytes of one subtitle stream (`GET /library/streams/:id`): the
+   * file itself for an external subtitle, Plex's extraction for an embedded
+   * one. Bounded by `timeout`; never logs the authenticated URL.
+   * @param {string|number} streamId
+   * @returns {Promise<Buffer>}
+   */
+  async getStreamBytes(streamId, { timeout = 20_000 } = {}) {
+    const id = String(streamId);
+    if (!/^\d{1,12}$/.test(id)) throw new Error('invalid stream id');
+    let url = `${this.#host}/library/streams/${id}`;
+    if (this.#token) url = `${url}?X-Plex-Token=${this.#token}`;
+    const headers = this.#token ? { 'X-Plex-Token': this.#token } : {};
+    const startedAt = Date.now();
+    try {
+      // Production wires axios (no requestRaw); the app's HttpClient has requestRaw. Support both.
+      const response = typeof this.#httpClient.requestRaw === 'function'
+        ? await this.#httpClient.requestRaw('GET', url, { headers, timeout, responseType: 'buffer' })
+        : await this.#httpClient.get(url, { headers, timeout, responseType: 'arraybuffer' });
+      const status = response?.status ?? null;
+      if (status != null && (status < 200 || status >= 300)) {
+        const error = new Error(`stream answered ${status}`);
+        error.status = status;
+        throw error;
+      }
+      const body = response?.data ?? response?.body ?? null;
+      return Buffer.from(body ?? []);
+    } catch (error) {
+      this.#logger.warn?.('plex.request.stream-failed', {
+        streamId: id, elapsedMs: Date.now() - startedAt,
+        status: error?.response?.status ?? error?.status ?? null, code: error?.code ?? null,
+      });
+      throw error;
+    }
   }
 
   /**
@@ -266,7 +324,7 @@ export class PlexClient {
    * @param {Object} [options] - Search options
    * @param {string} [options.libraryId] - Filter by library section ID
    * @param {number} [options.limit] - Max results per hub (default: 10)
-   * @returns {Promise<{results: Array}>} Flattened search results
+   * @returns {Promise<{results: Array, collectionTags: Array}>} Flattened search results, plus the Collections hub's tag entries (unresolved)
    */
   async hubSearch(query, options = {}) {
     const { libraryId, limit = 10 } = options;
@@ -281,7 +339,24 @@ export class PlexClient {
 
     // Flatten results from all hubs
     const results = [];
+    // The Collections hub answers in `Directory`, not `Metadata`: one collection
+    // TAG per match (type "tag", tagType 2, id = the tag index), without the
+    // collection's ratingKey. Hand them back separately for the adapter to
+    // resolve; reading only `Metadata` dropped every collection from search.
+    const collectionTags = [];
     for (const hub of container.Hub || []) {
+      for (const dir of hub.Directory || []) {
+        const isCollectionTag = Number(dir.tagType) === 2
+          || (hub.type === 'collection' && dir.type === 'tag');
+        if (!isCollectionTag || !dir.tag || dir.id == null || dir.librarySectionID == null) continue;
+        collectionTags.push({
+          id: String(dir.id),
+          tag: dir.tag,
+          count: dir.count ?? null,
+          librarySectionID: dir.librarySectionID,
+          librarySectionTitle: dir.librarySectionTitle || null,
+        });
+      }
       for (const item of hub.Metadata || []) {
         results.push({
           ratingKey: item.ratingKey,
@@ -289,6 +364,8 @@ export class PlexClient {
           title: item.title,
           parent: item.parentTitle || null, // For TV episodes: season name
           grandparent: item.grandparentTitle || null, // For TV episodes: show name
+          // A track's own performer (Plex sets it where it differs from the album artist).
+          original: item.originalTitle || null,
           year: item.year,
           type: item.type,
           guid: item.guid,
@@ -304,7 +381,7 @@ export class PlexClient {
       }
     }
 
-    return { results };
+    return { results, collectionTags };
   }
 }
 

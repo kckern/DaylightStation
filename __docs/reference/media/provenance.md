@@ -37,6 +37,12 @@ the scene covers the play request from the start.
 | `docked` (~4 s) | playing | field and lines dissolve; logo moves to the top-right corner at 80% opacity |
 | `leaving` (~0.9 s) | playing | corner logo fades |
 
+**Real progress.** A video shared from the phone gets the same scene, but its lines
+follow the real fetch instead of the per-play motion (`progress` on
+`ProvenanceHandoff`), its dots slow when no bytes have come for 2.5 s, and a failed
+fetch pulls the lines back and dims the logo (`failed`). The scene holds for as long
+as the fetch takes. See `__docs/reference/core/share.md`.
+
 **Secondary logos** (config `secondary_logos`), when the answer carries any, sit
 smaller in a row in the bottom third, below the lines, arriving just after the main
 logo; they fade out when the field clears and never dock. One that will not load is
@@ -98,6 +104,15 @@ contract and the intro slot" in `__docs/reference/content/content-playback.md`):
   absence: the answer's `resumeShowsScene` (last played more than
   `scene.resume_after_hours`, default 6, ago) becomes the intro's `resumeOk`, and the
   scene covers the resume point instead.
+- **One scene per run of the same show.** The scene says where the content is
+  sourced from; for a run of episodes of one show that is already obvious, so only
+  the first opens with it. The answer carries `titleKey` (an episode's or season's
+  show), and the Player (`provenance/provenanceRun.js`, kept in sessionStorage so
+  a screen reload mid-run does not restart it) skips the scene when a title of the
+  same `titleKey` starts within the last play's length + 15 min of that play's
+  start (`provenance.run-continued`). Every play extends the run, so an evening of
+  one show shows the scene once; another show, or the same show later, opens with
+  it again.
 - **A restart replays it.** Once the scene is done (or was off for a resume), a seek
   from 10 s or later back to within 2 s of the top replays the scene as a fresh
   start: the video is held at the top for a new hold (`intro.replay`).
@@ -112,6 +127,18 @@ the first `playing` render, until the lines have met and the field has dissolved
 on a filtered title it follows the scene instead of covering it.
 
 `?provenance=0` on the page URL turns it off for that load.
+
+### A shared video acknowledges what is loading
+
+For a video shared from the phone (an item whose `share` names its job; see `../core/share.md`) the scene stays exactly as above (the logo
+and the lines that follow the real fetch are the hero) and a secondary block sits at the bottom
+(`ShareAcknowledgement`, `browser/share/`): the thumbnail (the backend's own relay,
+`/api/v1/share/jobs/<job>/thumbnail`, never a third-party URL), the title (two lines at most,
+ellipsized), the channel, and "Shared from <name>'s phone" (the sharer's display name from the
+job status's `sharedBy`; "Shared from a phone" when unknown). Smaller and dimmer than the logo,
+each part fades in when known, a late title appears when it arrives, nothing is drawn for
+what is not known (never "Shared video", never an id or URL), and the block fades out as the
+scene docks. It is not drawn for a failed share. It never delays the scene.
 
 ## Choosing the service
 

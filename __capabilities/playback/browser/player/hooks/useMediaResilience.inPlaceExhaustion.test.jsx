@@ -59,3 +59,27 @@ describe('useMediaResilience: autoplay blocked', () => {
     expect(args.onExhausted).not.toHaveBeenCalled();
   });
 });
+
+// A shared video's intro holds the play request while the video is fetched.
+// On 2026-11-28 the office screen remounted 15 s into such a hold
+// (startup-deadline-exceeded with no media element), restarting the intro.
+describe('useMediaResilience: a held play request (a shared video being fetched)', () => {
+  it('arms no startup deadline while held, and arms it once the hold lifts', () => {
+    const args = {
+      onReload: vi.fn(), onExhausted: vi.fn(),
+      meta: { mediaType: 'video', contentId: 'share:s000000000001' },
+      waitKey: 'test:held', playbackSessionKey: 'session-held',
+      disabled: false, getMediaEl: () => null, seconds: 0, requestHeld: true,
+    };
+    const view = renderHook((props) => useMediaResilience(props), { initialProps: args });
+    for (let i = 0; i < 6; i += 1) {
+      fakeNow += 20_000;
+      act(() => { vi.advanceTimersByTime(20_000); });
+    }
+    expect(args.onReload).not.toHaveBeenCalled();
+    view.rerender({ ...args, requestHeld: false });
+    fakeNow += 20_000;
+    act(() => { vi.advanceTimersByTime(20_000); });
+    expect(args.onReload).toHaveBeenCalledTimes(1);
+  });
+});

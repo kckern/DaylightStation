@@ -52,12 +52,11 @@ public class KioskActivity extends Activity implements KioskHost {
         super.onCreate(savedInstanceState);
         // Nothing is shown over a lock screen here. Whether this device does is its
         // device file's decision, which the controller passes on (showWhenLocked below).
-        showFallback("Daylight is starting…");
-        try {
-            startForegroundService(new Intent().setClassName(this, SHELL_SERVICE));
-        } catch (Exception e) {
-            showFallback("The Daylight service could not start: " + e.getMessage());
-        }
+        showFallback("Starting up…");
+        // A foreground start only where the service goes foreground (a kiosk). On an
+        // on-demand device (phone, game tablet) the service never calls startForeground(),
+        // and Android kills the app ten seconds after a foreground start.
+        if (!net.kckern.daylight.shellkit.ShellStart.ensure(this)) showFallback("Could not start the app.");
         ShellComponents.publish(COMPONENT, this);
     }
 
@@ -94,7 +93,7 @@ public class KioskActivity extends Activity implements KioskHost {
         }
         if (next == null || isFinishing() || isDestroyed()) {
             slot.clear();
-            showFallback("Daylight is restarting…");
+            showFallback("Restarting…");
             return;
         }
         guard("attach", () -> next.onHostAttached(this));
@@ -118,7 +117,7 @@ public class KioskActivity extends Activity implements KioskHost {
             if (failed == expected) { failed = null; main.removeCallbacks(retryAttach); }
             if (!slot.releaseIf(expected)) return;
             try { expected.onHostDetached(); } catch (Throwable t) { Log.w(TAG, "detach threw", t); }
-            showFallback("Daylight is restarting…");
+            showFallback("Restarting…");
         });
     }
 

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { createEmulatorRouter } from '../../__app_modules/games/emulator/server/api/emulator.mjs';
+import { EmulatorAccessPolicy, createPlayerVerification } from '../../__app_modules/games/emulator/server/application/EmulatorAccessPolicy.mjs';
 import { EmulatorCheckpointService } from '../../__app_modules/games/emulator/server/application/EmulatorCheckpointService.mjs';
 import { FilesystemEmulatorCheckpointRepository } from '../../__app_modules/games/emulator/server/adapters/FilesystemEmulatorCheckpointRepository.mjs';
 import { FilesystemEmulatorSaveRepository } from '../../__app_modules/games/emulator/server/adapters/FilesystemEmulatorSaveRepository.mjs';
@@ -99,7 +100,9 @@ export async function createEmulatorConsoleFixture({ frontendUrl, upstream, prot
     }
   });
   app.get('/api/v1/emulator/rom/gbc/:id', (req, res) => { if (!games.has(req.params.id)) return res.sendStatus(404); res.type('application/octet-stream').send(rom); });
-  app.use('/api/v1/emulator', createEmulatorRouter({ emulatorResources: {}, emulatorLibrary: { getLibrary: () => ({ games: [...games.values()] }) }, checkpointService: service }));
+  // Signed in as the fixture player: the access policy lets a person touch their own saves.
+  app.use('/api/v1/emulator', (req, _res, next) => { req.user = { sub: 'test_user' }; next(); });
+  app.use('/api/v1/emulator', createEmulatorRouter({ access: new EmulatorAccessPolicy({ verification: createPlayerVerification() }), emulatorResources: {}, emulatorLibrary: { getLibrary: () => ({ games: [...games.values()] }) }, checkpointService: service }));
   app.use('/api', (_req, res) => res.sendStatus(404));
   app.use(vite.middlewares);
   const server = http.createServer(app);

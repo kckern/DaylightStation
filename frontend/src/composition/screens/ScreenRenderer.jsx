@@ -34,6 +34,7 @@ import { getPlayerSessionRegistry } from "../../../../__capabilities/playback/br
 import { ScreenSceneProvider } from "../../../../__capabilities/screen-host/browser/providers.mjs";
 import { ScreenAmbientProvider } from "../../../../__capabilities/screen-host/browser/ambient.mjs";
 import { SurroundSettingContext } from "../../../../__capabilities/playback/browser/surround-surround-setting-context.mjs";
+import { PlaybackSurfaceProvider, inputFromScreenType, keyLabelsFromKeymap, levelingFromScreenConfig } from "../../../../__capabilities/playback/browser/public.mjs";
 import { MenuNavigationProvider } from "../../../../__capabilities/screen-host/browser/menu-context.mjs";
 import { useMenuNavigationContext } from "../../../../__capabilities/screen-host/browser/menu-navigation.mjs";
 import { parseAutoplayParams, autoplayToAction, AUTOPLAY_ACTIONS } from '../../lib/parseAutoplayParams.js';
@@ -42,6 +43,8 @@ import { bindBackButton, enableGlobalKeyCapture } from '../../lib/fkb.js';
 import getLogger from '../../lib/logging/Logger.js';
 import { useInitialActionGate } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
 import { useFleetDeviceIdentity } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
+import { resolveScreenDevice, screenName, startScreenAnnounce, routeScreenId, screenFrame, lockPageScroll } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
+import { getDeviceId } from '../../lib/deviceIdentity.js';
 import { ActionLoadingShell } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
 import { layoutOwnsRouting } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
 import { resolveScreenAppPath, preservesScreenPath } from './screenAppPath.js';
@@ -228,12 +231,34 @@ function ScreenSubscriptionHandler({ subscriptions }) {
  * ScreenRenderer - Config-driven kiosk screen.
  * Fetches YAML config, sets up theme + data + input, renders panel tree.
  */
+/**
+ * A numpad screen's own key labels (its key map), so on-screen text names the
+ * keys as the keypad does — "Press play/pause to try again". Null elsewhere.
+ */
+function useScreenKeyLabels(input) {
+  const keyboardId = input?.type === 'numpad' ? input?.keyboard_id : null;
+  const [keys, setKeys] = useState(null);
+  useEffect(() => {
+    if (!keyboardId) { setKeys(null); return undefined; }
+    let live = true;
+    DaylightAPI(`api/v1/home/keyboard/${encodeURIComponent(keyboardId)}`)
+      .then((keymap) => { if (live) setKeys(keyLabelsFromKeymap(keymap)); })
+      .catch(() => { if (live) setKeys(null); });
+    return () => { live = false; };
+  }, [keyboardId]);
+  return keys;
+}
+
 export function ScreenRenderer({ screenId: propScreenId }) {
   useDocumentTitle('Screen');
   const params = useParams();
-  const screenId = propScreenId || params.screenId;
+  // A bare /screen (or /screens) is the ad-hoc screen: /screen?queue=… plays in any browser.
+  const screenId = propScreenId || routeScreenId(params.screenId);
 
   const [config, setConfig] = useState(null);
+  const screenKeys = useScreenKeyLabels(config?.input);
+  /** True on an ad-hoc screen: its device is this browser (`$browser` resolved), not a fleet name. */
+  const [browserScreen, setBrowserScreen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const inputHealthyRef = React.useRef(false);
@@ -242,7 +267,22 @@ export function ScreenRenderer({ screenId: propScreenId }) {
   // Sign this screen's requests with its fleet name (X-Daylight-Device:
   // fleet:<name>) as soon as the served config says which device it is. The
   // Home Line join depends on it; every backend log line benefits.
-  useFleetDeviceIdentity(config?.websocket?.guardrails?.device);
+  // An ad-hoc screen is this browser, not a fleet device: it keeps its browser: id.
+  useFleetDeviceIdentity(browserScreen ? null : config?.websocket?.guardrails?.device);
+
+  // An ad-hoc screen names itself and reports in to the household's screen list while
+  // it is open, so a phone can find it to connect to as a remote.
+  useEffect(() => {
+    if (!browserScreen) return undefined;
+    const id = config?.websocket?.guardrails?.device;
+    const name = screenName(typeof window !== 'undefined' ? window.location.search : '',
+      typeof window !== 'undefined' ? window.localStorage : null);
+    getLogger().child({ component: 'ScreenRenderer', screenId }).info('screen.adhoc.announce', { name });
+    return startScreenAnnounce({
+      id, name,
+      post: (body) => DaylightAPI('api/v1/media/screens/announce', body, 'POST'),
+    });
+  }, [browserScreen, config, screenId]);
 
   // Initial-only menu-flash suppression gate. If the URL had ?play=/?queue=/etc
   // on first mount, suppress the YAML layout until an overlay opens or 5s lapse.
@@ -368,7 +408,11 @@ export function ScreenRenderer({ screenId: propScreenId }) {
     const fetchConfig = async () => {
       try {
         const data = await DaylightAPI(`api/v1/screens/${screenId}`);
-        setConfig(data);
+        // `$browser` (an ad-hoc screen) becomes this browser's own id before anything
+        // subscribes, publishes or acks under the device name.
+        const resolved = resolveScreenDevice(data, getDeviceId());
+        setBrowserScreen(resolved.browserScreen);
+        setConfig(resolved.config);
       } catch (err) {
         setError(`Failed to load screen "${screenId}": ${err.message}`);
       }
@@ -443,6 +487,10 @@ export function ScreenRenderer({ screenId: propScreenId }) {
     }
   }, [sessionDeviceId, screenId, sessionControls]);
 
+  // A full-bleed screen owns the page: html and body neither scroll nor keep a margin.
+  const fullbleed = config?.fullbleed === true;
+  useEffect(() => (fullbleed && typeof document !== 'undefined' ? lockPageScroll(document) : undefined), [fullbleed]);
+
   // Convert theme to --screen-* CSS custom properties
   const themeStyle = useMemo(() => {
     if (!config?.theme) return {};
@@ -451,20 +499,13 @@ export function ScreenRenderer({ screenId: propScreenId }) {
     );
   }, [config]);
 
-  const res = config?.resolution;
-  const bgColor = config?.theme?.['screen-bg'] || '#000';
+  // A configured screen keeps its design resolution, centred; a full-bleed one (the
+  // ad-hoc screen) is the whole window: no margin, letterbox or scroll.
+  const frame = screenFrame(config);
 
   // Always render the dark viewport wrapper to prevent white flash during loading
   const viewport = (content) => (
-    <div className="screen-viewport" style={{
-      width: '100vw',
-      height: '100vh',
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center',
-      overflow: 'hidden',
-      backgroundColor: bgColor,
-    }}>
+    <div className={frame.viewportClass} style={frame.viewportStyle}>
       {content}
     </div>
   );
@@ -490,9 +531,8 @@ export function ScreenRenderer({ screenId: propScreenId }) {
   return (
     <ScreenDataProvider sources={config.data}>
       {viewport(
-        <div ref={screenRootRef} tabIndex={-1} className={`screen-root screen-root--${screenId}`} style={{
-          width: res ? `${res.width}px` : '100%',
-          height: res ? `${res.height}px` : '100%',
+        <div ref={screenRootRef} tabIndex={-1} className={`screen-root screen-root--${screenId}${frame.rootClassExtra}`} style={{
+          ...frame.rootSize,
           display: 'flex',
           position: 'relative',
           overflow: 'hidden',
@@ -505,6 +545,7 @@ export function ScreenRenderer({ screenId: propScreenId }) {
             outputCeiling={config.volume?.outputCeiling}
             curveExponent={config.volume?.curveExponent}
             curve={config.volume?.curve}
+            rangeDb={config.volume?.rangeDb}
             fixed={config.volume?.fixed}
           >
             <MasterVolumeToast />
@@ -515,6 +556,10 @@ export function ScreenRenderer({ screenId: propScreenId }) {
             <ScreenAmbientProvider value={config.ambient}>
             <MenuNavigationProvider>
               <ScreenSceneProvider>
+              {/* How this screen is operated, for the Player's held card
+                  (touch / remote / numpad; undeclared = no input), and whether
+                  its Player levels loudness (`audio.leveling`, default off). */}
+              <PlaybackSurfaceProvider input={inputFromScreenType(config.input?.type)} keys={screenKeys} leveling={levelingFromScreenConfig(config)}>
               <ScreenOverlayProvider inputType={config.input?.type}>
                 <SessionSourceProvider source={sessionSource}>
                 <PipManager config={config.pip}>
@@ -535,6 +580,7 @@ export function ScreenRenderer({ screenId: propScreenId }) {
                 </PipManager>
                 </SessionSourceProvider>
               </ScreenOverlayProvider>
+              </PlaybackSurfaceProvider>
               </ScreenSceneProvider>
             </MenuNavigationProvider>
             </ScreenAmbientProvider>

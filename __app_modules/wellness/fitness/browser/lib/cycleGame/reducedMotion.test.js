@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { prefersReducedMotion } from './reducedMotion.js';
 

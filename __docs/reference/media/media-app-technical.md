@@ -47,7 +47,10 @@ paradigm (content IDs, formats, Playable Contract), see
 #### `GET /api/v1/play/:source/*`
 Resolves a content ID to a renderable `PlayableItem`. The `*` portion is the
 `localId` (may contain slashes). Supports optional query params: `shuffle`,
-`shader`, `volume`, and format-specific options.
+`shader`, `volume`, and format-specific options. `shuffle` is ignored for an
+ordered work (a book or talk series: `play_on_demand.library_kinds` books / talks,
+the same rule as the queue), so Play with shuffle on starts where the listener is,
+never on a random part (`play.shuffle.ignored_ordered_work`).
 
 **Response (200):** `PlayableItem` — see §9.1.
 
@@ -410,6 +413,41 @@ explicit `screen_path`.
 }
 ```
 
+#### `POST /api/v1/device/:id/prepare`
+Warms what can be warmed while a person is only **looking** at an item (the
+info view, `cast/usePrepareStart.js`). Body `{ "contentId": "<id>" }`. Through
+`DevicePlaybackPrepareService` it runs the transcode prewarm with
+`startTranscoder: false`: it resolves the queue and asks Plex for the playback
+decision, and it stops there. It fetches no MPD, starts no transcoder and mints
+no prewarm token: a transcoder per look would run for nobody and can starve
+live streams. It never powers, wakes, loads or commands the screen, and records
+no history, progress or session.
+
+**PLAY reuses it.** `TranscodePrewarmService` keeps the decision (the resolved
+queue ids, the first item's id and its decided playback URL) for
+`PREPARED_TTL_MS` = 2 minutes, keyed by (screen id, content id, shuffle). The
+prewarm step of the next `load` / WakeAndLoad for that screen and that content
+id takes it (once) and skips the queue resolution and the Plex decision: it
+starts the transcoder on the decided URL (the MPD fetch) and mints the prewarm
+token as usual, so the screen plays the very session that was decided. It logs
+`play.prepared-reused {deviceId, contentRef, contentId, savedMs}` (`savedMs` =
+what the prepare took) and `wake-and-load.prewarm.done` carries `reused: true`.
+Another screen, another id, a shuffled PLAY, an expired or already-taken entry
+miss and decide as before; a failed decision is never kept.
+
+At most one prepare is in flight per screen. A call for the same item joins
+it; a call for another item answers `status: "busy"` instead of stacking
+requests on Plex. The id is checked against device configuration only (404
+`DEVICE_NOT_FOUND` for an unknown one); 400 without `contentId`; 501 when
+prewarm is not wired. Best-effort: a failed, skipped or busy warm-up is still
+200, with `{ ok: false, status }`.
+
+The client sends it 400 ms after the info view opens, once per item and
+destination for two minutes (the reuse window) (a busy or failed answer lets a later look ask
+again), and only when PLAY names a screen (never for "here"). Logs
+`play.prepared {contentId, targetIds, ms}`; a build without the route logs
+`play.prepare-unavailable` once.
+
 #### `GET /api/v1/device/:id/volume/:level` *(deprecated)*
 Live volume on a remote surface without re-dispatch. **Deprecated** — use
 §4.5 `PUT /api/v1/device/:id/session/volume` instead. The handler is
@@ -431,6 +469,14 @@ All routes take the optional `?household=<id>` used by the rest of
 (they contain `:` and often `/`). Without the service wired, every route
 answers **501**.
 
+**Ephemeral items are never remembered.** A legacy shared or pasted external video id
+(`share:<job>`, `share:pl-<id>:<i>`; `isEphemeralContentId` in
+`__capabilities/playback/server/ephemeral-content.mjs`) writes no spot, ledger
+row, recent, Continue entry, risk-memory outcome or suggestion; a watched mark
+or favourite on it is refused (`EPHEMERAL`)
+([`../core/share.md`](../core/share.md), "A legacy `share:` item is ephemeral everywhere"). A share now plays
+under the video's own id (`youtube:<id>`), which is recorded like any play of that id.
+
 #### Where the data comes from
 
 | Data | Written by | Stored |
@@ -438,7 +484,9 @@ answers **501**.
 | Per-screen spots | `POST /api/v1/play/log` with a device | `spots` / `lastDevice` on the progress record (household `media/memory/**`) |
 | Play ledger | `POST /api/v1/play/log` with a device, on each playback **start** | `history/media-plays/<local YYYY-MM-DD>.yml`, 90-day retention |
 | Favourites | `POST/DELETE /household/favourites` | `media/favourites.yml` (`items: [...]`) |
-| Removed ids | `POST/DELETE /household/removed` | `media/removed.yml` (`items: {<id>: {removedAt}}`) |
+| Removed ids | `POST/DELETE /household/removed`, `POST/DELETE /household/continue/hide` (the phone) | `media/removed.yml` (`items: {<id>: {removedAt}}`) |
+| Listened time | `POST /api/v1/play/log` (every player) | `listenedSec`, `listenRun`, `listenLegacy` on the progress record |
+| Continue review decisions | `POST /household/continue/review` | `media/continue-review.yml` (`items: {<id>: {decision: keep\|clear, decidedAt}}`) |
 | What is on a screen now | `device-state:<id>` broadcasts | in memory (`DeviceLivenessService`) |
 
 **Screen identity.** `play/log` keys a spot by an explicit body `deviceId`,
@@ -545,6 +593,71 @@ are hidden.
 catalog lookup ran out of time or failed, so some display fields are missing (not "not found");
 a client may ask again shortly.
 
+**Listened time** (lookup spec §13). `play/log` folds each report into the
+item's `listenedSec`: between two consecutive reports of one session it adds
+`min(Δposition, Δwall × rate × 1.1)`, only when the position moved forward and
+the reports are at most 20 s apart (twice the 10 s report interval of the phone
+and the web player). Seeks add next to nothing; a pause, a seek back or a gap
+starts a new run. The session is the body's optional `sessionId`, else the
+spot device, else the request's device; the speed is the body's optional `rate`
+(the web player sends it when not 1), else 1; the time is `observedAt` when
+sent, else arrival. `listenRun` `{key, pos, at}` holds the run's last report. A
+record that already had progress when it was first measured is flagged
+`listenLegacy: true`. Other writers (marks, skips) keep the three fields. Pure
+rule: `__capabilities/playback/server/domain/services/listenedTime.mjs`.
+
+#### `GET /household/continue?limit=20`
+
+Continue listening, the one answer for the phone's Continue and carry on's long
+audio (the web's Continue). Rules in `domain/continueListening.mjs`.
+
+```json
+{ "items": [ { "contentId": "plex:900", "playContentId": "plex:902",
+    "title": "Henry VI Part 3", "byline": "William Shakespeare", "thumbnail": "…",
+    "type": "album", "kind": "books", "partTitle": "Part 2", "partIndex": 2, "partCount": 5,
+    "playhead": 900, "duration": 3000, "remainingSec": 11100, "listenedSec": 3780,
+    "lastPlayed": "2026-11-26 09:00:00", "legacy": false } ],
+  "reviewCount": 0, "minListenedMin": 5, "degraded": false }
+```
+
+- **Long audio only:** a `books` or `talks` library's item (`play_on_demand.library_kinds`),
+  an audiobook or podcast; with no library kind known, audio of 20 min or more. Music
+  and video never.
+- **Listened:** an entry counts at `continue.minListenedMin` (household media config,
+  default 5) minutes of `listenedSec` in total across the book's parts. A seek to the
+  middle never qualifies.
+- **One row per book or series:** parts of a books/talks item collapse into their parent
+  (`contentId`); the row shows the most recently played unfinished part
+  (`playContentId`, `partTitle`, `partIndex` of `partCount`, its `playhead`/`duration`)
+  and `remainingSec` in the whole book (the part's rest plus the later parts). A
+  standalone item is its own row (`partTitle`/`partIndex`/`partCount` null).
+- **Leaves** when finished (every part finished, or the book id marked finished after
+  its parts were last played), removed from Continue (the book or any of its parts,
+  until played again after the removal), or unplayed for `continue.unplayedDays`
+  (default 90). Progress is read fresh on every call, so a finish or a hide shows at
+  once.
+- **Legacy entries** (progress from before listened time was measured) are not guessed:
+  undecided they stay with `legacy: true` and are counted in `reviewCount`.
+  `keep` makes one a normal entry; `clear` takes it out until it is heard for the
+  threshold again.
+
+```yaml
+# household config/media.yml
+continue:
+  minListenedMin: 5   # default
+  unplayedDays: 90    # default
+```
+
+#### Continue listening review
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /household/continue/review` | — | `{ items: [ContinueRow & {legacy: true}], degraded }` (undecided legacy rows) |
+| `POST /household/continue/review` | `{ contentId, decision: "keep" \| "clear" }` or `{ all: true, decision: "clear" }` | `{ decided: [ids], decision }` |
+
+A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
+`media.continue.review` (route), `media.continue.review_decided` (service).
+
 #### `GET /household/carry-on?limit=20`
 
 ```json
@@ -563,6 +676,10 @@ a client may ask again shortly.
 - Both kinds are ranked together by recency (when the spot was left / the
   previous episode finished), then cut to `limit`.
 - Songs (`type: "track"`) are never carry on.
+- Long audio (books, talks, audiobooks, podcasts) is not judged by open spots: carry on
+  takes Continue listening's rows (`GET /household/continue`, above: listened, one row
+  per book, legacy rows included) as `reason: "unfinished"` entries keyed by the book id,
+  with `playContentId`, and leaves out a row whose part is on a screen now.
 - `nowOn`: items on a screen right now — online, with `state` in
   `playing | paused | buffering | loading | stalled` — are moved here instead
   of `items` ("Now on <screen> · Remote · Move here"). Two sources, fleet
@@ -593,6 +710,26 @@ with no ledger wired).
 already present refreshes it (no duplicates). Missing `title`/`thumbnail` are
 filled from the catalog at add time. **400**: missing `id`, unknown `kind`.
 
+#### Audio libraries and their kinds (the phone)
+
+`GET /api/v1/queue/catalog/audio-libraries?profile=audio-only` answers the audio Plex
+libraries with what each holds: `{items: [{id, title, sectionId, kind}], default:
+"music"}`, `kind` one of `music`, `books`, `talks` (talks and courses). The kinds are the
+household media config's `play_on_demand.library_kinds`, keyed by library title or Plex
+section id; a library not named there is music:
+
+```yaml
+play_on_demand:
+  library_kinds:
+    Audiobooks: books
+    Education: talks
+```
+
+The phone's library, search groups, pages and Now playing controls follow it
+(`__docs/reference/android/phone.md`, Lookup and browse). The audio-lists catalog
+(`/catalog/audio-lists`) marks a radio-station playlist (one with a station sequence)
+`station: true`.
+
 #### Removal from the household list
 
 | Route | Body / query | Response |
@@ -600,6 +737,12 @@ filled from the catalog at add time. **400**: missing `id`, unknown `kind`.
 | `GET /household/removed` | — | `{ items: [{ id, removedAt }] }` |
 | `POST /household/removed` | `{ id }` | `{ id, removedAt }` |
 | `DELETE /household/removed` (undo) | `id` (body or query) | `{ id, restored: boolean }` |
+| `POST /household/continue/hide` | `{ contentId }` | `{ contentId, hiddenAt }` |
+| `DELETE /household/continue/hide/:contentId` (undo) | — | `{ contentId, restored: boolean }` |
+
+The phone's "Remove from Continue listening" (`continue/hide`) is the same removal: one
+list, so the web's carry on and every device's Continue honour it, and it comes back by
+itself when played after `hiddenAt`.
 
 A removal hides what was played **up to** `removedAt` from recent and carry
 on; playing the item again brings it back. Server-side suggestions (§2.9)
@@ -623,6 +766,19 @@ See [content-progress.md](../content/content-progress.md) for what a mark
 writes. No undo field: undo is the opposite mark, which cannot restore the
 screens' previous spots.
 
+#### `POST /household/playlists`
+
+Saves a player's queue as a household list (the phone's Queue → Save as
+playlist). Body `{ title: string (1-80 chars), items: [{ id: "<source>:<id>",
+title? }] }` (1 to 1000 items, in queue order). It creates a `menus` list
+through the same list management service as Admin, with the items in that order
+and `fixed_order: true`; a name already taken gets a number ("Queue 2"). **201**
+`{ ok: true, id: "menu:<name>", title, count }`; **400** for a missing title, an
+empty or oversized list, or an item without a content id; **409** when no free
+name is found. Mounted from the media module's composition
+(`mountHouseholdPlaylists`, `server/api/householdPlaylists.mjs`) once the list
+service exists. Logs `media.household.playlist.created` (`list`, `count`).
+
 #### Log events
 
 `media.favourite.added|removed`, `media.household-list.removed|restored`,
@@ -636,6 +792,7 @@ screens' previous spots.
 `__backend/src/3_applications/media/{HouseholdMediaMemoryService,PlayLedgerRecorder,LivenessNowPlayingReader}.test.mjs`,
 `__backend/src/3_applications/content/usecases/{MarkContentWatched,RecordPlaybackProgress.spots}.test.mjs`,
 `__backend/src/4_api/v1/routers/{media.household,play.spots}.test.mjs`,
+`__app_modules/media/media/server/api/householdPlaylists.test.mjs`,
 `tests/isolated/adapter/persistence/{YamlMediaProgressMemory.spots,YamlHouseholdMediaListsDatastore,YamlPlayLedgerDatastore}.test.mjs`.
 
 
@@ -915,7 +1072,13 @@ Events `house.started-by-loaded|failed`.
 **Exists.** Each screen's plays, newest first, with picture, title and time
 played (RQ-FIND-17, FIND.11a). Every start is a row, so shuffled and "keep
 similar things playing" runs are included. Service:
-`ScreenPlaybackService.playedEarlier`.
+`ScreenPlaybackService.playedEarlier`. Titles come from the catalog at read
+time (`describeMany`), so a row written with a poor title heals on the next
+read. A surround clip plays as `<ratingKey>#<n>` (`surroundSegments.mjs`); the
+Plex adapter describes such an id by its recording (`PlexAdapter.getItem`).
+Before 2026-11-27 it fell into the container branch, the `#` cut the request,
+and the title became the raw id ("349220#11"), which the ledger stored. The
+client never shows an id as a title either (`householdModel.readableTitle`).
 
 `GET /screens/:id/played-earlier?limit=50 (≤200)&before=<ISO>` →
 
@@ -1048,6 +1211,82 @@ Log events (frontend, `mediaLog`): `home.shown`, `household.load-failed`,
 `play.spot-chosen`, `outcome.start-over`, `outcome.start-over-failed`, `move-here.initiated`,
 `move-here.succeeded`, `move-here.failed`, `played-earlier.shown`.
 
+### 2.11 Track extras (waveform, quality, lyrics, chapters)
+
+What a player shows beside the transport for one track. Router
+`__app_modules/media/media/server/api/track.mjs`, service
+`application/TrackExtrasService.mjs`, pure parsing in `domain/trackExtras.mjs`.
+Only Plex tracks have extras today (`PlexAdapter.getTrackLevels` /
+`getTrackLyrics`); any other source answers 204.
+
+#### `GET /api/v1/track/levels/:source/*?samples=N`
+
+`samples` defaults to 120 and is clamped to 16..400.
+
+```json
+200 { "samples": [0.41, 0.48, …], "quality": { "codec": "flac", "bitrate": 1411, "sampleRate": 44100, "bitDepth": 16 }, "source": "plex" }
+```
+
+- `samples`: loudness over the length of the track, `N` evenly spaced windows,
+  as bar heights 0..1 (Plex's per-window dB mapped linearly from −40 dB = 0 to
+  0 dB = 1). Plex's `/library/streams/<audio stream>/levels?subsample=N`, asked
+  only for a stream carrying `loudness` (an analysed one). `[]` when the track
+  was never analysed; the quality is still answered.
+- `quality`: from the track's media and audio stream. `bitrate` in kbps,
+  `sampleRate` in Hz. `gainDb` / `albumGainDb`: Plex's loudness analysis, the gain that levels the track
+  (or its album), for players that level volume between tracks. Unknown fields are left out; `quality` itself is left out
+  when nothing is known.
+- `204`: neither levels nor quality (or a source without extras). `404`: unknown item.
+
+#### `GET /api/v1/track/lyrics/:source/*`
+
+```json
+200 { "synced": true, "lines": [{ "ms": 7690, "text": "…" }, { "ms": 14710, "text": "" }], "provider": "plex" }
+```
+
+- Order: the track's own lyrics in Plex (its `streamType 4` stream: LyricFind
+  LRC, or a `.lrc`/`.txt` beside the file), then **LRCLIB**
+  (`https://lrclib.net/api/get`, sent the artist, title, album and length only,
+  under a generic client name). Turn LRCLIB off with `lyrics.lrclib: false` in
+  the household media config (`media/config.yml`); default on.
+- `synced: true`: LRC. Each time tag places its line (a line with several tags
+  appears several times), header tags (`[ar:]`, `[au:]`, `[by:]` …) are dropped,
+  `[offset:]` is applied, word-level `<mm:ss.xx>` tags are removed, and an empty
+  timed line is kept as `text: ""` (an instrumental gap). Lines are in time order.
+- `synced: false`: plain text, `ms: null`, blank runs collapsed to one.
+- `204`: no lyrics anywhere, or the LRCLIB call failed (logged
+  `media.trackLyrics.lrclib-failed`; not cached, so the next play asks again).
+  `404`: unknown item.
+- Cache: every answer, found or not, is kept at
+  `<data>/system/cache/lyrics/<source>/<id>.json` (found for 30 days, a miss for
+  7). Deleting the directory only costs lookups.
+
+#### `GET /api/v1/track/chapters/:source/*`
+
+```json
+200 { "chapters": [{ "startMs": 0, "endMs": 202246, "title": "Chapter 1" }, …], "durationMs": 13039125, "provider": "audiobookshelf" }
+```
+
+Audiobook chapters for one track (one file). `TrackChaptersService`.
+
+- **Order:** the file's own chapter markers in Plex (`includeChapters=1`), then
+  the **same book in Audiobookshelf**. It is the same book only when all three
+  hold: the last two folders of the Plex file path (author / book) equal the last
+  two of the Audiobookshelf item path (case-insensitive); the Audiobookshelf book
+  is one audio file; and its length is within 2 s of the Plex track's. Candidates
+  come from an Audiobookshelf search by the Plex title in each book library.
+- A list is kept only with 2 or more chapters, starting at 0, in order, and
+  ending within 2 s of the track's length. Anything else is no chapters
+  (`media.trackChapters.none` with `reason`: `no-folder-match`, `multi-file`,
+  `duration-mismatch`, `bad-chapters`, `too-few`).
+- `204`: no chapters (none, no safe match, Audiobookshelf not configured, or the
+  lookup failed this time: `media.trackChapters.lookup-failed`, not cached).
+  `404`: unknown item.
+- Cache: `<data>/system/cache/chapters/<source>/<id>.json`, found for 30 days, a
+  miss for 1. Audiobookshelf calls time out after 8 s each.
+- Multi-file books (a Plex album of parts) answer none: their parts are the queue.
+- Spec: ops:docs/superpowers/specs/2026-11-26-phone-audiobook-chapters.md.
+
 ---
 
 ## 3. Reserved
@@ -1092,10 +1331,31 @@ Drives transport on the remote session.
 
 **Request body:**
 ```json
-{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive",
+{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive" | "rate",
   "value": <number, optional>,
   "commandId": "<uuid>" }
 ```
+
+`rate` sets the playback speed: `value` is required, from 0.25 to 4 (the Player's range) in steps of
+0.05 (`isPlaybackRate` in `shared/contracts/media/commands.mjs`); anything else
+is a 400. Example: `{ "action": "rate", "value": 1.5, "commandId": "<uuid>" }`.
+The screen applies it to its Player's session rate (`Player` `set-rate` op),
+which is kept per show or collection, else per queue item: a recovery remount
+of the same item keeps it, and a new item starts at its own rate. The ack comes
+from the outcome: a live stream answers `502` `RATE_UNSUPPORTED` ("Playback
+speed cannot change on a live stream"), and so does any item no native video or
+audio renderer plays (`hasNativePlaybackRenderer`: a readalong or singalong,
+an image, a composite, an app, a game, a reader, an embed: "Playback speed
+can't change for this item"); no Player answers `PLAYBACK_OWNER_UNAVAILABLE`. The applied
+rate is published as `snapshot.config.playbackRate` (§9.2). The Media app's
+Remote offers Speed when `capabilities.speed.available` (an on-demand item
+that is not live and whose format has a native renderer). The browser's own
+player (`LocalSessionController.capabilities`) gives the same verdict for what
+plays here, and with nothing playing it keeps Speed available (this device's
+setting for what plays next). The Remote sends this
+transport `rate`; `PUT /session/rate` (config setting `playbackRate`, §4.x
+table) sets the same session rate with no live or renderer check and acks on
+receipt, for senders that already know the item takes a speed.
 
 `goLive` (STEER.4a/AC3) takes no `value`: the screen moves its media element to
 its live edge (the furthest of the end of the last seekable range, the last
@@ -1125,7 +1385,7 @@ Mutates the remote session's queue.
 | `play-next` | `{ contentId, commandId }` | Insert after current item. |
 | `add-up-next` | `{ contentId, commandId }` | Append to Up Next sub-queue. |
 | `add` | `{ contentId, commandId }` | Append to end. |
-| `reorder` | `{ from, to, commandId }` OR `{ items: queueItemId[], commandId }` | Move one item or replace ordering. |
+| `reorder` | `{ from, to, commandId }` OR `{ items: queueItemId[], commandId }` | Move one item or replace ordering. `from` and `to` are queueItemIds, not indices: the router refuses anything but non-empty strings. |
 | `remove` | `{ queueItemId, commandId }` | Remove an item. |
 | `jump` | `{ queueItemId, commandId }` | Jump to a specific queue item. |
 | `clear` | `{ commandId }` | Clear entire queue. |
@@ -1136,6 +1396,20 @@ Mutates the remote session's queue.
 - `__backend/tests/unit/suite/4_api/v1/routers/device.session-queue.test.mjs` — per-op validation for all 8 ops
 - `shared/contracts/media/envelopes.test.mjs` — envelope validator accepts each op shape
 
+### 4.6 `POST /api/v1/device/:id/input`
+
+A remote-control press from another device (the phone's D-pad) for a screen-framework
+screen.
+
+**Request body:** `{ "action": "navigate" | "select" | "escape", "direction": "up" |
+"down" | "left" | "right" (navigate only), "commandId": "<uuid>", "origin"?: {...} }`
+
+Published as an `input` CommandEnvelope on `screen:<id>`; the screen delivers it like a
+gamepad press (screen-framework.md, "Remote input from another device") and acks with
+`remote:input-delivered`. **200** delivered, **409** screen offline, **502** no ack,
+**400** a bad action/direction. One press, one request; senders never retry (a late OK
+on a menu is worse than none).
+
 ### 4.5 Session configuration setters
 
 | Endpoint | Body |
@@ -1144,6 +1418,7 @@ Mutates the remote session's queue.
 | `PUT /api/v1/device/:id/session/repeat` | `{ mode: "off" \| "one" \| "all", commandId }` |
 | `PUT /api/v1/device/:id/session/shader` | `{ shader: string \| null, commandId }` |
 | `PUT /api/v1/device/:id/session/volume` | `{ level: int 0-10002, commandId }` |
+| `PUT /api/v1/device/:id/session/rate` | `{ rate: number 0.25-4, commandId }` — playback speed; the screen's Player applies it as the session rate (config setting `playbackRate`) |
 
 **Verified by:**
 - `__backend/tests/unit/suite/4_api/v1/routers/device.session-config.test.mjs` — all four PUTs: validation + config envelope shape
@@ -1233,8 +1508,10 @@ time; a late result or rejection is logged as `wake-and-load.prewarm.late` and
 never touches the query already sent to the screen. A permanent prewarm failure
 (unresolvable content) still fails the dispatch at `prewarm`.
 
-**Receiver-outcome watchdog.** After a successful non-adopt load, the service
-watches `device-state:<deviceId>` for 90 s. Nothing counts until the receiver
+**Receiver-outcome watchdog.** After a successful load, the service
+watches `device-state:<deviceId>` for 90 s (an adopt load too when it plays on
+arrival, so a hand-off reads started only once the screen reports the adopted
+item playing; a paused adopt is not watched). Nothing counts until the receiver
 acknowledged this `dispatchId` (`device-ack`), and the snapshot must carry an
 owner (`sessionId`, `ownerId`, `playbackOwner` with integer revisions). Add
 (requested, or `appliedAs: 'add'` under Add only) confirms the `queue` step from
@@ -1280,7 +1557,7 @@ the resulting state in `snapshot.controls` (§9.14).
 | Route | Body | Envelope |
 |---|---|---|
 | `PUT /api/v1/device/:id/session/add-only` | `{ enabled: bool }` | `config` `{ setting: "addOnly", value }` |
-| `PUT /api/v1/device/:id/session/end-of-queue` | `{ mode: "stop" \| "repeat" \| "similar" }` | `config` `{ setting: "endOfQueue", value }` |
+| `PUT /api/v1/device/:id/session/end-of-queue` | `{ mode: "stop" \| "repeat" \| "similar" \| "off" }` | `config` `{ setting: "endOfQueue", value }` |
 | `PUT /api/v1/device/:id/session/stop-after-current` | `{ enabled: bool }` | `config` `{ setting: "stopAfterCurrent", value }` |
 | `POST /api/v1/device/:id/session/sleep-timer` | `{ minutes: 0 < n <= 720 }` **or** `{ atEnd: "item" }` | `session` `{ action: "sleep-timer", … }` |
 | `POST /api/v1/device/:id/session/sleep-timer/cancel` | `{}` | `session` `{ action: "cancel-sleep-timer" }` |
@@ -1359,6 +1636,139 @@ back from a row calls `sessionControls.putBack(noteId)` (§4.9); Add only off,
 - `__backend/tests/unit/suite/0_system/eventbus/WebSocketEventBus.deviceStart.test.mjs` — routing + replay
 - `__backend/src/5_composition/composition-contract-registry.test.mjs` (`devices.start-status-reaches-every-house-view`)
 
+### 4.12 The phone as a Play-on target (`phone-inbox`)
+
+The household phone app holds no WebSocket, so a screen's `queue` command cannot be
+broadcast to it. A device with `content_control.provider: phone-inbox` (and `type:
+phone`) gets its commands from an inbox it long-polls; everything else about a Play-on
+send is unchanged (`GET /api/v1/device/:id/load`, WakeAndLoad, the dispatch tray).
+
+- **Steps.** No device control, so power and verify are skipped; no volume capability;
+  prepare is a no-op; prewarm is skipped (the phone streams on its own:
+  `wantsPrewarm()` is false). Load queues the same `queue` CommandEnvelope a screen gets,
+  `commandId` = the dispatch id. A phone that has not polled within 35 s answers "not
+  connected": the row reads not delivered, never sent.
+- **Who may poll.** The poll, the ack and the keep report speak for the phone with
+  `Authorization: Bearer <device token>`: the token its build holds for its device id,
+  from the household auth file `daylight-android` (or `content_control.auth_ref`). A
+  token that is present and wrong is always 401 `{code: UNAUTHORIZED, details:[reason]}`
+  (reasons `wrong_token`, `no_token_configured`, never the token). A request with **no**
+  token is let in while `content_control.allow_unauthenticated` is not `false` (the
+  default, for the transition to phone builds that send one) and logged
+  `phone-inbox.unauthenticated` (sampled); set it to `false` once every phone sends its
+  token. A miss re-reads the auth file from disk (at most once a minute per device), so a
+  rotated token needs no restart.
+- **Listening vs a background check.** A poll with `background=1` (the phone app closed;
+  its job checks every 15 min with `wait=0`) hands over what waits for that install but
+  makes the phone neither present (no device-state heartbeat, no `lastPollAt`) nor live,
+  and never supersedes a listening poll. So Play on is offered only to a listening phone:
+  a phone whose fleet entry is missing, offline or stale reads "Open Daylight to play
+  here" in the picker and is disabled (`pickerRowState`), and a keep not yet handed over
+  reads "Waiting for Phone · asked 12:04 · usually within 15 min".
+- **Which install.** Every poll names its install: `installId` (8–64 of
+  `[A-Za-z0-9_-]`, made once per install, new on a reinstall) and `model`. The inbox
+  remembers the installs (household data `history/devices/<id>/inbox.yml`; `lastPollAt`
+  lives in memory and is written at most every 6 hours). A Play-on send is addressed to
+  one install: the one named (`installId` on the load query; the Play-on picker shows a
+  phone with two live installs as one row per install, "Phone · SM-S921U", whose target
+  id `phone#<installId>` the dispatch splits into the device and its `installId`), else
+  the only live install
+  (listened within 2 minutes: a long poll, not a background check), else the install seen last; with **two live installs and
+  none named** the load fails at once with `code: CHOOSE_PHONE` and the live
+  `installs` (no page load or socket fallback is tried). A poll from another install
+  never receives it. A new poll from an install answers its own older held poll empty, so
+  a half-open connection cannot swallow a play. When the dispatch's 15 s ack wait runs
+  out and the play is still queued, it is taken back (`cancel`) and the dispatch reports
+  not delivered (`notDelivered: true`, "Not picked up"): never a late play, no retry.
+- **`GET /api/v1/device/:id/commands?wait=<s>&installId=&model=`** (wait default 25, 0..30). 200
+  `{commands:[CommandEnvelope]}` as soon as any are queued (handed over once; put back
+  if the caller left), 204 when none came. Each poll is presence: the device is online
+  while a poll is held or one ended within 35 s, and its heartbeat (`device-state`,
+  `reason: heartbeat`) goes out at the poll and every 10 s while it is held, so the fleet
+  and the picker show it online. Optional `state=idle|playing|paused&contentId=&title=`
+  reports what it plays. Queued commands expire unseen after 2 minutes; at most 20 wait.
+- **`POST /api/v1/device/:id/ack`** `{commandId, ok, error?, appliedAs?, state?}`, state
+  being `{contentId, title?, playing?}`. Published as the device's `device-ack` (what the
+  load step waits for) and, with a state, a `device-state` snapshot (a session per
+  command, an owner `phone-inbox:<id>` with a rising revision) so the dispatch confirms
+  "playing". 204; 400 for a missing commandId or a non-boolean ok.
+- **Keep on Phone** (ops:docs/superpowers/specs/2026-11-26-phone-downloads-lifecycle.md §2, §3.2, §3.8).
+  - `POST /api/v1/device/:id/keep {contentId, title?, installId?}` (and `/unkeep
+    {contentId, installId?}`) queues a durable command, **stored before it is answered**:
+    202 `{queued:{command, commandId, contentId, installId, queuedAt}}`; 503
+    `STORE_UNAVAILABLE` with `Retry-After` when it could not be stored (never a 202 for
+    something not kept); 409 `CHOOSE_PHONE` `{installs}` with two live installs and none
+    named. With no live install it waits unaddressed and the first install to poll
+    claims it; a **new** install takes over what waited for installs no longer live; an
+    install evicted from the list (more than 8) takes its keeps with it.
+  - It goes to the phone as `{type:'command', command:'keep'|'unkeep', commandId,
+    installId, params:{contentId, title?}}` (inbox-only kinds, not screen
+    `COMMAND_KINDS`; the title is `params.title`). No TTL; handed over again if not
+    acked within 5 minutes; removed when the phone acks it, either way. An ok ack reads
+    **received** until the phone's next report; a refusal (`ok:false`) stays as
+    `refused[]` with the phone's reason until the item is asked again. A newer ask for
+    the same content and install replaces a waiting one.
+  - `POST /api/v1/device/:id/keep/cancel {commandId}`: a keep not yet handed over is
+    removed (`{cancelled:true}`); one already handed over is answered by a removal
+    (`{cancelled:false, removing:true}`); unknown 404.
+  - The phone reports what it keeps with `POST /api/v1/device/:id/keeps {installId,
+    freeBytes?, limitBytes?, items:[{contentId, state, title?, done, total, bytes,
+    totalBytes?, neededBytes?, failed?, reason?, finished?, auto?, group?, trackIds?}]}`: the whole list
+    each time, token required, 204 (an unchanged report is not written again). `state`
+    is a lifecycle state: `asked checking needs-room queued waiting-wifi waiting-home
+    waiting-storage downloading paused partly-ready ready updating removing
+    not-available damaged` (and the older `failed refused removed`). `auto: true` (only the
+    boolean is taken) marks an item the phone kept automatically while listening (a book,
+    talk or course; lifecycle spec §3.10); the web adds "Kept automatically" to its line,
+    and `phone-inbox.keeps.reported` logs how many items were automatic. `group` marks a
+    unit of a kept artist or author (lifecycle spec §3.11): `{id, title?, kind: artist |
+    author, follow, removeFinished}`; `PhoneInboxService.groupOf` keeps it only with a valid
+    content id and kind (the booleans only when `true`, the title cut to 200), and drops it
+    otherwise. The web's phone page (`phoneKeeps.keptGroups`, `PhoneKeepsView`) shows each
+    group with its line ("2 books · 300 MB · 1 of 2 ready · keeps new ones") and its units
+    under it; Remove all sends an unkeep of the group's id, which the phone answers by
+    removing the group (a unit also kept on its own stays). The log line counts groups.
+  - `GET /api/v1/device/:id/keeps` answers `{installs:[{installId, model, firstSeenAt,
+    lastPollAt, current, live, gone}], kept:{<installId>:{items, freeBytes, limitBytes,
+    at}}, waiting:[{command, commandId, contentId, title?, installId, queuedAt,
+    handedOver}], received:[…], refused:[…], storeUnavailable?}`. An install not seen for
+    30 days is `gone`.
+  - **The store is never read as empty.** `inbox.yml` is read with "no file" told apart
+    from everything else; a file that cannot be read (a cloud placeholder, half-synced,
+    EACCES) leaves that device's inbox read-only (no saves, keeps refused 503) and is
+    tried again a minute later; a damaged one is also copied to `_bad/` beside it.
+    Writes are asynchronous and atomic (`YamlPhoneInboxStore`).
+  - **The web.** Every audio item's menu (a search row's ⋯, a tile's ⋯, the info
+    view's More) offers Keep on / Remove from / Cancel keep on each phone (two live
+    installs: one entry each, by model). The info view shows the phone's word on the item
+    in the lifecycle's words ("Waiting for Phone · asked 12:04", "Received by Phone",
+    "Downloading 3 of 12 · 84 MB of 230 MB on Phone", "On Phone · 230 MB", "Phone refused:
+    …"; a track finds its album's keep) with a link to the phone's page. **On this phone**
+    (Devices → the phone's card, view `phone-keeps`) lists per install what it keeps,
+    largest first, with size and state, the room ("910 MB kept · 4.0 GB limit · 15.0 GB
+    free on phone"), Remove, the keeps still waiting (time asked, Cancel), refusals, and
+    gone installs. States are read only while something keepable is on screen and the
+    page is visible, every 20 s, one read at a time (`PhoneKeepsProvider`). A request that
+    fails shows on the outcome tray with Retry.
+  - **Trust.** The keep / unkeep / cancel / read routes take no credential, like every
+    Media-app route (Play on, the household lists): the backend is reachable only from
+    the household network and its perimeter, and a keep only asks the household's own
+    phone to download household media it may already stream. The phone's own requests
+    (poll, ack, report) are the ones that must carry its token.
+- All these routes are 404 for any device whose provider is not `phone-inbox`.
+- **Picker.** A phone (`type: phone`, or the provider) is listed for sound only, like a
+  speaker (`canPlayOn`), with a phone icon; offline while it is not polling.
+- **Bus.** HTTP-originated device messages enter through
+  `WebSocketEventBus.publishAsClient(clientId, message)`: the same authorizer and
+  client-message handlers as a socket message, so client ingress, the liveness services
+  and `waitForMessage` see them.
+
+**Verified by:** `PhoneInboxService.test.mjs`, `PhoneInboxContentAdapter.test.mjs`,
+`device.phoneInbox.test.mjs`, `WebSocketEventBus.publishAsClient.test.mjs`,
+`playDestination.phone.test.js`, `PhoneInboxService.installs.test.mjs`,
+`phoneInbox.tokenCheck.test.mjs`, `phoneKeeps.test.js`, `usePhoneKeeps.test.jsx`, `itemMenuTable.keep.test.js`,
+`DetailView.test.jsx` (Keep on Phone), `WakeAndLoadService.phoneInbox.test.mjs`.
+
 ### 4.11 Client side of the session controls, moves and several screens (batch B)
 
 **One controls surface.** `useSessionControls(target)` returns `{ controls,
@@ -1388,7 +1798,7 @@ read at send time, so screens name the device in notes.
 **Add only result.** A `homeline` `load` step or `/load` result carrying
 `appliedAs: "add"` turns that attempt into an add (`kind`/`operation: "add"`,
 `appliedAs: "add"`), resolved by its `queue` step and read as
-"Added X to Y (Add only is on) · Nth in line".
+"Added X to the queue on Y · Nth in line" (no "Add only" wording; the setting reads "Queue what others send", `controller/addOnlyCopy.js`).
 
 **Add to this queue.** `SearchLauncherContext.openAddToQueue({ deviceId, name })`
 (provided by the shell) opens `SearchMode` with `addTo`: every pick is
@@ -1536,7 +1946,10 @@ still plays them, confirmed with ffprobe on the segments); **restores the
 previous selection straight away** (also when the decision fails, and for
 `subtitles off`, where the restore re-selects the previous subtitle); then
 returns a URL with `subtitles=burn` for a chosen subtitle (no direct play; no
-direct stream when burning). A mint without these params is unchanged and
+direct stream when burning). Only an IMAGE subtitle (PGS, VobSub, DVB) reaches
+the mint now: a TEXT subtitle (SRT, ASS, mov_text, WebVTT) is served as a
+sidecar WebVTT by `GET /api/v1/proxy/plex/subtitles/:ratingKey/:streamId.vtt`
+and drawn by the Player with no re-mint (`__docs/reference/player/subtitles.md`). A mint without these params is unchanged and
 writes nothing. Remaining window: the account's selection differs from its
 resting value for the length of one decision request (hundreds of ms); a
 transcode on the same file started in that window would inherit the borrowed
@@ -1613,8 +2026,8 @@ shape consumed by `useScreenCommands`):
 
 #### 6.2.1 `command: "transport"`
 ```json
-{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive",
-  "value": <number>,
+{ "action": "play" | "pause" | "stop" | "seekAbs" | "seekRel" | "skipNext" | "skipPrev" | "goLive" | "rate",
+  "value": <number>,     /* seekAbs/seekRel seconds; rate: 0.25..4 in 0.05 steps */
   "intent": "move",     /* optional: this stop takes playback to another screen */
   "keepMusic": true     /* optional boolean, `stop` only: the sender's explicit answer to
                            "Keep the music playing?" for a slideshow with music behind it */ }
@@ -1645,7 +2058,7 @@ Device routes to the active renderer via the ActionBus. Seek values in seconds.
   "value": <per-setting> }
 ```
 `addOnly` and `stopAfterCurrent` take a boolean, `endOfQueue` one of
-`stop | repeat | similar` (§6.6). Screens route these three to their session
+`stop | repeat | similar | off` (§6.6; `off` only where the screen offers it). Screens route these three to their session
 controls and ack them on the outcome, not on receipt.
 
 #### 6.2.4 `command: "adopt-snapshot"`
@@ -1814,8 +2227,30 @@ to the session they were set in: they return to `false / stop / false` when
 that session's queue goes idle or a new local/URL start replaces it, and are
 restored only together with a power-cut restore (never on their own).
 
-**End of queue (RQ-STEER-19), exclusive setting `stop | repeat | similar`.**
+**End of queue (RQ-STEER-19), exclusive setting `stop | repeat | similar | off`.**
 `stop` keeps today's end. `repeat` restarts the queue at its first item.
+`off` lets the Player wind down as `stop` does, then the screen turns itself
+off through its own `GET /api/v1/device/:id/off` (the House view's Off), and
+reports `endOfQueueStatus.code: "TURNED_OFF"` (or `"TURN_OFF_FAILED"`). A
+screen offers `off` only when the backend says the device has power control
+(`GET /api/v1/device/:id` → `capabilities.deviceControl`); it publishes the
+modes it can do as `controls.endOfQueueModes`, and refuses one it cannot.
+
+*Cast mode.* A load from a person's device (origin `kind: "device"`, the
+asking device's header) that REPLACES the programme (`play-now`, or an item
+action `playNow`/`shuffle`) on a screen with power control ends with the
+screen off: `WakeAndLoadService` (`resolveCastEndOfQueue`) puts
+`endOfQueue=off` on the load, which reaches the screen on the WS queue op and
+on the cold-wake URL alike, and the screen applies it to that session
+(`screenSessionControls.applyCastEnd`). An explicit `endOfQueue=<mode>` on the
+load always wins — the hook for any other end behaviour: add a mode to
+`END_OF_QUEUE_MODES`, handle it in `naturalEndPolicy`, list it in
+`endOfQueueModes`. Automations (HA, schedules, NFC with their own `end:`), an
+Add, a play-next and Show briefly leave the screen's choice alone. The mode is
+session-scoped like the others, so a cast never governs the next programme;
+the sleep timer and Stop after this one still act first. Logs:
+`wake-and-load.end-of-queue` (`mode`, `reason`), `end-of-queue.cast-mode`,
+`end-of-queue.off`, `end-of-queue.turned-off`, `end-of-queue.off-failed`.
 `similar` adds the next batch from the finished item's container (owner
 decision O2, revised) and plays on:
 - siblings API → parent container; a parent id starting `library:` is the
@@ -1927,11 +2362,19 @@ own (`lib/engineTracks.js`: native `textTracks`/`audioTracks`, hls.js
 `setTextTrack`). A choice is remembered per device under the show
 (`show:<grandparentId>`; `item:<contentId>` otherwise) in browser storage
 (`daylight.track-preferences.v1:<namespace>`, 200 entries) and matched on the
-next episode by language and name — so it carries on. A Plex choice re-mints
-the stream at the same spot (a SinglePlayer remount with
-`reason: "track-change"`; pause state is kept); an engine choice switches in
-place. Player log events: `playback.tracks.selected`,
-`playback.tracks.remembered-applied`, `playback.tracks.select-refused`.
+next episode by language, name and kind (text/image; a choice without a kind
+prefers text), and two subtitles with one name are labelled by Plex's extended
+title ("English (PGS)" / "English (SRT External)"). A choice made on the
+current item is pinned by stream id for every later resolve of it, so the
+stream chosen is the stream that plays. A Plex TEXT subtitle is drawn by the
+Player as a sidecar (`appliedBy: "sidecar"`, no re-mint; on and off in place;
+a sidecar that fails to load falls back to one burn re-mint) — see
+`__docs/reference/player/subtitles.md`. Any other Plex choice (audio, an image
+subtitle, removing a burned one) re-mints the stream at the same spot (a
+SinglePlayer remount with `reason: "track-change"`; pause state is kept); an
+engine choice switches in place. Player log events: `playback.tracks.selected`,
+`playback.tracks.remembered-applied`, `playback.tracks.select-refused`,
+`playback.subtitles.sidecar-*`.
 
 **Show briefly (RQ-PLAY-11).** `useScreenCommands` turns a brief play
 (§4.11) into `media:brief` — not a replace, so it makes no screen note and
@@ -2159,7 +2602,7 @@ Central portable type.
     "repeat": "off" | "one" | "all",
     "shader": "<string>" | null,
     "volume": <0..10002 int>,
-    "playbackRate": <float, default 1.0>
+    "playbackRate": <float, default 1.0>   /* the rate the media element plays at */
   },
   "meta": {
     "updatedAt": "<ISO-8601>",
@@ -2199,6 +2642,42 @@ their faces. Absent means nobody declared.
 - The relay passes `snapshot` through untouched; a field outside the snapshot
   would be dropped (`ClientIngressService`), and browser `currentItem` keeps
   only six fields — which is why `audience` lives here.
+
+**`config.playbackRate`** is the rate the screen's media element actually
+plays at (the Player's effective rate: a remote's `rate`, else the item's or
+queue's own, else 1). A remote shows it as the current speed and sets it with
+transport `rate` (§4.3).
+
+**A shared video.** A share plays the video's own id (`youtube:<id>`) and its
+queue item carries the share (`item.share`, `shared/contracts/media/shareRef.mjs`).
+The screen publishes it as `currentItem.share` for as long as that item is
+current. While the intro holds the play request (the video is still
+downloading; see `__docs/reference/core/share.md`, "Shares play the video's own
+id"), the screen publishes `state: "loading"`, `position: 0`, and the share gains
+the job's state and progress:
+
+```json
+"share": { "jobId": "<job>" | null, "playlist": { "id": "<pl>", "index": 2 }, "origin": { "kind": "share" },
+           "state": "pending" | "downloading" | "failed" | "gone" | "<job state>", "progress": <0..1> }
+```
+
+`playlist` and `origin` are present only when known; `state` and `progress`
+only while held; `jobId` is null for a playlist item whose job is not known.
+Not held, while the item plays from the service's stream and its file is still
+being fetched (the screen shows the provisional frame), the share also carries
+`"upgrade": { "progress": <0..1> | null }` (null: the fetch has not said yet);
+it goes when the frame goes (the swap, or a fetch that will not finish). Source:
+`Player.getProvisional()`, fed by `SinglePlayer` `onProvisional` from the
+intro's `frame.provisional`.
+The hold, not the media element, decides the loading state: a Player reused from the
+previous item can still expose that item's node, and it must not speak for the
+held title. Once the hold lifts
+`state` and `position` are the element's own (the share's play response
+describes zero timeline origins, so native time is content time). Optional and
+validated only when present (`validatePlayableItem`), so older readers ignore
+it. Source: `Player.getRequestHold()`, fed by `SinglePlayer` `onRequestHold`
+from the intro's `hold`; read in `playerSessionBridge.js`. A held request also
+arms no startup deadline (`useMediaResilience` `requestHeld`).
 
 Queue items added by "keep similar things playing" carry
 `addedBy: "auto-continue"` and the batch's `itemActionId`.
@@ -2353,7 +2832,8 @@ Every field is present on a published block.
 ```json
 {
   "addOnly": <bool>,
-  "endOfQueue": "stop" | "repeat" | "similar",
+  "endOfQueue": "stop" | "repeat" | "similar" | "off",
+  "endOfQueueModes": ["stop", "repeat", "similar", "off"],   /* what this screen can do; `off` only with power control */
   "stopAfterCurrent": <bool>,
   "sleepTimer": null | {
     "mode": "minutes" | "atEnd",
@@ -2369,7 +2849,7 @@ Every field is present on a published block.
     "current": { "contentId": "...", "title": "..." }
   },
   "endOfQueueStatus": null | {
-    "code": "NOTHING_SIMILAR" | "SIMILAR_ADDED" | "STOPPED_AFTER_CURRENT",
+    "code": "NOTHING_SIMILAR" | "SIMILAR_ADDED" | "STOPPED_AFTER_CURRENT" | "TURNED_OFF" | "TURN_OFF_FAILED",
     "message": "Nothing similar left", "count": <n>, "contentIds": [...], "title": "...", "at": "<ISO>"
   },
   "notes": [ {
@@ -2396,7 +2876,9 @@ Every field is present on a published block.
 ```
 `tracks`, `brief` and `musicBehind` are validated by
 `validatePlayerFeatureControls` when present. A Plex subtitle is `selected`
-only when this stream burned it in.
+only when this stream burned it in or the Player is drawing it as a sidecar.
+Plex subtitle entries also carry `codec`, `kind` (`"text"` | `"image"`) and
+`external: true` for an external file.
 
 ### 9.15 `DeviceStartStatus`
 Published on `device-start:<deviceId>`; validated by `validateDeviceStartStatus`.
@@ -2482,6 +2964,22 @@ dot-delimited namespaces. Every event SHOULD include `clientId`,
 |---|---|---|---|
 | `media-app.mounted` | info | App mounts. | `clientId`, `displayName`, `viewport{width,height}`, `orientation`, `devicePixelRatio` |
 | `media-app.unmounted` | info | App unmounts. | — |
+| `item.opened` | info | A tap opened a playable item's detail page (a look — nothing played). | `contentId`, `via` (`tap`, `tile`, `open`, `played-earlier`) |
+| `search.destination-cycled` | info | Tab, Shift+Tab or a click moved the search box's destination chip. | `from`, `to`, `via` (`tab`\|`click`) |
+| `dest.list-opened` | info | The destination chip's ▾ list opened (▾, Alt+↓ or ↓ on the chip). Opening contacts nothing. | `current` (row id or null), `screens` |
+| `dest.list-picked` | info | A destination was picked from that list (sticky, like a cycle step). | `from`, `to` (`local` = This device), `rank` |
+| `search.returned` | info | Back or Esc from a search-opened info view restored the search. | `contentId`, `surface` (`dock`\|`sheet`) |
+| `play.prepared` | info | The look-time prepare answered (never started anything). | `contentId`, `targetIds`, `ms` |
+| `play.prepare-unavailable` | warn | The server has no prepare route; logged once. | — |
+| `play.prepared-reused` (server, `module: prewarm`) | info | PLAY's prewarm took a look's prepare for this screen and item instead of deciding again. | `deviceId`, `contentRef`, `contentId`, `savedMs` |
+| `preview.started` / `preview.stopped` | info | The info view's muted Preview began / ended (a look; nothing recorded). | `contentId`, `seconds` |
+| `detail.more-opened` | info | The info view's More ⋯ menu opened (a look). | `contentId`, `entries` |
+| `detail.more-picked` | info | A verb was picked from the info view's More ⋯. | `contentId`, `verb` (`playNext`, `playFirst`, `add`, `addOn`, `shuffle`, `showBrieflyOn`, `quality`, `favourite`, `unfavourite`, `watched`, `unwatched`, `playNextFront`) |
+| `preview.failed` | warn | The preview could not play. | `contentId`, `error` |
+| `play.sent` | info | A deliberate play started (row ▶, tile ▶, detail Play, Play here, a queue start). | `contentId`, `kind` (`playNow`\|`shuffle`), `targetIds` (`[]` = here), `source` (`aim`\|`learned`\|`here`\|`chosen`) |
+| `habit.pick-recorded` | info | A result opened or played from a search was remembered against its words. | `contentId`, `textLength`, `via` |
+| `habit.screen-recorded` | info | A deliberate play taught where this kind of thing is watched. | `kind` (`video`\|`audio`), `targetIds` |
+| `habit.results-ranked` | debug | Search results were reordered by what was picked before. | `textLength`, `boosted` |
 | `session.created` | info | New local session started. | `sessionId`, `contentId` |
 | `session.reset` | info | User explicitly reset session. | — |
 | `session.resumed` | info | Session restored from localStorage. | `sessionId`, `resumedPosition` |
@@ -2616,6 +3114,7 @@ Two related traps, both fixed and both worth not re-introducing:
 | `media-app.url-command-token` | Dedup token for URL-command processing. | string. |
 | `media-scope-recents` | Last 5 scope keys that produced results. | `string[]`. |
 | `media-scope-favorites` | Starred scope keys. | `string[]`. |
+| `media-app.habits` | What this browser learned from deliberate acts (media-app.md "Looking and watching"): which result was picked for which words, which screen the last play of each kind went to. Read by search ranking and every ▶ label. | `{ v: 1, picks: { "<normalized words>": { at, items: [{ id, title, item: { id, title, thumbnail, source, type, mediaType, itemType, metadata: { type } }, count, at }] } }, screens: { video\|audio: { choices: [{ targetIds: string[], count, at }] } } }` — at most 200 word sets × 6 items and 6 screen choices per kind; both fade by half every 30 days; the strongest choice names the ▶ (the first release's `{ targetIds, at }` reads as one choice). Unreadable or other-version values are ignored. |
 
 ### 11.2 `PersistedSession` shape
 
@@ -2652,7 +3151,11 @@ Two related traps, both fixed and both worth not re-introducing:
   while held moves the restored spot. Play then mounts once at the restored
   position. `wasPlayingOnUnload` is still written for compatibility and never
   causes autoplay. Navigation (URL + `history.state.mediaNavStack`) and the aim
-  (`media-app.cast-target`, two-hour idle expiry) restore through their own keys.
+  (`media-app.cast-target`, which no longer expires: `AIM_IDLE_MS` stays exported
+  but unused, and `resolveAimExpiry` always answers false; the record carries an
+  explicit `here` flag for a deliberate "This device") restore through their own
+  keys. Destination resolution is aim, then `here`, then learned, then ask
+  (`habits/playDestination.js`).
 - **Reset / Start fresh (RELY.8a):** `lifecycle.reset({ keep: { playing,
   queue, spot } })` clears whatever is not kept. Clearing everything starts a new
   session and removes `media-app.session` and `media-app.url-command-token`

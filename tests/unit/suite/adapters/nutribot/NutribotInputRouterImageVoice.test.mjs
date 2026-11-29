@@ -4,7 +4,7 @@
 // voice buffer through NutribotInputRouter into LogFoodFromImage/LogFoodFromVoice
 // unchanged. These assert the router's own wiring only — WebNutribotAdapter's
 // encoding/decoding is covered separately.
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NutribotInputRouter } from "../../../../../__app_modules/wellness/nutribot/server/application/services/NutribotInputRouter.mjs";
 
 function makeContainer(spies) {
@@ -22,10 +22,10 @@ describe('NutribotInputRouter image/voice wiring (web)', () => {
 
   beforeEach(() => {
     spies = {
-      logText: jest.fn().mockResolvedValue({ success: true }),
-      logVoice: jest.fn().mockResolvedValue({ success: true }),
-      logImage: jest.fn().mockResolvedValue({ success: true }),
-      logUpc: jest.fn().mockResolvedValue({ success: true }),
+      logText: vi.fn().mockResolvedValue({ success: true }),
+      logVoice: vi.fn().mockResolvedValue({ success: true }),
+      logImage: vi.fn().mockResolvedValue({ success: true }),
+      logUpc: vi.fn().mockResolvedValue({ success: true }),
     };
     router = new NutribotInputRouter(makeContainer(spies), {
       logger: { debug() {}, info() {}, warn() {}, error() {} },

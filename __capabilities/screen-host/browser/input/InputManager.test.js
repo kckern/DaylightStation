@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/screen-framework/input/InputManager.test.js
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ActionBus } from './ActionBus.js';

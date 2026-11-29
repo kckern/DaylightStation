@@ -7,15 +7,30 @@ android {
     // build when they are used without an opt-in. The library session's callbacks
     // (onSetMediaItems among them) are such parts in this version.
     lint { disable 'UnsafeOptInUsageError' }
+
+    // `-PsubscriberProbe` adds a debug-only activity: a real subscribed browser for checking that
+    // a keep saved, ready or removed reaches Android Auto's open list (see phone.md, Lookup and
+    // browse). It is exported, so it is never in the build verify-build.mjs checks.
+    if (project.hasProperty('subscriberProbe')) {
+        sourceSets.debug {
+            java.srcDir 'src/probe/java'
+            manifest.srcFile 'src/probe/AndroidManifest.xml'
+        }
+    }
 }
 
 dependencies {
     implementation project(':shell-kit')
-    // 1.1.1 is the newest Media3 whose AAR metadata accepts compileSdk 33
-    // (minCompileSdk=33; 1.2.x needs 34, 1.5.x needs 35). Do not raise it without
-    // raising compileSdk and the Android Gradle Plugin for every device.
+    // 1.1.1 was chosen as the newest Media3 whose AAR metadata accepted compileSdk 33
+    // (minCompileSdk=33; 1.2.x needs 34, 1.5.x needs 35). The build now compiles against
+    // 35 (2026-11-28), so a newer one builds; raising it changes playback and the
+    // session, and was not done with the build upgrade.
     implementation 'androidx.media3:media3-session:1.1.1'
     implementation 'androidx.media3:media3-exoplayer:1.1.1'
+    // Plex serves video as HLS (a minted .m3u8): the player needs the HLS media source.
+    implementation 'androidx.media3:media3-exoplayer-hls:1.1.1'
     // Real org.json for JVM tests; android.jar ships stubs that return defaults.
+    // The subscriber probe (src/probe) uses the legacy browser Android Auto uses (already in the app through media3-session).
+    if (project.hasProperty('subscriberProbe')) debugImplementation 'androidx.media:media:1.6.0'
     testImplementation 'org.json:json:20231013'
 }

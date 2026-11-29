@@ -6,6 +6,8 @@ export class FilesystemScreenshotStore extends IScreenshotStore {
   #sessionService;
   #kioskScreenshotDir;
   #logger;
+  /** `${sessionId}|${role}` -> relocations so far (a replay collides frame after frame). */
+  #relocations = new Map();
   /**
    * @param {Object} deps
    * @param {Object} deps.sessionService
@@ -76,15 +78,17 @@ export class FilesystemScreenshotStore extends IScreenshotStore {
     if (fileExists(target) && !bytesMatch(target, bytes)) {
       const nextIndex = this.#nextFreeIndex(layout.screenshotsDir, layout.sessionDate, rolePrefix, extension);
       const relocated = nameFor(String(nextIndex).padStart(4, '0'));
-      this.#logger.warn?.('fitness.screenshot.index_collision', {
-        sessionId, role, requestedIndex: indexValue, assignedIndex: nextIndex,
-        existing: filename, relocated,
-      });
+      this.#logCollision({ sessionId, role, requestedIndex: indexValue, assignedIndex: nextIndex, existing: filename, relocated });
       filename = relocated;
       storedIndex = nextIndex;
     }
 
     writeBinary(path.join(layout.screenshotsDir, filename), bytes);
+    // Saves had no line at all; a sampled one plus its per-minute aggregate
+    // says how many frames each session and role stored.
+    const saved = { sessionId, role: role || 'camera', index: storedIndex, bytes: bytes.length };
+    if (this.#logger.sampled) this.#logger.sampled('fitness.screenshot.saved', saved, { maxPerMinute: 1, aggregate: true });
+    else this.#logger.debug?.('fitness.screenshot.saved', saved);
     const capturedAt = timestamp || Date.now();
     await this.#sessionService.addSnapshot(sessionId, {
       index: storedIndex, filename, path: `${layout.screenshotsRelativeBase}/${filename}`,
@@ -98,6 +102,22 @@ export class FilesystemScreenshotStore extends IScreenshotStore {
         capturedAt, byteLength: bytes.length, role, mediaType: normalizedMime || 'image/jpeg',
       },
     };
+  }
+
+  /**
+   * A capture loop that restarted mid-session replays its whole range, so it
+   * collides on every frame until it passes the earlier run (4,010 warnings
+   * for one session on 2026-11-24). The first collision is the warning; the
+   * rest are debug, with a running count at info every 250.
+   */
+  #logCollision(fields) {
+    const key = `${fields.sessionId}|${fields.role}`;
+    const count = (this.#relocations.get(key) || 0) + 1;
+    if (!this.#relocations.has(key) && this.#relocations.size >= 50) this.#relocations.clear();
+    this.#relocations.set(key, count);
+    if (count === 1) this.#logger.warn?.('fitness.screenshot.index_collision', fields);
+    else if (count % 250 === 0) this.#logger.info?.('fitness.screenshot.relocations', { sessionId: fields.sessionId, role: fields.role, relocated: count });
+    else this.#logger.debug?.('fitness.screenshot.index_collision', { ...fields, repeat: count });
   }
 
   /**

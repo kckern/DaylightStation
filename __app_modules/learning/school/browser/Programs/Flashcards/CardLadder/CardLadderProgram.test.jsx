@@ -223,6 +223,9 @@ describe('CardLadderProgram — the sitting header', () => {
       api.open.mockResolvedValue({ ...openWith(intro), data: { ...openWith(intro).data, progress: trailProgress('intro') } });
       renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} />);
       expect(await screen.findByText('Meet each new word.')).toBeInTheDocument();
+      // The hint's timer is armed in a passive effect, after the text shows: flush it first, or a loaded run
+      // advances the clock before the timer exists and the fade below lands too early (nightly, 2026-11-29).
+      await act(async () => {});
       await act(async () => { vi.advanceTimersByTime(7000); });
       // Fading (opacity), then gone.
       await act(async () => { vi.advanceTimersByTime(1000); });

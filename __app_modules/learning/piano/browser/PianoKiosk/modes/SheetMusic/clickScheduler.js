@@ -39,13 +39,18 @@ export function createClickScheduler({
   let beatsPerBar = 0;
   let beatIndex = 0;
   let gain = 0.18;
+  // Clicks handed to the audio clock but not yet sounded: stop() cancels them, so a
+  // take that ends (or a retry) never hears the old grid's next click.
+  let pending = [];
 
   const tick = () => {
     const ac = getCtx();
     if (!ac) return;
     const horizon = ac.currentTime + lookaheadS;
+    pending = pending.filter((entry) => entry.at > ac.currentTime);
     while (nextBeat < horizon) {
-      scheduleBlip(ac, nextBeat, { accent: beatsPerBar > 0 && beatIndex === 0, gain });
+      const handle = scheduleBlip(ac, nextBeat, { accent: beatsPerBar > 0 && beatIndex === 0, gain });
+      if (handle && typeof handle.cancel === 'function') pending.push({ at: nextBeat, handle });
       nextBeat += periodS;
       if (beatsPerBar > 0) beatIndex = (beatIndex + 1) % beatsPerBar;
     }
@@ -71,7 +76,9 @@ export function createClickScheduler({
         const map = epochToContextMap(ac, { now, timeOrigin });
         const beat0 = map.toContext(options.anchorEpochMs - leadMs);
         // First beat not already in the past; n keeps counting from beat 0.
-        const skipped = Math.max(0, Math.ceil((ac.currentTime - beat0) / periodS - 1e-9));
+        // `notBeforeEpochMs`: no beat before that instant (a count-in sounds its own clicks up to it).
+        const floorCtx = Number.isFinite(options.notBeforeEpochMs) ? Math.max(ac.currentTime, map.toContext(options.notBeforeEpochMs - leadMs) - 1e-4) : ac.currentTime;
+        const skipped = Math.max(0, Math.ceil((floorCtx - beat0) / periodS - 1e-9));
         nextBeat = beat0 + skipped * periodS;
         if (beatsPerBar > 0) beatIndex = (beatIndex + skipped) % beatsPerBar;
         info = { anchored: true, mapping: map.mapping, skipped, leadMs, firstBeatContextTime: nextBeat };
@@ -96,7 +103,12 @@ export function createClickScheduler({
       const now = getCtx()?.currentTime;
       if (now != null && nextBeat < now) nextBeat = now;
     },
-    stop() { if (timer != null) { clearInterval(timer); timer = null; } },
+    stop() {
+      if (timer != null) { clearInterval(timer); timer = null; }
+      const at = getCtx()?.currentTime ?? -Infinity;
+      for (const entry of pending) if (entry.at > at) entry.handle.cancel();
+      pending = [];
+    },
   };
 }
 

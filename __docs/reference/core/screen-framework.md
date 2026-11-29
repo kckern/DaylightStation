@@ -90,6 +90,44 @@ layout:
             - widget: health
 ```
 
+## Ad-hoc screens: any browser
+
+Any browser can be a screen without a household YAML file: open `/screen` (or
+`/screen/adhoc`). A bare `/screen` or `/screens` is the ad-hoc screen, so a launch goes
+straight in the URL: `/screen?queue=<list>`, `/screen?play=<content id>`,
+`/screen?open=party-games/charades:fhe`.
+
+- **Config.** `adhoc` is built in (`__capabilities/screen-host/server/application/builtInScreens.mjs`),
+  served by `GET /api/v1/screens/adhoc` when the household has no `screens/adhoc.yml` (a
+  household file of that name replaces it). It is a calm face (the clock and "This browser
+  is a screen: <name>") with `websocket.guardrails.device: $browser`.
+- **Identity.** `ScreenRenderer` puts this browser's own persistent id (`browser:<token>`,
+  `frontend/src/lib/deviceIdentity.js`) in place of `$browser` before anything subscribes,
+  publishes or acks (`resolveScreenDevice`, screen-host `identity/adhocScreen.js`). Commands
+  addressed to that id reach this page alone; its presence, session and acks are reported
+  under it. It does not take a `fleet:` name. Without a persistent id (private mode) the
+  page renders but takes no commands.
+- **Name and presence.** `?name=MacBook` names it (remembered by the browser; "Browser"
+  until named). While open it announces itself to the household screen list
+  (`POST /api/v1/media/screens/announce`) on mount and every 60 s.
+- **Opening an app.** The usual launch paths work: `/screen/adhoc/party-games/charades:fhe`
+  or `?open=party-games/charades:fhe`, `?play=`, `?queue=`.
+- **Full-bleed.** The ad-hoc config carries `fullbleed: true` and no `resolution:`. The
+  screen is the browser window: viewport and root `100vw` x `100dvh` (`100vh` where `dvh`
+  is unknown), no margin, padding, radius or letterbox, `overflow: hidden` on the root,
+  html and body (`lockPageScroll`, restored when the screen goes), and video fits whole
+  (`object-fit: contain`, centred on black; `screen-host/browser/fullbleed.css`). It is
+  scoped to `.screen-root--fullbleed` (`screenFrame`): configured screens keep their
+  design resolution, centred, as below. Any screen YAML may set `fullbleed: true`.
+- **Remote control.** The device routes take a browser id (`browser:[A-Za-z0-9_-]{4,64}`;
+  anything else that starts `browser:` is refused with 400), so `POST /api/v1/device/browser:<token>/input`
+  and `GET /api/v1/device/browser:<token>/session` behave as for a configured screen. The
+  phone lists a browser screen seen in the last 2 minutes (or reported online) on its
+  Connect tab, and its D-pad drives that page.
+
+Charades on a laptop: `/screen?open=party-games/charades:fhe&name=MacBook`. A household
+list on any browser: `/screen?queue=dailey-family`.
+
 ## Resolution & Centering
 
 Screens declare a fixed resolution. The layout renders at that exact pixel size, centered horizontally and vertically in the viewport. This decouples the layout from the browser window size — the dashboard is designed for a specific display resolution.
@@ -311,6 +349,26 @@ subscriptions:
 ```
 
 Processing: for each topic, subscribe via `useWebSocketSubscription`. When a message arrives, check `on.event` filter (no filter = trigger on any message). On match, resolve `response.overlay` from widget registry, call `showOverlay`. Dismiss via event match, fixed timeout, or inactivity timer.
+
+### Remote input from another device (the phone's D-pad)
+
+A screen takes remote-style presses from another device as an `input` command on its
+`screen:<deviceId>` topic: `params {action: navigate|select|escape, direction?}`
+(`shared/contracts/media/commands.mjs` `INPUT_ACTIONS`). `useScreenCommands` hands it to
+`deliverPress` (`__capabilities/screen-host/browser/input/deliverPress.js`), the same
+path a gamepad press takes: the ActionBus first (`navigate`, `select`, `escape`); if no
+owner consumed it, a synthetic `keydown` (`ArrowUp/Down/Left/Right`, `Enter`, `Escape`)
+on `window`, marked `__gamepadSynthetic` (and `__remoteSynthetic`) so KeyboardAdapter
+and `useScopedRemoteControls` do not handle it twice. So anything that works with a TV
+remote or gamepad (TVMenu, the FHE menu, Party Games / Charades) works with the phone,
+with no change to the app.
+
+A press is not provenance: no "started by" stamp and no screen note, but it marks human
+input. It is acked with `remote:input-delivered` once delivered. The sender is
+`POST /api/v1/device/:id/input` (media-app-technical.md §4.6); the phone's pad is in
+`__docs/reference/android/phone.md` ("Now playing and the screen remote"), and a
+Garmin watch can send the same request over Wi-Fi
+(`__docs/reference/integrations/garmin-watch-remote.md`).
 
 **Two trigger sources for overlays:**
 - **Screen-level (subscriptions):** External events (MIDI keyboard, doorbell) auto-invoke overlays per YAML config

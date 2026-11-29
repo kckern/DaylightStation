@@ -224,6 +224,7 @@ On devices without `audio_bridge` config (desktop, phone, other TVs), the hook s
 | WebSocket fails to connect (app not installed) | `status='unavailable'`, stays dormant, no retry flood |
 | Connection drops mid-stream | `status='disconnected'`, retry with exponential backoff (1s, 2s, 4s, max 10s) |
 | PCM stops but connection stays open | No special handling; worklet outputs silence (zeros) |
+| Hook disabled, unmounted or given a new URL | Its own socket is closed and that socket's (asynchronous) `close` event is ignored: no retry, and the replacement connection is left alone. A graph still being built when this happens is abandoned, never reported `connected` |
 
 ### Logging
 

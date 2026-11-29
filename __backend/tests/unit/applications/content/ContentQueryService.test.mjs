@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+// @vitest-environment node
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import { ContentQueryService } from "../../../../../__capabilities/content-catalog/server/application/ContentQueryService.mjs";
 import { RegistryContentCatalogGateway } from "../../../../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs";

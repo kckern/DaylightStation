@@ -12,14 +12,14 @@
 // (GuestAssignmentService) retains its own 60s default for back-compat with
 // existing unit tests.
 
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { FitnessConfigService } from "../../../__app_modules/wellness/fitness/server/application/FitnessConfigService.mjs";
 import { FitnessConfigProjection } from "../../../__app_modules/wellness/fitness/server/adapters/FitnessConfigProjection.mjs";
 
 function buildService(rawConfig) {
   const configService = {
     getDefaultHouseholdId: () => 'test',
-    getHouseholdAppConfig: jest.fn(() => rawConfig)
+    getHouseholdAppConfig: vi.fn(() => rawConfig)
   };
   return new FitnessConfigService({ configProjection: new FitnessConfigProjection({ configService }), logger: { error: () => {} } });
 }

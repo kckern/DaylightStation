@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { pressStop } from './lib/playerBar.mjs';
 import { markFirstUseDone } from './lib/firstUse.mjs';
+import { aimHere } from './lib/aim.mjs';
+import { detailVerb } from './lib/search.mjs';
 
 test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 import { randomUUID } from 'node:crypto';
@@ -26,10 +29,15 @@ test.describe.configure({ mode: 'serial' });
 
 const DEVICE = 'acceptance-media';
 const base = `/api/v1/device/${DEVICE}`;
-const EP1 = 'plex:665638'; // 3 Body Problem S1E1 — 43 subtitle streams
-const EP2 = 'plex:665639'; // S1E2 — same show, its own stream ids
-const EP1_ENGLISH = '1278358';
-const EP2_ENGLISH = '1278403';
+// Maid S1E1/E2: one audio stream, 32 subtitle streams, one English each.
+// (Was 3 Body Problem S1E1/E2, whose files Plex intermittently refuses with
+// "Permission denied" from the network mount; a refused file cannot start.)
+const EP1 = 'plex:374045'; // Maid S1E1
+const EP2 = 'plex:374046'; // S1E2 — same show, its own stream ids
+const EP1_KEY = EP1.split(':')[1];
+const EP2_KEY = EP2.split(':')[1];
+const EP1_ENGLISH = '611720';
+const EP2_ENGLISH = '612678';
 const FILM = 'plex:703558'; // French original with Turkish and English audio
 const FILM_FRENCH = '1376006';
 const FILM_ENGLISH = '1376008';
@@ -100,6 +108,7 @@ async function openReceiver(context, request) {
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
       if (await ready()) return receiver;
+      // deliberate: 1s poll interval of a bounded retry loop that reloads the page per attempt
       await receiver.waitForTimeout(1000);
     }
   }
@@ -179,6 +188,11 @@ test.describe('Subtitles and audio language (STEER.12a)', () => {
     await subtitles.click();
     const menu = sender.getByTestId('pf-subtitles-menu');
     await expect(menu).toBeVisible();
+    // A long track list shows Off and the top three, then More (k) for the
+    // rest (smart long lists); More opens every stream the file has, in place.
+    await expect(menu.locator('[data-testid^="pf-subtitle-"]')).toHaveCount(4);
+    await expect(sender.getByTestId('pf-subtitles-more')).toHaveText(`More (${fileSubtitles - 3})`);
+    await sender.getByTestId('pf-subtitles-more').click();
     await expect(menu.locator('[data-testid^="pf-subtitle-"]')).toHaveCount(fileSubtitles + 1);
     await shot(sender, 'steer12a-remote-subtitle-menu');
 
@@ -195,9 +209,10 @@ test.describe('Subtitles and audio language (STEER.12a)', () => {
       return snap?.controls?.tracks?.selected?.subtitle === EP1_ENGLISH && snap.state === 'playing';
     }, { timeout: 60000 }).toBe(true);
     // Re-streamed with the chosen stream, at the same spot.
-    expect(mints.some((m) => m.ratingKey === '665638' && m.params.subtitleStreamID === EP1_ENGLISH)).toBe(true);
+    expect(mints.some((m) => m.ratingKey === EP1_KEY && m.params.subtitleStreamID === EP1_ENGLISH)).toBe(true);
     expect(Math.abs((await state(request)).position - before)).toBeLessThan(30);
     await expect(subtitles).toHaveText(/Subtitles: English/);
+    // deliberate: burned-in subtitles exist only as pixels; give the re-stream time to show them for the evidence shot
     await receiver.waitForTimeout(6000);
     await shot(receiver, 'steer12a-screen-subtitles-burned');
     await shot(sender, 'steer12a-remote-subtitles-on');
@@ -206,10 +221,11 @@ test.describe('Subtitles and audio language (STEER.12a)', () => {
     // English stream — without anyone choosing again.
     const mintCount = mints.length;
     await playOnReceiver(request, receiver, `play=${EP2}`, EP2);
-    const ep2Mint = mints.slice(mintCount).find((m) => m.ratingKey === '665639');
+    const ep2Mint = mints.slice(mintCount).find((m) => m.ratingKey === EP2_KEY);
     expect(ep2Mint?.params?.subtitleStreamID).toBe(EP2_ENGLISH);
     await expect.poll(async () => (await state(request))?.controls?.tracks?.selected?.subtitle, { timeout: 30000 }).toBe(EP2_ENGLISH);
     await expect(subtitles).toHaveText(/Subtitles: English/, { timeout: 15000 });
+    // deliberate: burned-in subtitles exist only as pixels; give the re-stream time to show them for the evidence shot
     await receiver.waitForTimeout(6000);
     await shot(receiver, 'steer12a-next-episode-carries-choice');
 
@@ -222,7 +238,7 @@ test.describe('Subtitles and audio language (STEER.12a)', () => {
     }, { timeout: 60000 }).toBe('none');
     // Off re-streams plainly: the account has no subtitle selected on this file
     // (the mint restored it), so nothing is selected or burned.
-    expect(mints.at(-1)).toMatchObject({ ratingKey: '665639' });
+    expect(mints.at(-1)).toMatchObject({ ratingKey: EP2_KEY });
     expect(mints.at(-1).params).not.toHaveProperty('subtitleStreamID');
     await receiver.close();
   });
@@ -283,6 +299,8 @@ test.describe('Subtitles on this device (STEER.12a, phone)', () => {
   test('the same control steers playback here', async ({ page }) => {
     const mints = streamMints(page);
     await openMedia(page, `/media?view=detail&contentId=${EP1}`, 'detail-play-now');
+    // This device, chosen on purpose (a fresh browser's PLAY would ask where).
+    await aimHere(page);
     await page.getByTestId('detail-play-now').click();
     await page.getByTestId('mini-player-open-nowplaying').click();
     const video = page.getByTestId('now-playing-host').locator('video');
@@ -290,10 +308,12 @@ test.describe('Subtitles on this device (STEER.12a, phone)', () => {
     const subtitles = page.getByTestId('pf-subtitles');
     await expect(subtitles).toBeVisible({ timeout: 30000 });
     await subtitles.click();
+    await page.getByTestId('pf-subtitles-more').click(); // the full list (top three, then More)
     await page.getByTestId(`pf-subtitle-${EP1_ENGLISH}`).click();
-    await expect.poll(() => mints.some((m) => m.ratingKey === '665638' && m.params.subtitleStreamID === EP1_ENGLISH), { timeout: 30000 }).toBe(true);
+    await expect.poll(() => mints.some((m) => m.ratingKey === EP1_KEY && m.params.subtitleStreamID === EP1_ENGLISH), { timeout: 30000 }).toBe(true);
     await expect(subtitles).toHaveText(/Subtitles: English/, { timeout: 30000 });
     await expect.poll(() => video.evaluate((el) => !el.paused && el.currentTime > 1).catch(() => false), { timeout: 120000 }).toBe(true);
+    // deliberate: burned-in subtitles exist only as pixels; give them time to show for the evidence shot
     await page.waitForTimeout(5000);
     await shot(page, 'steer12a-this-device-phone');
     await subtitles.click();
@@ -309,7 +329,11 @@ test.describe('Show briefly (PLAY.8a, PLAY.8b)', () => {
   test('a routine camera is shown briefly by default and the programme comes back at its spot, with its queue', async ({ context, request }) => {
     const receiver = await openReceiver(context, request);
     await playOnReceiver(request, receiver, `play=${HOSPITAL}`, HOSPITAL);
-    await receiver.waitForTimeout(4000);
+    // Let the programme get going so "back at its spot" is measured from a real position
+    await expect.poll(async () => {
+      await receiverMedia(receiver); // keeps the receiver page active while waiting
+      return (await state(request))?.position ?? 0;
+    }, { timeout: 30000 }).toBeGreaterThan(3);
     const before = await state(request);
 
     const camera = await routineLoad(request, 'play=camera:doorbell');
@@ -345,6 +369,7 @@ test.describe('Show briefly (PLAY.8a, PLAY.8b)', () => {
     await expect.poll(async () => (await state(request))?.state, { timeout: 15000 }).not.toBe('playing');
     await receiver.getByTestId('screen-brief-close').click();
     await expect(brief).toBeHidden();
+    // deliberate: negative check; the programme must NOT resume within this window after a takeover
     await receiver.waitForTimeout(3000);
     expect((await state(request))?.state).not.toBe('playing');
     await receiver.close();
@@ -353,16 +378,20 @@ test.describe('Show briefly (PLAY.8a, PLAY.8b)', () => {
   test('Show briefly on… from the Media app puts a clip over the programme; closing it from the Remote brings it back', async ({ context, page: sender, request }) => {
     const receiver = await openReceiver(context, request);
     await playOnReceiver(request, receiver, `play=${HOSPITAL}`, HOSPITAL);
-    await receiver.waitForTimeout(3000);
+    // Let the programme get going so "back at its spot" is measured from a real position
+    await expect.poll(async () => {
+      await receiverMedia(receiver); // keeps the receiver page active while waiting
+      return (await state(request))?.position ?? 0;
+    }, { timeout: 30000 }).toBeGreaterThan(2);
     const before = await state(request);
 
     const loads = [];
     sender.on('request', (r) => { if (r.url().includes(`${base}/load`)) loads.push(new URL(r.url())); });
-    await openMedia(sender, `/media?view=detail&contentId=${KEEPY_UPPY}`, 'detail-show-briefly');
-    await sender.getByTestId('detail-show-briefly').click();
-    await sender.getByTestId(`picker-device-${DEVICE}`).click();
+    await openMedia(sender, `/media?view=detail&contentId=${KEEPY_UPPY}`, 'detail-more');
+    await detailVerb(sender, 'detail-show-briefly');
     await shot(sender, 'play8a-show-briefly-picker');
-    await sender.getByTestId('picker-submit').click();
+    // The calm picker: a tap on the screen sends (no separate submit).
+    await sender.getByTestId(`picker-device-${DEVICE}`).click();
     await expect.poll(() => loads.length, { timeout: 15000 }).toBe(1);
     expect(loads[0].searchParams.get('play')).toBe(KEEPY_UPPY);
     expect(loads[0].searchParams.get('brief')).toBe('1');
@@ -424,6 +453,7 @@ async function addMusicBehind(sender) {
   await picker.getByRole('textbox', { name: 'Search music…' }).fill('Faith');
   const option = sender.getByTestId(`combobox-option-${FAITH}`);
   await expect(option).toBeVisible({ timeout: 30000 });
+  // The music-behind picker is not the Media search: picking a row adds it.
   await option.click();
 }
 
@@ -464,11 +494,12 @@ test.describe('Music behind a slideshow (PLAY.9a)', () => {
     await expect.poll(async () => (await musicAudio(receiver))?.paused, { timeout: 15000 }).toBe(false);
 
     // AC3: stopping the slideshow asks whether to keep the music.
-    await sender.getByTestId('np-stop').click();
+    await pressStop(sender);
     await expect(sender.getByTestId('pf-stop-guard')).toContainText('Keep the music playing?');
     await shot(sender, 'play9a-stop-asks-keep-music');
     await sender.getByTestId('pf-stop-keep-music').click();
     await expect.poll(async () => (await state(request))?.state, { timeout: 15000 }).toMatch(/^(ready|idle)$/);
+    // deliberate: negative check; the kept music must still be playing after the slideshow has stopped
     await receiver.waitForTimeout(2000);
     expect((await musicAudio(receiver))?.paused).toBe(false);
     expect((await state(request)).controls.musicBehind.state).toBe('playing');
@@ -492,7 +523,7 @@ test.describe('Music behind on a phone (PLAY.9a)', () => {
     await expect.poll(async () => (await state(request))?.controls?.musicBehind?.state, { timeout: 60000 }).toBe('playing');
     await expect(sender.getByTestId('pf-music-stop')).toBeVisible();
     await shot(sender, 'play9a-phone-music-controls');
-    await sender.getByTestId('np-stop').click();
+    await pressStop(sender);
     await sender.getByTestId('pf-stop-both').click();
     await expect.poll(async () => (await state(request))?.controls?.musicBehind ?? null, { timeout: 15000 }).toBeNull();
     await expect.poll(async () => (await state(request))?.state, { timeout: 15000 }).toMatch(/^(ready|idle)$/);

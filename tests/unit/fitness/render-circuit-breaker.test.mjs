@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 
 describe('Render circuit breaker logic (unit)', () => {
   it('should detect sustained high render rate', () => {

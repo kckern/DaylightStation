@@ -93,6 +93,15 @@ public class ShellService extends Service implements ShellServer.Host {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (BuildConfig.PERSISTENT_SERVICE) postNotification();
+        boot();
+        return BuildConfig.PERSISTENT_SERVICE ? START_STICKY : START_NOT_STICKY;
+    }
+
+    /**
+     * The lifeline (where the device has one) and the payload: from a start, or from a bind
+     * (a background job, which Android 12+ lets bind but not start a service: ShellStart.hold).
+     */
+    private void boot() {
         // The lifeline comes up before the payload, so a payload that hangs on
         // start still leaves rollback reachable.
         // control.bind none: this device has no lifeline, as it has no control API.
@@ -117,7 +126,6 @@ public class ShellService extends Service implements ShellServer.Host {
             // Queued on the loader's own thread: a payload's start() never runs on the main thread.
             l.boot();
         }
-        return BuildConfig.PERSISTENT_SERVICE ? START_STICKY : START_NOT_STICKY;
     }
 
     @Override
@@ -132,7 +140,12 @@ public class ShellService extends Service implements ShellServer.Host {
         super.onDestroy();
     }
 
-    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public IBinder onBind(Intent intent) {
+        // Held by a background job (ShellStart.hold): boot as a start would, and stay while bound.
+        ShellLog.note("SHELL", "held by a background job");
+        boot();
+        return new android.os.Binder();
+    }
 
     @Override public PayloadLoader loaderOrNull() { return loader; }
 
@@ -189,17 +202,26 @@ public class ShellService extends Service implements ShellServer.Host {
         manager.deleteNotificationChannel(OLD_CHANNEL_ID);
     }
 
+    /** The app's name as Android shows it: the manifest label, from the device file's label:. */
+    private String appLabel() {
+        CharSequence label = getApplicationInfo().loadLabel(getPackageManager());
+        return label == null || label.length() == 0 ? "Home" : label.toString();
+    }
+
     private void createNotificationChannel() {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Daylight is running", NotificationManager.IMPORTANCE_MIN);
-        channel.setDescription("Keeps Daylight available in the background");
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Running in the background", NotificationManager.IMPORTANCE_MIN);
+        channel.setDescription("Keeps the app ready in the background");
+        // The app's notification group, named as the device file names the app (D16).
+        manager.createNotificationChannelGroup(new android.app.NotificationChannelGroup("daylight", appLabel()));
+        channel.setGroup("daylight");
         manager.createNotificationChannel(channel);
         manager.deleteNotificationChannel(OLD_CHANNEL_ID);
     }
 
     private void postNotification() {
         Notification n = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("Daylight")
+                .setContentTitle(appLabel())
                 .setContentText(notificationText)
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
                 .setOngoing(true)
@@ -212,6 +234,11 @@ public class ShellService extends Service implements ShellServer.Host {
         @Override public String deviceId() { return BuildConfig.DEVICE_ID; }
         @Override public int shellVersionCode() { return versionCode(); }
         @Override public String controlToken() { return TOKEN; }
+        // A device build running on an emulator sends no token: the emulator never presents the
+        // device's own (an emulator build, -PemulatorInbox, carries its own '<id>-emulator' one).
+        @Override public String inboxToken() {
+            return onEmulator() && !BuildConfig.INBOX_EMULATOR ? "" : BuildConfig.INBOX_TOKEN;
+        }
         @Override public File payloadDir() {
             PayloadLoader l = loader;
             return l == null ? new File(getFilesDir(), "payloads") : l.store().dir();
@@ -238,5 +265,14 @@ public class ShellService extends Service implements ShellServer.Host {
             return l == null ? "{\"ok\":false,\"error\":\"loader not ready\"}" : l.status().toString();
         }
         @Override public void note(String kind, String message) { ShellLog.note(kind, message); }
+    }
+
+    /** An Android emulator (the SDK images), from Build: the same test as the payload's inbox. */
+    static boolean onEmulator() {
+        String f = String.valueOf(android.os.Build.FINGERPRINT).toLowerCase(java.util.Locale.ROOT);
+        String h = String.valueOf(android.os.Build.HARDWARE).toLowerCase(java.util.Locale.ROOT);
+        String p = String.valueOf(android.os.Build.PRODUCT).toLowerCase(java.util.Locale.ROOT);
+        return f.startsWith("generic") || f.contains("/sdk_gphone") || f.contains("emulator")
+                || h.equals("ranchu") || h.equals("goldfish") || p.startsWith("sdk_gphone") || p.contains("emulator");
     }
 }

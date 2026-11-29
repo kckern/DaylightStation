@@ -34,6 +34,10 @@
   // shown AFTER a wrong attempt, and then muted — a hint, not a spoiler light.
   &.target-dim .piano-key.target { opacity: 0.45; }
 
+  // After a miss in Learn: the owed key(s) pulse beside the wrong key in red.
+  // Opacity only — cheap to paint on the tablet (never animate filter or shadows).
+  &.target-pulse .piano-key.target { animation: piano-target-pulse 0.9s ease-in-out infinite alternate; }
+
   .piano-key {
     position: relative;
     transition: background-color 0.05s ease-out;
@@ -197,4 +201,9 @@
     font-size: 1.1rem;
     line-height: 1;
   }
+}
+
+@keyframes piano-target-pulse {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
 }

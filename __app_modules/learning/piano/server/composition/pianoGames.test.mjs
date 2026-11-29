@@ -1,4 +1,5 @@
-import test from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createPianoGamesModule } from "./pianoGames.mjs";
 
@@ -11,7 +12,7 @@ test('composition registers both native addressed-board server games', async (co
     configService: { getHouseholdAppConfig: () => ({}) },
     logger: null,
   });
-  context.after(() => module.container.dispose());
+  context.onTestFinished(() => module.container.dispose());
   const connectFour = await module.container.ladder('connect-four', null);
   const checkers = await module.container.ladder('checkers', null);
   assert.equal(connectFour.opponents.length, 7);
@@ -53,7 +54,7 @@ test('composition wires chess onto its own 21-rung, 5-of-7 ladder rather than th
     configService: { getHouseholdAppConfig: () => ({}) },
     logger: null,
   });
-  context.after(() => module.container.dispose());
+  context.onTestFinished(() => module.container.dispose());
   const ladder = await module.container.ladder('chess', null);
   assert.equal(ladder.opponents.length, 21);
   assert.equal(ladder.wins_required, 5);
@@ -74,7 +75,7 @@ test('a help-heavy chess game recorded through the composed container does not p
     configService: { getHouseholdAppConfig: () => ({}) },
     logger: null,
   });
-  context.after(() => module.container.dispose());
+  context.onTestFinished(() => module.container.dispose());
   // Four counted wins already banked at the bottom rung; a clean fifth would
   // promote. This one leans on the engine's best move instead.
   const result = await module.container.recordGame('chess', 'kid', {
@@ -97,7 +98,7 @@ test('a clean chess game recorded through the composed container promotes on the
     configService: { getHouseholdAppConfig: () => ({}) },
     logger: null,
   });
-  context.after(() => module.container.dispose());
+  context.onTestFinished(() => module.container.dispose());
   const result = await module.container.recordGame('chess', 'kid', {
     result: 'win', level: 1, help: { hints: 0, best_moves: 0, takebacks: 0 },
   });
@@ -119,7 +120,7 @@ test('chess answers move/config/ladder/games/history through the composed contai
     configService: { getHouseholdAppConfig: () => ({}) },
     logger: null,
   });
-  context.after(() => module.container.dispose());
+  context.onTestFinished(() => module.container.dispose());
 
   const config = await module.container.readConfig('chess', null);
   assert.ok(config && typeof config === 'object');

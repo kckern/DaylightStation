@@ -21,9 +21,15 @@ import { useDevice } from "../fleet/useDevice.js";
 import { useFleetContext } from "../fleet/useFleetContext.js";
 import { deviceName } from "../fleet/deviceDisplay.js";
 import { useNav } from "../shell/NavProvider.jsx";
-import { friendlyStepLabel, friendlyStepPhrase, deviceKind, deviceKindNoun } from "./castCopy.js";
+import { friendlyStepLabel, friendlyStepPhrase, deviceKind, notSentReason, heldForFileRepair } from "./castCopy.js";
+import { pickHandlePlay } from "../shell/screenHandleModel.js";
 import { rowPhase } from "./dispatchRowPhase.js";
 import mediaLog from "../logging/mediaLog.js";
+import { TopMoreList } from '@/lib/ui/TopMore.jsx';
+import { rankScreens, SCREEN_TOP_N } from "../fleet/screenRanking.js";
+import { canPlayOn } from "../habits/playDestination.js";
+import { itemKind } from "../habits/mediaHabits.js";
+import { usePlayDestination } from "../habits/usePlayDestination.js";
 import "./Cast.scss";
 
 // Confirmed playback lingers long enough to be seen, then clears.
@@ -102,6 +108,11 @@ const HOUSEHOLD_COPY = {
   unwatched: { running: t => `Marking ${t} unwatched…`, done: t => `Marked ${t} unwatched`, failed: t => `Couldn't mark ${t} unwatched` },
   moveHere: { running: t => `Moving ${t} here…`, done: (t, _at, d) => `Moved ${t} here${d?.command?.sourceName ? ` from ${d.command.sourceName}` : ''}`, failed: t => `Couldn't move ${t} here` },
   startOver: { done: (t, at) => `Started ${t} over ${at}`, failed: (t, at) => `Couldn't start ${t} over ${at}` },
+  // Keep on Phone (lifecycle spec §3.2): the request, not the download — the item
+  // itself then shows the phone's word on it. A failed request offers Retry.
+  keepOnPhone: { running: (t, _at, d) => `Asking ${d?.targetName ?? 'the phone'} to keep ${t}…`, done: (t, _at, d) => `Asked ${d?.targetName ?? 'the phone'} to keep ${t}`, failed: (t, _at, d) => `Couldn't ask ${d?.targetName ?? 'the phone'} to keep ${t}` },
+  unkeepOnPhone: { running: (t, _at, d) => `Asking ${d?.targetName ?? 'the phone'} to remove ${t}…`, done: (t, _at, d) => `Asked ${d?.targetName ?? 'the phone'} to remove ${t}`, failed: (t, _at, d) => `Couldn't ask ${d?.targetName ?? 'the phone'} to remove ${t}` },
+  cancelKeepOnPhone: { running: (t) => `Cancelling keep of ${t}…`, done: (t) => `Cancelled keep of ${t}`, failed: (t) => `Couldn't cancel keep of ${t}` },
 };
 export const HOUSEHOLD_KINDS = new Set(Object.keys(HOUSEHOLD_COPY));
 
@@ -124,15 +135,17 @@ function localCopy(d, phase, name) {
   const at = d.distance === 'here' ? 'here' : `on ${d.targetName ?? name}`;
   if (HOUSEHOLD_COPY[d.kind]) {
     const copy = HOUSEHOLD_COPY[d.kind];
-    if (phase === 'failed') return { primary: copy.failed(title, at), secondary: d.reason ?? null };
-    if (phase === 'running' && copy.running) return { primary: copy.running(title, at), secondary: null };
+    if (phase === 'failed') return { primary: copy.failed(title, at, d), secondary: d.reason ?? null };
+    if (phase === 'running' && copy.running) return { primary: copy.running(title, at, d), secondary: null };
     return { primary: copy.done(title, at, d), secondary: null };
   }
   if (d.kind === 'playback') {
     // RELY.5a: name the item, the screen (this device, or a steered one), and what plays instead.
     const where = d.distance === 'here' ? 'this device' : (d.targetName ?? name ?? 'that screen');
     if (phase === 'waiting') {
-      return { primary: `Waiting for ${title} — the file is being repaired`, secondary: d.distance === 'here' ? 'On this device' : `On ${where}` };
+      const secondary = d.distance === 'here' ? 'On this device' : `On ${where}`;
+      if (!heldForFileRepair(d.reason)) return { primary: `${title} stopped loading`, secondary };
+      return { primary: `Waiting for ${title} — the file is being repaired`, secondary };
     }
     if (phase === 'library-unavailable') {
       return { primary: 'Library unavailable', secondary: `${title} is waiting for its file on ${where}` };
@@ -183,13 +196,6 @@ function localCopy(d, phase, name) {
   };
 }
 
-function notSentReason(d, kind) {
-  const noun = deviceKindNoun(kind);
-  if (d.failedStep === 'power' || d.failedStep === 'verify') return `The ${noun} did not turn on`;
-  if (d.failedStep === 'input') return `The ${noun}'s remote input is not ready`;
-  return `The ${noun} isn't connected`;
-}
-
 function farCopy(d, phase, name, kind) {
   const rawTitle = d.item?.title ?? d.title ?? null;
   const title = phase === 'confirmed' ? titleWithCount(rawTitle, d) : rawTitle;
@@ -199,7 +205,9 @@ function farCopy(d, phase, name, kind) {
       const last = d.steps?.[d.steps.length - 1];
       return {
         primary: isAdd
-          ? `${title ? `Adding ${title} to ${name}` : `Adding to ${name}`}${d.appliedAs === 'add' ? ' (Add only is on)' : ''}`
+          ? (d.appliedAs === 'add'
+            ? `${title ? `Adding ${title} to the queue on ${name}` : `Adding to the queue on ${name}`}`
+            : `${title ? `Adding ${title} to ${name}` : `Adding to ${name}`}`)
           : (title ? `Sending ${title} to ${name}` : `Sending to ${name}`),
         secondary: last ? friendlyStepLabel(last.step, kind) : 'Starting…',
       };
@@ -208,10 +216,11 @@ function farCopy(d, phase, name, kind) {
       return { primary: `Sent to ${name}`, secondary: title };
     case 'confirmed':
       if (isAdd && d.appliedAs === 'add') {
-        // PLAY.10a/AC2: the screen's Add only turned this Play into an add.
+        // PLAY.10a/AC2: the screen queues what others send, so this Play became an add.
+        // Said in a person's words (Now Playing ruling 2026-11-27), not "Add only is on".
         const place = d.outcomeIdentity?.ordinal ?? d.outcomeIdentity?.queueLength;
         return {
-          primary: `${title ? `Added ${title} to ${name}` : `Added to ${name}`} (Add only is on)`,
+          primary: `${title ? `Added ${title} to the queue on ${name}` : `Added to the queue on ${name}`}`,
           secondary: Number.isInteger(place) ? `${ordinal(place)} in line` : null,
         };
       }
@@ -247,18 +256,30 @@ function farCopy(d, phase, name, kind) {
   }
 }
 
-/** Other screens this attempt can be sent to: content screens, not browsers. */
-function otherScreens(devices, targetId) {
+/**
+ * Other screens this attempt can be sent to: content screens, not browsers,
+ * that can play what it was (no film to a speaker).
+ */
+export function otherScreens(devices, targetId, kind = null) {
   return (devices ?? []).filter((device) => typeof device?.id === 'string'
     && device.id !== targetId
     && !device.id.startsWith('browser:')
-    && (device.content_control || device.fleet === true));
+    && (device.content_control || device.fleet === true)
+    && canPlayOn(device, kind));
+}
+
+/** What an outcome record was sending (its command keeps the item or snapshot). */
+function recordItem(d) {
+  return d.command?.itemAction?.item ?? d.command?.snapshot?.currentItem ?? d.snapshot?.currentItem ?? d.item ?? null;
 }
 
 function SendElsewhere({ d, sendElsewhere }) {
   const { devices } = useFleetContext();
   const [open, setOpen] = useState(false);
-  const choices = otherScreens(devices, d.targetId ?? d.deviceId);
+  const { screenWeightsFor } = usePlayDestination();
+  const item = recordItem(d);
+  // The usual screens for this kind of thing first, then what is on, then by name.
+  const choices = rankScreens(otherScreens(devices, d.targetId ?? d.deviceId, itemKind(item)), { weights: screenWeightsFor(item) });
   if (choices.length === 0) return null;
   return (
     <>
@@ -272,22 +293,30 @@ function SendElsewhere({ d, sendElsewhere }) {
       </UnstyledButton>
       {open && (
         <div className="cast-tray-elsewhere" data-testid={`dispatch-elsewhere-list-${d.attemptId ?? d.dispatchId}`} role="group" aria-label="Send to another screen">
-          {choices.map((device) => (
-            <UnstyledButton
-              key={device.id}
-              className="cast-tray-action"
-              onClick={() => { setOpen(false); sendElsewhere?.(d.attemptId ?? d.dispatchId, device.id); }}
-            >
-              {deviceName(device, device.id)}
-            </UnstyledButton>
-          ))}
+          <TopMoreList
+            items={choices}
+            n={SCREEN_TOP_N}
+            testId={`dispatch-elsewhere-${d.attemptId ?? d.dispatchId}`}
+            moreClassName="cast-tray-action"
+            onExpand={(counts) => mediaLog.listMoreExpanded({ surface: 'send-elsewhere', ...counts })}
+            renderItem={(device) => (
+              <UnstyledButton
+                key={device.id}
+                className="cast-tray-action"
+                data-testid={`dispatch-elsewhere-to-${device.id}`}
+                onClick={() => { setOpen(false); sendElsewhere?.(d.attemptId ?? d.dispatchId, device.id); }}
+              >
+                {deviceName(device, device.id)}
+              </UnstyledButton>
+            )}
+          />
         </div>
       )}
     </>
   );
 }
 
-function UndoAction({ d, removeDispatch, recordLocal }) {
+export function UndoAction({ d, removeDispatch, recordLocal }) {
   const undo = d.undo;
   const [, force] = useState(0);
   const remaining = undo ? undo.expiresAt - Date.now() : 0;
@@ -422,6 +451,11 @@ function TrayRow({ d, retry, removeDispatch, sendElsewhere, recordLocal, stopAtt
             <IconPlayerSkipForwardFilled size={14} aria-hidden /> Skip now
           </UnstyledButton>
         )}
+        {phase === 'failed' && typeof d.retryAction === 'function' && (
+          <UnstyledButton data-testid={`dispatch-retry-${attemptId}`} onClick={() => d.retryAction()} className="cast-tray-action">
+            <IconRefresh size={14} aria-hidden /> Retry
+          </UnstyledButton>
+        )}
         {showRetry && (
           <UnstyledButton data-testid={`dispatch-retry-${attemptId}`} onClick={() => retry(attemptId)} className="cast-tray-action">
             <IconRefresh size={14} aria-hidden /> {retryLabel}
@@ -468,15 +502,25 @@ function AnnouncedText({ d }) {
   return <>{[primary, secondary].filter(Boolean).join('. ')}</>;
 }
 
-export function DispatchProgressTray() {
+/**
+ * @param {object} props
+ * @param {boolean} [props.handleOwnsPlays] the shell's handle (ScreenHandle) shows the
+ *   newest start on a screen — Starting, Playing, Retry (addendum item 1) — so
+ *   this tray leaves that one row out instead of saying it twice. The live
+ *   region still announces it.
+ */
+export function DispatchProgressTray({ handleOwnsPlays = false } = {}) {
   const { dispatches, outcomes, retry, removeDispatch, sendElsewhere, recordLocal, stopAttempt, skipLocal, startOver } = useDispatch();
-  const records = [...(outcomes ?? dispatches).values()];
+  const all = [...(outcomes ?? dispatches).values()];
+  const owned = handleOwnsPlays ? pickHandlePlay(all) : null;
+  const shown = owned ? all.filter((d) => d !== owned) : all;
+  const records = all;
   return (
     <>
       <Announcer records={records} />
-      {records.length > 0 && (
+      {shown.length > 0 && (
         <div data-testid="dispatch-tray" className="cast-tray">
-          {records.map((d) => (
+          {shown.map((d) => (
             <TrayRow
               key={d.attemptId ?? d.dispatchId}
               d={d}

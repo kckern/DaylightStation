@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { fileURLToPath } from 'node:url';
 import * as sass from 'sass';
 import { describe, it, expect } from 'vitest';

@@ -1,5 +1,5 @@
 // tests/unit/suite/adapters/persistence/YamlNutriListDatastore.test.mjs
-import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { YamlNutriListDatastore } from "../../../../../__app_modules/wellness/health/server/adapters/persistence/yaml/YamlNutriListDatastore.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import fs from 'fs';
@@ -16,7 +16,7 @@ describe('YamlNutriListDatastore', () => {
 
     mockDataService = {
       user: {
-        resolveDir: jest.fn().mockImplementation((subpath, userId) => {
+        resolveDir: vi.fn().mockImplementation((subpath, userId) => {
           return path.join(tempDir, 'users', userId, subpath);
         }),
       },
@@ -24,7 +24,7 @@ describe('YamlNutriListDatastore', () => {
 
     datastore = new YamlNutriListDatastore({
       dataService: mockDataService,
-      logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
   });
 

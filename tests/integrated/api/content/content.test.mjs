@@ -5,15 +5,21 @@ import { createContentRouter } from "../../../../__capabilities/content-catalog/
 import { UpdateContentProgress } from "../../../../__capabilities/playback/server/application/usecases/UpdateContentProgress.mjs";
 import { ContentDiscoveryService } from "../../../../__capabilities/content-catalog/server/application/services/ContentDiscoveryService.mjs";
 import { ContentSourceRegistry } from "../../../../__capabilities/content-catalog/server/adapters/ContentSourceRegistry.mjs";
+import { RegistryContentCatalogGateway } from "../../../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs";
 import { FileAdapter } from '#adapters/content/media/files/FileAdapter.mjs';
-import { YamlWatchStateDatastore } from '#adapters/persistence/yaml/YamlWatchStateDatastore.mjs';
+import { YamlMediaProgressMemory } from '../../../../__capabilities/playback/server/adapters/persistence/YamlMediaProgressMemory.mjs';
 import path from 'path';
+import fs from 'fs';
+import os from 'os';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const fixturesPath = path.resolve(__dirname, '../../_fixtures/media');
-const watchStatePath = path.resolve(__dirname, '../../_fixtures/watch-state');
+const fixturesPath = path.resolve(__dirname, '../../../_fixtures/media');
+// Progress writes go to a throwaway directory, never into the fixtures tree.
+const watchStatePath = fs.mkdtempSync(path.join(os.tmpdir(), 'content-progress-'));
 
+// Directory listing moved off this router (GET /api/v1/list/:source/*, the list
+// router); its two tests here were removed with the route on 2026-11-28.
 describe('Content API Router', () => {
   let app;
   let registry;
@@ -22,32 +28,26 @@ describe('Content API Router', () => {
   beforeAll(() => {
     registry = new ContentSourceRegistry();
     registry.register(new FileAdapter({ mediaBasePath: fixturesPath }));
-    watchStore = new YamlWatchStateDatastore({ basePath: watchStatePath });
+    watchStore = new YamlMediaProgressMemory({ basePath: watchStatePath });
+
+    const contentCatalog = new RegistryContentCatalogGateway({ registry });
 
     app = express();
     app.use(express.json());
     app.use('/api/content', createContentRouter({
-      contentDiscovery: new ContentDiscoveryService({ registry }),
+      contentDiscovery: new ContentDiscoveryService({ contentCatalog }),
       updateContentProgress: new UpdateContentProgress({
-        registry,
+        contentCatalog,
         mediaProgressMemory: watchStore,
         nowTimestamp: () => '2026-08-28 12:00:00',
       }),
     }));
   });
 
-  test('GET /api/content/list/files/:path returns directory listing', async () => {
-    const res = await request(app).get('/api/content/list/files/audio');
-
-    expect(res.status).toBe(200);
-    expect(res.body.items).toBeDefined();
-    expect(Array.isArray(res.body.items)).toBe(true);
-  });
-
   test('GET /api/content/item/files/:path returns item info', async () => {
     const res = await request(app).get('/api/content/item/files/audio/test.mp3');
 
-    expect(res.status).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.id).toBe('files:audio/test.mp3');
     expect(res.body.source).toBe('files');
   });
@@ -56,13 +56,6 @@ describe('Content API Router', () => {
     const res = await request(app).get('/api/content/item/files/nonexistent.mp3');
 
     expect(res.status).toBe(404);
-  });
-
-  test('GET /api/content/list returns 404 for unknown source', async () => {
-    const res = await request(app).get('/api/content/list/unknown/somepath');
-
-    expect(res.status).toBe(404);
-    expect(res.body.error).toContain('Unknown source');
   });
 
   test('GET /api/content/playables/files/:path redirects to queue', async () => {

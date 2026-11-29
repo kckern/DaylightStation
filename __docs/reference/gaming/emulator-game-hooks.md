@@ -73,7 +73,12 @@ sampling. Super Mario Land 2 and Wario Land keep nearly all state in `sram`.
 A binding with `effect:` enters the effect when its expression becomes true and
 exits it when the expression becomes false, when the game is closed
 (`session-stop`), or when the page goes away without unmounting (`page-hide`:
-reload, crash recovery). The browser sends only the id and the phase:
+reload, crash recovery). Effects are granted by the page hosting the game:
+`EmulatorConsole` sends them only when its host passes `createEffects`
+(Fitness does; a page with no host grants none, so the bindings log
+`emulator.effect.enter`/`.exit` and nothing reaches the house). See
+[Player and host](emulator-resilience.md#player-and-host). The browser sends
+only the id and the phase:
 
 ```
 POST /api/v1/emulator/effects/:effectId   { phase: 'enter'|'exit', game, reason }
@@ -84,8 +89,18 @@ GET  /api/v1/emulator/effects             current phase per effect (diagnostics)
 is not in the registry is refused (404); the page never names a Home Assistant
 entity.
 
+**Who may run one.** Only a declared fleet screen (devices.yml, identified by
+`X-Daylight-Device: fleet:<id>` over the house network) listed in the
+registry's `screens:`. A registry without the list runs no effects for anyone.
+Anything else is refused before the registry is read: no identity → 401, a
+signed-in phone or an unlisted screen → 403, both `code: effects_not_granted`,
+logged as `emulator.access.refused` with the caller. `GET /effects` needs a
+signed-in person or a declared screen. The Fitness host sends its `?device=`
+binding (`fleet:garage-tv`) and grants no effects without one.
+
 ```yaml
 min_interval_ms: 3000
+screens: [garage-tv]       # declared fleet screens that may run effects
 effects:
   underground_lights:
     snapshot: [light.room_overhead, light.room_led_strip_1, light.room_led_strip_2]
@@ -113,6 +128,29 @@ effects:
   step is dropped whole (`emulator.effects.invalid`).
 
 `effects.yml` is read per request, so edits apply without a restart.
+
+**A backend restart in the middle of an effect.** Which effects are entered is
+kept in `emulation/_state/effects.json` (`FilesystemEmulatorEffectStateRepository`;
+only entered ids, with `enteredAt` and the game). After a restart the service's
+`resume()` holds zone lighting again for each one and re-arms the rest of its
+`max_seconds` (one already past it exits at once; an id no longer in the
+registry is forgotten, `emulator.effects.resume_unknown`). The exit that follows
+then restores the snapshot taken before the restart, and an enter that follows
+reads `unchanged` instead of snapshotting the effect's own colours as "the room".
+Before this, state lived only in memory: an exit lost to a deploy left the strips
+red, and the next enter captured red as the restore scene, so every later exit
+"restored" red.
+
+The browser side (`effectClient`) sends a request the server could not take
+(network error or 5xx) again at 2, 5, 10, 20 and 30 s, as long as it is still
+the newest request for that effect; a 4xx is never retried. Logs:
+`emulator.effect.request-retry`, `.retry-superseded`, `.request-gave-up`;
+server `emulator.effects.resumed` (`leftMs`), `.state_unreadable`,
+`.state_write_failed`.
+
+To put a stuck room right by hand, recreate the restore scene with the room's
+real states (`scene.create` `scene_id: arcade_restore_<id>` with `entities:`)
+and turn it on; the next exit then restores it.
 
 ## Locating WRAM
 

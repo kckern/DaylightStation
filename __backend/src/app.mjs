@@ -21,9 +21,9 @@ import { createLifelogWeightService } from "../../__app_modules/wellness/health/
 import { registerFeedHeadlineHarvester } from "../../__app_modules/media/feed/server/composition/harvester.mjs";
 import { installAutomotiveRelay } from "../../__app_modules/household/auto/server/composition/ingress.mjs";
 import {createEconomyEarningsRuntime,startEconomyPayouts,startWeekClose} from "../../__app_modules/money/economy/server/composition/earnings.mjs";
-import {studyDayFor,isInWindow} from "../../__app_modules/learning/school/server/study-calendar.mjs";
+import {studyDayFor,isInWindow,dayOffTier as schoolDayOffTier} from "../../__app_modules/learning/school/server/study-calendar.mjs";
 import {createChessRuntime} from "../../__app_modules/games/chess/server/composition/runtime.mjs";
-import {createEmulatorRuntime} from "../../__app_modules/games/emulator/server/composition/runtime.mjs";
+import {createEmulatorRuntime,emulatorSettingsReader} from "../../__app_modules/games/emulator/server/composition/runtime.mjs";
 import { createHomeEvents } from "../../__app_modules/household/home/server/composition/events.mjs";
 import { startHomeAmbient } from "../../__app_modules/household/home/server/composition/ambient.mjs";
 import { registerCameraJobs } from "../../__app_modules/household/camera/server/composition/jobs.mjs";
@@ -36,7 +36,7 @@ import { registerLifeplanMaintenance } from "../../__app_modules/personal/life/s
 import {createMediaPlayLedger} from "../../__app_modules/media/media/server/composition/play-ledger.mjs";
 import {createMediaJobsRuntime} from "../../__app_modules/media/media/server/composition/jobs-runtime.mjs";
 import {createMediaMemoryValidator} from "../../__app_modules/media/media/server/composition/memory-validation.mjs";
-import { createMediaApiRuntime } from "../../__app_modules/media/media/server/composition/api-runtime.mjs";
+import { createMediaApiRuntime, mountHouseholdPlaylists } from "../../__app_modules/media/media/server/composition/api-runtime.mjs";
 import { createHomelineLease } from "../../__app_modules/household/homeline/server/composition.mjs";
 import { createAmbientScheduler } from "../../__app_modules/household/screens/server/ambient-runtime.mjs";
 import { createNutribotDestinationResolver } from "../../__app_modules/wellness/nutribot/server/composition/destinations.mjs";
@@ -101,7 +101,13 @@ import { createConfiguredLibbyRuntime } from "../../__capabilities/content-catal
 // Logging system
 import { getDispatcher } from "./0_system/logging/dispatcher.mjs";
 import { createLogger } from "./0_system/logging/logger.mjs";
+import { formatLocalTimestamp as formatLocalTimestampWithOffset } from '#system/logging/localTimestamp.mjs';
+import { DEFAULT_TIMEZONE } from '#domains/core/utils/timezone.mjs';
+import { getPhoneInboxService, createDeviceTokenCheck } from '#composition/modules/phoneInbox.mjs';
+import { YamlPhoneInboxStore } from '#adapters/persistence/yaml/YamlPhoneInboxStore.mjs';
+import { YamlHouseholdAuthReader } from '#adapters/persistence/yaml/YamlHouseholdAuthReader.mjs';
 import { ingestFrontendLogs } from '#adapters/logging/FrontendLogIngestion.mjs';
+import { createClientLogRouter } from './4_api/v1/routers/clientLog.mjs';
 import { registerClientIngress } from '#composition/modules/clientIngress.mjs';
 import { loadLoggingConfig, resolveLoggerLevel } from "./0_system/logging/config.mjs";
 
@@ -117,6 +123,8 @@ import { createArcadeBluetoothRuntime } from "../../__app_modules/games/arcade/s
 import { createArcadeGameSessionTracking } from "../../__app_modules/games/arcade/server/composition/arcadeGameSessions.mjs";
 import { createArcadeGameSessionsRouter } from "../../__app_modules/games/arcade/server/api/arcadeGameSessions.mjs";
 import { createApiRouters } from "./5_composition/modules/contentApi.mjs";
+import { createPlaybackRiskMemory } from "../../__capabilities/playback/server/composition/content-api.mjs";
+import { PLEX_TRANSCODE_POLICY_VERSION } from "../../__capabilities/content-catalog/server/composition/proxy-services.mjs";
 import { createFitnessPlayableModule } from "../../__app_modules/wellness/fitness/server/composition-fitness-api.mjs";
 import { createBooksModule } from "../../__capabilities/book-catalog/server/composition/booksApi.mjs";
 import { createFinanceApiRouter } from "../../__app_modules/money/finance/server/composition/financeApi.mjs";
@@ -138,7 +146,7 @@ import { compileUrlRulesLenient } from '#domains/scan/ScanCode.mjs';
 import { emit } from '#apps/scan/ScanDispatcher.mjs';
 import { createGratitudeServices, createGratitudeApiRouter } from "../../__app_modules/personal/gratitude/server/public.mjs";
 import { createEconomyApi } from "../../__app_modules/money/economy/server/composition/economyApi.mjs";
-import { createJournalistApiRouter } from "../../__app_modules/personal/journalist/server/api-runtime.mjs";
+import { createJournalistApiRouter, createJournalShareDestination } from "../../__app_modules/personal/journalist/server/api-runtime.mjs";
 import { createHomebotApiRouter } from "../../__app_modules/household/homebot/server/api-runtime.mjs";
 import { createNutribotApiRouter } from "../../__app_modules/wellness/nutribot/server/composition/nutribotApi.mjs";
 import { createHealthApiRouter, createHealthDashboardApiRouter, createHealthCoachAdminApiRouter } from "../../__app_modules/wellness/health/server/composition/healthApi.mjs";
@@ -229,7 +237,7 @@ import { createCameraRouter } from "../../__app_modules/household/camera/server/
 import { createPrinterRouter } from "./4_api/v1/routers/printer.mjs";
 
 // Homeline call state tracking
-import { setCallLeaseAuthority } from "../../__app_modules/household/homeline/server/call-state.mjs";
+import { setCallLeaseAuthority, hasActiveCall, forceEndCall } from "../../__app_modules/household/homeline/server/call-state.mjs";
 
 import { createHomelineRouter } from "../../__app_modules/household/homeline/server/api.mjs";
 
@@ -469,6 +477,7 @@ import { ROLE_SEVERITY } from "../../__app_modules/learning/school/server/domain
 
 import { createContentFilterRuntime } from "../../__app_modules/media/media/server/composition/content-filter.mjs";
 import { createProvenanceRuntime } from "../../__app_modules/media/media/server/composition/provenance.mjs";
+import { shareSelfGuardedPaths } from "../../__app_modules/household/share/server/composition/share.mjs";
 import { FeedbackService } from "./3_applications/common/feedback/FeedbackService.mjs";
 import { NotificationConfigService } from "./3_applications/notification/NotificationConfigService.mjs";
 import { YamlNotificationConfigRepository } from '#adapters/notification/YamlNotificationConfigRepository.mjs';
@@ -523,7 +532,7 @@ const __dirname = path.dirname(new URL(import.meta.url).pathname);
  * @param {boolean} [options.enableMqtt=true] - Whether to enable MQTT (false for toggle mode - legacy handles it)
  * @returns {Promise<express.Application>} Configured Express app
  */
-export async function createApp({ server, logger, configPaths, configExists, enableScheduler = true, enableMqtt = true }) {
+export async function createApp({ server, logger, configPaths, configExists, enableScheduler = true, enableMqtt = true, accessObservation = null }) {
   const assetProbe = new FilesystemAssetProbe();
   const isDocker = assetProbe.exists('/.dockerenv');
   // Transitional legacy consumers still expect this narrow persistence object.
@@ -576,6 +585,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     // own small body parsers. __docs/reference/nutrition/README.md.
     '/api/v1/nutribot/upc',
     '/api/v1/nutribot/image',
+    // The share router's quick-input intakes (/text and one per target in
+    // share/config.yml): the shared quick-input route guards itself, as above.
+    ...shareSelfGuardedPaths(configService),
   ]);
   // Cross-site writes are refused before any body is read, and CORS answers
   // only the configured extra origins (default none). Without these, any page
@@ -676,7 +688,11 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     }),
     getTimezone: (id) => configService.getHouseholdTimezone(id),
   });
-  app.use('/api/v1', householdResolver({ domainConfig, householdContext }));
+  app.use('/api/v1', householdResolver({
+    domainConfig,
+    householdContext,
+    observe: accessObservation?.recordResolution,
+  }));
 
   // 2. networkTrustResolver assigns household roles for LAN requests
   app.use('/api/v1', networkTrustResolver({ householdRoles: authConfig?.household_roles || {} }));
@@ -698,6 +714,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       return Boolean(device && (device.content_control || device.fleet === true));
     },
     logger: rootLogger.child({ module: 'auth' }),
+    observe: accessObservation?.recordStation,
   }));
 
   // 4. permissionGate enforces role-based access (auth endpoints are exempt — they're unrestricted in app_routes)
@@ -832,6 +849,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     httpServer: server,
     path: '/ws',
     logger: rootLogger,
+    observeUpgrade: accessObservation?.record,
     // Same allow-list as the HTTP cross-site guard: pages from other sites
     // may not open the bus. __docs/reference/core/network-exposure.md.
     allowedOrigins,
@@ -859,6 +877,37 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     frontendLogIngestion: { ingest: ingestFrontendLogs },
     getFitnessPresence: () => donowModule?.presence?.fitness,
     logger: rootLogger,
+  });
+
+  // The phone app has no socket: its commands wait in an inbox it long-polls, and
+  // what it reports over HTTP reaches the bus as if sent on one (device-state for the
+  // fleet and the picker, device-ack for the dispatch). Only devices whose
+  // content_control.provider is phone-inbox are served.
+  const householdAuthReader = new YamlHouseholdAuthReader({ resolvePath: (rel) => dataService.household.resolvePath(rel) });
+  getPhoneInboxService({ logger: rootLogger.child?.({ module: 'phone-inbox' }) ?? rootLogger }).connect({
+    serves: (deviceId) => configService.getDeviceConfig?.(deviceId)?.content_control?.provider === 'phone-inbox',
+    publish: (message) => eventBus.publishAsClient?.(`phone-inbox:${message.deviceId}`, message),
+    // A poll, ack or keep report speaks for the phone with its own token (the one its
+    // build holds: household auth `daylight-android`, or content_control.auth_ref). The
+    // file is re-read on a miss, at most once a minute, so a rotated token needs no
+    // restart. A request with NO token is let in while
+    // content_control.allow_unauthenticated is not false (default true: the transition
+    // to phone builds that send one; logged). A token that is present and wrong: 401.
+    authorize: createDeviceTokenCheck({
+      tokenFor: (deviceId, { fresh = false } = {}) => {
+        const ref = configService.getDeviceConfig?.(deviceId)?.content_control?.auth_ref || 'daylight-android';
+        if (fresh) {
+          const reread = householdAuthReader.read(ref);
+          if (reread) return reread?.[deviceId]?.token || '';
+        }
+        return configService.getHouseholdAuth?.(ref)?.[deviceId]?.token || '';
+      },
+      logger: rootLogger.child?.({ module: 'phone-inbox' }) ?? rootLogger,
+    }),
+    allowUnauthenticated: (deviceId) => configService.getDeviceConfig?.(deviceId)?.content_control?.allow_unauthenticated !== false,
+    // "Keep on this phone" commands, installs and what the phone says it keeps
+    // survive a restart. An unreadable file leaves the inbox read-only, never empty.
+    store: new YamlPhoneInboxStore({ resolvePath: (rel) => dataService.household.resolvePath(rel) }),
   });
 
   // DeviceLivenessService — caches last-known device-state snapshots and
@@ -1028,6 +1077,15 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   const immichHost = configService.resolveServiceUrl('immich');
   const immichAuth = configService.getHouseholdAuth('immich');
   const immichConfig = immichHost && immichAuth?.token ? { host: immichHost, apiKey: immichAuth.token } : null;
+  // Additional Immich servers. Each name is a services.yml key and a household
+  // auth file (`auth/<name>.yml`, `token:`), and becomes the content id prefix
+  // and proxy route (`<name>:<asset>`, `/api/v1/proxy/<name>`). A server with no
+  // URL or token is left out.
+  const immichInstances = ['familyphotos'].flatMap((name) => {
+    const host = configService.resolveServiceUrl(name);
+    const token = configService.getHouseholdAuth(name)?.token;
+    return host && token ? [{ name, host, apiKey: token }] : [];
+  });
 
   // Get Audiobookshelf credentials (ebooks/audiobooks)
   const audiobookshelfHost = configService.resolveServiceUrl('audiobookshelf');
@@ -1074,6 +1132,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       mediaProgressMemory,
       progressWriteRuntime: new ProgressWriteRuntime(),
       clock: { now: () => new Date(), epoch: () => Date.now() },
+      // Local wall clock with its offset, household zone: never bare UTC beside the
+      // household-local stamps play/log writes.
+      stamp: (date) => formatLocalTimestampWithOffset(date, DEFAULT_TIMEZONE),
       logger: rootLogger.child({ module: 'progress-sync' })
     });
   }
@@ -1103,6 +1164,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     mediaBasePath,
     plex: mediaLibConfig,  // Bootstrap key stays 'plex' for now
     immich: immichConfig,  // Gallery source (photos/videos)
+    immichInstances,       // Additional Immich servers (own prefix + proxy route)
     audiobookshelf: audiobookshelfConfig,  // Ebooks/audiobooks
     canvas,  // Canvas art display (filesystem-based)
     dataPath: contentPath,
@@ -1134,6 +1196,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   const contentProxyService = createProxyService({
     plex: mediaLibConfig,  // Bootstrap key stays 'plex' for now
     immich: immichConfig,  // Photo/video gallery
+    immichInstances,
     audiobookshelf: audiobookshelfConfig,  // Ebooks/audiobooks
     komga: komgaProxyHost ? { host: komgaProxyHost, apiKey: komgaProxyAuth?.token } : null,
     logger: rootLogger.child({ module: 'content-proxy' })
@@ -1206,7 +1269,17 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   const {playLedger,loadOriginHints}=await createMediaPlayLedger({configService,householdId,rootLogger});
 
   const agendaResourceAliases=agendaOwnership.aliases;
+  // Playback risk memory: start rungs the client quality ladder learned, keyed
+  // by the transcode policy version (a bump forgets them). Store and player
+  // config are read once here; the play path reads the in-memory snapshot.
+  const playbackRiskMemory = await createPlaybackRiskMemory({
+    filePath: configService.getHouseholdPath('playback/risk-memory.yml', householdId),
+    loadPlayerConfig: new ConfigApiYamlSource({ playerConfigPath: path.join(configService.getHouseholdPath('', householdId), 'player', 'config') }).loadPlayerConfig,
+    environmentVersion: PLEX_TRANSCODE_POLICY_VERSION,
+    logger: rootLogger,
+  });
   const { routers: contentRouters, services: contentServices } = createApiRouters({
+    playbackRiskMemory,
     resourceAliases:agendaResourceAliases,
     registry: contentRegistry,
     viewerForRequest: req => { try { return screenOrUserViewerFor(req,householdId); } catch { return null; } },
@@ -1254,6 +1327,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     libbyCoverService: libbyRuntime?.coverService,
     logger: rootLogger.child({ module: 'content' })
   });
+  // Search indexes (media file names, sing-along titles) build now, in the
+  // background, so the first search after a restart does not pay for them.
+  contentServices.contentQueryService?.prepareSearch?.().catch(() => {});
 
   // Keep live Plex sessions alive, and end the ones whose surface went quiet.
   //
@@ -1509,6 +1585,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   });
 
   const v1Routers = {
+    // Client log events over HTTP, for clients with no WebSocket (the Android app's
+    // native screens): the same ingestion and rate limiter as the WS `logging` topic.
+    clientLog: createClientLogRouter({ ingest: ingestFrontendLogs, logger: rootLogger.child({ module: 'client-log' }) }),
     'pressure-mats': createPressureMatRouter({
       pressureMatOperations: new PressureMatOperations({ pressureMats: pressureMatAdapter }),
       logger: rootLogger.child({ module: 'pressure-mat-api' }),
@@ -1522,6 +1601,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     siblings: contentRouters.siblings,
     queue: contentRouters.queue,
     play: contentRouters.play,
+    playback: contentRouters.playback,
     localContent: contentRouters.localContent,
     // Local media browsing and streaming
     local: contentRouters.local,
@@ -1837,6 +1917,10 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       transcriptionService: scopedGateway(sharedAiGateway, { app: 'feedback', feature: 'transcription' }),
       notificationService: notificationStack?.notificationService || null,
       resourcePresenter: publicResourceUrl,
+      // Content review of each person's recording (FeedbackReview.mjs). Policy
+      // lives in household feedback/config.yml under `review:`.
+      decisionGateway: scopedGateway(decisionGateway, { app: 'feedback', feature: 'recording-review' }),
+      reviewPolicy: configService.getHouseholdAppConfig(householdId, 'feedback')?.review || null,
       logger: rootLogger.child({ module: 'feedback' }),
     }),
     logger: rootLogger.child({ module: 'feedback-api' }),
@@ -1950,6 +2034,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     // darkens the garage); the zone LED controller stands down meanwhile.
     haGateway: householdAdapters?.has?.('home_automation') ? householdAdapters.get('home_automation') : null,
     lightingHold: fitnessServices?.ambientLedController ?? null,
+    // ROM tickets (romTickets.mjs) must outlive a restart: a kiosk keeps its library for days.
+    ticketSecret: jwtSecret || null,
   });
 
   // Eink router — renders panels for hardware e-paper displays (Seeed reTerminal).
@@ -2456,7 +2542,46 @@ export async function createApp({ server, logger, configPaths, configExists, ena
 
   // Strava webhook enrichment (provider-agnostic webhook, Strava adapter)
   let fitnessStateGatesProducer = null;
-  const { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention } = await createFitnessApiRuntime({ makePushSender: (options) => createPushSender({ notificationService: notificationStack.notificationService, ...options }), peopleDirectory, parentalSupervision:parentalSupervision.enabled?{service:parentalSupervision.service,garageDeviceId:parentalSupervision.configuration.garage_device_id,scopeId:parentalSupervision.configuration.scope_id,verifyScan:parentalSupervision.verifyScan}:null, createSchoolLearnerDirectory, get fitnessStateGatesProducer() { return fitnessStateGatesProducer; }, configService, rootLogger, axios, NodeApplicationScheduler, get householdAdapters() { return householdAdapters; }, userService, harvesterServices, v1Routers, eventBus, loadFitnessConfig, householdId, exerciseLibrary, fitnessServices, userDataService, contentRegistry, contentServices, get createFitnessReceiptCanvas() { return createFitnessReceiptCanvas; }, hardwareAdapters, fingerprintProfileWriter, fitnessPlayableModule });
+  const { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention, identityRelay: fitnessIdentityRelay } = await createFitnessApiRuntime({ makePushSender: (options) => createPushSender({ notificationService: notificationStack.notificationService, ...options }), peopleDirectory, parentalSupervision:parentalSupervision.enabled?{service:parentalSupervision.service,garageDeviceId:parentalSupervision.configuration.garage_device_id,scopeId:parentalSupervision.configuration.scope_id,verifyScan:parentalSupervision.verifyScan}:null, createSchoolLearnerDirectory, get fitnessStateGatesProducer() { return fitnessStateGatesProducer; }, configService, rootLogger, axios, NodeApplicationScheduler, get householdAdapters() { return householdAdapters; }, userService, harvesterServices, v1Routers, eventBus, loadFitnessConfig, householdId, exerciseLibrary, fitnessServices, userDataService, contentRegistry, contentServices, get createFitnessReceiptCanvas() { return createFitnessReceiptCanvas; }, hardwareAdapters, fingerprintProfileWriter, fitnessPlayableModule });
+  // Household market (spending side): bind the ports composed after the
+  // economy — state gates, printers, users, the garage fingerprint reader —
+  // then start its sweeps and feed polling. Inert while `market.mode` is off.
+  try {
+    economyApi.market.bind({
+      stateGates: stateGatesModule.container, householdId, printerRegistry, userService,
+      parents: () => loadFitnessConfig(householdId)?.users?.admin || [],
+      listUsers: () => [...(configService.getAllUserProfiles?.() ?? new Map()).keys()],
+      identityRelay: fitnessIdentityRelay,
+      // A school day off (any day-off tier) prices and gates like the weekend:
+      // the market's `holiday` day type.
+      dayTypeFor: (day) => {
+        const schedule = configService.getHouseholdAppConfig(householdId, 'school')?.calendar ?? null;
+        return schedule && schoolDayOffTier(day, schedule) ? 'holiday' : null;
+      },
+    });
+    economyApi.market.start();
+  } catch (error) {
+    rootLogger.error('economy.market.unavailable', { error: error.message });
+  }
+  try {
+    // The economy Admin's late ports: earn rules, and the other modules'
+    // switches its rollout checklist reads (games.yml, emulator settings.yml,
+    // the Fitness nav). What a learner is owed binds after the earnings runtime;
+    // the ledger store (the one chosen at boot) is bound by createEconomyApi.
+    economyApi.market.bindAdmin({
+      earnRules: economyApi.earnRulesService,
+      gamesConfig: () => configService.getHouseholdAppConfig(householdId, 'games'),
+      emulatorSettings: emulatorSettingsReader({ configService }),
+      fitnessNav: () => {
+        const root = loadFitnessConfig(householdId) || {};
+        const content = root.content || root.plex || root[root.content_source || 'plex'] || {};
+        const menus = Array.isArray(content.app_menus) ? content.app_menus : [];
+        return [...(Array.isArray(content.nav_items) ? content.nav_items : []), ...menus.flatMap((m) => (Array.isArray(m?.items) ? m.items : []))];
+      },
+    });
+  } catch (error) {
+    rootLogger.error('economy.admin.unavailable', { error: error.message });
+  }
 
   supervisionIdentity=adminIntervention;
 
@@ -2599,6 +2724,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     daylightHost,
     haGateway: homeAutomationAdapters.haGateway,
     profileFor: (username) => userService.getProfile(username),
+    // The household market prices arcade time (prepaid at the bank); sessions
+    // it has no answer for fall back to the arcade's own grant ledger.
+    grants: economyApi.market.arcadeGrants,
     logger: rootLogger.child({ module: 'arcade-game-sessions' }),
   });
   await arcadeGameSessionTracking.start();
@@ -2702,6 +2830,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     contentCatalog: contentServices.contentCatalog,
     mediaProgressMemory: mediaProgressMemory,
     appBaseUrl: `http://localhost:${appPort}`,
+    libraryKinds: () => configService.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
     logger: rootLogger.child({ module: 'prewarm' })
   });
 
@@ -2777,6 +2906,37 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     // a missing seam) — log loudly and leave the rest of the house booting,
     // same posture as `school.lifecycle.wiring-failed` below.
     donowLogger.error('donow.wiring-failed', { error: err.message });
+  }
+
+  // ==========================================================================
+  // Share router — anything shared from the phone (Android share sheet), one
+  // intake, routed to the app that owns that kind of thing. A shared video
+  // link is fetched to the media temp folder and played on a screen, with
+  // the provider's provenance scene following the real fetch.
+  // __docs/reference/core/share.md. After wakeAndLoadService (it plays there).
+  // ==========================================================================
+  try {
+    const { createMediaShare, createShareScreens } = await import("../../__app_modules/media/media/server/composition/share.mjs");
+    const { createShare } = await import("../../__app_modules/household/share/server/composition/share.mjs");
+    const mediaShare = createMediaShare({
+      configService,
+      contentRegistry,
+      rootLogger,
+      env: process.env,
+      screens: createShareScreens({ wakeAndLoadService, sessionControlService }),
+      notify: (username, { title, body }) => notificationStack.notificationService.send({
+        title, body, category: 'household_alert', urgency: 'normal', metadata: { username },
+      }),
+    });
+    // The Journalist's text intake is built later in boot: read when a share needs it.
+    const journalDestination = createJournalShareDestination({
+      endpoint: () => v1Routers.journalist?.quickInputTextEndpoint ?? null,
+      logger: rootLogger.child({ module: 'share-journal' }),
+    });
+    const share = createShare({ configService, householdId, dataService, handlers: [mediaShare.handler], destinations: [journalDestination], rootLogger });
+    v1Routers.share = share.router;
+  } catch (err) {
+    rootLogger.error('share.wiring-failed', { error: err.message });
   }
 
   // ==========================================================================
@@ -2874,6 +3034,12 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     pianoMidiWakeService,
     kioskFrictionTracker,
     startStatusService: deviceStartStatusService,
+    // Power-off guard (GET /device/:id/off): a screen in a Home Line call is
+    // not switched off unless forced. Missing since 2026-10-12, which made
+    // every /off answer a TypeError ("reading 'hasActive'").
+    callControl: { hasActive: hasActiveCall, forceEnd: forceEndCall },
+    // Info-view warm-up (POST /device/:id/prepare): prewarm only, no screen effect.
+    prewarmService,
     // For the excursion guard's probe on devices running the Android kiosk app.
     httpClient: axios,
     logger: rootLogger.child({ module: 'device-api' })
@@ -3217,6 +3383,17 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
         const session = await fitnessServices.sessionService.getSession(id, householdId, { decodeTimeline: false });
         return Object.keys(session?.participants ?? {});
       }});
+    // The economy Admin's corrections and what-if: what the earn rules say a
+    // learner is owed for a week (0 for anyone off the school roster), and the
+    // payout that backfill and reprice pay through.
+    const earningsPreview = economyEarnings.earningsPreview;
+    economyApi.market.bindAdmin({
+      // Backfill and reprice pay through the payout itself, per earning-line ref.
+      payout: economyEarnings.payoutService,
+      // What a learner is owed for a week: read fresh, null off the school
+      // roster (application/admin/weekOwed.mjs).
+      earningsPreview,
+    });
   } catch (error) {
     rootLogger.error('economy.earnings.unavailable', { error: error.message });
   }
@@ -3303,6 +3480,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
   const scanDispatch = createScanDispatch({
     schoolLifecycle,
     book: bookScans,
+    economy: { redeemScan: (args) => economyApi.market.redeemScan(args) },
     schoolCalcResultImporter: schoolCalc.resultImporter,
     triggerDispatchService,
     relayInstances: barcodeRelayInstances,
@@ -4476,6 +4654,9 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     }),
     logger: adminApiLogger.child?.({ submodule: 'content' }) || adminApiLogger,
   });
+  // A player's queue saved as a household list (the phone's Queue → Save as playlist):
+  // /api/v1/media/household/playlists, on the media router, through the same list service.
+  await mountHouseholdPlaylists({ v1Routers, listManagementService, rootLogger });
   const adminArtService = createArtAdminService({ mediaBasePath, imgBasePath, configService, adminApiLogger });
   const adminImageService = new AdminImageService({
     store: new AdminImageFileStore({ mediaPath: mediaBasePath || imgBasePath }),
@@ -4524,6 +4705,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     resourceAliases:agendaResourceAliases,
     agendaRouter:participantRuntime.agenda.adminRouter,
     healthCoachAdminRouter,
+    economyAdminRouter: economyApi.market.adminRouter,
     peopleRouter:participantRuntime.peopleRouter,
     householdContext,
     listManagementService,
@@ -4871,6 +5053,8 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
   }
 
   process.on('SIGTERM', () => stateGatesModule.dispose());
+
+  accessObservation?.recordScheduledJobs(agentsServices.scheduler?.list?.() ?? []);
 
   return app;
 }

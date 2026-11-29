@@ -18,8 +18,8 @@ const REGISTRY = {
   },
 };
 
-function harness(registry = REGISTRY) {
-  let t = 1_000_000;
+function harness(registry = REGISTRY, { stateRepository = null, startAt = 1_000_000 } = {}) {
+  let t = startAt;
   const timers = [];
   const calls = [];
   const gateway = { callService: vi.fn(async (domain, service, data) => { calls.push([`${domain}.${service}`, data]); return { ok: true }; }) };
@@ -31,6 +31,7 @@ function harness(registry = REGISTRY) {
     now: () => t,
     setTimer: (fn, ms) => { const h = { fn, at: t + ms }; timers.push(h); return h; },
     clearTimer: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); },
+    stateRepository,
   });
   const settle = () => new Promise((r) => setTimeout(r, 0));
   async function advance(ms) {
@@ -49,6 +50,12 @@ function harness(registry = REGISTRY) {
 }
 
 describe('normalizeEffectRegistry', () => {
+  // Effects drive real lights: no `screens:` list means no screen may run one.
+  it('reads the screens allowed to run effects, closed when absent', () => {
+    expect(normalizeEffectRegistry({ effects: {} }).screens).toEqual([]);
+    expect(normalizeEffectRegistry({ screens: [' garage-tv ', '', 3], effects: {} }).screens).toEqual(['garage-tv']);
+  });
+
   it('drops effects with an unknown step kind or a bad entity', () => {
     const warn = vi.fn();
     const { effects } = normalizeEffectRegistry({
@@ -135,3 +142,65 @@ describe('EmulatorEffectService', () => {
     expect(svc.request('underground_lights', 'enter')).toMatchObject({ ok: false, code: 'unavailable' });
   });
 });
+
+function memoryStore(initial = {}) {
+  let state = initial;
+  return { read: vi.fn(() => state), write: vi.fn((next) => { state = JSON.parse(JSON.stringify(next)); }), get state() { return state; } };
+}
+
+describe('EmulatorEffectService across a restart', () => {
+  it('records an entered effect and forgets it on exit', async () => {
+    const store = memoryStore();
+    const { svc, advance } = harness(REGISTRY, { stateRepository: store });
+    svc.request('underground_lights', 'enter', { game: 'super-mario-land' });
+    await advance(0);
+    expect(store.state).toEqual({ underground_lights: { applied: 'enter', enteredAt: 1_000_000, game: 'super-mario-land' } });
+    svc.request('underground_lights', 'exit');
+    await advance(3000);
+    expect(store.state).toEqual({});
+  });
+
+  it('an exit after a restart restores the snapshot taken before it (no stuck lights)', async () => {
+    const store = memoryStore({ underground_lights: { applied: 'enter', enteredAt: 1_000_000, game: 'pokemon-crystal' } });
+    const { svc, calls, lightingHold, settle } = harness(REGISTRY, { stateRepository: store, startAt: 1_010_000 });
+    expect(svc.request('underground_lights', 'exit')).toEqual({ ok: true, status: 'applying' });
+    await settle();
+    expect(calls.map((c) => c[0])).toEqual(['scene.turn_on']);
+    expect(calls[0][1]).toEqual({ entity_id: 'scene.arcade_restore_underground_lights' });
+    expect(lightingHold.release).toHaveBeenCalledWith('arcade:underground_lights');
+    expect(store.state).toEqual({});
+  });
+
+  it('an enter after a restart does not snapshot the effect\'s own lights over the room', async () => {
+    const store = memoryStore({ underground_lights: { applied: 'enter', enteredAt: 1_000_000, game: null } });
+    const { svc, gateway } = harness(REGISTRY, { stateRepository: store, startAt: 1_010_000 });
+    expect(svc.request('underground_lights', 'enter')).toEqual({ ok: true, status: 'unchanged' });
+    expect(gateway.callService).not.toHaveBeenCalled();
+  });
+
+  it('resume holds zone lighting and keeps the rest of max_seconds', async () => {
+    const store = memoryStore({ underground_lights: { applied: 'enter', enteredAt: 1_000_000, game: null } });
+    const { svc, calls, lightingHold, advance } = harness(REGISTRY, { stateRepository: store, startAt: 1_040_000 });
+    svc.resume();
+    expect(lightingHold.hold).toHaveBeenCalledWith('arcade:underground_lights');
+    await advance(19_000);
+    expect(calls).toEqual([]);
+    await advance(1_000); // 60 s after the enter
+    expect(calls.map((c) => c[0])).toEqual(['scene.turn_on']);
+    expect(store.state).toEqual({});
+  });
+
+  it('resume exits at once an effect already past max_seconds, and drops ids no longer in the registry', async () => {
+    const store = memoryStore({
+      underground_lights: { applied: 'enter', enteredAt: 1_000_000, game: null },
+      retired_effect: { applied: 'enter', enteredAt: 1_000_000, game: null },
+    });
+    const { svc, calls, settle } = harness(REGISTRY, { stateRepository: store, startAt: 1_100_000 });
+    svc.resume();
+    await settle();
+    expect(calls.map((c) => c[0])).toEqual(['scene.turn_on']);
+    await settle();
+    expect(store.state).toEqual({});
+  });
+});
+

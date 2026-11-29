@@ -1,5 +1,5 @@
 // tests/unit/content/ContentQueryService.searchStream.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ContentQueryService } from "../../../__capabilities/content-catalog/server/application/ContentQueryService.mjs";
 import { RegistryContentCatalogGateway } from "../../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs";
 import { NodePromiseDeadline } from '#adapters/scheduling/NodePromiseDeadline.mjs';
@@ -14,7 +14,7 @@ describe('ContentQueryService.searchStream', () => {
     mockAdapters = [
       {
         source: 'plex',
-        search: jest.fn().mockImplementation(() =>
+        search: vi.fn().mockImplementation(() =>
           new Promise(resolve => setTimeout(() => resolve({ items: [{ id: 'plex:1', title: 'Plex test Result' }] }), 50))
         ),
         getSearchCapabilities: () => ({ canonical: ['text'], specific: [] }),
@@ -22,7 +22,7 @@ describe('ContentQueryService.searchStream', () => {
       },
       {
         source: 'immich',
-        search: jest.fn().mockImplementation(() =>
+        search: vi.fn().mockImplementation(() =>
           new Promise(resolve => setTimeout(() => resolve({ items: [{ id: 'immich:1', title: 'Immich test Result' }] }), 100))
         ),
         getSearchCapabilities: () => ({ canonical: ['text'], specific: [] }),
@@ -31,8 +31,8 @@ describe('ContentQueryService.searchStream', () => {
     ];
 
     mockRegistry = {
-      resolveSource: jest.fn().mockReturnValue(mockAdapters),
-      get: jest.fn().mockImplementation(source => mockAdapters.find(a => a.source === source))
+      resolveSource: vi.fn().mockReturnValue(mockAdapters),
+      get: vi.fn().mockImplementation(source => mockAdapters.find(a => a.source === source))
     };
 
     service = new ContentQueryService({ deadline: new NodePromiseDeadline(), contentCatalog: new RegistryContentCatalogGateway({ registry: mockRegistry }) });
@@ -92,13 +92,13 @@ describe('ContentQueryService.searchStream', () => {
   it('yields source_error for a failing adapter and still completes', async () => {
     const good = {
       source: 'plex',
-      search: jest.fn().mockResolvedValue({ items: [{ id: 'plex:1', title: 'A' }] }),
+      search: vi.fn().mockResolvedValue({ items: [{ id: 'plex:1', title: 'A' }] }),
       getSearchCapabilities: () => ({ canonical: ['text'], specific: [] }),
       getQueryMappings: () => ({}),
     };
     const bad = {
       source: 'abs',
-      search: jest.fn().mockRejectedValue(new Error('connect ECONNREFUSED')),
+      search: vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED')),
       getSearchCapabilities: () => ({ canonical: ['text'], specific: [] }),
       getQueryMappings: () => ({}),
     };
@@ -130,7 +130,7 @@ describe('ContentQueryService.searchStream', () => {
   it('annotates streamed items with a relevance score and sorts each batch by score', async () => {
     const adapter = {
       source: 'plex',
-      search: jest.fn().mockResolvedValue({
+      search: vi.fn().mockResolvedValue({
         items: [
           // "contains" match (+5) — should sort AFTER the exact match
           { id: 'plex:2', title: 'A Hard Day\'s Night (Hey Jude session)', metadata: {} },
@@ -164,7 +164,7 @@ describe('ContentQueryService.searchStream', () => {
   it('dedupes items with the same id from the same adapter within the stream', async () => {
     const adapter = {
       source: 'files',
-      search: jest.fn().mockResolvedValue({
+      search: vi.fn().mockResolvedValue({
         items: [
           { id: 'files:audio/test.mp3', title: 'test' },
           { id: 'files:audio/test.mp3', title: 'test' }, // duplicate itemId (overlapping prefix scans)
@@ -223,7 +223,7 @@ describe('ContentQueryService.searchStream', () => {
     const hungLookup = {
       source: 'plex',
       getItem: () => new Promise(() => {}),                      // hangs forever
-      search: jest.fn().mockResolvedValue({ items: [] }),
+      search: vi.fn().mockResolvedValue({ items: [] }),
       getSearchCapabilities: () => ({ canonical: ['text'], specific: [] }),
       getQueryMappings: () => ({}),
     };

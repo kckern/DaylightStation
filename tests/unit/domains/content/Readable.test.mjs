@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 
 import { ReadableItem } from "../../../../__capabilities/content-catalog/server/domain/capabilities/Readable.mjs";
 import { ValidationError } from '#domains/core/errors/index.mjs';

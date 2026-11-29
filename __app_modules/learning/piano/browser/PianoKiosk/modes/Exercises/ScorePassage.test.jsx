@@ -1,8 +1,29 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import fourBars from './__fixtures__/fourBars.musicxml?raw';
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import * as sass from 'sass';
+
+// The stylesheet's contracts are checked by matching the compiled sheet against
+// a stand-in of the passage's DOM, so the assertions read computed style rather
+// than regexing source formatting.
+let exercisesCss;
+function styledPassageDom() {
+  exercisesCss ??= sass.compile(resolve(__dirname, 'Exercises.scss')).css;
+  const style = document.createElement('style');
+  style.textContent = exercisesCss;
+  document.head.appendChild(style);
+  const passage = document.createElement('div');
+  passage.className = 'piano-score-passage';
+  passage.innerHTML = '<div class="musicxml-renderer"><div class="musicxml-renderer__svg"><div class="engraving"></div></div></div>';
+  document.body.appendChild(passage);
+  return {
+    passage,
+    renderer: passage.querySelector('.musicxml-renderer'),
+    engraving: passage.querySelector('.engraving'),
+    cleanup: () => { passage.remove(); style.remove(); },
+  };
+}
 
 /**
  * The engraver is DOUBLED here, and that is not a shortcut taken to move
@@ -223,9 +244,18 @@ describe('ScorePassage layout fitting', () => {
     expect(h.scales).toEqual(expect.arrayContaining([1, 0.67]));
     expect(h.stretches).toEqual([false, false, true]);
     expect(h.readyAtEngrave).toEqual([false, false, false]);
-    // The curtain is the stylesheet's: the engraving is hidden while the attribute is absent, with no fade.
-    const scss = readFileSync(resolve(__dirname, 'Exercises.scss'), 'utf8');
-    expect(scss).toMatch(/\n\.piano-score-passage \{[^}]*?&:not\(\[data-engraving-ready\]\) \.musicxml-renderer:not\(\.musicxml-renderer--placeholder\)\s*\{\s*visibility: hidden;\s*\}/);
+    // The curtain is the stylesheet's: the engraving is hidden while the attribute is absent.
+    const dom = styledPassageDom();
+    try {
+      expect(getComputedStyle(dom.renderer).visibility).toBe('hidden');
+      dom.passage.setAttribute('data-engraving-ready', '');
+      expect(getComputedStyle(dom.renderer).visibility).not.toBe('hidden');
+      dom.passage.removeAttribute('data-engraving-ready');
+      dom.renderer.classList.add('musicxml-renderer--placeholder');
+      expect(getComputedStyle(dom.renderer).visibility).not.toBe('hidden');
+    } finally {
+      dom.cleanup();
+    }
   });
 
   it('justifies the last system of a two-system passage before publishing, so the second line is never half blank', async () => {
@@ -247,8 +277,12 @@ describe('ScorePassage layout fitting', () => {
   });
 
   it('gives the engraver wrapper the whole stage, so a tall engraving is fitted and never cropped', () => {
-    const scss = readFileSync(resolve(__dirname, 'Exercises.scss'), 'utf8');
-    expect(scss).toMatch(/\.musicxml-renderer__svg > div\s*\{[^}]*height: 100%/);
+    const dom = styledPassageDom();
+    try {
+      expect(getComputedStyle(dom.engraving).height).toBe('100%');
+    } finally {
+      dom.cleanup();
+    }
   });
 
   it('reports a passage that cannot fit two systems at the minimum readable scale', async () => {
@@ -540,6 +574,36 @@ describe('ScorePassage recorded verdicts (timed runs)', () => {
     renderPassage({ onExpectation, verdicts, cursorIndex: 0, wrongMidi: 61 });
     await waitFor(() => expect(onExpectation).toHaveBeenCalled());
     await waitFor(() => expect(wrong()).toEqual([65]));
+  });
+
+  it('gives a chord (one engraved group) one verdict: half played with a wrong key is wrong, never green too', async () => {
+    // The engraver hands every head of a chord the same group element. One note right, one still owed and
+    // a wrong key played: the group used to take green AND the wrong class with an ×, and green won.
+    document.body.innerHTML = '';
+    const group = notehead(65);
+    h.steps = fourBarSteps().map((step) => (step.notes[0].midi !== 65 ? step
+      : { ...step, notes: [{ ...step.notes[0], el: group }, { ...step.notes[0], midi: 69, el: group }] }));
+    const verdicts = verdictMap([[1, [[65, { state: 'hit', driftMs: 0 }], [70, { state: 'wrong', midi: 70 }]]]]);
+    const onExpectation = vi.fn();
+    renderPassage({ onExpectation, verdicts, cursorIndex: 0 });
+    await waitFor(() => expect(onExpectation).toHaveBeenCalled());
+    await waitFor(() => expect(wrong()).toEqual([65]));
+    expect(group.classList.contains('piano-note-verdict-hit')).toBe(false);
+    expect(group.getAttribute('data-verdict')).toBe('owed');
+  });
+
+  it('a chord whose notes are all right is green', async () => {
+    h.steps = fourBarSteps().map((step) => {
+      if (step.notes[0].midi !== 65) return step;
+      const group = notehead(65);
+      return { ...step, notes: [{ ...step.notes[0], el: group }, { ...step.notes[0], midi: 69, el: group }] };
+    });
+    const verdicts = verdictMap([[1, [[65, { state: 'hit', driftMs: 0 }], [69, { state: 'hit', driftMs: 0 }]]]]);
+    const onExpectation = vi.fn();
+    renderPassage({ onExpectation, verdicts, cursorIndex: 0 });
+    await waitFor(() => expect(onExpectation).toHaveBeenCalled());
+    await waitFor(() => expect(classed('piano-note-verdict-hit')).toEqual([65]));
+    expect(wrong()).toEqual([]);
   });
 });
 

@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, expect, it, beforeEach } from 'vitest';
 import { createCheckpointedLocalAuthority } from './createCheckpointedLocalAuthority.js';
 import { connectFourDefinition, connectFourRuleModule } from '../../../portable/rulesets/connect-four/index.mjs';

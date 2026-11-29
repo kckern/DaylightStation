@@ -1,84 +1,246 @@
-// frontend/src/modules/Media/cast/DispatchTargetPicker.jsx
-// Tap-a-device cast picker. Tiles show what each device IS (icon, friendly
-// name, room) and what it's DOING (live fleet snapshot) — never a raw kebab
-// id. One tap selects, the CTA says exactly what will happen ("Cast to
-// Living Room TV"), and a busy device warns before it gets steamrolled.
-// Transfer/fork jargon never reaches the screen: when something is playing
-// locally the choice reads "Move playback…" vs "Keep playing here too".
-// One component for inline cast (rows), the detail page, and hand-off.
+// DispatchTargetPicker.jsx — the one "where does it play" list: Play on…,
+// Add on…, Show briefly on…, the Cast popover, Now Playing's hand-off and the
+// destination sheet.
+//
+// A plain list, calm by design (media-app.md "Visual system"):
+//   - one row per screen: a monochrome icon for its kind, its name, and one
+//     muted line "Room · status" in the same shape on every row; the screen
+//     this browser usually uses for this kind of thing first, tagged "Usual";
+//   - a tap IS the send. A screen that is playing something asks in its own
+//     row ("Replace Arrival?" with one small confirm) instead of a CTA;
+//   - this device is never one of the screens: it sits last, under a hairline,
+//     as "Here (this Mac)", with the one "Stop it here" switch when something
+//     plays here (on = Move, off = keep playing here too);
+//   - "Choose several screens" is a quiet text button; only then does a
+//     confirm button appear, naming the screens.
 //
 // `intent` controls what the chrome CLAIMS will happen, matching what
 // useDispatchTargetPicker's submit() actually does:
-//   - "dispatch" (default) — every pre-existing caller (CastButton,
-//     NowPlayingView). A pick really does dispatch, so the CTA/mode-toggle/
-//     busy-warning all speak in cast/dispatch terms.
-//   - "destination" — DestinationLine's device sheet. Its picker mounts with
-//     NO source, so submit() is a no-op dispatch (see the potential-content guard
-//     in useDispatchTargetPicker.js) — it only changes the preferred
-//     destination. The chrome must say that, not "Cast", or a button
-//     labeled Cast would do nothing when pressed (2026-08-21 review
-//     finding). Selection semantics (single/multi) are unchanged either way.
-import React, { useId } from 'react';
-import { useDispatchTargetPicker } from "./useDispatchTargetPicker.js";
+//   - "dispatch" (default) — a pick really does dispatch.
+//   - "destination" — DestinationLine's device sheet. It mounts with NO
+//     source, so a pick only changes the preferred destination; the chrome
+//     never says Cast or Play there (2026-08-21 review finding).
+import React from 'react';
+import { ActionIcon, Button, Loader, Switch, UnstyledButton } from '@mantine/core';
+import {
+  IconBrowser, IconCheck, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile,
+  IconDeviceTablet, IconDeviceTv, IconSpeakerphone, IconAlertCircle, IconMinus, IconPlus,
+} from '@tabler/icons-react';
+import { useDispatchTargetPicker, HERE_ID } from "./useDispatchTargetPicker.js";
 import { useDevice } from "../fleet/useDevice.js";
 import { useFleetContext } from "../fleet/useFleetContext.js";
-import { deviceName, deviceIcon, deviceLocation } from "../fleet/deviceDisplay.js";
-import { deviceStatusLine, describeBusy } from "./castCopy.js";
+import { deviceName, deviceGlyph, deviceLocation, isMachineDeviceLabel } from "../fleet/deviceDisplay.js";
+import { pickerRowState, describeBusy } from "./castCopy.js";
+import { DispatchContext } from "./DispatchProvider.jsx";
+import { PeekContext } from "../peek/PeekContext.js";
+import { useCastTarget } from "./useCastTarget.js";
+import { outcomePhase } from "./dispatchReducer.js";
 import { aimName } from "./AimLabel.jsx";
 import { screenRoomsFromRegistry, sharedRoomGroups, neighbouringRoomGroups, driftWarningText } from "./screenRooms.js";
 import mediaLog from "../logging/mediaLog.js";
-import { MediaRadioOption } from '../shared/MediaRadioOption.jsx';
-import { Button } from '@/lib/ui/Button.jsx';
+import { TopMoreList } from '@/lib/ui/TopMore.jsx';
+import { SCREEN_TOP_N } from "../fleet/screenRanking.js";
 import "./Cast.scss";
 
-function DeviceTile({ device, pressed, onSelect }) {
-  const { entry } = useDevice(device.id);
-  const status = deviceStatusLine(entry);
-  const location = deviceLocation(device);
+const GLYPHS = {
+  tv: IconDeviceTv,
+  desktop: IconDeviceDesktop,
+  tablet: IconDeviceTablet,
+  speaker: IconSpeakerphone,
+  browser: IconBrowser,
+  phone: IconDeviceMobile,
+};
+
+/** This browser's own icon: a phone on a touch-only screen, else a laptop. */
+function hereGlyph() {
+  try {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches) return IconDeviceMobile;
+  } catch { /* no matchMedia: assume a computer */ }
+  return IconDeviceLaptop;
+}
+
+/** "Room · status", either half alone when the other is missing. */
+function metaLine(room, status) {
+  return [room, status].filter(Boolean).join(' · ');
+}
+
+/** "Play on" / "Cast to" — the words in front of a screen's name. */
+function verbOn(verb) {
+  return verb === 'Cast' || verb === 'Hand off' ? `${verb} to` : `${verb} on`;
+}
+
+function ReplacePrompt({ id, what, confirmLabel, onConfirm }) {
   return (
-    <Button bare
-      type="button"
-      data-testid={`picker-device-${device.id}`}
-      className={`cast-tile ${pressed ? 'cast-tile--selected' : ''}`}
-      aria-pressed={pressed}
-      onClick={() => onSelect(device.id)}
-    >
-      <span className="cast-tile-icon" aria-hidden>{deviceIcon(device)}</span>
-      <span className="cast-tile-main">
-        <span className="cast-tile-name">{deviceName(device)}</span>
-        {location && <span className="cast-tile-location">{location}</span>}
-        {status && (
-          <span
-            className={`cast-tile-status cast-tile-status--${status.tone}`}
-            data-testid={`picker-device-status-${device.id}`}
-          >
-            {status.text}
-          </span>
-        )}
-      </span>
-      <span className="cast-tile-check" aria-hidden>{pressed ? '✓' : ''}</span>
-    </Button>
+    <div className="cast-row-confirm" role="status" data-testid={`cast-busy-warning-${id}`}>
+      <span className="cast-row-confirm__text">Replace {what}?</span>
+      <Button
+        size="compact-sm"
+        color="amber"
+        className="cast-row-confirm__go"
+        data-testid={`picker-replace-${id}`}
+        onClick={onConfirm}
+      >
+        {confirmLabel}
+      </Button>
+    </div>
   );
 }
 
-// Warns only when we KNOW the device is mid-something (snapshot present);
-// no snapshot means unknown, and unknown must not cry wolf. Wording matches
-// `intent`: a destination-only pick never "replaces" anything right now.
-function BusyWarning({ device, intent }) {
-  const { entry } = useDevice(device.id);
-  const busy = describeBusy(entry);
-  if (!busy) return null;
-  const consequence = intent === 'destination'
-    ? 'future casts will go here'
-    : 'casting will replace it';
+const VOLUME_STEP = 5;
+const ACTIVE_STATES = new Set(['playing', 'paused', 'buffering', 'stalled']);
+
+/** The in-flight start on a screen (running / sent), if any: its row is busy. */
+function startingOn(outcomes, deviceId) {
+  if (!outcomes) return null;
+  let newest = null;
+  for (const record of outcomes.values()) {
+    if (record?.distance !== 'far' || (record.targetId ?? record.deviceId) !== deviceId) continue;
+    const phase = record.phase ?? outcomePhase(record);
+    if (phase !== 'running' && phase !== 'sent') continue;
+    if (!newest || String(record.createdAt ?? '') >= String(newest.createdAt ?? '')) newest = record;
+  }
+  return newest;
+}
+
+// Addendum item 2: the screen ▶ plays on shows its volume inline, in steps —
+// never a slider on touch (house rule).
+function RowVolume({ deviceId, name, volume }) {
+  const peek = React.useContext(PeekContext);
+  const setVolume = peek?.getController?.(deviceId)?.config?.setVolume;
+  const [shown, setShown] = React.useState(volume);
+  React.useEffect(() => { setShown(volume); }, [volume]);
+  if (typeof setVolume !== 'function' || !Number.isFinite(shown)) return null;
+  const step = (delta) => {
+    const next = Math.max(0, Math.min(100, shown + delta));
+    if (next === shown) return;
+    setShown(next);
+    mediaLog.pickerVolumeStep({ deviceId, from: shown, to: next });
+    Promise.resolve(setVolume(next)).catch((error) => {
+      setShown(volume);
+      mediaLog.pickerVolumeFailed({ deviceId, error: error?.message ?? String(error) });
+    });
+  };
   return (
-    <div
-      role="status"
-      data-testid={`cast-busy-warning-${device.id}`}
-      className="cast-picker-warning"
-    >
-      {deviceName(device)} is {busy.phrase} — {consequence}
+    <div className="cast-row__volume" data-testid={`picker-volume-${deviceId}`} role="group" aria-label={`Volume on ${name}`}>
+      <ActionIcon variant="subtle" color="gray" size={36} aria-label={`Volume down on ${name}`} data-testid={`picker-volume-down-${deviceId}`}
+        disabled={shown <= 0} onClick={() => step(-VOLUME_STEP)}>
+        <IconMinus size={16} />
+      </ActionIcon>
+      <span className="cast-row__volume-value" data-testid={`picker-volume-value-${deviceId}`} aria-live="polite">{shown}%</span>
+      <ActionIcon variant="subtle" color="gray" size={36} aria-label={`Volume up on ${name}`} data-testid={`picker-volume-up-${deviceId}`}
+        disabled={shown >= 100} onClick={() => step(VOLUME_STEP)}>
+        <IconPlus size={16} />
+      </ActionIcon>
     </div>
+  );
+}
+
+function PickerRow({
+  testId, Icon, name, meta, metaTone, usual = false, pressed, showCheck, pending, replaceWhat, confirmLabel,
+  onPress, onConfirm, autoFocus, statusTestId, busy = false, playingThis = false, disabled = false, trailing = null,
+}) {
+  const statusId = React.useId();
+  return (
+    <div className={`cast-row${pending ? ' cast-row--asking' : ''}${pressed && showCheck ? ' cast-row--selected' : ''}${disabled ? ' cast-row--disabled' : ''}`}
+      data-state={busy ? 'busy' : playingThis ? 'playing-this' : metaTone}>
+      <UnstyledButton
+        data-testid={testId}
+        className="cast-row__button"
+        aria-pressed={showCheck ? pressed : undefined}
+        aria-expanded={replaceWhat ? pending : undefined}
+        aria-describedby={meta ? statusId : undefined}
+        aria-busy={busy || undefined}
+        disabled={disabled}
+        data-autofocus={autoFocus || undefined}
+        onClick={onPress}
+      >
+        <Icon className="cast-row__icon" size={20} stroke={1.6} aria-hidden />
+        <span className="cast-row__text">
+          <span className="cast-row__name-line">
+            <span className="cast-row__name">{name}</span>
+            {usual && <span className="cast-row__usual" data-testid={`${testId}-usual`}>Usual</span>}
+          </span>
+          {meta && (
+            <span className={`cast-row__meta cast-row__meta--${metaTone}`} data-testid={statusTestId} id={statusId}>
+              {playingThis && <IconCheck size={14} stroke={2.2} aria-hidden className="cast-row__meta-check" />}
+              {meta}
+            </span>
+          )}
+        </span>
+        {busy && <Loader size={16} color="gray" className="cast-row__spinner" data-testid={`${testId}-busy`} aria-hidden />}
+        {showCheck && !busy && (
+          <span className="cast-row__check" aria-hidden>{pressed ? <IconCheck size={18} stroke={2.2} /> : null}</span>
+        )}
+      </UnstyledButton>
+      {trailing}
+      {pending && replaceWhat && (
+        <ReplacePrompt id={testId.replace(/^picker-(device-)?/, '')} what={replaceWhat} confirmLabel={confirmLabel} onConfirm={onConfirm} />
+      )}
+    </div>
+  );
+}
+
+function DeviceRow({ device, pressed, showCheck, usual, pending, verb, onSelect, onConfirm, autoFocus, sourceContentId, aimed, chooseOnly = false }) {
+  // One install of a phone (`phone#<installId>`) reads its phone's own status.
+  const fleetId = device.fleetId ?? device.id;
+  const { entry } = useDevice(fleetId);
+  const outcomes = React.useContext(DispatchContext)?.outcomes ?? null;
+  const starting = startingOn(outcomes, fleetId);
+  const status = pickerRowState({ entry, device, starting, sourceContentId });
+  const busy = describeBusy(entry);
+  const snap = entry?.offline ? null : entry?.snapshot;
+  const showVolume = aimed && !status.busy && !!snap?.currentItem && ACTIVE_STATES.has(snap.state) && Number.isFinite(snap.config?.volume);
+  const Icon = GLYPHS[deviceGlyph(device)] ?? IconDeviceDesktop;
+  return (
+    <PickerRow
+      testId={`picker-device-${device.id}`}
+      statusTestId={`picker-device-status-${device.id}`}
+      Icon={Icon}
+      name={deviceName(device)}
+      meta={metaLine(deviceLocation(device), status.text)}
+      metaTone={status.tone}
+      usual={usual}
+      pressed={pressed}
+      showCheck={showCheck}
+      pending={pending}
+      replaceWhat={busy ? entry?.snapshot?.currentItem?.title : null}
+      confirmLabel={`${verb} here instead`}
+      onPress={() => onSelect(device.id)}
+      onConfirm={() => onConfirm(device.id)}
+      autoFocus={autoFocus}
+      busy={status.busy}
+      playingThis={status.playingThis}
+      // Choosing a destination never sends, so nothing there is pointless to pick.
+      disabled={status.disabled && !chooseOnly}
+      trailing={showVolume ? <RowVolume deviceId={device.id} name={deviceName(device)} volume={snap.config.volume} /> : null}
+    />
+  );
+}
+
+function HereRow({ device, intent, selected, pending, verb, localNow, onPress, onConfirm }) {
+  const rawName = device?.name ?? null;
+  const ownName = rawName && !isMachineDeviceLabel(rawName) ? deviceName(device) : null;
+  // Only something actually on here is worth a line; an idle "Here" is plain.
+  const status = localNow?.title
+    ? { text: `${localNow.state === 'paused' ? 'Paused' : 'Playing'}: ${localNow.title}`, tone: 'active' }
+    : null;
+  const busyTitle = localNow?.title ?? null;
+  return (
+    <PickerRow
+      testId="picker-this-device"
+      statusTestId="picker-this-device-status"
+      Icon={hereGlyph()}
+      name={ownName ? `Here (this ${ownName})` : 'Here'}
+      meta={status?.text ?? null}
+      metaTone={status?.tone ?? 'idle'}
+      pressed={selected}
+      showCheck={intent === 'destination'}
+      pending={pending}
+      replaceWhat={busyTitle}
+      confirmLabel={`${verb} here instead`}
+      onPress={onPress}
+      onConfirm={onConfirm}
+    />
   );
 }
 
@@ -100,17 +262,30 @@ function DriftWarning({ targetIds, devices }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once per distinct warning
   }, [key]);
   if (!text) return null;
-  return <div role="status" data-testid="picker-drift-warning" className="cast-picker-warning">{text}</div>;
+  return <div role="status" data-testid="picker-drift-warning" className="cast-picker-note">{text}</div>;
 }
 
-export function DispatchTargetPicker({ source, onComplete, autoFocus = true, verb = 'Cast', intent = 'dispatch' }) {
-  const radioName = `picker-mode-${useId()}`;
+function Note({ testId, children, tone = 'plain' }) {
+  return (
+    <div role="status" data-testid={testId} className={`cast-picker-note cast-picker-note--${tone}`}>
+      {tone === 'error' && <IconAlertCircle size={16} stroke={1.8} aria-hidden className="cast-picker-note__icon" />}
+      <span>{children}</span>
+    </div>
+  );
+}
+
+export function DispatchTargetPicker({ source, onComplete, autoFocus = true, verb = 'Cast', intent = 'dispatch', heading = null }) {
   const {
-    devices, selected, multi, mode, asksKeepOrStop, canSubmit, localPlaying, hasPotentialContent, moveSupported, moveUnavailable, dispatchError,
-    select, toggleMulti, setMode, submit,
+    devices, selected, multi, mode, asksKeepOrStop, canSubmit, localPlaying, moveUnavailable, dispatchError,
+    usualIds, here, pendingId, localNow, canTop,
+    select, toggleMulti, setMode, submit, playHere, confirmReplace,
   } = useDispatchTargetPicker({ source, onComplete, intent });
 
   const isDestination = intent === 'destination';
+  const { targetIds: aimIds = [] } = useCastTarget();
+  const aimSet = new Set(aimIds);
+  const sourceContentId = source?.itemAction?.item?.contentId ?? source?.itemAction?.item?.id
+    ?? source?.item?.contentId ?? source?.item?.id ?? source?.play ?? null;
   const hasMoveSnapshot = !!(source?.getSnapshot || source?.snapshot);
   const selectedDevices = devices.filter((d) => selected.has(d.id));
   const targetLabel = selectedDevices.length === 1
@@ -118,100 +293,109 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
     : selectedDevices.length > 1
       ? aimName(selectedDevices.map((d) => d.id), devices)
       : null;
-
-  const ctaLabel = canSubmit
-    ? (isDestination ? `Set destination: ${targetLabel}` : `${verb} to ${targetLabel}`)
-    : 'Select a device';
+  const usual = new Set(usualIds);
+  const showsChecks = multi || isDestination;
+  const showsStopSwitch = (hasMoveSnapshot || asksKeepOrStop) && devices.length > 0 && !isDestination && !source?.brief;
+  const moveNeedsOne = hasMoveSnapshot && multi && mode === 'transfer' && selectedDevices.length > 1;
+  const ctaLabel = isDestination ? `Set destination: ${targetLabel}` : `${verbOn(verb)} ${targetLabel}`;
+  const hasFooter = devices.length > 1 || multi;
 
   return (
     <div data-testid="dispatch-target-picker" className="cast-picker" data-intent={intent}>
-      <div className="cast-picker-label">{isDestination ? 'Destination' : 'Cast to'}</div>
+      {heading && <div className="cast-picker__heading">{heading}</div>}
       {devices.length === 0 && (
-        <div data-testid="picker-no-devices" className="cast-picker-empty">
-          {isDestination ? 'No other devices available.' : 'No devices available.'}
+        <div data-testid="picker-no-devices" className="cast-picker__empty">
+          {isDestination ? 'No other screens are available.' : 'No screens are available.'}
         </div>
       )}
-      <div className="cast-picker-devices">
-        {isDestination && (
-          <Button bare
-            type="button"
-            data-testid="picker-this-device"
-            className={`cast-tile ${selected.size === 0 ? 'cast-tile--selected' : ''}`}
-            aria-pressed={selected.size === 0}
-            onClick={() => onComplete?.({ targetIds: [], mode })}
-          >
-            <span className="cast-tile-icon" aria-hidden>📱</span>
-            <span className="cast-tile-main">
-              <span className="cast-tile-name">This device</span>
-            </span>
-            <span className="cast-tile-check" aria-hidden>{selected.size === 0 ? '✓' : ''}</span>
-          </Button>
-        )}
-        {devices.map((d) => (
-          <DeviceTile key={d.id} device={d} pressed={selected.has(d.id)} onSelect={select} />
-        ))}
+      <div className="cast-picker__list" role="group" aria-label="Screens">
+        {/* The first few screens, the rest (asleep, browser tabs) under More.
+            What is chosen, aimed or asking is always shown. */}
+        <TopMoreList
+          items={devices}
+          n={SCREEN_TOP_N}
+          canTop={canTop}
+          keepIds={[...selected, ...aimIds, ...(pendingId ? [pendingId] : [])]}
+          testId="picker"
+          moreClassName="cast-picker__more"
+          onExpand={(counts) => mediaLog.listMoreExpanded({ surface: 'play-on', ...counts })}
+          renderItem={(d, index) => (
+          <DeviceRow
+            key={d.id}
+            device={d}
+            pressed={selected.has(d.id)}
+            showCheck={showsChecks}
+            usual={usual.has(d.id)}
+            pending={pendingId === d.id}
+            verb={verb}
+            onSelect={select}
+            onConfirm={confirmReplace}
+            autoFocus={autoFocus && index === 0}
+            sourceContentId={sourceContentId}
+            aimed={aimSet.has(d.id)}
+            chooseOnly={isDestination}
+          />
+          )}
+        />
       </div>
-      {devices.length > 1 && (
-        <Button bare
-          type="button"
-          data-testid="picker-multi-toggle"
-          className="cast-picker-multi"
-          aria-pressed={multi}
-          onClick={toggleMulti}
-        >
-          {multi ? 'Several screens: on' : 'Choose several screens'}
-        </Button>
-      )}
-      {selectedDevices.map((d) => <BusyWarning key={d.id} device={d} intent={intent} />)}
-      {multi && selectedDevices.length > 1 && <DriftWarning targetIds={selectedDevices.map((d) => d.id)} devices={devices} />}
-      {/* The transfer/fork choice only makes sense when a dispatch is
-          actually about to happen — a destination-only pick never plays or
-          moves anything, so the choice would be pure noise (and a lie about
-          what pressing the CTA does). */}
-      {(hasMoveSnapshot || asksKeepOrStop) && devices.length > 0 && !isDestination && !source?.brief && (
-        <div className="cast-picker-mode" role="radiogroup" aria-label="What happens to playback here">
-          {/* Only a session can be moved; a plain play source has no choice to make, so no group at all. */}
-          <MediaRadioOption
-            name={radioName}
-            value="transfer"
-            checked={mode === 'transfer'}
-            testId="picker-mode-transfer"
-            className="cast-picker-mode-option"
-            contentClassName="cast-picker-mode-option__content"
-            disabled={!moveSupported && !asksKeepOrStop}
-            onChange={setMode}
-          >
-            {asksKeepOrStop ? `Move: stop playing here${targetLabel ? `, play on ${targetLabel}` : ''}` : `Move playback to ${targetLabel ?? 'device'}`}
-          </MediaRadioOption>
-          {!moveSupported && !asksKeepOrStop && <div data-testid="picker-move-unavailable" className="cast-picker-warning" role="status">
-            {selected.size > 1
-              ? 'Move playback to one screen at a time.'
-              : 'Move playback is not available yet for a single item. Keep playing here instead.'}
-          </div>}
-          <MediaRadioOption
-            name={radioName}
-            value="fork"
-            checked={mode === 'fork'}
-            testId="picker-mode-fork"
-            className="cast-picker-mode-option"
-            contentClassName="cast-picker-mode-option__content"
-            onChange={setMode}
-          >
-            {localPlaying ? 'Keep playing here too' : 'Play on device without moving playback'}
-          </MediaRadioOption>
+      {(here || showsStopSwitch) && (
+        <div className="cast-picker__here">
+          {here && !multi && (
+            <HereRow
+              device={here.device}
+              intent={intent}
+              selected={isDestination && selected.size === 0}
+              pending={pendingId === HERE_ID}
+              verb={verb}
+              localNow={localNow}
+              onPress={() => playHere()}
+              onConfirm={() => confirmReplace(HERE_ID)}
+            />
+          )}
+          {showsStopSwitch && (
+            <Switch
+              className="cast-picker__stop"
+              data-testid="picker-stop-here"
+              size="sm"
+              color="amber"
+              labelPosition="left"
+              label="Stop it here"
+              checked={mode === 'transfer'}
+              onChange={(event) => setMode(event.currentTarget.checked ? 'transfer' : 'fork')}
+            />
+          )}
         </div>
       )}
-      {dispatchError && <div data-testid="picker-dispatch-failed" className="cast-picker-warning" role="status">{dispatchError}</div>}
-      <Button bare
-        type="button"
-        data-testid="picker-submit"
-        className="cast-picker-cta"
-        autoFocus={autoFocus}
-        disabled={!canSubmit || moveUnavailable}
-        onClick={() => submit()}
-      >
-        {ctaLabel}
-      </Button>
+      {multi && selectedDevices.length > 1 && <DriftWarning targetIds={selectedDevices.map((d) => d.id)} devices={devices} />}
+      {moveNeedsOne && (
+        <Note testId="picker-move-unavailable">Moving goes to one screen. Turn off Stop it here to play on several.</Note>
+      )}
+      {dispatchError && <Note testId="picker-dispatch-failed" tone="error">{dispatchError}</Note>}
+      {hasFooter && (
+        <div className="cast-picker__footer">
+          {devices.length > 1 && (
+            <UnstyledButton
+              data-testid="picker-multi-toggle"
+              className="cast-picker__multi"
+              aria-pressed={multi}
+              onClick={toggleMulti}
+            >
+              {multi ? 'Choose one screen' : 'Choose several screens'}
+            </UnstyledButton>
+          )}
+          {multi && (
+            <Button
+              data-testid="picker-submit"
+              className="cast-picker__cta"
+              color="amber"
+              disabled={!canSubmit || moveUnavailable}
+              onClick={() => submit()}
+            >
+              {canSubmit ? ctaLabel : 'Choose screens'}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

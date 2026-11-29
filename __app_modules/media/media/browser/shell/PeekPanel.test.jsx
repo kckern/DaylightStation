@@ -95,13 +95,23 @@ beforeEach(() => {
 });
 
 describe('PeekPanel shared target controls', () => {
-  it('keeps the persisted local aim while steering the Office screen', () => {
+  it('keeps the persisted local aim while steering the Office screen; the state reads as a word (the screen is named in the header)', () => {
     localStorage.setItem('media-app.cast-target', JSON.stringify({
       mode: 'transfer', targetIds: [], activityAt: Date.now(), exemptionStartedAt: null,
     }));
     renderPeekPanel();
     expect(screen.getByTestId('aim-label')).toHaveTextContent('Playing on This device');
     expect(screen.getByTestId('aim-label')).not.toHaveTextContent('Office TV');
+    expect(screen.getByTestId('peek-panel').querySelector('.peek-status')).toHaveTextContent(/^Playing$/);
+  });
+
+  it('an aim at the steered screen itself is not repeated under the hero (peek UX 2026-11-27)', () => {
+    localStorage.setItem('media-app.cast-target', JSON.stringify({
+      mode: 'transfer', targetIds: ['tv-1'], activityAt: Date.now(), exemptionStartedAt: null,
+    }));
+    renderPeekPanel();
+    expect(screen.queryByTestId('aim-label')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('media-app.cast-target')).targetIds).toEqual(['tv-1']);
   });
 
   it('HOUSE.5a/AC2: shows who started what plays in the controls header, and nothing when nothing plays', () => {
@@ -122,6 +132,7 @@ describe('PeekPanel shared target controls', () => {
   });
   it('shows the kept queue only after Stop is acknowledged and the receiver reports ready with no item', async () => {
     const view = renderPeekPanel();
+    fireEvent.click(screen.getByTestId('np-more'));
     fireEvent.click(screen.getByTestId('np-stop'));
     expect(screen.queryByTestId('peek-queue-kept')).toBeNull();
 
@@ -140,6 +151,7 @@ describe('PeekPanel shared target controls', () => {
   it('does not show a kept-queue receipt after Stop is rejected', async () => {
     transport.stop.mockRejectedValueOnce(new Error('ack timeout'));
     const view = renderPeekPanel();
+    fireEvent.click(screen.getByTestId('np-more'));
     fireEvent.click(screen.getByTestId('np-stop'));
     await screen.findByTestId('np-command-feedback');
 
@@ -150,6 +162,7 @@ describe('PeekPanel shared target controls', () => {
 
   it('does not retain a Stop receipt when its receiver becomes stale or the target switches', async () => {
     const view = renderPeekPanel();
+    fireEvent.click(screen.getByTestId('np-more'));
     fireEvent.click(screen.getByTestId('np-stop'));
     state.snapshot = { ...state.snapshot, state: 'ready', currentItem: null };
     await act(async () => { await Promise.resolve(); });
@@ -243,6 +256,7 @@ describe('PeekPanel shared target controls', () => {
     expect(screen.getByRole('heading', { name: /Living Room TV/ })).toBeInTheDocument();
     expect(screen.getByTestId('np-target-label')).toHaveTextContent('Living Room TV');
     expect(screen.getByTestId('np-toggle')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('np-more'));
     expect(screen.getByTestId('np-stop')).toBeDisabled();
     expect(screen.getByTestId('np-volume')).toBeDisabled();
     expect(screen.getByText(reason)).toBeInTheDocument();
@@ -257,18 +271,21 @@ describe('PeekPanel shared target controls', () => {
       expect(screen.getByTestId('queue-shuffle')).toBeDisabled();
       expect(screen.getByTestId('queue-repeat')).toBeDisabled();
       expect(screen.getByTestId('queue-clear')).toBeDisabled();
+      // A row's edits are in its ⋯; unavailable there too.
+      fireEvent.click(screen.getByTestId('queue-menu-q2'));
       expect(screen.getByTestId('queue-jump-q2')).toBeDisabled();
-      expect(screen.getByTestId('queue-movedown-q1')).toBeDisabled();
       expect(screen.getByTestId('queue-moveup-q2')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('queue-jump-q2'));
+      fireEvent.click(screen.getByTestId('queue-moveup-q2'));
+      fireEvent.click(screen.getByTestId('queue-menu-q1'));
+      expect(screen.getByTestId('queue-movedown-q1')).toBeDisabled();
       expect(screen.getByTestId('queue-remove-q1')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('queue-movedown-q1'));
+      fireEvent.click(screen.getByTestId('queue-remove-q1'));
       fireEvent.keyDown(screen.getByTestId('np-seek'), { key: 'ArrowRight' });
       fireEvent.click(screen.getByTestId('queue-shuffle'));
       fireEvent.click(screen.getByTestId('queue-repeat'));
       fireEvent.click(screen.getByTestId('queue-clear'));
-      fireEvent.click(screen.getByTestId('queue-jump-q2'));
-      fireEvent.click(screen.getByTestId('queue-movedown-q1'));
-      fireEvent.click(screen.getByTestId('queue-moveup-q2'));
-      fireEvent.click(screen.getByTestId('queue-remove-q1'));
       expect(transport.seekAbs).not.toHaveBeenCalled();
       expect(config.setShuffle).not.toHaveBeenCalled();
       expect(config.setRepeat).not.toHaveBeenCalled();
@@ -289,6 +306,20 @@ describe('PeekPanel screen switcher (STEER.1b/AC3)', () => {
     expect(peekPush).toHaveBeenCalledWith('peek', { deviceId: 'kitchen' });
   });
 
+  it('lists every screen with something on plus three more; the rest under More', async () => {
+    const extra = [
+      ...['a', 'b', 'c', 'd', 'e', 'f'].map((x) => ({ id: `idle-${x}`, name: x, displayState: 'idle' })),
+      { id: 'on-1', name: 'p', displayState: 'playing' },
+      { id: 'on-2', name: 'q', displayState: 'paused' },
+    ];
+    render(<PeekTestProviders extraDevices={extra} />);
+    fireEvent.click(screen.getByTestId('peek-switch'));
+    await screen.findByTestId('peek-switch-on-1');
+    const shown = screen.getAllByTestId(/^peek-switch-(on|idle)-/).map((el) => el.dataset.testid.replace('peek-switch-', ''));
+    expect(shown).toEqual(['on-1', 'on-2', 'idle-a', 'idle-b', 'idle-c']);
+    expect(screen.getByTestId('peek-switch-more')).toHaveTextContent('More (3)');
+  });
+
   it('offers no switcher when this is the only screen', () => {
     render(<PeekTestProviders />);
     expect(screen.queryByTestId('peek-switch')).toBeNull();
@@ -298,6 +329,7 @@ describe('PeekPanel screen switcher (STEER.1b/AC3)', () => {
 describe('PeekPanel Stop feedback (STEER.3a/AC3)', () => {
   it('marks the screen\'s state pending the moment Stop is pressed', () => {
     render(<PeekTestProviders />);
+    fireEvent.click(screen.getByTestId('np-more'));
     fireEvent.click(screen.getByTestId('np-stop'));
     expect(transport.stop).toHaveBeenCalled();
     expect(pending).toHaveBeenCalledWith('tv-1', ['state']);

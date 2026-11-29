@@ -1,0 +1,114 @@
+// A quickstart share's provisional frame: the margin's backdrop, the "HD" mark with the fetch's
+// progress in the bottom margin, and the note as the file lands. The inset itself (the picture
+// scaled inside the margin, and its 300 ms grow) is the Player's (Player.scss, `.video-player--inset`).
+// Reference: __docs/reference/core/share.md (Quickstart: the provisional frame)
+
+@use "../theme/ink" as *;
+@use "../theme/motion" as *;
+
+.share-frame-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: scrim(1);
+
+  &__still {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    // Dark enough that the inset picture is the only bright thing on the screen.
+    filter: blur(2.5rem) brightness(0.3) saturate(0.8);
+    transform: scale(1.15); // the blur's soft edge stays off screen
+    animation: share-frame-in sweep(500) ease both;
+  }
+}
+
+// Centred in the margin under the picture (the margin is `--player-frame-inset` of the height, a quarter),
+// never over it, and large enough to read from across the room: the row spans the picture's width, the bar
+// its middle half (a quarter of the screen), the badge and the percent at about twice the earlier size.
+.share-upgrade {
+  position: absolute;
+  left: calc(var(--player-frame-inset, 0.25) * 100%);
+  right: calc(var(--player-frame-inset, 0.25) * 100%);
+  bottom: calc(var(--player-frame-inset, 0.25) * 50%);
+  transform: translateY(50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--ds-space-lg) * 1.5);
+  color: chalk(0.72);
+  font-size: calc(var(--ds-type-heading) * 2.3);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: share-frame-in sweep(500) ease both;
+
+  &__badge {
+    padding: var(--ds-space-sm) var(--ds-space-md);
+    border: 0.2rem solid chalk(0.55);
+    border-radius: 0.5rem; // data-radius: a small badge, not a pill
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    font-size: calc(var(--ds-type-heading) * 1.9);
+  }
+
+  &__bar {
+    position: relative;
+    flex: 0 0 50%;       // half the picture's width: a quarter of the screen
+    height: 0.7rem;      // about 11 px on a 1080p screen
+    border-radius: 0.35rem;
+    background: chalk(0.15);
+    overflow: hidden;
+  }
+
+  &__fill {
+    position: absolute;
+    inset: 0;
+    background: chalk(0.65);
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform sweep(420) ease;
+  }
+
+  &__bar--indeterminate &__fill {
+    width: 35%;
+    transform: none;
+    animation: share-upgrade-sweep sweep(1600) ease-in-out infinite;
+  }
+
+  &__pct {
+    min-width: 3ch;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+}
+
+// As the file lands: a moment over the picture's corner, then gone.
+.share-landed {
+  position: absolute;
+  right: 3%;
+  bottom: 5%;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem; // data-radius: a small chip
+  background: scrim(0.5);
+  color: chalk(0.88);
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  animation: share-landed sweep(1800) ease both;
+}
+
+@include keyframes(share-frame-in) { from { opacity: 0; } to { opacity: 1; } }
+@include keyframes(share-upgrade-sweep) { from { left: -35%; } to { left: 100%; } }
+@include keyframes(share-landed) {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .share-upgrade__bar--indeterminate .share-upgrade__fill { animation: none; left: 0; width: 100%; opacity: 0.4; }
+  .share-frame-backdrop__still, .share-upgrade { animation: none; }
+}

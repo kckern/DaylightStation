@@ -93,6 +93,68 @@ GET /api/v1/queue/plex-main/67890?shuffle=true&limit=10
 }
 ```
 
+### Order and `startIndex`
+
+What order a container comes back in depends on what it is
+(`QueueService.resolveQueue`, `__capabilities/playback/server/application/services/QueueService.mjs`):
+
+| Container | Order | `startIndex` | `shuffle` |
+|-----------|-------|--------------|-----------|
+| A program (`preserveOrder`) | The program's own order, resume positions attached | absent | shuffles |
+| An ordered work: a book, a talk series, a course heard as audio | The container's own order, never reordered | **present** | **ignored** (same order, same start) |
+| A show, a season, a music list, anything else | Unwatched first in order, then watched by recency. Songs are never resumable, so a music list keeps its own order | absent | shuffles both pools |
+
+An **ordered work** is a container whose items come from a library that the
+household media config names `books` or `talks`:
+
+```yaml
+# media config, play_on_demand
+library_kinds:        # library title or Plex section id -> books | talks | music
+  Audiobooks: books
+  Education: talks
+```
+
+A library not named is music. A list that mixes a book with songs is not an
+ordered work. A Plex album's tracks take the album's library
+(`PlexAdapter.getList` carries it to the children). Without `library_kinds`
+nothing is an ordered work and every container keeps the order above.
+
+`startIndex` is where to start, an index into `items`; that item's
+`resumePosition` is its place:
+
+- the part heard last (latest `lastPlayed`), at its place;
+- the part after it, when that part was heard to its end;
+- part 1 from its beginning (`resumePosition` cleared), when the last part
+  was heard to its end: a finished book plays again from the top;
+- with no listening times, the first part not finished; with nothing heard, 0.
+
+`?limit=N` on an ordered work starts its window at the start, so `?limit=1`
+answers the part to play and `startIndex` is 0 in that window.
+
+```json
+GET /api/v1/queue/plex/727787
+{ "count": 5, "startIndex": 2,
+  "items": [ {"contentId": "plex:p1"}, {"contentId": "plex:p2"},
+             {"contentId": "plex:p3", "resumable": true, "resumePosition": 600}, ... ] }
+```
+
+**Old clients keep working.** The order of a show or music list is unchanged
+and carries no `startIndex`. A client that ignores `startIndex` on a book
+starts at part 1 (at its saved place, if any) and plays the book in order;
+before 2026-11-26 the queue answered a book as unwatched parts first
+(`[p3,p4,p5,p1,p2]`), which replayed earlier parts after the last one.
+
+Who reads `startIndex`:
+
+| Caller | Behaviour |
+|--------|-----------|
+| Screens' Player (`useQueueController`, and `replaceQueue` for a play-now) | Plays from `startIndex`; earlier parts stay in the original queue for Previous; a prewarmed URL goes to the start item |
+| Web media app (`LocalSessionController` → `containerExpansion`) | Expands from the list route in list order; a play of an all-audio container asks `?limit=1` and makes the start item current. Appends do not ask |
+| `SinglePlayer` collection fallback (`?limit=1`) | Gets the start item, since the window begins there |
+| Transcode prewarm (`TranscodePrewarmService`) | Prepares `items[startIndex]` at its place |
+| Phone (`Resolver`, `QueueMapper.startIndex`) | Starts at the start item, found by id among the audio tracks |
+| Reading-session adoption, ambient music, piano Music, party games | Do not need it: they look items up by id or play music |
+
 Queues can contain items of **mixed formats**:
 ```json
 {
@@ -183,7 +245,7 @@ The format→component mapping lives in `frontend/src/modules/Player/lib/registr
 
 The `useQueueController` hook manages queue state independently of renderers:
 
-- **Queue initialization** from various input shapes (direct array, content ID, playlist reference)
+- **Queue initialization** from various input shapes (direct array, content ID, playlist reference); a fetched queue starts at its `startIndex` (see "Order and `startIndex`")
 - **Advancement** (forward/backward, continuous/non-continuous)
 - **Shader management** (visual overlay modes)
 - **Shuffle state**
@@ -441,7 +503,7 @@ An app can dress the shared video player without changing it. It installs a cont
 |---|---|---|
 | `useVideoPresentation` | `{ media, isPlex, getMediaEl, introStage }` | `{ overlay }` drawn over the video (Media: content-filter chrome) |
 | `subscribeLoadingSuppression` / `getLoadingSuppression` | — | a store; while true the spinner hides (Media: the content filter's skip card) |
-| `useVideoIntro` (optional) | `{ media, isPlex }` | `null`, or an intro `{ status: 'pending' \| 'ready' \| 'none', minHoldMs, render(stage), startSec?, resumeOk? }`; `startSec` is where a play of the title would start (0 = the top), `null` when unknown; `resumeOk` lets a resume open with the intro |
+| `useVideoIntro` (optional) | `{ media, isPlex }` | `null`, or an intro `{ status: 'pending' \| 'ready' \| 'none', minHoldMs, render(stage), startSec?, resumeOk?, holdRequest? }`; `startSec` is where a play of the title would start (0 = the top), `null` when unknown; `resumeOk` lets a resume open with the intro; `holdRequest: true` holds the play request (no play-info fetch) while the title's source is still being prepared; `abandon: true` gives the title up (the Player calls `advance()` once); `frame` (optional, below) |
 
 **The intro slot.** An intro is a scene that *is* the loading screen. The app decides what it shows and its minimum hold; the player (`player/hooks/useIntroGate.js`) owns all timing:
 
@@ -453,6 +515,9 @@ An app can dress the shared video player without changing it. It installs a cont
 | `holding` | video reached its first frame before the hold ended; the player holds it paused on that frame | hidden, unless it has something to say |
 | `playing` | hold over and video playing; the scene plays out its own exit | normal |
 
+- **Any video title is offered to the intro.** `SinglePlayer` calls the hook for every video content id, with `isPlex` saying whether it is a Plex rating key; the installed app's hook answers `null` for titles it has no scene for.
+- **An intro can hold the play request** (`holdRequest`). While it is true and play info has not arrived, `SinglePlayer` fetches nothing; the fetch runs as soon as the intro lets go. The scene covers the wait from the request (with `startSec: 0` and `status: 'ready'`, the early cover). The gate's hold counts from when the scene went up, so a long hold does not lengthen the opening, and the cover ceiling (`minHoldMs + 20 s`) starts when the video mounts. Used by the share intro (`__docs/reference/core/share.md`): the source is a video still being fetched.
+- **An intro can abandon the title** (`abandon`). When it turns true before play info arrives, `SinglePlayer` calls `advance()` once for that content id (log `intro-abandoned`), as for an item that will not play. Used by the share intro after it has shown a failed or lost share.
 - **The scene starts from the play request.** `SinglePlayer` owns the intro (`player/hooks/useIntroHost.js`) and draws `.player-intro-layer`, so the scene can cover the play-info fetch that comes before `VideoPlayer` mounts, and stays one mounted element through the handoff. Before `VideoPlayer`'s gate has a say, the host covers early only when the intro is `ready` and the start is known to be inside 5 s: an explicit start on the request (`?goto`, a segment start, `seconds`, `resume: false`), else the intro's `startSec`. A null start never covers early (a resume would flash a logo), and neither does a recovery remount. The gate's hold counts from when the scene first went up (`coverStartedAt`), so the early cover does not lengthen it. The first final stage the gate reports (`off`, `playing`) is kept for the title. While the intro is `pending`, the host holds the spinner back for 1.5 s from the request. A `VideoPlayer` rendered outside `SinglePlayer` calls `useVideoIntro` and draws the layer itself, as before. Once play info says audio or an image, the host asks for no intro.
 - **Start.** The gate's start is the larger of the requested start (`?goto`, a segment start, or `media.seconds`) and the resume target a remount carries (`resilienceBridge.seekToIntentSeconds`). Past 5 s it is a resume: `off`. A recovery remount (`remountDiagnostics` set, not an owner operation) is always `off`, so a stream that recovers mid-film never brings the scene back. If the first frame turns out to be past 5 s anyway (a remembered position), the gate goes `off` without pausing.
 - **A resume the intro allows** (`resumeOk`) is covered at the resume point: "too far in" (`late`, `resumed-elsewhere`) is measured from there.
@@ -464,6 +529,8 @@ An app can dress the shared video player without changing it. It installs a cont
 - **The cover flag is page-global.** `player-support/introCover.js` is a module singleton (the host in `SinglePlayer`, the gate in `VideoPlayer` and the overlays mounted by `Player`/`SinglePlayer` share no props path). The host and the gate each hold their own claim (`setIntroCovering(on, owner)`); the cover is on while either does. Two players mounted at once share it: one covering intro hides the plain spinner of the other.
 - **The contract is page-global too.** Any player on a page that loaded the installing app's entry gets its intro (Media's entry is loaded by Fitness, Piano and School as well). The app's own policy is the guard: for provenance, the server-side `kinds: [movie]`.
 - `introStage` is passed back to `useVideoPresentation`, so the app can sequence its own chrome after the intro (Media holds the content filter's bumper from the first `playing` render until the scene's field has dissolved).
+- **The frame slot** (`intro.frame`, optional): `{ inset: boolean, coversLoading?: boolean, provisional?: { progress: number | null } | null, backdrop?: node, chrome?: node }`. `SinglePlayer` draws `backdrop` in `.player-frame-backdrop` BEFORE the renderer (it paints below it) and `chrome` in `.player-frame-chrome` after it (`z-index: var(--player-layer-frame, 30)`, below the intro and loading layers), from the play request on, so a frame can stay up while a remount fetches play info. It passes `frameInset` to `VideoPlayer`: `true` adds `video-player--framed video-player--inset` (transparent player background; the video box and CRT canvas `transform: scale(calc(1 - 2 * var(--player-frame-inset)))`, `--player-frame-inset: 0.25` on `.player`), `false` keeps `video-player--framed` only (the inset grows back over `--player-frame-grow` with `--ds-motion-easing`), `null` none. `coversLoading: true` claims the intro cover (owner `frame`): the plain spinner stays down. `provisional` says the playing source stands in for a better one being prepared: `SinglePlayer` reports `{ contentId, progress }` through `onProvisional` (null when it ends), the Player answers it from `getProvisional()`, and the session bridge publishes it for a share as `currentItem.share.upgrade`. An intro with only a frame answers `status: 'none'` (the gate goes `off`; nothing in the intro layer). The inset is `--player-frame-inset: 0.25` (the picture at half the width) and the grow `--player-frame-grow` (twice `--ds-motion-reveal`). Used by the share intro's provisional frame (`__docs/reference/core/share.md`, Quickstart).
+- **A media handoff** (`player-support/mediaHandoff.js`): a seamless source swap without reloading. An app stages a second, hidden, muted `<video>` in the Player's shell (`stageHandoffElement(playingElement)`: the `.player` root, which a SinglePlayer remount keeps; styled `.player-handoff-element`, `--visible`, `--inset`), brings it in sync itself, shows it, then offers it (`offerMediaHandoff(url, element)`) and re-adopts the item. The next `VideoPlayer` mount whose `mediaUrl` names the same resource (path compared, origin and query ignored; not DASH or HLS) takes it (`takeMediaHandoff`) instead of rendering a `<video>`: it moves the node into a `.video-element-host` in its box (a media element moved within the document keeps playing), binds it as its media element, counts it display-ready, and wraps `beginMountedPlaybackOperation` so the adopt's renderer operation targets the element's own `currentTime` (`useCommonMediaController` `beginMountedPlaybackOperation(token, { targetSeconds })`). Only the mount's first element: a hard reset (a new `elementKey`) renders a fresh `<video>`. Unmounting disposes it; an offer nobody takes is disposed after 10 s. Log: `media-handoff.taken`. Used by the share's seamless stream-to-file swap.
 - Logs: component `intro-host`, event `intro.early-cover` (`knownStartSec`); component `intro-gate`, events `intro.covering` (`earlyMs`: how long the host had already covered), `intro.holding`, `intro.playing` (`by`, `waitedMs`), `intro.off` (`reason`: `none`, `resume`, `late`, `resumed-elsewhere`, `cover-timeout`), `intro.resume-refused`.
 
 The Media app's intro is the provenance bumper: see `__docs/reference/media/provenance.md`.

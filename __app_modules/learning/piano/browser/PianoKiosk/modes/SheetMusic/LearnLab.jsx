@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { titleFromScoreId } from './scoreTitle.js';
 import ExerciseRun from '../Exercises/ExerciseRun.jsx';
 import RepInterstitial from '../Games/RepInterstitial.jsx';
 import { SHEET_MUSIC_DEFAULTS } from './sheetMusicConfig.js';
@@ -47,12 +48,14 @@ export function learnDrillProjection(segment, rung) {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- pure adapter is exported for focused contract tests
-export function learnPracticeRequirement(rung, tempoPercent = rung.tempoPercent) {
+export function learnPracticeRequirement(rung, tempoPercent = rung.tempoPercent, { rhythm = false } = {}) {
   const criteria = { ...(rung.criteria || {}) };
   if (rung.mode === 'free' && criteria.cleanliness == null) criteria.cleanliness = 0.8;
   const policy = {
     ...((rung.effectiveParts?.length ?? 0) > 1 ? { requireConcurrentOnset: true } : {}),
-    ...(learningTempoTake(rung, tempoPercent) ? { placementFullCreditShare: LEARNING_PLACEMENT_SHARE } : {}),
+    ...(learningTempoTake(rung, tempoPercent, rhythm) ? { placementFullCreditShare: LEARNING_PLACEMENT_SHARE } : {}),
+    // Green means pass on every step but Mastery (Gold keeps the placement bar): assessmentAttempt.js.
+    ...(rung.mode === 'cued' && !rung.mastery ? { inWindowPasses: true } : {}),
   };
   return {
     mode: rung.mode,
@@ -75,8 +78,11 @@ export function learnPracticeRequirement(rung, tempoPercent = rung.tempoPercent)
  * ops:docs/_wip/audits/2026-11-20-sheetmusic-learn-take-ux-audit.md
  */
 const LEARNING_PLACEMENT_SHARE = 0.6;
-function learningTempoTake(rung, tempoPercent) {
+function learningTempoTake(rung, tempoPercent, rhythm = false) {
   if (rung.mode !== 'cued') return false;
+  // The pitch-free rhythm step is a warm-up at any tempo, score tempo included: tapping eighths at 120 bpm
+  // gave a ±100 ms window with full credit only inside ±40 ms, and a child tapped it 40 times (2026-11-24).
+  if (rhythm) return true;
   if (rung.mastery === true || rung.completion === 'tested-out' || rung.id === 'mastery' || rung.id === 'test-out') return false;
   const percent = Number(tempoPercent);
   return tempoPercent != null && Number.isFinite(percent) && percent < 100;
@@ -143,9 +149,9 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   // A coached passage brings its own sets: one per Silver or Gold step.
   const ownProjection = useMemo(() => learnDrillProjection(segment, runRung), [segment, runRung]);
   const projection = drill?.projection ?? ownProjection;
-  const requirement = useMemo(() => learnPracticeRequirement(rung, tempoPercent), [rung, tempoPercent]);
   // The rhythm recovery rung: any key, a percussive voice while it lasts (restored on leaving).
   const rhythm = coachingTask?.rhythm === true;
+  const requirement = useMemo(() => learnPracticeRequirement(rung, tempoPercent, { rhythm }), [rung, tempoPercent, rhythm]);
   useRhythmVoice(rhythm);
   // Recorded with each take, so placement scores judged on the wider share can
   // be told from those judged on the strict curve. Null when not applied.
@@ -310,6 +316,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   useLearnDrillFullscreen(!coachingTask && !keyOnly);
   const phaseShown = listening ? 'listening' : runPhase;
   const bars = coachingTask ? passageName : segment.barLabel;
+  const pieceTitle = score?.title ? String(score.title) : (score?.id ? titleFromScoreId(score.id) : null);
 
   return <section className={`piano-learn-lab${coachingTask ? ' piano-learn-lab--coach' : ''}`} role="dialog" aria-modal="true" aria-label={`${passageName} · ${rung.label}`}
     data-input={keyOnly ? 'keyboard-only' : undefined}>
@@ -321,6 +328,8 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       <div className="piano-learn-lab__heading">
         <strong>{rung.label}</strong>
         {bars && <span>{bars}</span>}
+        {/* Which piece: the status line said only the step and the bars (owner, 2026-11-28: "what is this piece?"). */}
+        {pieceTitle && <span className="piano-learn-lab__piece">{pieceTitle}</span>}
       </div>
       <div className="piano-learn-lab__prompt" data-phase={phaseShown}>
         {/* A save problem is said here, in the slot's own room, never by squeezing the heading. */}
@@ -382,7 +391,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={assist?.wrongNoteGhosts === true && !rhythm}
       incompleteAfterMs={coachingTask?.assist === 'none' && coachingTask.stallSeconds ? coachingTask.stallSeconds * 1000 : null}
       failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle}
-      onFailed={failTake} onPhase={setRunPhase} slots={runSlots} keyboard={assist?.keyboardHints === 'always' || assist?.keyboardHints === 'after-wrong'}
+      onFailed={failTake} onPhase={setRunPhase} slots={runSlots} keyboard={Boolean(keyOnly) || (!rhythm && assist?.keyboardHints !== 'never')}
       demonstration={listening ? { playing: listening === 'playing', onDone: () => stopListening('end') } : null}
       onUnavailable={(reason, detail) => onUnavailable?.(detail || reason)}
     />

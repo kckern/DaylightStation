@@ -1,5 +1,12 @@
 # Parity Testing Runbook
 
+> **Retired.** The legacy-vs-DDD cutover is over and this tooling no longer
+> exists: the `parity:*` npm scripts are gone, the baselines under
+> `tests/fixtures/parity-baselines/` were removed on 2026-01-21, the CLI was
+> archived the same day, and `tests/_archive/` (holding that CLI and its unit
+> tests) was deleted on 2026-11-28. Nothing below can be run. Kept only as a
+> record of how the cutover was checked.
+
 ## Overview
 
 The parity test system validates that DDD (new) endpoints return responses compatible with legacy endpoints. It uses real data from `lists.yml` to generate test cases.

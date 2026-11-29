@@ -5,6 +5,7 @@ import { createPianoScreenHoldPolicy } from "../../../../__app_modules/learning/
 import { createDeviceRouter } from '#api/v1/routers/device.mjs';
 import { getScreenOverrideService } from '#composition/modules/screenOverride.mjs';
 import { getVolumeBoostService } from '#composition/modules/volumeBoost.mjs';
+import { getPhoneInboxService } from '#composition/modules/phoneInbox.mjs';
 import { contentRequiresCamera } from "../policies/contentRequiresCamera.mjs";
 import { DispatchIdempotencyService } from '#apps/devices/services/DispatchIdempotencyService.mjs';
 import { DeviceFleetControlService } from '#apps/devices/services/DeviceFleetControlService.mjs';
@@ -13,6 +14,7 @@ import { DeviceSessionApiService } from '#apps/devices/services/DeviceSessionApi
 import { DeviceScreenControlService } from '#apps/devices/services/DeviceScreenControlService.mjs';
 import { DeviceContentDispatchService } from '#apps/devices/services/DeviceContentDispatchService.mjs';
 import { DeviceRecoveryService } from '#apps/devices/services/DeviceRecoveryService.mjs';
+import { DevicePlaybackPrepareService } from '#apps/devices/services/DevicePlaybackPrepareService.mjs';
 import { AndroidExcursionGuard } from '#apps/devices/services/AndroidExcursionGuard.mjs';
 import { AdbAdapter } from '#adapters/devices/AdbAdapter.mjs';
 import { AndroidForegroundProbe } from '#adapters/devices/AndroidForegroundProbe.mjs';
@@ -91,6 +93,7 @@ export function createDeviceApiRouter(config) {
     kioskFrictionTracker,
     callControl,
     startStatusService = null,
+    prewarmService = null,
     httpClient = null,
     logger = console
   } = config;
@@ -104,6 +107,7 @@ export function createDeviceApiRouter(config) {
     ?? new DispatchIdempotencyService({ clock: { now: () => Date.now() }, logger });
 
   return createDeviceRouter({
+    phoneInbox: getPhoneInboxService({ logger }),
     fleetService: new DeviceFleetControlService({
       devices,
       configuration,
@@ -137,6 +141,7 @@ export function createDeviceApiRouter(config) {
     }),
     kioskFrictionTracker,
     startStatusService,
+    prepareService: new DevicePlaybackPrepareService({ prewarm: prewarmService, configuration, logger }),
     excursionGuard: new AndroidExcursionGuard({
       probeFor: createExcursionProbes({ configService, httpClient, logger }),
       policies: EXCURSION_POLICIES,

@@ -1,4 +1,5 @@
-import { describe, it, beforeEach } from 'node:test';
+// @vitest-environment node
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { WorkingMemoryState } from "../../../../../__capabilities/agent-runtime/server/application/framework/WorkingMemory.mjs";
 

@@ -7,13 +7,13 @@
  * those lines reversed. The adapter now splits text into one item per printed
  * line before reversing.
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import {
   ThermalPrinterAdapter,
   splitTextIntoPrintedLines,
 } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 
-const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
 
 describe('splitTextIntoPrintedLines', () => {
   it('splits embedded newlines into one item each, keeping styling', () => {

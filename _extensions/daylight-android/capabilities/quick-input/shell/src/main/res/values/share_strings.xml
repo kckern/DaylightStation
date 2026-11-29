@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The share sheet's second line under the app's name: what this target is called there. -->
+    <string name="share_target_label">HomePlay</string>
+    <!-- The header inside the sheet itself (set explicitly: it does not inherit the activity label). -->
+    <string name="share_header">Play on…</string>
+</resources>

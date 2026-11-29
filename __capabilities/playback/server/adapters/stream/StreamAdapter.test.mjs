@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { StreamAdapter } from "./StreamAdapter.mjs";
 import { StreamProfile } from "../../../../content-catalog/server/domain/value-objects/StreamProfile.mjs";
@@ -42,8 +43,10 @@ test('hls result -> contentFormat hls_video, mediaUrl wrapped in stream proxy', 
   const item = await a.getItem(encodeStreamUrl('https://soccerfull.net/play/14360'));
   assert.equal(item.metadata.contentFormat, 'hls_video');
   assert.equal(item.mediaType, 'hls_video');
-  assert.match(item.mediaUrl, /^\/api\/v1\/proxy\/stream\?/);
-  assert.match(item.mediaUrl, /profile=soccerfull/);
+  // The adapter returns a resource reference; the API presenter
+  // (4_api/v1/presenters/publicResourceRefs.mjs) turns it into the
+  // /api/v1/proxy/stream?... url, so no adapter writes an API route.
+  assert.deepEqual(item.mediaUrl, { kind: 'stream-proxy', sourceUrl: 'https://cdn/h.m3u8', profile: 'soccerfull' });
 });
 
 test('resolvePlayables returns single-item array', async () => {

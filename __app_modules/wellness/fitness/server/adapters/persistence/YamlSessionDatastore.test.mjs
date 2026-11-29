@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { synthesizeRosterFromParticipants, deriveHasVideo } from "./YamlSessionDatastore.mjs";
 import { TimelapseFrameMapper } from "../../domain/services/TimelapseFrameMapper.mjs";

@@ -94,6 +94,7 @@ export function createApiRouter(config) {
     '/siblings': 'siblings',
     '/queue': 'queue',
     '/play': 'play',
+    '/playback': 'playback',  // POST /playback/outcomes: client quality-ladder outcomes (risk memory)
     '/local-content': 'localContent',
     '/local': 'local',
     '/health/mentions': 'healthMentions',
@@ -114,7 +115,9 @@ export function createApiRouter(config) {
     '/gratitude': 'gratitude',
     '/fitness': 'fitness',
     '/media': 'media',
-    '/media-source': 'media-source',  // Plex file readability check + repair ladder (Player waits on it)
+    '/media-source': 'media-source',
+    '/client-log': 'clientLog',  // Client log events over HTTP (Android native screens): same ingestion as the WS logging topic
+    '/track': 'track',  // Player track extras: loudness waveform + quality, lyrics (media app)  // Plex file readability check + repair ladder (Player waits on it)
     '/home': 'home',
     '/home-automation': 'home',  // alias — matches the router's own docstrings and external callers (e.g. playback-hub)
     '/home-dashboard': 'home-dashboard',
@@ -165,6 +168,7 @@ export function createApiRouter(config) {
     '/donow': 'donow',
     '/content-filter': 'content-filter',
     '/provenance': 'provenance',
+    '/share': 'share',  // Share router: the phone's share sheet — see __docs/reference/core/share.md
     '/wikipedia': 'wikipedia',
     '/shutdown': 'shutdown',
     '/supervision': 'supervision',

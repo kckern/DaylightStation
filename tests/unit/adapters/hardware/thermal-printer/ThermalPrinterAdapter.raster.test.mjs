@@ -14,14 +14,14 @@
  * These tests pin the wire format exactly (so an optimisation cannot change
  * what the printer receives) and put a ceiling on the cost.
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { createCanvas } from 'canvas';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
 
-const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+const quietLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
 
 /** Writes a PNG whose left half is black and right half white, per row. */
 function writeHalfBlackPng(width, height) {

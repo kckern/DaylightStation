@@ -36,7 +36,7 @@ function requestToken() {
     catch { return null; } // Same-origin requests can still authenticate with cookies.
 }
 
-function prepareApiRequest(path, { method = 'GET', data, body, contentType, signal, ifMatch, withContentType = true, keepalive = false } = {}) {
+function prepareApiRequest(path, { method = 'GET', data, body, contentType, signal, ifMatch, withContentType = true, keepalive = false, headers: extraHeaders = null } = {}) {
     const route = path.replace(/^\/|\/$/g, '');
     const url = `${getBaseUrl()}/${route}`;
     const requestBody = body === undefined ? data : body;
@@ -49,6 +49,9 @@ function prepareApiRequest(path, { method = 'GET', data, body, contentType, sign
     const headers = buildHeaders(requestToken(), withContentType && !multipart);
     if (ifMatch != null) headers['If-Match'] = ifMatch;
     if (contentType) headers['Content-Type'] = contentType;
+    // A caller that speaks for a named device (a game host's fleet screen) may
+    // replace the default X-Daylight-Device; nothing else is meant to go here.
+    if (extraHeaders && typeof extraHeaders === 'object') Object.assign(headers, extraHeaders);
     const options = {
         method,
         headers,
@@ -80,6 +83,7 @@ export const DaylightAPI = async (path, data = {}, method = 'GET', requestOption
         data: method === 'GET' ? undefined : data,
         signal: requestOptions.signal,
         keepalive: requestOptions.keepalive,
+        headers: requestOptions.headers,
     });
     let response;
     try {

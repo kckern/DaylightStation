@@ -19,6 +19,10 @@ const STEP_LABELS = {
     power: 'Waking the screen…',
     verify: 'Checking the screen…',
   },
+  phone: {
+    power: 'Reaching the phone…',
+    verify: 'Checking the phone…',
+  },
 };
 const COMMON_STEPS = {
   volume: 'Setting volume…',
@@ -32,11 +36,13 @@ const SPEAKER_TYPES = new Set(['speaker', 'speaker-lane']);
 const TV_TYPES = new Set(['shield-tv']);
 
 /**
- * The kind of screen a device is, for wording only: 'tv' | 'speaker' | 'screen'.
+ * The kind of screen a device is, for wording only: 'tv' | 'speaker' | 'phone' | 'screen'.
  * Unknown devices are a generic screen — never assumed to be a TV.
  */
 export function deviceKind(device) {
   const type = typeof device?.type === 'string' ? device.type : '';
+  // The household phone app: plays sound on the phone (content_control phone-inbox).
+  if (type === 'phone' || device?.content_control?.provider === 'phone-inbox') return 'phone';
   const icon = typeof device?.icon === 'string' ? device.icon.trim() : '';
   if (SPEAKER_TYPES.has(type) || icon === 'speaker' || icon === '🔊') return 'speaker';
   if (TV_TYPES.has(type) || /tv$/i.test(type) || icon === 'tv' || icon === '📺') return 'tv';
@@ -56,7 +62,7 @@ export function friendlyStepPhrase(step, kind = 'tv') {
 
 /** What the screen is called in a sentence: "the TV", "the speaker", "the screen". */
 export function deviceKindNoun(kind) {
-  return kind === 'tv' ? 'TV' : kind === 'speaker' ? 'speaker' : 'screen';
+  return kind === 'tv' ? 'TV' : kind === 'speaker' ? 'speaker' : kind === 'phone' ? 'phone' : 'screen';
 }
 
 function fmtRemaining(position, duration) {
@@ -98,6 +104,60 @@ export function deviceStatusLine(entry) {
 }
 
 /**
+ * The picker row's status word, the same shape on every row: "Asleep",
+ * "Playing: <title>", "Paused: <title>", or "Ready" (nothing on, or not yet
+ * heard from: a send wakes it either way). Never a countdown, never blank.
+ * @returns {{text: string, tone: 'active'|'idle'|'off'}}
+ */
+export function pickerStatus(entry, device = null) {
+  if (entry?.offline || (!entry?.snapshot && device?.state === 'off')) return { text: 'Asleep', tone: 'off' };
+  const snap = entry?.snapshot;
+  const title = snap?.currentItem?.title ?? null;
+  if (snap && title && snap.state === 'paused') return { text: `Paused: ${title}`, tone: 'active' };
+  if (snap && title && BUSY_STATES.has(snap.state)) return { text: `Playing: ${title}`, tone: 'active' };
+  if (snap && (snap.state === 'off' || snap.state === 'standby')) return { text: 'Asleep', tone: 'off' };
+  return { text: 'Ready', tone: 'idle' };
+}
+
+const PICKER_WAKE_STEPS = new Set(['power', 'verify']);
+
+/**
+ * Addendum item 2 (2026-11-26): a Play on… row's whole state — Asleep, Waking
+ * up… / Starting… with a busy spinner while a start is in flight there,
+ * ✓ Playing this, or the plain status. A row that a tap could not improve is
+ * disabled and says why in its own status line.
+ * @param {{ entry: Object|null, device: Object|null, starting: Object|null, sourceContentId: string|null }} p
+ *   `starting` is the in-flight outcome record for this screen, if any.
+ * @returns {{ text: string, tone: 'active'|'idle'|'off'|'busy', busy: boolean, playingThis: boolean, disabled: boolean }}
+ */
+export function pickerRowState({ entry = null, device = null, starting = null, sourceContentId = null } = {}) {
+  const plain = pickerStatus(entry, device);
+  if (starting) {
+    const last = starting.steps?.[starting.steps.length - 1]?.step ?? null;
+    const waking = PICKER_WAKE_STEPS.has(last) || (!last && plain.tone === 'off');
+    const title = starting.item?.title ?? starting.title ?? null;
+    return {
+      text: waking ? 'Waking up…' : (title ? `Starting ${title}…` : 'Starting…'),
+      tone: 'busy', busy: true, playingThis: false, disabled: true,
+    };
+  }
+  // A phone is only reachable while its app listens (open, or playing); closed, a play would
+  // sit unheard and be withdrawn. Say how to make it listen, and don't offer the tap.
+  if (deviceKind(device) === 'phone' && (!entry || entry.offline || entry.isStale)) {
+    return { text: 'Open the app on the phone to play here', tone: 'off', busy: false, playingThis: false, disabled: true };
+  }
+  const snap = entry?.offline ? null : entry?.snapshot;
+  const current = snap?.currentItem?.contentId ?? null;
+  if (sourceContentId && current === sourceContentId && BUSY_STATES.has(snap.state)) {
+    return {
+      text: snap.state === 'paused' ? 'Paused on this' : 'Playing this',
+      tone: 'active', busy: false, playingThis: true, disabled: true,
+    };
+  }
+  return { ...plain, busy: false, playingThis: false, disabled: false };
+}
+
+/**
  * Is this device mid-something a cast would steamroll?
  * Only answers when a snapshot exists — no snapshot means "unknown",
  * and unknown must not warn (returns null).
@@ -111,4 +171,36 @@ export function describeBusy(entry) {
   return { phrase: snap.state === 'paused' ? `paused on ${title}` : `playing ${title}` };
 }
 
-export default { friendlyStepLabel, friendlyStepPhrase, deviceKind, deviceKindNoun, deviceStatusLine, describeBusy };
+/**
+ * RELY.5a: a held video is waiting for its FILE only when the hold came from a
+ * refused source (`source-unavailable`, or its gave-up at the wait cap). A hold
+ * after the stall ladder or an unplayable stream ("media-error-unplayable",
+ * "early-eof", …) is on a file the backend called readable: nobody is
+ * repairing anything, so it must not say so.
+ */
+export function heldForFileRepair(reason) {
+  return !reason || /^source-unavailable/.test(String(reason));
+}
+
+/** Why a press never reached the screen: "The TV did not turn on". */
+export function notSentReason(d, kind) {
+  const noun = deviceKindNoun(kind);
+  if (d?.failedStep === 'power' || d?.failedStep === 'verify') return `The ${noun} did not turn on`;
+  if (d?.failedStep === 'input') return `The ${noun}'s remote input is not ready`;
+  return `The ${noun} isn't connected`;
+}
+
+/**
+ * Addendum item 3: the reason a start on a screen failed, in words, or null.
+ * not-sent → what kept it from reaching the screen; failed → the step it
+ * stopped at; unconfirmed → the screen never reported it playing.
+ */
+export function failureReason(d, phase, kind) {
+  if (phase === 'not-sent') return notSentReason(d, kind);
+  if (phase === 'unconfirmed') return 'it never reported playing';
+  const phrase = friendlyStepPhrase(d?.failedStep, kind);
+  if (phrase) return `Stopped while ${phrase.charAt(0).toLowerCase()}${phrase.slice(1)}`;
+  return typeof d?.error === 'string' && d.error && d.error !== 'unknown' ? d.error : null;
+}
+
+export default { pickerRowState, notSentReason, failureReason, friendlyStepLabel, friendlyStepPhrase, deviceKind, deviceKindNoun, deviceStatusLine, pickerStatus, describeBusy };

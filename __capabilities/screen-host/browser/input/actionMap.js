@@ -17,6 +17,7 @@ const ACTION_MAP = {
   'media:seek-abs':      (params) => ({ action: 'media:seek-abs', payload: params ?? {} }),
   'media:go-live':       (params) => ({ action: 'media:go-live', payload: params ?? {} }),
   'media:seek-rel':      (params) => ({ action: 'media:seek-rel', payload: params ?? {} }),
+  'media:set-rate':      (params) => ({ action: 'media:set-rate', payload: params ?? {} }),
   'media:queue-op':      (params) => ({ action: 'media:queue-op', payload: params ?? {} }),
   'media:config-set':    (params) => ({ action: 'media:config-set', payload: params ?? {} }),
   'media:adopt-snapshot':(params) => ({ action: 'media:adopt-snapshot', payload: params ?? {} }),

@@ -2,6 +2,7 @@ package net.kckern.daylight.cap.caractions.shell;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -31,13 +32,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * screen (RecordScreen). Drawing the screen, a refresh and the car connecting run nothing: only a
  * row's own click does.
  *
- * Cold start: with no payload yet, the list is one row, "Daylight is starting", and
- * the screen redraws once a payload attaches (the media service's pattern).
+ * Cold start: with no payload yet, the list is the last one kept (else one row, "Starting
+ * up…"), and the screen redraws once a payload attaches (the media service's pattern). A
+ * list that fails says "Couldn't reach home · retrying" above the last list and asks again in 5 s.
  */
 final class ActionsScreen extends Screen {
     private static final long LIST_WAIT_MS = 4000;
     private static final long RUN_WAIT_MS = 8000;
     private static final long STARTING_WAIT_MS = 120_000;
+    /** A running action takes taps again after this, even with no answer. */
+    private static final long RUN_DEADLINE_MS = RUN_WAIT_MS + 4000;
 
     private final DaylightCarAppService service;
     private final PayloadCar payload = new PayloadCar();
@@ -46,28 +50,44 @@ final class ActionsScreen extends Screen {
         t.setDaemon(true);
         return t;
     });
+    /** Runs on their own thread: a list retry never holds a tapped action (audit H1). */
+    private final ExecutorService runIo = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Daylight-car-run");
+        t.setDaemon(true);
+        return t;
+    });
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** The last list that answered (its raw answer kept in prefs, so a cold car shows it too). */
+    private List<CarAnswers.Entry> lastGood;
     private final AtomicBoolean loading = new AtomicBoolean();
     private final AtomicBoolean waiting = new AtomicBoolean();
     /** Null until the first answer. Touched on the main thread only. */
     private List<CarAnswers.Entry> rows;
+    /** Actions whose answer has not come back. Touched on the main thread only. */
+    private final RunGuard runs = new RunGuard(RUN_DEADLINE_MS);
 
     ActionsScreen(CarContext carContext, DaylightCarAppService service) {
         super(carContext);
         this.service = service;
         getLifecycle().addObserver(new DefaultLifecycleObserver() {
-            @Override public void onDestroy(@NonNull LifecycleOwner owner) { io.shutdownNow(); }
+            @Override public void onDestroy(@NonNull LifecycleOwner owner) { io.shutdownNow(); runIo.shutdownNow(); }
         });
+    }
+
+    /** The car's title: the app's name as the device file sets it, never the brand (D16). */
+    private String appName() {
+        CharSequence label = getCarContext().getApplicationInfo().loadLabel(getCarContext().getPackageManager());
+        return label == null || label.length() == 0 ? "Home" : label.toString();
     }
 
     @NonNull
     @Override
     public Template onGetTemplate() {
         if (!service.servesHost()) {
-            return new MessageTemplate.Builder("Daylight is not available on this car connection")
-                    .setTitle("Daylight").setHeaderAction(Action.APP_ICON).build();
+            return new MessageTemplate.Builder("Not available on this car connection")
+                    .setTitle(appName()).setHeaderAction(Action.APP_ICON).build();
         }
-        ListTemplate.Builder template = new ListTemplate.Builder().setTitle("Daylight").setHeaderAction(Action.APP_ICON);
+        ListTemplate.Builder template = new ListTemplate.Builder().setTitle(appName()).setHeaderAction(Action.APP_ICON);
         List<CarAnswers.Entry> current = rows;
         if (current == null) {
             load();
@@ -76,6 +96,9 @@ final class ActionsScreen extends Screen {
         ItemList.Builder items = new ItemList.Builder().setNoItemsMessage("No actions are set for the car");
         for (final CarAnswers.Entry e : current) {
             Row.Builder row = new Row.Builder().setTitle(e.label);
+            if (CarAnswers.RUN.equals(e.kind) && runs.running(e.id, SystemClock.uptimeMillis())) {
+                row.addText(RunGuard.SENDING + "…");
+            }
             if (CarAnswers.RUN.equals(e.kind)) row.setOnClickListener(() -> run(e));
             if (CarAnswers.VOICE.equals(e.kind)) row.setOnClickListener(() -> record(e));
             items.addItem(row.build());
@@ -91,29 +114,44 @@ final class ActionsScreen extends Screen {
                 List<CarAnswers.Entry> answer;
                 boolean failedList = false;
                 try {
-                    answer = CarAnswers.entries(payload.list(LIST_WAIT_MS));
+                    String raw = payload.list(LIST_WAIT_MS);
+                    answer = CarAnswers.entries(raw);
+                    if (CarAnswers.worthKeeping(answer)) {
+                        getCarContext().getSharedPreferences("daylight.car", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("lastList", raw).apply();
+                    }
                 } catch (PayloadPort.NotReadyException noPayload) {
-                    answer = CarAnswers.starting();
+                    List<CarAnswers.Entry> kept = kept();
+                    answer = CarAnswers.worthKeeping(kept) ? kept : CarAnswers.starting();
                     redrawWhenReady();
                 } catch (Throwable broke) {
                     // The payload is replaceable code; whatever it throws must not take the screen down.
                     Log.w(DaylightCarAppService.TAG, "car list failed: " + broke.getClass().getSimpleName());
-                    answer = CarAnswers.starting();
+                    answer = CarAnswers.unreached(kept());
                     failedList = true;
                 }
                 final List<CarAnswers.Entry> shown = answer;
                 final boolean retrySoon = failedList;
                 main.post(() -> {
                     rows = shown;
+                    if (!retrySoon && CarAnswers.worthKeeping(shown)) lastGood = shown;
                     loading.set(false);
                     invalidate();
                     // A list that threw must not leave the car on "starting" for good: ask again shortly.
-                    if (retrySoon) main.postDelayed(() -> { rows = null; invalidate(); }, 5000);
+                    // The shown rows stay up meanwhile (no spinner over the last list).
+                    if (retrySoon) main.postDelayed(this::load, 5000);
                 });
             });
         } catch (RuntimeException stopping) {
             loading.set(false);
         }
+    }
+
+    /** The last list that answered: this run's, else the one kept from an earlier run. */
+    private List<CarAnswers.Entry> kept() {
+        if (CarAnswers.worthKeeping(lastGood)) return lastGood;
+        String raw = getCarContext().getSharedPreferences("daylight.car", android.content.Context.MODE_PRIVATE).getString("lastList", null);
+        return raw == null ? null : CarAnswers.entries(raw);
     }
 
     /** One waiter: when a payload attaches, the list is asked for again. */
@@ -158,11 +196,20 @@ final class ActionsScreen extends Screen {
         getScreenManager().push(screen);
     }
 
-    /** A row's click: the one place an action runs from the car. */
+    /**
+     * A row's click: the one place an action runs from the car. "Sending <label>…" shows
+     * at once and the row reads "Sending…" until the answer; a tap on a running action
+     * is ignored, so a second tap does not run a door or the lights twice.
+     */
     private void run(final CarAnswers.Entry e) {
         if (!service.servesHost()) return;
+        if (!runs.tryStart(e.id, SystemClock.uptimeMillis())) return;
+        toast(RunGuard.sending(e.label));
+        invalidate();
+        // The row takes taps again at the deadline even if the answer never comes.
+        main.postDelayed(this::redraw, RUN_DEADLINE_MS);
         try {
-            io.execute(() -> {
+            runIo.execute(() -> {
                 String message;
                 try {
                     message = CarAnswers.message(payload.run(e.id, RUN_WAIT_MS));
@@ -174,15 +221,31 @@ final class ActionsScreen extends Screen {
                 }
                 final String shown = message;
                 main.post(() -> {
-                    try {
-                        CarToast.makeText(getCarContext(), shown, CarToast.LENGTH_LONG).show();
-                    } catch (RuntimeException gone) {
-                        // The car disconnected while the action ran.
-                    }
+                    runs.finish(e.id);
+                    toast(shown);
+                    redraw();
                 });
             });
         } catch (RuntimeException stopping) {
             // The screen is gone.
+            runs.finish(e.id);
+        }
+    }
+
+    private void redraw() {
+        if (!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.CREATED)) return;
+        try {
+            invalidate();
+        } catch (RuntimeException gone) {
+            // The car disconnected while the action ran.
+        }
+    }
+
+    private void toast(String text) {
+        try {
+            CarToast.makeText(getCarContext(), text, CarToast.LENGTH_LONG).show();
+        } catch (RuntimeException gone) {
+            // The car disconnected.
         }
     }
 }

@@ -15,13 +15,15 @@
 //   - app-param picker and ItemDetailsDrawer (stay in ListsItemRow, Task 13)
 //   - result grouping by `group` field (index-owned highlight requires DOM
 //     order === items order; no current search transport emits `group`)
+import { kindLabel } from "../lib/kindLabel.js";
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
 import { getReducedMotionQuery } from '@/lib/ui/browserMotion.js';
+import { splitTopMore } from '@/lib/ui/splitTopMore.js';
 import { DS_TOKENS } from '@/lib/theme/tokens.mjs';
 import {
   Combobox, TextInput, ScrollArea, Group, Text, Avatar, Badge, Loader, Button,
-  Stack, ActionIcon, Box, useCombobox,
+  Stack, ActionIcon, Box, UnstyledButton, useCombobox,
 } from '@mantine/core';
 import {
   IconSearch, IconChevronRight, IconArrowLeft, IconFolder,
@@ -31,12 +33,12 @@ import { getChildLogger } from "../../../../frontend/src/lib/logging/singleton.j
 import { shouldRunScrollToHighlighted, shouldPositionLevel } from "./comboboxScroll.js";
 import { useContentCombobox } from "./useContentCombobox.js";
 import { Modes, isContainer } from "./comboboxMachine.js";
-import { StreamStatusLine } from "./StreamStatusLine.jsx";
+import { StreamStatusLine, SourceFailureNote } from "./StreamStatusLine.jsx";
 import { ResultRowActions } from "./ResultRow.jsx";
+import { SearchSkeletonRows } from "./SearchSkeletonRows.jsx";
 import "./ContentCombobox.scss";
 
 /** Result-subtitle labels that are not just the capitalised raw type. */
-const TYPE_LABEL_OVERRIDES = Object.freeze({ show: 'TV Show', series: 'TV Show' });
 
 const TYPE_ICONS = {
   show: IconVideo,
@@ -115,6 +117,16 @@ class PickerScrollAnchor extends Component {
  * @param {string} [props.scopeLabel] - human label for `scopeKey` (e.g. "Ambient"),
  *   used both in the hook's fallback log and in the D5 "Nothing in ‹label›…" notice
  *   rendered here once the hook reports `fellBackToAll`. Optional.
+ * @param {object} [props.idle] - what the EMPTY box offers instead of "Type to
+ *   search" (Media, owner ruling 2026-11-27): `{ items, itemsTitle, searches,
+ *   onPickItem(item, via), onPickSearch(entry, via), onForgetSearch(entry),
+ *   onClearSearches(), onShown({ continue, searches }) }`. `items` are ordinary
+ *   result rows (select opens, ▶ plays); `searches` are `{ key, text, tag }`
+ *   rows that refill the box. Both are rows of the keyboard model. Gone as
+ *   soon as anything is typed; with both empty the quiet placeholder stays.
+ * @param {'auto'|'offer'} [props.widenOnEmpty] - passthrough (see the hook). 'offer':
+ *   an empty picked scope reads "Nothing for “words” in ‹label›" with one keyboard
+ *   row, "Search everything", instead of widening on its own.
  * @param {boolean} [props.appResults] - passthrough: merge app-registry matches
  * @param {string} [props.logApp] - app name stamped on this combobox's log events
  * @param {string} [props.dropdownClassName] - extra class on the dropdown.
@@ -127,13 +139,39 @@ class PickerScrollAnchor extends Component {
  *   provided, a container row additionally renders a ▶ (play-as-queue) action
  *   beside its existing badges/chevron. Omit (the default, every non-media
  *   caller) and nothing changes — no button renders.
- * @param {(action: string, item: object) => void} [props.onMore] - Task 14: when
+ * @param {(action: string, item: object) => (void|'close')} [props.onMore] - Task 14: when
  *   provided, a LEAF row renders a ⋯ menu (Play Now/Play Next/Play First/Add to
  *   Queue/Open detail); action is one of those five verb strings. Omit and
  *   nothing renders.
  * @param {boolean} [props.destinationInteractionActive] - keeps this editing
  *   session open for the desktop media destination picker's explicit lifetime
+ * @param {React.ReactNode} [props.inputAccessory] - rendered inside the input's
+ *   right side, before the loader/clear control (Media: the destination chip).
+ *   Omit and the input is unchanged.
+ * @param {(dir: 1|-1) => boolean} [props.onTabKey] - asked on Tab (1) /
+ *   Shift+Tab (-1) while the INPUT itself has focus; return true when handled
+ *   and the key is consumed (no focus move, the search stays open). Omit, or
+ *   return false, and Tab closes the search as it always has.
  */
+// Room for the loader / clear control beside an input accessory.
+const RIGHT_CONTROL_WIDTH = 36;
+
+/** Width of the element given the returned ref, kept current while `active`. */
+function useMeasuredWidth(active) {
+  const [node, setNode] = useState(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!active || !node) return undefined;
+    const measure = () => setWidth(Math.ceil(node.getBoundingClientRect().width));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active, node]);
+  return [setNode, width];
+}
+
 // Media shows the source in sentence case ("Plex"), never shouting capitals.
 function sentenceCase(value) {
   const text = String(value ?? '').trim();
@@ -151,6 +189,8 @@ export function ContentCombobox({
   fallbackSearchParams,
   scopeKey,
   scopeLabel,
+  widenOnEmpty = 'auto',
+  idle = null,
   appResults = false,
   renderValue = null,
   allowFreeform = true,
@@ -167,6 +207,13 @@ export function ContentCombobox({
   destinationInteractionActive = false,
   retainQueryOnEscape = false,
   retainPlayableSelection = false,
+  retainQueryOnClose = false,
+  inputAccessory = null,
+  onTabKey = null,
+  // Smart long lists (Media): show the first `collapseAt` results, then one
+  // "Show all N" row; null shows every result (admin pickers).
+  collapseAt = null,
+  onShowAll = null,
 }) {
   const log = useMemo(() => getChildLogger({ component: 'ContentCombobox', app: logApp, sessionLog: true }), [logApp]);
   const {
@@ -175,23 +222,83 @@ export function ContentCombobox({
     openWithSiblings, drill, goUp, goToCrumb, paginate, paginationWindow,
     handleClose, select, commit,
     resolvedTitle, isSearching, pendingSources, sourceErrors, streamError, retrySource, truncatedAt, fellBackToAll, searchState,
+    clearSearch, searchSettled, scopeEmpty, widenSearch,
   } = useContentCombobox({
-    value, onChange, searchParams, fallbackSearchParams, scopeKey, scopeLabel,
-    appResults, selectContainers, allowFreeform, logApp, retainQueryOnEscape, retainPlayableSelection,
+    value, onChange, searchParams, fallbackSearchParams, scopeKey, scopeLabel, widenOnEmpty,
+    appResults, selectContainers, allowFreeform, logApp, retainQueryOnEscape, retainPlayableSelection, retainQueryOnClose,
   });
 
   const mode = state.mode;
   const isBrowse = mode === Modes.BROWSE;
   const isEditing = mode !== Modes.DISPLAY;
-  const items = isBrowse ? state.browse.items : (transformResults ? transformResults(state.results) : state.results);
+  // `transformResults(results, { query, searching })`: callers may reorder or collapse
+  // what is shown (Media: collapse editions, then put what this person picked
+  // for these words before last time first). The query is the box's text.
+  const allItems = isBrowse ? state.browse.items : (transformResults ? transformResults(state.results, { query: state.search ?? '', searching: isSearching }) : state.results);
+  // Collapsed search results: the first few (the current value always among
+  // them), then "Show all N", which is itself a row of the keyboard model —
+  // Arrow onto it and Enter expands in place with the highlight on the first
+  // newly shown result. Expanded stays expanded until the list closes.
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => { if (!isEditing) setShowAll(false); }, [isEditing]);
+  const collapsing = !isBrowse && Number.isFinite(collapseAt) && !showAll && allItems.length > collapseAt + 1;
+  const items = collapsing
+    ? splitTopMore(allItems, { n: collapseAt, keepIds: allItems.filter((item) => normalizeValue(item?.id) === normalizeValue(value)).map((item) => item.id) }).top
+    : allItems;
+  const hiddenCount = collapsing ? allItems.length - items.length : 0;
+  const showAllIdx = hiddenCount > 0 ? items.length : -1;
+  // A picked scope that came up empty ('offer'): one row, "Search everything",
+  // in the keyboard model like Show all. Arrow onto it, Enter widens.
+  const widenIdx = !isBrowse && scopeEmpty && items.length === 0 ? 0 : -1;
+  const expandResults = (via) => {
+    const shownIds = new Set(items.map((item) => item.id));
+    const firstNew = allItems.findIndex((item) => !shownIds.has(item.id));
+    setShowAll(true);
+    dispatch({ type: 'HIGHLIGHT', idx: firstNew, userNavigated: true });
+    log.info('results.show_all', { shown: items.length, hidden: hiddenCount, via });
+    onShowAll?.({ shown: items.length, hidden: hiddenCount, via });
+  };
   const search = state.search;
+  // The typed words differ from the words the results answer (debounce, a
+  // stream not yet started or retired): not settled, so never "No results".
+  const awaitingResults = !isBrowse && (search ?? '').trim().length >= 2 && searchSettled === false && !streamError;
   const breadcrumbs = state.browse.breadcrumbs;
   const pagination = state.browse.pagination;
   const browseLoading = state.browse.loading;
   const highlightIdx = state.highlight.idx;
-  const highlightedId = items[highlightIdx]?.id;
+  // The empty box: Continue rows, then recent searches (one keyboard model).
+  const idleItems = idle?.items ?? [];
+  const idleSearches = idle?.searches ?? [];
+  const idleActive = !!idle && !isBrowse && isEditing && !search && (idleItems.length + idleSearches.length) > 0;
+  const idleCount = idleActive ? idleItems.length + idleSearches.length : 0;
+  const highlightedId = idleActive ? idleItems[highlightIdx]?.id : items[highlightIdx]?.id;
+  const idleShownRef = useRef(false);
+  useEffect(() => {
+    if (!idleActive) { idleShownRef.current = false; return; }
+    if (idleShownRef.current) return;
+    idleShownRef.current = true;
+    idle?.onShown?.({ continue: idleItems.length, searches: idleSearches.length });
+  }, [idleActive]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickIdle = (idx, via) => {
+    if (idx < 0 || idx >= idleCount) return false;
+    if (idx < idleItems.length) {
+      const item = idleItems[idx];
+      idle?.onPickItem?.(item, via);
+      if (isContainer(item) && !selectContainers) drill(item);
+      else select(item);
+      return true;
+    }
+    const entry = idleSearches[idx - idleItems.length];
+    idle?.onPickSearch?.(entry, via);
+    dispatch({ type: 'HIGHLIGHT', idx: -1, userNavigated: false });
+    handleInput(entry.text);
+    return true;
+  };
   const normalizedValue = normalizeValue(value);
 
+  // An input accessory (Media's destination chip) sits inside the input's
+  // right side; the input's text stops short of it, so its width is measured.
+  const [accessoryRef, accessoryWidth] = useMeasuredWidth(!!inputAccessory);
   const localInputRef = useRef(null);
   const inputRef = suppliedInputRef || localInputRef;
   // More-actions menus have their own portal. Mark their pointer boundary
@@ -270,8 +377,14 @@ export function ContentCombobox({
   // Search-session owners (MediaContentSearch) reset session-local scope only
   // after a real close gesture. Keep the callback beside every close commit so
   // Escape, Tab and genuine outside dismissal have identical lifecycle.
+  // A close reads a pick from the list as shown (results may be reordered or
+  // collapsed for display), the same list Enter reads; browse levels keep theirs.
+  const visibleItemsRef = useRef(null);
+  visibleItemsRef.current = isBrowse ? null : items;
   const commitClose = useCallback((reason) => {
-    commit(reason);
+    const visible = visibleItemsRef.current;
+    if (visible) commit(reason, visible);
+    else commit(reason);
     onClose?.(reason);
   }, [commit, onClose]);
 
@@ -321,8 +434,11 @@ export function ContentCombobox({
   const startEditing = useCallback(() => {
     if (modeRef.current !== Modes.DISPLAY) return;
     log.info('editing.start', { value });
-    openWithSiblings();
-    const q = value || '';
+    // A kept search reopens on the row it closed on, found in the list as shown.
+    openWithSiblings(retainQueryOnClose ? items : undefined);
+    // A kept query (retainQueryOnClose) comes back selected: typing replaces
+    // it, arrows and Enter use the results it already found.
+    const q = state.search || value || '';
     // Select the part after the colon so typing replaces just the local id
     // (e.g. "147" in "hymn: 147") while keeping the source prefix.
     requestAnimationFrame(() => {
@@ -337,7 +453,7 @@ export function ContentCombobox({
         el.select();
       }
     });
-  }, [value, openWithSiblings, renderValue, log]);
+  }, [value, state.search, openWithSiblings, renderValue, log, retainQueryOnClose, items]);
 
   // ── Explicit raw commit (freeform-row path only) ──
   // The user explicitly chose the "Use … as raw value" row, so we save the RAW
@@ -365,6 +481,22 @@ export function ContentCombobox({
       commitExplicitRaw();
       return;
     }
+    if (val === '__show_all__') {
+      expandResults('pointer');
+      return;
+    }
+    if (idleActive && typeof val === 'string' && val.startsWith('__recent__:')) {
+      pickIdle(idleItems.length + Number(val.slice('__recent__:'.length)), 'pointer');
+      return;
+    }
+    if (idleActive) {
+      const idx = idleItems.findIndex((r) => r.id === val);
+      if (idx >= 0) { pickIdle(idx, 'pointer'); return; }
+    }
+    if (val === '__widen__') {
+      widenSearch('pointer');
+      return;
+    }
     const item = items.find((r) => r.id === val);
     if (!item) return;
     if (isContainer(item) && !selectContainers) drill(item);
@@ -375,7 +507,7 @@ export function ContentCombobox({
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      dispatch({ type: 'ARROW', dir: e.key === 'ArrowDown' ? 1 : -1, itemCount: items.length });
+      dispatch({ type: 'ARROW', dir: e.key === 'ArrowDown' ? 1 : -1, itemCount: idleActive ? idleCount : items.length + (showAllIdx >= 0 ? 1 : 0) + (widenIdx >= 0 ? 1 : 0) });
       return;
     }
     if (e.key === 'ArrowRight') {
@@ -396,9 +528,28 @@ export function ContentCombobox({
       // otherwise let the cursor move
       return;
     }
+    if (e.key === 'Enter' && idleActive) {
+      e.preventDefault();
+      pickIdle(highlightIdx, 'keyboard');
+      return;
+    }
+    // With nothing else in the list, Enter on the empty scope searches
+    // everywhere whether or not the row is highlighted yet.
+    if (e.key === 'Enter' && widenIdx >= 0 && (highlightIdx === widenIdx || highlightIdx < 0)) {
+      e.preventDefault();
+      widenSearch('keyboard');
+      return;
+    }
+    if (e.key === 'Enter' && showAllIdx >= 0 && highlightIdx === showAllIdx) {
+      e.preventDefault();
+      expandResults('keyboard');
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
-      commit('enter');   // decideCommit owns pick/render/literal/open; may keep the dropdown open
+      // Search results may be reordered/collapsed for display: Enter picks from
+      // the list as shown. Browse levels keep their own path (unchanged).
+      commit('enter', isBrowse ? null : items);   // decideCommit owns pick/render/literal/open; may keep the dropdown open
       return;
     }
     if (e.key === 'Escape' && isEditing) {
@@ -406,7 +557,23 @@ export function ContentCombobox({
       commitClose('escape');
       return;
     }
+    if (e.key === 'Escape' && onTabKey && e.target === e.currentTarget) {
+      // Opt-in Tab (Media) keeps Tab in the box, so leaving it is Esc: the
+      // first closes the list (above), a second with the list already closed
+      // lets go of the box so the next Tab moves focus on as usual.
+      e.preventDefault();
+      log.debug('key.escape.leave_box', {});
+      e.currentTarget.blur();
+      return;
+    }
     if (e.key === 'Tab') {
+      // Opt-in (Media): Tab in the box cycles the destination instead of
+      // leaving. Only keys aimed at the input itself, never a bubbled one.
+      if (onTabKey && e.target === e.currentTarget && !e.altKey && !e.ctrlKey && !e.metaKey
+        && onTabKey(e.shiftKey ? -1 : 1) === true) {
+        e.preventDefault();
+        return;
+      }
       commitClose('tab'); // no preventDefault — focus moves naturally
     }
   };
@@ -562,8 +729,8 @@ export function ContentCombobox({
     // NOTE: parent-subtitle click navigation deliberately dropped (§3.1-8).
     // Plex's raw `show`/`series` reads as "Show" capitalised; say "TV Show",
     // matching Media's phone search (resultPresentation TYPE_LABELS).
-    const typeLabel = TYPE_LABEL_OVERRIDES[type]
-      ?? (type ? type.charAt(0).toUpperCase() + type.slice(1) : null);
+    // By library kind (2026-11-27): an audiobook reads "Audiobook", not "Track".
+    const typeLabel = kindLabel(item);
     const indexedLabel = typeLabel && itemIndex != null ? `${typeLabel} ${itemIndex}` : typeLabel;
     const parts = [indexedLabel, parentTitle].filter(Boolean);
     const subtitleText = parts.length > 0 ? parts.join(' • ') : localId;
@@ -650,11 +817,30 @@ export function ContentCombobox({
               item={item}
               isContainerItem={container}
               onPlayAll={onPlayAll ? () => onPlayAll(item) : null}
-              onMore={onMore ? (action) => onMore(action, item) : null}
-              onAction={onAction}
+              onMore={onMore ? (action) => {
+                // A caller whose verb navigates away (Media's Details) returns
+                // 'close': the picker closes the way Escape does (a caller that
+                // retains its query keeps it), once the menu has finished.
+                if (onMore(action, item) === 'close') queueMicrotask(() => commitClose('escape'));
+              } : null}
+              // The same for a caller that takes the row's verbs as actions
+              // (Media passes onAction, so its ⋯ Details arrives here, not
+              // through onMore).
+              onAction={onAction ? (action) => {
+                if (onAction(action) === 'close') queueMicrotask(() => commitClose('escape'));
+              } : null}
               extraActions={resultExtraActions}
               playLabel={resultRowLabels?.(item)?.play ?? null}
+              playTitle={resultRowLabels?.(item)?.playTitle ?? null}
+              playElsewhere={!!resultRowLabels?.(item)?.playElsewhere}
               playOnLabel={resultRowLabels?.(item)?.playOn ?? null}
+              playNowLabel={resultRowLabels?.(item)?.playNow ?? null}
+              playHereLabel={resultRowLabels?.(item)?.playHere ?? null}
+              queueWhere={resultRowLabels?.(item)?.queueWhere ?? null}
+              playBusy={!!resultRowLabels?.(item)?.playBusy}
+              playingOn={resultRowLabels?.(item)?.playingOn ?? null}
+              menuEntries={resultRowLabels?.(item)?.menu ?? null}
+              onMenuMore={resultRowLabels?.(item)?.onMenuMore ?? null}
               onMoreMenuPointerDown={handleMoreMenuPointerDown}
               onMoreMenuChange={handleMoreMenuChange}
               onMoreMenuAction={handleMoreMenuAction}
@@ -679,6 +865,38 @@ export function ContentCombobox({
   // Do not turn that recoverable state into an empty-success/freeform claim.
   const hasUnresolvedSourceFailures = sourceErrors.length > 0;
   const showFreeform = allowFreeform && !!search && search !== value && !isBrowse && !streamError && !hasUnresolvedSourceFailures && search.length >= 2;
+
+  // The loader / clear control at the input's right end.
+  const rightControl = (isSearching || browseLoading) ? <Loader size="xs" /> : (retainQueryOnClose && search ? (
+    <ActionIcon
+      size="sm"
+      variant="subtle"
+      aria-label="Clear search"
+      data-testid="combobox-clear-search"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => { e.stopPropagation(); log.info('search.cleared', {}); clearSearch(); inputRef.current?.focus(); }}
+    >
+      <IconX size={14} />
+    </ActionIcon>
+  ) : value ? (
+    <ActionIcon
+      size="sm"
+      variant="subtle"
+      aria-label="Clear selection"
+      data-testid="combobox-clear"
+      // preventDefault: a mousedown here must not blur the input while
+      // editing — that closes the dropdown and commit-on-close fires
+      // BEFORE this button's click, double-committing in-progress text.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        log.info('clear.click', { prevValue: value });
+        onChange(''); // hook logs value.cleared on the prop transition
+      }}
+    >
+      <IconX size={14} />
+    </ActionIcon>
+  ) : null);
 
   return (
     <div onKeyDownCapture={handleMoreMenuEscapeCapture}>
@@ -727,25 +945,31 @@ export function ContentCombobox({
           aria-label={placeholder}
           autoFocus={!!renderValue}
           leftSection={<IconSearch size={16} />}
-          rightSection={(isSearching || browseLoading) ? <Loader size="xs" /> : (value ? (
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              aria-label="Clear selection"
-              data-testid="combobox-clear"
-              // preventDefault: a mousedown here must not blur the input while
-              // editing — that closes the dropdown and commit-on-close fires
-              // BEFORE this button's click, double-committing in-progress text.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                e.stopPropagation();
-                log.info('clear.click', { prevValue: value });
-                onChange(''); // hook logs value.cleared on the prop transition
-              }}
-            >
-              <IconX size={14} />
-            </ActionIcon>
-          ) : null)}
+          {...(inputAccessory ? {
+            rightSectionWidth: accessoryWidth + RIGHT_CONTROL_WIDTH,
+            // The section is wider than what is in it (room is kept for the
+            // loader / clear control): only its controls take a click, the
+            // rest of it falls through to the input (ContentCombobox.scss).
+            rightSectionPointerEvents: 'none',
+          } : {})}
+          rightSection={inputAccessory ? (
+            <span className="content-combobox-right-section">
+              {/* The accessory sits beside the input, not in it, so Mantine's
+                  document-level click-outside would read a press on it as
+                  leaving the box and close the list. A press here is inside
+                  the search: keep the words, the list and the focus. */}
+              <span
+                ref={accessoryRef}
+                className="content-combobox-input-accessory"
+                data-testid="combobox-input-accessory"
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+              >{inputAccessory}</span>
+              {/* One fixed slot for the loader / clear control, so the
+                  accessory never shifts when one replaces the other. */}
+              <span className="content-combobox-right-control" data-testid="combobox-right-control">{rightControl}</span>
+            </span>
+          ) : rightControl}
         />
       </Combobox.Target>
       {search === null && !renderValue && resolvedTitle && (
@@ -854,6 +1078,7 @@ export function ContentCombobox({
               ? { active: true, from: scopeLabel || 'this scope', resultCount: items.length, testId: 'combobox-fallback-notice' }
               : null}
             onRetry={handleStreamRetry}
+            scopeParams={searchParams}
           />
         )}
 
@@ -891,19 +1116,102 @@ export function ContentCombobox({
           <PickerScrollAnchor owner={paginationWindow} offset={pagination?.offset} viewportRef={viewportRef}>
             <ScrollArea.Autosize
               className="content-combobox-scroll"
-              mah={300}
+              // The empty box holds two short sections (Continue, recent
+              // searches): room for both without scrolling.
+              mah={idleActive ? 520 : 300}
               style={{ overflow: 'hidden' }}
               viewportRef={viewportRef}
               viewportProps={{ style: { overflowAnchor: 'none' } }}
               onScrollPositionChange={handleScrollPosition}
             >
-              {(isSearching || browseLoading) && items.length === 0 ? (
+              {idleActive ? (
+                <div data-testid="combobox-idle">
+                  {idleItems.length > 0 && (
+                    <Text size="xs" fw={600} c="dimmed" className="content-combobox-idle-head" data-testid="combobox-idle-continue">
+                      {idle.itemsTitle ?? 'Continue'}
+                    </Text>
+                  )}
+                  {idleItems.map((item, i) => renderOption(item, i))}
+                  {idleSearches.length > 0 && (
+                    <Group justify="space-between" wrap="nowrap" className="content-combobox-idle-head" data-testid="combobox-idle-searches">
+                      <Text size="xs" fw={600} c="dimmed">Recent searches</Text>
+                      {idle.onClearSearches && (
+                        <UnstyledButton
+                          className="content-combobox-idle-clear"
+                          data-testid="combobox-recent-clear"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => { e.stopPropagation(); idle.onClearSearches(); }}
+                        >
+                          Clear
+                        </UnstyledButton>
+                      )}
+                    </Group>
+                  )}
+                  {idleSearches.map((entry, j) => {
+                    const idx = idleItems.length + j;
+                    const hl = highlightIdx === idx;
+                    return (
+                      <Combobox.Option
+                        key={`__recent__:${entry.key}`}
+                        value={`__recent__:${j}`}
+                        data-testid={`combobox-recent-${j}`}
+                        data-highlighted={hl ? 'true' : 'false'}
+                        className={`${OPTION_CLASS} content-combobox-recent${hl ? ' highlighted' : ''}`}
+                        aria-label={entry.tag ? `Search ${entry.text} in ${entry.tag}` : `Search ${entry.text}`}
+                      >
+                        <Group gap="xs" wrap="nowrap" justify="space-between">
+                          <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                            <IconSearch size={14} />
+                            <Text size="sm" truncate>{entry.text}</Text>
+                            {entry.tag && <Text size="xs" c="dimmed" truncate>· {entry.tag}</Text>}
+                          </Group>
+                          {idle.onForgetSearch && (
+                            <ActionIcon
+                              size="sm"
+                              variant="subtle"
+                              aria-label={`Forget ${entry.text}`}
+                              data-testid={`combobox-recent-forget-${j}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => { e.stopPropagation(); idle.onForgetSearch(entry); }}
+                            >
+                              <IconX size={12} />
+                            </ActionIcon>
+                          )}
+                        </Group>
+                      </Combobox.Option>
+                    );
+                  })}
+                </div>
+              ) : browseLoading && items.length === 0 ? (
                 <Combobox.Empty>
                   <Group justify="center" p="md" data-testid="combobox-loading">
                     <Loader size="sm" />
-                    <Text size="sm" c="dimmed">{browseLoading ? 'Loading...' : 'Searching...'}</Text>
+                    <Text size="sm" c="dimmed">Loading...</Text>
                   </Group>
                 </Combobox.Empty>
+              ) : (isSearching || awaitingResults) && items.length === 0 ? (
+                // Media addendum item 4: while the words typed are not the
+                // words searched yet, the list holds its shape — skeleton
+                // rows, never "No results" for words nobody searched.
+                <Combobox.Empty>
+                  <SearchSkeletonRows testId="combobox-loading" />
+                </Combobox.Empty>
+              ) : widenIdx >= 0 && !streamError ? (
+                <>
+                  <Combobox.Empty data-testid="combobox-scope-empty">
+                    Nothing for “{search}” in {scopeLabel || 'this scope'}
+                  </Combobox.Empty>
+                  <Combobox.Option
+                    value="__widen__"
+                    key="__widen__"
+                    data-testid="combobox-widen"
+                    data-highlighted={highlightIdx === widenIdx ? 'true' : 'false'}
+                    className={`${OPTION_CLASS} content-combobox-show-all${highlightIdx === widenIdx ? ' highlighted' : ''}`}
+                    aria-label={`Search everything for ${search}`}
+                  >
+                    <Text size="sm" fw={500}>Search everything</Text>
+                  </Combobox.Option>
+                </>
               ) : items.length === 0 && !streamError && !hasUnresolvedSourceFailures ? (
                 <Combobox.Empty>
                   {isBrowse
@@ -921,6 +1229,18 @@ export function ContentCombobox({
               ) : items.length > 0 ? (
                 items.map(renderOption)
               ) : null}
+              {showAllIdx >= 0 && (
+                <Combobox.Option
+                  value="__show_all__"
+                  key="__show_all__"
+                  data-testid="combobox-show-all"
+                  data-highlighted={highlightIdx === showAllIdx ? 'true' : 'false'}
+                  className={`${OPTION_CLASS} content-combobox-show-all${highlightIdx === showAllIdx ? ' highlighted' : ''}`}
+                  aria-label={`Show all ${allItems.length} results`}
+                >
+                  <Text size="sm" fw={500}>Show all {allItems.length}</Text>
+                </Combobox.Option>
+              )}
               {showFreeform && (
                 <Combobox.Option value="__freeform__" key="__freeform__" data-testid="freeform-commit-option">
                   <Group gap="xs"><IconPencil size={14} /><Text size="sm">Use “{search}” as raw value</Text></Group>
@@ -933,6 +1253,15 @@ export function ContentCombobox({
               )}
             </ScrollArea.Autosize>
           </PickerScrollAnchor>
+          {/* Everything-search failures: one quiet line under the results,
+              never a row per source above them (failurePlacement). */}
+          {!isBrowse && !isSearching && searchState?.failedSources?.length > 0 && (
+            <SourceFailureNote
+              failedSources={searchState.failedSources}
+              scopeParams={searchParams}
+              onRetry={handleStreamRetry}
+            />
+          )}
           {loadingDirection && (
             <Box className="content-combobox-page-loader" data-direction={loadingDirection}>
               <Loader size="xs" role="status" aria-label="Loading more items" />

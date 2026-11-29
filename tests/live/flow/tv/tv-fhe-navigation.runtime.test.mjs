@@ -9,6 +9,29 @@ test.describe.configure({ mode: 'serial' });
 
 let sharedPage, sharedContext;
 
+/** Index of the highlighted `.menu-item`, or -1. */
+async function getActiveIndex(page) {
+  return page.evaluate(() => {
+    const items = [...document.querySelectorAll('.menu-item')];
+    return items.findIndex(el => el.classList.contains('active'));
+  });
+}
+
+/** Arrow-key to `index` in a `columns`-wide grid, waiting for the highlight to move on each press. */
+async function navigateGridTo(page, index, columns = 5) {
+  expect(await getActiveIndex(page), 'Menu did not open on its first item').toBe(0);
+  const row = Math.floor(index / columns);
+  const col = index % columns;
+  for (let i = 0; i < row; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe((i + 1) * columns);
+  }
+  for (let i = 0; i < col; i++) {
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe(row * columns + i + 1);
+  }
+}
+
 test.describe('TV FHE Menu Navigation', () => {
   test.beforeAll(async ({ browser }) => {
     sharedContext = await browser.newContext({
@@ -16,12 +39,9 @@ test.describe('TV FHE Menu Navigation', () => {
     });
     sharedPage = await sharedContext.newPage();
 
-    try {
-      const cdp = await sharedContext.newCDPSession(sharedPage);
-      await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
-    } catch (e) {
-      console.log('Could not set autoplay policy:', e.message);
-    }
+    // The playback assertions below depend on autoplay
+    const cdp = await sharedContext.newCDPSession(sharedPage);
+    await cdp.send('Emulation.setAutoplayPolicy', { autoplayPolicy: 'no-user-gesture-required' });
   });
 
   test.afterAll(async () => {
@@ -36,7 +56,7 @@ test.describe('TV FHE Menu Navigation', () => {
     });
 
     await sharedPage.waitForSelector('.menu-item', { timeout: 10000 });
-    await sharedPage.waitForTimeout(1000);
+    await expect(sharedPage.locator('.menu-item.active')).toHaveCount(1, { timeout: 5000 });
 
     const count = await sharedPage.locator('.menu-item').count();
     console.log(`Root menu: ${count} items`);
@@ -60,18 +80,7 @@ test.describe('TV FHE Menu Navigation', () => {
     console.log(`FHE at index ${fheIndex}`);
 
     // Navigate with arrow keys (5-column grid)
-    const columns = 5;
-    const row = Math.floor(fheIndex / columns);
-    const col = fheIndex % columns;
-
-    for (let i = 0; i < row; i++) {
-      await sharedPage.keyboard.press('ArrowDown');
-      await sharedPage.waitForTimeout(100);
-    }
-    for (let i = 0; i < col; i++) {
-      await sharedPage.keyboard.press('ArrowRight');
-      await sharedPage.waitForTimeout(100);
-    }
+    await navigateGridTo(sharedPage, fheIndex, 5);
 
     // Verify FHE is active
     const activeLabel = await sharedPage.locator('.menu-item.active h3').textContent();
@@ -81,25 +90,9 @@ test.describe('TV FHE Menu Navigation', () => {
     // Select FHE
     await sharedPage.keyboard.press('Enter');
 
-    // Wait for submenu to load
-    let submenuLoaded = false;
-    for (let attempt = 0; attempt < 20; attempt++) {
-      await sharedPage.waitForTimeout(500);
-      const items = await sharedPage.locator('.menu-item').all();
-      if (items.length > 0) {
-        // Check if we're in the FHE submenu by looking for "Opening Hymn"
-        for (const item of items) {
-          const label = await item.locator('h3').textContent();
-          if (label?.trim() === 'Opening Hymn') {
-            submenuLoaded = true;
-            break;
-          }
-        }
-        if (submenuLoaded) break;
-      }
-    }
-
-    expect(submenuLoaded, 'FHE submenu should load with Opening Hymn').toBe(true);
+    // Wait for submenu to load: it is the FHE submenu once "Opening Hymn" is listed
+    await expect.poll(async () => (await sharedPage.locator('.menu-item h3').allTextContents()).map(l => l.trim()),
+      { timeout: 10000, message: 'FHE submenu should load with Opening Hymn' }).toContain('Opening Hymn');
 
     const submenuCount = await sharedPage.locator('.menu-item').count();
     console.log(`FHE submenu: ${submenuCount} items`);
@@ -139,18 +132,7 @@ test.describe('TV FHE Menu Navigation', () => {
     console.log(`Opening Hymn at index ${hymnIndex}`);
 
     // Navigate to it
-    const columns = 5;
-    const row = Math.floor(hymnIndex / columns);
-    const col = hymnIndex % columns;
-
-    for (let i = 0; i < row; i++) {
-      await sharedPage.keyboard.press('ArrowDown');
-      await sharedPage.waitForTimeout(100);
-    }
-    for (let i = 0; i < col; i++) {
-      await sharedPage.keyboard.press('ArrowRight');
-      await sharedPage.waitForTimeout(100);
-    }
+    await navigateGridTo(sharedPage, hymnIndex, 5);
 
     // Verify correct item is active
     const activeLabel = await sharedPage.locator('.menu-item.active h3').textContent();
@@ -161,17 +143,14 @@ test.describe('TV FHE Menu Navigation', () => {
     await sharedPage.keyboard.press('Enter');
 
     // Wait for audio element (singalong uses <audio>)
-    let media = null;
-    for (let i = 0; i < 20; i++) {
-      media = await sharedPage.$('audio[src], video[src]');
-      if (media) break;
-      await sharedPage.waitForTimeout(1000);
-    }
+    await expect(sharedPage.locator('audio[src], video[src]').first(),
+      'Audio/video element should appear').toBeAttached({ timeout: 20000 });
 
-    expect(media, 'Audio/video element should appear').toBeTruthy();
-
-    // Give it time to buffer and start
-    await sharedPage.waitForTimeout(3000);
+    // Wait for it to buffer and start playing
+    await expect.poll(() => sharedPage.evaluate(() => {
+      const el = document.querySelector('audio[src], video[src]');
+      return !!el && el.readyState > 0 && !el.paused && el.duration > 0;
+    }), { timeout: 15000, message: 'Media never loaded and started playing' }).toBe(true);
 
     const mediaState = await sharedPage.evaluate(() => {
       const el = document.querySelector('audio[src], video[src]');
@@ -200,6 +179,7 @@ test.describe('TV FHE Menu Navigation', () => {
     });
     expect(time1, 'Media should exist').not.toBeNull();
 
+    // deliberate: a measured 5s window; the assertion is how far the playhead moved in it
     await sharedPage.waitForTimeout(5000);
 
     const time2 = await sharedPage.evaluate(() => {

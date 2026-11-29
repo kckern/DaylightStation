@@ -59,16 +59,9 @@ test.describe('Composed Presentation', () => {
       timeout: 10000
     });
 
-    // Wait for app to mount
-    await sharedPage.waitForTimeout(2000);
-
     // Check for composite player with data-track="visual"
     const compositePlayer = sharedPage.locator('[data-track="visual"]');
-    const playerCount = await compositePlayer.count();
-
-    console.log(`Composite player elements found: ${playerCount}`);
-
-    expect(playerCount).toBeGreaterThan(0);
+    await expect(compositePlayer.first(), 'composite visual track should mount').toBeAttached({ timeout: 10000 });
     console.log('Composite player rendered successfully');
   });
 
@@ -86,16 +79,9 @@ test.describe('Composed Presentation', () => {
       timeout: 10000
     });
 
-    // Wait for component to render
-    await sharedPage.waitForTimeout(2000);
-
     // Check for clock component with data-visual-type="clock"
     const clockComponent = sharedPage.locator('[data-visual-type="clock"]');
-    const clockCount = await clockComponent.count();
-
-    console.log(`Clock components found: ${clockCount}`);
-
-    expect(clockCount).toBeGreaterThan(0);
+    await expect(clockComponent.first(), 'ClockDisplay should mount').toBeAttached({ timeout: 10000 });
     console.log('ClockDisplay rendered successfully');
   });
 
@@ -113,16 +99,9 @@ test.describe('Composed Presentation', () => {
       timeout: 10000
     });
 
-    // Wait for component to render
-    await sharedPage.waitForTimeout(2000);
-
     // Check for blackout component with data-visual-type="blackout"
     const blackoutComponent = sharedPage.locator('[data-visual-type="blackout"]');
-    const blackoutCount = await blackoutComponent.count();
-
-    console.log(`Blackout components found: ${blackoutCount}`);
-
-    expect(blackoutCount).toBeGreaterThan(0);
+    await expect(blackoutComponent.first(), 'BlackoutScreen should mount').toBeAttached({ timeout: 10000 });
     console.log('BlackoutScreen rendered successfully');
   });
 
@@ -146,8 +125,11 @@ test.describe('Composed Presentation', () => {
       timeout: 10000
     });
 
-    // Wait for page to fully load and process
-    await sharedPage.waitForTimeout(2000);
+    // Wait for the clock to render with the modifiers applied
+    await expect(
+      sharedPage.locator('[data-visual-type="clock"]').first(),
+      'app:clock with loop/shuffle modifiers should still render'
+    ).toBeAttached({ timeout: 10000 });
 
     // Verify no JavaScript errors occurred
     if (pageError) {

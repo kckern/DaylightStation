@@ -24,7 +24,7 @@ vi.mock("../household/useHouseholdResultActions.js", () => ({
   useHouseholdResultActions: () => ({ extraActions: () => [], runHousehold: () => false }),
 }));
 vi.mock("../../../../../frontend/src/lib/logging/Logger.js", () => {
-  const getLogger = () => ({ child: () => ({ info: vi.fn() }) });
+  const getLogger = () => ({ child: () => ({ info: vi.fn(), debug: vi.fn(), warn: vi.fn() }) });
   return { default: getLogger, getLogger };
 });
 vi.mock("../fleet/useFleetContext.js", () => ({ useFleetContext: () => ({ devices: [] }) }));
@@ -179,6 +179,6 @@ describe('BrowseView lifecycle', () => {
     ];
     renderBrowse({ scrollTop: 137, focusedId: 'plex:e2' });
     expect(screen.getByTestId('scroll-host').scrollTop).toBe(137);
-    expect(screen.getByTestId('result-play-now-plex:e2')).toHaveFocus();
+    expect(screen.getByTestId('browse-open-plex:e2')).toHaveFocus();
   });
 });

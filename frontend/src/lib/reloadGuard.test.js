@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { canReload, trackReload, getReloadCount, guardedReload, clearReloadGuard, MAX_RELOADS } from './reloadGuard.js';
 

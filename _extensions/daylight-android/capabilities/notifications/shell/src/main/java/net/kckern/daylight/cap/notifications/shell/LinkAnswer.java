@@ -12,7 +12,7 @@ import org.json.JSONObject;
 final class LinkAnswer {
     enum Kind { NONE, FRONT, TOAST }
 
-    static final String NOT_READY = "Daylight is still starting. Try again in a moment.";
+    static final String NOT_READY = "Still starting up. Try again in a moment.";
     private static final String FAILED = "That did not work";
     private static final int MAX_MESSAGE = 200;
 
@@ -24,8 +24,11 @@ final class LinkAnswer {
         this.message = message;
     }
 
-    /** The fallback when no payload answered within the wait. */
+    /** The fallback when no payload answered within the wait (the loader's own start deadline). */
     static LinkAnswer notReady() { return new LinkAnswer(Kind.TOAST, NOT_READY); }
+
+    /** The loader gave up: no payload will answer until the app is opened again. */
+    static LinkAnswer failedToStart() { return new LinkAnswer(Kind.TOAST, net.kckern.daylight.shellkit.PayloadReady.FAILED_WORDS); }
 
     static LinkAnswer of(String json) {
         JSONObject o;

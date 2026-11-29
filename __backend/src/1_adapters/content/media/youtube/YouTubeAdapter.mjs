@@ -4,6 +4,9 @@ import { HttpClient } from '#system/services/HttpClient.mjs';
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const PIPED_TIMEOUT_MS = 5000;
+// A new search is slower than a stream lookup (measured 2-10 s cold); stays
+// under the youtube source budget (ContentRuntimePolicy, 9 s).
+const PIPED_SEARCH_TIMEOUT_MS = 8500;
 const CIRCUIT_BREAK_THRESHOLD = 3;
 const CIRCUIT_BREAK_DURATION_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -27,6 +30,21 @@ export class YouTubeAdapter {
   }
 
   /**
+   * Whether a Piped stream entry is a mirror rather than YouTube's own: the "LBRY" entry Piped adds for a video
+   * also on Odysee (its URL on player.odycdn.com, which refuses other players with a 401).
+   */
+  static isMirrorStream(stream) {
+    if (!stream || typeof stream !== 'object') return true;
+    if (String(stream.quality ?? '').toUpperCase() === 'LBRY') return true;
+    try {
+      const host = new URL(String(stream.url ?? '')).hostname;
+      return /(^|\.)odycdn\.com$|(^|\.)odysee\.com$|(^|\.)lbry\.(com|tv)$/i.test(host);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Get stream info for a YouTube video.
    * @param {string} videoId
    * @param {Object} [opts]
@@ -34,6 +52,29 @@ export class YouTubeAdapter {
    * @returns {Promise<Object|null>} Stream info or null on failure
    */
   async getStreamInfo(videoId, { quality = '360p' } = {}) {
+    const data = await this.#streamData(videoId);
+    return data ? this.#selectStreams(data, quality) : null;
+  }
+
+  /**
+   * Title, channel, thumbnail and length of a video, from the same Piped
+   * lookup (and cache) as getStreamInfo, but without needing a playable
+   * stream: a share preview only describes the video.
+   * @returns {Promise<{title: string|null, uploader: string|null, thumbnailUrl: string|null, duration: number|null}|null>}
+   */
+  async getVideoMeta(videoId) {
+    const data = await this.#streamData(videoId);
+    if (!data) return null;
+    return {
+      title: data.title || null,
+      uploader: data.uploader || null,
+      thumbnailUrl: data.thumbnailUrl || null,
+      duration: data.duration || null,
+    };
+  }
+
+  /** The raw Piped `/streams/<id>` answer (cached, behind the circuit breaker), or null. */
+  async #streamData(videoId) {
     if (!videoId) return null;
 
     // Circuit breaker: skip Piped if it's been failing
@@ -45,7 +86,7 @@ export class YouTubeAdapter {
     // Check cache
     const cacheKey = `stream:${videoId}`;
     const cached = this.#getFromCache(cacheKey);
-    if (cached) return this.#selectStreams(cached, quality);
+    if (cached) return cached;
 
     try {
       const res = await this.#httpClient.get(
@@ -56,7 +97,7 @@ export class YouTubeAdapter {
       const data = res.data;
       this.#consecutiveFailures = 0;
       this.#putInCache(cacheKey, data);
-      return this.#selectStreams(data, quality);
+      return data;
     } catch (err) {
       this.#consecutiveFailures++;
       this.#logger.warn?.('youtube.adapter.piped.failed', {
@@ -74,6 +115,65 @@ export class YouTubeAdapter {
 
       return null;
     }
+  }
+
+  /**
+   * Search YouTube videos by text through Piped (`/search?filter=videos`).
+   * Live streams and anything without a length are left out: a search result
+   * is something to play from the start. Failures count toward the same
+   * circuit breaker as stream lookups and answer an empty list.
+   * @param {string} text
+   * @param {Object} [opts]
+   * @param {number} [opts.take=20]
+   * @returns {Promise<Array<{videoId, title, thumbnail, uploader, duration}>>}
+   */
+  async search(text, { take = 20 } = {}) {
+    const q = String(text || '').trim();
+    if (!q) return [];
+    if (Date.now() < this.#circuitBrokenUntil) {
+      this.#logger.debug?.('youtube.adapter.circuit-open', { op: 'search' });
+      return [];
+    }
+
+    const cacheKey = `search:${q.toLowerCase()}`;
+    let data = this.#getFromCache(cacheKey);
+    if (!data) {
+      try {
+        const res = await this.#httpClient.get(
+          `${this.#host}/search?q=${encodeURIComponent(q)}&filter=videos`,
+          { timeout: PIPED_SEARCH_TIMEOUT_MS }
+        );
+        data = res.data;
+        this.#consecutiveFailures = 0;
+        this.#putInCache(cacheKey, data);
+      } catch (err) {
+        this.#consecutiveFailures++;
+        this.#logger.warn?.('youtube.adapter.search.failed', {
+          error: err.message,
+          consecutiveFailures: this.#consecutiveFailures,
+        });
+        if (this.#consecutiveFailures >= CIRCUIT_BREAK_THRESHOLD) {
+          this.#circuitBrokenUntil = Date.now() + CIRCUIT_BREAK_DURATION_MS;
+        }
+        return [];
+      }
+    }
+
+    const results = [];
+    for (const entry of data?.items || []) {
+      if (entry?.type !== 'stream') continue;
+      const videoId = String(entry.url || '').match(/[?&]v=([\w-]{6,})/)?.[1];
+      if (!videoId || !(entry.duration > 0)) continue;
+      results.push({
+        videoId,
+        title: entry.title || videoId,
+        thumbnail: entry.thumbnail || null,
+        uploader: entry.uploaderName || null,
+        duration: entry.duration,
+      });
+      if (results.length >= take) break;
+    }
+    return results;
   }
 
   /**
@@ -117,7 +217,10 @@ export class YouTubeAdapter {
   // ======================================================================
 
   #selectStreams(data, quality) {
-    const videoStreams = data.videoStreams || [];
+    // Piped lists a video that is also on Odysee with an extra combined "LBRY" stream FIRST, at its CDN
+    // (player.odycdn.com), which answers 401 to anything but its own player: every Blender film shared on
+    // 2026-11-28 failed its quickstart stream this way. Only YouTube's own streams are offered.
+    const videoStreams = (data.videoStreams || []).filter((s) => !YouTubeAdapter.isMirrorStream(s));
     const audioStreams = data.audioStreams || [];
     const duration = data.duration || null;
     const meta = {

@@ -3,6 +3,10 @@ import { FRONTEND_URL } from '#fixtures/runtime/urls.mjs';
 
 const PAGE_URL = `${FRONTEND_URL}/admin/content/lists/menus/fhe`;
 
+// Result rows of the unified ContentCombobox carry .content-combobox-option
+// (+ .highlighted on the keyboard row); the legacy .content-option class is
+// no longer rendered.
+
 test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
   let page;
 
@@ -39,28 +43,30 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
 
     // Wait for content options to appear in the dropdown
     await page.waitForFunction(() => {
-      const opts = document.querySelectorAll('.content-option[data-value]');
+      const opts = document.querySelectorAll('.content-combobox-option[data-value]');
       return opts.length > 5;
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 }); // third arg: (fn, arg, options)
 
-    const optionCount = await page.locator('.content-option[data-value]').count();
+    const optionCount = await page.locator('.content-combobox-option[data-value]').count();
     console.log(`   Dropdown open with ${optionCount} options`);
     expect(optionCount).toBeGreaterThan(5);
   });
 
   test('HURDLE 3: Measure Y positions during ArrowDown navigation', async () => {
     // Ensure dropdown is still open
-    await expect(page.locator('.content-option[data-value]').first()).toBeVisible({ timeout: 3000 });
+    await expect(page.locator('.content-combobox-option[data-value]').first()).toBeVisible({ timeout: 3000 });
 
     const measurements = [];
     const totalPresses = 30;
 
     for (let i = 0; i < totalPresses; i++) {
       await page.keyboard.press('ArrowDown');
-      await page.waitForTimeout(150); // Let animation settle
+      // deliberate: the scroll-follow animation has no completion signal;
+      // this samples the settled position after each press.
+      await page.waitForTimeout(150);
 
       const measurement = await page.evaluate(() => {
-        const highlighted = document.querySelector('.content-option.highlighted');
+        const highlighted = document.querySelector('.content-combobox-option.highlighted');
         if (!highlighted) return null;
 
         const container = highlighted.closest('.mantine-Combobox-options')?.parentElement
@@ -98,6 +104,8 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
         measurements.push({ press: i + 1, direction: 'down', ...measurement });
       }
     }
+
+    expect(measurements.length, 'ArrowDown never produced a measurable highlighted option').toBeGreaterThan(0);
 
     // Print measurements table
     console.log('\n   === ArrowDown Y-Position Measurements ===');
@@ -144,17 +152,18 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
   });
 
   test('HURDLE 4: Measure Y positions during ArrowUp navigation', async () => {
-    await expect(page.locator('.content-option[data-value]').first()).toBeVisible({ timeout: 3000 });
+    await expect(page.locator('.content-combobox-option[data-value]').first()).toBeVisible({ timeout: 3000 });
 
     const measurements = [];
     const totalPresses = 30;
 
     for (let i = 0; i < totalPresses; i++) {
       await page.keyboard.press('ArrowUp');
+      // deliberate: sample the settled position after the scroll animation
       await page.waitForTimeout(150);
 
       const measurement = await page.evaluate(() => {
-        const highlighted = document.querySelector('.content-option.highlighted');
+        const highlighted = document.querySelector('.content-combobox-option.highlighted');
         if (!highlighted) return null;
 
         const scrollContainer = (() => {
@@ -186,6 +195,8 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
       }
     }
 
+    expect(measurements.length, 'ArrowUp never produced a measurable highlighted option').toBeGreaterThan(0);
+
     console.log('\n   === ArrowUp Y-Position Measurements ===');
     console.log('   Press | Y-Abs | Y-Rel | ScrollTop | Visible | Item');
     console.log('   ------|-------|-------|-----------|---------|-----');
@@ -203,18 +214,18 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
   test('HURDLE 5: Pac-man wrap detection (informational)', async () => {
     // Close and reopen dropdown to get a fresh state
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
+    await expect(page.locator('.mantine-Combobox-dropdown'), 'Escape did not close the dropdown').toBeHidden();
 
     const closingHymnRow = page.locator('.item-row', { hasText: /closing hymn/i });
     const colInput = closingHymnRow.locator('.col-input .content-display');
     await colInput.click();
     await page.waitForFunction(() => {
-      const opts = document.querySelectorAll('.content-option[data-value]');
+      const opts = document.querySelectorAll('.content-combobox-option[data-value]');
       return opts.length > 5;
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 }); // third arg: (fn, arg, options)
 
     // Get item count and navigate to item 0 by pressing ArrowUp enough times
-    const itemCount = await page.locator('.content-option[data-value]').count();
+    const itemCount = await page.locator('.content-combobox-option[data-value]').count();
     console.log(`\n   Total items: ${itemCount}`);
 
     // Use page.evaluate to directly set highlightedIdx to test wrap more efficiently
@@ -225,10 +236,12 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
       await page.keyboard.press('ArrowUp');
       // No waitForTimeout for speed — we just need to get to item 0
     }
+    // deliberate: lets the key burst drain and the scroll settle; the landing
+    // index is not known in advance, so there is no exact condition to await.
     await page.waitForTimeout(300);
 
     const beforeWrap = await page.evaluate(() => {
-      const highlighted = document.querySelector('.content-option.highlighted');
+      const highlighted = document.querySelector('.content-combobox-option.highlighted');
       const scrollContainer = (() => {
         let el = highlighted?.parentElement;
         while (el) {
@@ -243,13 +256,16 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
       };
     });
     console.log(`   At top: "${beforeWrap.text}", scrollTop=${beforeWrap.scrollTop}`);
+    expect(beforeWrap.text, 'no option is highlighted after the ArrowUp burst').toBeTruthy();
 
     // Now press ArrowUp one more time — should pac-man wrap to the LAST item
     await page.keyboard.press('ArrowUp');
-    await page.waitForTimeout(300);
+    await expect.poll(() => page.evaluate(() =>
+      document.querySelector('.content-combobox-option.highlighted')?.textContent?.slice(0, 60).trim()
+    ), { message: 'ArrowUp did not move the highlight', timeout: 3000 }).not.toBe(beforeWrap.text);
 
     const afterWrap = await page.evaluate(() => {
-      const highlighted = document.querySelector('.content-option.highlighted');
+      const highlighted = document.querySelector('.content-combobox-option.highlighted');
       const scrollContainer = (() => {
         let el = highlighted?.parentElement;
         while (el) {
@@ -284,24 +300,25 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
   test('SCORE: Evaluate overall scroll behavior', async () => {
     // Re-open dropdown fresh for a clean evaluation run
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
+    await expect(page.locator('.mantine-Combobox-dropdown'), 'Escape did not close the dropdown').toBeHidden();
 
     const closingHymnRow = page.locator('.item-row', { hasText: /closing hymn/i });
     const colInput = closingHymnRow.locator('.col-input .content-display');
     await colInput.click();
     await page.waitForFunction(() => {
-      const opts = document.querySelectorAll('.content-option[data-value]');
+      const opts = document.querySelectorAll('.content-combobox-option[data-value]');
       return opts.length > 5;
-    }, { timeout: 10000 });
+    }, undefined, { timeout: 10000 }); // third arg: (fn, arg, options)
 
     // Run 40 ArrowDown presses and collect full data
     const samples = [];
     for (let i = 0; i < 40; i++) {
       await page.keyboard.press('ArrowDown');
+      // deliberate: sample the settled position after the scroll animation
       await page.waitForTimeout(150);
 
       const s = await page.evaluate(() => {
-        const highlighted = document.querySelector('.content-option.highlighted');
+        const highlighted = document.querySelector('.content-combobox-option.highlighted');
         if (!highlighted) return null;
         const scrollContainer = (() => {
           let el = highlighted.parentElement;
@@ -323,6 +340,8 @@ test.describe.serial('Combobox Scroll Behavior — VS Code edge-snap', () => {
       });
       if (s) samples.push(s);
     }
+
+    expect(samples.length, 'ArrowDown never produced a measurable highlighted option').toBeGreaterThan(0);
 
     // === SCORING ===
     let score = 100;

@@ -572,6 +572,14 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const traceEvent = useCallback((event, data = {}) => {
     logger.info(event, { ...traceFieldsRef.current, assessmentId: assessmentIdRef.current, ...data });
   }, [logger]);
+  // Per-keypress and per-frame traces. Sampled HERE: the ingest throttle was
+  // already dropping ~200K of them a week, after the tablet had built, sent
+  // and paid for every one. Same budget ingest allows, plus its aggregate.
+  const traceStream = useCallback((event, data = {}) => {
+    const fields = { ...traceFieldsRef.current, assessmentId: assessmentIdRef.current, ...data };
+    if (typeof logger.sampled === 'function') logger.sampled(event, fields, { maxPerMinute: 20, aggregate: true });
+    else logger.info(event, fields);
+  }, [logger]);
   const access = resolveExerciseRunAccess(intent, currentUser);
   const { challenge } = access;
   const runRequirement = challenge ? requirement : practiceRequirement;
@@ -722,7 +730,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             });
           }
         }
-        traceEvent('piano.exercise-observation', {
+        traceStream('piano.exercise-observation', {
           eventType: event.type,
           eventId: event.eventId ?? null,
           midi: event.midi ?? null,
@@ -768,7 +776,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     setPrePulseStopped(false);
     setPulseAnchor(null);
     setRuntime(next);
-  }, [buildAttempt, traceEvent]);
+  }, [buildAttempt, traceEvent, traceStream]);
 
   useEffect(installRuntime, [installRuntime]);
 
@@ -1497,7 +1505,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     // Listening: the child's keys are not a take and start nothing.
     if (demonstratingRef.current) return;
     const time = Date.now();
-    traceEvent('piano.exercise-midi-state', {
+    traceStream('piano.exercise-midi-state', {
       heldBefore: previousHeld,
       heldAfter: held,
       onsets,
@@ -1630,7 +1638,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       return;
     }
     for (const midi of graded) runtime.observe({ midi, time: onsetTime(midi), clock: 'date-now' });
-  }, [activeNotes, armingPitches, exitHeld, held, heldKey, learnCued, runtime, snapshot.cursor, snapshot.matcher, snapshot.mode, snapshot.status, startCountIn, traceEvent]);
+  }, [activeNotes, armingPitches, exitHeld, held, heldKey, learnCued, runtime, snapshot.cursor, snapshot.matcher, snapshot.mode, snapshot.status, startCountIn, traceEvent, traceStream]);
 
   useEffect(() => () => {
     // NOTHING TO TEAR DOWN IS NOT A TEARDOWN. This cleanup re-runs whenever
@@ -1703,7 +1711,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   useEffect(() => {
     if (lastVisualCursorRef.current === visualCursorSignature) return;
     lastVisualCursorRef.current = visualCursorSignature;
-    traceEvent('piano.exercise-visual-cursor', {
+    traceStream('piano.exercise-visual-cursor', {
       ...timeline,
       time: Date.now(),
       countInBeat,
@@ -1714,7 +1722,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       held,
       status: snapshot.status,
     });
-  }, [eventIndex, held, snapshot.status, traceEvent, visualCursor.index, visualCursor.reason, visualCursorSignature, countInBeat]);
+  }, [eventIndex, held, snapshot.status, traceEvent, traceStream, visualCursor.index, visualCursor.reason, visualCursorSignature, countInBeat]);
 
   const runPhase = snapshot.paused ? 'paused'
     : resuming ? 'resume-countdown'
@@ -2255,6 +2263,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
         <footer className="piano-exercise-run__keys">
           <PianoKeyboard
             activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={!fullKeyboardHints}
+            pulseTarget={!demo.active && keyboardHintPolicy === 'after-wrong' && lastWrong !== null}
             {...resolveBoardRange(keyboardConfig)}
           />
         </footer>

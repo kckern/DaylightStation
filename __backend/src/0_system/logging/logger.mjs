@@ -82,7 +82,8 @@ export function createLogger({ source = 'backend', app = 'default', context = {}
      *   level?: 'debug'|'info'|'warn'|'error' }
      */
     sampled(event, data = {}, options = {}) {
-      const { maxPerMinute = 20, aggregate = true, level = 'info' } = options;
+      // `aggregateOmit`: fields that mean nothing summed (a status code).
+      const { maxPerMinute = 20, aggregate = true, level = 'info', aggregateOmit = null } = options;
       const now = Date.now();
 
       let state = samplingState.get(event);
@@ -112,7 +113,7 @@ export function createLogger({ source = 'backend', app = 'default', context = {}
       // Over budget: accumulate for summary
       state.skipped++;
       if (aggregate) {
-        accumulateData(state.aggregated, data);
+        accumulateData(state.aggregated, data, aggregateOmit);
       }
     }
   };
@@ -122,9 +123,11 @@ export function createLogger({ source = 'backend', app = 'default', context = {}
  * Accumulate data for aggregation
  * @param {Object} aggregated - Accumulator object
  * @param {Object} data - New data to merge
+ * @param {string[]|null} [omit] - keys left out of the aggregate
  */
-function accumulateData(aggregated, data) {
+function accumulateData(aggregated, data, omit = null) {
   for (const [key, value] of Object.entries(data)) {
+    if (omit?.includes(key)) continue;
     if (typeof value === 'number') {
       aggregated[key] = (aggregated[key] || 0) + value;
     } else if (typeof value === 'string') {

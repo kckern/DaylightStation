@@ -6,7 +6,6 @@ import mediaLog from "../logging/mediaLog.js";
 import { useHotkey } from '@/lib/hooks/useHotkey.js';
 import { ANY_WINDOW_KEY } from '../menu/remoteKeys.js';
 import {
-  AIM_IDLE_MS,
   advanceAimLifetime,
   renewAimActivity,
   restoreAimState,
@@ -72,11 +71,8 @@ export function CastTargetProvider({ children }) {
 
   useEffect(() => {
     reconcileLifetime();
-    if (aim.targetIds.length === 0 || exemption === true) return undefined;
-    const remaining = Math.max(0, AIM_IDLE_MS - (Date.now() - aim.activityAt));
-    const timer = setTimeout(reconcileLifetime, remaining);
-    return () => clearTimeout(timer);
-  }, [aim.activityAt, aim.targetIds.length, exemption, reconcileLifetime]);
+    // No idle timer: the aim is sticky, so there is nothing to wait for.
+  }, [exemption, reconcileLifetime]);
 
   const renew = useCallback(() => {
     setAim((previous) => {
@@ -108,23 +104,34 @@ export function CastTargetProvider({ children }) {
       const targetIds = previous.targetIds.includes(id)
         ? previous.targetIds.filter((targetId) => targetId !== id)
         : [...previous.targetIds, id];
-      const next = renewAimActivity({ ...previous, targetIds }, { now: Date.now() });
+      const next = renewAimActivity({ ...previous, targetIds, here: false }, { now: Date.now() });
       mediaLog.aimActivity({ source: 'target-selection', targetIds });
+      return next;
+    });
+  }, []);
+
+  // `{ here: true }` with no ids = This device chosen on purpose (a film's ▶
+  // then plays here instead of following a learned screen or asking).
+  const setTargets = useCallback((ids, { here = false } = {}) => {
+    const targetIds = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && id))];
+    setAim((previous) => {
+      const next = renewAimActivity({ ...previous, targetIds, here: here === true && targetIds.length === 0, exemptionStartedAt: null }, { now: Date.now() });
+      mediaLog.aimActivity({ source: 'search-cycle', targetIds });
       return next;
     });
   }, []);
 
   const clearTargets = useCallback(() => {
     setAim((previous) => {
-      const next = renewAimActivity({ ...previous, targetIds: [], exemptionStartedAt: null }, { now: Date.now() });
+      const next = renewAimActivity({ ...previous, targetIds: [], here: false, exemptionStartedAt: null }, { now: Date.now() });
       mediaLog.aimActivity({ source: 'this-device', targetIds: [] });
       return next;
     });
   }, []);
 
   const value = useMemo(
-    () => ({ mode: aim.mode, targetIds: aim.targetIds, setMode, toggleTarget, clearTargets }),
-    [aim.mode, aim.targetIds, setMode, toggleTarget, clearTargets]
+    () => ({ mode: aim.mode, targetIds: aim.targetIds, here: aim.here === true, setMode, toggleTarget, setTargets, clearTargets }),
+    [aim.mode, aim.targetIds, aim.here, setMode, toggleTarget, setTargets, clearTargets]
   );
 
   return <CastTargetContext.Provider value={value}>{children}</CastTargetContext.Provider>;

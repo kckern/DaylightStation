@@ -27,6 +27,18 @@ const defaultLogger = createLogger({ source: 'http', app: 'middleware' });
  */
 const DEFAULT_MAX_PER_MINUTE = 30;
 
+/** User agents of test harnesses: headless Chromium/Firefox and Playwright. */
+const HARNESS_UA = /HeadlessChrome|Playwright|HeadlessFirefox/i;
+
+/**
+ * Successful polls go straight to the per-minute aggregate, with no lines of
+ * their own. The supervision bootstrap poll alone was 75% of the sample
+ * budget (222K of 295K a week), so the "sample" of successful traffic was
+ * mostly one poll. A failed poll is still logged in full.
+ */
+const POLL_PATHS = [/\/supervision\/bootstrap$/, /\/jobs\/claim$/];
+const isPoll = (fullPath) => POLL_PATHS.some((re) => re.test(fullPath));
+
 /**
  * Low-cardinality grouping for the aggregate.
  *
@@ -60,6 +72,10 @@ export function requestLoggerMiddleware(options = {}) {
 
   return (req, res, next) => {
     const startTime = Date.now();
+    // Where this middleware is mounted ('/api/v1'). By 'finish', a nested
+    // router has rewritten req.path to ITS relative path (`/bootstrap`, of
+    // which three routers have one), so the full path comes from originalUrl.
+    const mount = req.baseUrl || '';
     let recorded = false;
 
     const record = () => {
@@ -74,15 +90,19 @@ export function requestLoggerMiddleware(options = {}) {
       // saying it did not happen.
       const aborted = !res.writableEnded;
 
+      // Deliberately without the query string: session ids and tokens ride in
+      // query params and have no business here.
+      const fullPath = String(req.originalUrl || req.url || '/').split('?')[0];
+      const relPath = mount && fullPath.startsWith(mount) ? fullPath.slice(mount.length) || '/' : fullPath;
       const data = {
         method: req.method,
-        // Mount-relative, and deliberately without the query string: session
-        // ids and tokens ride in query params and have no business here.
-        path: safePath(req.path),
-        route: routeGroup(req.path),
+        path: safePath(fullPath),
+        // Grouped on the path below the mount, so the groups stay `/supervision/bootstrap`,
+        // not all `/api/v1`.
+        route: routeGroup(relPath),
         status: res.statusCode,
-        // Read THIS in an aggregate, not `status` — the sampler sums numbers,
-        // so an aggregated `status` is a sum of status codes and means nothing.
+        // Read THIS in an aggregate: the sampler sums numbers, so `status` is
+        // left out of the aggregate (a sum of status codes means nothing).
         statusClass: `${Math.floor(res.statusCode / 100)}xx`,
         durationMs: Date.now() - startTime,
         // null, not absent: "the client sent no User-Agent" is a fact, and a
@@ -104,6 +124,9 @@ export function requestLoggerMiddleware(options = {}) {
         //                request was NOT anonymous, we simply did not look
         deviceIdSource: req.deviceIdSource ?? 'unresolved',
         aborted,
+        // A test harness (headless browser, Playwright) rather than a screen or a
+        // person; present only when true, so a query can drop them.
+        ...(HARNESS_UA.test(req.headers['user-agent'] || '') ? { harness: true } : {}),
       };
 
       // Failures skip the budget entirely. A 500 storm sampled away is exactly
@@ -111,8 +134,10 @@ export function requestLoggerMiddleware(options = {}) {
       // counts as one: hundreds of them is the storm.
       if (res.statusCode >= 400 || aborted) {
         logger.warn('http.response', data);
+      } else if (isPoll(fullPath)) {
+        logger.sampled('http.response.poll', data, { maxPerMinute: 0, aggregateOmit: ['status'] });
       } else {
-        logger.sampled('http.response', data, { maxPerMinute });
+        logger.sampled('http.response', data, { maxPerMinute, aggregateOmit: ['status'] });
       }
     };
 

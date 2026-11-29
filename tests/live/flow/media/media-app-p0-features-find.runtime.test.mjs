@@ -5,6 +5,8 @@ import path from 'node:path';
 import { markFirstUseDone } from './lib/firstUse.mjs';
 import { resetHouseholdAt } from './lib/household.mjs';
 import { isPhone } from './lib/mediaDriver.mjs';
+import { aimAt, aimHere } from './lib/aim.mjs';
+import { playResult } from './lib/search.mjs';
 
 // Finding and starting things (P0 features), against the acceptance server's
 // seeded household, its virtual receiver (a REAL mounted screen page) and the
@@ -77,16 +79,15 @@ async function typeSearch(page, text) {
 
 /** Aim at the virtual receiver from the desktop header chip. */
 async function aimAtReceiver(page) {
-  await page.getByTestId('cast-target-chip').click();
-  await page.getByTestId(`cast-target-checkbox-${DEVICE}`).check();
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('cast-popover')).toBeHidden();
+  await aimAt(page, DEVICE);
 }
 
 for (const [size, viewport] of Object.entries(VIEWPORTS)) {
   test(`[FIND.8b/AC2] ${size}: a collection result's inline play reads Continue S1E… when one is under way, Play otherwise`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openMedia(page);
+    // This device, chosen on purpose (a fresh browser's ▶ would ask where).
+    await aimHere(page);
     // The seeded household finished Hospital: Bluey's next episode is Keepy Uppy.
     await typeSearch(page, 'Bluey');
     const bluey = page.getByTestId(`result-play-all-${BLUEY}`);
@@ -127,17 +128,30 @@ for (const { kind, query, id, title } of [
   await expect(page.getByTestId(`result-action-playOn-${id}`)).toHaveText('Show on…');
   await page.keyboard.press('Escape');
   // Tap: it shows on THIS device even though the receiver is aimed.
+  // (Esc closed the list with the menu: click into the box to bring it back.)
+  await search.click({ position: { x: 48, y: 12 } });
   await search.fill(query);
+  // A photo or camera is shown, not watched: the tap itself shows it here.
   await page.getByTestId(`combobox-option-${id}`).click();
   await expect(page.getByTestId('mini-player-open-nowplaying')).toContainText(title, { timeout: 60000 });
   expect(loads, 'a photo tap is not sent to the aimed screen').toHaveLength(0);
   expect((await state(request))?.currentItem?.contentId ?? null).not.toBe(id);
 
   // Show on… : the picker is named for showing, and the screen shows it.
+  // (Retype: the box kept these words, so the same words would not search again.)
+  await search.click({ position: { x: 48, y: 12 } });
+  await search.fill('');
+  // The list still shows the kept results while the retyped words wait out
+  // the debounce; their new results re-render the rows and close a menu
+  // opened on the old ones. Open it once the new search has answered.
+  const searched = page.waitForResponse((r) => r.url().includes('/search/stream') && r.url().includes(encodeURIComponent(query)));
   await search.fill(query);
+  const answered = await searched;
+  await Promise.race([answered.finished(), page.waitForTimeout(10000)]);
+  await expect(page.getByTestId(`result-more-${id}`)).toBeVisible();
   await page.getByTestId(`result-more-${id}`).click();
   await page.getByTestId(`result-action-playOn-${id}`).click();
-  await expect(page.getByText('Show on…', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/^Show (.+ )?on…$/).first()).toBeVisible();
   await page.screenshot({ path: path.join(EVIDENCE, `find-show-on-${kind.replace(' ', '-')}-laptop.png`) });
   // A still photo on this device is not "playing" here, so there is nothing to keep or stop: the tap on a screen sends it.
   await expect(page.getByTestId('picker-mode-fork')).toHaveCount(0);

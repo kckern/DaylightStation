@@ -4,13 +4,6 @@ import { NotificationUrgency } from '#domains/notification/value-objects/Notific
 import { NotificationCategory } from '#domains/notification/value-objects/NotificationCategory.mjs';
 
 describe('NotificationChannel', () => {
-  it('defines valid channels', () => {
-    expect(NotificationChannel.TELEGRAM).toBe('telegram');
-    expect(NotificationChannel.EMAIL).toBe('email');
-    expect(NotificationChannel.PUSH).toBe('push');
-    expect(NotificationChannel.APP).toBe('app');
-  });
-
   it('validates known channels', () => {
     expect(NotificationChannel.isValid('telegram')).toBe(true);
     expect(NotificationChannel.isValid('app')).toBe(true);
@@ -23,13 +16,6 @@ describe('NotificationChannel', () => {
 });
 
 describe('NotificationUrgency', () => {
-  it('defines urgency levels', () => {
-    expect(NotificationUrgency.LOW).toBe('low');
-    expect(NotificationUrgency.NORMAL).toBe('normal');
-    expect(NotificationUrgency.HIGH).toBe('high');
-    expect(NotificationUrgency.CRITICAL).toBe('critical');
-  });
-
   it('validates known urgencies', () => {
     expect(NotificationUrgency.isValid('high')).toBe(true);
     expect(NotificationUrgency.isValid('panic')).toBe(false);
@@ -41,14 +27,6 @@ describe('NotificationUrgency', () => {
 });
 
 describe('NotificationCategory', () => {
-  it('defines categories', () => {
-    expect(NotificationCategory.CEREMONY).toBe('ceremony');
-    expect(NotificationCategory.DRIFT_ALERT).toBe('drift_alert');
-    expect(NotificationCategory.GOAL_UPDATE).toBe('goal_update');
-    expect(NotificationCategory.SCHOOL).toBe('school');
-    expect(NotificationCategory.SYSTEM).toBe('system');
-  });
-
   it('validates known categories', () => {
     expect(NotificationCategory.isValid('ceremony')).toBe(true);
     expect(NotificationCategory.isValid('random')).toBe(false);

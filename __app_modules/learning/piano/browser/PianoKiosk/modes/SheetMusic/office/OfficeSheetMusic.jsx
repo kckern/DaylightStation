@@ -15,7 +15,7 @@ import KeyboardOnlyContext from './KeyboardOnlyContext.js';
 import OfficeMidiProvider from './OfficeMidiProvider.jsx';
 import OfficePiecePicker from './OfficePiecePicker.jsx';
 import OfficeMenu from './OfficeMenu.jsx';
-import { menuChoices } from './officeMenu.js';
+import { menuChoices, menuHold } from './officeMenu.js';
 import useEdgeHold from './useEdgeHold.js';
 import { musicClaim } from './OfficeMidiProvider.jsx';
 import HoldRing from '../../../../game-platform/launcher/HoldRing.jsx';
@@ -229,12 +229,18 @@ export default function OfficeSheetMusic({
     return menuChoices({ inDrill, paused: takeHeld, actions });
   }, [inDrill, takeHeld, drillAction]);
 
+  // Shut: the hold opens the menu. Open: the hold leaves Sheet Music (officeMenu.js menuHold).
+  const hold = menuHold({ menuOpen });
   const toggleMenu = useCallback(() => {
-    setMenuOpen((open) => {
-      logger.info(open ? 'office-sheet-music.menu-closed' : 'office-sheet-music.menu-opened', { scoreId, by: 'hold' });
-      return !open;
-    });
-  }, [logger, scoreId]);
+    if (hold.action === 'leave') {
+      logger.info('office-sheet-music.menu-hold-leave', { scoreId, by: 'hold' });
+      setMenuOpen(false);
+      onDeactivate?.('menu-hold');
+      return;
+    }
+    logger.info('office-sheet-music.menu-opened', { scoreId, by: 'hold' });
+    setMenuOpen(true);
+  }, [hold.action, logger, scoreId, onDeactivate]);
   const { holding } = useEdgeHold({ activeNotes, low: edges[0], high: edges[1], onHold: toggleMenu });
   const onMenuChoice = useCallback((id) => {
     logger.info('office-sheet-music.menu-choice', { choice: id, scoreId });
@@ -263,7 +269,7 @@ export default function OfficeSheetMusic({
     <>
       <OfficeMenu open={menuOpen} choices={choices} activeNotes={activeNotes} onSelect={onMenuChoice} mapRef={inDrill ? setMenuMapEl : null}
         subtitle={takeHeld ? 'Your take is paused.' : inDrill ? null : 'Close goes back to the list; Leave ends Sheet Music.'} />
-      {holding && <HoldRing holdMs={2000} label={menuOpen ? 'HOLD TO CLOSE' : 'HOLD FOR THE MENU'} />}
+      {holding && <HoldRing holdMs={2000} label={hold.ring} />}
     </>
   );
 

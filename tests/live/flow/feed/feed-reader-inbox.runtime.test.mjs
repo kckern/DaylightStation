@@ -116,10 +116,7 @@ test.describe('Feed Reader – inbox UI', () => {
 
     // Find an unread article by index (live locator would shift after class change)
     const unreadRows = page.locator('.article-row.unread');
-    if (await unreadRows.count() === 0) {
-      console.log('No unread articles to test — all already read');
-      return;
-    }
+    expect(await unreadRows.count(), 'No unread articles in the reader: this test needs at least one unread article').toBeGreaterThan(0);
 
     // Capture the index of the first unread row among all article rows
     const allRows = page.locator('.article-row');
@@ -216,8 +213,8 @@ test.describe('Feed Reader – inbox UI', () => {
 
     // Wait for filtered stream to load
     await streamRequest;
-    // Allow re-render
-    await page.waitForTimeout(500);
+    // Wait for the filtered rows to render
+    await expect(page.locator('.article-row').first()).toBeVisible({ timeout: 10000 });
 
     const filteredArticles = await page.locator('.article-row').count();
     console.log(`Articles after filter: ${filteredArticles}`);
@@ -234,11 +231,11 @@ test.describe('Feed Reader – inbox UI', () => {
     await firstFeed.click();
     await expect(firstFeed).not.toHaveClass(/active/);
     await stream2;
-    await page.waitForTimeout(500);
 
-    const resetArticles = await page.locator('.article-row').count();
-    console.log(`Articles after deselect: ${resetArticles}`);
-    expect(resetArticles, 'Should return to full article list').toBe(totalArticles);
+    await expect.poll(() => page.locator('.article-row').count(), {
+      timeout: 10000,
+      message: 'Should return to full article list',
+    }).toBe(totalArticles);
   });
 
   test('day-based batching returns manageable number of day groups', async ({ page }) => {
@@ -269,48 +266,25 @@ test.describe('Feed Reader – inbox UI', () => {
     console.log(`Initial: ${initialDays} days, ${initialArticles} articles`);
 
     // Check for sentinel (infinite scroll trigger)
+    // Reader.jsx renders the sentinel only while the feed has a continuation.
     const sentinel = page.locator('.reader-sentinel');
-    if (await sentinel.count() === 0) {
-      console.log('No sentinel — all articles fit in one batch');
-      return;
-    }
+    expect(await sentinel.count(), 'No .reader-sentinel: the feed fits in one batch, so infinite scroll cannot be exercised').toBeGreaterThan(0);
 
     // Scroll the inbox container to bring sentinel into viewport
     const inbox = page.locator('.reader-inbox');
     await inbox.evaluate(el => el.scrollTo(0, el.scrollHeight));
 
-    // Wait for more articles to load OR sentinel to disappear (feed exhausted)
-    let loaded = false;
-    try {
-      await expect(async () => {
-        const newCount = await page.locator('.article-row').count();
-        expect(newCount, 'More articles should load').toBeGreaterThan(initialArticles);
-      }).toPass({ timeout: 15000 });
-      loaded = true;
-    } catch {
-      // Feed may be too small for a second batch
-      const sentinelGone = await sentinel.count() === 0;
-      if (sentinelGone) {
-        console.log('Feed exhausted — no more articles to load');
-        return;
-      }
-      // Sentinel exists but nothing loaded — try scrolling again
+    // A continuation exists, so scrolling to the sentinel must load more articles.
+    // Re-scroll on each attempt in case the first scroll landed before layout settled.
+    await expect(async () => {
       await inbox.evaluate(el => el.scrollTo(0, el.scrollHeight));
-      await page.waitForTimeout(3000);
-      const retryCount = await page.locator('.article-row').count();
-      if (retryCount === initialArticles) {
-        console.log(`Feed has only ${initialArticles} articles — no second batch available`);
-        return;
-      }
-      loaded = true;
-    }
+      const newCount = await page.locator('.article-row').count();
+      expect(newCount, 'More articles should load').toBeGreaterThan(initialArticles);
+    }).toPass({ timeout: 20000 });
 
-    if (loaded) {
-      const finalDays = await page.locator('.reader-day-header').count();
-      const finalArticles = await page.locator('.article-row').count();
-      console.log(`After scroll: ${finalDays} days, ${finalArticles} articles`);
-      expect(finalArticles, 'More articles loaded').toBeGreaterThan(initialArticles);
-    }
+    const finalDays = await page.locator('.reader-day-header').count();
+    const finalArticles = await page.locator('.article-row').count();
+    console.log(`After scroll: ${finalDays} days, ${finalArticles} articles`);
   });
 
 });

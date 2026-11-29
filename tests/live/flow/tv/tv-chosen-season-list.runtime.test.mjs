@@ -8,6 +8,41 @@ import { BACKEND_URL } from '#fixtures/runtime/urls.mjs';
 
 const BASE_URL = BACKEND_URL;
 
+/** Index of the highlighted `.menu-item`, or -1. */
+async function getActiveIndex(page) {
+  return page.evaluate(() => {
+    const items = [...document.querySelectorAll('.menu-item')];
+    return items.findIndex(el => el.classList.contains('active'));
+  });
+}
+
+/** Arrow-key to `index` in a `columns`-wide grid, waiting for the highlight to move on each press. */
+async function navigateGridTo(page, index, columns = 5) {
+  expect(await getActiveIndex(page), 'Menu did not open on its first item').toBe(0);
+  const row = Math.floor(index / columns);
+  const col = index % columns;
+  for (let i = 0; i < row; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe((i + 1) * columns);
+  }
+  for (let i = 0; i < col; i++) {
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => getActiveIndex(page), { timeout: 2000 }).toBe(row * columns + i + 1);
+  }
+}
+
+async function getMenuTitle(page) {
+  return page.evaluate(() => document.querySelector('.menu-header h2')?.textContent?.trim() || null);
+}
+
+/** After Enter, wait until a video appears or the menu header changes (a submenu opened). */
+async function waitForSelectionResult(page, titleBefore) {
+  await expect.poll(async () => {
+    if (await page.locator('video').count() > 0) return true;
+    return (await getMenuTitle(page)) !== titleBefore;
+  }, { timeout: 10000, message: `Enter did nothing: no video and the menu stayed on "${titleBefore}"` }).toBe(true);
+}
+
 test.describe('The Chosen Season List', () => {
 
   test('API returns list action for Chosen (not play)', async ({ request }) => {
@@ -40,7 +75,8 @@ test.describe('The Chosen Season List', () => {
 
     try {
       await page.goto(`${BASE_URL}/tv`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await page.waitForTimeout(2000);
+      await page.waitForSelector('.menu-item', { timeout: 10000 });
+      await expect(page.locator('.menu-item.active')).toHaveCount(1, { timeout: 5000 });
 
       // Find Chosen in menu
       const menuItems = await page.locator('.menu-item').all();
@@ -54,31 +90,18 @@ test.describe('The Chosen Season List', () => {
         }
       }
 
-      if (chosenIndex === -1) {
-        console.log('Chosen not found in menu, skipping');
-        test.skip();
-        return;
-      }
+      expect(chosenIndex, 'Chosen is not among the first 50 TV menu items: add it to the TV menu config').not.toBe(-1);
 
       console.log(`Found Chosen at index ${chosenIndex}`);
 
       // Navigate to Chosen
-      const columns = 5;
-      const row = Math.floor(chosenIndex / columns);
-      const col = chosenIndex % columns;
-
-      for (let i = 0; i < row; i++) {
-        await page.keyboard.press('ArrowDown');
-        await page.waitForTimeout(100);
-      }
-      for (let i = 0; i < col; i++) {
-        await page.keyboard.press('ArrowRight');
-        await page.waitForTimeout(100);
-      }
+      await navigateGridTo(page, chosenIndex, 5);
+      await expect(page.locator('.menu-item.active h3')).toHaveText(/^\s*Chosen\s*$/);
 
       // Select Chosen
+      const rootTitle = await getMenuTitle(page);
       await page.keyboard.press('Enter');
-      await page.waitForTimeout(3000);
+      await waitForSelectionResult(page, rootTitle);
 
       // Check result - should have season/episode items, NOT Player
       const submenuItems = await page.locator('.menu-item').count();
@@ -93,11 +116,8 @@ test.describe('The Chosen Season List', () => {
       // Should have submenu items (seasons or episodes)
       expect(submenuItems).toBeGreaterThan(0);
 
-      // Should NOT have video playing immediately
-      // (Some delay is expected for loading, but we shouldn't see video right away)
-      if (videoCount > 0) {
-        console.log('WARNING: Video element found - may be playing instead of showing list');
-      }
+      // Should NOT have gone to the Player
+      expect(videoCount, 'Chosen opened the Player instead of its season/episode list').toBe(0);
 
       console.log('[PASS] Chosen opened season/episode list');
 

@@ -1,0 +1,5 @@
+// Copy to Config.mc (gitignored) and fill in for your LAN; see README.md.
+module Config {
+    const HOST = "http://<backend-host>:<port>";
+    const DEVICE_ID = "<screen-device-id>";
+}

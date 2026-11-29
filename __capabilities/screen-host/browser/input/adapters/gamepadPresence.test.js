@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import {afterEach,beforeEach,it,expect,vi} from 'vitest';
 import {acquireGamepadInputHost,gamepadPresence} from './GamepadAdapter.js';
 let time,handle,pads,read;

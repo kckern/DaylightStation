@@ -93,12 +93,23 @@ async function getMusicPlayerDimensions(page) {
  * Helper: Click the Next button on the music player
  */
 async function advanceSong(page) {
-  const nextButton = page.locator('.fitness-music-player-container .next-button, .control-button.next-button');
-  if (await nextButton.isVisible({ timeout: 2000 })) {
+  const nextButton = page.locator('.fitness-music-player-container .next-button, .control-button.next-button').first();
+  // isVisible() does not wait; probe with a bounded wait instead
+  const visible = await nextButton.waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false);
+  if (visible) {
     await nextButton.click();
     return true;
   }
   return false;
+}
+
+/**
+ * Helper: bounded probe for the music player container (isVisible() does not wait)
+ */
+async function waitForMusicPlayer(page, timeout) {
+  return page.locator('.fitness-music-player-container').first()
+    .waitFor({ state: 'visible', timeout })
+    .then(() => true, () => false);
 }
 
 /**
@@ -111,6 +122,7 @@ async function monitorWidthStability(page, durationMs = 1000, intervalMs = 50) {
   while (Date.now() - startTime < durationMs) {
     const dims = await getMusicPlayerDimensions(page);
     samples.push(dims);
+    // deliberate: sampling interval of a measured-duration width sample
     await page.waitForTimeout(intervalMs);
   }
 
@@ -262,7 +274,7 @@ test.describe.serial('Music Player Width Stability', () => {
     console.log('\n🏃 HURDLE 3: Enabling music player...');
 
     // Check if music player already exists
-    let musicPlayerExists = await page.locator('.fitness-music-player-container').isVisible({ timeout: 2000 }).catch(() => false);
+    let musicPlayerExists = await waitForMusicPlayer(page, 2000);
 
     if (musicPlayerExists) {
       console.log('   Music player already visible');
@@ -274,40 +286,40 @@ test.describe.serial('Music Player Width Stability', () => {
       if (await musicToggle.isVisible({ timeout: 2000 }).catch(() => false)) {
         console.log('   Found music toggle, clicking...');
         await musicToggle.click();
-        await page.waitForTimeout(2000);
+        musicPlayerExists = await waitForMusicPlayer(page, 5000);
       }
 
       // Method 2: Try to set via URL parameter
       // The app supports ?music=on but it may not be wired up
       const currentUrl = page.url();
-      if (!currentUrl.includes('music=')) {
+      if (!musicPlayerExists && !currentUrl.includes('music=')) {
         console.log('   Trying URL parameter approach...');
         await page.goto(`${currentUrl}${currentUrl.includes('?') ? '&' : '?'}music=on`, { waitUntil: 'domcontentloaded' });
-        await page.waitForTimeout(3000);
+        musicPlayerExists = await waitForMusicPlayer(page, 10000);
       }
 
       // Method 3: Use evaluate to directly modify React state
-      console.log('   Attempting direct context manipulation...');
-      await page.evaluate((playlistId) => {
-        // Dispatch event that FitnessContext might listen to
-        window.__FORCE_MUSIC_ENABLED__ = true;
-        window.__FORCE_PLAYLIST_ID__ = playlistId;
+      if (!musicPlayerExists) {
+        console.log('   Attempting direct context manipulation...');
+        await page.evaluate((playlistId) => {
+          // Dispatch event that FitnessContext might listen to
+          window.__FORCE_MUSIC_ENABLED__ = true;
+          window.__FORCE_PLAYLIST_ID__ = playlistId;
 
-        // Try localStorage approach
-        localStorage.setItem('fitness-music-enabled', 'true');
-        localStorage.setItem('fitness-playlist-id', String(playlistId));
+          // Try localStorage approach
+          localStorage.setItem('fitness-music-enabled', 'true');
+          localStorage.setItem('fitness-playlist-id', String(playlistId));
 
-        // Force a re-render by dispatching storage event
-        window.dispatchEvent(new StorageEvent('storage', {
-          key: 'fitness-music-enabled',
-          newValue: 'true'
-        }));
-      }, DEFAULT_PLAYLIST_ID);
+          // Force a re-render by dispatching storage event
+          window.dispatchEvent(new StorageEvent('storage', {
+            key: 'fitness-music-enabled',
+            newValue: 'true'
+          }));
+        }, DEFAULT_PLAYLIST_ID);
 
-      await page.waitForTimeout(3000);
-
-      // Check again
-      musicPlayerExists = await page.locator('.fitness-music-player-container').isVisible({ timeout: 5000 }).catch(() => false);
+        // Check again
+        musicPlayerExists = await waitForMusicPlayer(page, 8000);
+      }
     }
 
     // If still not visible, check what's in the sidebar
@@ -325,12 +337,9 @@ test.describe.serial('Music Player Width Stability', () => {
         };
       });
       console.log('   Sidebar state:', JSON.stringify(sidebarInfo, null, 2));
-
-      // Skip remaining tests if music player cannot be enabled
-      test.skip(!musicPlayerExists, 'Music player could not be enabled - video may not have NoMusic label');
     }
 
-    expect(musicPlayerExists, 'Music player should be visible').toBe(true);
+    expect(musicPlayerExists, 'Music player could not be enabled - the chosen video may not have the NoMusic label').toBe(true);
     console.log('✅ HURDLE 3 PASSED: Music player enabled\n');
   });
 
@@ -345,7 +354,9 @@ test.describe.serial('Music Player Width Stability', () => {
       const title = document.querySelector('.track-title');
       const text = title?.textContent?.trim();
       return text && text !== 'No track playing' && text !== 'Loading...';
-    }, { timeout: 15000 }).catch(() => null);
+      // timeout is the THIRD arg: as the second it became the page-function arg and the wait was unbounded.
+      // The probe may time out; the hasTrack assertion below reports it.
+    }, undefined, { timeout: 15000 }).catch(() => null);
 
     // Get baseline dimensions
     baselineDimensions = await getMusicPlayerDimensions(page);
@@ -380,10 +391,7 @@ test.describe.serial('Music Player Width Stability', () => {
 
       // Advance the song
       const advanced = await advanceSong(page);
-      if (!advanced) {
-        console.log('   ⚠️ Could not click next button');
-        continue;
-      }
+      expect(advanced, `song advance ${i + 1}: the music player's next button was not visible`).toBe(true);
 
       // Monitor width stability immediately after advance
       console.log('   Monitoring for width fluctuations...');
@@ -416,7 +424,7 @@ test.describe.serial('Music Player Width Stability', () => {
         stable: analysis.stable
       });
 
-      // Small delay before next advance
+      // deliberate: pacing between song advances (the post-advance window was already sampled)
       await page.waitForTimeout(500);
     }
 

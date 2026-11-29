@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // Tier 2, Task 2.2 — the header actually goes on the wire.
 //
 // `lib/api.mjs` sent only Content-Type and Authorization, so nothing in a

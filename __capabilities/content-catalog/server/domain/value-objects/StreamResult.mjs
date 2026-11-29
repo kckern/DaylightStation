@@ -10,7 +10,7 @@ import { isStreamFormat } from "./StreamFormat.mjs";
  * Normalized output of any IStreamResolver. Immutable.
  */
 export class StreamResult {
-  constructor({ format, mediaUrl, title = null, poster = null, duration = null, headers = null }) {
+  constructor({ format, mediaUrl, title = null, poster = null, duration = null, headers = null, isLive = false }) {
     if (!isStreamFormat(format)) {
       throw new ValidationError(`Invalid stream format: ${format}`, { field: 'format' });
     }
@@ -23,6 +23,8 @@ export class StreamResult {
     this.poster = poster;
     this.duration = duration;
     this.headers = headers;
+    // A live stream has no end (no timeline, no seek, no speed).
+    this.isLive = isLive === true;
     Object.freeze(this);
   }
 }

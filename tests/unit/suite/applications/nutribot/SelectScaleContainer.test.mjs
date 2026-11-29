@@ -1,8 +1,8 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SelectScaleContainer } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/SelectScaleContainer.mjs";
 import { normalizeScaleNutribotConfig } from '../../../../../__app_modules/wellness/health/server/scale-config.mjs';
 
-const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 function makeLog(grams) {
   return { id: 'log1', userId: 'kckern', status: 'pending',
@@ -14,13 +14,13 @@ function makeLog(grams) {
 describe('SelectScaleContainer', () => {
   let messaging, foodLogStore, stateStore, useCase, savedLog;
   beforeEach(() => {
-    messaging = { updateMessage: jest.fn().mockResolvedValue({}) };
+    messaging = { updateMessage: vi.fn().mockResolvedValue({}) };
     savedLog = null;
     foodLogStore = {
-      findByUuid: jest.fn().mockResolvedValue(makeLog(480)),
-      save: jest.fn().mockImplementation((l) => { savedLog = l; return Promise.resolve(); }),
+      findByUuid: vi.fn().mockResolvedValue(makeLog(480)),
+      save: vi.fn().mockImplementation((l) => { savedLog = l; return Promise.resolve(); }),
     };
-    stateStore = { set: jest.fn().mockResolvedValue({}) };
+    stateStore = { set: vi.fn().mockResolvedValue({}) };
     useCase = new SelectScaleContainer({
       messagingGateway: messaging, foodLogStore, conversationStateStore: stateStore,
       scaleConfig: normalizeScaleNutribotConfig({}), logger,
@@ -51,7 +51,7 @@ describe('SelectScaleContainer', () => {
   });
 
   it('guards against a container heavier than the reading', async () => {
-    foodLogStore.findByUuid = jest.fn().mockResolvedValue(makeLog(200));
+    foodLogStore.findByUuid = vi.fn().mockResolvedValue(makeLog(200));
     const res = await useCase.execute({
       userId: 'kckern', conversationId: 'telegram:b1_c2', logUuid: 'log1',
       containerId: 'mug', messageId: '900', responseContext: messaging, // mug=350 > 200

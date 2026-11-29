@@ -4,6 +4,7 @@ import { streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
 import { sendPlaceholderSvg } from '#system/proxy/placeholders.mjs';
 import { splatPath } from '#api/utils/wildcard.mjs';
 import { parseStreamParams } from '#shared-contracts/media/playerFeatures.mjs';
+import { parseSidecarParams } from '#shared-contracts/media/subtitles.mjs';
 import { normalizePlaybackQuality } from '#shared-contracts/media/playbackQuality.mjs';
 
 const LONG_CACHE = 'public, max-age=31536000';
@@ -38,6 +39,12 @@ export function createProxyPassthroughHandlers(proxyService) {
     plexLive: bind('plex-live'),
     plexLiveArt: bind('plex-live-art'),
     immich: bind('immich'),
+    // Additional Immich servers, keyed by service name (e.g. a family archive).
+    immichInstances: Object.fromEntries(
+      (proxyService?.getServices?.() || [])
+        .filter((name) => name !== 'immich' && proxyService.getAdapter?.(name)?.kind === 'immich')
+        .map((name) => [name, bind(name)])
+    ),
     reddit: bind('reddit'),
     komga: bind('komga'),
     audiobookshelf: bind('audiobookshelf'),
@@ -50,6 +57,7 @@ export function createProxyRouter(config = {}) {
   const {
     proxyMediaService,
     mintPlaybackStream,
+    getSubtitleSidecar = null,
     compositeHeroService,
     remoteThumbnailService = null,
     dynamicStreamService,
@@ -246,6 +254,13 @@ export function createProxyRouter(config = {}) {
       return res.status(404).json({ error: 'Plex adapter not configured' });
     }
     if (result.kind === 'not_found') {
+      // A failure reaching Plex (its metadata could not be fetched) is not "this item
+      // does not exist": say try again, so a downloader or player retries rather than
+      // marking the track gone from the library.
+      if (result.reason === 'transient') {
+        res.set('Retry-After', '10');
+        return res.status(503).json({ error: 'Media server did not answer', ratingKey, reason: 'transient', retryable: true });
+      }
       return res.status(404).json({
         error: 'Could not generate stream URL',
         ratingKey,
@@ -253,6 +268,32 @@ export function createProxyRouter(config = {}) {
       });
     }
     return res.redirect(result.url);
+  }));
+
+  // A text subtitle stream as WebVTT (sidecar), drawn by the Player over the
+  // picture: choosing it never re-mints or burns. Image subtitles answer 415
+  // (they can only be burned). Auth to the media server stays server-side.
+  router.get('/plex/subtitles/:ratingKey/:streamId', asyncHandler(async (req, res) => {
+    const ids = parseSidecarParams(req.params);
+    if (!ids) return res.status(400).json({ error: 'ratingKey and streamId must be numeric ids' });
+    if (!getSubtitleSidecar) return res.status(404).json({ error: 'Subtitle sidecar not configured' });
+    const result = await getSubtitleSidecar.execute(ids);
+    if (result.kind === 'found') {
+      res.set({
+        'Content-Type': 'text/vtt; charset=utf-8',
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+      });
+      return res.send(result.vtt);
+    }
+    if (result.kind === 'unsupported') return res.status(415).json({ error: 'Image subtitle: burn only', ...ids, reason: result.reason });
+    if (result.kind === 'unconfigured') return res.status(404).json({ error: 'Plex adapter not configured' });
+    if (result.kind === 'transient') {
+      res.set('Retry-After', '10');
+      return res.status(503).json({ error: 'Media server did not answer', ...ids, reason: result.reason, retryable: true });
+    }
+    return res.status(404).json({ error: 'Subtitle not found', ...ids, reason: result.reason ?? null });
   }));
 
   router.get('/local-content/stream/:type/*splat', asyncHandler(async (req, res) => {
@@ -292,6 +333,9 @@ export function createProxyRouter(config = {}) {
     passthroughHandlers.immich,
     'Immich proxy not configured (ProxyService required)',
   ));
+  for (const [name, handler] of Object.entries(passthroughHandlers.immichInstances || {})) {
+    router.use(`/${name}`, requiredPassthrough(handler, `Immich proxy "${name}" not configured`));
+  }
   router.use('/reddit', placeholderPassthrough(passthroughHandlers.reddit, 'reddit'));
 
   router.get('/komga/composite/:bookId/:page', asyncHandler(async (req, res) => {

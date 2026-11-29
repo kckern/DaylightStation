@@ -85,29 +85,19 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, `${source}:test`);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 20000);
-        } catch {
-          // Timeout acceptable for sources that may be slow or unconfigured
-          console.log(`${source}:test timed out (acceptable)`);
-        }
+        await ComboboxActions.waitForStreamComplete(page, 20000); // a stream that never completes is a failure
 
-        // Get count safely (page may have closed on timeout)
         let count = 0;
-        try {
-          const options = ComboboxLocators.options(page);
-          count = await options.count();
-          console.log(`${source}:test returned ${count} results`);
+        const options = ComboboxLocators.options(page);
+        count = await options.count();
+        console.log(`${source}:test returned ${count} results`);
 
-          // If results exist, verify they come from expected source
-          if (count > 0) {
-            const firstOption = options.first();
-            const badge = ComboboxLocators.optionBadge(firstOption);
-            const badgeText = await badge.textContent().catch(() => '');
-            console.log(`  First result badge: "${badgeText}"`);
-          }
-        } catch {
-          console.log(`${source}:test - could not get count (page closed)`);
+        // If results exist, verify they come from expected source
+        if (count > 0) {
+          const firstOption = options.first();
+          const badge = ComboboxLocators.optionBadge(firstOption);
+          const badgeText = await badge.textContent().catch(() => '');
+          console.log(`  First result badge: "${badgeText}"`);
         }
       });
     }
@@ -123,11 +113,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, `${category}:family`);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 20000);
-        } catch {
-          // Timeout acceptable
-        }
+        await ComboboxActions.waitForStreamComplete(page, 20000); // a stream that never completes is a failure
 
         const options = ComboboxLocators.options(page);
         const count = await options.count();
@@ -154,20 +140,11 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
             await ComboboxActions.open(page);
             await ComboboxActions.search(page, `${alias}:${keyword}`);
 
-            try {
-              await ComboboxActions.waitForStreamComplete(page, 15000);
-            } catch {
-              // Timeout acceptable for slow aliases
-              console.log(`${alias}:${keyword} timed out (acceptable)`);
-            }
+            await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
-            try {
-              const options = ComboboxLocators.options(page);
-              const count = await options.count();
-              console.log(`${alias}:${keyword} → ${count} results`);
-            } catch {
-              console.log(`${alias}:${keyword} - could not get count`);
-            }
+            const options = ComboboxLocators.options(page);
+            const count = await options.count();
+            console.log(`${alias}:${keyword} → ${count} results`);
           });
         }
       });
@@ -184,11 +161,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, keyword);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 15000);
-        } catch {
-          // Timeout acceptable
-        }
+        await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
         const options = ComboboxLocators.options(page);
         const count = await options.count();
@@ -210,19 +183,11 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, `music:${keyword}`);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 15000);
-        } catch {
-          console.log(`music:"${keyword}" timed out (acceptable)`);
-        }
+        await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
-        try {
-          const options = ComboboxLocators.options(page);
-          const count = await options.count();
-          console.log(`music:"${keyword}" → ${count} results`);
-        } catch {
-          console.log(`music:"${keyword}" - could not get count`);
-        }
+        const options = ComboboxLocators.options(page);
+        const count = await options.count();
+        console.log(`music:"${keyword}" → ${count} results`);
 
         // Test passes if no crash occurred
       });
@@ -247,11 +212,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, `${prefix}:${keyword}`);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 15000);
-        } catch {
-          // Timeout acceptable
-        }
+        await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
         const options = ComboboxLocators.options(page);
         const count = await options.count();
@@ -318,11 +279,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, `music:${keyword}`);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 15000);
-        } catch {
-          // Continue
-        }
+        await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
         const options = ComboboxLocators.options(page);
         const count = await options.count();
@@ -350,11 +307,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
       await ComboboxActions.open(page);
       await ComboboxActions.search(page, 'video:action');
 
-      try {
-        await ComboboxActions.waitForStreamComplete(page, 20000);
-      } catch {
-        // Timeout acceptable
-      }
+      await ComboboxActions.waitForStreamComplete(page, 20000); // a stream that never completes is a failure
 
       const options = ComboboxLocators.options(page);
       const count = await options.count();
@@ -394,11 +347,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
       }
 
       // Wait for final query to complete
-      try {
-        await ComboboxActions.waitForStreamComplete(page, 15000);
-      } catch {
-        // May timeout
-      }
+      await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
       // Should not have backend errors from rapid switching
       const backendCheck = harness.assertNoBackendErrors();
@@ -418,11 +367,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await page.waitForTimeout(100);
       }
 
-      try {
-        await ComboboxActions.waitForStreamComplete(page, 15000);
-      } catch {
-        // May timeout
-      }
+      await ComboboxActions.waitForStreamComplete(page, 15000); // a stream that never completes is a failure
 
       const backendCheck = harness.assertNoBackendErrors();
       expect(backendCheck.errors).toEqual([]);
@@ -448,11 +393,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
         await ComboboxActions.open(page);
         await ComboboxActions.search(page, query);
 
-        try {
-          await ComboboxActions.waitForStreamComplete(page, 10000);
-        } catch {
-          // Expected to complete quickly with no results
-        }
+        await ComboboxActions.waitForStreamComplete(page, 10000); // a stream that never completes is a failure
 
         const options = ComboboxLocators.options(page);
         const count = await options.count();
@@ -543,11 +484,7 @@ test.describe('ContentSearchCombobox - Query Permutations', () => {
       await ComboboxActions.open(page);
       await ComboboxActions.search(page, query);
 
-      try {
-        await ComboboxActions.waitForStreamComplete(page, 10000);
-      } catch {
-        // Continue
-      }
+      await ComboboxActions.waitForStreamComplete(page, 10000); // a stream that never completes is a failure
 
       const options = ComboboxLocators.options(page);
       const count = await options.count();

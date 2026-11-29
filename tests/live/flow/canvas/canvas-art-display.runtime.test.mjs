@@ -50,13 +50,11 @@ test.describe('Canvas Art Display', () => {
 
     const response = await request.get(`${BASE_URL}/api/v1/content/item/canvas/religious/nativity.jpg`);
 
-    if (response.status() === 404) {
-      console.log('⚠️  Canvas adapter not configured or image not found');
-      test.skip(true, 'Canvas not configured');
-      return;
-    }
-
-    expect(response.ok()).toBe(true);
+    expect(
+      response.status(),
+      'Canvas is not configured or canvas:religious/nativity.jpg is missing: configure the canvas adapter and its art library'
+    ).not.toBe(404);
+    expect(response.ok(), `canvas item request failed: HTTP ${response.status()}`).toBe(true);
     const item = await response.json();
 
     console.log(`✅ Got item: "${item.title}"`);
@@ -74,10 +72,7 @@ test.describe('Canvas Art Display', () => {
   // TEST 2: TV app displays art via display= param
   // ═══════════════════════════════════════════════════════════════════════════
   test('TV app displays art via display= param', async () => {
-    if (!discoveredArtId) {
-      test.skip(true, 'No art discovered in previous test');
-      return;
-    }
+    expect(discoveredArtId, 'No art discovered in previous test').toBeTruthy();
 
     const displayUrl = `${BASE_URL}/tv?display=${discoveredArtId}&mode=art`;
     console.log(`\n🖼️  Opening TV app: ${displayUrl}`);
@@ -88,16 +83,11 @@ test.describe('Canvas Art Display', () => {
     });
 
     // Wait for displayer component to mount
-    await sharedPage.waitForTimeout(3000);
-
-    // Check for art-app class
-    const displayer = await sharedPage.locator('.displayer').count();
-    console.log(`\n🎨 Displayer elements found: ${displayer}`);
-
-    expect(displayer).toBeGreaterThan(0);
+    await expect(sharedPage.locator('.displayer').first(), 'displayer did not mount').toBeVisible({ timeout: 15000 });
 
     // Check for image element
     const img = sharedPage.locator('.displayer img').first();
+    await expect(img).toHaveAttribute('src', /.+/, { timeout: 15000 });
     const imgSrc = await img.getAttribute('src');
     console.log(`   Image src: ${imgSrc}`);
 
@@ -108,15 +98,12 @@ test.describe('Canvas Art Display', () => {
   // TEST 3: Image loads successfully
   // ═══════════════════════════════════════════════════════════════════════════
   test('Image loads from proxy', async () => {
-    if (!discoveredArtId) {
-      test.skip(true, 'No art discovered');
-      return;
-    }
+    expect(discoveredArtId, 'No art discovered in previous test').toBeTruthy();
 
     const img = sharedPage.locator('.displayer img').first();
 
     // Wait for image to load
-    await sharedPage.waitForTimeout(2000);
+    await expect.poll(() => img.evaluate(el => el.complete && el.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
 
     const naturalWidth = await img.evaluate(el => el.naturalWidth);
     const naturalHeight = await img.evaluate(el => el.naturalHeight);

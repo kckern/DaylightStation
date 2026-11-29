@@ -1,27 +1,28 @@
+// @vitest-environment node
 // __backend/tests/unit/api/device.inputPrecondition.test.mjs
 //
 // Regression guard: `GET /device/:id/load` must refuse to dispatch content
 // when the device declares `input.required: true` and the keymap is empty.
 // See bug: 2026-04-23 office keypad dead while video played unstoppably.
 
-import { describe, it, before } from 'node:test';
+import { describe, it, beforeAll as before } from 'vitest';
 import assert from 'node:assert';
 import express from 'express';
 import { createDeviceRouter } from '../../../src/4_api/v1/routers/device.mjs';
+import { DeviceContentDispatchService } from '../../../src/3_applications/devices/services/DeviceContentDispatchService.mjs';
 
 function makeApp({ deviceConfig, keyboardEntries, wakeAndLoad = async () => ({ ok: true }) }) {
   const app = express();
-  const configService = {
-    getDeviceConfig: () => deviceConfig,
-  };
-  const loadFile = (_path) => keyboardEntries;
-  const router = createDeviceRouter({
-    deviceService: { listDevices: () => [], get: () => ({ id: 'office-tv' }) },
-    wakeAndLoadService: { execute: wakeAndLoad },
-    configService,
-    loadFile,
-    logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
+  const logger = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
+  // The precondition lives in the real dispatch service the router delegates to;
+  // only its ports (device config, keymap, wake-and-load) are faked.
+  const dispatchService = new DeviceContentDispatchService({
+    wakeAndLoad: { execute: wakeAndLoad },
+    configuration: { device: () => deviceConfig },
+    keyboardBindings: { list: () => keyboardEntries },
+    logger,
   });
+  const router = createDeviceRouter({ dispatchService });
   app.use('/', router);
   return app;
 }

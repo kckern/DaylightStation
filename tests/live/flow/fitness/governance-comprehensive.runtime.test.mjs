@@ -211,7 +211,7 @@ async function getVideoFps(page) {
  */
 async function sampleFps(page, durationMs = 2000) {
   // Wait for at least one FPS log entry
-  await page.waitForTimeout(durationMs);
+  await page.waitForTimeout(durationMs); // deliberate: measured FPS sample window (render_fps logs every 5s)
 
   // Read FPS from dev.log
   try {
@@ -443,6 +443,26 @@ function checkForPlaceholders(state, elapsed, issues) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// CONDITION WAITS
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Wait (up to 5s) for a triggered challenge to show in the DOM or the governance engine.
+ * Fails the test if it never appears.
+ */
+async function waitForChallengeActive(page, triggerResult) {
+  await expect.poll(async () => {
+    const challenge = await extractChallengeState(page);
+    const govState = await extractGovernanceState(page);
+    return !!(challenge.active || challenge.hasOverlay || govState?.activeChallenge);
+  }, {
+    timeout: 5000,
+    message: `Challenge should appear - governance may not be properly enabled (trigger result: ${JSON.stringify(triggerResult)})`
+  }).toBe(true);
+  return true;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // SCENARIO RUNNERS
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -488,7 +508,7 @@ async function runHydrationHrFirst(page, sim, devices, timeline, issues) {
       break;
     }
 
-    await page.waitForTimeout(30);
+    await page.waitForTimeout(30); // deliberate: 30ms sample interval; each sample is checked for placeholders and phase changes
   }
 }
 
@@ -504,7 +524,6 @@ async function runHydrationVideoFirst(page, sim, devices, timeline, issues) {
   // This ensures no HR data is present when we observe the lock screen
   console.log('\n[VIDEO-FIRST] Clearing all device HR data first...');
   await sim.stopAll();
-  await page.waitForTimeout(500); // Allow state to propagate
   recordEvent('DEVICES_CLEARED');
   console.log('  All devices stopped - no HR data should be present');
 
@@ -527,7 +546,7 @@ async function runHydrationVideoFirst(page, sim, devices, timeline, issues) {
       console.log(`  [${i * 50}ms] Lock screen appeared with ${state.rowCount} rows (unexpected for video-first)`);
     }
 
-    await page.waitForTimeout(50);
+    await page.waitForTimeout(50); // deliberate: 50ms sample interval while watching for the empty lock screen
   }
 
   // NOW start sending HR data - only after observing empty state
@@ -556,7 +575,7 @@ async function runHydrationVideoFirst(page, sim, devices, timeline, issues) {
         lastPhase = state.phase;
       }
 
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(100); // deliberate: 2s of 100ms samples per device, each checked for placeholders
     }
   }
 
@@ -603,7 +622,7 @@ async function unlockVideo(page, sim, devices, timeline, issues, targetZone = 'w
       await sim.setZone(device.deviceId, 'cool');
     }
   }
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // deliberate: let the drop to cool register before the rise, so the unlock is a real transition
 
   // Move to target zone - all devices at once for faster hysteresis
   for (const device of devices) {
@@ -632,8 +651,7 @@ async function unlockVideo(page, sim, devices, timeline, issues, targetZone = 'w
       }
     }
 
-    await page.waitForTimeout(300);
-
+    await page.waitForTimeout(300); // deliberate: HR resend cadence that holds the zone through the hysteresis window
     const state = await extractState(page);
     const govState = await extractGovernanceState(page);
     checkForPlaceholders(state, i * 100, issues);
@@ -710,28 +728,12 @@ async function runChallengeSuccess(page, sim, devices, timeline, issues) {
   console.log(`  Challenge trigger result: ${JSON.stringify(triggerResult)}`);
 
   // Wait for challenge overlay or governance state to show challenge
-  let challengeAppeared = false;
-  for (let i = 0; i < 50; i++) {
+  const challengeAppeared = await waitForChallengeActive(page, triggerResult);
+  {
     const challenge = await extractChallengeState(page);
     const govState = await extractGovernanceState(page);
-
-    if (challenge.active || challenge.hasOverlay || govState?.activeChallenge) {
-      challengeAppeared = true;
-      recordEvent('CHALLENGE_ACTIVE', { title: challenge.title, hasOverlay: challenge.hasOverlay, govChallenge: govState?.activeChallenge });
-      console.log(`  Challenge active! Overlay: ${challenge.hasOverlay}, Gov: ${govState?.activeChallenge}`);
-      break;
-    }
-    await page.waitForTimeout(100);
-  }
-
-  if (!challengeAppeared) {
-    console.error('  ERROR: Challenge did not appear - governance may not be properly enabled');
-    console.error(`  Trigger result was: ${JSON.stringify(triggerResult)}`);
-    return {
-      challengeAppeared: false,
-      challengeVanished: false,
-      fps: { before: fpsBefore, during: fpsBefore, after: fpsBefore }
-    };
+    recordEvent('CHALLENGE_ACTIVE', { title: challenge.title, hasOverlay: challenge.hasOverlay, govChallenge: govState?.activeChallenge });
+    console.log(`  Challenge active! Overlay: ${challenge.hasOverlay}, Gov: ${govState?.activeChallenge}`);
   }
 
   // Capture FPS during challenge
@@ -745,29 +747,17 @@ async function runChallengeSuccess(page, sim, devices, timeline, issues) {
     await sim.setZone(device.deviceId, 'active');
   }
 
-  // Wait for challenge to vanish (success)
-  let challengeVanished = false;
-  for (let i = 0; i < 50; i++) {
+  // Wait (up to 10s) for challenge to vanish or be marked success
+  await expect.poll(async () => {
     const challenge = await extractChallengeState(page);
     const govState = await extractGovernanceState(page);
-
-    if (!challenge.hasOverlay && !govState?.activeChallenge) {
-      challengeVanished = true;
-      recordEvent('CHALLENGE_SUCCESS');
-      console.log('  Challenge completed successfully!');
-      break;
-    }
-
-    // Check for success status
-    if (challenge.status === 'success') {
-      challengeVanished = true;
-      recordEvent('CHALLENGE_SUCCESS', { status: 'success' });
-      console.log('  Challenge marked as success!');
-      break;
-    }
-
-    await page.waitForTimeout(200);
-  }
+    if (challenge.status === 'success') return 'success';
+    if (!challenge.hasOverlay && !govState?.activeChallenge) return 'vanished';
+    return 'active';
+  }, { timeout: 10000, message: 'Challenge should complete successfully' }).not.toBe('active');
+  const challengeVanished = true;
+  recordEvent('CHALLENGE_SUCCESS');
+  console.log('  Challenge completed successfully!');
 
   // Capture FPS after challenge
   console.log('  Sampling FPS after challenge...');
@@ -807,9 +797,8 @@ async function runChallengeFailRecover(page, sim, devices, timeline, issues) {
   // Challenge will require 'hot' zone which they won't meet at 'warm'
   for (const device of devices) {
     await sim.setZone(device.deviceId, 'warm');
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(100); // deliberate: spaced HR sends (rapid bursts are a known propagation hazard)
   }
-  await page.waitForTimeout(500);
   console.log('  Devices set to warm zone (meets base requirement, stays unlocked)');
 
   // Capture FPS before
@@ -823,29 +812,12 @@ async function runChallengeFailRecover(page, sim, devices, timeline, issues) {
   console.log(`  Challenge trigger result: ${JSON.stringify(triggerResult)}`);
 
   // Wait for challenge overlay or governance challenge state
-  let challengeAppeared = false;
-  for (let i = 0; i < 50; i++) {
+  const challengeAppeared = await waitForChallengeActive(page, triggerResult);
+  {
     const challenge = await extractChallengeState(page);
     const govState = await extractGovernanceState(page);
-
-    if (challenge.active || challenge.hasOverlay || govState?.activeChallenge) {
-      challengeAppeared = true;
-      recordEvent('CHALLENGE_ACTIVE', { hasOverlay: challenge.hasOverlay, govChallenge: govState?.activeChallenge });
-      console.log(`  Challenge active! Overlay: ${challenge.hasOverlay}, Gov: ${govState?.activeChallenge}`);
-      break;
-    }
-    await page.waitForTimeout(100);
-  }
-
-  if (!challengeAppeared) {
-    console.error('  ERROR: Challenge did not appear - governance may not be properly enabled');
-    console.error(`  Trigger result was: ${JSON.stringify(triggerResult)}`);
-    return {
-      challengeAppeared: false,
-      lockedAfterFail: false,
-      recovered: false,
-      fps: { before: fpsBefore, after: fpsBefore }
-    };
+    recordEvent('CHALLENGE_ACTIVE', { hasOverlay: challenge.hasOverlay, govChallenge: govState?.activeChallenge });
+    console.log(`  Challenge active! Overlay: ${challenge.hasOverlay}, Gov: ${govState?.activeChallenge}`);
   }
 
   // DON'T meet the challenge - wait for timeout while maintaining warm zone
@@ -862,10 +834,10 @@ async function runChallengeFailRecover(page, sim, devices, timeline, issues) {
     // Send HR updates with small delays to ensure WebSocket can process all
     for (const device of devices) {
       await sim.setZone(device.deviceId, 'warm');
-      await page.waitForTimeout(50); // Small delay between sends
+      await page.waitForTimeout(50); // deliberate: spaced HR sends so the WebSocket processes each one
     }
 
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(200); // deliberate: HR resend cadence holding the base zone while the challenge timer runs
 
     const govState = await extractGovernanceState(page);
     const state = await extractState(page);
@@ -955,7 +927,7 @@ async function runGraceExpireLock(page, sim, devices, timeline, issues) {
       break;
     }
 
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(200); // deliberate: 200ms sampling of governance phase transitions (logged)
   }
 
   // Capture FPS during warning if we got there
@@ -981,22 +953,21 @@ async function runGraceExpireLock(page, sim, devices, timeline, issues) {
       console.log(`  [${i * 200}ms] Phase: ${govState?.phase}`);
     }
 
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(200); // deliberate: waits out the real grace countdown (up to 40s), logging the phase
   }
 
-  // Check if locked
-  let lockedAfterGrace = false;
-  for (let i = 0; i < 30; i++) {
+  // Check if locked (up to 6s more)
+  await expect.poll(async () => {
     const govState = await extractGovernanceState(page);
     const state = await extractState(page);
-
-    if (govState?.phase === 'locked' || (state.visible && state.phase !== 'NO_OVERLAY')) {
-      lockedAfterGrace = true;
-      recordEvent('LOCKED_AFTER_GRACE', { govPhase: govState?.phase, overlayPhase: state.phase });
-      console.log(`  Video locked! Gov phase: ${govState?.phase}, Overlay: ${state.phase}`);
-      break;
-    }
-    await page.waitForTimeout(200);
+    return govState?.phase === 'locked' || (state.visible && state.phase !== 'NO_OVERLAY');
+  }, { timeout: 6000, message: 'Should lock after zone drop (with or without warning)' }).toBe(true);
+  const lockedAfterGrace = true;
+  {
+    const govState = await extractGovernanceState(page);
+    const state = await extractState(page);
+    recordEvent('LOCKED_AFTER_GRACE', { govPhase: govState?.phase, overlayPhase: state.phase });
+    console.log(`  Video locked! Gov phase: ${govState?.phase}, Overlay: ${state.phase}`);
   }
 
   return {
@@ -1060,11 +1031,11 @@ async function runGraceRecoverNormal(page, sim, devices, timeline, issues) {
       break;
     }
 
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(200); // deliberate: 200ms sampling of governance phase transitions (logged)
   }
 
   // Wait briefly during warning
-  await page.waitForTimeout(2000);
+  await page.waitForTimeout(2000); // deliberate: dwell inside the grace window before recovering (the scenario under test)
 
   // Capture FPS during warning
   const fpsDuringWarning = await sampleFps(page, 1000);
@@ -1077,20 +1048,18 @@ async function runGraceRecoverNormal(page, sim, devices, timeline, issues) {
   }
   recordEvent('ZONE_RECOVERED');
 
-  // Verify warning clears and we return to unlocked
-  let returnedToNormal = false;
-  for (let i = 0; i < 50; i++) {
+  // Verify warning clears and we return to unlocked (up to 10s)
+  await expect.poll(async () => {
     const govState = await extractGovernanceState(page);
     const state = await extractState(page);
-
-    // Check for unlocked phase OR no overlay visible
-    if (govState?.phase === 'unlocked' || (!state.visible && govState?.phase !== 'warning' && govState?.phase !== 'locked')) {
-      returnedToNormal = true;
-      recordEvent('RETURNED_TO_NORMAL', { govPhase: govState?.phase });
-      console.log(`  Returned to normal! Gov phase: ${govState?.phase}`);
-      break;
-    }
-    await page.waitForTimeout(200);
+    // Unlocked phase OR no overlay visible
+    return govState?.phase === 'unlocked' || (!state.visible && govState?.phase !== 'warning' && govState?.phase !== 'locked');
+  }, { timeout: 10000, message: 'Should return to normal after recovery' }).toBe(true);
+  const returnedToNormal = true;
+  {
+    const govState = await extractGovernanceState(page);
+    recordEvent('RETURNED_TO_NORMAL', { govPhase: govState?.phase });
+    console.log(`  Returned to normal! Gov phase: ${govState?.phase}`);
   }
 
   // Capture FPS after recovery
@@ -1207,16 +1176,19 @@ test.describe('Governance Comprehensive Suite', () => {
             timeline.push({ t: Date.now(), event: 'GOVERNANCE_ENABLED' });
             console.log('  Governance enabled');
 
-            // Activate all devices
+            // Activate all devices, then wait out the 2s simulated warmup phase
             await sim.activateAll('active');
-            await page.waitForTimeout(1000);
+            await expect.poll(
+              async () => (await sim.getGovernanceState()).phase,
+              { timeout: 6000, message: 'simulated governance never left its 2s warmup phase' }
+            ).toBe('main');
 
             // Send HR to all devices to get them in warm zone
+            // (unlockVideo below polls until the overlay hides and the phase is unlocked)
             console.log('\n[SETUP] Unlocking video for scenario...');
             for (const device of devices) {
               await sim.setZone(device.deviceId, 'warm');
             }
-            await page.waitForTimeout(2000);
 
             // Unlock
             const unlockResult = await unlockVideo(page, sim, devices, timeline, issues);
@@ -1225,7 +1197,7 @@ test.describe('Governance Comprehensive Suite', () => {
             }
 
             // Wait for video to stabilize
-            await page.waitForTimeout(2000);
+            await page.waitForTimeout(2000); // deliberate: playback settle after unlock before the scenario's FPS baseline
 
             // Run the specific scenario - NO SKIPPING, tests must pass or fail
             if (scenario.name === 'challenge-success') {

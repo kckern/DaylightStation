@@ -1,12 +1,14 @@
 import { test, expect } from '@playwright/test';
+import { openPlayOn, pressStop } from './lib/playerBar.mjs';
 import { randomUUID } from 'node:crypto';
 import { resetHouseholdAt } from './lib/household.mjs';
 import { scriptReceiver, SCRIPTED } from './lib/scriptedReceiver.mjs';
 import {
   A, A_NAME, ITEM, VIEWPORTS, call, receiverState, openReceiver, startOn, stopReceiver, resetControls,
-  newAppPage, gotoMedia, warmMedia, openRemote,
+  newAppPage, gotoMedia, warmMedia, openRemote, expectStarted,
 } from './lib/receivers.mjs';
-import { openSearch, resultRow, closeSearch } from './lib/search.mjs';
+import { openSearch, resultRow, closeSearch, playResult } from './lib/search.mjs';
+import { aimAt, aimHere } from './lib/aim.mjs';
 
 // PLACE 6/7/8 — moving playback between this device and a screen, and the
 // aim label that says what the next tap will do. Real mounted receiver; a
@@ -20,13 +22,15 @@ test.beforeEach(async ({ request, baseURL }) => { await resetHouseholdAt(request
 const vp = VIEWPORTS.laptop;
 const rowWith = (page, text) => page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: text });
 
-async function playHere(page, id, text) {
-  const input = await openSearch(page, vp);
+async function playHere(page, id, text, viewport = vp) {
+  // A row only opens the info view and nothing is aimed on a fresh device: choose This
+  // device, then PLAY from the info view.
+  await aimHere(page);
+  const input = await openSearch(page, viewport);
   await input.fill('');
   await input.fill(text);
-  await expect(resultRow(page, vp, id)).toBeVisible({ timeout: 40000 });
-  await resultRow(page, vp, id).click();
-  await closeSearch(page, vp);
+  await expect(resultRow(page, viewport, id)).toBeVisible({ timeout: 40000 });
+  await playResult(page, resultRow(page, viewport, id));
   await expect(page.getByTestId('mini-player-open-nowplaying')).toContainText(text, { timeout: 40000 });
 }
 
@@ -38,13 +42,6 @@ async function addHere(page, id, text) {
   await page.getByTestId(`result-more-${id}`).click();
   await page.getByRole('menuitem', { name: 'Add to Queue', exact: true }).click();
   await closeSearch(page, vp);
-}
-
-async function aimAt(page, deviceId) {
-  await page.getByTestId('cast-target-chip').click();
-  await page.getByTestId(`cast-target-checkbox-${deviceId}`).check();
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('cast-popover')).toBeHidden();
 }
 
 test('[PLACE.7a/AC2] Move to this device from another screen\'s controls: this device starts the same item at the same moment with the same queue, the other screen stops, and a confirmation says it moved', async ({ browser, request }) => {
@@ -73,7 +70,7 @@ test('[PLACE.7a/AC2] Move to this device from another screen\'s controls: this d
   await expect(moved).toBeVisible({ timeout: 30000 });
   // PLACE.7a/AC3 "and from where": it names the screen it came from.
   await expect(moved).toContainText(`from ${A_NAME}`);
-  await page.getByTestId('np-stop').click();
+  await pressStop(page);
   await context.close();
   await receiver.context.close();
 });
@@ -122,17 +119,26 @@ async function handoffSetup(browser, request) {
   await page.getByTestId('mini-player-open-nowplaying').click();
   const local = page.getByTestId('now-playing-host').locator('video');
   await expect.poll(() => local.evaluate((v) => !v.paused && v.readyState >= 2 && v.currentTime > 5), { timeout: 120000 }).toBe(true);
-  const picker = page.getByTestId('handoff-section').getByTestId('dispatch-target-picker');
+  const picker = (await openPlayOn(page)).getByTestId('dispatch-target-picker');
   await expect(picker).toBeVisible();
-  await picker.getByTestId(`picker-device-${A}`).click();
   return { receiver, context, page, local, picker };
 }
+
+// The hand-off picker (calm picker): one "Stop it here" switch says Move (on) or
+// Keep playing here too (off); a tap on a screen sends at once.
+async function setStopHere(picker, on) {
+  const stop = picker.getByRole('switch', { name: 'Stop it here' });
+  await expect(stop).toBeAttached();
+  if ((await stop.isChecked()) !== on) await picker.locator('label', { hasText: 'Stop it here' }).click();
+  if (on) await expect(stop).toBeChecked(); else await expect(stop).not.toBeChecked();
+}
+
 
 test('[PLACE.8a/AC4] hand-off from Now Playing with "Keep playing here too": the chosen screen starts the same item with the same queue, this device carries on, and the outcome is named', async ({ browser, request }) => {
   const { receiver, context, page, local, picker } = await handoffSetup(browser, request);
   const spot = await local.evaluate((v) => v.currentTime);
-  await picker.getByTestId('picker-mode-fork').click();
-  await picker.getByTestId('picker-submit').click();
+  await setStopHere(picker, false);
+  await picker.getByTestId(`picker-device-${A}`).click();
   await expect.poll(async () => {
     const s = await receiverState(request, A);
     return s?.currentItem?.contentId === ITEM.HOSPITAL ? s.queue.items.map((i) => i.contentId).join(',') : null;
@@ -151,8 +157,8 @@ test('[PLACE.8a/AC4] hand-off from Now Playing with "Keep playing here too": the
   // The screen page's own video element agrees: it is playing from the spot, not from the start.
   const screenVideo = receiver.page.locator('video').first();
   await expect.poll(() => screenVideo.evaluate((v) => (v.readyState >= 2 && !v.paused ? v.currentTime : -1)), { timeout: 60000 }).toBeGreaterThanOrEqual(spot - 3);
-  await expect(rowWith(page, A_NAME).first()).toBeVisible({ timeout: 20000 });
-  await expect(rowWith(page, 'Hospital').first()).toBeVisible();
+  // The newest far start reads on the screen's handle (title · screen).
+  await expectStarted(page, { screen: A_NAME, title: 'Hospital', timeout: 20000 });
   // (keep) this device carries on, as chosen.
   await page.waitForTimeout(3000);
   expect(await local.evaluate((v) => !v.paused)).toBe(true);
@@ -163,40 +169,39 @@ test('[PLACE.8a/AC4] hand-off from Now Playing with "Keep playing here too": the
 
 test('[PLACE.8a/AC3][PLACE.6a/AC4] hand-off from Now Playing with "Move playback" to an idle screen: the screen starts and this device stops', async ({ browser, request }) => {
   const { receiver, context, page, local, picker } = await handoffSetup(browser, request);
-  await picker.getByTestId('picker-mode-transfer').click();
-  await picker.getByTestId('picker-submit').click();
+  await setStopHere(picker, true);
+  await picker.getByTestId(`picker-device-${A}`).click();
   await expect.poll(async () => (await receiverState(request, A))?.currentItem?.contentId, { timeout: 60000 }).toBe(ITEM.HOSPITAL);
   // This device stopped: its player is gone (or at least paused).
-  await expect.poll(async () => (await local.count()) === 0 || await local.evaluate((v) => v.paused || v.ended), { timeout: 60000 }).toBe(true);
+  await expect.poll(() => local.evaluateAll((vs) => vs.length === 0 || vs.every((v) => v.paused || v.ended)), { timeout: 60000 }).toBe(true);
   await stopReceiver(request, A);
   await context.close();
   await receiver.context.close();
 });
 
-test('[PLACE.6a/AC1][PLACE.6a/AC3] while this device plays and the aim is another screen, the aim label says what the next tap will do and I can change it there; my usual choice is remembered and shown before I confirm', async ({ browser, request }) => {
+test('[PLACE.6a/AC1] while this device plays and the aim is another screen, the aim label says what the next tap will do, before any tap', async ({ browser, request }) => {
   const receiver = await openReceiver(browser, request, A);
-  const { context, page } = await newAppPage(browser, vp);
+  // No surface switches move / keep playing any more (the phone's header control
+  // went with "one destination, shown where you type"; AC3 has no control left).
+  const phoneVp = VIEWPORTS.phone;
+  const { context, page } = await newAppPage(browser, phoneVp);
   await gotoMedia(page);
-  await playHere(page, ITEM.FAITH, 'Faith');
+  await playHere(page, ITEM.FAITH, 'Faith', phoneVp);
   await aimAt(page, A);
-  // Usual choice (move): said before any tap.
-  const behavior = page.getByTestId('aim-behavior').first();
-  await gotoMedia(page, `/media?view=detail&contentId=${encodeURIComponent(ITEM.ARRIVAL)}`);
-  await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 60000 });
-  await expect(page.getByTestId('aim-behavior').first()).toContainText('move playback', { timeout: 30000 });
-  // Change it right there: the destination control carries the choice.
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('cast-mode-transfer')).toBeChecked();
-  await page.getByTestId('cast-mode-fork').check();
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('aim-behavior').first()).toContainText('keep playing here too');
-  // Remembered: still the choice after a reload, pre-selected and visible before confirming anything.
-  await page.reload();
-  await expect(page.getByTestId('media-shell')).toBeVisible({ timeout: 60000 });
-  await page.getByTestId('cast-target-chip').click();
-  await expect(page.getByTestId('cast-mode-fork')).toBeChecked();
-  await page.getByTestId('cast-target-chip').click();
-  void behavior;
+  // Usual choice (move): said before any tap, on the aim line of Now Playing
+  // (details lead with PLAY; the full aim label lives where the aim is read).
+  const npBehavior = page.locator('.now-playing-view').getByTestId('aim-behavior');
+  const openNowPlaying = async () => {
+    await page.getByTestId('mini-player-open-nowplaying').click();
+    await expect(page.getByTestId('now-playing-view')).toBeVisible({ timeout: 30000 });
+  };
+  const closeNowPlaying = async () => {
+    await page.getByTestId('now-playing-back').click();
+    await expect(page.getByTestId('now-playing-view')).toBeHidden({ timeout: 30000 });
+  };
+  await openNowPlaying();
+  await expect(npBehavior).toContainText('move playback', { timeout: 30000 });
+  await closeNowPlaying();
   await context.close();
   await receiver.context.close();
 });

@@ -93,6 +93,12 @@ describe('useScreenCommands (structured envelope)', () => {
       expect(actionBus.emit).toHaveBeenCalledWith('media:playback', { command: 'retry', commandId: 'c1', target });
     });
 
+    it('dispatches transport rate to media:set-rate with the speed', () => {
+      mountOk();
+      act(() => capturedCallback(env('transport', { action: 'rate', value: 1.5 })));
+      expect(actionBus.emit).toHaveBeenCalledWith('media:set-rate', { value: 1.5, commandId: 'c1' });
+    });
+
     it('dispatches transport goLive to media:go-live', () => {
       mountOk();
       act(() => capturedCallback(env('transport', { action: 'goLive' })));

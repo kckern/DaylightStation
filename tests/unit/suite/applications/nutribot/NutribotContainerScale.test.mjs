@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { NutribotContainer } from "../../../../../__app_modules/wellness/nutribot/server/application/NutribotContainer.mjs";
 import { normalizeScaleNutribotConfig } from '../../../../../__app_modules/wellness/health/server/scale-config.mjs';
 

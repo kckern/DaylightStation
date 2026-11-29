@@ -17,6 +17,8 @@ import { SlideshowMetadataOverlay } from './SlideshowMetadataOverlay.jsx';
 import { useShaderDiagnostics } from '../hooks/useShaderDiagnostics.js';
 import { useIntroHost } from '../hooks/useIntroHost.js';
 import { useVideoIntro } from '../../presentation.mjs';
+import { setIntroCovering } from '../../player-support/introCover.js';
+import { shareOfItem } from '@shared-contracts/media/shareRef.mjs';
 import { REVIEW_GOTO } from '../../player-support/reviewParams.js';
 
 /** useVideoIntro arguments that ask for no intro. */
@@ -35,7 +37,18 @@ export function SinglePlayer(props = {}) {
     onRegisterMediaAccess,
     onRegisterResilienceBridge,
     onRequestRecovery,
+    // Told what the installed intro holds this title's play request for (a
+    // shared video still being fetched), and null once it lets go or the
+    // title goes. The Player publishes it (getRequestHold) and the session
+    // snapshot reports a load in progress instead of the exposed node.
+    onRequestHold = null,
+    // Told while the installed intro's frame says the playing source is a
+    // stand-in for a better one being prepared (`frame.provisional`: a shared
+    // video playing from its stream while its file is fetched), and null
+    // otherwise. The Player publishes it (getProvisional).
+    onProvisional = null,
     onTerminalCandidate,
+    onStallEvidence = null,
     recoveryHeld = false,
     seekToIntentSeconds = null,
     onSeekRequestConsumed,
@@ -233,8 +246,84 @@ export function SinglePlayer(props = {}) {
     setWatchedDurationValue(watchedDurationPreference?.read() ?? 0);
   }, [watchedDurationPreference, setWatchedDurationValue]);
 
+  // The installed intro (e.g. Media's provenance scene) is owned here from the
+  // play request, so the scene, not a spinner, covers the play-info fetch.
+  // VideoPlayer's gate times it once it mounts (hooks/useIntroHost.js).
+  const readyFormat = isReady ? mediaInfo?.format : null;
+  const introForVideo = !isReady
+    || (isMediaFormat(readyFormat) && readyFormat !== 'audio' && readyFormat !== 'image');
+  const introContentId = isReady
+    ? (mediaInfo?.assetId || mediaInfo?.key || mediaInfo?.plex || null)
+    : effectiveContentId;
+  // Any video title may have an intro; the installed app decides which do
+  // (its hook answers null for the rest). `isPlex` tells it a Plex rating key.
+  const introEligible = introForVideo && Boolean(introContentId);
+  // `share`: the share this item came from (`item.share`, or a direct play's own shareJob; shareRef.mjs):
+  // the intro follows its job.
+  const itemShare = shareOfItem(play);
+  // The queue's next item, when it is of a share too: the intro warms it once this one plays.
+  const nextShare = typeof nextMedia?.contentId === 'string' ? shareOfItem(nextMedia) : null;
+  const intro = useVideoIntro(introEligible
+    ? { media: { assetId: introContentId, ...(itemShare ? { share: itemShare } : {}), ...(itemShare && nextShare ? { next: { contentId: nextMedia.contentId, share: nextShare } } : {}) }, isPlex: PLEX_ID.test(String(introContentId)) }
+    : NO_INTRO_ARGS);
+  // An intro whose title's source is still being prepared (a shared video
+  // being fetched) holds the play request: the scene covers from the request
+  // and play info is fetched once the intro lets go. Contract:
+  // __docs/reference/content/content-playback.md (intro slot).
+  const introHoldsRequest = !isReady && intro?.holdRequest === true;
+  // An intro whose title cannot come (a shared video that failed, or was lost)
+  // abandons the play: the Player advances past it, once, as for an item that
+  // will not play. The intro has already shown why.
+  const introAbandons = !isReady && Boolean(intro?.abandon);
+  const abandonsQueue = intro?.abandon === 'queue';
+  const holdDetail = introHoldsRequest ? intro?.hold ?? null : null;
+  const heldContentId = introHoldsRequest ? effectiveContentId : null;
+  const onRequestHoldRef = useRef(onRequestHold);
+  onRequestHoldRef.current = onRequestHold;
+  useEffect(() => {
+    const report = onRequestHoldRef.current;
+    if (typeof report !== 'function') return undefined;
+    if (!heldContentId) { report(null); return undefined; }
+    report({ contentId: String(heldContentId), ...(holdDetail ?? {}) });
+    return undefined;
+  }, [heldContentId, holdDetail]);
+  useEffect(() => () => { onRequestHoldRef.current?.(null); }, []);
+
+  // The intro's frame (optional): the picture inset inside a margin the app
+  // draws (`backdrop` behind the renderer, `chrome` above it), e.g. a shared
+  // video playing from its low stream while the file is fetched. Contract:
+  // __docs/reference/content/content-playback.md (the frame slot).
+  const frame = introEligible && intro?.frame && typeof intro.frame === 'object' ? intro.frame : null;
+  const frameCoversLoading = frame?.coversLoading === true;
+  useEffect(() => {
+    if (!frameCoversLoading) return undefined;
+    setIntroCovering(true, 'frame');
+    return () => setIntroCovering(false, 'frame');
+  }, [frameCoversLoading]);
+  const provisionalProgress = frame?.provisional ? (Number.isFinite(frame.provisional.progress) ? frame.provisional.progress : null) : undefined;
+  const provisionalContentId = provisionalProgress !== undefined ? effectiveContentId : null;
+  const onProvisionalRef = useRef(onProvisional);
+  onProvisionalRef.current = onProvisional;
+  useEffect(() => {
+    const report = onProvisionalRef.current;
+    if (typeof report !== 'function') return;
+    report(provisionalContentId ? { contentId: String(provisionalContentId), progress: provisionalProgress ?? null } : null);
+  }, [provisionalContentId, provisionalProgress]);
+  useEffect(() => () => { onProvisionalRef.current?.(null); }, []);
+  const abandonedRef = useRef(null);
+  useEffect(() => {
+    if (!introAbandons || abandonedRef.current === effectiveContentId) return;
+    abandonedRef.current = effectiveContentId;
+    playbackLog('intro-abandoned', { contentId: effectiveContentId }, { level: 'warn' });
+    // A queue that is gone is ended once; advancing item by item would storm the Player's remount brake.
+    if (abandonsQueue && typeof clear === 'function') clear();
+    else advance?.();
+  }, [introAbandons, abandonsQueue, effectiveContentId, advance, clear]);
+
   const readVideoInfo = useCallback(async (isCurrent, signal) => {
     setIsReady(false);
+    // Held by the intro: fetch nothing yet (re-run when the hold lifts).
+    if (introHoldsRequest) return;
 
     // Direct-play bypass: if the play prop already contains mediaUrl and a media format,
     // skip the /play API call entirely. This happens when queue items come from
@@ -401,7 +490,7 @@ export function SinglePlayer(props = {}) {
   // Keep this scoped to the stable lookup inputs. The direct-media bypass and
   // presentation metadata also read values from the committed play snapshot.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveContentId, plex, media, open, shuffle, continuous, play?.maxVideoBitrate, play?.maxResolution, play?.transcode, play?.adaptive, play?.seconds, play?.resume, plexClientSession, remountDiagnostics]);
+  }, [effectiveContentId, plex, media, open, shuffle, continuous, play?.maxVideoBitrate, play?.maxResolution, play?.transcode, play?.adaptive, play?.seconds, play?.resume, plexClientSession, remountDiagnostics, introHoldsRequest]);
 
   const { reload: fetchVideoInfo } = useRefreshableRead(readVideoInfo);
   useEffect(() => {
@@ -441,17 +530,6 @@ export function SinglePlayer(props = {}) {
     };
   }, [showVideoMeta, mediaInfo?.id, mediaInfo?.mediaUrl]);
 
-  // The installed intro (e.g. Media's provenance scene) is owned here from the
-  // play request, so the scene, not a spinner, covers the play-info fetch.
-  // VideoPlayer's gate times it once it mounts (hooks/useIntroHost.js).
-  const readyFormat = isReady ? mediaInfo?.format : null;
-  const introForVideo = !isReady
-    || (isMediaFormat(readyFormat) && readyFormat !== 'audio' && readyFormat !== 'image');
-  const introContentId = isReady
-    ? (mediaInfo?.assetId || mediaInfo?.key || mediaInfo?.plex || null)
-    : effectiveContentId;
-  const introEligible = introForVideo && PLEX_ID.test(String(introContentId || ''));
-  const intro = useVideoIntro(introEligible ? { media: { assetId: introContentId }, isPlex: true } : NO_INTRO_ARGS);
   // A start the request already fixes; otherwise the intro's own read of where
   // a play of the title would start (null: unknown, so no early cover).
   const explicitStartSec = REVIEW_GOTO != null ? REVIEW_GOTO
@@ -481,6 +559,7 @@ export function SinglePlayer(props = {}) {
     onDeliveryObservation,
     onRegisterMediaAccess,
     onTerminalCandidate,
+    onStallEvidence,
     held: recoveryHeld,
     seekToIntentSeconds,
     onSeekRequestConsumed,
@@ -499,7 +578,7 @@ export function SinglePlayer(props = {}) {
     // New: accessors that delegate to registered functions
     getMediaEl: () => mediaAccessorsRef.current.getMediaEl(),
     getContainerEl: () => mediaAccessorsRef.current.getContainerEl()
-  }), [onPlaybackMetrics, onDeliveryObservation, onRegisterMediaAccess, seekToIntentSeconds, onSeekRequestConsumed, remountDiagnostics, onRequestRecovery, onTerminalCandidate, recoveryHeld, resilienceSessionKey, recoveryIdentity]);
+  }), [onPlaybackMetrics, onDeliveryObservation, onRegisterMediaAccess, seekToIntentSeconds, onSeekRequestConsumed, remountDiagnostics, onRequestRecovery, onTerminalCandidate, onStallEvidence, recoveryHeld, resilienceSessionKey, recoveryIdentity]);
 
   // Register the resilienceBridge with the parent Player component
   useEffect(() => {
@@ -573,7 +652,7 @@ export function SinglePlayer(props = {}) {
           maxResolution={mediaInfo?.maxResolution ?? play?.maxResolution ?? null}
           watchedDurationProvider={getWatchedDuration}
           upscaleEffects={upscaleEffects}
-          {...(PlayerComponent === VideoPlayer ? { introHost } : {})}
+          {...(PlayerComponent === VideoPlayer ? { introHost, frameInset: frame ? frame.inset === true : null } : {})}
         />
       );
       if (!showVideoMeta) return videoEl;
@@ -620,7 +699,8 @@ export function SinglePlayer(props = {}) {
 
   const playerBody = (
     <>
-      {!isReady && !suppressLocalOverlay && (
+      {frame?.backdrop ? <div className="player-frame-backdrop">{frame.backdrop}</div> : null}
+      {!isReady && !suppressLocalOverlay && !frameCoversLoading && (
         <div ref={loadingShaderRef} className={`shader on notReady ${shader}`}>
           <PlayerOverlayLoading
             shouldRender
@@ -637,6 +717,7 @@ export function SinglePlayer(props = {}) {
         </div>
       )}
       {renderByFormat()}
+      {frame?.chrome ? <div className="player-frame-chrome">{frame.chrome}</div> : null}
       {introLayer}
     </>
   );
@@ -704,5 +785,7 @@ SinglePlayer.propTypes = {
   maxVideoBitrate: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   maxResolution: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   upscaleEffects: PropTypes.oneOf(['auto', 'blur-only', 'crt-only', 'aggressive', 'none']),
-  onRequestRecovery: PropTypes.func
+  onRequestRecovery: PropTypes.func,
+  onRequestHold: PropTypes.func,
+  onProvisional: PropTypes.func
 };

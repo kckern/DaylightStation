@@ -10,12 +10,14 @@ import { useApiResource } from "../../../../../frontend/src/lib/hooks/useApiReso
 import { ErrorState, LoadingState, useRetryRegion } from '@/lib/ui';
 import mediaLog from "../logging/mediaLog.js";
 import { playedEarlierPath } from "./householdApi.js";
-import { playedAtLabel, toItem } from "./householdModel.js";
+import { playedAtLabel, readableTitle, toItem } from "./householdModel.js";
 import { useFavourites, householdResourceLogger } from "./useHousehold.js";
 import { useItemVerbs } from "./useItemVerbs.jsx";
 import { ItemMenu } from "./ItemMenu.jsx";
 import "./PlayedEarlier.scss";
 
+// Smart long lists (2026-11-26): the ten most recent first, then pages of 20.
+export const FIRST_PAGE = 10;
 const PAGE = 20;
 const MAX = 200;
 const INVALID_HISTORY_RESPONSE = Object.freeze(new Error('The history response did not include a valid item list.'));
@@ -28,7 +30,7 @@ export const REFRESH_MIN_MS = 60_000;
  * @param {string|null} [props.currentContentId] refetch when the screen moves on
  */
 export function PlayedEarlier({ screenId, currentContentId = null }) {
-  const [limit, setLimit] = useState(PAGE);
+  const [limit, setLimit] = useState(FIRST_PAGE);
   const path = screenId ? playedEarlierPath(screenId, { limit }) : null;
   const { data, hasResult, loading, error, reload, revalidating } = useApiResource(path, {
     swr: true, label: 'media-played-earlier', logger: householdResourceLogger,
@@ -81,9 +83,9 @@ export function PlayedEarlier({ screenId, currentContentId = null }) {
       {items.length > 0 && (
         <ul className="played-earlier-list">
           {items.map((row, index) => {
-            const item = toItem({ ...row, kind: 'item' });
+            const title = readableTitle(row);
+            const item = toItem({ ...row, title, kind: 'item' });
             if (!item) return null;
-            const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : 'Untitled';
             const testId = `played-earlier-${index}`;
             const context = [row.grandparentTitle, playedAtLabel(row.startedAt ?? row.localTime)].filter(Boolean).join(' · ');
             return (
@@ -91,9 +93,9 @@ export function PlayedEarlier({ screenId, currentContentId = null }) {
                 <UnstyledButton
                   className="played-earlier-main"
                   data-testid={`${testId}-play`}
-                  aria-label={`Play ${title}`}
+                  aria-label={`Open ${title}`}
                   aria-description={context || undefined}
-                  onClick={() => run('tap', item)}
+                  onClick={() => run('open', item, { via: 'played-earlier' })}
                 >
                   {row.thumbnail
                     ? <img className="played-earlier-thumb" src={row.thumbnail} alt="" loading="lazy" />
@@ -113,6 +115,7 @@ export function PlayedEarlier({ screenId, currentContentId = null }) {
         <Button variant="subtle" color="gray" size="sm" data-testid="played-earlier-more"
           onClick={() => {
             focus();
+            mediaLog.listMoreExpanded({ surface: 'played-earlier', shown: items.length, hidden: null });
             setLimit(value => Math.min(MAX, value + PAGE));
           }}>
           Show more

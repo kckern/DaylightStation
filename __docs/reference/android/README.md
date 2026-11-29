@@ -3,7 +3,9 @@
 One Android codebase builds a separate app for each household device from a device
 file (`_extensions/daylight-android/devices/<id>.yml`). This page describes how a
 built app behaves and how to operate it. The kiosk capabilities that replace Fully
-Kiosk Browser have their own page, `__docs/reference/android/kiosk.md`. Building,
+Kiosk Browser have their own page, `__docs/reference/android/kiosk.md`. The native
+screens' tokens and components (window classes, navigation rail, grids, shelves, sheets)
+are in [the design system](design-system.md). Building,
 adding a device and adding a capability are covered in
 `_extensions/daylight-android/README.md`.
 
@@ -1125,6 +1127,15 @@ The cutover runbooks (`__docs/runbooks/android/{portal,piano,shield}-cutover.md`
 say which flags each step passes. Tests run it against a fake control server
 (`cli/acceptance.test.mjs`), including tests that keep its route tables in step
 with the routes the core and capability sources register.
+
+## Build requirements
+
+JDK 17, the Android SDK with platform 35 and build-tools 34.0.0, and, for a device that
+lists `synth`, NDK 26.1.10909125, CMake 3.22.1 and the vendored sfizz tree. The build is
+the Android Gradle Plugin 8.7.3 on Gradle 8.9, compileSdk 35, Java 11 bytecode. Each device's
+`minSdk` and `targetSdk` stay in its device file. Kotlin and Jetpack Compose are only in
+the modules that have a Compose screen, so the kiosk APKs carry neither. Commands and
+versions are in the [build README](../../../_extensions/daylight-android/README.md#build).
 
 ## Checking a build
 

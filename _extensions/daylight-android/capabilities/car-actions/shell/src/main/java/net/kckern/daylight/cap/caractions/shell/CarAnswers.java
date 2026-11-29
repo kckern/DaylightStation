@@ -21,8 +21,8 @@ final class CarAnswers {
     static final String VOICE = "voice";
     /** A row that does nothing when tapped ("Daylight is starting"). */
     static final String NONE = "none";
-    static final String STARTING = "Daylight is starting";
-    static final String NO_ANSWER = "Daylight did not answer";
+    static final String STARTING = "Starting up…";
+    static final String NO_ANSWER = "No answer from the phone. Try again.";
 
     static final class Entry {
         final String id;
@@ -72,6 +72,33 @@ final class CarAnswers {
     /** What the list shows while no payload has attached. */
     static List<Entry> starting() {
         return Collections.singletonList(new Entry("", STARTING, NONE));
+    }
+
+    static final String UNREACHED = "Couldn't reach home · retrying";
+
+    /**
+     * A list that failed (audit: it read as "Starting up…"): "Couldn't reach home · retrying"
+     * on top, then the last list that worked, so its rows can still be tapped. With no list
+     * kept, the one line.
+     */
+    static List<Entry> unreached(List<Entry> last) {
+        List<Entry> out = new ArrayList<>();
+        out.add(new Entry("", UNREACHED, NONE));
+        if (last != null) {
+            for (Entry e : last) {
+                if (NONE.equals(e.kind)) continue;
+                if (out.size() >= MAX_ROWS) break;
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    /** The answer kept for a list that fails later: the last one with rows to tap. */
+    static boolean worthKeeping(List<Entry> answer) {
+        if (answer == null) return false;
+        for (Entry e : answer) if (!NONE.equals(e.kind)) return true;
+        return false;
     }
 
     /** The message of a run answer. */

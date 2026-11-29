@@ -9,10 +9,15 @@
  *
  * Reference: __docs/reference/media/provenance.md
  */
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useProvenance, provenanceLookupKey } from './useProvenance.js';
 import { ProvenanceHandoff } from './ProvenanceHandoff.jsx';
 import { useSceneTimeline, pickLinkMs, SCENE_TIMING } from './useSceneTimeline.js';
+import { continuesRun, notePlay, playLengthMs } from './provenanceRun.js';
+import { getChildLogger } from '../../../../../frontend/src/lib/logging/singleton.js';
+
+let _logger;
+const logger = () => (_logger ||= getChildLogger({ component: 'provenance' }));
 
 export function provenanceOptedOut(search) {
   return /[?&]provenance=0(?:&|$)/.test(String(search || ''));
@@ -46,7 +51,21 @@ export function useProvenanceIntro({ media, isPlex }) {
     (stage) => <ProvenanceScene stage={stage} provenance={data} linkMs={minHoldMs} />,
     [data, minHoldMs],
   );
-  const introStatus = status === 'ready' && !data ? 'none' : (INTRO_STATUS[status] || 'none');
+  // One scene per run of the same show (provenanceRun.js): decided once per
+  // title when the answer arrives, before this play itself extends the run.
+  const titleKey = data?.titleKey ?? null;
+  const runRef = useRef({ contentId: null, continues: false });
+  if (status === 'ready' && data && runRef.current.contentId !== contentId) {
+    runRef.current = { contentId, continues: continuesRun(titleKey) };
+  }
+  const continues = runRef.current.contentId === contentId && runRef.current.continues;
+  const lengthMs = playLengthMs(media?.duration ?? media?.metadata?.duration);
+  useEffect(() => {
+    if (status !== 'ready' || !data || !titleKey) return;
+    if (continues) logger().info('provenance.run-continued', { contentId, titleKey });
+    notePlay(titleKey, lengthMs);
+  }, [status, data, titleKey, contentId, continues, lengthMs]);
+  const introStatus = status === 'ready' && (!data || continues) ? 'none' : (INTRO_STATUS[status] || 'none');
 
   // startSec lets the Player start the scene before play info arrives
   // (useIntroHost), only when the title is known to start from the top.

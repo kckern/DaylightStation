@@ -79,9 +79,16 @@ async function extractFullState(page) {
       devices: devicesFromManager,
       zoneProfiles,
       governance: govState,
-      simDevices: simDevices.map(d => ({ deviceId: d.deviceId, userName: d.userName }))
+      simDevices: simDevices.map(d => ({ deviceId: d.deviceId, userName: d.name ?? d.userName ?? '' }))
     };
   });
+}
+
+async function waitForSimDevices(page) {
+  await expect.poll(
+    () => page.evaluate(() => window.__fitnessSimController?.getDevices?.()?.length || 0),
+    { timeout: 15000, message: 'simulation controller lists no HR devices (users config needs hr: device ids)' }
+  ).toBeGreaterThan(0);
 }
 
 async function sendZoneAndCapture(page, sim, deviceId, zone, label) {
@@ -91,7 +98,7 @@ async function sendZoneAndCapture(page, sim, deviceId, zone, label) {
   // Send zone update
   const result = await sim.setZone(deviceId, zone);
 
-  // Wait a tick for WebSocket roundtrip
+  // deliberate: fixed 50ms snapshot window; the before/after pair is a timing diagnostic, not an assertion
   await page.waitForTimeout(50);
 
   // Capture state after
@@ -106,10 +113,10 @@ test.describe('Zone Propagation Diagnosis', () => {
     // Navigate to fitness page
     await page.goto(`${BASE_URL}/fitness`);
     await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000); // Wait for session initialization
 
     const sim = new FitnessSimHelper(page);
     await sim.waitForController();
+    await waitForSimDevices(page); // session initialization: configured HR devices are listed
 
     // Get initial state to see what devices/users exist
     const initial = await extractFullState(page);
@@ -117,11 +124,10 @@ test.describe('Zone Propagation Diagnosis', () => {
     console.log('Users:', JSON.stringify(initial.users, null, 2));
     console.log('Sim Devices:', JSON.stringify(initial.simDevices, null, 2));
 
-    if (initial.simDevices.length < 2) {
-      console.log('SKIP: Need at least 2 devices for this test');
-      test.skip();
-      return;
-    }
+    expect(
+      initial.simDevices.length,
+      'need at least 2 simulated HR devices: configure hr: device ids for 2+ users in the fitness users config'
+    ).toBeGreaterThanOrEqual(2);
 
     // Test 1: RAPID updates (no delay between devices)
     console.log('\n=== TEST 1: RAPID UPDATES (no delay) ===');
@@ -132,7 +138,7 @@ test.describe('Zone Propagation Diagnosis', () => {
       // NO delay between devices
     }
 
-    // Wait for any pending syncs
+    // deliberate: fixed 200ms window; how many rapid updates landed in it is the diagnostic being compared
     await page.waitForTimeout(200);
 
     const afterRapid = await extractFullState(page);
@@ -148,9 +154,13 @@ test.describe('Zone Propagation Diagnosis', () => {
     console.log('\n--- Resetting to cool ---');
     for (const device of initial.simDevices) {
       await sim.setZone(device.deviceId, 'cool');
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(200); // deliberate: spaced sends, so the reset itself is not a rapid burst
     }
-    await page.waitForTimeout(500);
+    // The reset must clear every 'warm' profile, or the DELAYED count below would count stale zones.
+    await expect.poll(
+      async () => Object.values((await extractFullState(page)).zoneProfiles).filter(p => p.currentZoneId === 'warm').length,
+      { timeout: 10000, message: "profiles still at 'warm' after resetting every device to cool" }
+    ).toBe(0);
 
     // Test 2: DELAYED updates (200ms between devices)
     console.log('\n=== TEST 2: DELAYED UPDATES (200ms delay) ===');
@@ -158,11 +168,14 @@ test.describe('Zone Propagation Diagnosis', () => {
     for (const device of initial.simDevices.slice(0, 3)) {
       const result = await sendZoneAndCapture(page, sim, device.deviceId, 'warm', `delayed-${device.userName}`);
       delayedResults.push(result);
-      await page.waitForTimeout(200); // 200ms delay between devices
+      await page.waitForTimeout(200); // deliberate: the 200ms spacing is the DELAYED arm of this comparison
     }
 
-    // Wait for any pending syncs
-    await page.waitForTimeout(500);
+    // Wait for pending syncs: at least one delayed update must reach its zone profile
+    await expect.poll(
+      async () => Object.values((await extractFullState(page)).zoneProfiles).filter(p => p.currentZoneId === 'warm').length,
+      { timeout: 10000, message: "no zone profile reached 'warm' after DELAYED updates" }
+    ).toBeGreaterThan(0);
 
     const afterDelayed = await extractFullState(page);
     console.log('\nAfter DELAYED updates:');
@@ -196,18 +209,14 @@ test.describe('Zone Propagation Diagnosis', () => {
   test('hypothesis-2: trace single device update through all layers', async ({ page }) => {
     await page.goto(`${BASE_URL}/fitness`);
     await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000);
 
     const sim = new FitnessSimHelper(page);
     await sim.waitForController();
+    await waitForSimDevices(page);
 
     const initial = await extractFullState(page);
 
-    if (initial.simDevices.length === 0) {
-      console.log('SKIP: No devices available');
-      test.skip();
-      return;
-    }
+    expect(initial.simDevices.length, 'no simulated HR devices: configure hr: device ids in the fitness users config').toBeGreaterThan(0);
 
     // Pick a non-primary device (not the first one, which is usually user_1)
     const targetDevice = initial.simDevices.length > 1
@@ -232,7 +241,13 @@ test.describe('Zone Propagation Diagnosis', () => {
     const beforeUpdate = await extractFullState(page);
 
     await sim.setZone(targetDevice.deviceId, 'warm');
-    await page.waitForTimeout(100);
+
+    // FAILURE POINT if this times out: DeviceManager - the WebSocket message never arrived
+    const hrBefore = beforeUpdate.devices.find(d => d.id === targetDevice.deviceId)?.heartRate;
+    await expect.poll(
+      async () => (await extractFullState(page)).devices.find(d => d.id === targetDevice.deviceId)?.heartRate,
+      { timeout: 5000, message: `device ${targetDevice.deviceId} heart rate never changed in DeviceManager` }
+    ).not.toBe(hrBefore);
 
     const afterUpdate = await extractFullState(page);
 
@@ -269,7 +284,7 @@ test.describe('Zone Propagation Diagnosis', () => {
     }
 
     // Wait for full propagation and check again
-    await page.waitForTimeout(1500); // Wait past the 1000ms sync throttle
+    await page.waitForTimeout(1500); // deliberate: wait past the 1000ms sync throttle; later layers are only logged
     const afterFullSync = await extractFullState(page);
 
     console.log('\n--- After 1.5s (past sync throttle) ---');
@@ -311,10 +326,10 @@ test.describe('Zone Propagation Diagnosis', () => {
   test('hypothesis-3: verify user hrDeviceId configuration', async ({ page }) => {
     await page.goto(`${BASE_URL}/fitness`);
     await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000);
 
     const sim = new FitnessSimHelper(page);
     await sim.waitForController();
+    await waitForSimDevices(page);
 
     const state = await extractFullState(page);
 

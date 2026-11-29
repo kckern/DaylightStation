@@ -116,7 +116,7 @@ export function createJournalistApiRouter(config) {
     resolveConversationId,
     logger,
   });
-  return createJournalistRouter(journalistApi, {
+  const router = createJournalistRouter(journalistApi, {
     webhookHandler,
     botId,
     secretToken,
@@ -125,4 +125,7 @@ export function createJournalistApiRouter(config) {
     quickInput: quickInputs.endpoints,
     logger
   });
+  // The text intake, for other apps that hand it a journal entry (the share router's Journal destination).
+  router.quickInputTextEndpoint = quickInputs.endpoints.text;
+  return router;
 }

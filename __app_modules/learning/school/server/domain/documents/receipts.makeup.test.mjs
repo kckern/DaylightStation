@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   agendaDocument, makeupDocument, makeupBySubject, makeupDueLine, makeupSummary, resultDocument,
+  makeupListBlock, localIsoDay,
 } from "./receipts.mjs";
 import { validateDocument } from "./documentValidation.mjs";
 
@@ -79,18 +80,55 @@ describe('agendaDocument makeup card', () => {
       .toBe(JSON.stringify(agendaDocument(base)));
   });
 
-  it('adds one line and one plain QR naming the missed days', () => {
+  it('lists owed work by subject, with its icon and days, and one plain QR', () => {
     const doc = agendaDocument({
       ...base,
-      makeup: { token: 'sch:MAKEMAKEMAKE4444', accessCode: '777777', items: ITEMS.slice(0, 2), deadline: '2026-09-12' },
+      makeup: { token: 'sch:MAKEMAKEMAKE4444', accessCode: '777777', items: ITEMS, deadline: '2026-09-12' },
     });
     expect(() => validateDocument(doc)).not.toThrow();
-    expect(doc.blocks.some((b) => b.md === 'Makeup work: Mon Math, Wed English. Due Saturday night.')).toBe(true);
+    expect(doc.blocks.find((b) => b.type === 'done_summary' && b.mark === 'none')).toEqual({
+      type: 'done_summary',
+      mark: 'none',
+      label: 'Makeup work · 3 to do · due saturday night',
+      entries: [
+        { subject: 'Math', icon: 'math', aside: 'Mon Wed' },
+        { subject: 'English', icon: 'english', aside: 'Wed' },
+      ],
+    });
+    // No comma run of "Mon Math, Wed English" in body text any more.
+    expect(doc.blocks.some((b) => /^Makeup work:/.test(b.md ?? ''))).toBe(false);
     const card = qrs(doc).find((b) => b.action === 'sch:MAKEMAKEMAKE4444');
     expect(card).toEqual({
-      type: 'scan_action', action: 'sch:MAKEMAKEMAKE4444', label: 'Scan to print your makeup sheet', panelCode: '777777',
+      type: 'scan_action', action: 'sch:MAKEMAKEMAKE4444', label: 'Scan to print your 2 makeup cards', panelCode: '777777',
     });
     expect(qrs(doc)).toHaveLength(2);
+  });
+
+  it('says "due tonight" when it prints on the deadline, in the household zone', () => {
+    // 2026-09-12 08:30 in Los Angeles is a Saturday; the deadline is that day.
+    const doc = agendaDocument({
+      ...base, generatedAt: '2026-09-12T15:30:00.000Z', timeZone: 'America/Los_Angeles',
+      makeup: { token: 'sch:MAKEMAKEMAKE4444', items: ITEMS.slice(0, 1), deadline: '2026-09-12' },
+    });
+    expect(doc.blocks.find((b) => b.type === 'done_summary').label).toBe('Makeup work · 1 to do · due tonight');
+    expect(qrs(doc).find((b) => b.action === 'sch:MAKEMAKEMAKE4444').label).toBe('Scan to print your makeup card');
+  });
+});
+
+describe('makeup helpers', () => {
+  it('makeupDueLine says tonight only on the deadline itself', () => {
+    expect(makeupDueLine('2026-09-12', '2026-09-12')).toBe('Due tonight');
+    expect(makeupDueLine('2026-09-12', '2026-09-11')).toBe('Due Saturday night');
+  });
+  it('localIsoDay reads the day in the given zone', () => {
+    expect(localIsoDay('2026-09-12T03:00:00.000Z', 'America/Los_Angeles')).toBe('2026-09-11');
+    expect(localIsoDay('2026-09-12T03:00:00.000Z', 'UTC')).toBe('2026-09-12');
+    expect(localIsoDay(null)).toBeNull();
+  });
+  it('makeupListBlock is null with nothing owed and words hyphenated subjects', () => {
+    expect(makeupListBlock([])).toBeNull();
+    const block = makeupListBlock([{ day: MON, subject: 'social-studies' }]);
+    expect(block.entries[0]).toEqual({ subject: 'Social studies', icon: 'social-studies', aside: 'Mon' });
   });
 });
 

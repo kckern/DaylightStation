@@ -31,3 +31,11 @@ describe('menuChoices (the Sheet Music menu, one key per choice)', () => {
     expect(menuChoices({ inDrill: true, paused: false, actions: {} })[0].label).toBe('Close');
   });
 });
+
+describe('menuHold (the lowest + highest keys, held)', () => {
+  it('opens the menu when it is shut, and leaves Sheet Music when it is open', async () => {
+    const { menuHold } = await import('./officeMenu.js');
+    expect(menuHold({ menuOpen: false })).toEqual({ action: 'open', ring: 'HOLD FOR THE MENU' });
+    expect(menuHold({ menuOpen: true })).toEqual({ action: 'leave', ring: 'HOLD TO CLOSE SHEET MUSIC' });
+  });
+});

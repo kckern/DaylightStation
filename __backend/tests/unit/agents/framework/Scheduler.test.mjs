@@ -1,8 +1,9 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/framework/Scheduler.test.mjs
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'vitest';
 import assert from 'node:assert';
-import { Scheduler } from '../../../../src/3_applications/agents/framework/Scheduler.mjs';
+import { Scheduler } from '../../../../src/1_adapters/scheduling/AgentAssignmentScheduler.mjs';
 
 describe('Scheduler', () => {
   let scheduler;

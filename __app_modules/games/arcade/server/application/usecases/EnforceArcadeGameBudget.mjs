@@ -1,5 +1,5 @@
 import { IArcadeGameSessionAnnouncer } from "../ports/IArcadeGameSessionAnnouncer.mjs";
-import { assessBudget, describeRemaining } from "../../domain/services/arcadeGameBudget.mjs";
+import { assessBudget, describeRemaining, DEFAULT_WARNING_LADDER_MS } from "../../domain/services/arcadeGameBudget.mjs";
 import { ArcadeGameSessionEndReason } from "../../domain/entities/ArcadeGameSession.mjs";
 
 /**
@@ -41,7 +41,10 @@ export class EnforceArcadeGameBudget extends IArcadeGameSessionAnnouncer {
 
   async started(session) { this.#warned.delete(session.id); }
 
-  async ended(session) { this.#warned.delete(session.id); }
+  async ended(session) {
+    this.#warned.delete(session.id);
+    await this.#safely('grant_ended', () => this.#grants.sessionEnded?.(session));
+  }
 
   async progress(session) {
     if (!session || session.isEnded?.()) return;
@@ -57,13 +60,18 @@ export class EnforceArcadeGameBudget extends IArcadeGameSessionAnnouncer {
     if (!grant) return;
 
     const warned = this.#warned.get(session.id) || [];
+    const ladderMs = Array.isArray(grant.ladderMs) && grant.ladderMs.length ? grant.ladderMs : undefined;
     const assessment = assessBudget({
-      playedMs: session.playedMs, grantedMs: grant.grantedMs, warnedMs: warned,
+      playedMs: session.playedMs, grantedMs: grant.grantedMs, warnedMs: warned, ...(ladderMs ? { ladderMs } : {}),
     });
     if (assessment.unlimited) return;
 
     if (assessment.dueWarningMs !== null) {
-      this.#warned.set(session.id, [...warned, assessment.dueWarningMs]);
+      // Every rung at or above the one announced is now past: after a blind
+      // spot, "twenty seconds" must not be followed by "one minute".
+      const ladder = ladderMs || DEFAULT_WARNING_LADDER_MS;
+      const crossed = ladder.filter((r) => r >= assessment.dueWarningMs);
+      this.#warned.set(session.id, [...new Set([...warned, ...crossed])]);
       await this.#warn(session, assessment);
       return;
     }
@@ -101,6 +109,7 @@ export class EnforceArcadeGameBudget extends IArcadeGameSessionAnnouncer {
       return;
     }
 
+    await this.#safely('grant_ended', () => this.#grants.sessionEnded?.(session, { reason: 'expired' }));
     if (this.#sessions && !session.isEnded()) {
       session.end({ endedAt: new Date().toISOString(), reason: ArcadeGameSessionEndReason.EXPIRED });
       await this.#sessions.save(session);

@@ -101,10 +101,22 @@ function ancestorToCrumb(crumb, fallbackSource) {
  *   `scopeKey: null`, no behavior change.
  * @param {string} [args.scopeLabel] - human label for `scopeKey` (e.g. "Ambient"),
  *   included alongside it in `search.fallback_to_all` for log readability. Optional.
+ * @param {'auto'|'offer'} [args.widenOnEmpty='auto'] - what an empty scoped settle
+ *   does once `fallbackSearchParams` is set. 'auto' re-runs catalog-wide on its
+ *   own (a scope the caller chose, e.g. the music picker's library). 'offer'
+ *   is for a scope the PERSON picked (Media's scope chips): the search stays
+ *   in that scope, `scopeEmpty` turns true, and only `widenSearch()` widens it.
+ *   2026-11-27: Books › Scripture found nothing for "Nephi" and silently
+ *   showed results from everywhere, which read as "the filter does nothing".
  */
 export function useContentCombobox({
   value, onChange, searchParams = '', fallbackSearchParams, scopeKey, scopeLabel,
+  widenOnEmpty = 'auto',
   appResults = false, selectContainers = false, allowFreeform = true, logApp = 'admin', retainQueryOnEscape = false,
+  // Media: closing the list never throws the query away — clicking elsewhere,
+  // Tab, Escape, or opening a result. Reopening shows the same words and the
+  // same results; the ✕ (clearSearch) is how it is emptied.
+  retainQueryOnClose = false,
   retainPlayableSelection = false,
 }) {
   const log = useMemo(() => getChildLogger({ component: 'useContentCombobox', app: logApp, sessionLog: true }), [logApp]);
@@ -222,6 +234,8 @@ export function useContentCombobox({
   // catalog-wide fallback keep that owner even when their request params differ.
   const searchAttemptRef = useRef(null);
   const [fellBackToAll, setFellBackToAll] = useState(false);
+  // 'offer' mode: the picked scope settled empty and nothing widened it yet.
+  const [scopeEmpty, setScopeEmpty] = useState(false);
   const clearBatchSearch = useCallback(() => {
     cancelBatch();
     setBatchLoading(false);
@@ -253,7 +267,7 @@ export function useContentCombobox({
     setDebouncePending(false);
     log.info('search.dispatch', { text: q, mode, scopeKey: scopeKey ?? null });
     searchAttemptRef.current = q.length >= 2
-      ? { text: q, params: searchParams, logged: false, retried: false, widened: false }
+      ? { text: q, params: searchParams, logged: false, retried: false, widened: false, offered: false }
       : null;
     if (supportsSSE()) streamSearch(q);
     else doBatchSearch(q);
@@ -262,6 +276,7 @@ export function useContentCombobox({
   const retireSearch = useCallback(() => {
     searchAttemptRef.current = null;
     setFellBackToAll(false);
+    setScopeEmpty(false);
     if (supportsSSE()) cancelStream();
     else clearBatchSearch();
   }, [cancelStream, clearBatchSearch]);
@@ -325,6 +340,10 @@ export function useContentCombobox({
     let cancelled = false;
     const finish = (items) => {
       if (cancelled || searchAttemptRef.current !== attempt) return;
+      // A closed list holding a kept query (retainQueryOnClose) keeps what it
+      // found: the cancelled transport emptying itself is not a new answer.
+      const now = stateRef.current;
+      if (now.mode === Modes.DISPLAY && now.search && items.length === 0) return;
       setRawResultCount(items.length); // pre-cap length (machine slices to RENDER_CAP)
       dispatch({ type: 'RESULTS', items });
     };
@@ -408,10 +427,12 @@ export function useContentCombobox({
     });
   }, []);
 
-  const openWithSiblings = useCallback(async () => {
+  // `visibleItems`: the list as shown (after transformResults), so a row kept
+  // by a retained close is found again where the person sees it.
+  const openWithSiblings = useCallback(async (visibleItems) => {
     if (allowFreeform) loadKnownSources();
     invalidateBrowseLoads();
-    dispatch({ type: 'OPEN' });
+    dispatch(Array.isArray(visibleItems) ? { type: 'OPEN', items: visibleItems } : { type: 'OPEN' });
     const contentId = stateRef.current.value;
     if (!contentId || !splitContentId(contentId)) {
       log.debug('load_siblings.skip', { contentId, reason: contentId ? 'no_colon' : 'no_value' });
@@ -535,7 +556,23 @@ export function useContentCombobox({
   }, [log, readPageWhenIdle]);
 
   // ── Lifecycle: close-commit policy + selection ──
-  const handleClose = useCallback((reason) => {
+  // What a close keeps of the search: everything (retainQueryOnClose), the
+  // words on Escape only (retainQueryOnEscape), or nothing.
+  const retained = useCallback((reason, search) => {
+    if (retainQueryOnClose && search) return { retainSearch: search, retainResults: true };
+    if (reason === 'escape' && retainQueryOnEscape) return { retainSearch: search };
+    return { retainSearch: null };
+  }, [retainQueryOnClose, retainQueryOnEscape]);
+
+  const clearSearch = useCallback(() => {
+    retireSearch();
+    dispatch({ type: 'INPUT', text: '' });
+    dispatch({ type: 'RESULTS', items: [] });
+  }, [retireSearch]);
+
+  // `opts.highlightId`: the row to come back to on reopen — kept only when the
+  // close retains results (retainQueryOnClose); ignored otherwise.
+  const handleClose = useCallback((reason, opts = {}) => {
     const current = stateRef.current;
     const decision = closeDecision({ search: current.search, value: current.value, allowFreeform }, reason);
     if (decision.action === 'commit') {
@@ -545,16 +582,16 @@ export function useContentCombobox({
       log.info('freeform.revert_on_close', { discarded: current.search, kept: current.value, reason });
     }
     invalidateBrowseLoads();
-    dispatch({ type: 'CLOSE', reason, retainSearch: reason === 'escape' && retainQueryOnEscape ? current.search : null });
+    dispatch({ type: 'CLOSE', reason, ...retained(reason, current.search), highlightId: opts.highlightId ?? null });
     cancelPendingSearch();
-  }, [cancelPendingSearch, invalidateBrowseLoads, log, allowFreeform, retainQueryOnEscape]);
+  }, [cancelPendingSearch, invalidateBrowseLoads, log, allowFreeform, retained]);
 
   const select = useCallback((item) => {
     log.info('item_select', { contentId: item.id, title: item.title, prevValue: stateRef.current.value });
     rememberTitle(item.id, item.title);
     onChangeRef.current?.(item.id, item);
     if (retainPlayableSelection && !isContainer(item)) return;
-    handleClose('select'); // closeDecision('select') → no double-commit
+    handleClose('select', { highlightId: item.id }); // closeDecision('select') → no double-commit
   }, [handleClose, log, retainPlayableSelection]);
 
   // ── Commit executor: run the pure decision and perform its side effect ──
@@ -578,17 +615,22 @@ export function useContentCombobox({
     if (!searchSettled || searchAttemptRef.current !== attempt || attempt.logged) return;
     attempt.logged = true;
     const erroredSources = (sourceErrors || []).map((e) => e.source);
+    // Count from the transport's own results: a fast search can settle in
+    // the same render its results arrive, before they reach the machine, and
+    // the machine-side counts then read 0 for a search that found plenty
+    // (every scoped search logged "0 results" that way through 2026-11).
+    const delivered = Math.max(rawResults.length, rawResultCount);
     log.info('search.settled', {
       textLength: attempt.text.length,
-      resultCount: stateRef.current.results.length,
-      rawResultCount,
+      resultCount: Math.max(stateRef.current.results.length, Math.min(delivered, RENDER_CAP)),
+      rawResultCount: delivered,
       sourceErrors: erroredSources,
       scopeKey: scopeKey ?? null,
     });
     for (const { source, error } of sourceErrors || []) {
       log.warn('search.source_error', { source, error: String(error?.message ?? error) });
     }
-  }, [attempt, searchSettled, sourceErrors, rawResultCount, scopeKey, log]);
+  }, [attempt, searchSettled, sourceErrors, rawResults, rawResultCount, scopeKey, log]);
 
   // ── Empty-settle recovery ladder (Task 5 retry + Task 11 / D5 widening) ──
   //
@@ -634,6 +676,20 @@ export function useContentCombobox({
     if (fallbackSearchParams == null) return;
     if (searchParams === fallbackSearchParams) return;
     if (attempt.widened) return;
+    if (widenOnEmpty === 'offer') {
+      // A scope the person picked is honoured: say it came up empty and offer
+      // the wider search (widenSearch) instead of running it for them.
+      if (attempt.offered) return;
+      attempt.offered = true;
+      setScopeEmpty(true);
+      log.info('search.scope-empty', {
+        textLength: text.length,
+        scopeKey: scopeKey ?? null,
+        scopeLabel: scopeLabel ?? null,
+        searchParams: searchParams || null,
+      });
+      return;
+    }
     attempt.widened = true;
     setFellBackToAll(true);
     log.info('search.fallback_to_all', {
@@ -647,14 +703,38 @@ export function useContentCombobox({
     else doBatchSearch(text, fallbackSearchParams);
   }, [
     attempt, searchSettled, sourceErrors, rawResults, rawResultCount, searchParams, fallbackSearchParams,
-    scopeKey, scopeLabel, streamSearch, retryStream, doBatchSearch, log,
+    scopeKey, scopeLabel, widenOnEmpty, streamSearch, retryStream, doBatchSearch, log,
   ]);
 
-  const commit = useCallback((reason) => {
+  // 'offer' mode's one action: the person asked for the same words everywhere.
+  // Same transport and notice as the automatic widening (fellBackToAll), so
+  // the list then reads "Nothing in ‹scope› — showing N from everywhere".
+  const widenSearch = useCallback((via = 'pointer') => {
+    const current = searchAttemptRef.current;
+    if (!current || current.widened || fallbackSearchParams == null) return;
+    current.widened = true;
+    setScopeEmpty(false);
+    setFellBackToAll(true);
+    log.info('search.widened-by-user', {
+      textLength: current.text.length,
+      scopeKey: scopeKey ?? null,
+      scopeLabel: scopeLabel ?? null,
+      searchParams: current.params || null,
+      fallbackSearchParams: fallbackSearchParams || null,
+      via,
+    });
+    if (supportsSSE()) streamSearch(current.text, fallbackSearchParams, { preserveFailures: true });
+    else doBatchSearch(current.text, fallbackSearchParams);
+  }, [fallbackSearchParams, scopeKey, scopeLabel, streamSearch, doBatchSearch, log]);
+
+  // `visibleResults`: the list as the person sees it, when the surface reorders
+  // or collapses results (transformResults). The highlight indexes THAT list,
+  // so Enter must pick from it, not from the raw order underneath.
+  const commit = useCallback((reason, visibleResults = null) => {
     const s = stateRef.current;
     const decision = decideCommit({
-      reason, search: s.search, value: s.value, results: s.results,
-      highlightIdx: s.highlight.idx, userNavigated: s.highlight.userNavigated,
+      reason, search: s.search, value: s.value, results: Array.isArray(visibleResults) ? visibleResults : s.results,
+      highlightIdx: s.highlight.idx, userNavigated: s.highlight.userNavigated, restored: !!s.highlight.restored,
       selectContainers, searchSettled: searchSettledRef.current, isContainer,
       allowFreeform,
     });
@@ -690,7 +770,7 @@ export function useContentCombobox({
       case 'revert':
       case 'dismiss':
         log.info(`commit.${decision.action}`, { discarded: s.search, kept: s.value, reason });
-        invalidateBrowseLoads(); dispatch({ type: 'CLOSE', retainSearch: reason === 'escape' && retainQueryOnEscape ? s.search : null }); cancelPendingSearch();
+        invalidateBrowseLoads(); dispatch({ type: 'CLOSE', ...retained(reason, s.search) }); cancelPendingSearch();
         break;
       case 'none':
       default:
@@ -698,7 +778,7 @@ export function useContentCombobox({
         break;
     }
     return decision;
-  }, [selectContainers, select, drill, cancelPendingSearch, invalidateBrowseLoads, log, allowFreeform, retainQueryOnEscape]);
+  }, [selectContainers, select, drill, cancelPendingSearch, invalidateBrowseLoads, log, allowFreeform, retained]);
 
   // ── 6. Title resolution for the committed value ──
   const resolvedTitle = useContentTitle(isContentIdLike(value) ? value : null);
@@ -760,11 +840,16 @@ export function useContentCombobox({
     pendingSources,
     sourceErrors,
     streamError,
+    clearSearch,
     retrySource: retryStream,
     // D5: true once this query text has widened from `searchParams` to
     // `fallbackSearchParams` after a clean empty settle. Surfaces use this to
     // render "Nothing in ‹scope› — showing N results from everywhere."
     fellBackToAll,
+    // 'offer' mode: the picked scope settled empty; `widenSearch(via)` searches
+    // everywhere when the person asks.
+    scopeEmpty: scopeEmpty && searchSettled,
+    widenSearch,
     // Flag truncation so the UI can offer a "refine your search" affordance
     // (audit S6 / F6). Two independent caps can bite: the machine caps every
     // transport's results at RENDER_CAP (the SSE stream is otherwise uncapped

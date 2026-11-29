@@ -117,12 +117,14 @@ describe('ContentCombobox (hook wiring)', () => {
   // 2026-09-29 scan added "Frozen Planet" (a show) to the Frozen results and
   // FIND.2a's dock journey caught the two surfaces disagreeing.
   it.each([
-    ['show', 'TV Show'], ['series', 'TV Show'], ['movie', 'Movie'], ['episode', 'Episode'],
-  ])('labels a %s result "%s" in its subtitle', async (type, label) => {
+    // By library kind (2026-11-27): a film, and an audiobook never "Track".
+    ['show', 'TV Show'], ['series', 'TV Show'], ['movie', 'Film'], ['episode', 'Episode'],
+    ['track', 'Audiobook', 'Audiobooks'], ['track', 'Song', 'Music'],
+  ])('labels a %s result "%s" in its subtitle', async (type, label, section) => {
     currentHook = makeHook({
       state: {
         ...initialState(''), mode: Modes.SEARCH, search: 'fr',
-        results: [{ id: 'plex:1', title: 'Frozen Planet', source: 'plex', type }],
+        results: [{ id: 'plex:1', title: 'Frozen Planet', source: 'plex', type, ...(section ? { metadata: { type, librarySectionTitle: section } } : {}) }],
       },
     });
     renderCombobox();
@@ -131,6 +133,7 @@ describe('ContentCombobox (hook wiring)', () => {
     const option = await screen.findByTestId('combobox-option-plex:1');
     expect(option.textContent).toContain(label);
     if (label === 'TV Show') expect(option.textContent).not.toMatch(/(^|[^V] )Show/);
+    expect(option.textContent).not.toContain('Track');
   });
 
   it('typing routes through handleInput', () => {
@@ -183,7 +186,7 @@ describe('ContentCombobox (hook wiring)', () => {
     renderCombobox({ value: 'plex:123' });
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-    expect(currentHook.commit).toHaveBeenCalledWith('enter');
+    expect(currentHook.commit).toHaveBeenCalledWith('enter', expect.any(Array)); // the visible list rides along
     // The component must not short-circuit any pick/dismiss itself.
     expect(currentHook.select).not.toHaveBeenCalled();
     expect(currentHook.drill).not.toHaveBeenCalled();
@@ -485,6 +488,37 @@ describe('ContentCombobox (hook wiring)', () => {
       expect(onMore).toHaveBeenCalledWith('playNext', expect.objectContaining({ id: 'plex:leaf:1' }));
     });
 
+    it("onMore returning 'close' closes the picker the way Escape does; any other return leaves it open", async () => {
+      const results = [{ id: 'plex:leaf:1', title: 'A Song', source: 'plex' }];
+      currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'song', results } });
+      const onMore = vi.fn((action) => (action === 'detail' ? 'close' : undefined));
+      renderCombobox({ onMore, retainQueryOnClose: true });
+      fireEvent.click(screen.getByTestId('result-more-plex:leaf:1'));
+      fireEvent.click(await screen.findByTestId('result-action-playNext-plex:leaf:1'));
+      await Promise.resolve();
+      expect(currentHook.commit.mock.calls.some(([kind]) => kind === 'escape')).toBe(false);
+      fireEvent.click(screen.getByTestId('result-more-plex:leaf:1'));
+      fireEvent.click(await screen.findByTestId('result-action-detail-plex:leaf:1'));
+      await Promise.resolve();
+      expect(currentHook.commit.mock.calls.some(([kind]) => kind === 'escape')).toBe(true);
+    });
+
+    it("onAction returning 'close' (⋯ Details from a caller that takes verbs as actions) closes the picker too", async () => {
+      const results = [{ id: 'plex:leaf:1', title: 'A Song', source: 'plex' }];
+      currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'song', results } });
+      const onAction = vi.fn(({ kind }) => (kind === 'details' ? 'close' : undefined));
+      renderCombobox({ onMore: vi.fn(), onAction, retainQueryOnClose: true });
+      fireEvent.click(screen.getByTestId('result-more-plex:leaf:1'));
+      fireEvent.click(await screen.findByTestId('result-action-playNext-plex:leaf:1'));
+      await Promise.resolve();
+      expect(currentHook.commit.mock.calls.some(([kind]) => kind === 'escape')).toBe(false);
+      fireEvent.click(screen.getByTestId('result-more-plex:leaf:1'));
+      fireEvent.click(await screen.findByTestId('result-action-detail-plex:leaf:1'));
+      await Promise.resolve();
+      expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'details' }));
+      expect(currentHook.commit.mock.calls.some(([kind]) => kind === 'escape')).toBe(true);
+    });
+
     it('a container row never renders ⋯, and a leaf row never renders ▶, even when both callbacks are passed', () => {
       currentHook = makeHook({
         state: {
@@ -525,7 +559,7 @@ describe('ContentCombobox (hook wiring)', () => {
     expect(hookArgs.selectContainers).toBe(true);
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-    expect(currentHook.commit).toHaveBeenCalledWith('enter');
+    expect(currentHook.commit).toHaveBeenCalledWith('enter', expect.any(Array)); // the visible list rides along
     // Component performs no direct pick — decideCommit owns select-vs-drill.
     expect(currentHook.select).not.toHaveBeenCalled();
     expect(currentHook.drill).not.toHaveBeenCalled();
@@ -547,7 +581,7 @@ describe('ContentCombobox (hook wiring)', () => {
     expect(hookArgs.selectContainers).toBe(false);
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-    expect(currentHook.commit).toHaveBeenCalledWith('enter');
+    expect(currentHook.commit).toHaveBeenCalledWith('enter', expect.any(Array)); // the visible list rides along
     expect(currentHook.drill).not.toHaveBeenCalled();
     expect(currentHook.select).not.toHaveBeenCalled();
   });
@@ -568,7 +602,7 @@ describe('ContentCombobox (hook wiring)', () => {
     renderCombobox();
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-    expect(currentHook.commit).toHaveBeenCalledWith('enter');
+    expect(currentHook.commit).toHaveBeenCalledWith('enter', expect.any(Array)); // the visible list rides along
     // The Enter handler never closes on its own — commit owns close semantics,
     // and 'open' closes nothing. The option rows must still be rendered.
     expect(currentHook.handleClose).not.toHaveBeenCalled();
@@ -583,8 +617,17 @@ describe('ContentCombobox (hook wiring)', () => {
     renderCombobox({ onClose });
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
-    expect(currentHook.commit).toHaveBeenCalledWith('escape');
+    expect(currentHook.commit).toHaveBeenCalledWith('escape', expect.any(Array));
     expect(onClose).toHaveBeenCalledWith('escape');
+  });
+
+  it('Escape commits from the list as shown (transformResults), the same list Enter reads', () => {
+    const a = { id: 'plex:1', title: 'A', source: 'plex' };
+    const b = { id: 'plex:2', title: 'B', source: 'plex' };
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'ab', results: [a, b] } });
+    renderCombobox({ transformResults: (rows) => [...rows].reverse() });
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(currentHook.commit).toHaveBeenCalledWith('escape', [b, a]);
   });
 
   it('notifies the transient owner when Tab closes the search', () => {
@@ -595,8 +638,130 @@ describe('ContentCombobox (hook wiring)', () => {
     renderCombobox({ onClose });
 
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' });
-    expect(currentHook.commit).toHaveBeenCalledWith('tab');
+    expect(currentHook.commit).toHaveBeenCalledWith('tab', expect.any(Array));
     expect(onClose).toHaveBeenCalledWith('tab');
+  });
+
+  // ── Opt-in Tab handling (Media: Tab cycles the destination chip) ──
+  it('onTabKey returning true keeps the search open: no close, no focus move', () => {
+    currentHook = makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
+    });
+    const onClose = vi.fn();
+    const onTabKey = vi.fn(() => true);
+    renderCombobox({ onClose, onTabKey });
+
+    const input = screen.getByRole('textbox');
+    const tab = fireEvent.keyDown(input, { key: 'Tab' });
+    expect(tab).toBe(false); // preventDefault: focus stays in the input
+    expect(onTabKey).toHaveBeenLastCalledWith(1);
+    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+    expect(onTabKey).toHaveBeenLastCalledWith(-1);
+    expect(currentHook.commit).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('with onTabKey, Esc with the list already closed lets go of the box: the next Tab is not consumed', () => {
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.DISPLAY } });
+    const onTabKey = vi.fn(() => true);
+    renderCombobox({ onTabKey });
+    const input = screen.getByRole('textbox');
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
+    expect(document.activeElement).not.toBe(input);
+    fireEvent.keyDown(document.activeElement, { key: 'Tab' });
+    expect(onTabKey).not.toHaveBeenCalled();
+  });
+
+  it('with onTabKey, the first Esc (list open) only closes the list; the box keeps focus', () => {
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' } });
+    renderCombobox({ onTabKey: vi.fn(() => true) });
+    const input = screen.getByRole('textbox');
+    input.focus();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(currentHook.commit).toHaveBeenCalledWith('escape', expect.any(Array));
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('without onTabKey, Esc with the list closed leaves focus alone (non-Media callers unchanged)', () => {
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.DISPLAY } });
+    renderCombobox();
+    const input = screen.getByRole('textbox');
+    input.focus();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('onTabKey returning false falls through to the ordinary Tab close', () => {
+    currentHook = makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
+    });
+    const onClose = vi.fn();
+    renderCombobox({ onClose, onTabKey: () => false });
+
+    const tab = fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' });
+    expect(tab).toBe(true);
+    expect(currentHook.commit).toHaveBeenCalledWith('tab', expect.any(Array));
+    expect(onClose).toHaveBeenCalledWith('tab');
+  });
+
+  it('without onTabKey, Tab closes as before and nothing extra renders', () => {
+    currentHook = makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
+    });
+    renderCombobox();
+    const tab = fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' });
+    expect(tab).toBe(true);
+    expect(currentHook.commit).toHaveBeenCalledWith('tab', expect.any(Array));
+    expect(screen.queryByTestId('combobox-input-accessory')).toBeNull();
+  });
+
+  it('renders inputAccessory inside the input, before the clear control', () => {
+    currentHook = makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
+    });
+    renderCombobox({ retainQueryOnClose: true, inputAccessory: <span data-testid="chip">chip</span> });
+
+    const accessory = screen.getByTestId('combobox-input-accessory');
+    const clear = screen.getByTestId('combobox-clear-search');
+    expect(accessory).toContainElement(screen.getByTestId('chip'));
+    // The clear control sits in its own fixed slot after the accessory, so the
+    // accessory never shifts when the loader and the clear control trade places.
+    const slot = screen.getByTestId('combobox-right-control');
+    expect(slot).toContainElement(clear);
+    expect(accessory.parentElement).toBe(slot.parentElement);
+    expect(accessory.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('keeps the control slot beside an accessory even when no control is showing', () => {
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: '' } });
+    renderCombobox({ inputAccessory: <span data-testid="chip">chip</span> });
+    expect(screen.queryByTestId('combobox-clear-search')).toBeNull();
+    expect(screen.getByTestId('combobox-right-control')).toBeEmptyDOMElement();
+  });
+
+  it('a press on the accessory is inside the search: the list stays open (no outside commit)', async () => {
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' } });
+    renderCombobox({ retainQueryOnClose: true, inputAccessory: <button type="button" data-testid="chip">chip</button> });
+    fireEvent.mouseDown(screen.getByTestId('chip'));
+    fireEvent.touchStart(screen.getByTestId('chip'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(currentHook.commit).not.toHaveBeenCalledWith('outside', expect.anything());
+    expect(currentHook.commit).not.toHaveBeenCalledWith('outside');
+    // Control: a press elsewhere on the page is still an outside close.
+    fireEvent.mouseDown(document.body);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(currentHook.commit.mock.calls.some(([kind]) => kind === 'outside')).toBe(true);
+  });
+
+  it('the accessory section lets a click on its empty part reach the input (only its controls take one)', () => {
+    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: '' } });
+    renderCombobox({ retainQueryOnClose: true, inputAccessory: <span data-testid="chip">chip</span> });
+    // Mantine carries rightSectionPointerEvents as a CSS variable on the wrapper.
+    const wrapper = screen.getByRole('textbox').closest('.mantine-Input-wrapper, [class*="Input-wrapper"]');
+    expect(wrapper).not.toBeNull();
+    expect(wrapper.style.getPropertyValue('--input-right-section-pointer-events')).toBe('none');
   });
 
   it('Blur (outside close) routes through commit(\'outside\') — no junk-commit of typed text', () => {
@@ -609,7 +774,7 @@ describe('ContentCombobox (hook wiring)', () => {
     // onBlur closes the Mantine dropdown → onDropdownClose fires while the
     // machine is still editing (mode !== DISPLAY) → commit('outside') → revert.
     fireEvent.blur(screen.getByRole('textbox'));
-    expect(currentHook.commit).toHaveBeenCalledWith('outside');
+    expect(currentHook.commit).toHaveBeenCalledWith('outside', expect.any(Array));
     expect(onClose).toHaveBeenCalledWith('outside');
   });
 
@@ -666,6 +831,7 @@ describe('ContentCombobox (hook wiring)', () => {
       state: { ...initialState(''), mode: Modes.SEARCH, search: 'zzzznomatch', results: [] },
       fellBackToAll: true,
       isSearching: false,
+      searchSettled: true,
     });
     renderCombobox({ scopeLabel: 'Ambient' });
 
@@ -699,6 +865,146 @@ describe('ContentCombobox (hook wiring)', () => {
     expect(screen.queryByTestId('combobox-fallback-notice')).toBeNull();
   });
 
+  // 2026-11-27: a picked scope is honoured. Empty reads "Nothing for … in
+  // ‹scope›" with one keyboard row; only that row widens.
+  describe("widenOnEmpty 'offer'", () => {
+    const scopeEmpty = (highlight = { idx: -1, userNavigated: false }) => makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'nephi', results: [], highlight },
+      scopeEmpty: true,
+      searchSettled: true,
+      widenSearch: vi.fn(),
+    });
+
+    it('threads widenOnEmpty into the hook', () => {
+      currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'x' } });
+      renderCombobox({ widenOnEmpty: 'offer' });
+      expect(hookArgs.widenOnEmpty).toBe('offer');
+    });
+
+    it('names the words and the scope, offers Search everything, and does not say "No results"', () => {
+      currentHook = scopeEmpty();
+      renderCombobox({ scopeLabel: 'Scripture', widenOnEmpty: 'offer' });
+      expect(screen.getByTestId('combobox-scope-empty')).toHaveTextContent('Nothing for “nephi” in Scripture');
+      expect(screen.getByTestId('combobox-widen')).toHaveTextContent('Search everything');
+      expect(screen.queryByText('No results')).toBeNull();
+      expect(screen.queryByTestId('combobox-fallback-notice')).toBeNull();
+    });
+
+    it('Search everything is a keyboard row: ArrowDown reaches it, Enter widens', () => {
+      currentHook = scopeEmpty({ idx: 0, userNavigated: true });
+      renderCombobox({ scopeLabel: 'Scripture', widenOnEmpty: 'offer' });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' });
+      expect(currentHook.dispatch).toHaveBeenCalledWith({ type: 'ARROW', dir: 1, itemCount: 1 });
+      expect(screen.getByTestId('combobox-widen')).toHaveAttribute('data-highlighted', 'true');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(currentHook.widenSearch).toHaveBeenCalledWith('keyboard');
+      expect(currentHook.commit).not.toHaveBeenCalled();
+    });
+
+    it('Enter with nothing highlighted widens too (it is the only thing to do)', () => {
+      currentHook = scopeEmpty();
+      renderCombobox({ scopeLabel: 'Scripture', widenOnEmpty: 'offer' });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(currentHook.widenSearch).toHaveBeenCalledWith('keyboard');
+    });
+
+    it('clicking the row widens', () => {
+      currentHook = scopeEmpty();
+      renderCombobox({ scopeLabel: 'Scripture', widenOnEmpty: 'offer' });
+      fireEvent.click(screen.getByTestId('combobox-widen'));
+      expect(currentHook.widenSearch).toHaveBeenCalledWith('pointer');
+    });
+  });
+
+  // Owner ruling 2026-11-27: the EMPTY box shows Continue and recent searches
+  // instead of "Type to search", as rows of the keyboard model.
+  describe('idle (empty box) recents', () => {
+    const cont = [
+      { id: 'plex:1', title: 'Consolation of Philosophy', source: 'plex', type: 'track', itemType: 'leaf' },
+      { id: 'plex:2', title: 'Arrival', source: 'plex', type: 'movie', itemType: 'leaf' },
+    ];
+    const searches = [
+      { key: 'nephi', text: 'nephi', scopeKey: 'books-scripture', tag: 'Scripture' },
+      { key: 'bluey', text: 'bluey', scopeKey: 'all', tag: null },
+    ];
+    const makeIdle = (extra = {}) => ({
+      items: cont, itemsTitle: 'Continue', searches,
+      onPickItem: vi.fn(), onPickSearch: vi.fn(), onForgetSearch: vi.fn(), onClearSearches: vi.fn(), onShown: vi.fn(),
+      ...extra,
+    });
+    const emptyBox = (highlight = { idx: -1, userNavigated: false }) => makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: '', results: [], highlight },
+    });
+
+    it('shows Continue rows and recent searches (word + scope tag), not "Type to search", and logs once', () => {
+      currentHook = emptyBox();
+      const idle = makeIdle();
+      renderCombobox({ idle });
+      expect(screen.getByTestId('combobox-idle-continue')).toHaveTextContent('Continue');
+      expect(screen.getByTestId('combobox-option-plex:1')).toBeInTheDocument();
+      expect(screen.getByTestId('combobox-recent-0')).toHaveTextContent('nephi');
+      expect(screen.getByTestId('combobox-recent-0')).toHaveTextContent('· Scripture');
+      expect(screen.getByTestId('combobox-recent-1')).not.toHaveTextContent('·');
+      expect(screen.queryByText('Type to search...')).toBeNull();
+      expect(idle.onShown).toHaveBeenCalledTimes(1);
+      expect(idle.onShown).toHaveBeenCalledWith({ continue: 2, searches: 2 });
+    });
+
+    it('ArrowDown walks Continue then searches as one list', () => {
+      currentHook = emptyBox();
+      renderCombobox({ idle: makeIdle() });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' });
+      expect(currentHook.dispatch).toHaveBeenCalledWith({ type: 'ARROW', dir: 1, itemCount: 4 });
+    });
+
+    it('Enter on a Continue row opens it like any result', () => {
+      currentHook = emptyBox({ idx: 1, userNavigated: true });
+      const idle = makeIdle();
+      renderCombobox({ idle, selectContainers: true });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(idle.onPickItem).toHaveBeenCalledWith(cont[1], 'keyboard');
+      expect(currentHook.select).toHaveBeenCalledWith(cont[1]);
+      expect(currentHook.commit).not.toHaveBeenCalled();
+    });
+
+    it('Enter on a recent search refills the box and hands the scope back', () => {
+      currentHook = emptyBox({ idx: 2, userNavigated: true });
+      const idle = makeIdle();
+      renderCombobox({ idle });
+      expect(screen.getByTestId('combobox-recent-0')).toHaveAttribute('data-highlighted', 'true');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(idle.onPickSearch).toHaveBeenCalledWith(searches[0], 'keyboard');
+      expect(currentHook.handleInput).toHaveBeenCalledWith('nephi');
+    });
+
+    it('a click picks a search; × forgets it; Clear forgets all — neither × nor Clear picks', () => {
+      currentHook = emptyBox();
+      const idle = makeIdle();
+      renderCombobox({ idle });
+      fireEvent.click(screen.getByTestId('combobox-recent-forget-1'));
+      expect(idle.onForgetSearch).toHaveBeenCalledWith(searches[1]);
+      fireEvent.click(screen.getByTestId('combobox-recent-clear'));
+      expect(idle.onClearSearches).toHaveBeenCalled();
+      expect(idle.onPickSearch).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('combobox-recent-1'));
+      expect(idle.onPickSearch).toHaveBeenCalledWith(searches[1], 'pointer');
+      expect(currentHook.handleInput).toHaveBeenCalledWith('bluey');
+    });
+
+    it('is replaced as soon as anything is typed', () => {
+      currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'n', results: [] } });
+      renderCombobox({ idle: makeIdle() });
+      expect(screen.queryByTestId('combobox-idle')).toBeNull();
+    });
+
+    it('with both sections empty the quiet placeholder stays', () => {
+      currentHook = emptyBox();
+      renderCombobox({ idle: makeIdle({ items: [], searches: [] }) });
+      expect(screen.queryByTestId('combobox-idle')).toBeNull();
+      expect(screen.getByText('Type to search...')).toBeInTheDocument();
+    });
+  });
+
   it('D5: no notice when fellBackToAll is false, even with zero results', () => {
     currentHook = makeHook({
       state: { ...initialState(''), mode: Modes.SEARCH, search: 'nomatch', results: [] },
@@ -707,5 +1013,72 @@ describe('ContentCombobox (hook wiring)', () => {
     renderCombobox({ scopeLabel: 'Ambient' });
 
     expect(screen.queryByTestId('combobox-fallback-notice')).toBeNull();
+  });
+});
+
+// Media addendum item 4 (2026-11-26): search pending placeholders.
+describe('ContentCombobox search pending placeholders', () => {
+  it('while the typed words are not the searched words, shows skeleton rows and never "No results"', () => {
+    currentHook = makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'hospi', results: [] },
+      isSearching: false,
+      searchSettled: false,
+    });
+    renderCombobox();
+    expect(screen.getByTestId('combobox-loading')).toBeInTheDocument();
+    expect(screen.getAllByTestId('combobox-loading-row').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No results/)).toBeNull();
+  });
+  it('once those words settle empty, says so', () => {
+    currentHook = makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: 'hospi', results: [] },
+      isSearching: false,
+      searchSettled: true,
+    });
+    renderCombobox();
+    expect(screen.queryByTestId('combobox-loading')).toBeNull();
+    expect(screen.getByText(/^No results/)).toBeInTheDocument();
+  });
+});
+
+describe('ContentCombobox collapseAt (smart long lists)', () => {
+  const results = Array.from({ length: 12 }, (_, i) => ({ id: `plex:${i}`, title: `Result ${i}`, source: 'plex' }));
+  const searching = (highlight = { idx: -1, userNavigated: false }) => makeHook({
+    state: { ...initialState(''), mode: Modes.SEARCH, search: 're', results, highlight },
+  });
+  const options = () => screen.queryAllByTestId(/^combobox-option-plex:/);
+
+  it('shows the first few and one Show all N row; admin pickers (no collapseAt) show everything', () => {
+    currentHook = searching();
+    const { unmount } = renderCombobox({ collapseAt: 8 });
+    expect(options()).toHaveLength(8);
+    expect(screen.getByTestId('combobox-show-all')).toHaveTextContent('Show all 12');
+    unmount();
+    currentHook = searching();
+    renderCombobox();
+    expect(options()).toHaveLength(12);
+    expect(screen.queryByTestId('combobox-show-all')).toBeNull();
+  });
+
+  it('Show all is a row of the keyboard model: Arrow reaches it, Enter expands with the highlight on the first new result', () => {
+    currentHook = searching({ idx: 8, userNavigated: true });
+    const onShowAll = vi.fn();
+    renderCombobox({ collapseAt: 8, onShowAll });
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' });
+    expect(currentHook.dispatch).toHaveBeenCalledWith({ type: 'ARROW', dir: 1, itemCount: 9 });
+    expect(screen.getByTestId('combobox-show-all')).toHaveAttribute('data-highlighted', 'true');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(currentHook.commit).not.toHaveBeenCalled();
+    expect(currentHook.dispatch).toHaveBeenCalledWith({ type: 'HIGHLIGHT', idx: 8, userNavigated: true });
+    expect(onShowAll).toHaveBeenCalledWith({ shown: 8, hidden: 4, via: 'keyboard' });
+    expect(options()).toHaveLength(12);
+    expect(screen.queryByTestId('combobox-show-all')).toBeNull();
+  });
+
+  it('Enter on a result still commits from the list as shown', () => {
+    currentHook = searching({ idx: 2, userNavigated: true });
+    renderCombobox({ collapseAt: 8 });
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(currentHook.commit).toHaveBeenCalledWith('enter', results.slice(0, 8));
   });
 });

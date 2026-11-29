@@ -68,7 +68,7 @@ async function dumpStateLoop(page, durationMs, label) {
     const state = await readState(page);
     // eslint-disable-next-line no-console
     console.log(`    [${label}] ${state ? `state=${state.cycleState} rpm=${state.currentRpm} phase=${state.currentPhaseIndex + 1}/${state.totalPhases} progress=${state.phaseProgressPct}%` : '(no active cycle)'}`);
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(1000); // deliberate: the demo's paced hold, one state line per second for a human watching
   }
 }
 
@@ -79,7 +79,8 @@ test.describe('Cycle challenge live demo', () => {
     banner('1. BOOT', `Opening ${URL}`);
     await page.goto(URL);
     await page.waitForFunction(() => !!window.__fitnessSimController, null, { timeout: 30000 });
-    await page.waitForTimeout(2000);
+    await expect.poll(() => page.evaluate(() => (window.__fitnessSimController.getEquipment?.() || []).length),
+      { timeout: 15000, message: 'the sim controller lists no equipment' }).toBeGreaterThan(0);
     // eslint-disable-next-line no-console
     console.log('    Sim controller ready.');
 
@@ -103,7 +104,7 @@ test.describe('Cycle challenge live demo', () => {
       const devices = ctl.getDevices();
       devices.slice(0, 2).forEach(d => ctl.startAutoSession(d.deviceId, { phaseOffset: 200 }));
     });
-    await page.waitForTimeout(PAUSE.short);
+    await page.waitForTimeout(PAUSE.short); // deliberate: HR auto-session ticks build a session before the trigger
 
     banner('3. TRIGGER', `Triggering cycle challenge → rider=${RIDER_ID}`);
     const trigger = await page.evaluate(({ selectionId, riderId }) => {
@@ -145,15 +146,16 @@ test.describe('Cycle challenge live demo', () => {
         // eslint-disable-next-line no-console
         console.log(`    [phases] advanced to phase ${lastPhase + 1}/${state.totalPhases} state=${state.cycleState} rpm=${state.currentRpm}`);
       }
-      await page.waitForTimeout(1500);
+      await page.waitForTimeout(1500); // deliberate: cadence simulator tick while the phases advance
     }
 
     banner('10. CLEANUP', 'Cycle should have cleared. Holding 5s for visual confirmation.');
-    await page.waitForTimeout(PAUSE.short + 2000);
+    await page.waitForTimeout(PAUSE.short + 2000); // deliberate: visual hold so a human sees the overlay clear
 
     const finalState = await readState(page);
     // eslint-disable-next-line no-console
     console.log(`    Final state: ${finalState ? JSON.stringify(finalState) : '(cleared)'}`);
+    expect(finalState, 'the cycle challenge cleared after cruising through its phases').toBeNull();
 
     banner('DONE', 'Demo complete.');
   });

@@ -9,6 +9,7 @@ vi.mock('../logging/Logger.js', () => {
     getLogger,
     getRecentEvents: vi.fn(() => []),
     getConfig: vi.fn(() => ({ context: {} })),
+    getLogDeviceId: vi.fn(() => 'test-screen'),
   };
 });
 

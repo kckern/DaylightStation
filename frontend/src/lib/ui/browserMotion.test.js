@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/lib/ui/browserMotion.test.js
 import { describe, it, expect, vi } from 'vitest';
 import { getReducedMotionQuery, getPreferredScrollBehavior } from './browserMotion.js';

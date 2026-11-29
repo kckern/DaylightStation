@@ -33,3 +33,23 @@ describe('GarageHumanActivityService', () => {
     expect(await service.update({ deviceId: 'garage-tv', emulationOpen: true, hrSessionActive: false })).toEqual({ ok: false, reason: 'ha_error' });
   });
 });
+
+describe('GarageHumanActivityService — unchanged reports', () => {
+  it('writes an unchanged value again only after ten minutes, and logs only a change at info', async () => {
+    let now = 0;
+    const gateway = { callService: vi.fn().mockResolvedValue({ ok: true }) };
+    const logger = { info: vi.fn(), debug: vi.fn(), warn: vi.fn() };
+    const service = new GarageHumanActivityService({ gateway, logger, now: () => now });
+    const report = { deviceId: 'garage-tv', emulationOpen: false, hrSessionActive: false };
+    await service.update(report);
+    for (let i = 0; i < 10; i++) { now += 40_000; await service.update(report); }
+    expect(gateway.callService).toHaveBeenCalledTimes(1);
+    now = 10 * 60 * 1000;
+    await service.update(report);
+    expect(gateway.callService).toHaveBeenCalledTimes(2);
+    expect(logger.info).toHaveBeenCalledTimes(1);
+    await service.update({ ...report, hrSessionActive: true });
+    expect(gateway.callService).toHaveBeenLastCalledWith('input_boolean', 'turn_on', { entity_id: 'input_boolean.garage_human_activity' });
+    expect(logger.info).toHaveBeenCalledTimes(2);
+  });
+});

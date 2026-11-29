@@ -48,6 +48,10 @@ function contentProgress(nativeSeconds, nativeDuration, meta, isVideo) {
 
 // Lazy-init child logger for media controller diagnostics
 let _mcLogger;
+// Under this many seconds buffered past the playhead, with the fetch open,
+// the element is starved, not wedged: a nudge has nothing to play.
+const NUDGE_STARVED_AHEAD_SEC = 0.5;
+
 function mcLog() {
   if (!_mcLogger) _mcLogger = getLogger().child({ component: 'media-controller' });
   return _mcLogger;
@@ -101,7 +105,11 @@ export function useCommonMediaController({
   // through resilienceBridge.remountDiagnostics). null on a normal, non-remount
   // load. Used to decide whether the rebuilt element should arm autoplay — see
   // shouldArmAutoplay.
-  remountDiagnostics = null
+  remountDiagnostics = null,
+  // Player's automatic quality ladder (qualityLadderRunner, threaded through
+  // resilienceBridge.onStallEvidence). Called with every declared stall's
+  // evidence; returns { suppressNudge } while the ladder owns the stall.
+  onStallEvidence = null
 }) {
   // Screen-framework effective master (post-ceiling, post-curve). When this hook
   // is rendered outside a ScreenVolumeProvider (e.g., Fitness, Feed, or any
@@ -116,6 +124,8 @@ export function useCommonMediaController({
   // The dedicated volume effect below re-applies it on change.
   const masterVolumeRef = useRef(masterVolume);
   masterVolumeRef.current = masterVolume;
+  const onStallEvidenceRef = useRef(onStallEvidence);
+  onStallEvidenceRef.current = onStallEvidence;
 
   // Global guards persisted across remounts (per assetId)
   if (!useCommonMediaController.__appliedStartByKey) useCommonMediaController.__appliedStartByKey = Object.create(null);
@@ -394,7 +404,10 @@ export function useCommonMediaController({
     return finishMountedPlaybackOperation(state);
   }, [finishMountedPlaybackOperation, getMediaEl, meta.mediaType]);
 
-  const beginMountedPlaybackOperation = useCallback((rendererToken) => {
+  // `overrides.targetSeconds`: a renderer that took an element already playing the target (a media
+  // handoff, player-support/mediaHandoff.js) holds it where it is instead of rewinding it to the
+  // position the adopt captured before the remount.
+  const beginMountedPlaybackOperation = useCallback((rendererToken, overrides = null) => {
     const expected = rendererTokenRef.current;
     if (!rendererOperation || !rendererToken || rendererToken !== expected
       || rendererToken.node !== getMediaEl()
@@ -403,7 +416,8 @@ export function useCommonMediaController({
     }
     const state = {
       operationId: rendererOperation.operationId,
-      targetSeconds: rendererOperation.targetSeconds,
+      targetSeconds: Number.isFinite(overrides?.targetSeconds) && overrides.targetSeconds > 0
+        ? overrides.targetSeconds : rendererOperation.targetSeconds,
       autoplay: rendererOperation.autoplay !== false,
       applied: false,
       awaitingSeek: false,
@@ -897,6 +911,22 @@ export function useCommonMediaController({
             mcLog().warn('playback.stalled.link', { ...stallAt, link });
           });
         }
+        // The quality ladder judges recurring starvation across stalls; while
+        // it owns the stall (a step taken or settling) the nudge is skipped.
+        s.ladderAck = null;
+        if (typeof onStallEvidenceRef.current === 'function') {
+          try {
+            s.ladderAck = onStallEvidenceRef.current({
+              atMs: Date.now(),
+              bufferAheadSec: bufferReading.bufferAheadSec,
+              growthRate: growth.ratePerSec,
+              stallDurationMs: verdict.stallDurationMs,
+              currentTime: mediaEl.currentTime,
+            }) || null;
+          } catch (error) {
+            mcLog().warn('playback.quality.evidence-failed', { mediaKey: assetId, error: error?.message });
+          }
+        }
         s.isStalled = true;
         if (!s.sinceTs) s.sinceTs = Date.now();
         s.status = 'stalled';
@@ -992,6 +1022,40 @@ export function useCommonMediaController({
               escalatingTo: 'softReinit'
             });
             fireStrategy('softReinit', softReinitRecovery, gate);
+            return;
+          }
+
+          // A STARVED progressive download is not nudged. The nudge is a
+          // 1 ms seek: it un-wedges a decoder sitting on data, but it cannot
+          // conjure bytes, and every nudge spends one of the session's few
+          // recovery actions. 2026-11-25: Plex fed a workout in bursts; two
+          // nudges spent the cap and the next stall exhausted recovery. The
+          // resilience ladder holds for the slow link instead.
+          {
+            const r = readBufferWindow(mediaEl);
+            if (!r.mse && r.networkState === 2 && r.bufferAheadSec != null
+              && r.bufferAheadSec < NUDGE_STARVED_AHEAD_SEC && (r.readyState ?? 0) < 3) {
+              mcLog().info('playback.nudge-skipped-starved', {
+                mediaKey: assetId,
+                currentTime: mediaEl.currentTime,
+                bufferAheadSec: r.bufferAheadSec,
+                readyState: r.readyState,
+              });
+              return;
+            }
+          }
+
+          // Delivery is below real time and the quality ladder is acting on it
+          // (a lower rung requested or settling). A 1 ms nudge adds no
+          // throughput and would spend a recovery action (2026-11-27: three
+          // nudges spent the cap, then the film was held as exhausted).
+          if (s.ladderAck?.suppressNudge) {
+            mcLog().info('playback.nudge-skipped-ladder', {
+              mediaKey: assetId,
+              currentTime: mediaEl.currentTime,
+              ladder: s.ladderAck.action ?? null,
+              reason: s.ladderAck.reason ?? null,
+            });
             return;
           }
 
@@ -1102,6 +1166,8 @@ export function useCommonMediaController({
           const title = meta.title + (meta.grandparentTitle ? ` (${meta.grandparentTitle} - ${meta.parentTitle})` : '');
           recordPlaybackProgress({
             title, type, assetId, seconds: secs, percent: pct, listId: meta?.listId || null,
+            // Speed scales the listened time home measures between reports (lookup spec §13).
+            ...(Number.isFinite(mediaEl.playbackRate) && mediaEl.playbackRate !== 1 ? { rate: mediaEl.playbackRate } : {}),
             ...(meta?.origin ? { origin: meta.origin } : {}),
           });
         }

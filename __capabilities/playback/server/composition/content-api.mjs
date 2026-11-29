@@ -14,8 +14,43 @@ import { PlaybackReadService } from "../application/services/PlaybackReadService
 import { UpdateContentProgress } from "../application/usecases/UpdateContentProgress.mjs";
 import { MarkContentWatched } from "../application/usecases/MarkContentWatched.mjs";
 import { RecordPlaybackProgress } from "../application/usecases/RecordPlaybackProgress.mjs";
-import { nowTs24 } from "#system/utils/index.mjs";
+import { nowTs24, formatLocalTimestamp } from "#system/utils/index.mjs";
+import { DEFAULT_TIMEZONE } from "#domains/core/utils/timezone.mjs";
 import { PlaybackPublications } from "#adapters/eventbus/PlaybackPublications.mjs";
+import { normalizeQualityLadder } from "#shared/contracts/media/qualityLadder.mjs";
+import { PlaybackRiskRepository } from "../adapters/playback/PlaybackRiskRepository.mjs";
+import { RecordPlaybackOutcome } from "../application/usecases/RecordPlaybackOutcome.mjs";
+import { normalizeRiskMemory } from "../domain/playback/decideStartRung.mjs";
+import { createPlaybackOutcomesRouter } from "../api/playbackOutcomes.mjs";
+
+/**
+ * Playback risk memory (start rungs learned from the client's quality ladder).
+ * The household player config (`adaptive_quality`, with `risk_memory`) and the
+ * store are read once here at boot; the play path reads only the snapshot.
+ * A config change takes effect on restart, like other household config.
+ *
+ * @param {object} p
+ * @param {string|null} p.filePath           the household's risk-memory YAML
+ * @param {() => object|null} p.loadPlayerConfig  the household player config
+ * @param {string} p.environmentVersion      provider transcode-policy version
+ */
+export async function createPlaybackRiskMemory({ filePath, loadPlayerConfig, environmentVersion, logger }) {
+  const log = logger?.child?.({ module: 'playback-risk-memory' }) ?? logger;
+  let raw = null;
+  try { raw = loadPlayerConfig?.() ?? null; }
+  catch (error) { log?.warn?.('playback.risk-memory.config-unreadable', { error: error?.message }); }
+  const policy = normalizeQualityLadder(raw?.adaptive_quality);
+  const settings = normalizeRiskMemory(raw?.adaptive_quality?.risk_memory);
+  const repository = new PlaybackRiskRepository({ filePath, logger: log });
+  await repository.load();
+  log?.info?.('playback.risk-memory.ready', { enabled: policy.enabled, scope: settings.scope, expiryDays: settings.expiryDays, demoteAfter: settings.demoteAfter, environmentVersion });
+  const recordPlaybackOutcome = new RecordPlaybackOutcome({ riskRepository: repository, environmentVersion, policy, riskMemory: settings, logger: log });
+  return {
+    riskMemory: { repository, policy, settings, environmentVersion },
+    recordPlaybackOutcome,
+    outcomesRouter: createPlaybackOutcomesRouter({ recordPlaybackOutcome, logger: log }),
+  };
+}
 
 export function createPlaybackSurroundContext({ dataPath, logger, configService, mediaProgressMemory, progressSyncService, progressSyncSources }) {
   // Surround sidecars decorate playback; they are not a content source and so
@@ -65,6 +100,8 @@ export function createPlaybackProgressOperations({ contentCatalog, mediaProgress
     economyService,
     createMediaProgress: (props) => new MediaProgress(props),
     nowTimestamp: nowTs24,
+    timestampAt: (ms) => formatLocalTimestamp(new Date(ms)),
+    timeZone: DEFAULT_TIMEZONE,
     logger,
   });
   // Watched / unwatched marks (Media app household list, RQ-FIND-13). Writes
@@ -82,12 +119,19 @@ export function createPlaybackProgressOperations({ contentCatalog, mediaProgress
   return { updateContentProgress, recordPlaybackProgress, markContentWatched };
 }
 
-export function createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, logger }) {
+export function createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, configService = null, riskMemory = null, logger }) {
+  // Books ignore shuffle on the play route as they do in the queue: the same
+  // library-kinds rule (play_on_demand.library_kinds) decides what is a book.
+  const orderedWorks = new QueueService({
+    libraryKinds: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
+  });
   const playbackReadService = new PlaybackReadService({
     contentCatalog,
     contentIdResolver,
     contentQueryService,
     playResponseService,
+    isOrderedWork: (playables) => orderedWorks.isOrderedWork(playables),
+    riskMemory,
     logger,
   });
 
@@ -104,7 +148,10 @@ export function createPlaybackQueueRouter({ contentIdResolver, contentCatalog, m
           contentIdResolver,
           contentCatalog,
           audioListConfig: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand,
-          queueService: new QueueService({ mediaProgressMemory, random: Math.random }),
+          queueService: new QueueService({
+            mediaProgressMemory, random: Math.random,
+            libraryKinds: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
+          }),
           sequenceStore: resolvedSequenceStore,
           random: Math.random,
           logger: sequenceLogger,

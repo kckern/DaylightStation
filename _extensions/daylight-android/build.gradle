@@ -1,6 +1,13 @@
 buildscript {
     repositories { google(); mavenCentral() }
-    dependencies { classpath 'com.android.tools.build:gradle:7.4.2' }
+    dependencies {
+        // AGP 8.7 runs on Gradle 8.9+ and JDK 17, and compiles against API 35.
+        classpath 'com.android.tools.build:gradle:8.7.3'
+        // Kotlin and its Compose compiler, applied only by modules that use Compose
+        // (gradle/compose-lib.gradle). Every other module stays plain Java.
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21'
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.0.21'
+    }
 }
 
 allprojects {
@@ -14,6 +21,10 @@ def privatePath = project.findProperty('controlTokens') ?: System.getenv('DAYLIG
 ext.placeholders = net.kckern.daylight.build.Placeholders.load(privatePath ? new File(privatePath.toString()) : null)
 // Also returned by the payload's version(). Override with -PpayloadVersion=p3-...
 ext.payloadVersion = project.hasProperty('payloadVersion') ? project.payloadVersion : 'p3-kiosk'
+// The API every module compiles against. Compiling against a newer API changes no runtime
+// behaviour: each device's minSdk and targetSdk come from its device file. Compose Material 3
+// 1.3 and activity-compose 1.9 need 34 or later.
+ext.compileSdk = 35
 // The NDK that builds native capability code and strips its libraries when the APK is packaged.
 ext.ndkVersion = '26.1.10909125'
 apply from: 'gradle/payload-dex.gradle'

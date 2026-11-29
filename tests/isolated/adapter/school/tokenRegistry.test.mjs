@@ -567,7 +567,9 @@ describe('getByAccessCode', () => {
       await reg.put(KID2());
       const collision = warns.filter(([event]) => event === 'school.tokens.access-code-collision');
       expect(collision).toHaveLength(1);
-      expect(collision[0][1]).toMatchObject({ code: '481920' });
+      // The live code opens a child's lesson: it is never written to the log.
+      expect(JSON.stringify(collision[0][1])).not.toContain('481920');
+      expect(collision[0][1]).toMatchObject({ existing: expect.any(String), body: expect.any(String) });
     });
 
     it('counts a duplicated code once as taken', async () => {

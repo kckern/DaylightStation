@@ -278,6 +278,9 @@ export class ANTPlusManager {
           if (beat.openedAfterMs !== undefined) {
             console.log(`[${timestamp}] ${deviceId} HR beat-gate open after ${beat.openedAfterMs}ms (wake; first value ${packetHr} bpm)`);
           }
+          if (beat.resumedAfterMs !== undefined) {
+            console.log(`[${timestamp}] ${deviceId} HR beat-gate kept open across a ${beat.resumedAfterMs}ms gap (beats counted through it; ${packetHr} bpm)`);
+          }
         }
         // Reject physiologically implausible HR (phantom straps / bike sensors
         // leaking a junk HR page). Strip it from `data` so downstream consumers

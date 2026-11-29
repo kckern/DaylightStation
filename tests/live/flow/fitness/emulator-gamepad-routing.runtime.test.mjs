@@ -63,7 +63,7 @@ test.describe('Emulator gamepad routing', () => {
 
     // ?nokiosk bypasses the admin fingerprint gate (see kioskEnv.js) so the
     // arcade launches a game directly.
-    await page.goto(`${FRONTEND_URL}/fitness/module/emulator?nokiosk`);
+    await page.goto(`${FRONTEND_URL}/fitness/module/emulator?nokiosk&device=garage-tv`);
 
     // Mario Kart Super Circuit specifically: the GBA title that was dead on
     // 2026-08-15, and the one that broke again the moment a game was switched.
@@ -127,7 +127,7 @@ test.describe('Emulator gamepad routing', () => {
   test('the boot settle reports a started emulator and an intact contract', async ({ page }) => {
     await installSyntheticPad(page);
 
-    await page.goto(`${FRONTEND_URL}/fitness/module/emulator?nokiosk`);
+    await page.goto(`${FRONTEND_URL}/fitness/module/emulator?nokiosk&device=garage-tv`);
     const card = page.getByRole('button', { name: GAME_NAME });
     await expect(card).toBeVisible({ timeout: 45000 });
     await card.click();

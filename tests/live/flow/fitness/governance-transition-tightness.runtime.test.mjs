@@ -40,7 +40,7 @@ test.describe('Governance transition tightness', () => {
     const timeline = [];
 
     for (let i = 0; i < 40; i++) {
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(150); // deliberate: sampling interval to catch a brief "Waiting" flash
 
       const state = await page.evaluate(() => {
         const overlay = document.querySelector('.governance-overlay');
@@ -98,7 +98,7 @@ test.describe('Governance transition tightness', () => {
     let unlocked = false;
     for (let i = 0; i < 60; i++) {
       await sim.setZone(device.deviceId, 'warm');
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(500); // deliberate: HR simulator tick, periodic readings let zone hysteresis commit
       const result = await page.evaluate(() => {
         const govPhase = window.__fitnessGovernance?.phase;
         const overlay = document.querySelector('.governance-overlay');
@@ -121,9 +121,10 @@ test.describe('Governance transition tightness', () => {
     // Step 2: Drop to cool zone to trigger warning
     // Must send periodic readings to push through ZoneProfileStore hysteresis (5s cooldown + 3s stability)
     let inWarning = false;
+    let lockedInstead = false;
     for (let i = 0; i < 40; i++) {
       await sim.setZone(device.deviceId, 'cool');
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(500); // deliberate: HR simulator tick, periodic readings push through zone hysteresis
       const result = await page.evaluate(() => {
         const govPhase = window.__fitnessGovernance?.phase;
         // Also check DOM: warning overlay renders .governance-progress-overlay
@@ -142,8 +143,7 @@ test.describe('Governance transition tightness', () => {
       }
       // If governance skipped warning (no grace period) and went straight to locked, that's also a valid transition
       if (result.govPhase === 'locked' || result.lockOverlayPresent) {
-        console.log('NOTE: Governance went directly to locked (no grace period), skipping chip border test');
-        inWarning = true; // Allow test to pass, chip assertion will be skipped if no chips visible
+        lockedInstead = true;
         break;
       }
     }
@@ -151,11 +151,13 @@ test.describe('Governance transition tightness', () => {
       console.error('WARNING: Could not reach warning phase — governance state:',
         await page.evaluate(() => window.__fitnessGovernance));
     }
+    expect(lockedInstead, 'governance went straight to locked with no warning: the governed content needs a grace period for the chip border to be checked').toBe(false);
     expect(inWarning).toBe(true);
 
-    // Step 3: Check offender chip border color
-    // Wait a beat for the warning overlay to render
-    await page.waitForTimeout(500);
+    // Step 3: Check offender chip border color, once the warning overlay has drawn its chips
+    await expect.poll(() => page.locator('.governance-progress-overlay__chip').count(), {
+      timeout: 5000, message: 'the warning overlay shows no offender chip'
+    }).toBeGreaterThan(0);
 
     const chipData = await page.evaluate(() => {
       const chips = document.querySelectorAll('.governance-progress-overlay__chip');
@@ -169,16 +171,15 @@ test.describe('Governance transition tightness', () => {
       });
     });
 
-    if (chipData.length > 0) {
-      const borderColor = (chipData[0].borderColor || '').toLowerCase();
-      // The user is in COOL zone — chip border should NOT show warm (yellow) or active (green)
-      // Warm yellow hex: #eab308, rgb(234, 179, 8)
-      // Active green hex: #22c55e, rgb(34, 197, 94)
-      expect(borderColor).not.toContain('eab308');
-      expect(borderColor).not.toContain('234, 179, 8');
-      expect(borderColor).not.toContain('22c55e');
-      expect(borderColor).not.toContain('34, 197, 94');
-    }
+    expect(chipData.length, 'no offender chip to check').toBeGreaterThan(0);
+    const borderColor = (chipData[0].borderColor || '').toLowerCase();
+    // The user is in COOL zone — chip border should NOT show warm (yellow) or active (green)
+    // Warm yellow hex: #eab308, rgb(234, 179, 8)
+    // Active green hex: #22c55e, rgb(34, 197, 94)
+    expect(borderColor).not.toContain('eab308');
+    expect(borderColor).not.toContain('234, 179, 8');
+    expect(borderColor).not.toContain('22c55e');
+    expect(borderColor).not.toContain('34, 197, 94');
 
     await sim.stopAll();
     await context.close();
@@ -202,29 +203,19 @@ test.describe('Governance transition tightness', () => {
     const hrSentAt = Date.now();
     await sim.setZone(devices[0].deviceId, 'cool');
 
-    // Poll for hydrated lock screen (participant name visible, not "Waiting")
-    let hydratedAt = null;
-    for (let i = 0; i < 40; i++) {
-      await page.waitForTimeout(100);
+    // Wait for hydrated lock screen (participant name visible, not "Waiting"); fails after 4 s
+    await page.waitForFunction(() => {
+      const overlay = document.querySelector('.governance-overlay');
+      if (!overlay) return false;
+      const rows = overlay.querySelectorAll(
+        '.governance-lock__row:not(.governance-lock__row--header):not(.governance-lock__row--empty)'
+      );
+      if (rows.length === 0) return false;
+      const name = rows[0].querySelector('.governance-lock__chip-name')?.textContent?.trim();
+      return !!name && name !== 'Unknown';
+    }, null, { timeout: 4000 });
+    const hydratedAt = Date.now();
 
-      const state = await page.evaluate(() => {
-        const overlay = document.querySelector('.governance-overlay');
-        if (!overlay) return { hydrated: false };
-        const rows = overlay.querySelectorAll(
-          '.governance-lock__row:not(.governance-lock__row--header):not(.governance-lock__row--empty)'
-        );
-        if (rows.length === 0) return { hydrated: false };
-        const name = rows[0].querySelector('.governance-lock__chip-name')?.textContent?.trim();
-        return { hydrated: !!name && name !== 'Unknown', name };
-      });
-
-      if (state.hydrated) {
-        hydratedAt = Date.now();
-        break;
-      }
-    }
-
-    expect(hydratedAt).not.toBeNull();
     const hydrationMs = hydratedAt - hrSentAt;
     console.log(`Lock screen hydrated in ${hydrationMs}ms`);
     expect(hydrationMs).toBeLessThan(2000);

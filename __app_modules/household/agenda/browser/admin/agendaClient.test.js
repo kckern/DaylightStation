@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { expect, it, vi } from 'vitest';
 import { createAgendaClient } from './agendaClient.js';
 it('uses a conditional write and returns the new document and ETag',async()=>{

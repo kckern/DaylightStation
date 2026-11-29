@@ -1,5 +1,6 @@
 import { normalizePlaybackQuality, PLAYBACK_QUALITY_KEYS } from '../../../shared/contracts/media/playbackQuality.mjs';
 import { decodeItemAction } from '../../../shared/contracts/media/item-action.mjs';
+import { SHARE_PARAMS } from '../../../shared/contracts/media/shareRef.mjs';
 
 /**
  * Parse URL search params into an autoplay command.
@@ -29,7 +30,12 @@ const CONFIG_KEYS = [
   'repeat', 'loop', 'overlay', 'advance', 'interval', 'mode', 'frame',
   'prewarmToken', 'prewarmContentId',
   'endBehavior', 'endDeviceId', 'endLocation',
+  // What the screen does when a cast's queue plays through (stop|repeat|similar|off);
+  // rides on the queue op to the screen session controls (applyCastEnd).
+  'endOfQueue',
   ...PLAYBACK_QUALITY_KEYS, 'maxVideoResolution',
+  // The share a load came from (shareJob / sharePlaylist): metadata beside the video's own id.
+  ...SHARE_PARAMS,
 ];
 
 // Params that ride along in wake-and-load / trigger URLs but are NEVER
@@ -96,7 +102,11 @@ export function parseAutoplayParams(searchString, supportedActions) {
   if (queryEntries.itemAction != null) {
     try {
       const action = decodeItemAction(queryEntries.itemAction);
-      return { queueOp: { ...action, commandId: queryEntries.dispatchId ?? action.operationId } };
+      return { queueOp: {
+        ...action,
+        ...(queryEntries.endOfQueue ? { endOfQueue: queryEntries.endOfQueue } : {}),
+        commandId: queryEntries.dispatchId ?? action.operationId,
+      } };
     } catch { return null; }
   }
 

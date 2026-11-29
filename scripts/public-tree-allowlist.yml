@@ -18,6 +18,8 @@ keep:
   - __backend/assets/fonts/kongtext/kongtext.ttf
   - __docs/assets/branding/Gabarito-VariableFont_wght.ttf
   - frontend/public/favicon.ico
+  # The Garmin watch app's launcher icon (103 bytes): the Connect IQ build needs it in resources/.
+  - _extensions/garmin-remote/resources/drawables/icon.png
   - frontend/public/icon-192.png
   - frontend/public/icon-512.png
   - frontend/public/apple-touch-icon.png
@@ -92,6 +94,14 @@ largeText:
   - __docs/reference/android/phone.md
   - __docs/reference/economy/economy.md
   - _extensions/playback-hub/playback-hub.sh
+  # Hand-written, grown past 100 KB (2026-11-28) with the phone build's native
+  # audio, Now playing and home screen, and the media app reference doc.
+  - __docs/reference/media/media-app.md
+  - _extensions/daylight-android/capabilities/media-service/payload/src/main/java/net/kckern/daylight/cap/mediaservice/MediaServiceCapability.java
+  - _extensions/daylight-android/capabilities/media-service/shell/src/main/java/net/kckern/daylight/cap/mediaservice/shell/BrowseActivity.java
+  - _extensions/daylight-android/capabilities/media-service/shell/src/main/java/net/kckern/daylight/cap/mediaservice/shell/KeepStore.java
+  - _extensions/daylight-android/capabilities/media-service/shell/src/main/java/net/kckern/daylight/cap/mediaservice/shell/NowPlayingActivity.java
+  - _extensions/daylight-android/capabilities/widgets/shell/src/main/java/net/kckern/daylight/cap/widgets/shell/PhoneHomeActivity.java
 
 # Tracked-but-scheduled-for-removal entries. Closed by task C6: must stay empty
 # (asserted by tests/unit/tooling/auditPublicTree.test.mjs). Delete, generate or externalize instead.

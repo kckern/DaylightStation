@@ -213,6 +213,15 @@ describe('loadEmulatorConfig', () => {
     expect(cfg.games[0].native).toEqual({ width: 160, height: 144 });
   });
 
+  it('defaults native resolution for the NES (256×240) and SNES (256×224) cores', () => {
+    const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => ([
+      { system: 'nes', manifest: { system: 'nes', core: { name: 'fceumm', ejs_core: 'nes' }, games: [{ id: 'bb', rom: 'bb.nes' }] } },
+      { system: 'snes', manifest: { system: 'snes', core: { name: 'snes9x', ejs_core: 'snes' }, games: [{ id: 'smk', rom: 'smk.smc' }] } },
+    ]) });
+    expect(cfg.games.find((g) => g.id === 'bb').native).toEqual({ width: 256, height: 240 });
+    expect(cfg.games.find((g) => g.id === 'smk').native).toEqual({ width: 256, height: 224 });
+  });
+
   it('auto-defaults native resolution to 240×160 for a per-game gba core', () => {
     const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => ([
       { system: 'gb', manifest: { system: 'gb', core: { ejs_core: 'gb' }, games: [
@@ -254,16 +263,25 @@ describe('loadEmulatorConfig', () => {
 describe('settings', () => {
   it('defaults when readSettings returns null', () => {
     const cfg = loadEmulatorConfig({ emulationDir: '/x', readManifests: () => [], readSettings: () => null });
-    expect(cfg.settings).toEqual({ autosaveSeconds: 15, idleRelockMinutes: 10, adminGate: true });
+    expect(cfg.settings).toEqual({ autosaveSeconds: 15, idleRelockMinutes: 10, adminGate: true, paidPlay: false, identityScreens: [] });
   });
 
   it('takes provided values and coerces adminGate:false', () => {
     const cfg = loadEmulatorConfig({
       emulationDir: '/x',
       readManifests: () => [],
-      readSettings: () => ({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false }),
+      readSettings: () => ({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false, paidPlay: true }),
     });
-    expect(cfg.settings).toEqual({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false });
+    expect(cfg.settings).toEqual({ autosaveSeconds: 30, idleRelockMinutes: 5, adminGate: false, paidPlay: true, identityScreens: [] });
+  });
+
+  it('keeps identityScreens as trimmed screen ids and drops anything else', () => {
+    const cfg = loadEmulatorConfig({
+      emulationDir: '/x',
+      readManifests: () => [],
+      readSettings: () => ({ identityScreens: [' garage-tv ', '', 7, null] }),
+    });
+    expect(cfg.settings.identityScreens).toEqual(['garage-tv']);
   });
 
   // A test override once left `adminGate: false` in the live settings file and

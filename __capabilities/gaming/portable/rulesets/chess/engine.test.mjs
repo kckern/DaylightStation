@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import {
   INITIAL_FEN, applyMove, attackersOf, createGame, describeGame, describePosition,
   gameFromPgn, gameToPgn, isPromotion, isValidFen, legalDestinations, legalMoves, playMove, undoMove,

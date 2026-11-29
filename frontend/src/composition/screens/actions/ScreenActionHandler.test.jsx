@@ -365,6 +365,8 @@ describe('ScreenActionHandler', () => {
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'shuffle', value: true }));
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'repeat', value: 'all' }));
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'volume', value: 40 }));
+      act(() => getActionBus().emit('media:config-set', { setting: 'playbackRate', value: 1.5, commandId: 'c4' }));
+      expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-config', setting: 'playbackRate', value: 1.5 }));
       unmount();
     });
 
@@ -905,6 +907,35 @@ describe('ScreenActionHandler', () => {
       expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'seek-rel', value: 10, commandId: 'seek-1' }));
       expect(dispatchSpy.mock.calls.some(([event]) => event instanceof KeyboardEvent)).toBe(false);
       dispatchSpy.mockRestore();
+    });
+  });
+
+  describe('remote playback rate', () => {
+    it('routes a remote rate to the active Player owner', () => {
+      const owner = vi.fn();
+      getPlayerQueueOpRegistry().register(owner);
+      render(
+        <ScreenOverlayProvider>
+          <ScreenActionHandler />
+        </ScreenOverlayProvider>
+      );
+      act(() => getActionBus().emit('media:set-rate', { value: 1.5, commandId: 'rate-1' }));
+      expect(owner).toHaveBeenCalledWith(expect.objectContaining({ op: 'set-rate', value: 1.5, commandId: 'rate-1' }));
+    });
+
+    it('with no Player, the rate is refused by its own ack', () => {
+      const unregister = getPlayerQueueOpRegistry().register(vi.fn());
+      unregister();
+      const errors = [];
+      const unsub = getActionBus().subscribe('command-handler-error', (p) => errors.push(p));
+      render(
+        <ScreenOverlayProvider>
+          <ScreenActionHandler />
+        </ScreenOverlayProvider>
+      );
+      act(() => getActionBus().emit('media:set-rate', { value: 1.5, commandId: 'rate-2' }));
+      unsub();
+      expect(errors).toEqual([expect.objectContaining({ commandId: 'rate-2', code: 'PLAYBACK_OWNER_UNAVAILABLE' })]);
     });
   });
 

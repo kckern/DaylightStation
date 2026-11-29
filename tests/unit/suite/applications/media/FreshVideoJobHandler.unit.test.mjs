@@ -8,7 +8,7 @@
  * FreshVideoService.
  */
 
-import { describe, it, expect, jest, beforeAll, afterAll } from '@jest/globals';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,9 +32,9 @@ describe('FreshVideoJobHandler', () => {
     });
 
     it('should throw ValidationError if mediaStore is undefined', () => {
-      const mockGateway = { download: jest.fn() };
-      const sourceCatalog = { list: jest.fn().mockResolvedValue([]) };
-      const mockLogger = { info: jest.fn(), error: jest.fn() };
+      const mockGateway = { download: vi.fn() };
+      const sourceCatalog = { list: vi.fn().mockResolvedValue([]) };
+      const mockLogger = { info: vi.fn(), error: vi.fn() };
 
       expect(() => createFreshVideoJobHandler({
         videoSourceGateway: mockGateway,
@@ -45,9 +45,9 @@ describe('FreshVideoJobHandler', () => {
     });
 
     it('should throw ValidationError if mediaStore is null', () => {
-      const mockGateway = { download: jest.fn() };
-      const sourceCatalog = { list: jest.fn().mockResolvedValue([]) };
-      const mockLogger = { info: jest.fn(), error: jest.fn() };
+      const mockGateway = { download: vi.fn() };
+      const sourceCatalog = { list: vi.fn().mockResolvedValue([]) };
+      const mockLogger = { info: vi.fn(), error: vi.fn() };
 
       expect(() => createFreshVideoJobHandler({
         videoSourceGateway: mockGateway,
@@ -58,9 +58,9 @@ describe('FreshVideoJobHandler', () => {
     });
 
     it('should throw ValidationError if mediaStore is absent', () => {
-      const mockGateway = { download: jest.fn() };
-      const sourceCatalog = { list: jest.fn().mockResolvedValue([]) };
-      const mockLogger = { info: jest.fn(), error: jest.fn() };
+      const mockGateway = { download: vi.fn() };
+      const sourceCatalog = { list: vi.fn().mockResolvedValue([]) };
+      const mockLogger = { info: vi.fn(), error: vi.fn() };
 
       expect(() => createFreshVideoJobHandler({
         videoSourceGateway: mockGateway,
@@ -71,9 +71,9 @@ describe('FreshVideoJobHandler', () => {
     });
 
     it('should create handler successfully with a media store', () => {
-      const mockGateway = { download: jest.fn() };
-      const sourceCatalog = { list: jest.fn().mockResolvedValue([]) };
-      const mockLogger = { info: jest.fn(), error: jest.fn() };
+      const mockGateway = { download: vi.fn() };
+      const sourceCatalog = { list: vi.fn().mockResolvedValue([]) };
+      const mockLogger = { info: vi.fn(), error: vi.fn() };
 
       const handler = createFreshVideoJobHandler({
         videoSourceGateway: mockGateway,

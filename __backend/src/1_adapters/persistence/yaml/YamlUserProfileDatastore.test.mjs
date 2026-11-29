@@ -1,5 +1,6 @@
+// @vitest-environment node
 // __backend/src/1_adapters/persistence/yaml/YamlUserProfileDatastore.test.mjs
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { YamlUserProfileDatastore } from './YamlUserProfileDatastore.mjs';
 

@@ -62,17 +62,37 @@ const el = (doc, name, attrs) => {
 };
 
 /**
+ * The owed note's own notehead inside its group. A chord's heads share one group; ranked by height on the
+ * page (lowest drawn = lowest pitch) they line up with the chord's pitches in ascending order. Anything
+ * that does not line up one to one (a head missing, a pitch twice) falls back to the group's first head.
+ */
+export function ownHead(group, midi, chordMidis) {
+  const heads = [...(group.querySelectorAll?.('.vf-notehead') ?? [])];
+  if (!heads.length) return group;
+  const pitches = [...new Set(chordMidis ?? [])].sort((a, b) => a - b);
+  if (heads.length < 2 || pitches.length !== heads.length || !pitches.includes(midi)) return heads[0];
+  let ranked;
+  try {
+    ranked = heads.map((head) => { const box = head.getBBox(); return { head, y: box.y + box.height / 2 }; })
+      .sort((a, b) => b.y - a.y);
+  } catch { return heads[0]; }
+  return ranked[pitches.indexOf(midi)].head;
+}
+
+/**
  * Paint the ghost next to an engraved note. Returns the inserted group (call
  * `.remove()` to clear it), or null when there is nothing to draw.
  * @param {{el: Element, midi: number}} owed The engraved owed note (osmdRender's per-note group).
  * @param {number} wrongMidi
- * @param {{fifths?: number, clef?: string}} [context]
+ * @param {{fifths?: number, clef?: string, chordMidis?: number[]}} [context] `chordMidis`: every pitch
+ *   engraved in the owed note's group (a chord shares one group), so the ghost is measured from the owed
+ *   note's own head and not the group's first.
  */
-export function paintWrongGhost(owed, wrongMidi, { fifths = 0, clef = 'G' } = {}) {
+export function paintWrongGhost(owed, wrongMidi, { fifths = 0, clef = 'G', chordMidis = null } = {}) {
   const group = owed?.el;
   const parent = group?.parentNode;
   if (!group || !parent || typeof group.getBBox !== 'function') return null;
-  const head = group.querySelector?.('.vf-notehead') ?? group;
+  const head = ownHead(group, owed.midi, chordMidis);
   let box;
   try { box = head.getBBox(); } catch { return null; }
   if (!box?.height || !box?.width) return null;

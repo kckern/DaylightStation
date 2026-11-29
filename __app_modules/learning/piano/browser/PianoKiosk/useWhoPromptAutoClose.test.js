@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { renderHook } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { useWhoPromptAutoClose } from './useWhoPromptAutoClose.js';

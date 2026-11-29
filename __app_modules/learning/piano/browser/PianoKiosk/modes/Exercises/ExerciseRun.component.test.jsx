@@ -32,7 +32,7 @@ const h = vi.hoisted(() => ({
   start: vi.fn(),
   observe: vi.fn(),
   metronome: vi.fn(),
-  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() },
   // Every `deriveStage(tuple, instance)` call the run made, in order. Spied
   // through (the real function still decides the stage) so a test can assert
   // WHAT the run handed it — a tuple built by `askTupleFor`, not a tier
@@ -2203,7 +2203,7 @@ describe('timed exercise clock and input boundary', () => {
     expect(screen.getByTestId('notation')).toHaveTextContent('1');
     act(() => vi.advanceTimersByTime(1000));
     expect(screen.getByTestId('notation')).toHaveTextContent('2');
-    expect(h.log.info).toHaveBeenCalledWith('piano.exercise-visual-cursor', expect.objectContaining({phase:'running',bpm:60,expectedCursor:2,displayedCursor:2,reason:'clock'}));
+    expect(h.log.sampled).toHaveBeenCalledWith('piano.exercise-visual-cursor', expect.objectContaining({phase:'running',bpm:60,expectedCursor:2,displayedCursor:2,reason:'clock'}), expect.objectContaining({ maxPerMinute: 20 }));
   });
   it('keeps the clock and clicks running when every note was matched ahead of the musical end', async () => {
     const {view,props} = await mountTimed();

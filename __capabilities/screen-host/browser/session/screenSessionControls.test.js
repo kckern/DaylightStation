@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createScreenSessionControls } from './screenSessionControls.js';
+import { createScreenSessionControls, originLabel } from './screenSessionControls.js';
 import { validateSessionControls } from '@shared-contracts/media/sessionControls.mjs';
 
 const item = (n, extra = {}) => ({ contentId: `plex:${n}`, queueItemId: `q${n}`, title: `Item ${n}`, format: 'video', ...extra });
@@ -328,7 +328,38 @@ describe('screen notes and Put it back (RQ-STEER-21)', () => {
     controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:9' }, origin: routine });
     controls.noteRemoteCommand({ command: 'transport', params: { action: 'stop', intent: 'move' }, origin: { kind: 'device', id: 'fleet:office-tv' } });
     const labels = controls.toPublished().notes.map(n => n.label);
-    expect(labels).toEqual(['Moved by office-tv', 'Replaced by Bedtime']);
+    expect(labels).toEqual(['Moved by Office TV', 'Replaced by Bedtime']);
+  });
+
+  it('a share from a phone is labelled as one, never "Replaced by Automation"', () => {
+    const { controls } = setup();
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000001' }, origin: { kind: 'share', device: 'phone', name: 'Sam' } });
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000002' }, origin: { kind: 'share', device: 'phone' } });
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000003' }, origin: { kind: 'share', device: 'phone', name: '4778f429-df3d-4e73-a483-c87db3335d15' } });
+    const notes = controls.toPublished().notes;
+    expect(notes.map((n) => n.label)).toEqual(['Shared from a phone', 'Shared from a phone', "Shared from Sam's phone"]);
+    expect(JSON.stringify(notes)).not.toMatch(/Automation|Replaced/);
+    expect(validateSessionControls(controls.toPublished()).valid).toBe(true);
+  });
+
+  it('never names an origin by a machine id: a browser with no real name is "another device"', () => {
+    const { controls } = setup();
+    const uuid = '4778f429-df3d-4e73-a483-c87db3335d15';
+    controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:9' }, origin: { kind: 'device', id: `browser:${uuid}` } });
+    const [note] = controls.toPublished().notes;
+    expect(note.label).toBe('Replaced by another device');
+    expect(note.label).not.toContain('4778f429');
+  });
+
+  it('originLabel: real names pass, made-up and hash names do not, fleet ids read as names', () => {
+    expect(originLabel({ kind: 'device', id: 'browser:abc', name: "Dad's phone" })).toBe("Dad's phone");
+    expect(originLabel({ kind: 'device', id: 'browser:4778f429-df3d', name: 'Browser 4778f429' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'browser:x', name: '4778f429-df3d-4e73-a483-c87db3335d15' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'ephemeral:abcd1234' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'fleet:livingroom-tv' })).toBe('Living Room TV');
+    expect(originLabel({ kind: 'device', id: 'fleet:4778f429-df3d-4e73' })).toBe('another device');
+    expect(originLabel({ kind: 'device', id: 'office-tv' })).toBe('Office TV');
+    expect(originLabel(null)).toBe('another device');
   });
 
   it('makes no note when nothing was playing', () => {
@@ -344,6 +375,24 @@ describe('screen notes and Put it back (RQ-STEER-21)', () => {
     await expect(controls.handleSession('put-back', {})).resolves.toEqual({ ok: true });
     expect(ports.restoreSnapshot).toHaveBeenCalledWith(before, expect.objectContaining({ autoplay: true, reason: 'put-back' }));
     expect(controls.toPublished().notes[0].putBack).toBeNull();
+  });
+
+  it('a share keeps Put it back for about 60 s, a phone remote only 10 s', async () => {
+    const share = setup();
+    share.controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000001' }, origin: { kind: 'share', device: 'phone', name: 'Sam' } });
+    vi.advanceTimersByTime(30_000);
+    expect(share.controls.toPublished().notes[0].putBack).toMatchObject({ availableUntil: expect.any(String) });
+    await expect(share.controls.handleSession('put-back', {})).resolves.toEqual({ ok: true });
+
+    const late = setup();
+    late.controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'share:s000000000001' }, origin: { kind: 'share', device: 'phone' } });
+    vi.advanceTimersByTime(60_001);
+    await expect(late.controls.handleSession('put-back', {})).resolves.toMatchObject({ ok: false, code: 'PUT_BACK_UNAVAILABLE' });
+
+    const remote = setup();
+    remote.controls.noteRemoteCommand({ command: 'queue', params: { op: 'play-now', contentId: 'plex:9' }, origin: phone });
+    vi.advanceTimersByTime(30_000);
+    await expect(remote.controls.handleSession('put-back', {})).resolves.toMatchObject({ ok: false, code: 'PUT_BACK_UNAVAILABLE' });
   });
 
   it('refuses Put it back after 10s or once a newer playback owns the screen', async () => {
@@ -446,5 +495,104 @@ describe('persistence', () => {
     expect(controls.toPublished().sleepResume).not.toBeNull();
     controls.markLocalPlayback();
     expect(controls.toPublished().sleepResume).toBeNull();
+  });
+});
+
+describe('end of queue: turn the screen off (cast mode)', () => {
+  const withPower = (overrides = {}) => {
+    const s = setup({ ...overrides, ports: { powerOff: vi.fn(async () => ({ ok: true })), ...overrides.ports } });
+    s.controls.setPowerOffOffered(true);
+    return s;
+  };
+
+  it('offers `off` only once the backend confirms the screen can power itself off', () => {
+    expect(setup().controls.toPublished().endOfQueueModes).toEqual(['stop', 'repeat', 'similar']);
+    const unconfirmed = setup({ ports: { powerOff: vi.fn(async () => ({ ok: true })) } });
+    expect(unconfirmed.controls.toPublished().endOfQueueModes).toEqual(['stop', 'repeat', 'similar']);
+    expect(unconfirmed.controls.applyConfig('endOfQueue', 'off').ok).toBe(false);
+    expect(withPower().controls.toPublished().endOfQueueModes).toEqual(['stop', 'repeat', 'similar', 'off']);
+    expect(setup().controls.applyConfig('endOfQueue', 'off').ok).toBe(false);
+    expect(withPower().controls.applyConfig('endOfQueue', 'off').ok).toBe(true);
+  });
+
+  it('a cast\'s off is kept before the capability check answers (the port alone is enough)', () => {
+    const { controls } = setup({ ports: { powerOff: vi.fn(async () => ({ ok: true })) } });
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('off');
+  });
+
+  it('a later replacing programme that names no end returns the session to Stop', () => {
+    const { controls } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    expect(controls.applyCastEnd({ op: 'add', contentId: 'plex:9' })).toBe(false);
+    expect(controls.getState().endOfQueue).toBe('off');
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:2' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('stop');
+  });
+
+  it('a single item on Repeat all keeps the screen on', async () => {
+    const one = snapshotWith({ items: [item(1)] });
+    const { controls, ports, actions } = withPower({ snapshot: { ...one, config: { ...one.config, repeat: 'all' } } });
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.naturalEndPolicy({ isQueue: true, current: item(1), next: null }, actions);
+    await vi.runAllTimersAsync();
+    expect(ports.powerOff).not.toHaveBeenCalled();
+  });
+
+  it('a cast that replaces the programme sets its end mode; an Add or another op does not', () => {
+    const { controls } = withPower();
+    expect(controls.applyCastEnd({ op: 'add', contentId: 'plex:1', endOfQueue: 'off' })).toBe(false);
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off', appliedAs: 'add' })).toBe(false);
+    expect(controls.applyCastEnd({ op: 'item-action', kind: 'add', endOfQueue: 'off' })).toBe(false);
+    expect(controls.getState().endOfQueue).toBe('stop');
+    expect(controls.applyCastEnd({ op: 'item-action', kind: 'playNow', endOfQueue: 'off' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('off');
+    // Any other mode rides the same hook.
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:2', endOfQueue: 'repeat' })).toBe(true);
+    expect(controls.getState().endOfQueue).toBe('repeat');
+    expect(validateSessionControls(controls.toPublished()).valid).toBe(true);
+  });
+
+  it('a screen that cannot power off keeps Stop when a cast asks for off', () => {
+    const { controls } = setup();
+    expect(controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' })).toBe(false);
+    expect(controls.getState().endOfQueue).toBe('stop');
+  });
+
+  it('at the true end of the queue it lets the Player wind down, then turns the screen off', async () => {
+    const { controls, ports, actions } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    // Mid-queue: nothing happens (the next item plays).
+    expect(controls.naturalEndPolicy({ isQueue: true, current: item(1), next: item(2) }, actions)).toBe(false);
+    expect(ports.powerOff).not.toHaveBeenCalled();
+    expect(controls.naturalEndPolicy({ isQueue: true, current: item(2), next: null }, actions)).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(ports.powerOff).toHaveBeenCalledTimes(1);
+    expect(controls.getState().endOfQueueStatus.code).toBe('TURNED_OFF');
+    expect(validateSessionControls(controls.toPublished()).valid).toBe(true);
+  });
+
+  it('a failed power-off says so', async () => {
+    const { controls, actions } = withPower({ ports: { powerOff: vi.fn(async () => ({ ok: false, error: 'busy' })) } });
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.naturalEndPolicy({ isQueue: true, current: item(1), next: null }, actions);
+    await vi.runAllTimersAsync();
+    expect(controls.getState().endOfQueueStatus.code).toBe('TURN_OFF_FAILED');
+  });
+
+  it('the sleep timer and Stop after this one still win over off', async () => {
+    const { controls, ports, actions } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.applyConfig('stopAfterCurrent', true);
+    expect(controls.naturalEndPolicy({ isQueue: true, current: item(1), next: null }, actions)).toBe(true);
+    await vi.runAllTimersAsync();
+    expect(ports.powerOff).not.toHaveBeenCalled();
+  });
+
+  it('a local start returns the session to Stop (a cast never governs the next programme)', () => {
+    const { controls } = withPower();
+    controls.applyCastEnd({ op: 'play-now', contentId: 'plex:1', endOfQueue: 'off' });
+    controls.markLocalPlayback();
+    expect(controls.getState().endOfQueue).toBe('stop');
   });
 });

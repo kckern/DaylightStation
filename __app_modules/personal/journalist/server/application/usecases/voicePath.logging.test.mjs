@@ -1,9 +1,10 @@
+// @vitest-environment node
 /**
  * What the voice path writes to the log. The real ProcessVoiceEntry and
  * ProcessTextEntry run with a logger that keeps every event at every level,
  * and no event may carry the audio or the words spoken in it.
  */
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { ProcessVoiceEntry } from './ProcessVoiceEntry.mjs';
 import { ProcessTextEntry } from './ProcessTextEntry.mjs';

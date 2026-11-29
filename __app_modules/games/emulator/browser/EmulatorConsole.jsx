@@ -12,7 +12,6 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import getLogger from '@/lib/logging/Logger.js';
-import { createEffectClient } from './core/effectClient.js';
 import { selectCheckpointVariant } from "./core/nativeCheckpoint.js";
 import { createCheckpointConsoleLifecycle, captureCheckpoint } from "./core/checkpointConsoleLifecycle.js";
 import { recoveryChoices } from "./core/recoveryChoices.js";
@@ -116,6 +115,11 @@ export function EmulatorConsole({
   governanceGate,
   identity: _identity,
   actionHandlers = {},
+  // Household effects (registry effects: lights, scenes) are HOST-GRANTED: a
+  // factory ({ logger }) => runEffect, e.g. core/effectClient.js's
+  // createEffectClient. Null (the default) means this play drives no effects,
+  // so a phone running Super Mario Land never reaches the garage lights.
+  createEffects = null,
   resolveMediaUrl = (p) => p,
   onExit,
   onExitGuardReady,
@@ -548,7 +552,8 @@ export function EmulatorConsole({
     emulatorCountRef.current += 1;
     if (now - consumedLogAtRef.current >= 80) {
       consumedLogAtRef.current = now;
-      logger.info('emulator.input.consumed', { player, index, value });
+      // Sampled: held buttons still sent ~12 a second, past the ingest budget.
+      logger.sampled('emulator.input.consumed', { player, index, value }, { maxPerMinute: 20, aggregate: true });
     }
   }, [logger]);
 
@@ -571,7 +576,7 @@ export function EmulatorConsole({
         if (sig !== lastSig) {
           lastSig = sig;
           browserCountRef.current += 1;
-          active.forEach((a) => logger.info('emulator.gamepad.input', a));
+          active.forEach((a) => logger.sampled('emulator.gamepad.input', a, { maxPerMinute: 20, aggregate: true }));
         }
       }
       const next = {
@@ -660,6 +665,7 @@ export function EmulatorConsole({
           logger.info('emulator.fault.healed', { kind: event.kind });
         } else if (event.type === 'fault' || event.type === 'unrecovered') {
           logger.error('emulator.fault.unrecovered', {
+            reason: event.kind ?? event.type,
             kind: event.kind,
             tier: event.tier ?? 'risky',
             attempts: event.attempts ?? 0,
@@ -931,10 +937,10 @@ export function EmulatorConsole({
       logger,
     });
 
-    // `effect` (registry effects: lights, scenes) defaults to the backend
-    // effect endpoint; a host may supply its own.
+    // `effect` (registry effects: lights, scenes) exists only when the host
+    // granted one (createEffects); a host's own actionHandlers.effect still wins.
     const mergedHandlers = {
-      effect: createEffectClient({ logger }),
+      ...(typeof createEffects === 'function' ? { effect: createEffects({ logger }) } : {}),
       ...actionHandlers,
       animation: (name) => triggerAnim(name),
     };

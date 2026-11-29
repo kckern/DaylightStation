@@ -4,6 +4,7 @@ import { ListableItem } from "../../../../domain/capabilities/Listable.mjs";
 import { PlayableItem } from "../../../../domain/capabilities/Playable.mjs";
 import { DisplayableItem } from "../../../../domain/capabilities/Displayable.mjs";
 import { ContentCategory } from "../../../../domain/value-objects/ContentCategory.mjs";
+import { wholeMediaTimeline, wholeMediaContentTimeline } from "../../../../domain/services/wholeMediaTimeline.mjs";
 import { ImmichClient } from "./ImmichClient.mjs";
 import { immichDimensions } from "./immichDimensions.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
@@ -12,17 +13,28 @@ import { InfrastructureError } from '#system/utils/errors/index.mjs';
  * Immich content source adapter.
  * Implements IContentSource + IMediaSearchable for accessing Immich gallery.
  */
+// How long search reuses the people, tags and albums lists (see #searchList).
+const SEARCH_LISTS_TTL_MS = 10 * 60 * 1000;
+
 export class ImmichAdapter {
   #client;
+  #source;
   #proxyPath;
+  #claimsBareIds;
   #peopleCache;
+  #searchLists = new Map();
   #peopleCacheTime;
 
   /**
    * @param {Object} config
    * @param {string} config.host - Immich server URL
    * @param {string} config.apiKey - Immich API key
-   * @param {string} [config.proxyPath] - Proxy path for URLs (default: '/api/v1/proxy/immich')
+   * @param {string} [config.source] - Source name and content id prefix (default: 'immich').
+   *   A second Immich server registers under its own name (e.g. 'familyphotos'), so its
+   *   ids (`familyphotos:<asset>`) and proxy route never collide with the first.
+   * @param {string} [config.proxyPath] - Proxy path for URLs (default: '/api/v1/proxy/<source>')
+   * @param {boolean} [config.claimBareIds] - Whether a bare asset UUID resolves to this
+   *   instance (default: only the default 'immich' instance; two servers cannot both claim them)
    * @param {number} [config.slideDuration] - Default slide duration in seconds (default: 10)
    * @param {Object} deps
    * @param {Object} deps.httpClient - HttpClient instance
@@ -42,20 +54,25 @@ export class ImmichAdapter {
     }
 
     this.#client = new ImmichClient(config, deps);
-    this.#proxyPath = config.proxyPath || '/api/v1/proxy/immich';
+    this.#source = config.source || 'immich';
+    this.#proxyPath = config.proxyPath || `/api/v1/proxy/${this.#source}`;
+    this.#claimsBareIds = config.claimBareIds ?? (this.#source === 'immich');
     this.slideDuration = config.slideDuration || 10;
     this.#peopleCache = null;
     this.#peopleCacheTime = 0;
   }
 
+  /** Timeline origins: a video asset plays whole, so its native time is content time. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
+
   /** @returns {string} */
   get source() {
-    return 'immich';
+    return this.#source;
   }
 
   /** @returns {Array<{prefix: string}>} */
   get prefixes() {
-    return [{ prefix: 'immich' }];
+    return [{ prefix: this.#source }];
   }
 
   /**
@@ -63,9 +80,10 @@ export class ImmichAdapter {
    * @returns {Array<{pattern: RegExp, toId: function(RegExpMatchArray): string}>}
    */
   get directIdPatterns() {
+    if (!this.#claimsBareIds) return [];
     return [{
       pattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-      toId: (m) => `immich:${m[0]}`,
+      toId: (m) => `${this.#source}:${m[0]}`,
     }];
   }
 
@@ -75,7 +93,9 @@ export class ImmichAdapter {
    * @returns {string}
    */
   #stripPrefix(id) {
-    return String(id || '').replace(/^immich:/, '');
+    const id_ = String(id || '');
+    const prefix = `${this.#source}:`;
+    return id_.startsWith(prefix) ? id_.slice(prefix.length) : id_;
   }
 
   /**
@@ -116,6 +136,41 @@ export class ImmichAdapter {
   }
 
   /**
+   * Fetch one asset with face bounding boxes on its people.
+   *
+   * Older Immich servers return `people[].faces` inside the asset; newer ones
+   * return people without faces and serve the boxes from `GET /api/faces`.
+   * When the asset has people but none carry faces, fetch the boxes and attach
+   * each to its person. A failed face lookup keeps the asset (faces stay empty)
+   * so the photo still shows; Ken Burns then falls back to a central point.
+   * @param {string} assetId
+   * @returns {Promise<Object|null>}
+   */
+  async #getAssetWithFaces(assetId) {
+    const asset = await this.#client.getAsset(assetId);
+    if (!asset?.people?.length || asset.people.some(p => p.faces?.length)) return asset;
+
+    let faces;
+    try {
+      faces = await this.#client.getFaces(asset.id || assetId);
+    } catch (err) {
+      console.warn(`[ImmichAdapter:${this.#source}] face lookup failed for ${assetId}:`, err.message);
+      return asset;
+    }
+    const byPerson = new Map();
+    for (const face of faces) {
+      const personId = face.person?.id;
+      if (!personId) continue;
+      if (!byPerson.has(personId)) byPerson.set(personId, []);
+      byPerson.get(personId).push(face);
+    }
+    return {
+      ...asset,
+      people: asset.people.map(p => ({ ...p, faces: byPerson.get(p.id) || [] })),
+    };
+  }
+
+  /**
    * Get single item by ID
    * @param {string} id - Compound ID (immich:abc-123, immich:person:abc-123, immich:album:abc-123)
    * @returns {Promise<ListableItem|PlayableItem|null>}
@@ -151,7 +206,7 @@ export class ImmichAdapter {
 
       // Try as asset ID first
       try {
-        const asset = await this.#client.getAsset(localId);
+        const asset = await this.#getAssetWithFaces(localId);
         if (asset) {
           if (asset.type === 'VIDEO') {
             return this.#toPlayableItem(asset);
@@ -230,7 +285,7 @@ export class ImmichAdapter {
         const assets = await this.#client.getTagAssets(tagId);
         const context = {
           parentTitle: tagName,
-          parentId: `immich:tag:${tagId}`
+          parentId: `${this.#source}:tag:${tagId}`
         };
         return assets.map(asset =>
           asset.type === 'VIDEO'
@@ -250,7 +305,7 @@ export class ImmichAdapter {
         const assets = await this.#client.getPersonAssets(personId);
         const context = {
           parentTitle: personName,
-          parentId: `immich:person:${personId}`
+          parentId: `${this.#source}:person:${personId}`
         };
         return assets.map(asset =>
           asset.type === 'VIDEO'
@@ -265,7 +320,7 @@ export class ImmichAdapter {
         const album = await this.#client.getAlbum(albumId);
         const context = {
           parentTitle: album.albumName,
-          parentId: `immich:album:${albumId}`
+          parentId: `${this.#source}:album:${albumId}`
         };
         return (album.assets || []).map(asset =>
           asset.type === 'VIDEO'
@@ -300,7 +355,7 @@ export class ImmichAdapter {
         const assets = await this.#client.getPersonAssets(personId);
         const context = {
           parentTitle: personName,
-          parentId: `immich:person:${personId}`
+          parentId: `${this.#source}:person:${personId}`
         };
         return assets.map(asset => this.#toPlayableItem(asset, true, context));
       }
@@ -311,13 +366,13 @@ export class ImmichAdapter {
         const album = await this.#client.getAlbum(albumId);
         const context = {
           parentTitle: album.albumName,
-          parentId: `immich:album:${albumId}`
+          parentId: `${this.#source}:album:${albumId}`
         };
         return (album.assets || []).map(asset => this.#toPlayableItem(asset, true, context));
       }
 
       // Single asset
-      const asset = await this.#client.getAsset(localId);
+      const asset = await this.#getAssetWithFaces(localId);
       if (!asset) return [];
       return [this.#toPlayableItem(asset, true)];
     } catch (err) {
@@ -334,14 +389,14 @@ export class ImmichAdapter {
   async getViewable(id) {
     try {
       const localId = this.#stripPrefix(id);
-      const asset = await this.#client.getAsset(localId);
+      const asset = await this.#getAssetWithFaces(localId);
       if (!asset) return null;
 
       const { width, height } = immichDimensions(asset);
       const capture = captureClock(asset);
       return new DisplayableItem({
-        id: `immich:${asset.id}`,
-        source: 'immich',
+        id: `${this.#source}:${asset.id}`,
+        source: this.#source,
         title: asset.originalFileName,
         imageUrl: this.#displayImageUrl(asset.id),
         thumbnail: this.#thumbnailUrl(asset.id),
@@ -424,10 +479,12 @@ export class ImmichAdapter {
     const immichQuery = await this.#buildImmichQuery(query);
     const result = await this.#client.searchMetadata(immichQuery);
     const assets = [...(result.items || [])];
-    // Explicit tag inclusions must not silently stop at the first search page.
+    // Explicit tag and person inclusions must not silently stop at the first
+    // search page.
+    const fetchAllPages = Boolean(query.tags?.length || query.personIds?.length);
     let nextPage = result.nextPage;
     const visitedPages = new Set();
-    while (query.tags?.length && nextPage && !visitedPages.has(nextPage)) {
+    while (fetchAllPages && nextPage && !visitedPages.has(nextPage)) {
       visitedPages.add(nextPage);
       const page = await this.#client.searchMetadata({ ...immichQuery, page: Number(nextPage) });
       assets.push(...(page.items || []));
@@ -442,6 +499,46 @@ export class ImmichAdapter {
   }
 
   /**
+   * The people (with photo counts), tags or albums a text search matches
+   * names against, reused for SEARCH_LISTS_TTL_MS; an older copy is served
+   * while the next loads. Every search used to fetch all three, and the people
+   * list with one statistics request per named person (~145 here): 1.6 s cold,
+   * so the first search after a restart missed the 3 s budget.
+   * @param {'people'|'tags'|'albums'} name
+   * @returns {Promise<Array>}
+   */
+  #searchList(name) {
+    const state = this.#searchLists.get(name) ?? {};
+    if (state.list && Date.now() - state.at < SEARCH_LISTS_TTL_MS) return Promise.resolve(state.list);
+    if (!state.loading) {
+      const load = name === 'people' ? this.#client.getPeople({ withStatistics: true })
+        : name === 'tags' ? this.#client.getTags()
+        : this.#client.getAlbums();
+      const loading = Promise.resolve(load).then((list) => {
+        this.#searchLists.set(name, { list: list || [], at: Date.now(), loading: null });
+        return list || [];
+      }, (error) => {
+        this.#searchLists.set(name, { ...this.#searchLists.get(name), loading: null });
+        throw error;
+      });
+      this.#searchLists.set(name, { ...state, loading });
+      if (state.list) { loading.catch(() => {}); return Promise.resolve(state.list); }
+      return loading;
+    }
+    return state.list ? Promise.resolve(state.list) : state.loading;
+  }
+
+  /**
+   * Load the name lists search matches against, ahead of the first search
+   * (called at boot, not awaited).
+   * @returns {Promise<{entries: number}>}
+   */
+  async prepareSearch() {
+    const lists = await Promise.all(['people', 'tags', 'albums'].map((name) => this.#searchList(name)));
+    return { entries: lists.reduce((n, list) => n + list.length, 0) };
+  }
+
+  /**
    * Search for people by name
    * @param {string} text - Search text
    * @returns {Promise<ListableItem[]>}
@@ -449,7 +546,7 @@ export class ImmichAdapter {
   async #searchPeople(text) {
     try {
       const searchLower = text.toLowerCase();
-      const people = await this.#client.getPeople({ withStatistics: true });
+      const people = await this.#searchList('people');
 
       // Find people whose names contain the search text
       const matching = people.filter(p =>
@@ -488,7 +585,7 @@ export class ImmichAdapter {
   async #searchTags(text) {
     try {
       const searchLower = text.toLowerCase();
-      const tags = await this.#client.getTags();
+      const tags = await this.#searchList('tags');
 
       // Find tags whose names contain the search text
       const matching = tags.filter(t =>
@@ -521,7 +618,7 @@ export class ImmichAdapter {
   async #searchAlbums(text) {
     try {
       const searchLower = text.toLowerCase();
-      const albums = await this.#client.getAlbums();
+      const albums = await this.#searchList('albums');
 
       // Find albums whose names contain the search text
       const matching = albums.filter(a =>
@@ -578,8 +675,8 @@ export class ImmichAdapter {
    */
   #toTagListable(tag) {
     return new ListableItem({
-      id: `immich:tag:${tag.id}`,
-      source: 'immich',
+      id: `${this.#source}:tag:${tag.id}`,
+      source: this.#source,
       title: tag.name,
       itemType: 'container',
       childCount: tag.assetCount || 0,
@@ -647,7 +744,7 @@ export class ImmichAdapter {
    * @returns {Promise<string>}
    */
   async getStoragePath() {
-    return 'immich';
+    return this.#source;
   }
 
   /**
@@ -736,6 +833,18 @@ export class ImmichAdapter {
       immichQuery.skip = query.skip;
     }
 
+    // Explicit person ids (a slideshow of one person's photos). Immich ANDs a
+    // personIds list, so a caller wanting "any of these people" searches one id
+    // at a time and unions the results. Every page is fetched (see #searchAssets),
+    // and faces come back inline for focusPerson zoom.
+    if (query.personIds?.length > 0) {
+      immichQuery.personIds = query.personIds;
+      immichQuery.size = 1000;
+      immichQuery.page = 1;
+      immichQuery.withExif = true;
+      immichQuery.withPeople = true;
+    }
+
     // Resolve people names to IDs
     if (query.people?.length > 0) {
       const personIds = await this.#resolvePersonIds(query.people);
@@ -774,8 +883,8 @@ export class ImmichAdapter {
   #toAlbumListable(album) {
     const assetCount = album.assetCount || album.assets?.length || 0;
     return new ListableItem({
-      id: `immich:album:${album.id}`,
-      source: 'immich',
+      id: `${this.#source}:album:${album.id}`,
+      source: this.#source,
       title: album.albumName,
       itemType: 'container',
       childCount: assetCount,
@@ -806,8 +915,8 @@ export class ImmichAdapter {
   #toPersonListable(person) {
     const assetCount = person.assetCount || 0;
     return new ListableItem({
-      id: `immich:person:${person.id}`,
-      source: 'immich',
+      id: `${this.#source}:person:${person.id}`,
+      source: this.#source,
       title: person.name || 'Unknown',
       itemType: 'container',
       childCount: assetCount,
@@ -870,8 +979,8 @@ export class ImmichAdapter {
     const { width, height } = immichDimensions(asset);
     const capture = captureClock(asset);
     return new ListableItem({
-      id: `immich:${asset.id}`,
-      source: 'immich',
+      id: `${this.#source}:${asset.id}`,
+      source: this.#source,
       title: asset.originalFileName,
       itemType: 'leaf',
       mediaType: 'image',
@@ -923,9 +1032,9 @@ export class ImmichAdapter {
     const { width, height } = immichDimensions(asset);
     const capture = captureClock(asset);
 
-    return new PlayableItem({
-      id: `immich:${asset.id}`,
-      source: 'immich',
+    const item = new PlayableItem({
+      id: `${this.#source}:${asset.id}`,
+      source: this.#source,
       title: asset.originalFileName,
       mediaType: isVideo ? 'video' : 'image',
       mediaUrl: isVideo ? this.#videoUrl(asset.id) : this.#displayImageUrl(asset.id),
@@ -959,6 +1068,12 @@ export class ImmichAdapter {
         })) || []
       }
     });
+    // A queued video plays straight from its queue entry (no /play), so the
+    // item carries its whole-file timeline (catalog end, zero origins) itself;
+    // toQueueItem copies it. Without it the position froze and the end held.
+    const contentTimeline = wholeMediaContentTimeline(item);
+    if (contentTimeline) item.contentTimeline = contentTimeline;
+    return item;
   }
 
   // ---------------------------------------------------------------------------
@@ -974,7 +1089,7 @@ export class ImmichAdapter {
    * @returns {Promise<{parent: Object|null, items: Array}|null>}
    */
   async resolveSiblings(compoundId) {
-    const localId = compoundId.replace(/^immich:/, '');
+    const localId = this.#stripPrefix(compoundId);
     if (!localId) return null;
 
     // For container items (album:id, person:id, tag:id), list their children
@@ -985,9 +1100,9 @@ export class ImmichAdapter {
       const containerItem = await this.getItem(localId);
 
       const parent = containerItem ? {
-        id: containerItem.id || `immich:${localId}`,
+        id: containerItem.id || `${this.#source}:${localId}`,
         title: containerItem.title || localId,
-        source: 'immich',
+        source: this.#source,
         thumbnail: containerItem.thumbnail || null,
         parentId: null,
         libraryId: null

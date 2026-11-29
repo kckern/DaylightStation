@@ -45,15 +45,21 @@ describe('LearnLab', () => {
     expect(memory.size).toBe(0);
   });
 
-  it('draws the keyboard row only for a learner whose config asks for key hints (always or after-wrong), never by default', () => {
+  it('draws the keyboard row for every learner by default (a miss shows on it), and none for `never`', () => {
     const { rerender } = render(<LearnLab {...base} />);
-    expect(exercise.props.keyboard).toBe(false);
+    expect(exercise.props.keyboard).toBe(true);
     rerender(<LearnLab {...base} assist={{ keyboardHints: 'always' }} />);
     expect(exercise.props.keyboard).toBe(true);
     rerender(<LearnLab {...base} assist={{ keyboardHints: 'after-wrong' }} />);
     expect(exercise.props.keyboard).toBe(true);
     rerender(<LearnLab {...base} assist={{ keyboardHints: 'never' }} />);
     expect(exercise.props.keyboard).toBe(false);
+  });
+
+  it('the office screen draws the keyboard row for every learner, key hints or not', () => {
+    const office = { input: 'keyboard-only', canListen: false, menuOpen: false, publishStrip: () => {} };
+    render(<KeyboardOnlyContext.Provider value={office}><LearnLab {...base} /></KeyboardOnlyContext.Provider>);
+    expect(exercise.props.keyboard).toBe(true);
   });
 
   it('a save problem is said in the prompt slot, so the status line keeps its height and its heading', () => {
@@ -73,7 +79,8 @@ describe('LearnLab', () => {
   it('the status line says what to do and which bars on one line, with the player; no set or rep count', () => {
     render(<LearnLab {...base} player={{ id: 'learner4', name: 'Learner Four' }} />);
     const status = document.querySelector('.piano-learn-lab__toolbar');
-    expect(status.querySelector('.piano-learn-lab__heading').textContent).toBe('Right handBars 1–4');
+    // Step, bars, then which piece (the title from the score's id when it carries none).
+    expect(status.querySelector('.piano-learn-lab__heading').textContent).toBe('Right handBars 1–4Score');
     expect(status.querySelector('.piano-learn-lab__avatar')).not.toBeNull();
     expect(status.textContent).not.toMatch(/Set \d+ of|Rep \d+ of/);
     // The run draws into the lab's two rails.
@@ -339,6 +346,11 @@ describe('LearnLab', () => {
     const heading = document.querySelector('.piano-learn-lab__heading');
     expect(heading.querySelector('strong')).toHaveTextContent('Right hand');
     expect(heading.querySelector('span')).toHaveTextContent('Bars 1–4');
+  });
+
+  it('names the piece in the status line', () => {
+    render(<LearnLab {...base} score={{ id: 'files:docs/sheet-music/first-notes/01-middle-c.musicxml', musicXml: '<score />' }} />);
+    expect(document.querySelector('.piano-learn-lab__piece')).toHaveTextContent('01 Middle C');
   });
 
   it('allows both metronome modes to change tempo by restarting only the current take', () => {
@@ -617,13 +629,13 @@ describe('LearnLab', () => {
     const onOutcome = vi.fn();
     const timed = { ...base.rung, mode: 'cued', tempoPercent: 60 };
     const view = render(<LearnLab {...base} rung={timed} coachingTask={{ key: 'task', tempoPercent: 100 }} onOutcome={onOutcome} />);
-    expect(exercise.props.practiceRequirement.policy).toBeUndefined();
+    expect(exercise.props.practiceRequirement.policy).toEqual({ inWindowPasses: true });
     const miss = { assessmentId: 'one', status: 'completed', verdict: { passed: false } };
     act(() => { exercise.props.onFailed(miss); });
     expect(onOutcome).toHaveBeenLastCalledWith(miss, { placementShare: null, tempoPercent: 100 });
     view.unmount();
     render(<LearnLab {...base} rung={{ ...timed, tempoPercent: 100 }} coachingTask={{ key: 'task', tempoPercent: 75 }} onOutcome={onOutcome} />);
-    expect(exercise.props.practiceRequirement.policy).toEqual({ placementFullCreditShare: 0.6 });
+    expect(exercise.props.practiceRequirement.policy).toEqual({ placementFullCreditShare: 0.6, inWindowPasses: true });
     act(() => { exercise.props.onFailed({ ...miss, assessmentId: 'two' }); });
     expect(onOutcome).toHaveBeenLastCalledWith({ ...miss, assessmentId: 'two' }, { placementShare: 0.6, tempoPercent: 75 });
   });
@@ -675,9 +687,14 @@ describe('LearnLab', () => {
 describe('learnPracticeRequirement', () => {
   const rung = (over) => ({ id: 'timed-60', mode: 'cued', tempoPercent: 60, effectiveParts: ['rh'], criteria: { completeness: 1, cleanliness: 0.8, placement: 0.8 }, ...over });
   it('widens full timing credit on the slowed timed steps only', () => {
-    for (const percent of [50, 60, 75]) expect(learnPracticeRequirement(rung({ id: `timed-${percent}`, tempoPercent: percent })).policy).toEqual({ placementFullCreditShare: 0.6 });
+    for (const percent of [50, 60, 75]) expect(learnPracticeRequirement(rung({ id: `timed-${percent}`, tempoPercent: percent })).policy).toEqual({ placementFullCreditShare: 0.6, inWindowPasses: true });
     // The pass bar itself is unchanged.
     expect(learnPracticeRequirement(rung()).rubric.criteria.placement).toBe(0.8);
+  });
+  it('lets a green take pass on every timed step but Mastery (Gold keeps the placement bar)', () => {
+    expect(learnPracticeRequirement(rung({ tempoPercent: 100 })).policy?.inWindowPasses).toBe(true);
+    expect(learnPracticeRequirement(rung({ mastery: true, tempoPercent: 100 })).policy?.inWindowPasses).toBeUndefined();
+    expect(learnPracticeRequirement(rung({ mode: 'free', tempoPercent: null })).policy?.inWindowPasses).toBeUndefined();
   });
   it('keeps score tempo, Gold, test-out and untimed steps on the strict curve', () => {
     for (const over of [{ id: 'mastery', tempoPercent: 100 }, { tempoPercent: 100 }, { mastery: true }, { id: 'test-out', tempoPercent: 100, completion: 'tested-out' }, { mode: 'free', tempoPercent: null }]) {
@@ -686,14 +703,18 @@ describe('learnPracticeRequirement', () => {
   });
   it('follows the tempo the take is played at, not the one the rung was configured with', () => {
     // Configured below score tempo, played at it: the strict curve.
-    expect(learnPracticeRequirement(rung({ tempoPercent: 60 }), 100).policy).toBeUndefined();
+    expect(learnPracticeRequirement(rung({ tempoPercent: 60 }), 100).policy).toEqual({ inWindowPasses: true });
     // A rung that sets its tempo per set, played at 60%: the wider share.
-    expect(learnPracticeRequirement(rung({ tempoPercent: undefined, tempoPercents: [50, 60, 75] }), 60).policy).toEqual({ placementFullCreditShare: 0.6 });
+    expect(learnPracticeRequirement(rung({ tempoPercent: undefined, tempoPercents: [50, 60, 75] }), 60).policy).toEqual({ placementFullCreditShare: 0.6, inWindowPasses: true });
     // Any cued step below score tempo, whatever put it there.
-    expect(learnPracticeRequirement(rung({ id: 'slower-beat', tempoPercent: 100 }), 90).policy).toEqual({ placementFullCreditShare: 0.6 });
+    expect(learnPracticeRequirement(rung({ id: 'slower-beat', tempoPercent: 100 }), 90).policy).toEqual({ placementFullCreditShare: 0.6, inWindowPasses: true });
+  });
+  it('gives the pitch-free rhythm step the wider share at every tempo, score tempo included', () => {
+    expect(learnPracticeRequirement(rung({ id: 'rhythm', tempoPercent: 100 }), 100, { rhythm: true }).policy).toEqual({ placementFullCreditShare: 0.6, inWindowPasses: true });
+    expect(learnPracticeRequirement(rung({ id: 'rhythm', tempoPercent: 100 }), 100).policy).toEqual({ inWindowPasses: true });
   });
   it('keeps hands-together onsets alongside the wider share', () => {
-    expect(learnPracticeRequirement(rung({ effectiveParts: ['rh', 'lh'] })).policy).toEqual({ requireConcurrentOnset: true, placementFullCreditShare: 0.6 });
+    expect(learnPracticeRequirement(rung({ effectiveParts: ['rh', 'lh'] })).policy).toEqual({ requireConcurrentOnset: true, placementFullCreditShare: 0.6, inWindowPasses: true });
     expect(learnPracticeRequirement(rung({ effectiveParts: ['rh', 'lh'], mode: 'free' })).policy).toEqual({ requireConcurrentOnset: true });
   });
 });

@@ -287,6 +287,8 @@ export const EXPECTED_COMPONENTS = {
   'activity net.kckern.daylight.cap.widgets.shell.FreematicsActivity': { exported: false, permission: null },
   'activity net.kckern.daylight.cap.widgets.shell.PhoneHomeActivity': { exported: true, permission: null },
   'receiver net.kckern.daylight.cap.widgets.shell.ButtonWidgetProvider': { exported: false, permission: null },
+  // Sends held telemetry with the app closed; only the job scheduler binds it.
+  'service net.kckern.daylight.cap.widgets.shell.TelemetryJob': { exported: false, permission: 'android.permission.BIND_JOB_SERVICE' },
   // Exported with no permission: the launcher starts it when a one-action button is
   // placed (APPWIDGET_CONFIGURE), and no permission exists that only a launcher holds.
   // It reads the widget id and nothing else, uses it only for a widget Android says is
@@ -300,6 +302,8 @@ export const EXPECTED_COMPONENTS = {
   // Reached only through the immutable PendingIntent the payload gives requestPinShortcut:
   // the system sends it when the owner has pinned a media shortcut, with a single-use token.
   'receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver': { exported: false, permission: null },
+  // Where a game's pinned shortcut lands (no window, its own task): the launcher starts a pinned shortcut as this app.
+  'activity net.kckern.daylight.cap.onetap.shell.GameLaunchActivity': { exported: false, permission: null },
   // Exported with no permission: a car (Android Auto), the system's media controls and
   // Bluetooth reach it by binding it, and no permission exists that only they hold. Who is
   // accepted is decided per connection (ControllerPolicy), and a controller hands over
@@ -310,9 +314,21 @@ export const EXPECTED_COMPONENTS = {
   'receiver androidx.media3.session.MediaButtonReceiver': { exported: true, permission: null },
   // Started by this app only, when the payload has accepted a keyed media link.
   'activity net.kckern.daylight.cap.mediaservice.shell.PlayActivity': { exported: false, permission: null },
+  // The phone as a remote for a screen's session: a second Media3 session, bound by this
+  // app's Now playing screen only; the system reaches it through its notification.
+  'service net.kckern.daylight.cap.mediaservice.shell.RemoteControlService': { exported: false, permission: null, foregroundServiceType: ['mediaPlayback'] },
+  // The Now playing screen: opened by this app only (setup, a player: action, the notifications).
+  'activity net.kckern.daylight.cap.mediaservice.shell.NowPlayingActivity': { exported: false, permission: null },
   // Started by this app only: a widget button's immutable PendingIntent and a tile, with
   // one action id that the payload resolves against the configured and pinned actions.
   'service net.kckern.daylight.cap.mediaservice.shell.PlayActionService': { exported: false, permission: null, foregroundServiceType: ['mediaPlayback'] },
+  'service net.kckern.daylight.cap.mediaservice.shell.KeepService': { exported: false, permission: null, foregroundServiceType: ['dataSync'] },
+  // Bound only by the job scheduler: downloads kept in line with the app closed, and run
+  // while Wi-Fi and storage allow (KeepScheduler, in place of Media3's PlatformScheduler).
+  'service net.kckern.daylight.cap.mediaservice.shell.KeepJob': { exported: false, permission: 'android.permission.BIND_JOB_SERVICE' },
+  // On this phone: opened by this app, its notification, and Settings' Manage space (the system).
+  'activity net.kckern.daylight.cap.mediaservice.shell.DownloadsActivity': { exported: false, permission: null },
+  'activity net.kckern.daylight.cap.mediaservice.shell.BrowseActivity': { exported: false, permission: null },
   // Opening the record screen starts a recording, so only this app can: the payload on a
   // keyed memo link, and the recording's own notification.
   'activity net.kckern.daylight.cap.quickinput.shell.RecordActivity': { exported: false, permission: null },
@@ -326,6 +342,10 @@ export const EXPECTED_COMPONENTS = {
   'service net.kckern.daylight.cap.quickinput.shell.UploadJob': { exported: false, permission: 'android.permission.BIND_JOB_SERVICE' },
   'activity net.kckern.daylight.cap.quickinput.shell.PhotoCaptureActivity': { exported: false, permission: null },
   'activity net.kckern.daylight.cap.quickinput.shell.CaptureStatusActivity': { exported: false, permission: null },
+  // Exported with no permission: Android's share sheet starts it for the app the owner is
+  // sharing from, and no permission exists that only the share sheet holds. It takes plain
+  // text, sends nothing until the owner taps a target, and queues it like a typed note.
+  'activity net.kckern.daylight.cap.quickinput.shell.ShareActivity': { exported: true, permission: null },
   // The camera app reaches the one file of a capture through a grant the photo screen
   // makes; the provider itself is closed, and grants are limited to /capture/.
   'provider net.kckern.daylight.cap.quickinput.shell.InputFileProvider': { exported: false, permission: null, grantsOnly: '/capture/' },

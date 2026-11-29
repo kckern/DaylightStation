@@ -90,6 +90,20 @@ describe('useCommonMediaController renderer operation', () => {
     expect(node.play).toHaveBeenCalledTimes(1);
   });
 
+  // A media handoff (player-support/mediaHandoff.js): the node is already playing the target; the adopt captured
+  // the position before the remount, which would rewind it by the mount's latency.
+  it('an override target (a taken handoff element) holds the node at its own position instead of the adopt\'s', () => {
+    const node = makeMedia({ currentTime: 80.6 });
+    let ready = null;
+    render(<Harness node={node} operation={{
+      operationId: 'handoff', expectedContentId: 'plex:short-audio', targetSeconds: 79.2, autoplay: true,
+    }} onReady={(value) => { ready = value; }} />);
+    act(() => ready.api.beginMountedPlaybackOperation(ready.ownership.rendererToken, { targetSeconds: node.currentTime }));
+    expect(node.currentTime).toBe(80.6);
+    act(() => { node.fire('seeking'); node.fire('seeked'); });
+    expect(node.play).toHaveBeenCalledTimes(1);
+  });
+
   it('applies explicit zero to short audio, remains paused, and leaves global resume maps untouched', () => {
     const node = makeMedia();
     let ready = null;

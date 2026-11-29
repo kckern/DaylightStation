@@ -160,6 +160,44 @@ describe('FileAdapter', () => {
     });
   });
 
+  // A video's end is its timeline end (zero origins: describePlayback), so the
+  // file's own probed length wins. The progress memory's duration is an
+  // estimate (seconds / (percent / 100), percent rounded to 0.1): 16 s at
+  // "1.0%" reads as 1600. A stored end past the real one made the natural end
+  // `early-eof` and looped recovery until the item was held.
+  describe('video duration', () => {
+    const memory = (duration) => ({ findProgress: vi.fn().mockReturnValue({ playhead: 16, percent: 1, duration }) });
+
+    test('probes the file first; the progress memory\'s estimate never overrides it', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath, mediaProgressMemory: memory(1900) });
+      adapter._parseFile = vi.fn().mockResolvedValue({ format: { duration: 1884.2 } });
+      const item = await adapter.getItem('video/test.mp4');
+      expect(item.mediaType).toBe('video');
+      expect(item.duration).toBe(1884);
+      expect(item.resumePosition).toBe(16);
+    });
+
+    test('the probe cache re-probes a replaced file (its mtime moved) and stays bounded', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath });
+      adapter._parseFile = vi.fn().mockResolvedValue({ format: { duration: 100 } });
+      expect(await adapter._probeFileDuration('/m/a.mp4', 1000)).toBe(100);
+      expect(await adapter._probeFileDuration('/m/a.mp4', 1000)).toBe(100);
+      expect(adapter._parseFile).toHaveBeenCalledTimes(1);
+      adapter._parseFile.mockResolvedValue({ format: { duration: 250 } });
+      expect(await adapter._probeFileDuration('/m/a.mp4', 2000)).toBe(250);
+      expect(adapter._parseFile).toHaveBeenCalledTimes(2);
+      for (let i = 0; i < FileAdapter.PROBE_CACHE_MAX + 10; i += 1) await adapter._probeFileDuration(`/m/f${i}.mp4`, 1);
+      expect(adapter._durationCache.size).toBe(FileAdapter.PROBE_CACHE_MAX);
+    });
+
+    test('falls back to the progress memory only when the file cannot be probed', async () => {
+      const adapter = new FileAdapter({ mediaBasePath: fixturesPath, mediaProgressMemory: memory(1900) });
+      adapter._parseFile = vi.fn().mockRejectedValue(new Error('unreadable'));
+      const item = await adapter.getItem('video/test.mp4');
+      expect(item.duration).toBe(1900);
+    });
+  });
+
   describe('ID3 tag parsing', () => {
     test('should include artist from audio file metadata', async () => {
       const adapter = new FileAdapter({
@@ -365,4 +403,111 @@ describe('FileAdapter', () => {
   // owns the householdsBasePath/_loadWatchState code path. Watch state is now
   // sourced via the configService injection pathway (see constructor at
   // __backend/src/1_adapters/content/media/files/FileAdapter.mjs:71-72).
+});
+
+// Search walks the media tree without blocking (one readdir per directory,
+// entry types from the readdir — no stat per entry). Same matches as before:
+// names and directory names, media files only, `.`/`_` skipped, the default
+// exclusion honoured, and a symlink followed to what it points at.
+describe('FileAdapter search walk', () => {
+  let root;
+  let adapter;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-'));
+    const write = (rel) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), '');
+    };
+    write('audio/sonic/green-hill.mp3');        // only its folder's name matches
+    write('audio/notes/sonic-readme.txt');     // not media: never a result
+    write('video/fitness/sonic-ride.mp4');      // excluded by default
+    write('games/deep/a/b/sonic-boom.png');
+    write('_inbox/sonic-draft.mp3');            // `_` dirs are skipped
+    write('.cache/sonic.mp3');                  // dot dirs are skipped
+    fs.mkdirSync(path.join(root, 'linked-target'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'linked-target', 'sonic-linked.mp3'), '');
+    fs.symlinkSync(path.join(root, 'linked-target'), path.join(root, 'games', 'link'));
+    adapter = new FileAdapter({ mediaBasePath: root });
+  });
+
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  test('finds matching media files and directories, nothing skipped or excluded', async () => {
+    const { items } = await adapter.search({ text: 'sonic', take: 50 });
+    const ids = items.map(i => i.id).sort();
+    expect(ids).toEqual(expect.arrayContaining([
+      'files:audio/sonic',
+      'files:games/deep/a/b/sonic-boom.png',
+      'files:games/link/sonic-linked.mp3',
+    ]));
+    expect(ids.some(id => id.includes('readme'))).toBe(false);
+    expect(ids.some(id => id.includes('fitness'))).toBe(false);
+    expect(ids.some(id => id.includes('_inbox') || id.includes('.cache'))).toBe(false);
+  });
+
+  test('the excluded footage is reachable when asked for explicitly', async () => {
+    const { items } = await adapter.search({ text: 'sonic', take: 50, includeExcluded: true });
+    expect(items.map(i => i.id)).toContain('files:video/fitness/sonic-ride.mp4');
+  });
+
+  test('stops at the limit', async () => {
+    const { items } = await adapter.search({ text: 'sonic', take: 2 });
+    expect(items.length).toBe(2);
+  });
+  // 2026-11-27: every search walked the whole media tree (450k entries), one
+  // fresh walk per keystroke, and the walks starved the other search sources
+  // (photo libraries timed out at 3 s only while a files walk ran).
+  test('searches share one walk of the tree', async () => {
+    const build = vi.spyOn(adapter, '_buildSearchIndex');
+    const [a, b] = await Promise.all([
+      adapter.search({ text: 'sonic', take: 50 }),
+      adapter.search({ text: 'green', take: 50 }),
+    ]);
+    await adapter.search({ text: 'sonic', take: 50 });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(a.items.map(i => i.id)).toContain('files:audio/sonic');
+    expect(b.items.map(i => i.id)).toContain('files:audio/sonic/green-hill.mp3');
+  });
+
+  // 2026-11-27: the first search after a restart paid for the index build
+  // (seconds on the real tree) and missed the files budget. A search during the
+  // first build waits briefly, then matches the names walked so far.
+  test('a search during the first build answers from the names walked so far', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let finish;
+      vi.spyOn(adapter, '_buildSearchIndex').mockImplementation((entries = []) => {
+        entries.push({ rel: 'audio/sonic', nameLower: 'sonic', baseLower: 'sonic', isDirectory: true, mediaType: null });
+        return new Promise((resolve) => { finish = () => resolve(entries); });
+      });
+      const pending = adapter.search({ text: 'sonic', take: 50 });
+      await vi.advanceTimersByTimeAsync(1500);
+      const result = await pending;
+      expect(result.partial).toBe(true);
+      expect(result.items.map(i => i.id)).toEqual(['files:audio/sonic']);
+      finish();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('prepareSearch builds the index the next search reads', async () => {
+    const build = vi.spyOn(adapter, '_buildSearchIndex');
+    const { entries } = await adapter.prepareSearch();
+    expect(entries).toBeGreaterThan(0);
+    const { items, partial } = await adapter.search({ text: 'sonic', take: 50 });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(partial).toBeUndefined();
+    expect(items.map(i => i.id)).toContain('files:audio/sonic');
+  });
+
+  test('the workout snapshots under fitness/ are not searched by default', async () => {
+    fs.mkdirSync(path.join(root, 'fitness', 'sessions', 's1'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'fitness', 'sessions', 's1', 'sonic-snap.jpg'), '');
+    const plain = await new FileAdapter({ mediaBasePath: root }).search({ text: 'sonic', take: 50 });
+    expect(plain.items.some(i => i.id.includes('fitness/sessions'))).toBe(false);
+    const asked = await new FileAdapter({ mediaBasePath: root }).search({ text: 'sonic', take: 50, includeExcluded: true });
+    expect(asked.items.map(i => i.id)).toContain('files:fitness/sessions/s1/sonic-snap.jpg');
+  });
 });

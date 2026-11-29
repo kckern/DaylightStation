@@ -1,5 +1,6 @@
+// @vitest-environment node
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { applyMove, createCube } from "../../../../../../__capabilities/gaming/portable/rulesets/rubiks-cube/index.mjs";
 import { engineCubeToFacelets, parsePhysicalCube } from "./physicalCube.mjs";
 

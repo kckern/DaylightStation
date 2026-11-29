@@ -4,7 +4,7 @@
  * Verifies the aggregator produces structured range output
  * with per-day sources, categories, and summaries.
  */
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { LifelogAggregator } from "../../../__capabilities/lifelog/server/application/LifelogAggregator.mjs";
 import { HarvestedLifelogSourceRegistry } from "../../../__capabilities/lifelog/server/adapters/HarvestedLifelogSourceRegistry.mjs";
 

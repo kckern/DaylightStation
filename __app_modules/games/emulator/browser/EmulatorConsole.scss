@@ -660,3 +660,37 @@
 
   button { padding: 0.75rem; cursor: pointer; }
 }
+
+// Paid play (household market): "touch the reader to play on your game time".
+.fitness-emulator-paid {
+  position: fixed;
+  inset: 0;
+  z-index: 2050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
+  font-family: "Roboto Condensed", sans-serif;
+
+  &__card {
+    min-width: 28rem;
+    padding: 2rem 2.4rem;
+    border-radius: 18px;
+    background: rgba(12, 16, 12, 0.96);
+    border: 1px solid rgba(255, 181, 59, 0.6);
+    color: #fff;
+    text-align: center;
+    box-shadow: 0 16px 50px rgba(0, 0, 0, 0.6);
+  }
+  &__title { font-size: 1.6rem; font-weight: 700; margin-bottom: 0.6rem; }
+  &__ask { font-size: 1.3rem; opacity: 0.9; margin-bottom: 1.4rem; }
+  &__cancel {
+    font: inherit;
+    font-size: 1.1rem;
+    padding: 0.6rem 1.6rem;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    background: transparent;
+    color: #fff;
+  }
+}

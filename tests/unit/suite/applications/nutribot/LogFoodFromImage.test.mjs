@@ -1,5 +1,5 @@
 // tests/unit/suite/applications/nutribot/LogFoodFromImage.test.mjs
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { LogFoodFromImage } from "../../../../../__app_modules/wellness/nutribot/server/application/usecases/LogFoodFromImage.mjs";
 
 describe('LogFoodFromImage', () => {
@@ -12,15 +12,15 @@ describe('LogFoodFromImage', () => {
 
   beforeEach(() => {
     mockMessaging = {
-      sendMessage: jest.fn().mockResolvedValue({ messageId: '100' }),
-      sendPhoto: jest.fn().mockResolvedValue({ messageId: '200' }),
-      updateMessage: jest.fn().mockResolvedValue({}),
-      deleteMessage: jest.fn().mockResolvedValue({}),
-      getFileUrl: jest.fn(),
+      sendMessage: vi.fn().mockResolvedValue({ messageId: '100' }),
+      sendPhoto: vi.fn().mockResolvedValue({ messageId: '200' }),
+      updateMessage: vi.fn().mockResolvedValue({}),
+      deleteMessage: vi.fn().mockResolvedValue({}),
+      getFileUrl: vi.fn(),
     };
 
     mockAI = {
-      chatWithImage: jest.fn().mockResolvedValue(JSON.stringify({
+      chatWithImage: vi.fn().mockResolvedValue(JSON.stringify({
         items: [{
           name: 'Chicken Breast',
           icon: 'chicken',
@@ -41,23 +41,23 @@ describe('LogFoodFromImage', () => {
     };
 
     mockFoodLogStore = {
-      save: jest.fn().mockResolvedValue({}),
+      save: vi.fn().mockResolvedValue({}),
     };
 
     mockConversationStateStore = {
-      get: jest.fn().mockResolvedValue(null),
-      clear: jest.fn().mockResolvedValue({}),
+      get: vi.fn().mockResolvedValue(null),
+      clear: vi.fn().mockResolvedValue({}),
     };
 
-    receipts = { bind: jest.fn().mockResolvedValue({}) };
+    receipts = { bind: vi.fn().mockResolvedValue({}) };
     useCase = new LogFoodFromImage({
       receipts: () => receipts,
       messagingGateway: mockMessaging,
       aiGateway: mockAI,
       foodLogStore: mockFoodLogStore,
       conversationStateStore: mockConversationStateStore,
-      imageDownloader: { download: jest.fn().mockResolvedValue(Buffer.from('image')) },
-      logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      imageDownloader: { download: vi.fn().mockResolvedValue(Buffer.from('image')) },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
   });
 
@@ -99,7 +99,7 @@ describe('LogFoodFromImage', () => {
     });
 
     it('updates photo caption with error on failure (no food detected)', async () => {
-      mockAI.chatWithImage = jest.fn().mockResolvedValue('No food visible in this image.');
+      mockAI.chatWithImage = vi.fn().mockResolvedValue('No food visible in this image.');
 
       await useCase.execute({
         userId: 'user_1',

@@ -226,6 +226,8 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | Player surround (classical chrome: sidecars, movement detection) | `__docs/reference/player/surround/classical/README.md` |
 | Station sequences (playlist pinned head + station IDs between songs; radio-station playlists) | `__docs/reference/player/surround/sequences.md` |
 | Media source healing (Plex refuses a file: proxy 503, Player waits, backend repair ladder) | `__docs/reference/player/media-source-healing.md` |
+| Screen loudness leveling (`audio.leveling: true` per screen config, on for office and living room: Web Audio makeup gain from Plex `loudness` or a short-term meter, gentle compressor + limiter, same-origin only, one AudioContext per page) | `__docs/reference/player/audio-leveling.md` |
+| Subtitles (text subtitles as a sidecar WebVTT drawn by the Player with no re-mint; image subtitles burned; `/api/v1/proxy/plex/subtitles/:ratingKey/:streamId.vtt`, SRT/ASS→VTT, explicit stream-id pinning) | `__docs/reference/player/subtitles.md` |
 | Home Line video calling (state, signaling, recovery, observability) | `__docs/reference/call/README.md` |
 | Real-time game kit (step runner, frame driver, effect dispatcher, tick lerp, run roles, simulated piano clock, gem-ceremony ordering) | `__docs/reference/gaming/realtime-kit.md` |
 | Piano home progress strip (per-child piece or course card, Silver/Gold passage map, kiosk-only curfew, `activity/desk`) | `__docs/reference/piano/home-desk.md` |
@@ -248,16 +250,17 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | Fitness item identity vs launch context (episode's own season/show for art, titles, history; playlist/menu it was launched from as `launchContext`; playlist pages as grid groups) | `__docs/reference/fitness/item-identity-vs-launch-context.md` |
 | Fitness suggestions grid (snapshot: built at boot/midnight/after a workout; strategies) | `__docs/reference/fitness/suggestions.md` |
 | Side-scroller skins (shared pixel-art library for side-scrolling games: `gaming-assets slice` for ripper sheets, side-scroller catalog checks, game slot contracts, skins, `skin-export`, distribution gate; Skyline Glider zones from skins, `pixel_scale` one-grid rendering, course recipes + world builds (levels as config), real-renderer harness) | `__docs/reference/gaming/side-scroller-skins.md` |
-| Arcade emulator (EmulatorJS boot contract, picture shaders, gamepad routing, fault handling) | `__docs/reference/gaming/emulator-resilience.md` |
+| Arcade emulator (EmulatorJS boot contract, picture shaders, gamepad routing, fault handling; GamePlayer + GameHost, the standalone `/games/play/:system/:game` page, server admission: ROM tickets, `effects.yml` `screens:`) | `__docs/reference/gaming/emulator-resilience.md` |
 | Arcade consoles (adding a system: manifest, core, bezel geometry) | `__docs/reference/gaming/arcade-consoles.md` |
 | Arcade game sessions (metered arcade time: observation, budget, overlay) | `__docs/reference/gaming/arcade-game-sessions.md` |
-| Arcade save progress (battery vs state resume, launch card, autosave, Restart vs Erase, recovery, manual restore) | `__docs/reference/gaming/emulator-progress.md` |
+| Arcade save progress (who may save: signed-in self / fingerprint-verified at an `identityScreens` screen / anonymous none; battery vs state resume, launch card, autosave, Restart vs Erase, recovery, manual restore) | `__docs/reference/gaming/emulator-progress.md` |
 | Emulator game hooks (per-ROM memory-map sidecars `roms/<rom>.yml`, states + `hold`, `effect:` bindings, `effects.yml` Home Assistant registry with snapshot/restore, zone-LED hold, Zigbee rate limit; WRAM calibration scratch pages, ENOFRAMES retry; Super Mario Land underground lights) | `__docs/reference/gaming/emulator-game-hooks.md` |
 | Kiosk devices on the DaylightStation Android app (`content_control.provider: daylight-android`: devices.yml shape, per-device token, adapters vs Fully, arcade/excursion/admin consumers, `window.daylight` page bridge) | `__docs/reference/integrations/adb.md` (The `daylight-android` provider) |
 | Bluetooth screen (garage: paired devices with one status, device page with a live device face (keycaps from input.yml `buttons:`/`layout:`), two-press Forget, nearby search in first-seen order that never pairs, pair one picked address with passkey display, How to pair from input.yml, per-remote button mapping behind the admin fingerprint (`fitness/remote-buttons.yml`, `/api/v1/fitness/remote-buttons`, kiosk runtime), one navigation in fitness Settings / arcade / game menu, D-Bus helpers, reconnect, inventory replay; claiming a remote's presses; remotes as arcade game controllers via `emulator:` maps) | `__docs/reference/gaming/controller-pairing.md` |
 | Living-room Controllers screen (home-menu Bluetooth gamepad manager on the Shield: status, Fix, Re-pair from scratch, PIN, audio-bridge `/bluetooth` API) | `__docs/reference/integrations/retroarch.md` (Controllers screen) |
 | Shield RetroArch savestate auto-load (off by default; per-game `resume` in catalog overrides; launch-time override files) | `__docs/reference/gaming/retroarch-game-overrides.md` |
 | Household economy (coins, payouts, early pass; the CoinIcon standard) | `__docs/reference/economy/economy.md` |
+| Household market (spending side: journal over accounts, config-only policies with logged fallbacks, price sources incl. stock/FX feeds, prepaid game time on both arcades (RetroArch via the arcade enforcer, browser emulator self-metered `paidPlay`), the Fitness Bank `fitness:bank`, fingerprint intents, gifts, pools, cash-in, printed cash-out certificates, term deposits, investments, reserve; the Admin economy section `/admin/economy`: overview, kids, waiting, ledger, settings drafts, corrections batches, why, rollout; rollout runbook) | `__docs/reference/economy/market.md`, `__docs/runbooks/economy/market-rollout.md` |
 | State Gates (assertions, gate policy, entitlements, replay) | `__docs/reference/state-gates/README.md` |
 | DoNow (household "start this, there, now" dispatch) | `__docs/reference/donow/README.md` |
 | Home dashboard (`/home`: Today timeline lanes, device mosaic, history drawer, doorbell clips, rooms, cameras; `household/home/dashboard.yml` entities/timeline/mosaic policy) | `__docs/reference/home/README.md` |
@@ -272,6 +275,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | Lifelog knowledge (verified loops, private reviews, question queue, default-off runtime) | `__docs/reference/lifelog/knowledge.md` |
 | Life triage (Now → guided Gmail + todo triage: never-auto rules, dry run vs live, login-bound writes, applying/in-doubt cards, undo log, `triage/config.yml`) | `__docs/reference/life/triage.md` |
 | Journalist domain (journaling bot) | `__docs/reference/journalist/journalist-domain.md` |
+| Share router (Android share sheet → Daylight: one intake, URL routed to a handler; a shared video link fetched (ytdlp-fetch service over the VPN, then the app's own yt-dlp, then streamed) and played on a screen with the provenance scene following the real fetch; failover table, `share/config.yml` targets, `holdRequest`/`abandon` intro, `share:` content source, `_extensions/ytdlp-fetch`) | `__docs/reference/core/share.md` |
 | Quick-input intake (phone uploads to the Journalist and Nutribot: voice, text, photo routes; device binding, daily allowance, once-only processing, adding an intake to a bot) | `__docs/reference/core/quick-input.md` |
 | School / Portal homeschool | `__docs/reference/school/README.md` |
 | Teacher flows (what a grown-up can do, from which state) | `__docs/reference/school/teacher.md` |
@@ -288,6 +292,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | School printed activities (worksheet-platform pages, e.g. Beeloo mazes/sudoku, counted by a grown-up's scan of the page's own QR; `IWorksheetPlatform` + Beeloo adapter; barcode `url_rules`; reserve → print → void) | `__docs/reference/school/programs.md` (Printed activities) |
 | School day-to-day operations (troubleshooting, logs, hardware, HA grading hook, presence → lights hook) | `__docs/runbooks/school/README.md` (presence → lights: `__docs/runbooks/school/home-assistant-grading-hook.md` §7) |
 | Push notifications (text standard, school push copy, HA relay contract) | `__docs/reference/notifications/push-standard.md` |
+| Feedback recorder (any app's Record feedback overlay: items + audio, transcription, content review via the decision gateway, per-screen pauses (`GET /feedback/cooldown`, HTTP 429), blank-run review, microphone alert, `feedback/config.yml` `review:`, `guard.yml`) | `__docs/reference/core/feedback-recorder.md` |
 | Harvester health (failed harvests, failing/stale pushes, token rotation, Withings reconnect) | `__docs/reference/harvesters/health-and-reconnect.md` |
 | NewsReporter framework (scheduled reports; edition reporters = the office paper: compose with a per-story Jev pick, 576-dot newspaper PNG, deliver once on HA arrival, newsstand API) | `__docs/reference/newsreporter/newsreporter-framework.md` |
 | Provenance scene (streaming-service logo before a film or show: rules in `media/provenance.yml` (overrides by content filter/collection/studio, priority groups over Watchmode offers, fallbacks by year/length/library/studio), per-play connecting motion, long-absence resume, restart replay, logos in `content/providers/`, 2,500-credit allowance) | `__docs/reference/media/provenance.md` |
@@ -299,7 +304,10 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | DaylightStation Android (one codebase, per-device APKs: device YAML, capabilities, shell + payload, control API and error codes, every setting, helper capabilities, lifeline, fleet CLI `cli/daylight-device.cli.mjs`) | `__docs/reference/android/README.md` |
 | DaylightStation Android kiosk (replaces Fully: `webview-host` and the `window.daylight` page bridge, `lockdown` modes per device, `screen-power`, `volume`, `app-launcher`, `debug-tools` routes with error codes, response statuses that changed, coexistence switches, the disabled HOME alias, `lockdown.required`, owner release and transfer, one-time ADB grants, differences from Fully) | `__docs/reference/android/kiosk.md` |
 | DaylightStation Android on the phone (`devices/phone.yml`: not a kiosk, no control API or lifeline (`control.bind: none`), debugging over adb, `daylight://` and https links through one link activity, the install key, `bookmarks`, `one-tap-actions` as launcher shortcuts / tiles / pinned shortcuts, `widgets`, native audio (`media-service`: Media3 library session, browse tree, backend media endpoints, progress reports, who may connect), `android-auto` and the Desktop Head Unit, `car-actions` (a templated household-actions list and a voice memo in Android Auto, behind a binder gate that admits only the Android Auto pinned in `car.hostPins`), pinning media from the site (`pinMedia`, recorded only on the owner's confirmation), the "On my way" placeholder, `quick-input` (voice, text and photo to configured destinations: the recorder, the text screen, the system camera with EXIF removed, one on-disk upload queue, the intake's answers, per-destination holds; was `voice-memo`), local notifications and the in-app permission prompt, what the phone does not have, the private values a phone build needs) | `__docs/reference/android/phone.md` |
+| Phone Now playing + screen remote (one player for this phone or a screen: `NowPlayingActivity`, `RemoteControlService` second Media3 session, `ScreenPlayer` `SimpleBasePlayer` over the device session API, `player:` action, `media.remoteName`) | `__docs/reference/android/phone.md` (`media-service` → Now playing and the screen remote) |
 | Phone build on-device acceptance (nothing in it has been run: a first-install sequence for one sitting, the open questions V4 to V7, install and sideload check, links, one-tap surfaces warm and cold, native playback, pinning media from the site, Android Auto on the Desktop Head Unit, the car list and its host pinning, the car voice memo, voice, text and photo quick inputs, notifications) | `__docs/runbooks/android/phone-acceptance.md` |
+| Game tablet (debloated SM-T590 with RetroArch + the phone app: debloat list and reversible script, ra32 not Play RetroArch, cores from the Online Updater, gl + GLSL shaders (slang renders black, crt-geom too slow), crt-pi curved + Harlequin GB at 3x, bezel viewport offsets from centre, FPS readout is not game speed (use the frame counter), `gametab` device) | `__docs/runbooks/android/game-tablet.md` |
+| Garmin watch remote (Forerunner app that sends D-pad presses to a screen over Wi-Fi HTTP: `POST /device/:id/input`, key map, what Menu and Charades accept, Connect IQ limits (no WebSocket, central-only BLE), unverified Wi-Fi/HTTP questions, BLE relay fallback, build with `monkeyc`) | `__docs/reference/integrations/garmin-watch-remote.md` |
 | Switching a kiosk from Fully to DaylightStation Android (per-device cutover: pre-flight, install, grants, route and bridge checks, device-specific checks, recovery when a kiosk is dark or unreachable, the Portal ownership transfer rehearsal, self-update and reboot proofs, payload push/rollback, escape attempts, home-app switch, rollback to Fully) | `__docs/runbooks/android/kiosk-cutover.md` |
 | One-sitting cutover per kiosk with the acceptance runner `cli/daylight-acceptance.cli.mjs` (PASS/FAIL/MANUAL per check over the control API; Portal ownership transfer from portal-keys, piano MIDI/speaker hand-over and the backend `bridge_provider` switch, Shield mic-first; go/no-go and rollback per step; the two-week soak and the phase 8 trigger) | `__docs/runbooks/android/portal-cutover.md`, `piano-cutover.md`, `shield-cutover.md` |
 
@@ -508,6 +516,20 @@ If the hostname is unreachable (off-network), go in over SSH instead:
 | `_msg` | The dotted event name |
 | `data.*` | Event payload fields, individually queryable |
 
+**Summaries instead of per-event lines** (since 2026-11-28; the audit that drove
+it is `ops:docs/_wip/audits/2026-11-28-log-quality-audit.md`):
+
+| Looking for | Read |
+|-------------|------|
+| Bus broadcasts on stream topics (`pressure-mat`, `fitness`, `midi`, `playback-hub:status`, …) | `eventbus.window` — once a minute, per topic `{count, sent, unheard}`. Low-rate topics still get `eventbus.broadcast` lines (up to 10 per topic per minute). |
+| Plex metadata reads | `plex.request.phase-completed` is always lined when ≥1 s or failed; fast ones are sampled, with hot ratingKeys in `plex.request.phase-completed.aggregated`. The decision phase keeps its started/completed pair. |
+| Successful supervision polls / filter-worker claims | `http.response.poll.aggregated` (counts only). Failures are still `http.response` warns. |
+| Request paths | `http.response` `data.path` is the full path (`/api/v1/…`); `data.route` groups below the mount. |
+| Which screen wrote a frontend line | `context.deviceId` (fleet name) and `context.clientId` (exactly the `X-Daylight-Device` value, joinable to `http.response` `data.deviceId`). |
+| Error lines that say nothing about why | `level:error AND data.causeMissing:true` — the dispatcher marks them; fix the call site. |
+| Real traffic only, without test harnesses (headless browsers) | add `NOT context.harness:true` (frontend lines) / `NOT data.harness:true` (`http.response`). |
+| A kiosk that stopped answering | `fullykiosk.device.stillUnreachable` / `fullykiosk.device.reachable`, `adb.device.stillUnreachable` / `adb.device.reachable` — not one line per poll. |
+
 Useful LogsQL: `_time:5m`, `AND`/`OR`/`NOT`, `field:value`, `"exact phrase"`,
 `| stats by ("context.app") count()` for aggregation, `| limit N`.
 
@@ -543,6 +565,13 @@ Tests are organized in `tests/` with infrastructure in `tests/_infrastructure/`:
 | `tests/_infrastructure/harnesses/` | Test harness scripts |
 | `tests/_lib/` | Test utilities and helpers |
 | `tests/_fixtures/` | Test data and URLs |
+
+### Unit and integration tests (vitest only)
+
+- `npm run test:file -- <paths>` for what you are working on; `npm run test:related` for the tests that name your staged files (the pre-commit hook runs it); `npm run test:unit` for the whole ratcheted gate; `npm run test:integrated` for the demo-household tier.
+- Jest and stray `node:test` files were retired on 2026-11-28; a new test imports from `vitest`.
+- `.jsx` specs get a DOM; every other spec runs in plain Node. A `.js`/`.mjs` spec that needs a DOM starts with `// @vitest-environment daylight-dom`.
+- The nightly gate posts `test.gate.verdict` to the log store; check it after a merge. Commands, baseline and coverage: `__docs/reference/core/testing.md`.
 
 ### Port Configuration (SSOT)
 

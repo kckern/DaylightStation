@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { landSessionAfterClose } from './landSessionAfterClose.js';
 import { FitnessSession } from '../hooks/fitness/FitnessSession.js';

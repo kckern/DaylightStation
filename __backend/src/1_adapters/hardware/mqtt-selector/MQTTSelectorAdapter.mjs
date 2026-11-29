@@ -240,6 +240,9 @@ export class MQTTSelectorAdapter {
 
   #scheduleReconnect(brokerUrl) {
     if (this.#isShuttingDown) return;
+    // One retry per failure: mqtt.js reports a refused connection as `error`
+    // AND `close`, and both handlers land here.
+    if (this.#reconnectTimeout) return;
     if (this.#reconnectAttempts >= this.#maxReconnectAttempts) {
       this.#logger.error?.('selector.mqtt.reconnect.exhausted', { attempts: this.#reconnectAttempts });
       return;
@@ -250,7 +253,10 @@ export class MQTTSelectorAdapter {
     );
     this.#reconnectAttempts += 1;
     this.#logger.info?.('selector.mqtt.reconnect.scheduled', { attempt: this.#reconnectAttempts, backoffMs });
-    this.#reconnectTimeout = setTimeout(() => this.#connectToBroker(brokerUrl), backoffMs);
+    this.#reconnectTimeout = setTimeout(() => {
+      this.#reconnectTimeout = null;
+      this.#connectToBroker(brokerUrl);
+    }, backoffMs);
   }
 }
 

@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { GenerateSessionTimelapse, buildSlug, participantSlug, durationMinutes } from "./GenerateSessionTimelapse.mjs";
 import { serializeSession } from "../sessionRecords.mjs";

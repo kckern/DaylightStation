@@ -30,7 +30,7 @@ function clampLimit(value, fallback, max) {
 export function readOrigin(origin) {
   if (!origin) return null;
   if (typeof origin === 'object') {
-    if (origin.kind === 'device' || origin.kind === 'routine') {
+    if (origin.kind === 'device' || origin.kind === 'routine' || origin.kind === 'share') {
       return { kind: origin.kind, id: origin.id ?? null, name: origin.name ?? null };
     }
     return null;

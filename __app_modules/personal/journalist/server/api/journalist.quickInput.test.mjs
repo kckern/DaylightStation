@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The Journalist's quick-input routes against the real path: router, shared
  * quick-input route and intake, the Journalist's kind handlers,
@@ -5,7 +6,7 @@
  * the edges are fakes: the messaging gateway (Telegram + transcription), the
  * AI gateway and the data service. Nothing here opens a connection off this host.
  */
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

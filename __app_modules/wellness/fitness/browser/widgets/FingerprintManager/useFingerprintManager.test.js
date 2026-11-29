@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/modules/Fitness/widgets/FingerprintManager/useFingerprintManager.test.js
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';

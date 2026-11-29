@@ -4,7 +4,8 @@
 // state machine with injected ports so it can be tested without React:
 //
 //   - Add only (RQ-PLAY-10)                      applyConfig('addOnly')
-//   - End of queue stop | repeat | similar       applyConfig('endOfQueue') + naturalEndPolicy
+//   - End of queue stop | repeat | similar | off applyConfig('endOfQueue') + naturalEndPolicy
+//     (`off`: a cast's default, set by the cast's own queue op — applyCastEnd)
 //   - Next-episode countdown, stop after this    naturalEndPolicy + handleSession
 //   - Sleep timer with fade, resume-from-set     handleSession('sleep-timer' …)
 //   - Screen notes + Put it back (RQ-STEER-21)   noteRemoteCommand + handleSession('put-back')
@@ -18,10 +19,12 @@
 //   restoreSnapshot(snapshot, opts)   adopt a snapshot (paused or playing) → Promise<{ok}>
 //   resolveContinuation({ finished, queue }) → Promise<items[]> ("keep similar things playing")
 //   addAutoContinueBatch(items)       append one batch as ONE queue operation → Promise<{ok}>
+//   powerOff(reason)                  turn this screen off (its /device/:id/off) → Promise<{ok}>;
+//                                     absent on a screen that cannot, which then never offers `off`
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 import {
-  createDefaultSessionControls, isEndOfQueueMode, validateSessionActionParams,
-  NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
+  createDefaultSessionControls, isEndOfQueueMode, validateSessionActionParams, BASE_END_OF_QUEUE_MODES,
+  NEXT_EPISODE_COUNTDOWN_SECONDS, PUT_BACK_WINDOW_MS, SHARE_PUT_BACK_WINDOW_MS, SLEEP_FADE_MS,
 } from '@shared-contracts/media/sessionControls.mjs';
 import { AUTO_CONTINUE_ADDED_BY } from '@shared-contracts/media/continuation.mjs';
 
@@ -52,11 +55,37 @@ export function isEpisode(item) {
     && Number.isFinite(item.itemIndex);
 }
 
+// Who made a change, in words for the people watching (a TV across the room,
+// a phone's note list). A raw browser id, a made-up "Browser 4778f429" or any
+// hash is never shown: with no real name the note says "another device".
+const UNNAMED_ORIGIN = 'another device';
+const MADE_UP_NAME = /^Browser [0-9a-f]{8}$/i;
+const RAW_ID = /^(browser|ephemeral)[:-]/i;
+const HASH = /^(?=.*[0-9a-f]{8})[0-9a-f-]{12,}$/i;
+const WORDS = { tv: 'TV', pc: 'PC', livingroom: 'Living Room', yellowroom: 'Yellow Room' };
+const isMachineLabel = (text) => MADE_UP_NAME.test(text) || RAW_ID.test(text) || HASH.test(text);
+
 export function originLabel(origin) {
-  if (!origin || typeof origin !== 'object') return 'another device';
-  if (typeof origin.name === 'string' && origin.name.trim()) return origin.name.trim();
-  if (origin.kind === 'device' && typeof origin.id === 'string') return origin.id.replace(/^(browser|fleet):/, '');
-  return 'another device';
+  if (!origin || typeof origin !== 'object') return UNNAMED_ORIGIN;
+  const name = typeof origin.name === 'string' ? origin.name.trim() : '';
+  if (name && !isMachineLabel(name)) return name;
+  if (origin.kind === 'device' && typeof origin.id === 'string' && !isMachineLabel(origin.id)) {
+    const bare = origin.id.replace(/^(fleet|screen):/, '');
+    if (!bare || isMachineLabel(bare)) return UNNAMED_ORIGIN;
+    // A configured device id ("livingroom-tv") reads as its name ("Living Room TV").
+    return bare.split(/[-_]+/).filter(Boolean)
+      .map((w) => WORDS[w.toLowerCase()] ?? (w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+  return UNNAMED_ORIGIN;
+}
+
+/** The note for something a person shared from a phone: their name when known (never an id or "Automation"). */
+export function noteLabel(verb, origin) {
+  if (origin?.kind === 'share') {
+    const name = typeof origin.name === 'string' ? origin.name.trim() : '';
+    return name && !isMachineLabel(name) ? `Shared from ${name}'s phone` : 'Shared from a phone';
+  }
+  return `${verb} by ${originLabel(origin)}`;
 }
 
 const originKey = (origin) => `${origin?.kind ?? 'unknown'}:${origin?.id ?? origin?.name ?? ''}`;
@@ -129,6 +158,16 @@ export function createScreenSessionControls({
     }
   };
   const snapshot = () => { try { return ports.getSnapshot?.() ?? null; } catch { return null; } };
+  // Two facts: the port exists (bound at mount on any device screen, so a
+  // cast's `off` is never lost to a slow status call), and the backend has
+  // confirmed the device has power control (what Media is OFFERED). A cast's
+  // `off` is trusted on the port alone: WakeAndLoad sends it only to a device
+  // with power control.
+  let powerOffOffered = false;
+  const canPowerOff = () => typeof ports.powerOff === 'function';
+  const endModes = () => (canPowerOff() && powerOffOffered ? [...BASE_END_OF_QUEUE_MODES, 'off'] : [...BASE_END_OF_QUEUE_MODES]);
+  const isAvailableEndMode = (mode) => endModes().includes(mode);
+  const canRunEndMode = (mode) => (mode === 'off' ? canPowerOff() : BASE_END_OF_QUEUE_MODES.includes(mode));
   const setFade = (value) => { try { ports.setFade?.(value); } catch (err) { logger().warn('fade-failed', { error: String(err?.message ?? err) }); } };
 
   // --- Sleep timer -------------------------------------------------------
@@ -345,9 +384,37 @@ export function createScreenSessionControls({
       addContinuation(current, { advanceAfter: true, actions });
       return true;
     }
+    // A single item on Repeat all plays again (the Player restarts it after
+    // this returns): that is not the queue ending, so the screen stays on.
+    if (state.endOfQueue === 'off' && snapshot()?.config?.repeat !== 'all') {
+      // The programme played through: stop, then the screen turns itself off.
+      // The Player winds down as it does for Stop; the power-off follows.
+      programmeEnded('end-of-queue-off');
+      turnOff(current);
+      return false;
+    }
     // Stop at the end of the queue: the Player winds down by itself.
     programmeEnded('end-of-queue');
     return false;
+  }
+
+  async function turnOff(finished) {
+    const contentId = finished?.contentId ?? null;
+    if (!canPowerOff()) {
+      logger().warn('end-of-queue.off-unavailable', { ownerId, contentId });
+      return;
+    }
+    logger().info('end-of-queue.off', { ownerId, contentId });
+    let result;
+    try { result = await ports.powerOff('end-of-queue'); } catch (err) { result = { ok: false, error: String(err?.message ?? err) }; }
+    if (disposed) return;
+    if (result?.ok === false) {
+      logger().warn('end-of-queue.off-failed', { ownerId, contentId, code: result.code ?? null, error: result.error ?? null });
+      setStatus({ code: 'TURN_OFF_FAILED', message: 'Could not turn the screen off' });
+      return;
+    }
+    logger().info('end-of-queue.turned-off', { ownerId, contentId });
+    setStatus({ code: 'TURNED_OFF' });
   }
 
   /** The programme ended by itself: a brief up over it has nothing to return to. */
@@ -423,15 +490,16 @@ export function createScreenSessionControls({
       note = {
         id: `note-${at.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         kind, origin, originKey: originKey(origin), count: 1, at: iso(at),
-        label: `${NOTE_VERBS[kind]} by ${originLabel(origin)}`,
+        label: noteLabel(NOTE_VERBS[kind], origin),
       };
       state.notes = [note, ...state.notes].slice(0, MAX_NOTES);
     }
-    restore = { snapshot: before, noteId: note.id, generation, expiresAt: at + PUT_BACK_WINDOW_MS };
+    const putBackMs = origin?.kind === 'share' ? SHARE_PUT_BACK_WINDOW_MS : PUT_BACK_WINDOW_MS;
+    restore = { snapshot: before, noteId: note.id, generation, expiresAt: at + putBackMs };
     logger().info('note.recorded', { ownerId, kind, count: note.count, origin, contentId: before?.currentItem?.contentId ?? null });
     notify();
     // Re-publish when the Put it back window closes so remotes drop the offer.
-    setTimeout(() => notify(), PUT_BACK_WINDOW_MS + 50);
+    setTimeout(() => notify(), putBackMs + 50);
     return note;
   }
 
@@ -477,7 +545,9 @@ export function createScreenSessionControls({
       if (typeof value !== 'boolean') return { ok: false, code: 'INVALID_VALUE', error: `${setting} requires a boolean` };
       state[setting] = value;
     } else if (setting === 'endOfQueue') {
-      if (!isEndOfQueueMode(value)) return { ok: false, code: 'INVALID_VALUE', error: 'endOfQueue requires stop|repeat|similar' };
+      if (!isEndOfQueueMode(value) || !isAvailableEndMode(value)) {
+        return { ok: false, code: 'INVALID_VALUE', error: `endOfQueue requires ${endModes().join('|')}` };
+      }
       state.endOfQueue = value;
       state.endOfQueueStatus = null;
       refillFor = null;
@@ -487,6 +557,41 @@ export function createScreenSessionControls({
     logger().info('setting.changed', { ownerId, setting, value });
     notify();
     return { ok: true };
+  }
+
+  /**
+   * A cast started a programme here and said what happens when it plays
+   * through (WakeAndLoadService: `off` by default for a cast to a screen that
+   * can power off). Only a queue op that REPLACES the programme carries it —
+   * an Add leaves the session's choice alone. A mode this screen cannot do is
+   * ignored (the session keeps Stop).
+   */
+  function applyCastEnd(payload = {}) {
+    const mode = payload?.endOfQueue;
+    const replaces = payload?.appliedAs !== 'add' && (payload?.op === 'play-now'
+      || (payload?.op === 'item-action' && (payload.kind === 'playNow' || payload.kind === 'shuffle')));
+    if (!replaces) return false;
+    // A new programme that names no end (an automation, a screen without
+    // power control) starts on Stop: an earlier cast's `off` never governs it.
+    if (mode == null) {
+      if (state.endOfQueue === 'stop') return false;
+      logger().info('end-of-queue.reset-by-replace', { ownerId, from: state.endOfQueue, op: payload.op });
+      state.endOfQueue = 'stop';
+      state.endOfQueueStatus = null;
+      refillFor = null;
+      notify();
+      return true;
+    }
+    if (!isEndOfQueueMode(mode) || !canRunEndMode(mode)) {
+      logger().info('end-of-queue.cast-mode-ignored', { ownerId, mode, available: endModes() });
+      return false;
+    }
+    state.endOfQueue = mode;
+    state.endOfQueueStatus = null;
+    refillFor = null;
+    logger().info('end-of-queue.cast-mode', { ownerId, mode, op: payload.op, kind: payload.kind ?? null });
+    notify();
+    return true;
   }
 
   async function handleSession(action, params = {}) {
@@ -557,6 +662,7 @@ export function createScreenSessionControls({
     return {
       addOnly: state.addOnly,
       endOfQueue: state.endOfQueue,
+      endOfQueueModes: endModes(),
       stopAfterCurrent: state.stopAfterCurrent,
       sleepTimer,
       sleepResume: state.sleepResume,
@@ -581,6 +687,7 @@ export function createScreenSessionControls({
     toPublished,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     applyConfig,
+    applyCastEnd,
     handleSession,
     noteRemoteCommand,
     noteBrief,
@@ -607,7 +714,7 @@ export function createScreenSessionControls({
     }),
     hydrate(saved = {}) {
       if (typeof saved.addOnly === 'boolean') state.addOnly = saved.addOnly;
-      if (isEndOfQueueMode(saved.endOfQueue)) state.endOfQueue = saved.endOfQueue;
+      if (isEndOfQueueMode(saved.endOfQueue) && canRunEndMode(saved.endOfQueue)) state.endOfQueue = saved.endOfQueue;
       if (typeof saved.stopAfterCurrent === 'boolean') state.stopAfterCurrent = saved.stopAfterCurrent;
       if (saved.sleepResume && typeof saved.sleepResume === 'object') state.sleepResume = saved.sleepResume;
       const armed = saved.sleepTimer;
@@ -648,6 +755,11 @@ export function createScreenSessionControls({
     },
     /** Late-bind ports that need the React tree (fade, restore, playback owner). */
     setPorts(partial = {}) { Object.assign(ports, partial); },
+    /** The backend confirmed (or denied) this device's power control: what Media is offered. */
+    setPowerOffOffered(offered) {
+      powerOffOffered = offered === true;
+      notify();
+    },
     get ownerId() { return ownerId; },
   };
 }

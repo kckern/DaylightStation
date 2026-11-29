@@ -6,7 +6,7 @@
  * Verifies that the router correctly handles requests and delegates to the aggregator.
  */
 
-import { jest } from '@jest/globals';
+import { vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createLifelogRouter } from "../../../../__capabilities/lifelog/server/api/lifelog.mjs";

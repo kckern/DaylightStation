@@ -10,6 +10,7 @@ import { DispatchProgressTray } from "../cast/DispatchProgressTray.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { createFleetStore } from "../fleet/fleetStore.js";
 import { PeekContext } from "../peek/PeekContext.js";
+import { NavContext } from "./navContext.js";
 
 vi.mock("./NavProvider.jsx", () => ({ useNav: () => ({ push: vi.fn() }) }));
 vi.mock("../household/PlayedEarlier.jsx", async () => {
@@ -72,7 +73,9 @@ it('removes a queue entry, reports it through the outcome tray, and restores it 
       </LocalSessionContext.Provider>
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Remove item 2, Two from queue' }));
+  // A row's edits are in its ⋯ (the row itself opens the info view).
+  fireEvent.click(screen.getByRole('button', { name: 'More for item 2, Two' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from queue: item 2, Two' }));
   expect(controller.getSnapshot().queue.items).toHaveLength(1);
   expect(await screen.findByTestId('dispatch-tray')).toHaveTextContent('Removed Two from the queue here');
   fireEvent.click(await screen.findByTestId('item-action-undo'));
@@ -121,4 +124,95 @@ it('shows no queue for a live channel (no Shuffle, Repeat or Clear), but keeps a
   live.queue.add({ contentId: 'two', title: 'Two', format: 'video' });
   mount(live);
   expect(screen.getByTestId('queue-panel')).toBeInTheDocument();
+});
+
+it('the whole play order: what played folds into "3 played", the current row reads Now, the next five, then More', () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({ queueItemId: `q${i}`, contentId: `c${i}`, title: `Song ${i}` }));
+  const snapshot = { state: 'playing', currentItem: { contentId: 'c3' }, queue: { items, currentIndex: 3 }, config: {} };
+  const controller = { getSnapshot: () => snapshot, subscribe: () => () => {}, queue: {}, config: {} };
+  render(
+    <MantineProvider>
+      <PeekContext.Provider value={{ getController: () => controller }}>
+        <FleetContext.Provider value={{ store: createFleetStore(), devices: [] }}>
+          <DispatchProvider><QueuePanel target={{ deviceId: 'tv-a' }} /></DispatchProvider>
+        </FleetContext.Provider>
+      </PeekContext.Provider>
+    </MantineProvider>,
+  );
+  const shown = () => screen.getAllByTestId(/^queue-item-q/).map((el) => el.dataset.testid.replace('queue-item-', ''));
+  expect(shown()).toEqual(['q3', 'q4', 'q5', 'q6', 'q7', 'q8']);
+  expect(screen.getByTestId('queue-item-q3')).toHaveAttribute('aria-current', 'true');
+  expect(screen.getByTestId('queue-item-q3')).toHaveTextContent('Now');
+  // Earlier items are not lost: one row says how many, and opens in place, in order.
+  expect(screen.getByTestId('queue-earlier')).toHaveTextContent('3 played');
+  fireEvent.click(screen.getByTestId('queue-earlier'));
+  expect(screen.getByTestId('queue-earlier')).toHaveAttribute('aria-expanded', 'true');
+  expect(shown()).toEqual(['q0', 'q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8']);
+  expect(screen.getByTestId('queue-more')).toHaveTextContent('More (3)');
+  fireEvent.click(screen.getByTestId('queue-more'));
+  expect(shown()).toEqual(items.map((it) => it.queueItemId));
+});
+
+it('a row opens its info view; its ⋯ holds Play Now and the edits from the one menu table', () => {
+  const push = vi.fn();
+  const items = Array.from({ length: 3 }, (_, i) => ({ queueItemId: `q${i}`, contentId: `c${i}`, title: `Song ${i}` }));
+  const snapshot = { state: 'playing', currentItem: { contentId: 'c0' }, queue: { items, currentIndex: 0 }, config: {} };
+  const jump = vi.fn();
+  const controller = { getSnapshot: () => snapshot, subscribe: () => () => {}, queue: { jump }, config: {} };
+  render(
+    <MantineProvider>
+      <NavContext.Provider value={{ push }}>
+        <PeekContext.Provider value={{ getController: () => controller }}>
+          <FleetContext.Provider value={{ store: createFleetStore(), devices: [] }}>
+            <DispatchProvider><QueuePanel target={{ deviceId: 'tv-a' }} /></DispatchProvider>
+          </FleetContext.Provider>
+        </PeekContext.Provider>
+      </NavContext.Provider>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByTestId('queue-open-q1'));
+  expect(push).toHaveBeenCalledWith('detail', { contentId: 'c1' });
+  fireEvent.click(screen.getByTestId('queue-menu-q1'));
+  expect(screen.getAllByRole('menuitem').map((el) => el.textContent)).toEqual(['Play Now', 'Move up', 'Move down', 'Remove from queue', 'Open detail']);
+  fireEvent.click(screen.getByTestId('queue-jump-q1'));
+  expect(jump).toHaveBeenCalledWith('q1');
+});
+
+const mountRemote = (snapshot) => {
+  const controller = { getSnapshot: () => snapshot, subscribe: () => () => {}, queue: {}, config: {} };
+  return render(
+    <MantineProvider>
+      <PeekContext.Provider value={{ getController: () => controller }}>
+        <FleetContext.Provider value={{ store: createFleetStore(), devices: [] }}>
+          <DispatchProvider><QueuePanel target={{ deviceId: 'tv-a' }} /></DispatchProvider>
+        </FleetContext.Provider>
+      </PeekContext.Provider>
+    </MantineProvider>,
+  );
+};
+
+it('a queue of only what plays now lists nothing: no count, no row, no Shuffle/Repeat/Clear; the end choice and history stay (peek UX 2026-11-27)', () => {
+  const only = { queueItemId: 'q1', contentId: 'plex:purgatory', title: 'Purgatory' };
+  mountRemote({ state: 'playing', currentItem: { contentId: 'plex:purgatory', title: 'Purgatory' }, queue: { items: [only], currentIndex: 0 }, config: {} });
+  expect(screen.getByTestId('queue-panel')).toBeInTheDocument();
+  expect(screen.queryByTestId('queue-item-q1')).toBeNull();
+  expect(screen.queryByText('1 item')).toBeNull();
+  expect(screen.queryByTestId('queue-now')).toBeNull();
+  expect(screen.queryByTestId('queue-shuffle')).toBeNull();
+  expect(screen.queryByTestId('queue-clear')).toBeNull();
+  expect(screen.getByTestId('queue-end-choice')).toBeInTheDocument();
+  expect(screen.getByTestId('played-history-owner')).toHaveTextContent('tv-a');
+});
+
+it('a one-item queue that is not playing yet still lists its item', () => {
+  const only = { queueItemId: 'q1', contentId: 'plex:purgatory', title: 'Purgatory' };
+  mountRemote({ state: 'ready', currentItem: null, queue: { items: [only], currentIndex: -1 }, config: {} });
+  expect(screen.getByTestId('queue-item-q1')).toBeInTheDocument();
+});
+
+it('two items list both, the current one reading Now', () => {
+  const items = [{ queueItemId: 'q1', contentId: 'c1', title: 'One' }, { queueItemId: 'q2', contentId: 'c2', title: 'Two' }];
+  mountRemote({ state: 'playing', currentItem: { contentId: 'c1' }, queue: { items, currentIndex: 0 }, config: {} });
+  expect(screen.getByTestId('queue-item-q1')).toHaveTextContent('Now');
+  expect(screen.getByTestId('queue-item-q2')).toBeInTheDocument();
 });

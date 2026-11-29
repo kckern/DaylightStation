@@ -5,7 +5,7 @@ import { buildErrorBody, ERROR_CODES } from '#shared-contracts/media/errors.mjs'
 import { validateHandoffCommandAck, validateHandoffParams } from '#shared-contracts/media/handoff.mjs';
 import { validateSessionSnapshot } from '#shared-contracts/media/shapes.mjs';
 import { buildCommandEnvelope, validateCommandEnvelope } from '#shared-contracts/media/envelopes.mjs';
-import { TRANSPORT_ACTIONS, QUEUE_OPS, REPEAT_MODES, isTransportAction, isKeepMusicParam, isQueueOp, isRepeatMode } from '#shared-contracts/media/commands.mjs';
+import { TRANSPORT_ACTIONS, QUEUE_OPS, REPEAT_MODES, INPUT_ACTIONS, INPUT_DIRECTIONS, isTransportAction, isPlaybackRate, isKeepMusicParam, isQueueOp, isRepeatMode, isInputAction, isInputDirection } from '#shared-contracts/media/commands.mjs';
 import { END_OF_QUEUE_MODES, isEndOfQueueMode, validateSessionActionParams } from '#shared-contracts/media/sessionControls.mjs';
 import { normalizePlaybackQuality, normalizePlaybackQualityChange } from '#shared-contracts/media/playbackQuality.mjs';
 
@@ -26,6 +26,18 @@ const parseLoadQuery = (query = {}) => {
   return content;
 };
 const parseRequestedMinutes = value => Number(value) > 0 ? Number(value) : undefined;
+/** The id a browser acting as a screen is addressed by (frontend/src/lib/deviceIdentity.js). */
+const BROWSER_SCREEN_ID = /^browser:[A-Za-z0-9_-]{4,64}$/;
+/**
+ * The phone's own requests (poll, ack, keep report) must carry its token. 401 names the
+ * reason (never the token). A device the inbox does not serve: 404 first.
+ */
+function inboxAuthorized(phoneInbox, req, res) {
+  const verdict = phoneInbox.authorize(req.params.deviceId, req.get?.('authorization') ?? req.headers?.authorization);
+  if (verdict.ok) return true;
+  res.status(401).json(buildErrorBody({ error: 'This device must send its token', code: 'UNAUTHORIZED', details: [verdict.reason] }));
+  return false;
+}
 const notFound = res => res.status(404).json(buildErrorBody({ error: 'Device not found', code: ERROR_CODES.DEVICE_NOT_FOUND }));
 
 /**
@@ -98,10 +110,186 @@ function requireSessions(service, res) {
 }
 
 export function createDeviceRouter({ fleetService, presenceService, sessionService, screenService,
-  dispatchService, recoveryService, kioskFrictionTracker, excursionGuard, startStatusService } = {}) {
+  dispatchService, recoveryService, kioskFrictionTracker, excursionGuard, startStatusService, prepareService,
+  phoneInbox = null } = {}) {
   const router = express.Router();
 
+  // An ad-hoc screen is a browser (`browser:<token>`, /screen/adhoc): its commands and
+  // session go through the same routes as a configured screen's. Only the token shape a
+  // browser mints is accepted, so no route can be pointed at an arbitrary id.
+  router.param('deviceId', (req, res, next, id) => {
+    if (typeof id === 'string' && id.startsWith('browser:') && !BROWSER_SCREEN_ID.test(id)) {
+      return res.status(400).json(buildErrorBody({ error: 'Invalid browser screen id' }));
+    }
+    return next();
+  });
+
   router.get('/config', (req, res) => res.json(fleetService.configuration(req.query.householdId)));
+
+  /**
+   * A device with no socket (`content_control.provider: phone-inbox`, the phone app)
+   * long-polls for its commands. `wait` seconds (default 25, at most 30): 200
+   * {commands:[CommandEnvelope]} as soon as any are queued (they are handed over once),
+   * 204 when none came. Each poll keeps the device online in the fleet and the Play-on
+   * picker; an optional `state` (idle|playing|paused) with `contentId` and `title`
+   * reports what it plays. A poll whose caller left before the answer puts its commands
+   * back. Any other device: 404. The poll must carry `Authorization: Bearer <device
+   * token>` (401 otherwise) and names its install: `installId` (8–64 of [A-Za-z0-9_-],
+   * new on each install) and `model`; it only ever receives its own install's commands.
+   */
+  router.get('/:deviceId/commands', asyncHandler(async (req, res) => {
+    const { deviceId } = req.params;
+    if (!phoneInbox?.serves(deviceId)) return notFound(res);
+    if (!inboxAuthorized(phoneInbox, req, res)) return undefined;
+    const installId = typeof req.query.installId === 'string' ? req.query.installId : null;
+    if (installId !== null && !phoneInbox.constructor.installIdOf?.(installId)) return badRequest(res, 'installId must be 8-64 of A-Z a-z 0-9 _ -');
+    const model = typeof req.query.model === 'string' ? req.query.model.slice(0, 80) : null;
+    const waitRaw = req.query.wait === undefined ? 25 : Number(req.query.wait);
+    const wait = Number.isFinite(waitRaw) ? Math.max(0, Math.min(30, waitRaw)) : 25;
+    const state = typeof req.query.state === 'string' ? req.query.state : null;
+    if (state === 'idle' || state === 'playing' || state === 'paused') {
+      phoneInbox.report(deviceId, {
+        contentId: state === 'idle' ? null : (typeof req.query.contentId === 'string' ? req.query.contentId : null),
+        title: typeof req.query.title === 'string' ? req.query.title : undefined,
+        playing: state === 'playing',
+        paused: state === 'paused',
+      }, { reason: 'heartbeat' });
+    }
+    let gone = false;
+    req.on('close', () => { if (!res.writableEnded) gone = true; });
+    // background=1: the phone's app is closed and its job checks in; it is not listening.
+    const background = req.query.background === '1';
+    const commands = await phoneInbox.poll(deviceId, wait, { installId, model, background });
+    if (gone) {
+      phoneInbox.putBack(deviceId, commands);
+      return undefined;
+    }
+    if (!commands.length) return res.status(204).end();
+    return res.json({ commands });
+  }));
+
+  /**
+   * The inbox device answered a command: {commandId, ok, error?, appliedAs?, state?}
+   * where state is {contentId, title?, playing?}. Published as the device's
+   * device-ack (what a dispatch waits for) and, with a state, its device-state, so a
+   * Play-on row reads "playing". 204. Any other device: 404.
+   */
+  router.post('/:deviceId/ack', (req, res) => {
+    const { deviceId } = req.params;
+    if (!phoneInbox?.serves(deviceId)) return notFound(res);
+    if (!inboxAuthorized(phoneInbox, req, res)) return undefined;
+    const body = isRecord(req.body) ? req.body : {};
+    if (!nonEmpty(body.commandId) || body.commandId.length > 200) return badRequest(res, 'commandId is required');
+    if (typeof body.ok !== 'boolean') return badRequest(res, 'ok must be true or false');
+    if (body.state !== undefined && !isRecord(body.state)) return badRequest(res, 'state must be an object');
+    phoneInbox.ack(deviceId, {
+      commandId: body.commandId,
+      ok: body.ok,
+      error: typeof body.error === 'string' ? body.error : undefined,
+      appliedAs: typeof body.appliedAs === 'string' ? body.appliedAs : undefined,
+      state: body.state,
+    });
+    return res.status(204).end();
+  });
+
+  /**
+   * "Keep on this phone", asked from another device (the web's Media app): a durable
+   * command for the phone, kept until it acks. Body {contentId, title?, installId?};
+   * without installId it is for the install seen last. 202 {queued:{…}}. `/unkeep` the
+   * same with {contentId, installId?}. Any device the inbox does not serve: 404.
+   */
+  /** An inbox error as HTTP: the store unavailable is 503 (try again), two phones 409. */
+  const inboxError = (res, err) => {
+    if (err?.code === 'STORE_UNAVAILABLE') {
+      res.set('Retry-After', '30');
+      return res.status(503).json(buildErrorBody({ error: err.message, code: 'STORE_UNAVAILABLE', retryable: true }));
+    }
+    if (err?.code === 'CHOOSE_PHONE') {
+      return res.status(409).json({ ...buildErrorBody({ error: err.message, code: 'CHOOSE_PHONE' }), installs: err.installs ?? [] });
+    }
+    if (err instanceof TypeError) return badRequest(res, err.message);
+    throw err;
+  };
+
+  /**
+   * "Keep on this phone", asked from another device (the web's Media app): a durable
+   * command for the phone, stored before it is answered and kept until the phone acks.
+   * Body {contentId, title?, installId?}: without installId it is for the only live
+   * install, or waits for the first to poll; two live and none named: 409 CHOOSE_PHONE
+   * with {installs}. 202 {queued:{…}}; 503 STORE_UNAVAILABLE (Retry-After) when it could
+   * not be stored. `/unkeep` the same with {contentId, installId?}.
+   *
+   * Trust: like every Media-app route (Play on, the household lists), these take no
+   * credential: the backend is reachable only from the household network and its
+   * perimeter, and a keep only asks the household's own phone to download household
+   * media it would stream anyway. The phone's own requests (poll, ack, report) are the
+   * ones that carry its token.
+   */
+  for (const command of ['keep', 'unkeep']) {
+    router.post(`/:deviceId/${command}`, asyncHandler(async (req, res) => {
+      const { deviceId } = req.params;
+      if (!phoneInbox?.serves(deviceId)) return notFound(res);
+      const body = isRecord(req.body) ? req.body : {};
+      if (!nonEmpty(body.contentId) || body.contentId.length > 200) return badRequest(res, 'contentId is required');
+      if (body.installId !== undefined && !phoneInbox.constructor.installIdOf?.(body.installId)) return badRequest(res, 'installId is not one');
+      const origin = req.deviceIdSource === 'header' && nonEmpty(req.deviceId) ? { kind: 'device', id: req.deviceId } : undefined;
+      try {
+        const envelope = await phoneInbox.queueKeep(deviceId, {
+          command, contentId: body.contentId, installId: body.installId,
+          title: typeof body.title === 'string' ? body.title : undefined, origin,
+        });
+        return res.status(202).json({ ok: true, queued: { command, commandId: envelope.commandId, contentId: body.contentId, installId: envelope.installId ?? null, queuedAt: envelope.ts } });
+      } catch (err) { return inboxError(res, err); }
+    }));
+  }
+
+  /**
+   * Cancel a keep still waiting for the phone: removed when it was not yet handed
+   * over (200 {cancelled:true}); already handed over, it is answered by a removal
+   * (200 {cancelled:false, removing:true}). Unknown commandId: 404.
+   */
+  router.post('/:deviceId/keep/cancel', asyncHandler(async (req, res) => {
+    const { deviceId } = req.params;
+    if (!phoneInbox?.serves(deviceId)) return notFound(res);
+    const body = isRecord(req.body) ? req.body : {};
+    if (!nonEmpty(body.commandId) || body.commandId.length > 200) return badRequest(res, 'commandId is required');
+    try {
+      const result = await phoneInbox.cancelKeep(deviceId, body.commandId);
+      if (!result) return res.status(404).json(buildErrorBody({ error: 'No such waiting keep', code: 'NOT_FOUND' }));
+      return res.json({ ok: true, ...result });
+    } catch (err) { return inboxError(res, err); }
+  }));
+
+  /**
+   * What the phone keeps, as it last said (per install, with its free space and
+   * limit), the installs seen (the one in use first; `live` within 2 min, `gone` after
+   * 30 days), the keep commands still waiting (every install), received ones not yet
+   * reported, and refusals. Read by the web; any device the inbox does not serve: 404.
+   */
+  router.get('/:deviceId/keeps', (req, res) => {
+    const { deviceId } = req.params;
+    if (!phoneInbox?.serves(deviceId)) return notFound(res);
+    return res.json({ ok: true, ...phoneInbox.keeps(deviceId) });
+  });
+
+  /**
+   * The phone's own list of what it keeps (its truth, the whole list each time):
+   * {installId, freeBytes?, limitBytes?, items:[{contentId, state, title?, done, total,
+   * bytes, totalBytes?, neededBytes?, failed?, reason?, finished?, auto?, trackIds?}]}, state one
+   * of the lifecycle states (KEEP_STATES); `auto: true` marks an item the phone kept
+   * automatically while listening (books, talks, courses). Device token (or the unauthenticated
+   * transition). 204; 503 when it could not be stored.
+   */
+  router.post('/:deviceId/keeps', asyncHandler(async (req, res) => {
+    const { deviceId } = req.params;
+    if (!phoneInbox?.serves(deviceId)) return notFound(res);
+    if (!inboxAuthorized(phoneInbox, req, res)) return undefined;
+    const body = isRecord(req.body) ? req.body : {};
+    try {
+      await phoneInbox.reportKeeps(deviceId, { installId: body.installId, items: body.items, freeBytes: body.freeBytes, limitBytes: body.limitBytes });
+    } catch (err) { return inboxError(res, err); }
+    return res.status(204).end();
+  }));
 
   /**
    * What input hardware the ASKING device is declared to have.
@@ -229,9 +417,28 @@ export function createDeviceRouter({ fleetService, presenceService, sessionServi
     if ((action === 'seekAbs' || action === 'seekRel') && !(typeof value === 'number' && Number.isFinite(value))) {
       return res.status(400).json(buildErrorBody({ error: `value must be a finite number for action "${action}"` }));
     }
+    if (action === 'rate' && !isPlaybackRate(value)) {
+      return res.status(400).json(buildErrorBody({ error: 'value must be a playback rate from 0.25 to 4 in steps of 0.05 for action "rate"' }));
+    }
     const { origin, error: originError } = commandOrigin(req);
     if (originError) return badRequest(res, originError);
     return mapCommand(await sessionService.transport(req.params.deviceId, { action, value, commandId, origin, ...(keepMusic !== undefined && action === 'stop' ? { keepMusic } : {}) }), res);
+  }));
+
+  // A remote-control press from another device (the phone's D-pad). The screen gets it
+  // as an `input` command and delivers it like a gamepad press; 200 once the screen
+  // acked delivery, 409 offline, 502 no ack. One press, one request: never retried here.
+  router.post('/:deviceId/input', asyncHandler(async (req, res) => {
+    if (!requireSessions(sessionService, res)) return;
+    const { action, direction, commandId } = req.body || {};
+    if (!nonEmpty(commandId)) return res.status(400).json(buildErrorBody({ error: 'commandId required (non-empty string)' }));
+    if (!isInputAction(action)) return res.status(400).json(buildErrorBody({ error: `action must be one of: ${INPUT_ACTIONS.join(', ')}` }));
+    if (action === 'navigate' && !isInputDirection(direction)) {
+      return res.status(400).json(buildErrorBody({ error: `direction must be one of: ${INPUT_DIRECTIONS.join(', ')}` }));
+    }
+    const { origin, error: originError } = commandOrigin(req);
+    if (originError) return badRequest(res, originError);
+    return mapCommand(await sessionService.input(req.params.deviceId, { action, direction, commandId, origin }), res);
   }));
 
   // Cancellation is coordinated before a cold screen owns a session. A claim
@@ -411,6 +618,17 @@ export function createDeviceRouter({ fleetService, presenceService, sessionServi
     return mapCommand(await sessionService.config(req.params.deviceId, { setting: 'volume', value: level, commandId }), res);
   }));
 
+  // Playback speed on a screen (the peek / remote speed control).
+  router.put('/:deviceId/session/rate', asyncHandler(async (req, res) => {
+    if (!requireSessions(sessionService, res)) return;
+    const { rate, commandId } = req.body || {};
+    if (!nonEmpty(commandId)) return res.status(400).json(buildErrorBody({ error: 'commandId required (non-empty string)' }));
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0.25 || rate > 4) {
+      return res.status(400).json(buildErrorBody({ error: 'rate must be a number between 0.25 and 4' }));
+    }
+    return mapCommand(await sessionService.config(req.params.deviceId, { setting: 'playbackRate', value: rate, commandId }), res);
+  }));
+
   router.get('/:deviceId/on', asyncHandler(async (req, res) => {
     const result = await fleetService.powerOn(req.params.deviceId, req.query.display);
     return result.kind === 'not_found' ? notFound(res) : res.json(result.result);
@@ -459,6 +677,19 @@ export function createDeviceRouter({ fleetService, presenceService, sessionServi
 
   router.post('/:deviceId/screen/suppress-wake', asyncHandler(async (req, res) => {
     return res.json(screenService.suppressWake(req.params.deviceId, parseRequestedMinutes(req.body?.minutes)));
+  }));
+
+  // Warm the start while the item is only being LOOKED at (Media info view).
+  // Server-side only: no power, wake, load or command reaches the screen —
+  // those stay behind PLAY (`/on`, `/load`). Best-effort: a failed warm-up is
+  // still 200 so the caller never treats it as a failed start.
+  router.post('/:deviceId/prepare', asyncHandler(async (req, res) => {
+    if (!prepareService?.configured?.()) return res.status(501).json(buildErrorBody({ error: 'Preparation not configured' }));
+    const contentId = req.body?.contentId;
+    if (!nonEmpty(contentId)) return badRequest(res, 'contentId required (non-empty string)');
+    const result = await prepareService.prepare(req.params.deviceId, contentId);
+    if (result.kind === 'not_found') return notFound(res);
+    return res.json({ ok: result.status === 'ok', deviceId: req.params.deviceId, status: result.status, contentId: result.contentId, ms: result.ms });
   }));
 
   router.get('/:deviceId/load', asyncHandler(async (req, res) => {

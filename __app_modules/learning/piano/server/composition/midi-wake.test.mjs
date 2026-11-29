@@ -1,4 +1,5 @@
-import { test, afterEach } from 'node:test';
+// @vitest-environment node
+import { test, afterEach } from 'vitest';
 import assert from 'node:assert/strict';
 import { createPianoMidiWake, _resetForTests } from './midi-wake.mjs';
 import { getPianoWakeHoldSync, _resetForTests as resetHoldSync } from './wake-hold-sync.mjs';

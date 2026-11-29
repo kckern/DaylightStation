@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { stopHere } from './lib/playerBar.mjs';
 import { markFirstUseDone } from './lib/firstUse.mjs';
 import { SEED, resetHouseholdAt, recordHouseholdRequests, captureProgressLogs, pinBrowserIdentity, household } from './lib/household.mjs';
+import { openDetailMore } from './lib/search.mjs';
+import { aimHere } from './lib/aim.mjs';
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,14 +67,22 @@ async function openTileMenu(page, testId) {
   const tile = page.getByTestId(testId);
   await tile.scrollIntoViewIfNeeded();
   await tile.getByRole('button', { name: /More actions for/ }).click();
+  // The menu leads with four verbs; the rest sit behind its More (k), which
+  // expands in place (smart long lists). Show them all: these journeys pick
+  // verbs from the whole set.
+  await expandMenuMore(page, testId);
   return page.getByTestId(`${testId}-menu`);
+}
+
+async function expandMenuMore(page, testId) {
+  const more = page.getByTestId(`${testId}-verb-more-more`);
+  await more.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  if (await more.isVisible().catch(() => false)) await more.click();
 }
 
 async function stopLocal(page) {
   if (page.isClosed()) return;
-  const expandedStop = page.getByTestId('np-stop');
-  const stop = await expandedStop.isVisible().catch(() => false) ? expandedStop : page.getByTestId('mini-stop');
-  if (await stop.isVisible().catch(() => false)) await stop.click();
+  await stopHere(page);
 }
 
 for (const [size, viewport] of Object.entries(VIEWPORTS)) {
@@ -194,8 +205,11 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       menu = await openTileMenu(other, `home-tile-favourites-${FAITH}`);
       await menu.getByTestId(`home-tile-favourites-${FAITH}-verb-details`).click();
       await expect(other.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
+      // Favourites are in the info view's More ⋯ menu.
+      await openDetailMore(other);
       await expect(other.getByTestId('detail-favourite')).toHaveText('Remove from favourites');
       await other.getByTestId('detail-favourite').click();
+      await openDetailMore(other);
       await expect(other.getByTestId('detail-favourite')).toHaveText('Add to favourites');
       expect(otherState.filter(r => r.method === 'DELETE' && r.path.endsWith('/household/favourites')).map(r => r.query.id)).toEqual([FAITH]);
       await otherContext.close();
@@ -211,8 +225,10 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await menu.getByTestId(`home-tile-favourites-${FAITH}-verb-details`).click();
       await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
       const toggle = page.getByTestId('detail-favourite');
+      await openDetailMore(page);
       await expect(toggle).toHaveText('Remove from favourites');
       await toggle.click();
+      await openDetailMore(page);
       await expect(toggle).toHaveText('Add to favourites');
       expect(state.requests.filter(r => r.method === 'DELETE' && r.path.endsWith('/household/favourites')).map(r => r.query.id)).toEqual([FAITH]);
       expect((await household(page, '/household/favourites')).items.map(i => i.id)).not.toContain(FAITH);
@@ -237,8 +253,13 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await page.waitForTimeout(400); // let the menu finish fading in before the picture
       await shot(page, `home-menu-${size}`);
       await page.keyboard.press('Escape');
-      // A playable recent item plays at the aim with the same confirmation and Undo.
+      // A playable item's picture opens it (looking); only its ▶ plays.
       await page.getByTestId(`home-tile-recent-${FAITH}-picture`).click();
+      await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
+      await page.goBack();
+      await expect(page.getByTestId('home-row-recent')).toBeVisible();
+      // ▶ plays at the aim (music with nothing aimed: here) with the same confirmation and Undo.
+      await page.getByTestId(`home-tile-recent-${FAITH}-play`).click();
       const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Playing Faith here' });
       await expect(row).toBeVisible({ timeout: 15000 });
       await expect(row.getByTestId('item-action-undo')).toBeVisible();
@@ -276,17 +297,20 @@ test.describe('saved spots and Start over (PLAY.4a)', () => {
     const plays = [];
     page.on('request', request => { if (/\/api\/v1\/play\/plex/.test(request.url())) plays.push(request.url()); });
     await openHome(page);
+    // A tile's picture only opens the item; its ▶ plays (at the aim: here).
+    await aimHere(page);
     // Screens hold different spots: the person chooses.
-    await page.getByTestId(`home-tile-carry-on-${DISCLOSURE}-picture`).click();
+    await page.getByTestId(`home-tile-carry-on-${DISCLOSURE}-play`).click();
     const chooser = page.getByRole('dialog');
-    await expect(chooser).toContainText('12 m on Kid\'s tablet');
-    await expect(chooser).toContainText('1 h 20 m on Acceptance receiver');
+    // The chooser names each spot as a clock (SpotChooser: formatTime).
+    await expect(chooser).toContainText('12:00 on Kid\'s tablet');
+    await expect(chooser).toContainText('1:20:00 on Acceptance receiver');
     await expect(chooser).toContainText('From the beginning');
     for (const choice of await chooser.getByRole('button', { name: /on |beginning/ }).all()) {
       expect((await choice.boundingBox()).height).toBeGreaterThanOrEqual(44);
     }
     await shot(page, 'spot-chooser-laptop');
-    await chooser.getByRole('button', { name: /1 h 20 m on Acceptance receiver/ }).click();
+    await chooser.getByRole('button', { name: /1:20:00 on Acceptance receiver/ }).click();
     // The confirmation says where it continues and offers Start over.
     const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Playing Disclosure Day here' }).first();
     await expect(row).toContainText('Continuing from 1 h 20 m', { timeout: 15000 });
@@ -315,7 +339,9 @@ test.describe('saved spots and Start over (PLAY.4a)', () => {
     const plays = [];
     page.on('request', request => { if (/\/api\/v1\/play\/plex/.test(request.url())) plays.push(request.url()); });
     await openHome(page);
-    await page.getByTestId(`home-tile-carry-on-${ARRIVAL}-picture`).click();
+    // A tile's picture only opens the item; its ▶ plays (at the aim: here).
+    await aimHere(page);
+    await page.getByTestId(`home-tile-carry-on-${ARRIVAL}-play`).click();
     const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Playing Arrival here' }).first();
     await expect(row).toContainText('Continuing from 30 m', { timeout: 15000 });
     await expect(row.getByRole('button', { name: 'Start over' })).toBeVisible();
@@ -329,7 +355,8 @@ test.describe('saved spots and Start over (PLAY.4a)', () => {
     test.setTimeout(180000);
     await installHousehold(page);
     await openHome(page);
-    await page.getByTestId('home-tile-new-plex:675677-picture').click();
+    await aimHere(page);
+    await page.getByTestId('home-tile-new-plex:675677-play').click();
     const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Mario Kart Arcade GP' }).first();
     await expect(row).toBeVisible({ timeout: 15000 });
     await expect(row.getByRole('button', { name: 'Start over' })).toHaveCount(0);
@@ -342,30 +369,18 @@ test.describe('Played earlier (FIND.11a)', () => {
       test.use({ viewport, actionTimeout: 15000 });
       test.afterEach(async ({ page }) => stopLocal(page));
 
-      test(`[FIND.11a/AC1][FIND.11a/AC2][FIND.11a/AC3] ${size}: this screen's queue lists what played earlier, newest first, with picture, title and time, and every verb`, async ({ page }) => {
+      test(`[FIND.11a] ${size}: Played earlier left this device's Now Playing (owner ruling 2026-11-27); what played here is on Home's Recent`, async ({ page }) => {
         test.setTimeout(180000);
-        // This browser is the seeded "Acceptance browser", whose own ledger holds Faith (minutes ago) and Hospital (an hour ago).
         await pinBrowserIdentity(page);
-        const state = await installHousehold(page);
+        await installHousehold(page);
         await openHome(page);
-        await page.getByTestId(`home-tile-recent-${FAITH}-picture`).click();
+        await page.getByTestId(`home-tile-recent-${FAITH}-play`).click();
         await expect(page.getByTestId('media-mini-player')).toContainText('Faith', { timeout: 30000 });
         await page.getByTestId('mini-player-open-nowplaying').click();
-        const earlier = page.getByTestId('played-earlier');
-        await earlier.scrollIntoViewIfNeeded();
-        await expect(earlier).toBeVisible({ timeout: 30000 });
-        const self = state.requests.find(r => r.path.endsWith('/suggestions')).query.deviceId;
-        expect(state.requests.some(r => r.path === `/api/v1/media/screens/${encodeURIComponent(self)}/played-earlier`
-          || r.path === `/api/v1/media/screens/${self}/played-earlier`)).toBe(true);
-        await expect(earlier.getByTestId('played-earlier-0')).toContainText('Faith');
-        await expect(earlier.getByTestId('played-earlier-0-when')).toContainText(/Calvin Harris · Today/);
-        await expect(earlier.getByTestId('played-earlier-1')).toContainText('Hospital');
-        await expect.poll(() => earlier.locator('[data-testid="played-earlier-0"] img').evaluate(img => img.naturalWidth), { timeout: 30000 }).toBeGreaterThan(0);
-        await earlier.getByTestId('played-earlier-1-more').click();
-        await page.getByTestId('played-earlier-1-verb-favourite').click();
-        await expect(page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Added Hospital to favourites' })).toBeVisible();
-        expect(state.requests.some(r => r.method === 'POST' && r.path.endsWith('/household/favourites') && r.body.id === HOSPITAL)).toBe(true);
-        await earlier.scrollIntoViewIfNeeded();
+        await expect(page.getByTestId('queue-panel').or(page.getByTestId('queue-empty'))).toBeVisible({ timeout: 30000 });
+        await expect(page.getByTestId('now-playing-view').getByTestId('played-earlier')).toHaveCount(0);
+        await page.getByTestId('now-playing-back').click();
+        await expect(page.getByTestId(`home-tile-recent-${FAITH}`).or(page.getByTestId(`home-tile-recent-${FAITH}-play`)).first()).toBeVisible({ timeout: 30000 });
         await shot(page, `played-earlier-${size}`);
       });
     });

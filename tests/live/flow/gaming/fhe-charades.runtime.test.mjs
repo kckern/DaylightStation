@@ -226,6 +226,7 @@ test('FHE Charades completes all eighteen remote-controlled casual turns', async
       const waitForNextSettledFrame = async (startingIndex = null) => {
         startingIndex ??= await decoderCard.getAttribute('data-motion-index');
         await expect.poll(() => decoderCard.getAttribute('data-motion-index')).not.toBe(startingIndex);
+        // deliberate: one paint after data-motion-index flips, before geometry is measured
         await page.waitForTimeout(50);
       };
       await waitForNextSettledFrame();
@@ -321,6 +322,7 @@ test('FHE Charades completes all eighteen remote-controlled casual turns', async
           })),
         }));
         const before = await decoderFrame();
+        // deliberate: negative check — the ready-phase decoder must hold still
         await page.waitForTimeout(600);
         expect(await decoderFrame()).toEqual(before);
         expect(before).toMatchObject({revealStep:'0',motionIndex:'0',transform:''});
@@ -331,6 +333,7 @@ test('FHE Charades completes all eighteen remote-controlled casual turns', async
     await expectFits(stage);
     if (turn === 0) {
       await page.screenshot({path:testInfo.outputPath('decoder-ready.png')});
+      // deliberate: negative check — a ready turn must not start its clock unaided for a minute
       await page.waitForTimeout(61_000);
       await phase('challenge-ready');
       expect((await read()).state.deadline).toBeNull();
@@ -413,6 +416,7 @@ test('FHE Charades completes all eighteen remote-controlled casual turns', async
         return { loop, src: audio?.src };
       }, playingTrack);
       expect(looped).toEqual({ loop: true, src: playingTrack });
+      // deliberate: negative check — an 'ended' on a looping track must not switch tracks
       await page.waitForTimeout(100);
       expect((await musicState()).find(a => !a.paused)?.src).toBe(playingTrack);
     }

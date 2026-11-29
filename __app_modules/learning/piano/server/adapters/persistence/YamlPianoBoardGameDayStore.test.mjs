@@ -1,4 +1,5 @@
-import { afterEach, describe, it } from 'node:test';
+// @vitest-environment node
+import { afterEach, describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

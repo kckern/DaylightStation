@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, expect, it, vi } from 'vitest';
 import { BluetoothRemoteDirectionSource } from './BluetoothRemoteDirectionSource.js';
 import { IRemoteDirectionSource, isRemoteDirectionSource } from './IRemoteDirectionSource.js';

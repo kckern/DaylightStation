@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeMenus, openMore, pressStop, queueVerb, rateControl, volumeLevel, volumeStep } from './lib/playerBar.mjs';
 import { resetHouseholdAt } from './lib/household.mjs';
 import { installFakeClock } from './lib/fakeClock.mjs';
 import { scriptReceiver, SCRIPTED } from './lib/scriptedReceiver.mjs';
@@ -6,7 +7,18 @@ import {
   A, B, A_NAME, ITEM, VIEWPORTS, call, receiverState, openReceiver, startOn, stopReceiver, resetControls,
   newAppPage, gotoMedia, warmMedia, openHouse, openRemote,
 } from './lib/receivers.mjs';
-import { goArea, openSearch, resultRow, closeSearch } from './lib/search.mjs';
+import { goArea, openSearch, resultRow, closeSearch, playResultHere } from './lib/search.mjs';
+
+// Selecting a result only opens its info view; PLAY plays it (here, chosen on
+// purpose: a video's first ▶ would otherwise ask where). Leaves the search
+// closed on every size.
+async function playHere(page, vp, id) {
+  await playResultHere(page, resultRow(page, vp, id));
+  await expect(page.getByTestId('media-mini-player')).toBeVisible({ timeout: 30000 });
+  const sheetClose = page.getByTestId('search-mode-close');
+  if (await sheetClose.isVisible().catch(() => false)) await sheetClose.click();
+  else if (await page.locator('[data-testid^="combobox-option-"]').first().isVisible().catch(() => false)) await page.keyboard.press('Escape');
+}
 
 // STEER — the handle, the Remote (another screen's controls), the queue and
 // shuffle/repeat. Real mounted receivers; scripted screens for states no page
@@ -18,7 +30,8 @@ test.setTimeout(420000);
 test.beforeAll(async ({ browser }) => { test.setTimeout(300000); await warmMedia(browser); });
 test.beforeEach(async ({ request, baseURL }) => { await resetHouseholdAt(request, baseURL); });
 
-const TRANSPORT_IDS = ['np-prev', 'np-rew', 'np-toggle', 'np-ffw', 'np-next', 'np-rate', 'np-volume', 'np-stop'];
+// Speed sits behind ⚙ and Stop in More ⋯ (Now Playing ruling 2026-11-27).
+const TRANSPORT_IDS = ['np-prev', 'np-rew', 'np-toggle', 'np-ffw', 'np-next', 'np-settings', 'np-volume', 'np-more'];
 const queueTitles = (scope) => scope.locator('[data-testid^="queue-item-"] .queue-item-title');
 const queueIds = async (request, id = A) => (await receiverState(request, id))?.queue?.items?.map((i) => i.contentId) ?? [];
 
@@ -92,10 +105,10 @@ test('[STEER.1b/AC1] the Remote lays its controls out like the local ones (same 
   // Local: play Faith here and open Now Playing.
   const input = await openSearch(page, vp);
   await input.fill('Faith');
-  await resultRow(page, vp, ITEM.FAITH).click();
+  await playHere(page, vp, ITEM.FAITH);
   await page.getByTestId('mini-player-open-nowplaying').click();
   await expect(page.getByTestId('now-playing-view')).toBeVisible({ timeout: 30000 });
-  const order = (scope) => scope.getByTestId('np-transport').locator('[data-testid^="np-"]').evaluateAll((els) => els.map((e) => e.dataset.testid).filter((t) => !['np-transport', 'np-target-label', 'np-command-feedback'].includes(t)));
+  const order = (scope) => scope.getByTestId('np-transport').locator('[data-testid^="np-"]').evaluateAll((els) => els.map((e) => e.dataset.testid).filter((t) => !['np-transport', 'np-target-label', 'np-command-feedback', 'np-play-on', 'np-expand', 'np-rate-chip'].includes(t)));
   await expect(page.getByTestId('now-playing-view').getByTestId('np-rew')).toBeVisible({ timeout: 60000 });
   const local = await order(page.getByTestId('now-playing-view'));
   await openRemote(page, A, vp);
@@ -119,8 +132,8 @@ test('[STEER.1b/AC2] controls a screen cannot support are shown as unavailable w
   await expect(panel.getByText('LIVE', { exact: false }).first()).toBeVisible({ timeout: 30000 });
   await expect(panel.getByTestId('np-seek')).toHaveCount(0);
   await expect(panel.locator('.np-control-unavailable').filter({ hasText: /Live playback has no seekable position/ }).first()).toBeVisible();
-  // Speed: present, disabled, and says why.
-  await expect(panel.getByTestId('np-rate')).toBeDisabled();
+  // Speed (in ⚙): present, disabled, and says why.
+  await expect(await rateControl(panel)).toBeDisabled();
   await expect(panel.locator('.np-control-unavailable').filter({ hasText: /speed is not supported/i }).first()).toBeVisible();
   await context.close();
 });
@@ -210,7 +223,7 @@ test('[STEER.7a/AC3][STEER.7a/AC5] another screen\'s queue shows what is playing
   await expect(panel.locator('.queue-item--current, [aria-current="true"]').first()).toContainText('Disclosure Day');
   const initial = await titles();
   expect(initial.indexOf('Hospital')).toBeLessThan(initial.indexOf('Faith'));
-  // What played earlier on this screen (the seeded ledger) closes the queue.
+  // What played earlier on this screen (the seeded ledger) closes a screen's queue (its Remote keeps it).
   const earlier = panel.getByTestId('played-earlier');
   await earlier.scrollIntoViewIfNeeded();
   await expect(earlier).toBeVisible();
@@ -234,7 +247,7 @@ test('[STEER.8a/AC1] I can move an item up or down on another screen and the new
   await expect(panel.locator('.queue-count')).toContainText('3 items', { timeout: 30000 });
   const faithRow = panel.locator('[data-testid^="queue-item-"]').filter({ hasText: 'Faith' });
   const faithId = (await faithRow.getAttribute('data-testid')).replace('queue-item-', '');
-  await panel.getByTestId(`queue-moveup-${faithId}`).click();
+  await (await queueVerb(panel, 'moveup', faithId)).click();
   await expect.poll(titles, { timeout: 15000 }).toEqual(['Disclosure Day', 'Faith', 'Hospital']);
   await expect.poll(async () => (await receiverState(request, A)).queue.items.map((i) => i.contentId), { timeout: 30000 }).toEqual([ITEM.DISCLOSURE, ITEM.FAITH, ITEM.HOSPITAL]);
   await stopReceiver(request, A);
@@ -260,7 +273,7 @@ test('(STEER.8a/AC3, remote) removing an item or clearing the queue on another s
   const { page, panel, done } = await remoteQueueSetup(browser, request, false);
   const faithRow = panel.locator('[data-testid^="queue-item-"]').filter({ hasText: 'Faith' });
   const faithId = (await faithRow.getAttribute('data-testid')).replace('queue-item-', '');
-  await panel.getByTestId(`queue-remove-${faithId}`).click();
+  await (await queueVerb(panel, 'remove', faithId)).click();
   await expect.poll(() => queueIds(request), { timeout: 30000 }).toEqual([ITEM.DISCLOSURE, ITEM.HOSPITAL]);
   await expect(page.getByTestId('item-action-undo').last()).toBeVisible({ timeout: 30000 });
   await page.getByTestId('item-action-undo').last().click();
@@ -281,7 +294,7 @@ for (const edit of ['clear', 'remove']) {
     else {
       const faithRow = panel.locator('[data-testid^="queue-item-"]').filter({ hasText: 'Faith' });
       const faithId = (await faithRow.getAttribute('data-testid')).replace('queue-item-', '');
-      await panel.getByTestId(`queue-remove-${faithId}`).click();
+      await (await queueVerb(panel, 'remove', faithId)).click();
     }
     const undo = page.getByTestId('item-action-undo');
     await expect(undo.last()).toBeVisible({ timeout: 30000 });
@@ -302,12 +315,12 @@ async function localQueue(page, vp, titles) {
     await input.fill('');
     await input.fill(text);
     await expect(resultRow(page, vp, id)).toBeVisible({ timeout: 40000 });
-    if (index === 0) await resultRow(page, vp, id).click();
+    if (index === 0) await playHere(page, vp, id);
     else {
       await page.getByTestId(`result-more-${id}`).click();
       await page.getByRole('menuitem', { name: 'Add to Queue', exact: true }).click();
+      await closeSearch(page, vp);
     }
-    await closeSearch(page, vp);
   }
 }
 
@@ -352,7 +365,7 @@ test('[STEER.9a/AC1][STEER.9a/AC2][STEER.9a/AC4] on this device repeat and shuff
   await queue.getByTestId('queue-repeat').click();
   await expect(queue.getByTestId('queue-repeat')).toContainText('Repeat off');
   expect(await node.evaluate((v) => v.isConnected && !v.paused), 'none of it interrupted playback').toBe(true);
-  await page.getByTestId('np-stop').click();
+  await pressStop(page);
   await context.close();
 });
 
@@ -390,32 +403,30 @@ test('[STEER.9a/AC3] shuffle and repeat behave the same for another screen: they
 });
 
 for (const [label, vp] of Object.entries(VIEWPORTS)) {
-  test(`[STEER.5a/AC1] ${label}: volume changes in steps with big targets and shows its level`, async ({ browser }) => {
+  test(`[STEER.5a/AC1] ${label}: volume changes in steps (a slider on a pointer device, −/+ on touch) and keeps its level`, async ({ browser }) => {
     const { context, page } = await newAppPage(browser, vp);
     await gotoMedia(page);
     const input = await openSearch(page, vp);
     await input.fill('Hospital');
-    await resultRow(page, vp, ITEM.HOSPITAL).click();
-    await closeSearch(page, vp);
+    await playHere(page, vp, ITEM.HOSPITAL);
     await page.getByTestId('mini-player-open-nowplaying').click();
     const view = page.getByTestId('now-playing-view');
     const video = view.getByTestId('now-playing-host').locator('video');
     await expect.poll(() => video.evaluate((v) => v.readyState >= 2), { timeout: 120000 }).toBe(true);
-    const level = async () => Number((await view.getByTestId('np-volume-level').innerText()).replace('%', ''));
-    const up = view.getByRole('button', { name: 'Increase volume' });
-    const down = view.getByRole('button', { name: 'Decrease volume' });
-    for (const b of [up, down]) {
-      const box = await b.boundingBox();
-      expect(Math.min(box.width, box.height), 'large tap target').toBeGreaterThanOrEqual(36);
-    }
+    const level = () => volumeLevel(view);
+    // Never both: a pointer device has the slider and no −/+.
+    expect(await view.getByRole('button', { name: 'Decrease volume' }).count() > 0
+      && await view.getByRole('slider', { name: 'Volume' }).count() > 0, 'slider and steps together').toBe(false);
+    const box = await view.getByTestId('np-volume').boundingBox();
+    expect(box.height, 'large target').toBeGreaterThanOrEqual(36);
     const before = await level();
-    await down.click();
+    await volumeStep(view, -1);
     await expect.poll(level).toBeLessThan(before);
     const lowered = await level();
     await expect.poll(() => video.evaluate((v) => Math.round(v.volume * 100))).toBe(lowered);
-    await up.click();
+    await volumeStep(view, +1);
     await expect.poll(level).toBeGreaterThan(lowered);
-    await view.getByTestId('np-stop').click();
+    await pressStop(view);
     await context.close();
   });
 }
@@ -429,7 +440,7 @@ test('[STEER.5a/AC3] volume on another screen changes that screen, not this devi
   await gotoMedia(page);
   await openRemote(page, A, vp);
   const before = (await receiverState(request, A)).config.volume;
-  await page.getByTestId('peek-panel').getByRole('button', { name: 'Decrease volume' }).click();
+  await volumeStep(page.getByTestId('peek-panel'), -1);
   await expect.poll(async () => (await receiverState(request, A)).config.volume, { timeout: 15000 }).toBeLessThan(before);
   const after = (await receiverState(request, A)).config.volume;
   // It is the screen's own video that got quieter, and nothing played on this device.
@@ -447,9 +458,7 @@ for (const [label, vp] of Object.entries(VIEWPORTS)) {
     await gotoMedia(page);
     const input = await openSearch(page, vp);
     await input.fill('Hospital');
-    await resultRow(page, vp, ITEM.HOSPITAL).click();
-    await page.keyboard.press('Escape');
-    if (vp.width < 600) { await page.getByTestId('search-mode-close').click().catch(() => {}); }
+    await playHere(page, vp, ITEM.HOSPITAL);
     const handle = page.getByTestId('media-mini-player');
     const expectHandle = async (where) => {
       await expect(handle, `handle at ${where}`).toBeVisible({ timeout: 40000 });
@@ -506,10 +515,15 @@ test('(STEER.3a/AC3, transport) after a press on another screen\'s transport con
       pos: q('[data-testid="np-seek"]')?.getAttribute('aria-valuenow'),
     });
   });
-  const reflects = async (name, press) => {
+  // The 2 s run from the press itself: a control the Remote holds disabled
+  // while the previous press settles (Next loading the next item) cannot be
+  // pressed yet, and Playwright's wait for it to enable is not the screen's
+  // reaction time.
+  const reflects = async (name, button) => {
+    await expect(button).toBeEnabled({ timeout: 15000 });
     const before = await signature();
     const t0 = Date.now();
-    await press();
+    await button.click();
     let changed = false;
     while (Date.now() - t0 < 2000) {
       if ((await signature()) !== before) { changed = true; break; }
@@ -517,11 +531,12 @@ test('(STEER.3a/AC3, transport) after a press on another screen\'s transport con
     }
     expect(changed, `${name}: nothing changed (and nothing said "pending") within 2 s`).toBe(true);
   };
-  await reflects('Pause', () => panel.getByTestId('np-toggle').click());
-  await reflects('Play', () => panel.getByTestId('np-toggle').click());
-  await reflects('Forward 10 seconds', () => panel.getByTestId('np-ffw').click());
-  await reflects('Next', () => panel.getByTestId('np-next').click());
-  await reflects('Stop', () => panel.getByTestId('np-stop').click());
+  await reflects('Pause', panel.getByTestId('np-toggle'));
+  await reflects('Play', panel.getByTestId('np-toggle'));
+  await reflects('Forward 10 seconds', panel.getByTestId('np-ffw'));
+  await reflects('Next', panel.getByTestId('np-next'));
+  await openMore(panel);
+  await reflects('Stop', panel.getByTestId('np-stop'));
   await stopReceiver(request, A);
   await context.close();
   await receiver.context.close();
@@ -537,8 +552,7 @@ test('[STEER.5a/AC2] speed can be changed for video and for audio on this device
     await input.fill('');
     await input.fill(text);
     await expect(resultRow(page, vp, id)).toBeVisible({ timeout: 90000 });
-    await resultRow(page, vp, id).click();
-    await closeSearch(page, vp);
+    await playHere(page, vp, id);
     await page.getByTestId('mini-player-open-nowplaying').click();
     // The host can render more than one media node of a kind (an audio node that is not the one playing); the rate must
     // change on the node that is actually playing, so find it rather than assuming it is the first.
@@ -547,9 +561,10 @@ test('[STEER.5a/AC2] speed can be changed for video and for audio on this device
     await expect.poll(playingIndex, { timeout: 180000, message: `one rendered ${kind} node must be actual local playback` }).toBeGreaterThanOrEqual(0);
     const media = nodes.nth(await playingIndex());
     const before = await media.evaluate((m) => m.playbackRate);
-    await page.getByTestId('now-playing-view').getByTestId('np-rate').click();
+    await (await rateControl(page.getByTestId('now-playing-view'))).click();
+    await closeMenus(page);
     await expect.poll(() => media.evaluate((m) => m.playbackRate), { timeout: 10000 }).not.toBe(before);
-    await page.getByTestId('np-stop').click();
+    await pressStop(page);
     await gotoMedia(page);
     await openSearch(page, vp);
   }
@@ -557,7 +572,7 @@ test('[STEER.5a/AC2] speed can be changed for video and for audio on this device
   const receiver = await openReceiver(browser, request, A);
   await startOn(request, A, ITEM.HOSPITAL);
   await openRemote(page, A, vp);
-  await expect(page.getByTestId('peek-panel').getByTestId('np-rate')).toBeDisabled();
+  await expect(await rateControl(page.getByTestId('peek-panel'))).toBeDisabled();
   await expect(page.getByTestId('peek-panel').locator('.np-control-unavailable').filter({ hasText: /speed/i }).first()).toBeVisible();
   await stopReceiver(request, A);
   await context.close();

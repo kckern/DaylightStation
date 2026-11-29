@@ -260,7 +260,7 @@ where that server reads the same tree.
 
 **Logs.** `artwork.queue.enqueued` (info), `artwork.queue.resolved` (info, with `via`),
 `artwork.queue.retry` (warn, with `attempts`, `nextAttemptAt`, `error`),
-`artwork.queue.sweep` (info). Browser side: `artwork.{icon,photo}-failed` and
+`artwork.queue.sweep` (info when the sweep found or queued something, debug for the minute sweep that found nothing). Browser side: `artwork.{icon,photo}-failed` and
 `artwork.queue.report-failed`.
 
 | Method/path (under `/api/v1/health`) | Contract |

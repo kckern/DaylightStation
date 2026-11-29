@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { HttpSourceAdapter } from "../../../../../__app_modules/media/newsreporter/server/adapters/sources/HttpSourceAdapter.mjs";
 import { isSource } from "../../../../../__app_modules/media/newsreporter/server/application/ports/ISource.mjs";
 

@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+// @vitest-environment node
+import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   parseKeyFolder, extractBpm, extractReverb, extractDegrees, extractChords,

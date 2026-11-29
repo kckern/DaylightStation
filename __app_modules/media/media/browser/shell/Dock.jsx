@@ -1,6 +1,9 @@
 // frontend/src/modules/Media/shell/Dock.jsx
-// Tablet+: the persistent row — search, fleet indicator, cast target chip,
-// settings. Mobile: a launcher only. A 360px dock used to split the row
+// Tablet+: the persistent row — search (with the destination chip inside the
+// box: where ▶ plays, Tab cycles it — search/DestinationChip.jsx), fleet
+// indicator, settings. One destination, shown where you type, on every
+// width: the phone's launcher box carries the same chip + ▾ at its right end
+// (the old header "Playing on" control is gone). Mobile: a launcher only. A 360px dock used to split the row
 // between a scope control, a search input, and a 168px icon cluster; the
 // input landed at ~50px (its own placeholder didn't fit) and a CSS rule hid
 // the scope control at the one moment it mattered (focus). Mobile now gets
@@ -13,14 +16,15 @@
 // gear is the one control both layouts keep, so it renders once, unscoped.
 import { UiIcon } from '../../../../../frontend/src/lib/ui/UiIcon.jsx';
 import React, { useState, useCallback, useMemo } from 'react';
+import { useCompactViewport } from '@/lib/ui/useCompactViewport.js';
 import { MediaContentSearch } from "../search/MediaContentSearch.jsx";
 import { FleetIndicator } from "./FleetIndicator.jsx";
 import { SettingsMenu } from "./SettingsMenu.jsx";
 import { StartFreshDialog } from "./StartFreshDialog.jsx";
-import { CastTargetChip } from "../cast/CastTargetChip.jsx";
+import { UnstyledButton } from '@mantine/core';
+import { DestinationChip } from "../search/DestinationChip.jsx";
 import { FirstUseCard } from "../identity/FirstUseCard.jsx";
 import { DestinationInteractionContext } from "../cast/destinationInteraction.js";
-import { Button } from '@/lib/ui/Button.jsx';
 
 export function Dock({ onOpenSearch, searchInputRef, launcherRef, destinationControlRef }) {
   const [startFreshOpen, setStartFreshOpen] = useState(false);
@@ -28,25 +32,29 @@ export function Dock({ onOpenSearch, searchInputRef, launcherRef, destinationCon
   // Set while the destination control is being used, so an open search stays open.
   const [destinationActive, setDestinationActive] = useState(false);
   const destinationInteraction = useMemo(() => ({ active: destinationActive, setActive: setDestinationActive }), [destinationActive]);
+  const isPhone = useCompactViewport();
 
   return (
     <DestinationInteractionContext.Provider value={destinationInteraction}>
     <header className="media-dock" data-testid="media-dock">
-      {/* The destination control: where the next Play goes. On every width. The
-          first-use naming popover anchors to it. */}
-      <div className="media-dock-destination">
-        <FirstUseCard><CastTargetChip controlRef={destinationControlRef} /></FirstUseCard>
+      {/* Phone: the launcher looks like the search box it opens, with the
+          destination chip (and its ▾ list) at its right end — the same chip
+          the desktop box and the phone search sheet carry. The first-use
+          naming popover anchors to it. */}
+      <div className="media-search-launcher" data-testid="media-search-launcher-row">
+        <UnstyledButton
+          ref={launcherRef}
+          className="media-search-launcher-open"
+          data-testid="media-search-launcher"
+          onClick={() => onOpenSearch?.()}
+        >
+          <UiIcon name="search" size={18} />
+          <span>Search media…</span>
+        </UnstyledButton>
+        {isPhone && (
+          <FirstUseCard><DestinationChip compact controlRef={destinationControlRef} /></FirstUseCard>
+        )}
       </div>
-      <Button bare
-        type="button"
-        ref={launcherRef}
-        className="media-search-launcher"
-        data-testid="media-search-launcher"
-        onClick={() => onOpenSearch?.()}
-      >
-        <UiIcon name="search" size={18} />
-        <span>Search media…</span>
-      </Button>
       {/* No wrapper div: MediaContentSearch's own root, `.media-search-bar`,
           must stay a DIRECT flex child of `.media-dock` — it carries
           `flex: 1` itself (MediaShell.scss), and a wrapper wraps it in an
@@ -55,7 +63,7 @@ export function Dock({ onOpenSearch, searchInputRef, launcherRef, destinationCon
           at 1200px before this fix). Mobile hides `.media-search-bar`
           directly by its own class (mobile-only rule below), not via a
           wrapper. */}
-      <MediaContentSearch inputRef={searchInputRef} />
+      <MediaContentSearch inputRef={searchInputRef} destinationWrapper={isPhone ? null : FirstUseCard} destinationControlRef={isPhone ? null : destinationControlRef} />
       <FleetIndicator />
       <SettingsMenu onResetSession={openStartFresh} />
       <StartFreshDialog open={startFreshOpen} onClose={() => setStartFreshOpen(false)} />

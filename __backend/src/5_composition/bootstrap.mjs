@@ -33,6 +33,7 @@ import { SystemBotLoader } from '#composition/integrations/SystemBotLoader.mjs';
 
 // EventBus imports
 import { WebSocketEventBus } from '#adapters/eventbus/WebSocketEventBus.mjs';
+import { EventBusDeviceTransportGateway } from '#adapters/devices/EventBusDeviceTransportGateway.mjs';
 import { HttpClient } from '#system/services/HttpClient.mjs';
 import { canRotateOAuthTokens } from '#system/runtime/runtimeEnvironment.mjs';
 import { PrewarmHttpStatusClient } from "../../../__capabilities/content-catalog/server/adapters/PrewarmHttpStatusClient.mjs";
@@ -194,6 +195,8 @@ import { FullyKioskVolumeAdapter } from '#adapters/devices/FullyKioskVolumeAdapt
 import { DaylightAndroidContentAdapter } from '#adapters/devices/DaylightAndroidContentAdapter.mjs';
 import { DaylightAndroidVolumeAdapter } from '#adapters/devices/DaylightAndroidVolumeAdapter.mjs';
 import { WebSocketContentAdapter } from '#adapters/devices/WebSocketContentAdapter.mjs';
+import { PhoneInboxContentAdapter } from '#adapters/devices/PhoneInboxContentAdapter.mjs';
+import { getPhoneInboxService } from '#composition/modules/phoneInbox.mjs';
 import { SshOsAdapter } from '#adapters/devices/SshOsAdapter.mjs';
 import { AdbAdapter } from '#adapters/devices/AdbAdapter.mjs';
 import { ResilientContentAdapter } from '#adapters/devices/ResilientContentAdapter.mjs';
@@ -661,14 +664,14 @@ let eventBusInstance = null;
  * @returns {Promise<WebSocketEventBus>}
  */
 export async function createEventBus(config) {
-  const { httpServer, path = '/ws', logger = console, allowedOrigins = [] } = config;
+  const { httpServer, path = '/ws', logger = console, allowedOrigins = [], observeUpgrade } = config;
 
   if (eventBusInstance) {
     logger.warn?.('eventbus.already_created', { message: 'EventBus already exists, returning existing instance' });
     return eventBusInstance;
   }
 
-  eventBusInstance = new WebSocketEventBus({ path, logger, allowedOrigins });
+  eventBusInstance = new WebSocketEventBus({ path, logger, allowedOrigins, observeUpgrade });
   await eventBusInstance.start(httpServer);
 
   return eventBusInstance;
@@ -877,6 +880,15 @@ export function createProxyService(config) {
     ));
   }
 
+  // Additional Immich servers, each proxied under its own name.
+  for (const instance of config.immichInstances || []) {
+    if (!instance?.name || !instance.host || !instance.apiKey) continue;
+    proxyService.register(new ImmichProxyAdapter(
+      { host: instance.host, apiKey: instance.apiKey, serviceName: instance.name },
+      { logger }
+    ));
+  }
+
   // Register Audiobookshelf adapter if configured
   if (config.audiobookshelf?.host) {
     proxyService.register(new AudiobookshelfProxyAdapter(
@@ -1033,6 +1045,7 @@ export async function createDeviceServices(config) {
       daylightAndroidVolume: (adapterConfig, deps) => new DaylightAndroidVolumeAdapter(adapterConfig, deps),
       resilient: (adapterConfig, deps) => new ResilientContentAdapter(adapterConfig, deps),
       websocket: (adapterConfig, deps) => new WebSocketContentAdapter(adapterConfig, deps),
+      phoneInbox: (adapterConfig, deps) => new PhoneInboxContentAdapter(adapterConfig, { ...deps, inbox: getPhoneInboxService({ logger }) }),
     },
     logger,
   });
@@ -1106,8 +1119,8 @@ export function createWakeAndLoadService(config) {
   const wakeAndLoadService = new WakeAndLoadService({ contentRequiresCamera,
     deviceService,
     readinessPolicy,
-    broadcast,
-    eventBus,
+    // Screen commands, acks, progress and device-state observation over the bus.
+    screenGateway: eventBus ? new EventBusDeviceTransportGateway({ eventBus, broadcastEvent: broadcast ?? null }) : null,
     prewarmService,
     sessionControlService,
     sendPush: config.sendPush ?? null,
@@ -1149,13 +1162,15 @@ export function createDispatchIdempotencyService(config = {}) {
  * @param {Object} config.contentCatalog - Content catalog for playable resolution and playback preparation
  * @param {Object} config.mediaProgressMemory - For QueueService watch-state enrichment
  * @param {string} config.appBaseUrl - Local app URL for MPD fetch (e.g., "http://localhost:3111")
+ * @param {() => Object|null} [config.libraryKinds] - media config `play_on_demand.library_kinds`
  * @param {Object} [config.logger]
  * @returns {{ prewarmService: TranscodePrewarmService }}
  */
 export function createTranscodePrewarmService(config) {
-  const { contentIdResolver, contentCatalog, mediaProgressMemory, appBaseUrl, logger = console } = config;
+  const { contentIdResolver, contentCatalog, mediaProgressMemory, appBaseUrl, libraryKinds = null, logger = console } = config;
 
-  const queueService = new QueueService({ mediaProgressMemory, random: Math.random });
+  // libraryKinds: the same library kinds as the queue route, so a book prewarms the part it starts at.
+  const queueService = new QueueService({ mediaProgressMemory, random: Math.random, libraryKinds });
 
   // Thin status-only shim over the system HttpClient: prewarm pings care only
   // about the HTTP status; network/timeout failures map to status 0.

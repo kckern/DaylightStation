@@ -1,0 +1,37 @@
+# Game Boy / GBA: the Shield preset (Harlequin dot matrix, gbp palette, paper background,
+# color_toggle 1, response_time 0.33) on our GLSL port (media/vendor/shaders/gameboy).
+# Passes 0-3 run at 3x the LCD (all five at 800x800 gave 37 fps on the Adreno 506); pass 4 scales to the hole.
+shaders = 5
+shader0 = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/gb-pass0.glsl"
+filter_linear0 = false
+scale_type0 = source
+scale0 = 3.0
+alias0 = "PASS0"
+shader1 = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/gb-pass1.glsl"
+filter_linear1 = false
+scale_type1 = source
+scale1 = 1.0
+alias1 = "GameBoyDotMatrixAlphaBlend"
+shader2 = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/gb-pass2.glsl"
+filter_linear2 = false
+scale_type2 = source
+scale2 = 1.0
+alias2 = "PASS2"
+shader3 = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/gb-pass3.glsl"
+filter_linear3 = false
+scale_type3 = source
+scale3 = 1.0
+alias3 = "PASS3"
+shader4 = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/gb-pass4.glsl"
+filter_linear4 = true
+scale_type4 = viewport
+scale4 = 1.0
+alias4 = "PASS4"
+textures = "COLOR_PALETTE;BACKGROUND"
+COLOR_PALETTE = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/gbp-palette.png"
+COLOR_PALETTE_linear = false
+BACKGROUND = "/storage/emulated/0/RetroArch/shaders_daylight/gameboy/paper-bg.png"
+BACKGROUND_linear = true
+parameters = "color_toggle;response_time"
+color_toggle = "1.000000"
+response_time = "0.330000"

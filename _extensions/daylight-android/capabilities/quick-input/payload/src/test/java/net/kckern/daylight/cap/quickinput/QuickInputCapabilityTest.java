@@ -38,6 +38,9 @@ public class QuickInputCapabilityTest {
     /** The body the backend answers with; null for the usual one of the status. */
     private volatile String answer;
     private volatile boolean linkUp = true;
+    private volatile String shareTargetsBody = "{\"defaultTarget\":\"screen-a\",\"phone\":true,\"targets\":[{\"id\":\"screen-a\",\"label\":\"Screen A\"},{\"id\":\"screen-b\",\"label\":\"Screen B\"}]}";
+    private volatile int previewStatus = 200;
+    private volatile String previewBody = "{\"kind\":\"video\",\"provider\":\"youtube\",\"title\":\"A talk\",\"channel\":\"A channel\",\"thumbnail\":\"https://img.example/t.jpg\",\"durationSec\":754}";
     private long now = 10_000;
     private int recordScreens;
     /** Every capture screen asked for: "voice journal Journal". */
@@ -63,7 +66,17 @@ public class QuickInputCapabilityTest {
     private final List<String> types = Collections.synchronizedList(new ArrayList<String>());
 
     private final Http http = new Http() {
-        @Override public Reply get(String url) { throw new AssertionError(); }
+        @Override public Reply get(String url) throws IOException {
+            if (url.endsWith("/api/v1/share/targets")) {
+                if (down) throw new IOException("no route to host");
+                return new Reply(200, shareTargetsBody);
+            }
+            if (url.contains("/api/v1/share/preview?url=")) {
+                if (down) throw new IOException("no route to host");
+                return new Reply(previewStatus, previewBody);
+            }
+            throw new AssertionError(url);
+        }
         @Override public Reply postJson(String url, String json) { throw new AssertionError(); }
         @Override public Reply postFile(String url, String contentType, File file, Map<String, String> headers) throws IOException {
             if (down) throw new IOException("no route to host");
@@ -606,7 +619,7 @@ public class QuickInputCapabilityTest {
         String id = "1700000000000-ab12cd34";
         Files.write(new File(scoped, id + ".ogg").toPath(), new byte[] { 42 });
         quiet.pumpOnce();
-        assertEquals("Queued", TestCore.get(noNotices, "/input/status").getJSONArray("inputs")
+        assertEquals("Waiting to send", TestCore.get(noNotices, "/input/status").getJSONArray("inputs")
                 .getJSONObject(0).getString("message"));
         Map<String, String> query = Collections.singletonMap("id", id);
         assertTrue(TestCore.call(noNotices, "POST", "/input/status/retry", query, "{}").getBoolean("ok"));
@@ -662,8 +675,199 @@ public class QuickInputCapabilityTest {
             payload.pumpOnce();
             payload.stop();
         }
-        assertEquals(java.util.Arrays.asList("Queued", "Accepted"), posted);
+        assertEquals(java.util.Arrays.asList("Waiting to send", "Accepted"), posted);
         assertEquals(Collections.singletonList(id), uploads);
     }
 
+
+    // ── share destinations (C4) ───────────────────────────────────────────────
+
+    private static final String MEDIA_PORT = "media";
+
+    private JSONObject asOwner(String op) throws Exception {
+        String owner = net.kckern.daylight.cap.quickinput.shell.CaptureScope.key("https://kiosk.example", "example-user");
+        return new JSONObject().put("op", op).put("owner", owner);
+    }
+
+    @Test public void theShareSheetGetsLiveDestinationsWithGroupsAndThePreselection() throws Exception {
+        PayloadPort media = PayloadPort.named(MEDIA_PORT);
+        PayloadPort.Handler fake = request -> {
+            JSONObject r = new JSONObject(request);
+            if ("screens".equals(r.getString("op"))) {
+                return "{\"ok\":true,\"items\":[{\"id\":\"screen-a\",\"name\":\"A\",\"type\":\"shield-tv\"},{\"id\":\"screen-b\",\"name\":\"B\",\"type\":\"shield-tv\"}]}";
+            }
+            return "{\"ok\":true,\"status\":" + ("screen-a".equals(r.getString("device")) ? 503 : 204) + "}";
+        };
+        media.attach(fake);
+        try {
+            JSONObject a = cap.shareDestinations();
+            assertTrue(a.getBoolean("ok"));
+            assertEquals("live", a.getString("source"));
+            org.json.JSONArray list = a.getJSONArray("destinations");
+            assertEquals("phone", list.getJSONObject(0).getString("id"));
+            assertEquals("share-screen-b", list.getJSONObject(1).getString("id"));
+            assertEquals("available", list.getJSONObject(1).getString("group"));
+            assertTrue(list.getJSONObject(1).getBoolean("preselected"));
+            assertEquals("share-screen-a", list.getJSONObject(2).getString("id"));
+            assertEquals("off", list.getJSONObject(2).getString("group"));
+            assertEquals(1, a.getInt("offCount"));
+        } finally {
+            media.detach(fake);
+        }
+    }
+
+    @Test public void withTheBackendDownTheCachedListAnswersAndNothingCachedFallsBackToTheShareLine() throws Exception {
+        core.settings().set("input.dest.6", "share|Share|text|/api/v1/share/text");
+        down = true;
+        JSONObject first = cap.shareDestinations();
+        assertEquals("fallback", first.getString("source"));
+        assertEquals("share", first.getJSONArray("destinations").getJSONObject(1).getString("id"));
+        down = false;
+        assertEquals("live", cap.shareDestinations().getString("source"));
+        down = true;
+        JSONObject again = cap.shareDestinations();
+        assertEquals("cache", again.getString("source"));
+        assertEquals("share-screen-a", again.getJSONArray("destinations").getJSONObject(1).getString("id"));
+    }
+
+    @Test public void theLegacyShareTargetsOpStillAnswersIdsAndLabels() throws Exception {
+        JSONObject legacy = cap.shareTargets();
+        assertTrue(legacy.getBoolean("ok"));
+        org.json.JSONArray t = legacy.getJSONArray("targets");
+        assertEquals("share-screen-a", t.getJSONObject(0).getString("id"));
+        assertEquals("Screen A", t.getJSONObject(0).getString("label"));
+        assertFalse("never This phone", legacy.toString().contains("\"phone\""));
+    }
+
+    @Test public void aRememberedDestinationIsPreselectedNextTime() throws Exception {
+        cap.shareRemember("share-screen-b");
+        assertEquals("share-screen-b", cap.shareDestinations().getJSONArray("destinations").getJSONObject(2).getString("id"));
+        org.json.JSONArray list = cap.shareDestinations().getJSONArray("destinations");
+        assertTrue(list.getJSONObject(2).getBoolean("preselected"));
+        assertFalse(list.getJSONObject(1).getBoolean("preselected"));
+    }
+
+    @Test public void theShareOpsAreServedOnlyToTheCaptureOwner() throws Exception {
+        PayloadPort port = PayloadPort.named(QuickInputCapability.PORT);
+        CoreRuntime real = TestCore.createWithContext(tmp.newFolder(), new FakeContext(tmp.newFolder()));
+        QuickInputCapability started = new QuickInputCapability(http, null, null, System::currentTimeMillis, () -> true, NO_SCREENS);
+        real.add(started);
+        real.prepare(new JSONObject());
+        real.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        real.settings().set(Backend.USER, "example-user");
+        started.start();
+        try {
+            for (String op : new String[] { "share-destinations", "share-targets", "share-remember" }) {
+                assertEquals(op, "account_unavailable", new JSONObject(port.call(new JSONObject().put("op", op).put("owner", "someone-else").toString(), 0)).getString("error"));
+            }
+            JSONObject ok = new JSONObject(port.call(asOwner("share-destinations").toString(), 0));
+            assertTrue(ok.toString(), ok.getBoolean("ok"));
+            assertEquals("phone", ok.getJSONArray("destinations").getJSONObject(0).getString("id"));
+            assertTrue(new JSONObject(port.call(asOwner("share-remember").put("id", "phone").toString(), 0)).getBoolean("ok"));
+            assertFalse(new JSONObject(port.call(asOwner("share-remember").put("id", "../x").toString(), 0)).getBoolean("ok"));
+        } finally {
+            started.stop();
+        }
+    }
+
+    // ── share preview and the fast path (C5) ──────────────────────────────────
+
+    private static final String SHARED = "Look https://youtu.be/abc123";
+    private static final String SHARE_ID = "1700000000000-ab12cd34";
+
+    private JSONObject startedCall(JSONObject request) throws Exception {
+        PayloadPort port = PayloadPort.named(QuickInputCapability.PORT);
+        CoreRuntime real = TestCore.createWithContext(tmp.newFolder(), new FakeContext(tmp.newFolder()));
+        QuickInputCapability started = new QuickInputCapability(http, null, null, () -> 1_700_000_100_000L, () -> true, NO_SCREENS);
+        real.add(started);
+        real.prepare(new JSONObject());
+        real.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        real.settings().set(Backend.USER, "example-user");
+        started.start();
+        try {
+            return new JSONObject(port.call(request.toString(), 0));
+        } finally {
+            started.stop();
+        }
+    }
+
+    @Test public void sharePreviewAndShareSendAreServedOnlyToTheCaptureOwner() throws Exception {
+        for (String op : new String[] { "share-preview", "share-send" }) {
+            assertEquals(op, "account_unavailable", startedCall(new JSONObject().put("op", op).put("owner", "someone-else")
+                    .put("text", SHARED).put("destinationId", "phone").put("inputId", SHARE_ID)).getString("error"));
+        }
+    }
+
+    @Test public void theShareSheetAsksForAPreviewOfTheSharedText() throws Exception {
+        JSONObject a = startedCall(asOwner("share-preview").put("text", SHARED));
+        assertTrue(a.toString(), a.getBoolean("ok"));
+        assertEquals("A talk", a.getJSONObject("preview").getString("title"));
+    }
+
+    @Test public void withNowhereToKeepAnythingAShareIsQueuedNotSentFromTheWorkingDirectory() throws Exception {
+        answer = "{\"ok\":true,\"inputId\":\"" + SHARE_ID + "\",\"duplicate\":false}";
+        CoreRuntime bare = TestCore.create(tmp.newFolder());
+        QuickInputCapability plain = new QuickInputCapability(http, null, null, () -> 1_700_000_100_000L, () -> true, NO_SCREENS);
+        bare.add(plain);
+        bare.prepare(new JSONObject());
+        bare.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        bare.settings().set(Backend.USER, "example-user");
+        JSONObject sent = plain.shareSend("phone", SHARED, SHARE_ID);
+        assertEquals("queued", sent.getString("state"));
+        assertTrue("nothing went to the server", uploads.isEmpty());
+        assertTrue(plain.sharePreview(SHARED).isNull("preview"));
+        assertFalse("no scratch folder in the process's working directory", new File("share-tmp").exists());
+    }
+
+    @Test public void anOlderServerHasNoPreviewRoute() throws Exception {
+        previewStatus = 404;
+        previewBody = "<html>Cannot GET</html>";
+        JSONObject a = startedCall(asOwner("share-preview").put("text", SHARED));
+        assertTrue(a.getBoolean("ok"));
+        assertTrue(a.isNull("preview"));
+    }
+
+    @Test public void aShareToAScreenGoesStraightToItsRouteWithTheDraftsId() throws Exception {
+        answer = "{\"ok\":true,\"inputId\":\"" + SHARE_ID + "\",\"duplicate\":false,\"share\":{\"kind\":\"video\",\"provider\":\"youtube\",\"jobId\":\"s0123456789ab\",\"target\":\"screen-a\"}}";
+        JSONObject a = startedCall(asOwner("share-send").put("destinationId", "share-screen-a").put("text", SHARED).put("inputId", SHARE_ID));
+        assertTrue(a.toString(), a.getBoolean("ok"));
+        assertEquals("sent", a.getString("state"));
+        assertEquals("s0123456789ab", a.getJSONObject("share").getString("jobId"));
+        assertEquals(java.util.Collections.singletonList(SHARE_ID), uploads);
+        assertEquals("https://kiosk.example/api/v1/share/to/screen-a/text?user=example-user", urls.get(0));
+        assertEquals("nothing was queued", 0, 0);
+    }
+
+    @Test public void aShareToThePhoneUsesThePhoneRoute() throws Exception {
+        answer = "{\"ok\":true,\"inputId\":\"" + SHARE_ID + "\",\"duplicate\":false}";
+        JSONObject a = startedCall(asOwner("share-send").put("destinationId", "phone").put("text", SHARED).put("inputId", SHARE_ID));
+        assertEquals("sent", a.getString("state"));
+        assertEquals("https://kiosk.example/api/v1/share/to/phone/text?user=example-user", urls.get(0));
+    }
+
+    @Test public void aShareWithTheNetworkDownIsQueuedNotLost() throws Exception {
+        down = true;
+        JSONObject a = startedCall(asOwner("share-send").put("destinationId", "share-screen-a").put("text", SHARED).put("inputId", SHARE_ID));
+        assertTrue(a.getBoolean("ok"));
+        assertEquals("queued", a.getString("state"));
+    }
+
+    @Test public void aStaleShareIsRefusedAndAnUnknownDestinationIsABadRequest() throws Exception {
+        status = 422;
+        answer = "{\"ok\":false,\"error\":\"unusable_input\"}";
+        JSONObject a = startedCall(asOwner("share-send").put("destinationId", "share-screen-a").put("text", SHARED).put("inputId", SHARE_ID));
+        assertFalse(a.getBoolean("ok"));
+        assertEquals("refused", a.getString("state"));
+        assertEquals("no_video", a.getString("reason"));
+        JSONObject bad = startedCall(asOwner("share-send").put("destinationId", "journal-note").put("text", SHARED).put("inputId", SHARE_ID));
+        assertEquals("bad_request", bad.getString("error"));
+    }
+
+    @Test public void anOlderServerWithNoPhoneRouteIsAFailureNotAQueuedShare() throws Exception {
+        status = 404;
+        answer = "<html>Cannot POST</html>";
+        JSONObject a = startedCall(asOwner("share-send").put("destinationId", "phone").put("text", SHARED).put("inputId", SHARE_ID));
+        assertEquals("failed", a.getString("state"));
+        assertEquals("phone_unsupported", a.getString("reason"));
+    }
 }

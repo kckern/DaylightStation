@@ -1,10 +1,12 @@
 // __backend/src/2_adapters/content/media/plex/PlexAdapter.mjs
+import { plexFileVersion } from './plexFileVersion.mjs';
 import { ListableItem } from "../../../domain/capabilities/Listable.mjs";
 import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { ContentCategory } from "../../../domain/value-objects/ContentCategory.mjs";
 import { PlexClient } from "./PlexClient.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
-import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix } from "./transcodeProfile.mjs";
+import { subtitleKind } from '#shared/contracts/media/subtitles.mjs';
+import { resolveTranscodeCaps, transcodeDimensions, buildClientProfileExtra, canDirectPlayH264, canDirectStreamVideo, needsAudioDownmix, expectedConversion } from "./transcodeProfile.mjs";
 
 /**
  * Characters that may appear unescaped in a Plex session identifier.
@@ -25,6 +27,11 @@ const PLEX_SESSION_MAX_LENGTH = 96;
 const TRACK_LOCK_EXPIRY_MS = 60_000;
 const TRACK_DECISION_DEADLINE_MS = 45_000;
 const TRACK_REFRESH_DEADLINE_MS = 10_000;
+// A sidecar subtitle read: an external file answers in milliseconds; an
+// embedded text stream makes Plex extract it from the container.
+const SUBTITLE_METADATA_DEADLINE_MS = 10_000;
+const SUBTITLE_EXTERNAL_TIMEOUT_MS = 15_000;
+const SUBTITLE_EMBEDDED_TIMEOUT_MS = 30_000;
 
 /** FNV-1a, 32-bit, hex. Used only to keep sanitising injective — not a hash of anything secret. */
 function fnv1aHex(str) {
@@ -107,12 +114,66 @@ export function plexArtPath(item) {
   return item?.thumb || item?.composite || null;
 }
 
+/** Audio long enough to be listened to in sittings: resumable, like video. 20 minutes, the phone's long-form line. */
+export const LONG_AUDIO_MS = 20 * 60 * 1000;
+export function isLongAudio(item) {
+  return item?.type === 'track' && Number(item.duration) >= LONG_AUDIO_MS;
+}
+
 /**
  * When Plex added an item, as ISO — Plex sends `addedAt` in epoch seconds
  * (number or numeric string), or nothing. Absent/unparseable → null.
  * @param {Object} item - Plex metadata
  * @returns {string|null}
  */
+
+/**
+ * Plex's Country, Genre and Style tags of an artist or an album, as string arrays
+ * (`countries`, `genres`, `styles`): the phone's author and artist pages say
+ * "United Kingdom · 12 books" and "Iceland · Art Pop · 9 albums" from them. Empty tags are
+ * left out; other types get none.
+ */
+export function plexPersonTags(item) {
+  if (!item || !['artist', 'album'].includes(item.type)) return {};
+  const tags = (list) => (Array.isArray(list) ? list : [])
+    .map((t) => (typeof t === 'string' ? t : t?.tag))
+    .filter((t) => typeof t === 'string' && t.trim())
+    .map((t) => t.trim());
+  const out = {};
+  const countries = tags(item.Country), genres = tags(item.Genre), styles = tags(item.Style);
+  if (countries.length) out.countries = countries;
+  if (genres.length) out.genres = genres;
+  if (styles.length) out.styles = styles;
+  return out;
+}
+
+/**
+ * What a show/season/album/artist page header says beyond its title and
+ * summary (Media browse headers, 2026-11-27): content rating, genres (shows
+ * and seasons; people get theirs from plexPersonTags), background art as a
+ * proxy URL, the episode/track count (`leafCount`) and, for a show, its season
+ * count (Plex's `childCount`, which the generic `childCount` field overwrites
+ * with the leaf count). Empty values are left out.
+ */
+export function plexContainerFacts(item, proxyPath) {
+  if (!item) return {};
+  const out = {};
+  if (typeof item.contentRating === 'string' && item.contentRating.trim()) out.contentRating = item.contentRating.trim();
+  if (['show', 'season', 'movie', 'collection'].includes(item.type)) {
+    const genres = (Array.isArray(item.Genre) ? item.Genre : [])
+      .map((t) => (typeof t === 'string' ? t : t?.tag))
+      .filter((t) => typeof t === 'string' && t.trim())
+      .map((t) => t.trim());
+    if (genres.length) out.genres = genres;
+  }
+  if (typeof item.art === 'string' && item.art) out.art = `${proxyPath}${item.art}`;
+  const leaves = Number(item.leafCount);
+  if (Number.isFinite(leaves) && leaves > 0) out.leafCount = leaves;
+  const children = Number(item.childCount);
+  if (item.type === 'show' && Number.isFinite(children) && children > 0) out.seasonCount = children;
+  return out;
+}
+
 export function plexAddedAt(item) {
   const raw = item?.addedAt;
   const seconds = typeof raw === 'number' ? raw : (typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN);
@@ -140,6 +201,11 @@ function recentlyAddedCollection(item) {
  * Implements IContentSource interface for accessing Plex Media Server content.
  */
 const PART_MISS_TTL_MS = 30_000;
+
+/** Lowercase with "&" read as "and" ("Rock & Roll" and "rock and roll" match). */
+function andFold(text) {
+  return String(text || '').toLowerCase().replace(/&/g, ' and ').replace(/\s+/g, ' ').trim();
+}
 
 export class PlexAdapter {
   #httpClient;
@@ -477,6 +543,13 @@ export class PlexAdapter {
       // Strip source prefix if present
       const localId = id.replace(/^plex:/, '');
 
+      // A surround clip is its recording's rating key plus the queue's `#n`
+      // (`349220#11`, surroundSegments.mjs). Describe it by its recording: as a
+      // container path the `#` cut the request short and the title fell back
+      // to the raw id, which the play ledger then stored and showed.
+      const clip = /^(\d+)#\d+$/.exec(localId);
+      if (clip) return this.getItem(clip[1], opts);
+
       // If ID is a numeric rating key, fetch metadata directly
       if (/^\d+$/.test(localId)) {
         const data = await this.client.getMetadata(localId);
@@ -629,6 +702,15 @@ export class PlexAdapter {
         items = this._filterPlaylistsByLibraryName(items, libraryNameFilter);
       }
 
+      // A container's children (an album's tracks, a season's episodes) do not name
+      // their library; the container does. Carry it to each child, so the queue can
+      // tell a book's parts (play_on_demand.library_kinds) from an album's songs.
+      if (container.librarySectionID != null || container.librarySectionTitle) {
+        items = items.map(item => (item.librarySectionID == null && !item.librarySectionTitle
+          ? { ...item, librarySectionID: container.librarySectionID ?? null, librarySectionTitle: container.librarySectionTitle ?? null }
+          : item));
+      }
+
       return this._toContainerItems(items);
     } catch (err) {
       this.logger.error?.('plex.getList.exception', {
@@ -680,6 +762,125 @@ export class PlexAdapter {
         ...(range && { Range: range }),
       },
     });
+  }
+
+  /**
+   * A track's metadata, its first audio-bearing media and that media's audio
+   * stream; null when Plex does not know the key (404) or it carries no audio.
+   * Other failures throw.
+   */
+  async #trackAudio(ratingKey) {
+    if (!/^\d+$/.test(String(ratingKey))) return null;
+    let data;
+    try {
+      data = await this.client.getMetadata(ratingKey, { deadline: 5000 });
+    } catch (err) {
+      if (err.status === 404) return null;
+      throw err;
+    }
+    const item = data?.MediaContainer?.Metadata?.[0];
+    if (!item) return null;
+    for (const media of item.Media ?? []) {
+      const part = media.Part?.[0];
+      const streams = part?.Stream ?? [];
+      const audio = streams.find(s => Number(s.streamType) === 2);
+      if (audio || media.audioCodec) return { item, media, part, audio: audio ?? null, streams };
+    }
+    return null;
+  }
+
+  /**
+   * Loudness over the length of a track, from Plex's loudness analysis
+   * (`/library/streams/<audio stream>/levels`), and its audio quality.
+   * @param {string} ratingKey
+   * @param {number} samples - how many evenly spaced windows to ask for
+   * @returns {Promise<{decibels: number[]|null, media: object, stream: object|null}|null>}
+   *   null for an unknown key or an item without audio; decibels null when the
+   *   track has not been analysed (or the levels call fails).
+   */
+  async getTrackLevels(ratingKey, samples) {
+    const track = await this.#trackAudio(ratingKey);
+    if (!track) return null;
+    let decibels = null;
+    // Plex stamps `loudness` on an analysed stream; asking for the levels of
+    // one that was never analysed only earns a 404 (logged as an error by the client).
+    if (track.audio?.id != null && track.audio.loudness != null) {
+      try {
+        const data = await this.client.request(
+          `/library/streams/${encodeURIComponent(track.audio.id)}/levels?subsample=${Number(samples) | 0}`,
+          { deadline: 4000 },
+        );
+        const levels = data?.MediaContainer?.Level;
+        if (Array.isArray(levels) && levels.length) decibels = levels.map(l => Number(l?.v));
+      } catch (err) {
+        if (err.status !== 404) this.logger.warn?.('plex.trackLevels.failed', { ratingKey, code: err.code, status: err.status });
+      }
+    }
+    return { decibels, media: track.media, stream: track.audio };
+  }
+
+  /**
+   * What chapters for a track need: its file, length and titles (to find the same
+   * book elsewhere), and the chapter markers Plex read from the file, if any.
+   * @param {string} ratingKey
+   * @returns {Promise<{track: {title: string, album: string, artist: string, durationMs: number|null, file: string|null},
+   *   chapters: Array<{startMs: number, endMs: number, title: string}>|null}|null>} null for an unknown key
+   */
+  async getTrackChapters(ratingKey) {
+    if (!/^\d+$/.test(String(ratingKey))) return null;
+    let data;
+    try {
+      data = await this.client.request(`/library/metadata/${encodeURIComponent(ratingKey)}?includeChapters=1`, { deadline: 5000 });
+    } catch (err) {
+      if (err.status === 404) return null;
+      throw err;
+    }
+    const item = data?.MediaContainer?.Metadata?.[0];
+    if (!item) return null;
+    const part = item.Media?.[0]?.Part?.[0];
+    const chapters = Array.isArray(item.Chapter) && item.Chapter.length
+      ? item.Chapter.map((c) => ({ startMs: Number(c.startTimeOffset), endMs: Number(c.endTimeOffset), title: c.tag ?? '' }))
+      : null;
+    return {
+      track: {
+        title: item.title ?? '',
+        album: item.parentTitle ?? '',
+        artist: item.grandparentTitle ?? item.originalTitle ?? '',
+        durationMs: Number(part?.duration ?? item.duration) || null,
+        file: part?.file ?? null,
+      },
+      chapters,
+    };
+  }
+
+  /**
+   * A track's lyrics as Plex holds them (a `streamType 4` stream: LyricFind
+   * LRC or a local .txt/.lrc beside the file) plus what a lyrics lookup elsewhere
+   * needs to identify the song.
+   * @param {string} ratingKey
+   * @returns {Promise<{track: {artist: string, title: string, album: string, durationMs: number|null},
+   *   lyrics: {format: string, text: string}|null}|null>} null for an unknown key
+   */
+  async getTrackLyrics(ratingKey) {
+    const track = await this.#trackAudio(ratingKey);
+    if (!track) return null;
+    const { item } = track;
+    const info = {
+      artist: item.originalTitle || item.grandparentTitle || '',
+      title: item.title || '',
+      album: item.parentTitle || '',
+      durationMs: Number.isFinite(Number(item.duration)) ? Number(item.duration) : null,
+    };
+    const lyricStream = (track.streams ?? []).find(s => Number(s.streamType) === 4 && s.key);
+    if (!lyricStream || !/^\/library\/streams\/\d+$/.test(lyricStream.key)) return { track: info, lyrics: null };
+    try {
+      const text = await this.client.request(lyricStream.key, { deadline: 4000 });
+      if (typeof text !== 'string' || !text.trim()) return { track: info, lyrics: null };
+      return { track: info, lyrics: { format: String(lyricStream.format || lyricStream.codec || '').toLowerCase(), text } };
+    } catch (err) {
+      this.logger.warn?.('plex.trackLyrics.failed', { ratingKey, code: err.code, status: err.status });
+      return { track: info, lyrics: null };
+    }
   }
 
   audioListSources() {
@@ -932,6 +1133,7 @@ export class PlexAdapter {
     };
 
     if (item.type === 'playlist' && item.playlistType) metadata.playlistType = item.playlistType;
+    Object.assign(metadata, plexPersonTags(item));
 
     // Add parent info based on type
     if (item.type === 'season') {
@@ -997,7 +1199,9 @@ export class PlexAdapter {
         librarySectionID: item.librarySectionID || null,
         librarySectionTitle: item.librarySectionTitle || null,
         childCount: item.leafCount || item.childCount || 0,
-        addedAt: plexAddedAt(item)
+        addedAt: plexAddedAt(item),
+        ...plexPersonTags(item),
+        ...plexContainerFacts(item, this.proxyPath),
       };
 
       // Add parent info for containers
@@ -1148,6 +1352,14 @@ export class PlexAdapter {
     // A qualified original MP4 goes straight to native video; an HLS
     // descriptor must never receive a raw-file redirect after loading.
     const partKey = item.Media?.[0]?.Part?.[0]?.key;
+    // The programme loudness (LUFS) Plex measured on the playing audio stream, when it
+    // analysed one: a screen that levels loudness uses it instead of measuring.
+    {
+      const audioStreams = (item.Media?.[0]?.Part?.[0]?.Stream ?? []).filter((st) => Number(st?.streamType) === 2);
+      const playing = audioStreams.find((st) => st.selected) ?? audioStreams[0];
+      const loudness = Number(playing?.loudness);
+      if (playing?.loudness != null && Number.isFinite(loudness) && loudness < 0) metadata.loudness = loudness;
+    }
     if (isVideo && this.#audioPart(item)) {
       metadata.audioRendition = {
         mediaUrl: `/api/v1/proxy/audio/${this.source}/${item.ratingKey}?stream=audio`,
@@ -1165,10 +1377,15 @@ export class PlexAdapter {
       mediaType: directPart ? 'video' : this._determineMediaType(item.type),
       mediaUrl: directPart ? `${this.proxyPath}${directPart}` : `/api/v1/proxy/plex/stream/${item.ratingKey}`,
       duration: item.duration ? Math.floor(item.duration / 1000) : null,
-      resumable: isVideo,
+      // Video resumes; so does long audio (a talk, a lecture, an audiobook chapter): the
+      // same 20-minute line the phone and the car use for long-form. Songs start over.
+      resumable: isVideo || isLongAudio(item),
       resumePosition: item.viewOffset ? Math.floor(item.viewOffset / 1000) : null,
       thumbnail,
-      metadata
+      metadata,
+      // Audio only: which file this is, from the metadata already in hand (no Plex call).
+      ...(!directPart && this._determineMediaType(item.type) === 'audio' && plexFileVersion(item)
+        ? { fileVersion: plexFileVersion(item) } : {}),
     });
   }
 
@@ -2400,11 +2617,66 @@ export class PlexAdapter {
     // the full content timeline. Resume seeks do not move either origin.
     const contentTimeline = ['video', 'hls_video', 'dash_video'].includes(item.mediaType)
       ? { rendererStartSeconds: 0, contentStartSeconds: 0 } : undefined;
+    // What the mint will cost (the client's quality ladder only runs on a
+    // video re-encode). Same gates as loadMediaUrl, from metadata alone.
+    const conversion = contentTimeline
+      ? { expectedConversion: expectedConversion(item.metadata, { protocol: this.protocol, quality }) } : {};
     if (item.mediaType === 'audio' || !(quality.transcode === 'force'
-      || quality.maxResolution != null || quality.maxVideoBitrate != null)) return contentTimeline ? { contentTimeline } : {};
+      || quality.maxResolution != null || quality.maxVideoBitrate != null)) return contentTimeline ? { contentTimeline, ...conversion } : {};
     const mediaType = this._determineMediaType(item.metadata?.type ?? item.type);
     if (!['video', 'hls_video', 'dash_video'].includes(mediaType)) return {};
-    return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline };
+    return { mediaUrl: `${this.proxyPath}/stream/${item.localId}`, mediaType, format: mediaType, contentTimeline, ...conversion };
+  }
+
+  /**
+   * The text of one TEXT subtitle stream of an item, for a sidecar WebVTT
+   * (the Player draws it; nothing is burned or re-minted). Only the item's own
+   * subtitle streams are served, and only text ones — an image subtitle (PGS,
+   * VobSub) can only be burned. One metadata read, one stream read.
+   * @param {string} ratingKey
+   * @param {string} streamId
+   * @returns {Promise<{ kind: 'found', bytes: Buffer, codec: string, external: boolean, language: string|null }
+   *   | { kind: 'not_found'|'unsupported'|'transient', reason: string }>}
+   */
+  async getSubtitleStream(ratingKey, streamId) {
+    const rk = String(ratingKey).replace(/^plex:/, '');
+    const sid = String(streamId);
+    let stream;
+    try {
+      const data = await this.client.getMetadata(rk, { deadline: SUBTITLE_METADATA_DEADLINE_MS });
+      const parts = (data?.MediaContainer?.Metadata?.[0]?.Media ?? []).flatMap((m) => m?.Part ?? []);
+      stream = parts.flatMap((p) => p?.Stream ?? []).find((s) => s?.streamType === 3 && String(s.id) === sid) ?? null;
+    } catch (error) {
+      this.logger.warn?.('plex.subtitle.metadata-failed', { ratingKey: rk, streamId: sid, code: error?.code ?? null });
+      return { kind: 'transient', reason: 'metadata-unavailable' };
+    }
+    if (!stream) {
+      this.logger.warn?.('plex.subtitle.not-on-item', { ratingKey: rk, streamId: sid });
+      return { kind: 'not_found', reason: 'not-a-subtitle-of-this-item' };
+    }
+    const codec = String(stream.codec ?? stream.format ?? '').toLowerCase();
+    if (subtitleKind(codec) !== 'text') {
+      this.logger.info?.('plex.subtitle.not-text', { ratingKey: rk, streamId: sid, codec });
+      return { kind: 'unsupported', reason: 'image-subtitle' };
+    }
+    const external = typeof stream.key === 'string' && stream.key.length > 0;
+    const startedAt = Date.now();
+    try {
+      const bytes = await this.client.getStreamBytes(sid, {
+        timeout: external ? SUBTITLE_EXTERNAL_TIMEOUT_MS : SUBTITLE_EMBEDDED_TIMEOUT_MS,
+      });
+      this.logger.info?.('plex.subtitle.fetched', {
+        ratingKey: rk, streamId: sid, codec, external, bytes: bytes.length, elapsedMs: Date.now() - startedAt,
+      });
+      if (bytes.length === 0) return { kind: 'not_found', reason: 'empty-stream' };
+      return { kind: 'found', bytes, codec, external, language: stream.languageCode ?? null };
+    } catch (error) {
+      const status = error?.response?.status ?? error?.status ?? null;
+      this.logger.warn?.('plex.subtitle.fetch-failed', {
+        ratingKey: rk, streamId: sid, codec, external, status, code: error?.code ?? null, elapsedMs: Date.now() - startedAt,
+      });
+      return status === 404 ? { kind: 'not_found', reason: 'stream-missing' } : { kind: 'transient', reason: 'stream-unavailable' };
+    }
   }
 
   async getMediaUrl(id, opts = {}) {
@@ -2515,6 +2787,19 @@ export class PlexAdapter {
         const topLevelTypes = Array.isArray(query.tier1AllowedTypes) && query.tier1AllowedTypes.length > 0
           ? query.tier1AllowedTypes
           : TIER1_DEFAULT_TYPES;
+        // Collections arrive from the hub as tags; resolve them to the
+        // collection itself (one lookup per tag) unless the caller's surface
+        // excludes collections. A mediaType filter already drops them above.
+        if (topLevelTypes.includes('collection') && !query.mediaType) {
+          let tags = allResults.flatMap(r => r.collectionTags || []);
+          if (rawLibraryId) {
+            const allowedIds = new Set(libraryIds);
+            tags = tags.filter(t => allowedIds.has(String(t.librarySectionID)));
+          }
+          const known = new Set(items.map(i => String(i.ratingKey)));
+          const resolved = await this._resolveCollectionTags(tags);
+          items = [...resolved.filter(c => !known.has(String(c.ratingKey))), ...items];
+        }
         const filtered = items.filter(item => topLevelTypes.includes(item.type));
         const converted = filtered.map(item => {
           if (item.type === 'track') return this._hubResultToTrackItem(item);
@@ -2653,7 +2938,9 @@ export class PlexAdapter {
         // Album / artist context (canonical music fields + relative hierarchy)
         album: item.parent || null,
         parentTitle: item.parent || null,
-        artist: item.grandparent || null,
+        // The track's performer first, as getItem's metadata does (originalTitle ||
+        // grandparentTitle), so a search row and the player name the same artist.
+        artist: item.original || item.grandparent || null,
         albumArtist: item.grandparent || null,
         grandparentTitle: item.grandparent || null
       }
@@ -2705,7 +2992,7 @@ export class PlexAdapter {
       const playlists = data.MediaContainer?.Metadata || [];
 
       return playlists
-        .filter(p => p.title?.toLowerCase().includes(searchLower))
+        .filter(p => andFold(p.title).includes(andFold(searchLower)))
         .map(p => new ListableItem({
           id: `plex:${p.ratingKey}`,
           source: 'plex',
@@ -2728,6 +3015,68 @@ export class PlexAdapter {
       });
       return [];
     }
+  }
+
+  /**
+   * Resolve the collection tags /hubs/search returns (Collections hub
+   * `Directory` entries: tag name + tag index, no ratingKey) into hub-shaped
+   * collection results. One `?title=` lookup in the tag's own section per
+   * tag, one at a time (Plex serializes requests; never walk the library),
+   * matched on the collection's `index` == tag id. A tag whose collection
+   * cannot be found is dropped, never invented.
+   * @param {Array<{id: string, tag: string, librarySectionID: number|string, librarySectionTitle: string|null}>} tags
+   * @returns {Promise<Array<Object>>} hub-result-shaped items of type 'collection'
+   * @private
+   */
+  async _resolveCollectionTags(tags) {
+    const MAX_COLLECTION_TAGS = 5;
+    const seen = new Set();
+    const unique = [];
+    for (const t of tags || []) {
+      const key = `${t.librarySectionID}:${t.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(t);
+    }
+    const out = [];
+    for (const t of unique.slice(0, MAX_COLLECTION_TAGS)) {
+      try {
+        const data = await this.client.getContainer(
+          `/library/sections/${encodeURIComponent(t.librarySectionID)}/collections?title=${encodeURIComponent(t.tag)}`
+        );
+        const candidates = data?.MediaContainer?.Metadata || [];
+        const match = candidates.find(c => c.index != null && String(c.index) === String(t.id))
+          || candidates.find(c => c.title?.toLowerCase() === t.tag.toLowerCase());
+        if (!match?.ratingKey) {
+          this.logger.warn?.('plex.search.collection-tag.unresolved', {
+            tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, candidates: candidates.length,
+          });
+          continue;
+        }
+        out.push({
+          ratingKey: match.ratingKey,
+          id: match.ratingKey,
+          title: match.title,
+          type: 'collection',
+          thumb: match.thumb || null,
+          composite: match.composite || null,
+          childCount: match.childCount || null,
+          leafCount: null,
+          librarySectionTitle: t.librarySectionTitle,
+          librarySectionID: t.librarySectionID,
+        });
+      } catch (err) {
+        this.logger.warn?.('plex.search.collection-tag.lookup-failed', {
+          tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, error: err.message,
+        });
+      }
+    }
+    if (unique.length > 0) {
+      this.logger.debug?.('plex.search.collection-tags', {
+        tags: unique.length, looked: Math.min(unique.length, MAX_COLLECTION_TAGS), resolved: out.length,
+      });
+    }
+    return out;
   }
 
   /**

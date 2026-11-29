@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { resetHouseholdAt } from './lib/household.mjs';
 import { scriptReceiver, SCRIPTED } from './lib/scriptedReceiver.mjs';
 import { VIEWPORTS, newAppPage, gotoMedia, warmMedia, openRemote } from './lib/receivers.mjs';
-import { openSearch } from './lib/search.mjs';
+import { openSearch, openDetailMore } from './lib/search.mjs';
 
 // RELY.13a/AC1 — "text and controls keep enough contrast to read outdoors".
 // Text contrast (4.5:1) is measured in media-app-p0-accessibility; this measures
@@ -70,7 +70,7 @@ for (const [label, vp] of Object.entries(VIEWPORTS)) {
     await check('home: first tile menu button', '[data-testid^="home-tile-"][data-testid$="-more"]');
     if (vp.width >= 600) {
       await check('dock: search field', '[data-testid="media-search-bar"] input');
-      await check('dock: destination control', '[data-testid="cast-target-chip"]');
+      await check('dock: destination chip (in the search box)', '[data-testid="search-destination-chip"]');
     } else {
       await check('dock: search launcher', '[data-testid="media-search-launcher"]');
     }
@@ -80,11 +80,15 @@ for (const [label, vp] of Object.entries(VIEWPORTS)) {
     // Details buttons.
     await gotoMedia(page, '/media?view=detail&contentId=plex%3A55854');
     await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 60000 });
-    for (const id of ['detail-play-now', 'detail-play-next', 'detail-up-next', 'detail-add', 'detail-favourite']) await check(`details: ${id}`, `[data-testid="${id}"]`);
+    for (const id of ['detail-play-now', 'detail-more']) await check(`details: ${id}`, `[data-testid="${id}"]`);
+    // The rest of the verbs are in its More ⋯ menu.
+    await openDetailMore(page);
+    for (const id of ['detail-play-next', 'detail-up-next', 'detail-add', 'detail-favourite']) await check(`details: ${id}`, `[data-testid="${id}"]`);
+    await page.keyboard.press('Escape');
     // Another screen's transport and queue controls.
     await scriptReceiver(request, { deviceId: SCRIPTED.POWER, state: 'playing', title: 'Arrival', duration: 7000, position: 100, queue: [{ title: 'Next one' }] });
     await openRemote(page, SCRIPTED.POWER, vp);
-    for (const id of ['np-toggle', 'np-next', 'np-rate', 'np-stop', 'queue-shuffle', 'queue-repeat', 'queue-clear', 'peek-move-to']) await check(`remote: ${id}`, `[data-testid="${id}"]`);
+    for (const id of ['np-toggle', 'np-next', 'np-settings', 'np-more', 'queue-shuffle', 'queue-repeat', 'queue-clear', 'peek-move-to']) await check(`remote: ${id}`, `[data-testid="${id}"]`);
 
     const present = measured.filter((m) => !m.missing && m.ratio !== undefined);
     const failing = present.filter((m) => m.ratio < 3);

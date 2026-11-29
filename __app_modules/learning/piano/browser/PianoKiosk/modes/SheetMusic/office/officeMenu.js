@@ -36,3 +36,15 @@ export function menuChoices({ inDrill = false, paused = false, actions = {} } = 
       enabled: own || typeof action?.onSelect === 'function' };
   });
 }
+
+/**
+ * What the edge hold does now. Shut, it opens the menu; open, it LEAVES Sheet Music (the same as
+ * the menu's Leave). A second hold used to close only the menu and drop the player back into the
+ * drill, while the ring read "HOLD TO CLOSE": on 2026-11-28 a child held it eight times trying to
+ * get out and kept landing in the same passage. Close / Resume stay on their key.
+ */
+export function menuHold({ menuOpen = false } = {}) {
+  return menuOpen
+    ? { action: 'leave', ring: 'HOLD TO CLOSE SHEET MUSIC' }
+    : { action: 'open', ring: 'HOLD FOR THE MENU' };
+}

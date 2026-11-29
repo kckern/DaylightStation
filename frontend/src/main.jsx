@@ -32,6 +32,9 @@ const loadFitnessApp = () => import("../../__app_modules/wellness/fitness/browse
 const FitnessApp = React.lazy(loadFitnessApp);
 const loadFeedApp = () => import("../../__app_modules/media/feed/browser/kiosk.mjs");
 const FeedApp = React.lazy(loadFeedApp);
+// One web game, full screen, outside Fitness (phones, TVs, browsers).
+const loadGamePage = () => import("../../__app_modules/games/emulator/browser/standalone.mjs");
+const GamePage = React.lazy(loadGamePage);
 const loadAdminApp = () => import('./Apps/AdminApp.jsx');
 const AdminApp = React.lazy(loadAdminApp);
 const loadCallApp = () => import("../../__app_modules/household/homeline/browser/kiosk.mjs");
@@ -60,7 +63,7 @@ const ROUTE_CHUNKS = [
   [/^\/screens?\//, loadScreenRenderer], [/^\/(budget|finances)$/, loadFinanceApp], [/^\/life(\/|$)/, loadLifeApp],
   [/^\/auto(\/|$)/, loadAutoApp], [/^\/home$/, loadHomeApp], [/^\/media$/, loadMediaApp],
   [/^\/media\/channels\//, loadLiveStreamApp], [/^\/feed(\/|$)/, loadFeedApp], [/^\/call$/, loadCallApp],
-  [/^\/(admin(\/|$)|$)/, loadAdminApp], [/^\/app\//, loadAppContainer],
+  [/^\/(admin(\/|$)|$)/, loadAdminApp], [/^\/app\//, loadAppContainer], [/^\/games\/play\//, loadGamePage],
 ];
 ROUTE_CHUNKS.find(([pattern]) => pattern.test(window.location.pathname))?.[1]().catch(() => { /* the route's own lazy import surfaces the failure (chunkReload.js) */ });
 // Lazy: the teacher console is a parent's phone surface — its module and
@@ -214,12 +217,15 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/tv" element={<TVRedirect />} />
         <Route path="/media/channels/*" element={<LiveStreamApp />} />
         <Route path="/fitness/*" element={<FitnessApp />} />
+        {/* /games is reserved for browse. The page asks for sign-in itself when
+            the server will not admit it (EmulatorAccessPolicy). */}
+        <Route path="/games/play/:system/:game" element={<PhoneServiceAuth><GamePage /></PhoneServiceAuth>} />
         <Route path="/piano/*" element={<PianoApp />} />
         <Route path="/dev/gaming/*" element={<React.Suspense fallback={null}><GamingApp /></React.Suspense>} />
         <Route path="/dev/game-presentation-harness" element={<React.Suspense fallback={null}><GamePresentationHarness /></React.Suspense>} />
         <Route path="/dev/ds-gallery" element={<React.Suspense fallback={null}><DsGallery /></React.Suspense>} />
         <Route path="/dev/decoder-swatches" element={<React.Suspense fallback={null}><DecoderSwatches /></React.Suspense>} />
-        {["/screen/:screenId/*", "/screens/:screenId/*"].map(p => <Route key={p} path={p} element={<WebSocketProvider><ScreenRenderer /></WebSocketProvider>} />)}
+        {["/screen/:screenId/*", "/screens/:screenId/*", "/screen", "/screens"].map(p => <Route key={p} path={p} element={<WebSocketProvider><ScreenRenderer /></WebSocketProvider>} />)}
         {/* Host companion talks to the singleton wsService directly (auto-connects on
             first subscription) — no WebSocketProvider needed. Commands go out via HTTP. */}
         <Route path="/party-games/host/:sessionId" element={<PartyGamesHost />} />

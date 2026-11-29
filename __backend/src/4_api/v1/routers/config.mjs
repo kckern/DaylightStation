@@ -74,7 +74,7 @@ export function createConfigRouter(config) {
    */
   router.get('/player', asyncHandler(async (req, res) => {
     const result = configQueryService.getPlayerConfig();
-    logger.info?.('config.player.loaded', result.on_deck);
+    logger.debug?.('config.player.loaded', result.on_deck);
     res.json(result);
   }));
 

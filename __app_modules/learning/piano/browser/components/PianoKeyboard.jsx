@@ -67,6 +67,8 @@ const PianoKey = React.memo(function PianoKey({
  * @param {boolean} props.showLabels - Show note labels on white keys
  * @param {boolean} [props.dimTarget] - Render target keys in a muted "half shade"
  *   (a hint rather than a full spoiler light) — used by Sheet Music Learn mode.
+ * @param {boolean} [props.pulseTarget] - Pulse the target keys (the owed key(s) after a miss in Learn,
+ *   beside the wrong key in red).
  * @param {Map<number, { destroyedAt: number, cooldownMs: number }>} [props.destroyedKeys] - Destroyed keys with cooldown
  * @param {(note: number, velocity: number) => void} [props.onNoteOn] - When provided, keys become touch/clickable (press)
  * @param {(note: number) => void} [props.onNoteOff] - Release handler paired with onNoteOn
@@ -81,6 +83,7 @@ export function PianoKeyboard({
   showLabels = false,
   targetNotes = null,
   dimTarget = false,
+  pulseTarget = false,
   wrongNotes = null,
   destroyedKeys = null,
   onNoteOn = null,
@@ -145,7 +148,7 @@ export function PianoKeyboard({
 
   return (
     <div
-      className={`piano-keyboard${interactive ? ' interactive' : ''}${dimTarget ? ' target-dim' : ''}`}
+      className={`piano-keyboard${interactive ? ' interactive' : ''}${dimTarget ? ' target-dim' : ''}${pulseTarget ? ' target-pulse' : ''}`}
       style={{ '--white-key-count': whiteKeyCount }}
     >
       {descriptors.map((d) => {

@@ -88,6 +88,7 @@ export function createIdentityRelay({
 
   let pending = null;   // { userId, at } — emergency ceremony guard
   let lastAdmin = null; // { userId, at } — most recent admin verification (sliding session)
+  const matchListeners = new Set();
   let failedTimes = [];        // ms timestamps of recent failed scans (abuse counter)
   let abuseSuppressUntil = 0;  // ms; ignore failed scans until this time after a trip
   let armed = null;     // { userId, at } — abuse lockdown armed for commit
@@ -226,14 +227,32 @@ export function createIdentityRelay({
     logger.info?.('identity.detected', {
       userId: entry.userId, finger: entry.finger, admin: authz.admin, locks: authz.locks.length,
     });
+    // Backend consumers (economy intents) see every recognized match. A scan a
+    // consumer was waiting for is legitimate even when the person holds no locks:
+    // a child confirming their own purchase must never trip the abuse lockdown.
+    let expected = false;
+    for (const fn of matchListeners) {
+      try { if (fn({ userId: entry.userId, finger: entry.finger, admin: authz.admin, at, deviceId: deviceId ?? null }) === true) expected = true; } catch (err) {
+        logger.warn?.('identity.match_listener_failed', { message: err?.message ?? null });
+      }
+    }
     // Recognized members holding ≥1 lock are legitimate (resets the abuse streak);
     // a recognized identity holding NO locks counts as a failed/abusive scan.
-    recordScanOutcome(authz.locks.length === 0, at);
+    recordScanOutcome(authz.locks.length === 0 && !expected, at);
   }
 
   identityChannel.onScan(handleScan);
 
   return {
+    /**
+     * Register a backend consumer of recognized matches. `fn` returns true when
+     * it was expecting this person's scan (so it counts as legitimate).
+     * Returns an unsubscribe function.
+     */
+    onMatched(fn) {
+      matchListeners.add(fn);
+      return () => matchListeners.delete(fn);
+    },
     consumePendingDetection(nowMs = now(), maxAgeMs = pendingTtlMs) {
       if (!pending) return null;
       if (nowMs - pending.at > maxAgeMs) { pending = null; return null; }

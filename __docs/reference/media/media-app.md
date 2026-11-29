@@ -84,7 +84,9 @@ whichever control started it. Each record is one attempt at one screen, keyed
   device and what plays instead. The mini player shows a problem sign until
   playback is moving again. A file the server refuses to read is waited out
   first: after 3 s a notice reads "Waiting for <title> — the file is being
-  repaired" (Skip now, Retry); it resumes if the file comes back, or after 60 s
+  repaired" (Skip now, Retry) — those words only for a refused source; a video
+  held for any other reason (the stall ladder gave up) reads "<title> stopped
+  loading"; it resumes if the file comes back, or after 60 s
   is skipped as "file unavailable". If the next item also waits within 60 s,
   Media holds on it with one "Library unavailable" notice instead of skipping
   through the queue.
@@ -138,7 +140,7 @@ or the label.
 ## Keeping your place
 
 A reload or crash restores what was playing, its spot, its queue, repeat and
-shuffle, the aim (unless its two-hour idle time has passed) and the area of the
+shuffle, the aim (which does not expire) and the area of the
 app — **paused**. Nothing loads or sounds until Play: the Player is not mounted
 for a restored session until the person presses Play, and then it starts at the
 restored spot. Saved data from an older version or in a broken shape is
@@ -154,11 +156,18 @@ never touched.
 ## Steering: the handle and the one controls surface
 
 This device's Now Playing and every screen's Remote show the **same controls
-in the same layout**; a control a screen can't offer is shown unavailable
-with a short reason, never hidden. Every control is a 44 px button that
-wraps at phone width, so nothing is lost to a narrow screen.
+in the same layout** (`shell/TransportBar.jsx`): one bar under the seek bar,
+in three zones aligned to the picture — the title (expanded video only), the
+transport in the centre (prev · back 10 s · amber play/pause · forward 10 s ·
+next), and at the end volume (a short slider on a pointer device, −/+ steps on
+touch, never both; the level is a tooltip and aria value), Subtitles / Audio
+chips, ⚙ (Speed, which cycles 1× → 1.25× → 1.5× → 2× → 0.75×, and Quality…),
+**Play on…** (a screen's Remote: Move to…) and **More ⋯** (Stop, then the
+session settings below). The bar shows speed only when it is not 1×. Speed works the same on a screen's Remote (peek): it is sent to the screen and its Player plays at it. A
+control a screen can't offer is shown unavailable with a short reason (inside
+its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
 
-- **Sleep timer.** Stop in 15/30/45/60/90 minutes, or at the end of this
+- **Sleep timer** (More ⋯; its choices open in place). Stop in 15/30/45/60/90 minutes, or at the end of this
   item. The time left shows on the controls and on the handle (the mini
   player). A minutes timer fades out over its last 10 s. Afterwards the
   controls offer **Continue where it stopped** (this device pauses, so it is
@@ -181,16 +190,24 @@ wraps at phone width, so nothing is lost to a narrow screen.
   (music), never-played first, then not played this week; never the whole
   library. Items it adds are marked "added automatically"; it stops by itself
   after about two unattended hours, and says "Nothing similar left" when it
-  runs out. These modes belong to the session: a new start resets them.
-- **Add only** (a screen's Remote): one step on or off. On this device it is
+  runs out. A screen that can power itself off also offers **Turn off**: when
+  the queue plays through, the screen turns off. **Casting to such a screen
+  starts on Turn off** — search, pick an episode, play it on the office
+  screen, and the screen goes off when it is done; change the choice here
+  for that session. These modes belong to the session: a new start resets them.
+- **Add only**, shown everywhere as **"Queue what others send"** (a screen's
+  Remote; one label source, `controller/addOnlyCopy.js`): one step on or off. On this device it is
   shown unavailable, with the reason (it belongs to a screen other devices
   play to). While on, Play from
   any other device is added to that screen's queue instead of replacing it,
-  and the sender reads "Added <item> to <screen> (Add only is on) · Nth in
+  and the sender reads "Added <item> to the queue on <screen> · Nth in
   line". Automations still play. Anyone can turn it off.
 - **Notes and Put it back.** When a device pauses, stops, replaces or moves a
   screen's playback, that screen shows "Paused by <device>" (repeats grouped,
-  volume never noted), and every device's Remote for that screen lists the
+  volume never noted). `<device>` is a real name or a configured device id
+  read as a name ("Office TV"); a browser nobody has named, a made-up
+  "Browser 4778f429" or any hash reads "another device" — an id never
+  reaches a screen. The screen shows no repeat count; every device's Remote for that screen lists the
   same notes — so a speaker that can't show a note is still covered. For
   10 s, **Put it back** restores the item, its spot and its queue, from the
   screen or from any Remote.
@@ -206,8 +223,9 @@ wraps at phone width, so nothing is lost to a narrow screen.
   order; turning it off plays them in the listed order again. **Move up/down**
   on a screen's queue reorders it and is undoable like Remove and Clear. A live
   channel has no queue panel (it is one thing, with no position).
-- **Move to…** (a screen's Remote) lists every other screen and **This
-  device**. The destination picks up at the same moment; only once it has
+- **Move to…** (a screen's Remote) lists **This device** and the other
+  screens that can play what is on there (a film never goes to a speaker),
+  the usual ones first, three before More (see [Long lists](#long-lists)). The destination picks up at the same moment; only once it has
   started is the original stopped (it shows "Moved by …"). If the
   destination can't confirm, the original keeps playing and the outcome says
   so. Moving to this device opens Now Playing when the original Remote visit
@@ -215,13 +233,13 @@ wraps at phone width, so nothing is lost to a narrow screen.
   in the playing session and the selected view stays in place. The outcome
   tray keeps the move pending until the source stop resolves.
 - **Play on a screen** (fling). While something plays (or is paused) on this
-  device, the handle and Now Playing's transport carry one cast icon: **Play
-  on a screen**. It opens a short list of screens (the Move to… list: content
+  device, the handle carries one cast icon: **Play on a screen** (Now Playing
+  has its one **Play on…** button, which opens the full picker instead). It opens a short list of screens (the Move to… list: content
   screens, never browsers); one tap on a screen starts the same item there —
   no search, no menus. The screen starts **from the beginning**. Once this
   device is past 10% of the item, the panel also offers **Start where I am
   (m:ss)**; the beginning stays first and selected. Live items never ask. It
-  is the same hand-off as Now Playing's "Send to another device": the screen
+  is the same hand-off as Now Playing's **Play on…**: the screen
   adopts first (waking it if it is idle), and only then does this device
   stop, so there are never two copies. If the screen does not confirm, this
   device keeps playing and the panel says so ("Office TV did not confirm.
@@ -258,13 +276,32 @@ wraps at phone width, so nothing is lost to a narrow screen.
   The tablet and laptop dock search stays open with the typed words, the
   narrowing and the results while the screen picker is open and after it
   closes, as the phone's search does.
-- **Play on… while something plays here** (PLACE.6a/AC2). A one-off **Play on…**
-  of an item asks, at that moment, **Move: stop playing here** or **Keep
-  playing here too**, pre-set to the choice made last time (shown before you
-  confirm; the tap on a screen then waits for the confirm instead of sending
-  at once). Keep leaves this device playing. Move stops this device only
-  after the screen has **confirmed it is playing** — a screen that fails or
-  never confirms leaves this device playing.
+- **The screen picker** (`cast/DispatchTargetPicker.jsx`: Play on…, Add on…,
+  Show on…, Show briefly on…, the Cast popover, Now Playing's hand-off and the
+  destination sheet). One heading names the item ("Play Sonic the Hedgehog
+  on…"). Each screen is one row: a monochrome icon for its kind (TV, desktop,
+  tablet, speaker, browser — `deviceGlyph()`), its name, and one muted line
+  "Room · status" in the same shape on every row (`pickerStatus()`: Ready,
+  Off, Playing: <title>, Paused: <title>). The screen this browser usually
+  uses for this kind of thing comes first with a quiet **Usual** tag. Three
+  screens show; asleep screens and browser tabs wait under **More (k)** (see
+  [Long lists](#long-lists)). **A tap
+  is the send.** A screen that is playing something asks in its own row —
+  "Replace Arrival? [Play here instead]" — and a second tap on that row also
+  sends; a brief show, an Add and the destination sheet never ask, because
+  nothing is replaced. This device is never listed among the screens: it sits
+  last under a hairline as **Here (this Mac)** ("Here" when the browser has
+  no name), with what it is playing; choosing it runs the item on this
+  device's own session. **Choose several screens** is a quiet text button at
+  the foot; only then do the rows take checkmarks and a confirm button
+  ("Play on Office Screen + Living Room TV") appear.
+- **Play on… while something plays here** (PLACE.6a/AC2). The picker shows
+  one switch under Here, **Stop it here** (on = Move, off = keep playing here
+  too), pre-set to the choice made last time; changing it is remembered. A
+  tap on a screen still sends at once. Keep leaves this device playing. Move
+  stops this device only after the screen has **confirmed it is playing** — a
+  screen that fails or never confirms leaves this device playing. Hand-off
+  from Now Playing uses the same switch.
 - **Move here from the house** (HOUSE.2a/AC4, PLACE.7a/AC1). Every playing
   row in Devices carries **Move here** next to Pause and Stop (not on this
   device's own row; disabled with the reason when the screen carries no
@@ -368,7 +405,8 @@ this device can see. A browser's live name (its heartbeat) wins over an older
 copy of the screen list, and a difference re-reads the list.
 
 **First use** (RQ-RELY-12): on a device that has never been named, a small
-popover opens once, anchored to the header's destination control: "What should
+popover opens once, anchored to the destination chip (in the search box; on a
+phone, at the right end of the search launcher): "What should
 we call this device?", the name field prefilled with a default for the kind of
 device ("iPhone", "Android tablet", "Mac"), **Save** or **Not now**, and one
 sentence explaining where taps go ("Things you play go to the device shown
@@ -398,8 +436,10 @@ and progress:
   origin is unknown. The same line shows in the header of that screen's
   controls (its Remote), under the screen's name and what it is doing, while
   something plays.
-- **Add only** (RQ-PLAY-10): "Add only is on: Play from other devices adds to
-  the queue." with **Turn off** — anyone can switch it off from the row.
+- **Add only** (RQ-PLAY-10), in the same words as Now Playing: "Queue what
+  others send is on: plays from other devices join the queue." with **Turn
+  off** — anyone can switch it off from the row (toast "Stopped queueing what
+  others send on <screen>"). Test ids keep `house-add-only-*`.
 - **Notes** (RQ-STEER-21): a screen that can't show notes itself (a speaker)
   lists its notes on its row — "Paused by Dad's phone ×2 · 7:02" — with **Put
   it back** while that is still possible.
@@ -483,21 +523,351 @@ far each screen has got when the household lists know the item.
 **Played earlier.** Every screen's queue panel — this device's and any remote
 one's — ends with what played there earlier, newest first, with picture, title
 and time, shuffled and "keep similar things playing" runs included, each with
-the full verb set.
+the full verb set. The ten most recent show; **Show more** adds twenty at a
+time.
 
 Local playback reports its progress with this device's identity (every request
 carries `X-Daylight-Device`); when a routine or another device started the item,
 that origin rides the progress report too, so "started by" and the ledger know.
+
+## Looking and watching
+
+> Media App treats looking and watching as different acts: searching,
+> clicking and previewing never commit, and playing on a screen takes one
+> deliberate action, aimed at the item and screen it has learned this person
+> usually wants.
+
+**Seven intents, and only the last three reach outside this device.** Each is
+one deliberate step down from the one above, and Esc or Back always goes up.
+
+| # | Intent | Allowed effects | Gesture |
+|---|---|---|---|
+| 0 | Aim | sets the destination (sticky) | Tab / Shift+Tab in the search box, or click the chip; ▾ / Alt+↓ picks from a list |
+| 1 | Find | none (remembered picks rank first) | type |
+| 2 | Scan | none | ↓ ↑ / hover |
+| 3 | Look | opens the info view; remembers the pick | Enter / click / tap a row |
+| 4 | Preview | plays here, muted, inside the info view; records nothing, sends nothing | the Preview control in the art |
+| 5 | Watch | plays on the destination, wakes it, writes history, teaches | PLAY only (row ▶ or info-view PLAY) |
+| 6 | Adjust | the destination's queue | ⋯ Play next / Add to queue ("on X") |
+| 7 | Redirect | one-off destination | ⋯ or info view: Play here, Play on… |
+
+**The destination lives in the search box.** On a wide screen a chip at the
+right end of the box says what ▶ would do — `▶ Office Screen`, `▶ This device`,
+or `▶ Choose a screen` when nothing is settled yet
+(`search/DestinationChip.jsx`, inside the combobox through its opt-in
+`inputAccessory` and `onTabKey`). **Tab and Shift+Tab cycle it while the box
+has focus**, and a click on the chip cycles too. Leaving the box is Esc: the
+first Esc closes the list, a second (list already closed) lets go of the box so
+the next Tab moves focus on; a click elsewhere leaves it too. After Back from
+an info view the list reopens on the row picked, but only Enter opens it again
+— Esc or a click outside just closes.
+The cycle order is fixed: the usual screen for films first, then the other
+screens that can play films by name, then **This device**. **The chip names
+where films go**: with nothing aimed a song's ▶ follows its own habit and may
+play somewhere else. A screen that has left the fleet is never shown: once the
+fleet has answered without it the chip falls back to the next honest entry;
+while the fleet is still loading or unreachable the aim is named as it stands
+(its name if known, else `▶ Screen`), since row ▶ still sends there. On the
+phone's narrow search row the ask reads `▶ Choose`.
+The choice is **sticky** — it does not expire — and *This device* is a choice of
+its own, remembered apart from nothing being aimed (`here`); choosing This
+device in the phone's Destination sheet sets the same sticky choice, Start
+fresh clears it, and it never hides the "Usual" screen in Play on…. There is
+no header "Playing on" control on any width (removed from the phone
+2026-11-27): the phone's search launcher carries the same chip and ▾ at its
+right end, like the box it opens; the first-use hint points at the chip. No
+control aims at several screens or switches move / keep playing any more
+(several screens: Play on… › Choose several screens); a stored aim that names
+several is still read everywhere ("A + B", "4 screens").
+Cycling logs `search.destination-cycled {from, to, via}`.
+
+**Cycle for a quick choice, or pick from a list** (owner ruling 2026-11-27).
+A ▾ joined to the chip's right edge opens every destination as a list
+(`search/DestinationList.jsx`): the screens the cycle walks, in the shared
+ranking (`fleet/screenRanking.js` — the usual film screen, then habit weight,
+then what is on now, then by name), the top three then **More (k)** that
+expands in place (`TopMoreMenu`), and **This device**. Each row reads its live
+state from `castCopy.pickerRowState` (Asleep, Ready, Playing: <title>) and the
+current destination carries a ✓. Opening the list only reads the fleet store:
+nothing is woken, powered or contacted. A pick writes the same sticky aim a
+cycle step writes. Keyboard: **Alt+↓** in the box (or ↓ on the chip or the ▾)
+opens it on the current row; ↑ ↓ move, Enter picks, Esc or Tab closes and
+keeps the choice; either way focus returns to the search box, whose words and
+open results stay as they were. The phone's search uses the same list as a
+dropdown below the chip (the phone search's menus are dropdowns, not sheets);
+the ▾ is a 44 px target everywhere. Logged as `dest.list-opened {current, screens}` and
+`dest.list-picked {from, to, rank}` (rank: the row's 1-based place in the
+ranked list; This device is last).
+
+**The box keeps one width.** The chip and its ▾ share one fixed slot per
+breakpoint (14rem from 1400 px, 12rem from 1100 px, 9rem below, 8rem on the
+phone's search row), so a long name ellipsises (the tooltip and accessible
+name carry it whole) and the text field never changes width with the name
+shown. The loader and the clear control share one fixed slot after it
+(ContentCombobox `.content-combobox-right-control`), so the chip never shifts
+when one replaces the other. The dock's search box has a fixed width per
+breakpoint (`--media-search-box`: 24rem, 30rem from 1100 px, 37.5rem from
+1400 px); the scope chips beside it give way (scroll sideways) when they need
+more room, never the box. The
+chip slot is always under half the box, so a click in the middle of the box
+lands in the text field.
+
+**A tap is a look.** Tapping a search row, a start-page tile, a browse row or
+a Played earlier row opens the item: a playable item's detail page (poster,
+facts, summary, how far anyone got, every action), a collection's list. It
+never starts playback anywhere. Cameras and single photos are the one tap that
+shows something — on this device, as before.
+
+**From search, the detail page lands on its PLAY, and Back comes back.** For a
+film already known to play on the usual screen this is type, Enter, Enter — or
+type and press the row's ▶. A result opened from the search (Enter on the highlighted row, or a tap) opens
+its detail page with the primary Play focused, so a second Enter plays it —
+that is the button's own activation; no key handler anywhere plays on a stray
+Enter, and an auto-repeating (held) Enter arriving on PLAY is ignored. The nav entry carries `{ contentId, focusPlay: true, from: 'search' }`
+(`search/useContentDispatch.js`). Back or Esc from that page returns to the
+search exactly as it was: on a wide screen the box takes focus again and its
+kept list (`retainQueryOnClose`) reopens with the same words and the same row
+highlighted — kept by item id, so a list that reordered still lands on it, and
+one that no longer holds it highlights row 1; on a phone the full-screen
+search reopens with the same words and the same narrowing — the shell opens
+it with `keepScope` (MediaAppShell), so a return is the same search session,
+not a new one (`search/useReturnFromSearchDetail.js`, `search.returned`). A
+row's ⋯ → Details is the same look on a wide screen: the list closes with its
+words kept (the shared combobox's `onMore` or `onAction` returns `'close'`;
+Media passes `onAction`, so its Details arrives there), the detail page opens
+as `{ contentId, from: 'search' }` (no PLAY focus: it was asked for details),
+and Back returns to the list.
+
+The destination chip sits inside the search box but is not the box: a press on
+it changes where ▶ plays and leaves the words, the open list and the focus as
+they were (the combobox stops that press reaching Mantine's click-outside),
+and the empty part of the box's right section (room kept for the clear
+control) is still the box — a click there focuses the input.
+
+**The ▶ is the act, and it says where.** Every playable row carries a labelled
+▶ ("▶ Office Screen", or "▶ Play" when it plays here); a tile carries a small
+amber disc on its art; the detail page's primary button reads "Play on Office
+Screen" or "Play here". A play that leaves this device wears the cast mark
+instead of the triangle, so even where the ▶ is icon-only (phone search rows,
+below 480 px, where the title needs the room) it says "to a screen" vs "here";
+the phone search also says, under the destination line, "Films and shows play
+on Office Screen" when that comes from learning. Where it goes
+(`habits/playDestination.js`):
+
+1. the aim, when a screen is aimed (the chip, or the header on a phone);
+2. otherwise **This device**, when that was chosen on purpose (`here`);
+3. otherwise the screen this browser last played that kind of thing on (films
+   and episodes are one kind, music and audiobooks another), if that screen is
+   still in the house and can play it;
+4. otherwise a film asks (`▶ Choose a screen`) and anything else plays here.
+
+The ⋯ menus' Play Now carry the same words, and offer **Play here** when the
+▶ goes elsewhere; the detail page has **Play here** and **Play on…** beside
+its primary Play. Shuffle and the queue verbs (Play next, Play first, Add to
+queue) follow the same destination — after "Play on Office Screen", Play next
+belongs in that screen's queue — and say so where they are not in a menu
+headed by it ("Shuffle on Office Screen", the detail page's "Play Next, Play
+First and Add to Queue go to Office Screen").
+
+**What the app learns** (`habits/mediaHabits.js`, localStorage
+`media-app.habits`, this browser only). Two things, both from deliberate acts
+only — typing, scrolling and looking at a detail page write nothing:
+
+- *Picks.* Opening or playing a result remembers it (and enough of its row to
+  draw it) against the words in the box. The next search for those words (or
+  while they are still being typed, from three letters; or words that extend
+  them) shows that item in row 1 at once — before any source answers, in the
+  catalog-wide scope — and swaps in the real row in place when it arrives, so
+  nothing shifts under the pointer (a search that settles without the item,
+  say it left the library, drops the placeholder); everything else follows in
+  the order it came. Queue verbs in the ⋯ menus name the screen too ("Add to
+  Queue on Office Screen") when it is not here. Picks fade by half every 30 days; the more often and more lately an
+  item was picked, the higher it sits. Enter picks from the list as shown.
+- *Screens.* Each deliberate play of a film — its ▶, Play on…, Play here, a
+  move of local playback — counts for the screen it went to, and the counts
+  fade like picks. The strongest names the ▶, so one "Play here" does not
+  undo a habit, while a new habit takes over within a few plays. Showing a
+  camera here teaches nothing.
+
+**Play on… only offers what can play it.** A film never lists a speaker or
+headset; a display listed for the house view only (`fleet: true` with no
+`content_control`, e.g. a gym screen whose page has no receiver) is never
+listed at all. A learned screen is not checked for being awake: sending wakes
+it, as a send to the aim always has. The list is ranked — the screen ▶ would
+use first, then the screens this browser uses for that kind of thing, then
+what is on now, then by name — and shows three before **More (k)** (see
+[Long lists](#long-lists)); its send button stays on screen at the bottom of
+the sheet.
+
+**Preview is a look at the film, never a play.** On the info view a neutral
+**Preview** control (film glyph, no amber, no ▶) plays the film muted on this
+device inside the art (`browse/InfoPreview.jsx`). It exists only for
+direct-play video files, through the plain progressive proxy URL; an item that
+would need a transcode gets no Preview control at all. It goes through no
+session, Player, dispatch or `play/log`: no queue or session change, no wake,
+no resume, watched, Carry on, Recent or habit. Every send on the page (PLAY,
+Play here, Play on…, queue verbs) stops it first, and Back stops it. Logs
+`preview.started|stopped {contentId, seconds}` and `preview.failed`.
+
+**The app prepares while you look, and starts at once on PLAY.** About 400 ms
+after the info view opens on a screen destination, the app asks the server to
+warm what it can (`cast/usePrepareStart.js`, `POST api/v1/device/:id/prepare`):
+the queue and the Plex playback decision only. It never starts a transcoder and
+never powers, wakes or commands the screen. The server keeps that decision for
+two minutes against the screen and the item, and PLAY on that screen reuses it:
+the start skips the queue and the decision and only starts the transcoder
+(server log `play.prepared-reused {deviceId, contentId, savedMs}`). On PLAY the
+item reads "Starting on <screen>" immediately, the list stays, and the bar at
+the bottom follows the start — Starting → Playing, or why it did not start
+with Retry and Play here (below).
+
+### After PLAY: one bar, honest states (2026-11-26 addendum)
+
+Eight patterns adopted from JellyBox, all inside the taxonomy above (none lets
+a look reach outside this device):
+
+1. **One bar follows the play.** After PLAY to a screen the handle at the
+   bottom reads **▶ <title> · <screen>** at once: **Starting on <screen>…**
+   (with the wake step, a spinner, Undo and Stop) while it wakes and loads,
+   then **Playing** / **Paused** with pause, next and stop bound to that
+   screen's own session controller — the same one its Remote uses. Tapping the
+   title opens the Remote. The start is the outcome record the tray used to
+   show; the tray now leaves that one record to the bar (and still announces
+   it). This device's own playback keeps its own bar (`shell/MiniPlayer.jsx`);
+   the screen's half is `shell/ScreenHandle.jsx`, its state rules
+   `shell/screenHandleModel.js` (`pickHandlePlay`, `handlePlayView`). Once a
+   screen that had reported goes idle, the start is over and the bar falls
+   back to the screen last steered (STEER.1a).
+2. **Picker states.** Play on… rows read **Asleep** (a tap still sends: waking
+   it is the send), **Waking up…** or **Starting <title>…** with a spinner
+   while a start is in flight there (disabled, its status line says why),
+   **✓ Playing this** (disabled: Start over lives on the info view), else the
+   plain status. The screen ▶ is aimed at shows its volume inline as **− 40 % +**
+   in steps of 5 while it plays — never a slider (`castCopy.pickerRowState`).
+3. **Specific failure, with a way out.** A start that fails says which screen
+   and why — **Office Screen didn't start · The TV did not turn on**, **Office
+   Screen may not have started** (no confirmation), **Office Screen is now
+   playing Bluey** (another session took the screen) — with **Retry**, **Play
+   here** and dismiss, on the same bar (`castCopy.failureReason`).
+4. **Search pending placeholders.** Until the words typed are the words
+   searched (debounce, a stream not yet started), the results list shows
+   skeleton rows — desktop dropdown and phone sheet alike — and never "No
+   results" for words nobody has searched (`useContentCombobox.searchSettled`,
+   `SearchSkeletonRows`).
+5. **Already playing is shown.** An item that is playing or paused on a screen
+   right now reads **On <screen>** — in its search or Browse row's line, on its
+   tile, on its info view — and offers **Pause** (or **Resume**) there and
+   **Open <screen>** (⋯ on rows and tiles, a button on the info view), never a
+   fresh ▶. The info view's PLAY becomes the explicit **Start over on
+   <screen>** (restart there). `fleet/usePlayingOn.js`.
+6. **Only the pressed control spins.** The row ▶, tile disc and info-view PLAY
+   of the item being started spin (and take no second press) while that
+   start is in flight; nothing else on the page waits
+   (`useStartingOn().isStarting`).
+7. **One menu table.** Every item menu — a search or Browse row's ⋯, the ⋯ on a
+   tile, Played earlier or a Now-on card, the info view's **More ⋯**, and Move
+   to… — takes its entries and words from `actions/itemMenuTable.js`, keyed by
+   item kind (leaf, collection, still) × surface (row, tile, detail). The words
+   are **Play Now, Play here, Shuffle, Play Next, Play First, Add to Queue, Play
+   on… / Show on…, Add on…, Show briefly on…, Open detail, Quality…, More**, the
+   household verbs, and Move to…'s **This device**. A row or tile ⋯ shows four
+   of them first, the rest behind its More (see [Long lists](#long-lists)); the
+   info view's More ⋯ is its own surface and is not split again.
+
+**The info view's actions (owner ruling 2026-11-26).** Under the art, facts
+and description, and under the **On <screen> · Playing** status line with
+Pause / Open (item 5, status rather than an action), row 1 is exactly:
+
+- the amber **▶ Play on <dest>** (or **Play here** when ▶ plays here; **Start
+  over on <screen>** when the item is already on that screen), which takes
+  focus when the view was opened with Enter from search, so a second Enter
+  plays;
+- **Play here** (only when ▶ goes to a screen);
+- **Play on…**;
+- **More ⋯**, a menu holding everything else, grouped: the queue (**Shuffle**
+  for a collection, **Play Next / Play First / Add to Queue**, each named "on
+  <screen>" when they go to one, then **Add on…**) · **Show briefly on…** ·
+  **Quality…** (films and episodes) · **Add to / Remove from favourites**,
+  **Mark watched / unwatched** (playable items). Pressing and holding Play
+  Next there still offers **At the very front**.
+
+There is no separate caption saying where the queue verbs go: their own words
+say it. More is a Tab stop after Play on…; Esc closes its menu and returns
+focus to More without leaving the info view. Opening More is a look — a
+running Preview keeps playing until a verb is picked. On a phone ▶ takes its
+own full-width line (normal height) and Play here, Play on… and More share the
+next.
+8. **Space = play/pause the current session**: the aimed screen's while it
+   plays or is paused, else this device's. It never starts anything, and it
+   leaves Space alone in a text field, the search box, and on any control
+   Space activates itself (a button, a menu item) (`shell/useSpaceToggle.js`).
+
+Logs: `screen-handle.play-state` (`status` starting / playing / paused / failed
+/ preempted / ended, with the outcome `phase`), `screen-handle.retry`,
+`screen-handle.play-here`, `picker.volume-step` / `picker.volume-failed`,
+`playing-on.command` / `playing-on.failed` (pause, play, startOver, open),
+`shortcut.space-toggle` / `shortcut.space-toggle-failed`.
+
+### Long lists
+
+One rule for every long list (spec addendum 2026-11-26 (b)): the top few,
+ranked by what this browser actually uses, then one **More (k)** that opens
+the rest in place (a menu opens them in the same dropdown, below a divider).
+What is active, selected or current is always in the top part; a row once
+shown stays while the surface is open; a More that would hide one row shows it
+instead; once opened it stays open until the surface closes. Enter or Space
+on More opens it and moves focus to the first new row. One shared component
+(`lib/ui/TopMore.jsx`, `splitTopMore`), never a per-surface copy.
+
+| Surface | Shown first | Under More |
+|---|---|---|
+| Play on… / Add on… picker, Fling, Move to…, Send elsewhere | 3 screens (Move to… also This device) | the rest; asleep screens and browser tabs fall here first |
+| Destination list (the chip's ▾) | 3 screens and the current one, then This device | the rest |
+| Remote's Switch screen | every screen with something on, plus 3 | the rest |
+| Search results (search box, full-screen search, Devices-page play search) | 8 (habit-ranked), then **Show all N** | the rest of the results |
+| Queue panel | the current item and the next 5 | earlier and later items; opened, the whole queue in play order |
+| Subtitles / Audio | Off, the current track and 3 in the languages chosen last | the other tracks |
+| Item ⋯ menu (search and Browse rows, tiles, Played earlier, Now-on cards) | Play Now (or Continue <part>), Play on… / Show on…, Play Next, Add to Queue — always these | every other verb, with its dividers (`splitItemMenu`) |
+| Played earlier | the 10 most recent | **Show more**, 20 at a time |
+| Routine runs | the 10 most recent | older runs |
+| Devices page | screens that are on | **Off or not heard from (k)** |
+
+Screens rank (`fleet/screenRanking.js`): the screen ▶ would use (aim or
+learned), then habit weight (`habits/mediaHabits.js` `screensFor(kind)`, every
+remembered choice with its faded weight; a screen in several choices sums
+them), then what is on now (the Devices page's order, `liveRank`), then by
+name. Browser tabs rank after every screen and take a top place only when
+used before or chosen. A habit keeps an asleep usual screen on top. Lists are
+kind-filtered: a film never lists a speaker. Track languages are a small
+per-browser memory (`media-app.track-languages`, `shell/trackLanguages.js`,
+written only when a track is chosen). The combobox's "Show all N" is a row of
+its keyboard model: Arrow onto it and Enter opens the rest with the highlight
+on the first new result.
+
+Not collapsed: browse rows (natural order, paged), home rows (capped by the
+server), scope chips, rooms, short fixed menus.
+
+Logs: `list.more-expanded` `{ surface, shown, hidden }` (surface `play-on`,
+`fling`, `move-to`, `send-elsewhere`, `aim`, `peek-switch`, `search`,
+`search-mode`, `devices-play-search`, `queue`, `subtitles`, `audio-tracks`,
+`played-earlier`, `routine-runs`, `devices`, `row-menu`, `item-menu`).
+
+Logs: `item.opened` (a tap that looked),
+`search.returned` (Back to the search), `search.destination-cycled`,
+`play.prepared`, `play.prepare-unavailable`, `preview.*`, `play.sent` (where a ▶ went and
+whether the aim, learning or a one-off choice decided it), `habit.pick-recorded`,
+`habit.screen-recorded`, `habit.results-ranked` (debug).
 
 ## Finding and starting things
 
 - **Collections carry an inline play** (FIND.8b/AC2). A collection result (show,
   season, album, playlist) shows **Play**, or **Continue S2E7** when the
   household has that show under way (an unfinished episode, or the episode
-  after the last finished one). Continue plays that episode at the aim; Play
-  plays the whole collection as a queue. A collection tap still opens it.
-- **Cameras and single photos** (FIND.8b/AC3) are the exception to "a tap plays
-  at the aim": a tap shows them on this device, and the second action reads
+  after the last finished one). Continue plays that episode, Play plays the
+  whole collection as a queue — both where the row's ▶ says (Looking and
+  watching). A collection tap still opens it.
+- **Cameras and single photos** (FIND.8b/AC3) are the one tap that shows
+  something: a tap shows them on this device, and the second action reads
   **Show on…** (instead of Play on…) to send them to another screen.
 - **Starting on…** (PLAY.1a/AC5). While an item's start on a screen is in
   flight (sent, not yet confirmed playing), the item itself reads **Starting
@@ -510,6 +880,102 @@ that origin rides the progress report too, so "started by" and the ledger know.
 - **An id for a source that does not exist** (`plex-main:12345`) settles within
   a second to "No results": the search names the unknown source instead of
   asking every library for the literal text.
+- **A pasted video link** (both search surfaces: the phone's full-screen search and
+  the dock's box). Words holding an http(s) URL, or exactly one 11-character video
+  id, also ask the share router what the link is (`GET /api/v1/share/preview`;
+  a bare id is asked as `https://youtu.be/<id>`), 350 ms after the last keystroke,
+  aborted when the words change. A video it can describe gets ONE row above the
+  results, from the same shared result row: its thumbnail, title, and channel ·
+  length. Its ▶ names a screen (the aimed or learned screen for videos when a
+  share reaches it, else the share default) and plays the link there AS A SHARE
+  (`POST /api/v1/share/link`): the screen shows the share intro, the fetch, the
+  failover to streaming, newest wins. ⋯ lists **Play on <screen>** for every screen
+  a share target names (`GET /api/v1/share/targets` gives each target's household
+  `device`; a screen with no share target is not offered). A tap on the row opens
+  that list (looking, never playing). There is no Play here and no phone: the
+  phone's own share sheet is the way to play a link on the phone. The row says
+  **Sending to Office…**, **Sent to Office** or **Couldn’t play on Office**, and a
+  play teaches the habits store that screen for videos. Ordinary words are
+  unaffected: the server's "no preview" (404, or title, channel and length all
+  null, as an 11-letter word gets) shows nothing extra, and normal search runs
+  alongside. Logs carry the link's host or the bare id, never the link
+  (`search-link`: `search.link.previewed | preview-failed | targets-failed | play |
+  played | play-failed`). Code: `__app_modules/media/media/browser/search/link/`.
+  Details: `__docs/reference/core/share.md` ("Played from Media's search").
+
+## Browse pages: headers and navigation (2026-11-27)
+
+- **Every container page has a header** (`browse/BrowseHeader.jsx`): picture
+  (round for an author or artist, square for an album or book, 2:3 for a show
+  or season), the name, the parent as a linked chip with its picture (a book's
+  author, an album's artist, a season's show), one muted facts line
+  (`browseHeaderModel.headerFacts`: kind, year, content rating, up to three
+  genres, country for people, seasons/episodes, books/albums, a book's length),
+  and the summary clamped to 3 lines on the Mac and 2 on a phone, with **Show
+  more** only when it overflows. On a phone the summary sits below the buttons.
+- **The header's buttons are the info view's row 1** (`browse/ItemActionRow.jsx`,
+  shared with `DetailView`): amber **▶ Play on <dest>**, Play here, Play on…,
+  and More ⋯ from `actions/itemMenuTable.js` (Shuffle and Add to Queue live
+  there). When ▶ itself asks where ("Play on…"), the second Play on… is left out.
+  With a saved spot PLAY names it — **Resume on <dest> · 42:10**, or **Continue
+  S3E7 on <dest>** for a show under way — and **From the start** moves into More
+  (`itemMenuTable.resumeLabel`). Play here shows whenever PLAY goes to a screen,
+  including an item already playing there (PLAY then reads Start over on it).
+  A collection plays whole and replaces the queue (`playContainerAsQueue`).
+- **The page reads its own info** (`GET /api/v1/info/:source/:id`), so a page
+  opened by its address gets the same header. Plex containers carry
+  `contentRating`, `genres` (shows, seasons), `art`, `leafCount` and a show's
+  `seasonCount` (`PlexAdapter.plexContainerFacts`).
+- **A show with one season lists its episodes under the show header** — no
+  "Season 1" tile to open first (`browse.sole-season`).
+- **An author's or artist's page lists by kind**: "Books (14)", "Albums (9)",
+  natural order within each, ten shown then "More (k)" (`TopMoreList`), empty
+  kinds left out.
+- **Breadcrumb**: Home / the trail you took, or for a page opened by its
+  address the content's own parents (`ancestorsOf`). Every part is a link (the
+  current page's goes to its top). It never names the app area you came from
+  ("Devices") and never shows a raw id — "…" until the title arrives.
+- **One tap to the parent** from the info view: the parent chip under the
+  title opens the author, artist or show page.
+- **Focus on arrival**: Back returns to the row you left, scrolled where you
+  left it; otherwise a container page puts focus on its PLAY (unless you are
+  typing).
+- **Eager, without outside effects**: resting the pointer on (or focusing) a
+  container row, a breadcrumb or the parent chip reads that page's first list
+  page and info into the shared resource cache (`browse/prefetchBrowse.js`,
+  GET only, once per 30 s per page); opening it then paints without a skeleton.
+
+- **Watch marks.** Show and season tiles carry a badge with the number of
+  unwatched episodes (✓ when all are watched; a finished film's tile gets ✓);
+  show and season rows add "8 unwatched" / "All watched". The counts are the
+  household's own progress (90 % = watched), not the media server's:
+  `GET /api/v1/content/query/unwatched?ids=…` (`ContentQueryService.unwatchedCounts`,
+  ≤ 40 ids, kept a minute), batched on the page by `browse/unwatchedCounts.js`.
+- **Episode rows on a show or season page** read "E3 · 12 min · 9 min left" /
+  "E3 · 12 min · Watched" — no library name.
+- **A show without a summary** shows its first season's, when that has one.
+- **A one-file book** (its single track is the book itself) shows only its
+  header, no list of itself.
+- **Width**: Browse runs to 1280px on a wide screen, with its rows in two
+  columns from 1200px; header text keeps a ~760px measure.
+- **Kinds are named by library** (`content-catalog/browser/lib/kindLabel.js`,
+  shared by the search rows, result subtitles and the headers): an audiobook
+  library's track is an **Audiobook**, its album a **Book**, its artist an
+  **Author**; a music track is a **Song**; a movie a **Film**; never "Track".
+
+Logs: `browse.header-shown`, `browse.parent-opened`, `browse.crumb-opened`,
+`browse.sole-season`, `browse.summary-expanded`, `browse.prefetched` (debug),
+`list.more-expanded` (`surface: browse-section-<kind>`).
+
+### Playback failure notices on this device
+
+- **One notice per failure.** A newer notice about the same item replaces the
+  older one, and a notice whose "Now playing X" has itself just failed is
+  withdrawn, so the tray never contradicts itself (`playback.notice-replaced`).
+- **A failed item is not tried again from a copy right behind it** in the
+  queue (Retry used to leave the failed copy queued): the session steps past
+  entries for the same item after an error, stall or refused source
+  (`playback.duplicate-skipped`).
 
 ## Visual system
 
@@ -551,9 +1017,10 @@ operable, hidden when the row fits) sit at the heading's right end.
   line carries the most useful fact — "2 h 39 min left · Garage", "Next
   episode", "Recently added", "4 editions". When screens stopped in different places, a Carry on tile shows one short
   line per spot (at most two) instead.
-- Tapping the art or the title is the item's primary action under the one tap
-  rule; there is no per-tile Play bar (a next part is "Continue …" in the ⋯
-  menu).
+- Tapping the art or the title opens the item (a look); the small amber ▶ disc
+  on the art's bottom-right corner is the one deliberate play, named for where
+  it plays ("Play Sonic on Office Screen"). There is no per-tile Play bar (a
+  next part is "Continue …" in the ⋯ menu).
 - ⋯ is a 44 px target on the art's corner: visible on hover/focus with a
   pointer, always visible but muted on touch (`@media (hover: none)`).
 - *Progress*: a 3 px bar along the art's bottom edge in the text colour at 70 %
@@ -577,8 +1044,14 @@ suggestions.", "Couldn't load search results.") and a normal-size secondary
 HTTP code, a server message or "failed to load"; the detail goes to the log
 (`load.failed`, `household.load-failed`). One component and one copy table:
 `shared/LoadErrorLine.jsx` and `shared/loadErrorCopy.js`. A source that merely
-did not answer inside a search keeps its own status line ("Plex did not answer",
-Retry).
+did not answer inside a search is said by scope (`failurePlacement`,
+`combobox/StreamStatusLine.jsx`): a scoped search names its own library at the
+top ("Plex did not answer", Retry); a source the scope does not ask for is
+never mentioned; an everything search gathers its failures into ONE quiet line
+under the results — "Some libraries didn't answer · Retry" (`SourceFailureNote`,
+`search-failure-note`; Retry asks each failed source again) — never a row per
+source. Same in the dock list, the phone search sheet and the Devices-page Play
+search.
 
 **Alignment details.** Tile titles reserve two lines so every meta line in a row
 sits on one baseline; the gear rides the header's right edge whether or not the
@@ -587,19 +1060,31 @@ source by its human name ("Movies & TV", not `plex`) and shows a single Home
 crumb (an extra Back crumb appears only when Back would land somewhere other
 than Home); artwork-less rows show a quiet centred initial.
 
-**One destination, one title.** The header's destination control is the only
-place the aim is shown; Browse lists and Now Playing do not repeat "Playing on
-<name>" (a phone keeps one line inside Now Playing, where the header is out of
-thumb reach). Now Playing carries one title block (title, then the show/album and
-position), shows a video's own poster in the video area until it plays, shows no
-art box when there is no artwork, and lists Shuffle and Repeat once, in the queue
-header. A disabled Add only is a quiet text button; its reason is its tooltip and
-accessible description. Browse rows without artwork lead with a real icon per
+**One destination, one title.** The destination chip (search box; phone search
+launcher and sheet) is the only place the aim is shown; Browse lists and Now Playing do not repeat "Playing on
+<name>" (a phone keeps one aim line inside Now Playing, after the queue, where
+the header is out of thumb reach). **Now Playing is one hero** (ruling
+2026-11-27, `shell/NowPlayingView.jsx`, `shell/nowPlayingModel.js`): the video
+inline (Expand fills the view; Esc shrinks) or the art, the title once, a
+subtitle (show · S1 E3, or artist · album) and where it plays ("on This
+device"); the state word only when it is not simply playing. A video shows its
+own poster until it plays. On a wide screen the queue sits beside the hero; on a
+phone the hero sticks with its transport and the queue scrolls under it. The
+bottom bar never shows on Now Playing (one status). ← / → seek 10 s unless a
+field or a control owns the arrows; Space per the Space rule. Expanded and
+playing, the controls fade after 3 s without a pointer move (held while a bar
+menu is open) and come back on any move, touch or key. Add only appears as
+**Queue what others send** in More ⋯, with its one-line explanation; on this
+device it is unavailable ("This device only plays what you start on it").
+Played earlier is not on this device's Now Playing (Home's Recent lists plays
+per screen); a screen's Remote keeps its own. Browse rows without artwork lead with a real icon per
 source (`browse/sourceIcons.jsx`), never a letter tile, and two source roots that
 read the same are one row.
 
-**Header, scope and house indicator.** The destination control ("Playing on
-<name> ⌄", `cast/CastTargetChip.jsx`) leads the header at every width. Scope
+**Header, scope and house indicator.** The destination is the chip inside the
+search box; on a phone, the search launcher is drawn like that box with the
+same chip and ▾ at its right end (`shell/Dock.jsx`), under the house indicator
+and the gear. Scope
 is one segmented control, the same 44 px height as the search field. The house
 indicator hides at 0, otherwise "N playing" with a small dot at the same height.
 
@@ -790,7 +1275,7 @@ and a **canvas** that shows exactly one view at a time:
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ DOCK  Playing on Mac ⌄  All Video Music Books  [search…]    │
+│ DOCK  All Video Music Books  [search…  ▶ Mac ▾]             │
 │                                   • 2 playing, 1 paused   ⚙ │
 ├──────┬─────────────────────────────────────────────────────┤
 │ NAV  │  CANVAS                                             │
@@ -810,28 +1295,27 @@ and a **canvas** that shows exactly one view at a time:
 - the **search bar** with the scope control (All / Video / Music / Books, a
   text-weight and underline segmented control) — search is always
   one keystroke away (`/` focuses it on a laptop and opens it on a phone),
-  never a destination page; results drop down inline. A row tap plays a
-  playable item at the aim and opens a container in Browse; containers carry a
-  trailing ▶ (play the whole thing) and playable items a trailing ⋯ (**Play**,
-  **Play next**, **Add to queue**, **Play on…**, Open detail, favourite and
-  watched marks),
+  never a destination page; results drop down inline, with what this person
+  picked for these words before first. A row tap opens the item (its detail
+  page, or a container in Browse); every row carries a trailing ▶ that names
+  where it plays (a container's plays the whole thing) and a ⋯ (**Play on
+  Office Screen** / **Play**, **Play here**, **Play next**, **Add to queue**,
+  **Play on…**, Open detail, favourite and watched marks),
 - the **house indicator** — "N playing" (and "M paused"), an at-a-glance
   summary of the house that opens **Devices**; it is hidden when nothing is
   playing or paused, and its words, not the small dot, carry the state,
-- the **destination control** — "Playing on <name> ⌄": where a plain Play goes
-  (this browser's own name, "this device" when it has none, the named screen,
-  or "Kitchen + Living Room"). It absorbs the old cast icon: tapping it opens
-  the cast preferences (preferred devices, move or keep playing here too).
-  Escape closes these preferences and focuses the destination control. Clicking
-  outside closes them while focus follows the click. The same destination line
+- the **destination chip** — "▶ <name>" with its ▾, in the search box (on a
+  phone, at the right end of the search launcher; see Looking and watching):
+  where a plain Play goes (this browser's own name, "this device" when it has
+  none, the named screen, or "Kitchen + Living Room" for a stored aim at
+  several). A tap cycles; the ▾ opens the destination list; Escape closes the
+  list and keeps the choice. The same destination line
   ("Playing on …") opens the one destination picker
   in Search Mode, on Browse and Detail, and on **Now Playing**. A machine name
   ("Browser 4778f429") is never shown: an unnamed browser reads "this device"
   for its owner and "a browser" to everyone else. An
-  aim on a screen has a two-hour inactivity lease; verified matching playback
-  that this browser sent or is steering suspends that lease; stale or unknown
-  receiver state does not. Restoration resolves expiry before first layout so
-  an expired screen never flashes as the active destination. Opening or leaving
+  aim is sticky: nothing expires it, so the destination chosen stays until
+  changed. Opening or leaving
   a screen's **Remote** never changes the aim,
 - the **settings menu** — rename this device, Screens, Routine history, Start
   fresh (itemised and confirmed).
@@ -847,12 +1331,25 @@ Below the canvas, at every width, the shell stacks:
 - the **mini player** — current local item, live progress strip, queue
   position counter, play/pause/next/stop, **Play on a screen** while
   something plays here (a small live picture for video);
-  tapping the title opens Now Playing. Stop retains a ready handle while the
-  queue has items so the queue can be opened or restarted; clear/reset removes
-  the handle once both the current item and queue are empty.
+  tapping the title opens Now Playing. **Stop on the bar clears the item**
+  (ruling 2026-11-27, `shell/handleStop.js`): the spot is saved, the session
+  ends, the bar leaves at once and a reload restores nothing; the tray says
+  "Stopped <title>" with Undo for 5 s (restores it paused). The screen
+  handle's Stop is optimistic: it hides at once, stays hidden while the screen
+  still reports the stopped item, and comes back as "Couldn't stop on
+  <screen>" with Retry if the stop fails. Now Playing's own Stop (More ⋯) keeps
+  the queue.
 
 Local Now Playing and a remote Peek use the same ordered controller frame:
-seek, transport, then queue. Capability differences do not remove controls;
+seek, transport, then queue. The queue is the whole play order: what already
+played folds into one "N played ›" row that opens in place, the current row
+reads **Now**, then the next five and More (k). A row opens the item's info
+view; its ⋯ holds Play Now, Move up / down, Remove from queue and Open detail
+(`actions/itemMenuTable.js` surface `queue`). A queue holding only what plays
+now lists nothing (peek UX, 2026-11-27): its one row, count and Shuffle /
+Repeat / Clear repeated the player above, so `queue-panel` holds just the end
+choice and Played earlier until a second item is queued. "When the queue ends" is one
+compact segmented control under the queue. Capability differences do not remove controls;
 the control stays visible and states the receiver-provided reason it is
 unavailable. Stop retains the queue and Clear remains a separate action.
 
@@ -879,8 +1376,17 @@ where I am", offered at ≥ 10% of a known duration, `cast/flingStart.js`). The
 start rides the snapshot `position`, which both destinations already honour —
 no new wire field.
 
+A Remote names its screen once, in the header (name, then room); the hero's
+state line is the state alone ("Playing", "Paused"), and Played earlier reads
+titles, never ids (`householdModel.readableTitle`: a row whose title is its own
+id reads as its show or album, else "Untitled <kind>"). Hidden screen-reader
+text (`.media-sr-only`) is `user-select: none`, so a copy of the page carries
+only what is on screen.
+
 Aim labels always read the one persisted global aim, including while a person
-is steering a different screen in Peek. A busy origin is shown only when a
+is steering a different screen in Peek. A Remote shows the aim label only when
+the aim is somewhere other than the screen it steers: aimed at that screen it
+would repeat the header, and its busy note would repeat the Started by line. A busy origin is shown only when a
 fresh receiver snapshot carries explicit `meta.origin` provenance: either a
 known `{ kind: 'device', id }` belonging to a different client/device, or a
 named `{ kind: 'routine', name }`. The current browser client and configured
@@ -911,25 +1417,23 @@ shared row:
 └────────────────────────────────────────┘
 ```
 
-Search Mode resets scope to catalog-wide ("All") on every open, autofocuses
+Search Mode resets scope to catalog-wide ("All") on every open (except the
+return from an info view it opened: `keepScope`), autofocuses
 the input, and reuses `useContentCombobox` (the same search state/transport
 machine `MediaContentSearch` uses) but renders its own plain results list
 rather than mounting the Mantine `Combobox` popover, which doesn't fit a
 full-screen surface. It mounts `ScopeChips` and `DestinationLine` unchanged —
 the same components the desktop dock and Now Playing use — so "where does a
 tap go" reads identically everywhere. A row tap dispatches through the same
-`useContentDispatch` path as the desktop search bar. Ordinary Play, explicit
-container playback and existing queue actions retain the search surface,
-query and narrowing; leaf Play deliberately avoids the combobox's selecting
-close transition. Container/detail navigation closes search and replaces its
-history marker. Browser Back or explicit close consumes the one marker pushed
+`useContentDispatch` path as the desktop search bar: it opens the item, so it
+closes search and replaces its history marker. A row's ▶, explicit container
+playback and queue actions retain the search surface, query and narrowing. Browser Back or explicit close consumes the one marker pushed
 on open, so repeated playback actions do not add extra Back presses. The
 **Play on…** (send one item to a screen other than the aim) is in every
-result's ⋯ menu; with an idle screen the tile tap itself sends it (three taps:
-⋯, Play on…, the screen), and the outcome row names where it went with Undo.
-A plain play has no session to move, so no Move option is shown; a screen that
-is busy shows its warning and waits for the confirm button, as do Move
-(hand-off) and several screens. The house indicator stays in the phone dock beside the
+result's ⋯ menu; the tap on a screen sends it (three taps: ⋯, Play on…, the
+screen), and the outcome row names where it went with Undo. A screen that is
+busy asks "Replace …?" in its own row first; several screens take a confirm
+button. The house indicator stays in the phone dock beside the
 launcher; the Devices tab carries the playing-count badge as well. The phone's
 bottom tab bar also carries **Search** (it opens this same Search Mode), so
 the one-handed reach to search, play/pause and the aim does not depend on the
@@ -943,6 +1447,31 @@ source failures. Pending, partial, failed and widened states therefore use the
 same wording and ordering on the dock, Search Mode and destination picker: a
 named source failure and its Retry action appear before any wider result claim,
 and a settled empty result cannot still present as loading.
+
+A scope the person picked is honoured (2026-11-27). When it settles empty the
+search stays in that scope: the list reads "Nothing for “words” in ‹scope›"
+with one action, **Search everything** (a row of the dock's keyboard model:
+Arrow onto it or just press Enter; a button in Search Mode). Only that action
+widens; the widened list then carries the "Not in ‹scope› — From everything"
+line. A source that errored is still retried in the scope first. Logs:
+`search.scope-empty {scopeKey}` and `search.widened-by-user {scopeKey, via}`.
+The combobox's `widenOnEmpty: 'offer'` does this; the music picker behind a
+slideshow keeps `'auto'` (a scope the app chose, widened on its own).
+
+The empty box (owner ruling 2026-11-27): focused and empty, the dock list and
+the phone sheet show **Continue** (up to 4 unfinished items, most recently
+played first, from the same `household/carry-on` read Home uses, shown from its
+cache with no spinner) and **Recent searches** (the last 5 distinct words, each
+with its scope tag, "nephi · Scripture"). Continue rows are ordinary result rows
+(select opens the info view, ▶ plays to the destination). A recent search
+refills the box and reruns it in its scope; × forgets one, Clear forgets all.
+Words are remembered (localStorage `media-app.recent-searches`, cap 20, one per
+words case-insensitively, newest scope wins) only when a result was opened or
+played. Both are rows of the keyboard model (↓ in, Enter picks); typing
+replaces them; with both empty the quiet placeholder stays. Code:
+`search/recentSearches.js`, `search/useSearchRecents.js`, the combobox `idle`
+prop. Logs: `search.recents-shown {continue, searches}`,
+`search.recent-picked {kind}`.
 
 At tablet-up widths the dock shows the persistent search bar (with inline
 scope chips), the aim line and the house indicator. On a laptop the aim label,
@@ -1007,7 +1536,7 @@ informational and need no input. Journeys: `screen-tv-input.runtime.test.mjs`.
 |---|---|---|
 | **Home** | The start page: Resume, Playing now on other screens, this screen's suggestions (Favourites, Carry on, Usually (here) at this time, New) and the household's Recent — see [The start page](#the-start-page-and-the-households-memory). | Default; nav; breadcrumb. |
 | **Browse** | Hierarchical catalog listing with artwork or a recognisable placeholder, kind labels, natural part ordering, and a breadcrumb containing every parent. Long collections page automatically as the end approaches; there is no separate load-more hunt. Pages are 50 titles: `GET /api/v1/list/...?take=50&skip=N` returns `{ items, total }`, and for Plex path containers (e.g. `library/sections/6/all`) the page is fetched from Plex itself (`X-Plex-Container-Start/Size`), so a 2,800-title library opens in ~0.3 s instead of sending every title. Each history entry owns `{ path, scrollTop, focusedId, loadedCount }`, captured before drilling into a container or opening Detail through either Details or More → Open detail. Back re-fetches `loadedCount` rows in one request (capped at 1,000) so a row the person had scrolled to exists again, then restores the exact prior collection viewport and triggering row focus. `loadedCount` is a viewport snapshot like `scrollTop`: re-selecting the Browse area ignores it when matching the original root entry. A specific container adds Play / Shuffle / Add at the top and names the current destination. | Nav; container rows; container taps in search. |
-| **Detail** | One item: artwork, what it is and how long ("Movie · 1 hr 56 min", "TV Show · 12 episodes"), description (the source's summary when it has no description), how far each screen has got, full action row (Play Now / Play Next / Play First / Add / Cast), favourite and watched marks. | Browse rows; search results; any item's Details. |
+| **Detail** | One item: artwork, what it is and how long ("Movie · 1 hr 56 min", "TV Show · 12 episodes"), description (the source's summary when it has no description), how far each screen has got, one primary Play that names where it plays ("Play on Office Screen" / "Play here"), Play here (when it goes elsewhere) and Play on…, then **More ⋯** with the queue verbs named for their screen, Add on…, Show briefly on…, Quality…, favourite and watched marks. Opening it never plays. | A tap on any row or tile; ⋯ Open detail. |
 | **Now Playing** | Full local transport: seek bar, prev/play-pause/next/stop, volume, the queue panel, the tappable aim line, and the same session controls as a screen's Remote. Hosts the visual output of the player. | The handle; Escape/Back returns (the Back button names where it goes, e.g. "Home" with a back chevron). |
 | **Fleet** | Configured devices and named browser screens, live and sorted with playing first. Each card offers **Remote**, **Play…**, inline **Pause**/**Stop** while active, and a truthful unavailable **Move here** until safe native adoption exists. Silent browser rows become uncertain after two minutes. Rows also carry start status, Started by, Add only, notes and "(was …)"; the view offers Pause all / Stop all / Resume all (see "The house view"). | Nav; fleet indicator. |
 | **Screens** | Screen admin: add, name and room, merge/unmerge, retire after the routines are shown, restore; "Not seen lately". | Devices → Screens; Settings. |
@@ -1211,13 +1740,13 @@ channel through `usePlaybackPosition`.
 
 ## Code & Doc Pointers
 
-- App entry: `frontend/src/Apps/MediaApp.jsx` (route `/media` in
-  `frontend/src/main.jsx`)
-- Modules: `frontend/src/modules/Media/` — `shell/` (dock, nav, canvas,
+- App entry: `__app_modules/media/media/browser/MediaApp.jsx` (route `/media`)
+- Modules: `__app_modules/media/media/browser/` — `shell/` (dock, nav, canvas,
   views), `session/` (local session), `fleet/`, `peek/`, `cast/`, `search/`,
   `browse/`, `externalControl/`, `logging/`, `house/` (house view rows,
   house-wide actions, screen admin, routine history; events `house.*`),
-  `identity/` (browser identity, registry naming, first use)
+  `identity/` (browser identity, registry naming, first use), `habits/`
+  (what this browser learned, where a ▶ goes — "Looking and watching")
 - Requirements: [`media-app-requirements.md`](./media-app-requirements.md)
 - Contracts: [`media-app-technical.md`](./media-app-technical.md)
 - Search scopes: [`search-scopes.md`](./search-scopes.md)

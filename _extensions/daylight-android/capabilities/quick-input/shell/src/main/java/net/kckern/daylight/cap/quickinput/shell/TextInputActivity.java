@@ -1,10 +1,15 @@
 package net.kckern.daylight.cap.quickinput.shell;
 
+import net.kckern.daylight.shellkit.AdaptiveSheet;
+import net.kckern.daylight.shellkit.DaylightTheme;
+import net.kckern.daylight.shellkit.DaylightTheme.Radius;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
+import net.kckern.daylight.shellkit.DaylightTheme.Type;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Build;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -33,12 +38,15 @@ public class TextInputActivity extends Activity {
     });
 
     private final CaptureScopeWait bindingWait = new CaptureScopeWait();
+    private TextView checkingLine;
     private final DraftDiscard confirmation = new DraftDiscard();
     private AlertDialog discardDialog;
     private CaptureDraftStore store;
     private TextDraftWriter writer;
     private Bundle deferredState;
     private boolean completed;
+    /** The saved line is up (CaptureUi.saved): it closes the screen itself. */
+    private boolean holdingOutcome;
     private boolean loading;
     private boolean busy;
     private boolean finishingDraft;
@@ -50,18 +58,29 @@ public class TextInputActivity extends Activity {
     private TextView cancel;
     private TextView send;
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(DaylightTheme.wrap(base));
+    }
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // The screen's own heading names it; the dialog's title would say it a second time.
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        net.kckern.daylight.shellkit.UiTelemetry.install(this);
         setFinishOnTouchOutside(false);
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         owner = getIntent().getStringExtra(CaptureScope.EXTRA);
-        if (savedInstanceState != null && CaptureScope.valid(owner) && CaptureScope.current() == null) {
-            deferredState = savedInstanceState;
-            TextView checking = new TextView(this);
-            checking.setText(CaptureScopeWait.CHECKING);
+        if (CaptureScope.valid(owner) && CaptureScope.current() == null) {
+            // Recreated, or opened from a shortcut while Daylight cold-starts: wait for the
+            // account to be confirmed (onResume). A fresh launch defers an empty state.
+            deferredState = savedInstanceState != null ? savedInstanceState : new Bundle();
+            TextView checking = CaptureUi.checking(this, net.kckern.daylight.api.PayloadPort.named(MemoFiles.PORT).ready()
+                    ? CaptureScopeWait.CHECKING : net.kckern.daylight.shellkit.PayloadReady.STARTING);
+            checkingLine = checking;
             setContentView(checking);
+            present();
         } else {
             open(getIntent(), savedInstanceState);
         }
@@ -71,11 +90,7 @@ public class TextInputActivity extends Activity {
         super.onResume();
         if (isFinishing()) return;
         if (deferredState != null) {
-            bindingWait.await(this, owner, () -> {
-                Bundle selected = deferredState;
-                deferredState = null;
-                open(getIntent(), selected);
-            }, this::bindingUnavailable);
+            awaitRestore();
         } else if (!CaptureScope.currentIs(owner)) {
             bindingUnavailable();
         }
@@ -86,8 +101,18 @@ public class TextInputActivity extends Activity {
         super.onPause();
     }
 
+    /** A recreated text screen waits for its account; when it runs out the draft is held, with Try again (audit). */
+    private void awaitRestore() {
+        if (checkingLine != null && checkingLine.getParent() == null) setContentView(checkingLine);
+        bindingWait.await(this, owner, () -> {
+            Bundle selected = deferredState;
+            deferredState = null;
+            open(getIntent(), selected == null || selected.isEmpty() ? null : selected);
+        }, () -> bindingWait.hold(this, "Your text", this::awaitRestore), checkingLine);
+    }
+
     private void bindingUnavailable() {
-        say(CaptureScopeWait.UNAVAILABLE);
+        say(bindingWait.why());
         finish();
     }
 
@@ -155,7 +180,6 @@ public class TextInputActivity extends Activity {
         setTitle(label);
         build();
         setBusy(true);
-        getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         String restoredId = state == null ? null : state.getString("draft");
         String restoredBody = state == null ? null : state.getString("text");
         TextDraft.Snapshot saved = restoredBody == null ? null
@@ -204,12 +228,12 @@ public class TextInputActivity extends Activity {
     private void build() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = CaptureUi.dp(this, 20);
-        layout.setPadding(pad, pad, pad, pad / 2);
-        layout.setBackgroundColor(CaptureUi.PAPER);
+        int side = CaptureUi.dp(this, WindowClass.of(this).marginDp());
+        layout.setPadding(side, CaptureUi.dp(this, Space.XL), side, CaptureUi.dp(this, Space.S));
+        DaylightTheme t = DaylightTheme.of(this);
 
-        TextView heading = CaptureUi.text(this, label, 22, CaptureUi.INK, true);
-        heading.setAccessibilityHeading(true);
+        TextView heading = CaptureUi.text(this, label, Type.HEADLINE, t.ink, true);
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true); // API 28; the phone floor is 26
         layout.addView(heading);
 
         field = new EditText(this);
@@ -220,18 +244,17 @@ public class TextInputActivity extends Activity {
         field.setMaxLines(10);
         field.setGravity(Gravity.TOP | Gravity.START);
         field.setHint("Type here");
-        field.setTextSize(17);
-        field.setTextColor(CaptureUi.INK);
-        field.setBackground(CaptureUi.round(this, Color.WHITE, 16));
-        field.setPadding(CaptureUi.dp(this, 16), CaptureUi.dp(this, 14), CaptureUi.dp(this, 16), CaptureUi.dp(this, 14));
+        t.style(field, Type.BODY, t.ink, false);
+        field.setHintTextColor(t.inkMuted);
+        field.setBackground(t.round(t.surface, Radius.MEDIUM));
+        field.setPadding(CaptureUi.dp(this, Space.L), CaptureUi.dp(this, Space.M), CaptureUi.dp(this, Space.L), CaptureUi.dp(this, Space.M));
         // The intake's limit, held as the text is typed: what does not fit is not taken.
         field.setFilters(new InputFilter[] { (source, start, end, into, dstart, dend) -> {
             int kept = TextDraft.utf8Length(into, 0, dstart) + TextDraft.utf8Length(into, dend, into.length());
             int take = TextDraft.accepted(kept, source, start, end, TextDraft.MAX_BYTES);
             return take == end - start ? null : source.subSequence(start, start + take);
         } });
-        counter = CaptureUi.text(this, "", 12, CaptureUi.INK, false);
-        counter.setAlpha(0.6f);
+        counter = CaptureUi.text(this, "", Type.CAPTION, t.inkMuted, false);
         field.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
@@ -241,21 +264,34 @@ public class TextInputActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fieldParams.topMargin = CaptureUi.dp(this, 12);
+        fieldParams.topMargin = CaptureUi.dp(this, Space.M);
         layout.addView(field, fieldParams);
+        counter.setPadding(0, CaptureUi.dp(this, Space.XS), 0, 0);
         layout.addView(counter);
 
-        // One big button for the point of the screen. Back keeps the draft; Discard is a quiet link.
-        send = CaptureUi.pill(this, "Send", true);
+        // The point of the screen: one full-width filled Send at the bottom of the sheet (D10).
+        // Back keeps the draft; Discard is a quiet link under it. The sheet is as tall as its
+        // content, so Send sits under the field (no spacer pushing it to the window's bottom).
+        send = CaptureUi.primary(this, "Send");
         send.setOnClickListener(v -> send());
         LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sendParams.topMargin = CaptureUi.dp(this, 12);
+        sendParams.topMargin = CaptureUi.dp(this, Space.L);
         layout.addView(send, sendParams);
         cancel = CaptureUi.link(this, "Discard draft");
         cancel.setOnClickListener(v -> confirmDiscard());
         layout.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(layout);
+        present();
         field.requestFocus();
+    }
+
+    /**
+     * The text screen's window in its window class's form (shell-kit AdaptiveSheet): a bottom
+     * sheet over the keyboard on a phone, a centred dialog on a wide screen, on the page color
+     * (the field is the surface on it).
+     */
+    private void present() {
+        AdaptiveSheet.presentActivity(this, DaylightTheme.of(this).background, false);
     }
 
     private void reportWriteFailure(IOException error) {
@@ -286,7 +322,10 @@ public class TextInputActivity extends Activity {
             selectedStore.writeText(selected.id, new String(body, StandardCharsets.UTF_8));
             if (!selectedStore.sendForCurrentOwner(selected.id)) throw new IOException("Draft cannot be sent");
             CaptureFiles.tellPayload(this);
-        }, () -> CaptureUi.sent(this), "Could not queue the draft. Check it and try again.");
+        }, () -> {
+            holdingOutcome = true;
+            CaptureUi.saved(this, selected.id, selectedOwner, this::finish);
+        }, "Could not queue the draft. Check it and try again.");
     }
 
     private void confirmDiscard() {
@@ -298,7 +337,7 @@ public class TextInputActivity extends Activity {
         invalidateDiscard();
         TextDraftWriter selected = writer;
         DraftDiscard.Request requested = confirmation.ask(selected.id);
-        discardDialog = new AlertDialog.Builder(this)
+        discardDialog = new AlertDialog.Builder(this, DaylightTheme.alert())
                 .setTitle("Discard this text draft?")
                 .setNegativeButton("Keep draft", null)
                 .setPositiveButton("Discard draft", (dialog, which) -> {
@@ -341,7 +380,7 @@ public class TextInputActivity extends Activity {
             }
             completed = true;
             if (onComplete != null) onComplete.run();
-            finish();
+            if (!holdingOutcome) finish();
         }));
     }
 

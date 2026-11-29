@@ -16,7 +16,7 @@ const makeRouter = (store) => {
   };
   const registry = { get: () => null, adapters: { get: () => null } };
   const contentCatalog = new RegistryContentCatalogGateway({ registry });
-  const logger = { info: vi.fn(), warn: vi.fn() };
+  const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   lastLogger = logger;
   const recordPlaybackProgress = new RecordPlaybackProgress({
     contentCatalog,
@@ -66,7 +66,7 @@ describe('POST /play/log user delegation', () => {
     await request(makeRouter(store)).post('/api/v1/play/log')
       .send({ type: 'plex', assetId: 'plex:100', percent: 92, seconds: 480, userId: 'u', practice: { sittingId: 's', goodFaith } });
     expect(store.prepareCredit.mock.calls[0][0].practice.goodFaith).toEqual(goodFaith);
-    const logged = lastLogger.info.mock.calls.find(([e]) => e === 'play.log.request_received')[1];
+    const logged = lastLogger.debug.mock.calls.find(([e]) => e === 'play.log.request_received')[1];
     expect(logged.body.practice.goodFaith).toEqual({ notes: 1 });
   });
 });

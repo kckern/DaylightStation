@@ -11,12 +11,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,7 +19,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.Window;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Chronometer;
 import android.widget.LinearLayout;
@@ -33,6 +26,13 @@ import android.widget.ImageButton;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import net.kckern.daylight.shellkit.AdaptiveSheet;
+import net.kckern.daylight.shellkit.Buttons;
+import net.kckern.daylight.shellkit.DaylightTheme;
+import net.kckern.daylight.shellkit.DaylightTheme.Type;
+import net.kckern.daylight.shellkit.Space;
+import net.kckern.daylight.shellkit.WindowClass;
 
 import java.io.IOException;
 
@@ -43,7 +43,7 @@ public class RecordActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 1;
     private static final String PREFS = "daylight_memo";
     private static final String ASKED_NOTIFICATIONS = "asked_notifications";
-    static final String NOTIFICATIONS_OFF = "Notifications are off for Daylight. "
+    static final String NOTIFICATIONS_OFF = "Notifications are off for this app. "
             + "You can send or cancel this recording here.";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -56,6 +56,7 @@ public class RecordActivity extends Activity {
     private TextView status;
     private TextView hint;
     private Chronometer clock;
+    private DaylightTheme t;
     /** The one big control: record when idle, send while recording or with a saved draft. */
     private RecordButton stop;
     private TextView resume;
@@ -75,10 +76,16 @@ public class RecordActivity extends Activity {
     private boolean waitingForMic;
     private boolean beginOnResume;
     private boolean resumed;
+    /** Set while a recreated screen waits for Daylight to confirm its account. */
+    private Bundle deferredState;
+    private TextView checkingLine;
+    private final CaptureScopeWait bindingWait = new CaptureScopeWait();
     private boolean requested;
     private boolean seenRecording;
     private boolean sending;
     private boolean completed;
+    /** The saved line is up (CaptureUi.saved): it closes the screen itself. */
+    private boolean holdingOutcome;
     private final Runnable watch = this::refresh;
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -87,17 +94,38 @@ public class RecordActivity extends Activity {
         }
     };
 
+    @Override protected void attachBaseContext(Context base) {
+        super.attachBaseContext(DaylightTheme.wrap(base));
+    }
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        net.kckern.daylight.shellkit.UiTelemetry.install(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setFinishOnTouchOutside(false);
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         owner = getIntent().getStringExtra(CaptureScope.EXTRA);
+        if (CaptureScope.valid(owner) && CaptureScope.current() == null) {
+            // Daylight has not confirmed the account yet: recreated after Android stopped the
+            // app (the recording is on disk), or a shortcut tapped while the app cold-starts.
+            // Wait for it to start and confirm the account (onResume), then open. A fresh
+            // launch defers an empty state, which begin() is handed back as none.
+            deferredState = savedInstanceState != null ? savedInstanceState : new Bundle();
+            checkingLine = CaptureUi.checking(this, net.kckern.daylight.shellkit.PayloadReady.STARTING);
+            setContentView(checkingLine);
+            present();
+            return;
+        }
         if (!CaptureScope.currentIs(owner)) {
             say(CaptureScopeWait.UNAVAILABLE);
             finish();
             return;
         }
+        begin(savedInstanceState);
+    }
+
+    /** The screen proper, once the capture's account is confirmed. */
+    private void begin(Bundle savedInstanceState) {
         store = new CaptureDraftStore(getFilesDir(), owner);
         registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         receiverRegistered = true;
@@ -112,6 +140,7 @@ public class RecordActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        if (deferredState != null) { state.putAll(deferredState); return; }
         state.putBoolean("asking", asking);
         state.putBoolean("mic", waitingForMic);
         state.putBoolean("begin", beginOnResume);
@@ -176,7 +205,27 @@ public class RecordActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (isFinishing() || closeIfOwnerChanged()) return;
+        if (isFinishing()) return;
+        if (deferredState != null) {
+            awaitRestore();
+            return;
+        }
+        if (closeIfOwnerChanged()) return;
+        onResumeReady();
+    }
+
+    /** A recreated recorder waits for its account; when it runs out the draft is held, with Try again (audit). */
+    private void awaitRestore() {
+        if (checkingLine != null && checkingLine.getParent() == null) setContentView(checkingLine);
+        bindingWait.await(this, owner, () -> {
+            Bundle restored = deferredState;
+            deferredState = null;
+            begin(restored == null || restored.isEmpty() ? null : restored);
+            if (!isFinishing()) onResumeReady();
+        }, () -> bindingWait.hold(this, "Your recording", this::awaitRestore), checkingLine);
+    }
+
+    private void onResumeReady() {
         resumed = true;
         if (beginOnResume) {
             beginOnResume = false;
@@ -186,6 +235,7 @@ public class RecordActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        bindingWait.cancel();
         resumed = false;
         if (!asking) pauseCapture();
         stopPlayback();
@@ -350,8 +400,11 @@ public class RecordActivity extends Activity {
         if (draft != null && sending) {
             try {
                 if (store.get(draft.id) == null) {
-                    CaptureUi.sent(this);
-                    finish();
+                    if (!holdingOutcome) {
+                        holdingOutcome = true;
+                        completed = true;
+                        CaptureUi.saved(this, draft.id, owner, this::finish);
+                    }
                     return;
                 }
             } catch (IOException e) {
@@ -416,9 +469,11 @@ public class RecordActivity extends Activity {
             }
             if (store.sendForCurrentOwner(draft.id)) {
                 CaptureFiles.tellPayload(this);
-                CaptureUi.sent(this);
                 completed = true;
-                finish();
+                holdingOutcome = true;
+                CaptureUi.saved(this, draft.id, owner, this::finish);
+                sending = false;
+                return;
             }
         } catch (IOException | RuntimeException failure) {
             say("Could not queue memo. Check the draft and try again.");
@@ -452,7 +507,7 @@ public class RecordActivity extends Activity {
         invalidateDiscard();
         DraftDiscard.Request selected = confirmation.ask(draft.id);
         pauseCapture();
-        discardDialog = new AlertDialog.Builder(this)
+        discardDialog = new AlertDialog.Builder(this, DaylightTheme.alert())
                 .setTitle("Discard this recording?")
                 .setMessage("The audio will be lost.")
                 .setNegativeButton("Keep draft", null)
@@ -503,42 +558,39 @@ public class RecordActivity extends Activity {
     }
 
     private void build() {
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        int surface = dark ? 0xff172521 : 0xfffbfdfb;
-        int ink = dark ? 0xffedf7f1 : 0xff142c24;
-        int secondary = dark ? 0xffb5ccc0 : 0xff49655a;
-        int control = dark ? 0xff2b4038 : 0xffe7efea;
-        int accent = dark ? 0xff4fc99a : 0xff125b47;
+        // The theme follows dark mode (and a device's theme.mode) by itself.
+        t = DaylightTheme.of(this);
+        int ink = t.ink;
+        int secondary = t.inkMuted;
+        int control = t.surfaceVariant;
+        int accent = t.primary;
+        int side = dp(WindowClass.of(this).marginDp());
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
-        layout.setPadding(dp(24), dp(18), dp(24), dp(24));
-        layout.setBackground(rounded(surface, 24));
+        layout.setPadding(side, dp(Space.L), side, dp(Space.XL));
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text(destinationLabel, 22, ink);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView title = t.text(this, destinationLabel, Type.HEADLINE, ink, true);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         ImageButton close = new ImageButton(this);
         close.setImageResource(R.drawable.ic_memo_close);
         close.setImageTintList(ColorStateList.valueOf(ink));
-        close.setBackground(buttonBackground(control, 24));
+        close.setBackground(t.pressable(DaylightTheme.round(control, dp(Buttons.TEXT_DP / 2))));
         close.setContentDescription("Close recorder, keeping the draft");
         close.setOnClickListener(v -> onBackPressed());
-        header.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        header.addView(close, new LinearLayout.LayoutParams(dp(Buttons.TEXT_DP), dp(Buttons.TEXT_DP)));
         layout.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         // The point of the screen: how long, how loud, and one button.
         clock = new Chronometer(this);
-        clock.setTextSize(44);
-        clock.setTextColor(ink);
-        clock.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.style(clock, Type.NUMERAL, ink, false);
         clock.setFontFeatureSettings("tnum");
         clock.setGravity(Gravity.CENTER);
-        clock.setPadding(0, dp(16), 0, 0);
+        clock.setPadding(0, dp(Space.L), 0, 0);
         layout.addView(clock);
 
         wave = new WaveView(this, accent);
@@ -548,21 +600,22 @@ public class RecordActivity extends Activity {
         stop.setEnabled(false);
         stop.setOnClickListener(v -> primary());
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-2, -2);
-        buttonParams.topMargin = dp(8);
+        buttonParams.topMargin = dp(Space.S);
         layout.addView(stop, buttonParams);
 
-        status = text("Preparing recorder…", 15, secondary);
+        status = t.text(this, "Preparing recorder…", Type.BODY, secondary, false);
         status.setGravity(Gravity.CENTER);
-        status.setPadding(0, dp(6), 0, 0);
+        status.setPadding(0, dp(Space.S), 0, 0);
         layout.addView(status);
 
-        hint = text("", 14, secondary);
+        hint = t.text(this, "", Type.LABEL, secondary, false);
         hint.setGravity(Gravity.CENTER);
         layout.addView(hint);
 
         // Only with a saved draft, and small: listening back, and throwing it away.
         LinearLayout links = new LinearLayout(this);
         links.setGravity(Gravity.CENTER);
+        links.setPadding(0, dp(Space.S), 0, 0);
         resume = CaptureUi.link(this, "Listen first");
         resume.setTextColor(accent);
         resume.setOnClickListener(v -> review());
@@ -574,16 +627,17 @@ public class RecordActivity extends Activity {
         layout.addView(links, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setClipToOutline(true);
-        scroll.setBackground(rounded(surface, 24));
         scroll.addView(layout);
         setContentView(scroll);
-        Window window = getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.setDimAmount(0.45f);
-        int available = getResources().getConfiguration().screenWidthDp;
-        window.setLayout(dp(Math.min(440, available - 32)), WindowManager.LayoutParams.WRAP_CONTENT);
+        present();
+    }
+
+    /**
+     * The recorder's window in its window class's form (shell-kit AdaptiveSheet): a bottom
+     * sheet on a phone and a MEDIUM window, a centred dialog wider. On the surface color.
+     */
+    private void present() {
+        AdaptiveSheet.presentActivity(this, DaylightTheme.of(this).surface, false);
     }
 
     /** The big button: send what is being recorded or saved, or start a recording. */
@@ -591,24 +645,6 @@ public class RecordActivity extends Activity {
         if (active() || (draft != null && draft.hasContent())) send(); else start();
     }
 
-    private TextView text(String value, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        return view;
-    }
-
-    private GradientDrawable rounded(int color, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(dp(radius));
-        return shape;
-    }
-
-    private RippleDrawable buttonBackground(int color, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(0x24889990), rounded(color, radius), null);
-    }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);

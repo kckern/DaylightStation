@@ -129,7 +129,10 @@ history, the median session stops writing 28 seconds in, and most stop within a
 minute. So a session the meter missed is reported as a gap with a known
 beginning and an unknown duration. The device log filename is persisted as
 reconciliation evidence, so the same missed session alarms once rather than on
-every backend restart. Unseen time is surfaced, never invented.
+every backend restart. Unseen time is surfaced, never invented. This comparison
+reads the logs over ADB, so it runs in the background once the trackers have
+started, with every device read in parallel: an unreachable kiosk costs tens of
+seconds of ADB timeouts and must not hold backend startup.
 
 ## Attribution
 
@@ -192,6 +195,20 @@ useful thing to say is the one still true.
 At zero the game is stopped and the screen returns to its kiosk. A stop that
 fails does not settle the session, because the game is still running and
 recording it as finished would stop the meter while a child keeps playing.
+
+### Market-priced time
+
+The household market (`__docs/reference/economy/market.md`) is the grants port
+the backend wires (`grants: economyApi.market.arcadeGrants`). It answers first;
+a session it has no answer for (market not live, or `market.arcade.unpaid:
+allow`) falls back to the arcade's own grant ledger. A grant carries its own
+warning rungs (`ladderMs`, from `market.metered.warnings`), so the spoken and
+on-film warnings follow the market's config. After a blind spot every rung at
+or above the one announced counts as said, so "twenty seconds" is never
+followed by "one minute". When a session ends the port is told
+(`sessionEnded`): a game switch keeps the paid sitting, an expiry closes it.
+The browser emulator meters its own market grant (`meter: self`), so the
+arcade enforcer never tries to stop it.
 
 ## The countdown overlay
 

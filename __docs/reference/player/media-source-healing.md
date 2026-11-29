@@ -63,6 +63,13 @@ Every other 404 passes through unchanged. `ProxyService` gained the generic
 A genuinely deleted file now also answers 503. Telling the two apart is the
 check endpoint's job, and it answers `missing`.
 
+The stream mint (`GET /api/v1/proxy/plex/stream/:ratingKey`) follows the same rule:
+when Plex could not be asked about the item (its metadata fetch failed, reason
+`transient`) it answers **503** with `retry-after: 10` and `{reason: 'transient',
+retryable: true}`, not 404, so a player or the phone's downloader retries instead of
+calling the track gone. A real miss (`metadata-missing`, `non-playable-type`, …) is
+still 404.
+
 ### 2. Backend — `POST /api/v1/media-source/check`
 
 | Piece | File |
@@ -82,8 +89,18 @@ Response: `{ state, contentId, unreadableSince?, unreadableMs?, steps[] }`, wher
 |---|---|---|
 | `readable` | Plex reports every part accessible | reload (resume after a wait) |
 | `unreadable` | the file exists but Plex cannot open it | wait and poll |
-| `missing` | Plex reports the file does not exist | ordinary recovery ladder |
+| `missing` | Plex reports the file does not exist. The healer asks Plex to rescan the folder above the file's folder (a partial scan, once per folder per 10 min), so a file renamed or moved outside Plex is found again | ordinary recovery ladder |
 | `unknown` | not a Plex item, a container (`reason: 'not-a-leaf'`), or Plex itself did not answer | ladder, or keep waiting if already waiting (a screen also keeps waiting on a confirmed refusal) |
+
+**Missing files and renames.** The NAS mount gives Plex no change events, so a
+folder renamed outside Plex leaves Plex holding the old path: every play
+answers 404 and `checkFiles` says `exists: false`. On 2026-11-27 an audiobook
+rename that dropped `?` and `:` from folder names left 270 tracks this way. A
+`missing` answer now runs the `plex-rescan` step
+(`PlexSourceProbe.rescanFolder` → `GET /library/sections/:id/refresh?path=`,
+logged `media.source.heal.rescan-requested`); Plex keeps the item's rating key
+and progress when it finds the renamed file. The play that found it still
+fails; the next one works.
 
 **Episodes.** The first `unreadable` answer opens an episode for that file. The
 host rung runs at most once every `hostHealCooldownMs` (20s) per file. The push
@@ -159,7 +176,7 @@ the part probe below, exist for that case.
 | `resume` | Resets the recovery ledger, then one `source-restored` recovery with `refreshUrl` and `forceRemount`. It seeks to the last position that played, and works even from `exhausted`. It carries `resumePlayback` (the rebuilt element autoplays) unless the viewer had paused before the error: the refused load pauses the element itself, and before 2026-09-30 that pause was carried as the viewer's, so the restored video sat loaded and frozen until the 15s startup deadline remounted it again. |
 | `retry` | The refusal cleared before any wait: one `source-refusal-cleared` recovery. |
 | `normal` | Nothing extra; the ordinary ladder runs — except for a `MEDIA_ERR_SRC_NOT_SUPPORTED` (code 4) element the backend calls readable (see below). |
-| `gave-up` | After the maximum wait (default 30 minutes, an owner option) the Player falls back to `exhausted` (Tap to Retry) and calls `onExhausted` with reason `source-unavailable-gave-up`. |
+| `gave-up` | After the maximum wait (default 30 minutes, an owner option) the Player falls back to `exhausted` (the held card: Try again, and Skip when something is next) and calls `onExhausted` with reason `source-unavailable-gave-up`. |
 
 **The maximum wait is an owner option.** `monitor.sourceUnavailableMaxMs` in the
 Player's resilience config (`mediaResilienceConfig`) sets it; the default stays
@@ -374,6 +391,7 @@ Audio, live and continuous playback retain their existing terminal policy.
 |---|---|---|
 | `proxy.error-replaced` | backend | a media-file 404 became 503 after retries |
 | `proxy.stream.progress` / `proxy.stream.transfer` | backend | delivery rate of a direct-play part (`kbps`, `windowKbps`) and `backpressurePct`, the share of time the client side held the upstream back. Low kbps with high backpressure means the link to the client is slow (Wi-Fi, NPM). Low kbps with low backpressure means Plex/NAS is slow. Fields `client` and `part` identify the transfer. Short probes (<10 s and <4 MB) are not logged. Added 2026-10-28 |
+| `proxy.transcode.progress` / `proxy.transcode.transfer` | backend | delivery of a transcode session's media segments, per `sessionKey` (Plex's transcode session) and `track` (HLS `base`): `segments`, `bytes`, `mediaSeconds`, `wallSeconds` (first segment request to last segment end), `mediaSecondsPerWallSecond` (below 1 = the encoder is not keeping up, unless the player stopped asking), `firstByteMsP50`/`firstByteMsMax` (request to first byte, the encoder's wait), `indexJumps` (seeks), `aborted`. `mediaSecondsSource: 'requested'` means the 3 s `secondsPerSegment` the HLS start URL asks for, not a length read from the playlist; DASH segments carry no length and no rate. Progress at most every 30 s per session (with `window*` fields and window latency); the final `transfer` row when the session is idle 60 s (`reason: 'idle'`), evicted to stay under 32 tracked sessions (`'evicted'`), or held a request open 10 min (`'stuck'`). Init headers and playlists are not counted. Added 2026-11-27 |
 | `media.source.heal.not-a-leaf` | backend | the healer was asked about a container (show/season/...): the caller sent the wrong id |
 | `media.source.heal.part-resolved` | backend | an unindexed part was resolved through Plex (`via` = the library type that matched) |
 | `media.source.heal.proxy-refresh` | backend | the host refresh ran for a proxy-observed refusal although Plex said readable |

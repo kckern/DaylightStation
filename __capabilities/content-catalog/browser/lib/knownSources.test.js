@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isKnownSource, loadKnownSources, resetKnownSources } from './knownSources.js';
 

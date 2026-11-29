@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 // frontend/src/modules/Player/lib/crtRenderer.test.js
 import { describe, it, expect, vi } from 'vitest';
 import {

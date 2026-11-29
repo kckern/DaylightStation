@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { SIZES, smallTargets, offscreenControls, noHorizontalScroll, contrastOf, layoutShiftDuring } from './lib/a11yProbe.mjs';
 import { freshPage, isPhone, playArrivalHere, searchFor, skipFirstUse } from './lib/mediaDriver.mjs';
 import { resetHouseholdAt } from './lib/household.mjs';
+import { showAllRows } from './lib/search.mjs';
 
 // Task 8 — accessibility and size parity (RELY.11a, RELY.12a, RELY.13a, NF-A11Y,
 // NF-DEV). Everything is measured from the live page with ordinary pointer and
@@ -23,9 +24,10 @@ for (const [size, viewport] of SIZES) {
       const phone = isPhone(page);
       expect(await offscreenControls(page, [
         phone ? '[data-testid="media-search-launcher"]' : '[data-testid="media-search-bar"] input, input[placeholder="Search media…"]',
-        // The destination control is the header's always-present control; the house
-        // indicator appears only while something plays, so it is not a fixed fixture.
-        '[data-testid="cast-target-chip"]', '[data-testid="settings-menu-trigger"]',
+        // The destination chip is always present: at the right end of the phone's search
+        // launcher, or inside the wider screens' search box. The house indicator appears
+        // only while something plays, so it is not a fixed fixture.
+        phone ? '[data-testid="media-search-launcher-row"] [data-testid="search-destination-chip"]' : '[data-testid="search-destination-chip"]', '[data-testid="settings-menu-trigger"]',
         phone ? '[data-testid="app-tab-home"]' : '[data-testid="app-nav-home"]',
         phone ? '[data-testid="app-tab-fleet"]' : '[data-testid="app-nav-fleet"]',
       ])).toEqual([]);
@@ -52,7 +54,8 @@ for (const [size, viewport] of SIZES) {
       await expect(page.getByTestId('mini-toggle')).toBeVisible();
       const playing = await smallTargets(page);
       expect(playing, `playing: ${fmt(playing)}`).toEqual([]);
-      expect(await offscreenControls(page, ['[data-testid="mini-toggle"]', '[data-testid="mini-next"]', '[data-testid="mini-stop"]', '[data-testid="mini-player-open-nowplaying"]'])).toEqual([]);
+      // A phone hides Next when nothing is queued after it (so the title keeps its width).
+      expect(await offscreenControls(page, ['[data-testid="mini-toggle"]', ...(phone ? [] : ['[data-testid="mini-next"]']), '[data-testid="mini-stop"]', '[data-testid="mini-player-open-nowplaying"]'])).toEqual([]);
 
       // Now Playing: transport, queue editing, the several-screens picker.
       await page.getByTestId('mini-player-open-nowplaying').click();
@@ -69,6 +72,9 @@ for (const [size, viewport] of SIZES) {
       await page.getByTestId('settings-reset-session').click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
+      // Measure the dialog at rest: it opens with a short scale-in ("pop") that
+      // draws every control at 90 % for its first frames.
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))));
       const dlg = await smallTargets(page, { scope: '[role="dialog"]' });
       expect(dlg, `dialog: ${fmt(dlg)}`).toEqual([]);
       // Esc dismisses the dialog; the person is back where they were.
@@ -95,6 +101,9 @@ for (const [size, viewport] of SIZES) {
       // Fleet: every device states its condition in words, never by a coloured dot alone.
       await page.getByTestId(isPhone(page) ? 'app-tab-fleet' : 'app-nav-fleet').click();
       await expect(page.getByTestId('fleet-view')).toBeVisible({ timeout: 20000 });
+      // Devices leads with what is on now; the rest sit behind "Off or not heard from (k)".
+      await expect(page.locator('[data-testid^="fleet-card-"]').first()).toBeVisible({ timeout: 20000 });
+      await showAllRows(page, 'fleet');
       const cards = page.locator('[data-testid^="fleet-card-"]');
       await expect.poll(() => cards.count(), { timeout: 20000 }).toBeGreaterThan(1);
       const states = await page.locator('[data-testid^="fleet-state-"]').allTextContents();
@@ -110,7 +119,8 @@ for (const [size, viewport] of SIZES) {
       await page.waitForTimeout(500);
       expect(await noHorizontalScroll(page), 'page scrolls sideways at 200% text').toBe(true);
       // The handle's controls are all still on screen and none sits on another.
-      const ids = ['mini-toggle', 'mini-next', 'mini-stop', 'mini-player-open-nowplaying'];
+      // A phone hides Next when nothing is queued after it (so the title keeps its width).
+      const ids = ['mini-toggle', ...(isPhone(page) ? [] : ['mini-next']), 'mini-stop', 'mini-player-open-nowplaying'];
       const boxes = [];
       for (const id of ids) {
         const b = await page.getByTestId(id).boundingBox();
@@ -216,6 +226,13 @@ for (const [size, viewport] of SIZES) {
       // (bounded), then a few more stops to see what follows it.
       let afterStop = 0;
       for (let i = 0; i < 160 && afterStop < 3; i += 1) {
+        // Tab in the search box cycles where ▶ plays (the destination chip) and
+        // keeps focus there; Esc lets go of the box (a second Esc once the list
+        // is closed), and Tab then moves on.
+        if (await page.evaluate(() => document.activeElement?.matches?.('input[aria-label="Search media…"]'))) {
+          await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
+        }
         await page.keyboard.press('Tab');
         // A focused tile in a sideways row scrolls into view (snapping, asynchronously): measure once it has settled.
         await page.evaluate(() => new Promise((resolve) => {
@@ -301,7 +318,8 @@ test.describe('floor and navigation names', () => {
     // The house indicator appears once the house is playing (it hides at 0).
     await expect(page.getByTestId('house-indicator')).toBeVisible({ timeout: 45000 });
     expect(await noHorizontalScroll(page)).toBe(true);
-    expect(await offscreenControls(page, ['[data-testid="mini-toggle"]', '[data-testid="mini-next"]', '[data-testid="mini-stop"]', '[data-testid="media-search-launcher"]', '[data-testid="house-indicator"]'])).toEqual([]);
+    // (Next is hidden on a phone while nothing is queued after what plays.)
+    expect(await offscreenControls(page, ['[data-testid="mini-toggle"]', '[data-testid="mini-stop"]', '[data-testid="media-search-launcher"]', '[data-testid="house-indicator"]'])).toEqual([]);
     await page.getByTestId('mini-player-open-nowplaying').click();
     await expect(page.getByTestId('queue-panel')).toBeVisible({ timeout: 15000 });
     // Back is labelled with the place it returns to, and does return there.
@@ -339,8 +357,8 @@ for (const [size, viewport] of SIZES) {
       // Open Now Playing: its aim line is the arm's-length label.
       await page.getByTestId('mini-player-open-nowplaying').click();
       await expect(page.getByTestId('queue-panel')).toBeVisible({ timeout: 15000 });
-      // The phone repeats the aim inside Now Playing (thumb reach); wider screens read it from the header control.
-      const aimSel = isPhone(page) ? '[data-testid="destination-line"]' : '[data-testid="destination-control-name"]';
+      // The phone repeats the aim inside Now Playing (thumb reach); wider screens read it from the search box's destination chip.
+      const aimSel = isPhone(page) ? '[data-testid="destination-line"]' : '[data-testid="search-destination-chip"]';
       for (const sel of [aimSel, '[data-testid="queue-shuffle"]']) {
         const r = await contrastOf(page, sel);
         if (r.missing) { failures.push(`${sel} not found`); continue; }
@@ -348,7 +366,7 @@ for (const [size, viewport] of SIZES) {
       }
       const aim = isPhone(page)
         ? page.locator('.now-playing-view').getByTestId('destination-line')
-        : page.getByTestId('destination-control-name');
+        : page.getByTestId('search-destination-chip');
       await expect(aim).toHaveCount(1);
       const fontSize = await aim.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
       if (fontSize < 14) failures.push(`aim label font-size ${fontSize}px`);
@@ -361,7 +379,7 @@ for (const [size, viewport] of SIZES) {
       await playArrivalHere(page);
       const row = page.locator('[data-testid^="dispatch-row-"]').first();
       await expect(row).toBeVisible({ timeout: 10000 });
-      await expect(page.getByTestId('mini-player-video-dock').or(page.getByTestId('mini-toggle'))).toBeVisible();
+      await expect(page.getByTestId('mini-player-video-dock').or(page.getByTestId('mini-toggle')).first()).toBeVisible();
       await page.waitForTimeout(1000);
       const shift = await layoutShiftDuring(page, async () => {
         await expect(row).toHaveCount(0, { timeout: 25000 });
@@ -456,10 +474,11 @@ for (const [size, viewport] of SIZES) {
 
       // A screen's Remote, with the sleep timer menu open (a portalled menu of options).
       await page.locator('[data-testid^="fleet-peek-"]').first().click();
-      await expect(page.getByTestId('session-controls-panel')).toBeVisible({ timeout: 20000 });
+      await expect(page.getByTestId('peek-panel').getByTestId('np-transport')).toBeVisible({ timeout: 20000 });
       await check('remote');
       await page.getByTestId('mini-player-open-nowplaying').click();
       await expect(page.getByTestId('queue-panel')).toBeVisible({ timeout: 15000 });
+      await page.locator('[data-testid="np-more"]:visible').first().click();
       await page.locator('[data-testid="sleep-timer-button"]:visible').first().click();
       await expect(page.getByTestId('sleep-timer-menu')).toBeVisible();
       const sleep = await smallTargets(page, { scope: '[data-testid="sleep-timer-menu"]' });

@@ -1,12 +1,14 @@
+// @vitest-environment node
 // __backend/tests/unit/agents/AgentOrchestrator.test.mjs
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'node:assert';
 import { AgentOrchestrator } from "../../../../__capabilities/agent-runtime/server/application/AgentOrchestrator.mjs";
 
 describe('AgentOrchestrator', () => {
   let mockAgentRuntime;
   let mockLogger;
+  const createTurnId = () => 'turn-test';
 
   beforeEach(() => {
     mockAgentRuntime = {
@@ -31,9 +33,17 @@ describe('AgentOrchestrator', () => {
       );
     });
 
+    it('should throw if createTurnId is not provided', () => {
+      assert.throws(
+        () => new AgentOrchestrator({ agentRuntime: mockAgentRuntime, logger: mockLogger }),
+        /createTurnId is required/
+      );
+    });
+
     it('should create with valid dependencies', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
       assert.ok(orchestrator);
@@ -44,6 +54,7 @@ describe('AgentOrchestrator', () => {
     it('should register an agent with static id', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -63,6 +74,7 @@ describe('AgentOrchestrator', () => {
     it('should throw if agent has no static id', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -81,6 +93,7 @@ describe('AgentOrchestrator', () => {
     it('should return registered agents', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -116,6 +129,7 @@ describe('AgentOrchestrator', () => {
     it('should throw for unknown agent', async () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -128,10 +142,12 @@ describe('AgentOrchestrator', () => {
     it('should run registered agent', async () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
       let runCalled = false;
+      let runContext;
 
       class TestAgent {
         static id = 'test';
@@ -140,6 +156,7 @@ describe('AgentOrchestrator', () => {
         getSystemPrompt() { return 'test'; }
         async run(input, options) {
           runCalled = true;
+          runContext = options.context;
           return { output: `received: ${input}`, toolCalls: [] };
         }
       }
@@ -149,6 +166,7 @@ describe('AgentOrchestrator', () => {
 
       assert.ok(runCalled);
       assert.strictEqual(result.output, 'received: hello world');
+      assert.strictEqual(runContext.turnId, 'turn-test');
     });
   });
 
@@ -156,6 +174,7 @@ describe('AgentOrchestrator', () => {
     it('should return false for unregistered agent', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -165,6 +184,7 @@ describe('AgentOrchestrator', () => {
     it('should return true for registered agent', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -185,6 +205,7 @@ describe('AgentOrchestrator', () => {
     it('should delegate to agent.runAssignment', async () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -217,7 +238,8 @@ describe('AgentOrchestrator', () => {
     it('defaults an absent userId to head-of-household', async () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
-        configService: { getHeadOfHousehold: () => 'user_1' },
+        createTurnId,
+        resolveDefaultUserId: () => 'user_1',
         logger: mockLogger,
       });
 
@@ -241,6 +263,7 @@ describe('AgentOrchestrator', () => {
     it('should throw for unknown agent', async () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 
@@ -255,6 +278,7 @@ describe('AgentOrchestrator', () => {
     it('should return agent instances', () => {
       const orchestrator = new AgentOrchestrator({
         agentRuntime: mockAgentRuntime,
+        createTurnId,
         logger: mockLogger,
       });
 

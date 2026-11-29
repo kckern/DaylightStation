@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 import { describe, expect, it } from 'vitest';
 import { allocateRiderHeight, allocateRiderLayout, measureRiderHeight, measureRiderLayout } from './riderListDensity.js';
 

@@ -1,3 +1,4 @@
+// @vitest-environment daylight-dom
 /**
  * Pipeline-stall regression tests.
  *

@@ -1,5 +1,5 @@
 // tests/unit/fitness/legend-sort.test.mjs
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect } from 'vitest';
 import { compareLegendEntries } from "../../../__app_modules/wellness/fitness/browser/widgets/FitnessChart/layout/utils/sort.js";
 
 // Shape the comparator expects (the relevant fields from an allEntries[i]-derived

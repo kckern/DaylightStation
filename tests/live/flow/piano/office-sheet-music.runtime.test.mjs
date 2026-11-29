@@ -28,15 +28,15 @@ const SCALE = [60, 62, 64, 65, 67, 69, 71, 72]; // the fixture score: C4 up to C
 const midi = (page, fn, ...args) => page.evaluate(([f, a]) => window.__officeMidi[f](...a), [fn, args]);
 async function tap(page, note, holdMs = 90) {
   await midi(page, 'press', note);
-  await page.waitForTimeout(holdMs);
+  await page.waitForTimeout(holdMs); // deliberate: the key is held this long (a simulated MIDI press duration)
   await midi(page, 'release', note);
-  await page.waitForTimeout(140);
+  await page.waitForTimeout(140); // deliberate: the gap between two key presses, as a player leaves one
 }
 async function chord(page, notes, holdMs) {
   for (const note of notes) await midi(page, 'press', note);
-  await page.waitForTimeout(holdMs);
+  await page.waitForTimeout(holdMs); // deliberate: the chord is held this long (the menu opens on a 2 s hold)
   for (const note of notes) await midi(page, 'release', note);
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(200); // deliberate: the gap after a chord before the next press
 }
 /** Hold the board's lowest and highest keys: in Sheet Music, the menu. */
 async function openMenu(page) {
@@ -183,7 +183,7 @@ test('the whole Sheet Music flow, on keys only', async ({ page }) => {
   });
   await tap(page, MENU.retry);
   await expect(page.locator('.piano-exercise-run')).toHaveAttribute('data-phase', 'ready');
-  await page.waitForTimeout(1600);
+  await page.waitForTimeout(1600); // deliberate: outlasts the 1.5 s rAF sampling window started above
   const heights = await page.evaluate(() => window.__scoreHeights);
   expect(heights.length).toBeGreaterThan(0);
   expect(new Set(heights).size, `score heights seen: ${[...new Set(heights)].join(', ')}`).toBe(1);
@@ -263,7 +263,7 @@ const visibleTexts = (page) => page.evaluate(() => {
 });
 const countIn = (texts, pattern) => texts.reduce((n, text) => n + (text.match(pattern)?.length ?? 0), 0);
 
-test('two rails on the office canvas: fixed heights in every state, no fact twice, the result on the rail, the score ≥ 75%', async ({ page }) => {
+test('two rails on the office canvas: fixed heights in every state, no fact twice, the result on the rail, the score ≥ 68% above the keyboard row', async ({ page }) => {
   await installOfficeRoutes(page, { studyDate: 'today', pieces: deskPieces(2) });
   await page.goto('/', { waitUntil: 'networkidle' });
   await chord(page, [LOW, HIGH], 150);
@@ -282,8 +282,13 @@ test('two rails on the office canvas: fixed heights in every state, no fact twic
   // The launcher's "SHEET MUSIC" bar steps aside while a drill is open; the status line carries the player.
   await expect(page.locator('.office-game-chrome')).toBeHidden();
   await expect(page.locator('.piano-learn-lab__avatar .piano-avatar')).toBeVisible();
-  // Score share ≥ 75% of the canvas.
-  expect(ready.score[2] * ready.score[3] / (1280 * 720)).toBeGreaterThanOrEqual(0.75);
+  // The keyboard row is drawn on the office for every learner, between the score and the coach rail.
+  const keys = await page.locator('.piano-exercise-run__keys').boundingBox();
+  expect(keys).not.toBeNull();
+  expect(keys.y).toBeGreaterThanOrEqual(ready.score[1] + ready.score[3] - 0.5);
+  expect(keys.y + keys.height).toBeLessThanOrEqual(ready.rail[1] + 0.5);
+  // Score share ≥ 68% of the canvas (about 70% with the keyboard row; 75% before it came back).
+  expect(ready.score[2] * ready.score[3] / (1280 * 720)).toBeGreaterThanOrEqual(0.68);
   // No fact twice: the passage letter, bars and level each appear once.
   const texts = await visibleTexts(page);
   expect(countIn(texts, /\bA\b/g), texts.join(' | ')).toBe(1);
@@ -314,8 +319,7 @@ test('two rails on the office canvas: fixed heights in every state, no fact twic
   await noClipping(page, 'rails-3-menu-paused', '.office-menu');
   await tap(page, MENU.resume);
   await expect(page.locator('.piano-exercise-run')).toHaveAttribute('data-phase', 'running', { timeout: 5000 });
-  await page.waitForTimeout(400);
-  expect(await rails(page)).toEqual(ready);
+  await expect.poll(() => rails(page), { timeout: 5000 }).toEqual(ready);
   await noClipping(page, 'rails-4-resumed');
 
   // The result docks in the coach rail's middle zone and the score never resizes; its way on is the prompt slot.

@@ -191,12 +191,13 @@ test.describe.serial('Skeleton Loader Episode Width', () => {
     // The main content area becomes visible when loading is done
     // Wait for either the menu or a show card to appear
     const mainContent = page.locator('.fitness-main-content');
-    await mainContent.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {
-      console.log('   ⚠️ fitness-main-content did not become visible');
-    });
+    await expect(mainContent, 'fitness-main-content did not become visible').toBeVisible({ timeout: 15000 });
 
-    // Give it more time for the shows to load from the collection API
-    await page.waitForTimeout(3000);
+    // Wait for the shows to load from the collection API
+    await expect(
+      page.locator('[data-testid="show-card"]').first(),
+      'no show cards loaded on /fitness (collection API)'
+    ).toBeVisible({ timeout: 20000 });
 
     // Check what's rendered now
     const pageState = await page.evaluate(() => {
@@ -275,8 +276,8 @@ test.describe.serial('Skeleton Loader Episode Width', () => {
         await navButtons.nth(1).click();
         console.log('   Clicked navbar button index 1');
 
-        // Wait for navigation and menu to appear
-        await page.waitForTimeout(2000);
+        // Wait for navigation and the menu's show cards to appear
+        await expect(page.locator('[data-testid="show-card"]').first()).toBeVisible({ timeout: 10000 });
 
         // Check again
         const afterNav = await page.evaluate(() => ({
@@ -293,9 +294,7 @@ test.describe.serial('Skeleton Loader Episode Width', () => {
     if (finalShowCards === 0) {
       console.log('   Waiting for show cards to load...');
       const showCard = page.locator('[data-testid="show-card"]');
-      await showCard.first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {
-        console.log('   ⚠️ Show cards did not appear');
-      });
+      await expect(showCard.first(), 'show cards did not appear').toBeVisible({ timeout: 10000 });
     }
 
     console.log('✅ HURDLE 2 PASSED: Page state checked\n');
@@ -361,8 +360,11 @@ test.describe.serial('Skeleton Loader Episode Width', () => {
     console.log('   Clicking show card...');
     await showCardLocator.first().click();
 
-    // Give a moment for the view transition
-    await page.waitForTimeout(200);
+    // The /playable request is held, so FitnessShow must sit in its loading (skeleton) state
+    await expect(
+      page.locator('.fitness-show.loading, .episode-skeleton').first(),
+      'clicking a show card did not open FitnessShow in its loading state'
+    ).toBeAttached({ timeout: 10000 });
 
     console.log('✅ HURDLE 3 PASSED: Show card clicked\n');
   });
@@ -426,6 +428,7 @@ test.describe.serial('Skeleton Loader Episode Width', () => {
         break;
       }
 
+      // deliberate: poll interval of the measured skeleton probe (Hurdle 3 already waited for the loading state)
       await page.waitForTimeout(100);
     }
 
@@ -467,7 +470,10 @@ test.describe.serial('Skeleton Loader Episode Width', () => {
 
     // Wait for content to load
     console.log('   Waiting for content to load...');
-    await page.waitForTimeout(3000);
+    await expect(
+      page.locator('.episode-card.vertical:not(.episode-skeleton)').first(),
+      'no loaded episode cards after releasing the held /playable request'
+    ).toBeVisible({ timeout: 20000 });
 
     // Measure actual cards
     actualDims = await getActualCardDimensions(page);

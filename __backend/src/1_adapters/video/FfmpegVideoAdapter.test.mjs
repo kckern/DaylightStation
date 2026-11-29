@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+// @vitest-environment node
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import { FfmpegVideoAdapter, metadataArgs, buildEncodeArgs } from './FfmpegVideo
 const ffmpegOk = spawnSync('ffmpeg', ['-version']).status === 0;
 const silent = { debug() {}, warn() {}, info() {} };
 
-test('encodeSequence stitches frames into an mp4', { skip: !ffmpegOk && 'ffmpeg not installed' }, async () => {
+test.skipIf(!ffmpegOk)('encodeSequence stitches frames into an mp4 (needs ffmpeg)', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-'));
   for (let i = 0; i < 5; i++) {
     spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=red:size=320x240', '-frames:v', '1', path.join(dir, `frame_${String(i).padStart(5, '0')}.jpg`)]);
@@ -54,7 +55,7 @@ test('metadataArgs expands a tag map and skips blanks', () => {
   assert.deepEqual(metadataArgs(null), []);
 });
 
-test('encodeSequence embeds metadata tags (probe)', { skip: !ffmpegOk && 'ffmpeg not installed' }, async () => {
+test.skipIf(!ffmpegOk)('encodeSequence embeds metadata tags (probe) (needs ffmpeg)', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-'));
   for (let i = 0; i < 3; i++) {
     spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=blue:size=160x120', '-frames:v', '1', path.join(dir, `frame_${String(i).padStart(5, '0')}.jpg`)]);

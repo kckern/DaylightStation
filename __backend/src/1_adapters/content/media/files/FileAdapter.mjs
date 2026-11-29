@@ -6,13 +6,16 @@ import { resolveFileAudioSource } from './FileAudioRendition.mjs';
 import { ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { PlayableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { ItemSelectionService } from "../../../../../../__capabilities/content-catalog/server/domain/services/ItemSelectionService.mjs";
+import { wholeMediaTimeline } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import {
   fileExists,
   dirExists,
   listEntries,
   getStats,
-  loadYamlSafe
+  loadYamlSafe,
+  readDirectoryAsync,
+  getFileStatsAsync,
 } from '#system/utils/FileIO.mjs';
 
 const MEDIA_PREFIXES = ['', 'audio', 'video', 'img'];
@@ -22,7 +25,22 @@ const MEDIA_PREFIXES = ['', 'audio', 'video', 'img'];
 // footage — they must not surface in general/family search results. They stay
 // reachable via direct browse/getList and via an explicit source-scoped
 // search override (`files.includeExcluded=true`).
-const DEFAULT_SEARCH_EXCLUDED_PATHS = ['video/fitness/'];
+// `fitness/` holds the workout sessions' snapshots (~280k images of the
+// household) and the fitness games' sprites: private, and nothing anyone
+// searches for — walking it was most of every search's cost.
+const DEFAULT_SEARCH_EXCLUDED_PATHS = ['video/fitness/', 'fitness/'];
+
+// Search reads a name index of the media tree instead of walking it per
+// search. One walk is shared by every search (typing "bluey" used to start a
+// fresh 450k-entry walk per keystroke, none of them ever cancelled), and the
+// index is reused for this long; an older one is still served while a new one
+// is built behind it. Names added on disk show up within this window.
+const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
+
+// The very first index (the boot build, see prepareSearch) takes seconds on the
+// real tree. A search that arrives before it is done waits this long for it,
+// then matches the names walked so far rather than miss its own budget.
+const SEARCH_INDEX_COLD_WAIT_MS = 1500;
 
 const MIME_TYPES = {
   '.mp3': 'audio/mpeg',
@@ -74,6 +92,9 @@ const MAX_COVER_SIZE = 10 * 1024 * 1024; // 10MB
 import { IContentSource } from "../../../../../../__capabilities/content-catalog/server/application/ports/IContentSource.mjs";
 
 export class FileAdapter extends IContentSource {
+  /** Probed durations kept in memory (one entry per file). */
+  static PROBE_CACHE_MAX = 2000;
+
   /**
    * @param {Object} config
    * @param {string} config.mediaBasePath - Base path for media files
@@ -188,6 +209,9 @@ export class FileAdapter extends IContentSource {
     }
   }
 
+  /** Timeline origins: a file is served whole, so its native time is content time. */
+  describePlayback(item) { return wholeMediaTimeline(item); }
+
   async audioSource(item) {
     if (item?.mediaType !== 'video') return null;
     return resolveFileAudioSource(this.mediaBasePath, item.metadata?.filePath);
@@ -199,23 +223,35 @@ export class FileAdapter extends IContentSource {
   }
 
   /**
-   * Probe a media file for duration using music-metadata.
+   * Probe a media file for duration using music-metadata. Cached per path and
+   * modification time (a replaced file re-probes), least recently used first
+   * out past PROBE_CACHE_MAX entries.
    * @param {string} filePath - Full path to the media file
+   * @param {number|null} [mtimeMs] - The file's modification time, when known
    * @returns {Promise<number|null>} Duration in seconds, or null
    * @private
    */
-  async _probeFileDuration(filePath) {
+  async _probeFileDuration(filePath, mtimeMs = null) {
     if (!this._durationCache) this._durationCache = new Map();
-    if (this._durationCache.has(filePath)) return this._durationCache.get(filePath);
+    const cached = this._durationCache.get(filePath);
+    if (cached && cached.mtimeMs === mtimeMs) {
+      this._durationCache.delete(filePath);
+      this._durationCache.set(filePath, cached);
+      return cached.duration;
+    }
+    let duration = null;
     try {
       const metadata = await (this._parseFile || parseFile)(filePath, { duration: true });
-      const duration = metadata?.format?.duration ? Math.round(metadata.format.duration) : null;
-      this._durationCache.set(filePath, duration);
-      return duration;
+      duration = metadata?.format?.duration ? Math.round(metadata.format.duration) : null;
     } catch (err) {
-      this._durationCache.set(filePath, null);
-      return null;
+      duration = null;
     }
+    this._durationCache.delete(filePath);
+    this._durationCache.set(filePath, { mtimeMs, duration });
+    while (this._durationCache.size > FileAdapter.PROBE_CACHE_MAX) {
+      this._durationCache.delete(this._durationCache.keys().next().value);
+    }
+    return duration;
   }
 
   /**
@@ -577,7 +613,14 @@ export class FileAdapter extends IContentSource {
       // Load media progress for resume position (canonical format after P0 migration)
       const progress = this._getMediaProgress(localId);
       const resumePosition = progress?.playhead ?? null;
-      let duration = progress?.duration ?? null;
+      // A video's length is its timeline end (describePlayback: zero origins),
+      // so the file's own probed length (cached) wins. The progress memory's
+      // duration is an estimate (seconds / (percent / 100), percent rounded to
+      // 0.1) and only a fallback: an end past the real one would make the
+      // natural end `early-eof` and loop recovery until the item is held.
+      let duration = mediaType === 'video'
+        ? (await this._probeFileDuration(resolved.path, stats.mtimeMs ?? null)) ?? progress?.duration ?? null
+        : progress?.duration ?? null;
 
       // Parse ID3 tags for audio files
       let audioMetadata = {};
@@ -587,8 +630,8 @@ export class FileAdapter extends IContentSource {
       }
 
       // Probe file for duration if not available from progress memory or ID3
-      if (duration == null) {
-        duration = await this._probeFileDuration(resolved.path);
+      if (duration == null && mediaType !== 'video') {
+        duration = await this._probeFileDuration(resolved.path, stats.mtimeMs ?? null);
       }
 
       // Extract parent folder name for parentTitle (e.g., "audio/sfx/intro.mp3" -> "SFX")
@@ -873,7 +916,32 @@ export class FileAdapter extends IContentSource {
     const results = [];
     const seenIds = new Set();
 
-    // Search through media prefix directories
+    if (!includeExcluded) {
+      // The everyday path: match names in the shared index (no disk walk).
+      const { entries, partial } = await this._searchIndexWithin(SEARCH_INDEX_COLD_WAIT_MS);
+      let scanned = 0;
+      for (const entry of entries) {
+        if (results.length >= take) break;
+        // Breathe between batches: the match loop is synchronous otherwise.
+        if (++scanned % 5000 === 0) await new Promise((resolve) => setImmediate(resolve));
+        if (entry.isDirectory) {
+          if (!entry.nameLower.includes(searchLower)) continue;
+        } else {
+          if (mediaType && entry.mediaType !== mediaType) continue;
+          if (!entry.baseLower.includes(searchLower) && !entry.nameLower.includes(searchLower)) continue;
+        }
+        const item = await this.getItem(entry.rel);
+        if (!item) continue;
+        if (item.id && seenIds.has(item.id)) continue;
+        if (item.id) seenIds.add(item.id);
+        results.push(item);
+      }
+      return partial
+        ? { items: results, total: results.length, partial: true }
+        : { items: results, total: results.length };
+    }
+
+    // Asked for the excluded footage too (rare, explicit): walk the tree.
     for (const prefix of MEDIA_PREFIXES) {
       if (results.length >= take) break;
 
@@ -895,6 +963,118 @@ export class FileAdapter extends IContentSource {
     }
 
     return { items: results, total: results.length };
+  }
+
+  /**
+   * The search name index (see SEARCH_INDEX_TTL_MS): every directory and media
+   * file under the search roots, default exclusions left out, in walk order.
+   * One build at a time, shared by every caller; a stale index is served
+   * while its replacement builds.
+   * @returns {Promise<Array<{rel: string, nameLower: string, baseLower: string, isDirectory: boolean, mediaType: string|null}>>}
+   * @private
+   */
+  _searchIndex() {
+    const state = this._searchIndexState ?? {};
+    const fresh = state.entries && Date.now() - state.builtAt < SEARCH_INDEX_TTL_MS;
+    if (fresh) return Promise.resolve(state.entries);
+    if (!state.building) {
+      const pending = [];
+      const building = this._buildSearchIndex(pending).then((entries) => {
+        this._searchIndexState = { entries, builtAt: Date.now(), building: null, pending: null };
+        return entries;
+      }, (error) => {
+        this._searchIndexState = { ...this._searchIndexState, building: null, pending: null };
+        throw error;
+      });
+      this._searchIndexState = { ...state, building, pending };
+      return state.entries ? Promise.resolve(state.entries) : building;
+    }
+    return state.entries ? Promise.resolve(state.entries) : state.building;
+  }
+
+  /**
+   * The index for one search: the built one (fresh or stale), or — while the
+   * first build is still running past `waitMs` — the names walked so far.
+   * @param {number} waitMs
+   * @returns {Promise<{entries: Array, partial: boolean}>}
+   * @private
+   */
+  async _searchIndexWithin(waitMs) {
+    const ready = this._searchIndex();
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, waitMs, null); });
+    try {
+      const entries = await Promise.race([ready, late]);
+      if (entries) return { entries, partial: false };
+    } finally {
+      clearTimeout(timer);
+    }
+    ready.catch(() => {});
+    return { entries: (this._searchIndexState?.pending ?? []).slice(), partial: true };
+  }
+
+  /**
+   * Build the search index ahead of the first search (called once at boot,
+   * not awaited by it).
+   * @returns {Promise<{entries: number}>}
+   */
+  async prepareSearch() {
+    const entries = await this._searchIndex();
+    return { entries: entries.length };
+  }
+
+  /**
+   * @param {Array} [entries] - Filled in place as the walk goes (read by a
+   *   search that cannot wait for the first build).
+   * @private
+   */
+  async _buildSearchIndex(entries = []) {
+    const budget = { ops: 0 };
+    for (const prefix of MEDIA_PREFIXES) {
+      const searchPath = prefix ? path.join(this.mediaBasePath, prefix) : this.mediaBasePath;
+      if (!dirExists(searchPath)) continue;
+      await this._indexDirectory(searchPath, 0, prefix, this.searchExcludePaths, entries, budget);
+    }
+    return entries;
+  }
+
+  /**
+   * One level of the index walk: the same rules as _searchDirectory (depth 5,
+   * `.`/`_` skipped, prefix dirs skipped at the root, symlinks followed, media
+   * files only), recording names instead of matching them.
+   * @private
+   */
+  async _indexDirectory(dirPath, depth, prefix, excludePaths, entries, budget) {
+    if (depth > 5) return;
+    let dirents;
+    try {
+      dirents = await readDirectoryAsync(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const dirent of dirents) {
+      const entry = dirent.name;
+      if (++budget.ops % 500 === 0) await new Promise((resolve) => setImmediate(resolve));
+      if (entry.startsWith('.') || entry.startsWith('_')) continue;
+      if (prefix === '' && depth === 0 && MEDIA_PREFIXES.includes(entry)) continue;
+      const entryPath = path.join(dirPath, entry);
+      let isDirectory = dirent.isDirectory();
+      if (dirent.isSymbolicLink()) {
+        try { isDirectory = (await getFileStatsAsync(entryPath)).isDirectory(); } catch { continue; }
+      } else if (!isDirectory && !dirent.isFile()) continue;
+      const rel = path.relative(this.mediaBasePath, entryPath);
+      if (this._isSearchExcluded(rel, isDirectory, excludePaths)) continue;
+      const nameLower = entry.toLowerCase();
+      if (isDirectory) {
+        entries.push({ rel, nameLower, baseLower: nameLower, isDirectory: true, mediaType: null });
+        await this._indexDirectory(entryPath, depth + 1, prefix, excludePaths, entries, budget);
+      } else {
+        const ext = path.extname(entry).toLowerCase();
+        const mediaType = this.getMediaType(ext);
+        if (mediaType === 'unknown') continue;
+        entries.push({ rel, nameLower, baseLower: path.basename(entry, ext).toLowerCase(), isDirectory: false, mediaType });
+      }
+    }
   }
 
   /**
@@ -933,17 +1113,25 @@ export class FileAdapter extends IContentSource {
     if (depth > 5 || limit <= 0) return [];
 
     const results = [];
-    const entries = listEntries(dirPath);
+    // One non-blocking readdir per directory, with entry types: the walk used
+    // to be readdirSync + statSync per ENTRY — on this media root ~600k
+    // syscalls back to back, which held the event loop for seconds, so every
+    // OTHER search source timed out with it (2026-11: "files", "abs" and
+    // "singalong" missed their budgets on every all-sources search, and the
+    // search box said "Still searching" for 8 s after Plex had answered).
+    // Only a symlink still needs a stat, to learn what it points at.
+    let dirents;
+    try {
+      dirents = await readDirectoryAsync(dirPath, { withFileTypes: true });
+    } catch {
+      return results;
+    }
 
-    for (const entry of entries) {
-      // The walk is built on SYNC fs calls (listEntries/getStats): a full
-      // media-tree scan is thousands of syscalls back-to-back, which BLOCKS
-      // the event loop for seconds (1.77s measured live) — every concurrent
-      // adapter's HTTP response sits unprocessed and "times out" through no
-      // fault of its own (2026-07-14: plex+immich both hit their budgets and
-      // "bluey" claimed no results). Yield every 25 entries so the loop
-      // breathes; total work is unchanged.
-      if (++budget.ops % 25 === 0) {
+    for (const dirent of dirents) {
+      const entry = dirent.name;
+      // Breathe between batches of names too: a directory of thousands of
+      // entries is one readdir, then a long synchronous filter loop.
+      if (++budget.ops % 500 === 0) {
         await new Promise((resolve) => setImmediate(resolve));
       }
       if (results.length >= limit) break;
@@ -954,17 +1142,19 @@ export class FileAdapter extends IContentSource {
       if (prefix === '' && depth === 0 && MEDIA_PREFIXES.includes(entry)) continue;
 
       const entryPath = path.join(dirPath, entry);
-      const stats = getStats(entryPath);
-      if (!stats) continue;
+      let isDirectory = dirent.isDirectory();
+      if (dirent.isSymbolicLink()) {
+        try { isDirectory = (await getFileStatsAsync(entryPath)).isDirectory(); } catch { continue; }
+      } else if (!isDirectory && !dirent.isFile()) continue;
 
       // Build localId relative to mediaBasePath
       const relativePath = path.relative(this.mediaBasePath, entryPath);
       const entryLower = entry.toLowerCase();
 
       // Skip excluded paths (private footage, e.g. video/fitness/**)
-      if (this._isSearchExcluded(relativePath, stats.isDirectory(), excludePaths)) continue;
+      if (this._isSearchExcluded(relativePath, isDirectory, excludePaths)) continue;
 
-      if (stats.isDirectory()) {
+      if (isDirectory) {
         // Check if directory name matches
         if (entryLower.includes(searchText)) {
           const item = await this.getItem(relativePath);
