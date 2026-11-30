@@ -50,6 +50,7 @@ import AgendaStatusBoard from "./status/AgendaStatusBoard.jsx";
 import BoardHeader from "./status/BoardHeader.jsx";
 
 import { useBankDoor, BankDoorSheet } from "./bank/BankDoor.jsx";
+import { TABS as BANK_TABS } from "./bank/BankScreen.jsx";
 import LaunchCard from "./selfService/LaunchCard.jsx";
 import LaunchCardPreview from "./selfService/LaunchCardPreview.jsx";
 import ScanCeremony from "./selfService/ScanCeremony.jsx";
@@ -602,7 +603,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
         schoolLog.bank('economy-bank-refused', { reason: mismatch ? 'learner-mismatch' : 'no-learner' });
         return false;
       }
-      setBankLaunch({ mountRequestId: mountRequest.id, learnerId });
+      setBankLaunch({ mountRequestId: mountRequest.id, learnerId, tab: target.tab ?? null });
       openSection('bank', mountRequest);
       return true;
     }
@@ -670,6 +671,9 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   const directProgramId = directProgramRaw === 'word-ladder' ? 'card-ladder' : directProgramRaw;
   const directInstance = section === 'direct-launch' ? ((directTest ? directTail.slice(0, -1) : directTail).join('/') || null) : null;
   const [directError, setDirectError] = useState(null);
+  // `/go/<learner>/rewards`: the learner whose rewards modal should open once
+  // the board is up and their snapshot has loaded (see the effect after goHome).
+  const [directRewards, setDirectRewards] = useState(null);
   // Fires once per URL. `onPortalLaunch` replaces `section`, so without this the
   // effect would re-enter on the way out and mint a second grant.
   const directAttempted = useRef(null);
@@ -702,6 +706,47 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
       setDirectError(`${directLearnerId} is not on the School roster.`);
       return;
     }
+    // The coin bank's own views, for testing and screenshots. Neither needs a
+    // grant (the bank read is unauthenticated, slice 1), so neither goes
+    // through `directLaunch`:
+    //   /go/<learner>/bank[/history|earn|spend] — through the panel's real
+    //     bank door (`POST /school/bank/open`, the same roster check a tap on
+    //     Bank log gets), then the same `onPortalLaunch` the door lands in.
+    //   /go/<learner>/rewards — the board with that learner's rewards modal up.
+    if (directProgramId === 'bank' || directProgramId === 'economy-bank') {
+      const tab = directInstance;
+      if (tab && !BANK_TABS.some((t) => t.id === tab)) {
+        schoolLog.bank('direct-launch-refused', { program: 'economy-bank', reason: 'unknown-tab', tab });
+        setDirectError(`The bank has no "${tab}" tab. Use ${BANK_TABS.map((t) => t.id).join(', ')}.`);
+        return;
+      }
+      (async () => {
+        claim(directLearnerId);
+        const token = beginLaunch();
+        let result;
+        try { result = await schoolApi.bankOpen({ screenId, learnerId: directLearnerId }); } catch { result = { ok: false, status: 0, data: null }; }
+        if (!launchIsCurrent(token)) return;
+        const target = result?.ok ? result.data?.launchTarget : null;
+        if (target?.program !== 'economy-bank' || target.learnerId !== directLearnerId) {
+          schoolLog.bank('direct-launch-refused', { program: 'economy-bank', status: result?.status ?? null });
+          setDirectError(`The bank would not open for ${directLearnerId}.`);
+          return;
+        }
+        schoolLog.nav('direct-bank', { learnerId: directLearnerId, tab: tab ?? 'history' });
+        const mounted = await onPortalLaunch({ ...target, tab }, directLearnerId);
+        if (!mounted) setDirectError(`The bank would not mount for ${directLearnerId}.`);
+      })();
+      return;
+    }
+    if (directProgramId === 'rewards') {
+      if (directInstance) {
+        schoolLog.bank('direct-launch-refused', { program: 'rewards', reason: 'unexpected-instance' });
+        setDirectError('Rewards takes no further path: use /go/<learner>/rewards.');
+        return;
+      }
+      setDirectRewards(directLearnerId);
+      return;
+    }
     (async () => {
       claim(directLearnerId);
       const token=beginLaunch();
@@ -729,7 +774,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
       const mounted = await onPortalLaunch(target, directLearnerId);
       if (!mounted) setDirectError(`${directProgramId} would not mount for ${directLearnerId}.`);
     })();
-  }, [directLearnerId, directProgramId, directInstance, directTest, status, catalogLoaded, roster, claim, onPortalLaunch,schoolApi,beginLaunch,launchIsCurrent]);
+  }, [directLearnerId, directProgramId, directInstance, directTest, status, catalogLoaded, roster, claim, onPortalLaunch,schoolApi,beginLaunch,launchIsCurrent,screenId]);
 
   // Lock mode is a NARROWING of a surface that is already terminal (the Portal
   // mounts School with no `clear`), not a new cage.
@@ -911,6 +956,27 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     syncUrl(null, []);
     schoolLog.nav('home', {});
   }, [syncUrl, closeBankDoor, cancelLocalMount]);
+
+  // `/go/<learner>/rewards` (testing door): leave the door's section for the
+  // board, then open that learner's rewards modal as a tap on their chest
+  // would, once their snapshot is in. A snapshot that never arrives gives up
+  // after 15 s with a warn rather than waiting forever.
+  useEffect(() => {
+    if (!directRewards) return undefined;
+    if (section) { goHome(); return undefined; }
+    if (bankDoorView && rewardSnapshots[directRewards]) {
+      schoolLog.nav('direct-rewards', { learnerId: directRewards });
+      openRewardsFor(directRewards);
+      setDirectRewards(null);
+      return undefined;
+    }
+    const learnerId = directRewards;
+    const timer = setTimeout(() => {
+      schoolLog.bank('direct-launch-refused', { program: 'rewards', reason: 'no-snapshot', learnerId, locked: lock.locked });
+      setDirectRewards(null);
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [directRewards, section, goHome, bankDoorView, rewardSnapshots, openRewardsFor, lock.locked]);
 
   // MaterialsSection reports its live nav chain (collection → work → track ids)
   // here so the URL tracks the breadcrumb all the way down to a playing track.
@@ -1614,6 +1680,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
             <SchoolActivityHost activityId="economy-bank" renderProps={{
   learner: currentUser,
   idleTimeoutSeconds: lock.idleTimeoutSeconds,
+  initialTab: bankLaunch.tab ?? null,
   onExit: goHome
 }} />
           </LocalMountCommit>

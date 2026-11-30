@@ -231,6 +231,21 @@ browser.
 | `/school/go/<learner>/card-ladder` | the learner's current card-ladder enrollment |
 | `/school/go/<learner>/word-ladder[…]` | the pre-rename door (2026-09-23): opens the card ladder exactly as above |
 | `/school/go/<learner>/card-ladder/test?scenario=fresh\|due\|round-end\|tricky\|typos\|done` | a **read-only** card-ladder sitting — nothing typed, sorted, spoken or recorded is saved |
+| `/school/go/<learner>/bank[/history\|earn\|spend]` | the coin bank on that tab (History when omitted), through the panel's real bank door (`POST /school/bank/open`) |
+| `/school/go/<learner>/rewards` | the resting board with that learner's rewards modal open |
+
+The two bank doors exist so tests and screenshots can land on each bank view
+without tapping through the board. Neither mints anything: the bank read is
+unauthenticated (economy slice 1), so they skip `direct-launch` and are not in
+its program list. Both stay memory-only like the tapped path: once the view is
+up the address returns to `/school`, so a reload goes back to the board. An
+unknown tab is refused from the URL alone; a rewards snapshot that has not
+loaded within 15 s logs `school.bank.direct-launch-refused` (`reason:
+no-snapshot`) and leaves the board as it is. Opening the bank this way logs
+`school.nav.direct-bank` in the browser and `school.bank.panel-opened` on the
+server; the rewards modal logs `school.nav.direct-rewards`. The tapped door's
+`economy.bank.door-opened` does not fire (the screen's own `economy.bank.opened`
+does), so counting `door-opened` counts only real taps.
 
 `GET /api/v1/school/lifecycle/direct-launch/programs` lists what can be opened
 and which programs need an instance.

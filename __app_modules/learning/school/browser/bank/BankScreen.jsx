@@ -77,7 +77,7 @@ const coinLabel = (icon, text) => (
   <span className="school-bank-screen__stat-label">{icon}{text}</span>
 );
 
-export default function BankScreen({ learner, onExit, idleTimeoutSeconds = 0, now = null }) {
+export default function BankScreen({ learner, onExit, idleTimeoutSeconds = 0, now = null, initialTab = null }) {
   const learnerId = learner?.id ?? null;
   const log = useMemo(() => getLogger().child({ component: 'school-bank-screen' }), []);
   const api = useSchoolApi(); const { surfaceId, deviceId } = useSchoolSurface();
@@ -99,7 +99,8 @@ export default function BankScreen({ learner, onExit, idleTimeoutSeconds = 0, no
   });
   const bank = { status: bankResource.state === 'ready' ? 'ok' : bankResource.state === 'loading' ? 'loading' : 'unavailable', data: bankResource.data };
   const agenda = agendaResource.data; const next = nextResource.data;
-  const [tab, setTab] = useState('history'); const tabRefs = useRef({});
+  // `initialTab` is the testing door's (`/go/<learner>/bank/<tab>`); an unknown id is History.
+  const [tab, setTab] = useState(() => (TABS.some((t) => t.id === initialTab) ? initialTab : 'history')); const tabRefs = useRef({});
   useEffect(() => { if (learnerId) log.info('economy.bank.opened', { learnerId }); }, [learnerId, log]);
   useEffect(() => { if (bankResource.error) log.warn('economy.bank.unavailable', { learnerId, status: bankResource.error.status }); }, [bankResource.error, learnerId, log]);
   const load = useCallback(() => { bankResource.retry(); agendaResource.retry(); nextResource.retry(); }, [bankResource.retry, agendaResource.retry, nextResource.retry]);
@@ -270,4 +271,6 @@ BankScreen.propTypes = {
   idleTimeoutSeconds: PropTypes.number,
   /** A fixed clock for tests. */
   now: PropTypes.number,
+  /** The tab to open on (`history`, `earn`, `spend`); History when absent or unknown. */
+  initialTab: PropTypes.string,
 };

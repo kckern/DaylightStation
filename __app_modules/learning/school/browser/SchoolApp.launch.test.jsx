@@ -785,6 +785,49 @@ describe('SchoolApp — the bank door opens one kid\'s bank on the locked panel'
     expect(await screen.findByTestId('selfservice-keypad')).toBeInTheDocument();
   });
 
+  // The testing door's bank views (`/go/<learner>/bank[/<tab>]`, `/go/<learner>/rewards`):
+  // so a test or a screenshot can land on each view without tapping through.
+  describe('deep links to each bank view', () => {
+    const slow = { timeout: 45000 };
+    it.each([
+      ['/school/go/kid1/bank', 'history'],
+      ['/school/go/kid1/bank/earn', 'earn'],
+      ['/school/go/kid1/bank/spend', 'spend'],
+    ])('%s opens the bank through the real door on the %s tab', { timeout: 120000 }, async (path, tab) => {
+      window.history.replaceState({}, '', path);
+      render(<SchoolApp mode="locked" />);
+      const bank = await screen.findByTestId('bank-screen', {}, slow);
+      expect(bankOpenMock).toHaveBeenCalledWith(expect.objectContaining({ learnerId: 'kid1' }));
+      expect(within(bank).getByTestId(`bank-tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
+      // The bank stays memory-only: the door's path does not survive the launch.
+      expect(window.location.pathname).toBe('/school');
+    });
+
+    it('refuses a tab the bank does not have, before asking the door', async () => {
+      window.history.replaceState({}, '', '/school/go/kid1/bank/vault');
+      render(<SchoolApp mode="locked" />);
+      expect(await screen.findByText(/The bank has no "vault" tab/, {}, slow)).toBeInTheDocument();
+      expect(bankOpenMock).not.toHaveBeenCalled();
+    });
+
+    it('says so when the door refuses the learner', async () => {
+      bankOpenMock.mockResolvedValue({ ok: false, status: 403, data: { error: 'Choose a current School learner.' } });
+      window.history.replaceState({}, '', '/school/go/kid1/bank');
+      render(<SchoolApp mode="locked" />);
+      expect(await screen.findByText('The bank would not open for kid1.', {}, slow)).toBeInTheDocument();
+      expect(screen.queryByTestId('bank-screen')).toBeNull();
+    });
+
+    it('/school/go/kid1/rewards puts the board up with that kid\'s rewards modal open', { timeout: 120000 }, async () => {
+      window.history.replaceState({}, '', '/school/go/kid1/rewards');
+      render(<SchoolApp mode="locked" />);
+      expect(await screen.findByRole('dialog', { name: "Alpha's rewards" }, slow)).toBeInTheDocument();
+      expect(screen.getByTestId('selfservice-keypad')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/school');
+      expect(bankOpenMock).not.toHaveBeenCalled();
+    });
+  });
+
   it('an identity lapse closes the bank: the keypad, never someone\'s coins', { timeout: 120000 }, async () => {
     await openBankFromDoor();
     const now = Date.now();

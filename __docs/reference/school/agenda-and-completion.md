@@ -368,6 +368,12 @@ is napping" and no numbers; before coins are live the screen says "Coins start
 soon". The screen has its own idle exit. Log events are `economy.bank.*`
 (`opened`, `tab-changed`, `unavailable`, `idle-exit`).
 
+For tests and screenshots, each view has a deep link from a grown-up's browser:
+`/school/go/<learner>/bank[/history|earn|spend]` opens the bank on that tab
+through the same door, and `/school/go/<learner>/rewards` puts the board up
+with that learner's rewards modal open. Both are memory-only, like the tapped
+path. Contract: [School runbook](../../runbooks/school/README.md#opening-a-program-without-an-access-code).
+
 ## The coin ceremony
 
 The personal-rewards School resting screen suppresses public coin and gem
