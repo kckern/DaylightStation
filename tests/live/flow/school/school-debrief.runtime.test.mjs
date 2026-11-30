@@ -124,7 +124,7 @@ async function installWorld(page) {
     if (pathname === '/api/v1/state-gates') return json({ gates: [] });
     // Parental supervision (2026-11-15) gates every activity; off here, as in
     // the other school flows. Without it the catch-all `{}` leaves the gate on
-    // "Checking access…" and the debrief never mounts.
+    // the access check (the boot surface) and the debrief never mounts.
     if (pathname === '/api/v1/supervision/bootstrap') return json({ enabled: false });
     if (pathname.endsWith('/direct-launch') && method === 'POST') {
       return json({ ok: true, target: { kind: 'program', program: 'school-debrief', programId: 'school-debrief', learnerId: LEARNER, debriefGrant: 'test-grant', today: TODAY, lateDay: null } });

@@ -307,6 +307,12 @@ html[data-browser-app-viewport] {
   56%, 100% { opacity: 0; }
 }
 
+// Opacity in from nothing; BootSurface's spinner reveal (its delay is set from page time).
+@keyframes ds-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 // A full turn, for inline busy spinners (Health row saving). Duration is the caller's.
 @keyframes ds-spin {
   to { transform: rotate(360deg); }

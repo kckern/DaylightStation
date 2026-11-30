@@ -1,0 +1,48 @@
+// See BootSurface.jsx. Colours and durations via --ds-* tokens only; the
+// keyframes (ds-fade-in, ds-spin) live in ds.scss, imported by BootSurface.jsx.
+
+.ds-boot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-md);
+  margin: 0;
+  overflow: hidden;
+  color: var(--ds-text-mid);
+  z-index: 1;
+
+  &--screen { background: var(--ds-screen-background); }
+  &--app { background: var(--ds-background); }
+
+  &--fill-viewport { position: fixed; inset: 0; }
+  &--fill-parent { position: absolute; inset: 0; }
+
+  &__mark {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 50%;
+    border: 3px solid var(--ds-border);
+    border-top-color: var(--ds-text-mid);
+    opacity: 0;
+    // Delays are set inline from page time (bootMarkDelays): reveal, then spin phase.
+    animation: ds-fade-in var(--ds-motion-base) ease-out both, ds-spin var(--ds-motion-spin) linear infinite;
+  }
+
+  &__status {
+    margin: 0;
+    max-width: 32rem;
+    padding: 0 var(--ds-space-lg);
+    text-align: center;
+    font-size: var(--ds-type-detail);
+    color: var(--ds-text-mid);
+  }
+
+  // An ErrorState on the boot surface sits on it, not in a card of its own.
+  .ds-state { background: transparent; align-items: center; text-align: center; }
+}
+
+// No rotation; the mark still appears, at once, when the reveal comes due.
+@media (prefers-reduced-motion: reduce) {
+  .ds-boot__mark { animation: ds-fade-in var(--ds-motion-fast) linear both !important; }
+}

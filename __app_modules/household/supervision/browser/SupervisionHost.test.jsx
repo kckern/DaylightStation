@@ -1,7 +1,7 @@
 import React,{useLayoutEffect} from 'react';
 import {describe,it,expect,vi,afterEach} from 'vitest';
 import {render,screen,waitFor,fireEvent} from '@testing-library/react';
-import {SupervisionHost} from './SupervisionHost.jsx';
+import {SupervisionHost,checkingStatus} from './SupervisionHost.jsx';
 afterEach(()=>localStorage.clear());
 describe('all-route supervision host',()=>{
  it('only an explicit unconfigured response opens the existing app',async()=>{
@@ -70,4 +70,19 @@ it('draws no Parent controls when bootstrap cannot be reached',async()=>{
  render(<SupervisionHost activityId="kiosk:menu" api={api} subscribe={()=>()=>{}}><p>Dashboard</p></SupervisionHost>);
  await new Promise(resolve=>setTimeout(resolve,50));
  expect(screen.queryByRole('button',{name:'Parent controls'})).toBeNull();
+});
+describe('boot surface wording while access is not open',()=>{
+ it('says nothing for a plain check and names a fault plainly',()=>{
+  expect(checkingStatus('checking')).toBeNull();expect(checkingStatus('parent-controls')).toBeNull();
+  expect(checkingStatus('connection')).toBe('Can’t reach the server. Retrying…');
+  expect(checkingStatus('KIOSK_AUTHENTICATION_REQUIRED')).toBe('This screen needs a parent to pair it.');
+ });
+});
+describe('an unreachable server is named, not shown as a check',()=>{
+ it('a failed bootstrap on a route shows the connection fault on the boot surface',async()=>{
+  const api=async()=>{throw Object.assign(Error('HTTP 502'),{status:502});};
+  render(<SupervisionHost routePath="/screen/office" bootTone="screen" api={api} subscribe={()=>()=>{}}><p>Screen</p></SupervisionHost>);
+  await waitFor(()=>expect(screen.getByText('Can’t reach the server. Retrying…')).toBeTruthy());
+  expect(screen.queryByText('Screen')).toBeNull();
+ });
 });

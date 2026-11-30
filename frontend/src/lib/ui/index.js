@@ -15,6 +15,7 @@ export { useFocusAfterRemoval, useFocusRegion, useRetryRegion } from './useRetry
 export { DismissStackProvider } from './dismiss/DismissStackProvider.jsx';
 export { useDismissLayer } from './dismiss/useDismissLayer.js';
 export { LoadingState, ErrorState, EmptyState, StateMessage } from './states.jsx';
+export { BootSurface } from './BootSurface.jsx';
 export { SectionCard, StatCard } from './cards.jsx';
 export { default as Skeleton } from './Skeleton.jsx';
 export { DateStepper } from './DateStepper.jsx';

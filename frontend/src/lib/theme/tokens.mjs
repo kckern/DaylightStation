@@ -23,6 +23,8 @@ export const DS_TOKENS = Object.freeze({
   }),
   // Placeholder block and its travelling highlight (Skeleton). Translucent white,
   // so the block reads on any of the app's dark panels.
+  // The surface every kiosk screen boots on, before its theme `screen-bg` is known (BootSurface).
+  screenBackground: '#000',
   skeleton: Object.freeze({
     base:  'rgb(255 255 255 / 6%)',
     sheen: 'rgb(255 255 255 / 13%)',
@@ -40,6 +42,8 @@ export const DS_TOKENS = Object.freeze({
     base:   '200ms',
     reveal: '300ms',
     sweep:  '1600ms',
+    // One turn of the boot spinner (BootSurface); the JS keys its phase to the same period.
+    spin:   '1100ms',
     easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
   }),
   // Monospace stack for code, IDs and tabular figures. A pack's fontFamilyMonospace wins.
@@ -75,7 +79,9 @@ export function dsCssVars(pack = null) {
   vars['--ds-motion-base'] = DS_TOKENS.motion.base;
   vars['--ds-motion-reveal'] = DS_TOKENS.motion.reveal;
   vars['--ds-motion-sweep'] = DS_TOKENS.motion.sweep;
+  vars['--ds-motion-spin'] = DS_TOKENS.motion.spin;
   vars['--ds-motion-easing'] = DS_TOKENS.motion.easing;
+  vars['--ds-screen-background'] = DS_TOKENS.screenBackground;
   vars['--ds-skeleton-base'] = DS_TOKENS.skeleton.base;
   vars['--ds-skeleton-sheen'] = DS_TOKENS.skeleton.sheen;
   vars['--ds-accent'] = pack?.accent || DS_TOKENS.accent;

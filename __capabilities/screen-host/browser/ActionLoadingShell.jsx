@@ -1,17 +1,15 @@
 import React from 'react';
-import './ActionLoadingShell.scss';
+import { BootSurface } from '../../../frontend/src/lib/ui/BootSurface.jsx';
 
 /**
- * ActionLoadingShell — minimal blank placeholder shown while an initial
- * action (play/queue/open) is bootstrapping its handler. Replaces the
- * YAML layout for the first paint to avoid a menu-flash.
+ * ActionLoadingShell — shown while an initial action (play/queue/open) is
+ * bootstrapping its handler, in place of the YAML layout so the menu does not
+ * flash. It is the page's boot surface over the screen root, so a screen
+ * launched with an action keeps the one black boot look until the action's
+ * overlay mounts.
  */
 export function ActionLoadingShell() {
-  return (
-    <div className="action-loading-shell">
-      <div className="action-loading-shell__spinner" aria-hidden="true" />
-    </div>
-  );
+  return <BootSurface tone="screen" fill="parent" label="Starting" />;
 }
 
 export default ActionLoadingShell;

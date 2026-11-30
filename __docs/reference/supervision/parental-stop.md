@@ -4,7 +4,7 @@ A normal owner/guardian fingerprint scan immediately records a persistent Stop f
 
 The supervision owner durably stores intent, audit, publication outbox and monotonically increasing command revisions in `supervision/current.json`. State Gates evaluates `supervision.interactive`; its explicit false stop assertion is required for access. Publication failures and missing policy evidence deny admission. Custom household policy needs the additive `scripts/migrate-supervision-policy.mjs` migration, which validates and writes a separate candidate while preserving existing gates.
 
-Every routed child surface sits inside an unmounting boundary. Detached audio/WebAudio and native consumers have lifecycle stop ports. Canonical access permits last at most five seconds; WebSocket events can revoke local access but cannot grant it. Parent controls remain available and suspend child handlers before password entry. Released content requires an explicit return to the menu.
+Every routed child surface sits inside an unmounting boundary. Detached audio/WebAudio and native consumers have lifecycle stop ports. Canonical access permits last at most five seconds; WebSocket events can revoke local access but cannot grant it. Regaining window focus or visibility re-checks access behind the open activity while its permit is still current (a deny or 403 closes it; a transient error does not), and closes it first only when the permit has run out, since a background tab's lease timer can be throttled past its deadline. While access is not open for any reason other than a parent's pause, the boundary draws the page's boot surface (`BootSurface`, see `__docs/reference/core/screen-framework.md`): plain for a check, "Can’t reach the server. Retrying…" for a connection fault, "This screen needs a parent to pair it." for an unpaired kiosk. "Paused by a parent" and "Ready when you are" stay the boundary's own. Parent controls remain available and suspend child handlers before password entry. Released content requires an explicit return to the menu.
 
 Pair each kiosk through Parent controls → Pair this kiosk, using a parent password and its registered device ID. This creates only HttpOnly SameSite Strict device cookies, never an adult login. The provisioning cookie lasts 30 days and renews ten-minute kiosk sessions. Rotation of that device credential invalidates both kinds immediately. IP, Referer, selected profile and device query parameters are not device authority. Configure delegation explicitly when a kiosk may launch on a different registered device. The browser acknowledges its protocol and actual blocked state after child teardown commits; old bundles cannot activate coverage.
 
@@ -70,7 +70,7 @@ It still boots and every other household feature keeps working:
   it as active, every guarded action and every Stop, release or approval is
   denied, status reads as stopped, `verifyScan` accepts no scan, every
   `/api/v1/supervision` route answers 503 with the gate message (kiosks pointed
-  at this backend stay on "Checking access"), and health reports
+  at this backend stay on the boot surface with "Can’t reach the server. Retrying…"), and health reports
   `writer: 'refused'` with the configured writer and this host. No reconciler,
   actuator, approval producer or Home Assistant call runs, and the ledger and its
   `.lock` are never touched. Boot logs one `supervision.writer.refused` error

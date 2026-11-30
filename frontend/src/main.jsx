@@ -15,6 +15,8 @@ import { OfficeRedirect, TVRedirect, SchoolDeepLinkRedirect, TeacherNextRedirect
 import { WebSocketProvider } from './contexts/WebSocketContext.jsx';
 import { useViewportContent } from './lib/hooks/useViewportContent.js';
 import { SetupCheck } from './modules/Auth/PublicAuthContext.jsx';
+import { BootSurface } from './lib/ui/BootSurface.jsx';
+import { prefetchScreenConfig, screenIdFromPath } from './composition/screens/screenConfigPrefetch.js';
 // Every route is its own chunk: a page downloads the app it shows, not all
 // of them (the single bundle had grown past 11 MB). A long-lived tab whose
 // chunk hashes rotate under it on a deploy is recovered by chunkReload.js.
@@ -66,6 +68,9 @@ const ROUTE_CHUNKS = [
   [/^\/(admin(\/|$)|$)/, loadAdminApp], [/^\/app\//, loadAppContainer], [/^\/games\/play\//, loadGamePage],
 ];
 ROUTE_CHUNKS.find(([pattern]) => pattern.test(window.location.pathname))?.[1]().catch(() => { /* the route's own lazy import surfaces the failure (chunkReload.js) */ });
+// A screen's config fetch starts here too, in parallel with the setup and
+// supervision checks; ScreenRenderer takes it (useScreenConfig.js).
+prefetchScreenConfig(window.location.pathname);
 // Lazy: the teacher console is a parent's phone surface — its module and
 // styles must not ride in the bundle every kiosk loads.
 const TeacherConsole = React.lazy(() => import("./composition/school/teacher.jsx"));
@@ -151,13 +156,22 @@ const AppDirectRoute = () => {
   );
 };
 
+/** Screens boot on black; every other route boots on the design-system background. */
+const bootTone = pathname => (screenIdFromPath(pathname) ? 'screen' : 'app');
+
+/** The boot surface for the gates above the routes (setup check, route chunk), for this path. */
+function RouteBootSurface() {
+  const { pathname } = useLocation();
+  return <BootSurface tone={bootTone(pathname)} />;
+}
+
 /** One boundary covers nested app, screen, bank and native-game routes alike. */
 function SupervisedRoutes({children}) {
   const {pathname}=useLocation();
   usePortalPageHeartbeat(pathname);
   const screen=pathname.match(/^\/screens?\/[^/]+/);
   const homeHref=screen?.[0]??(pathname.startsWith('/piano/')?pathname.split('/').slice(0,3).join('/'):pathname.startsWith('/fitness')?'/fitness':'/');
-  return <SupervisionHost routePath={pathname} homeHref={homeHref}>{children}</SupervisionHost>;
+  return <SupervisionHost routePath={pathname} homeHref={homeHref} bootTone={bootTone(pathname)}>{children}</SupervisionHost>;
 }
 
 function edgeToEdgeViewport(content) {
@@ -178,8 +192,8 @@ function BrowserAppViewport() {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <MantineProvider theme={createAppTheme(null)} defaultColorScheme="dark">
   <BrowserRouter>
-    <SetupCheck>
-      <React.Suspense fallback={null}>
+    <SetupCheck fallback={<RouteBootSurface />}>
+      <React.Suspense fallback={<RouteBootSurface />}>
       <SupervisedRoutes>
       <Routes>
         <Route element={<BrowserAppViewport />}>
