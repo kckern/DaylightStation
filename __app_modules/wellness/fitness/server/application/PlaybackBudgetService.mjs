@@ -1,4 +1,4 @@
-import { normalizePlaybackBudgetPolicies, reconcileBudget, reserveBudget, settleBudget, budgetView } from '../domain/services/playbackBudget.mjs';
+import { normalizePlaybackBudgetPolicies, policyAppliesOn, reconcileBudget, reserveBudget, settleBudget, budgetView } from '../domain/services/playbackBudget.mjs';
 import { classifySupervision, isGovernedChildId } from '../../shared/supervision.mjs';
 import { hasGovernedLabel } from '../../shared/governedContent.mjs';
 
@@ -19,8 +19,10 @@ export class PlaybackBudgetService {
   #setup({ householdId, deviceId }) {
     if(typeof householdId!=='string'||!householdId||typeof deviceId!=='string'||!Object.hasOwn(this.#devices(householdId)??{},deviceId)) throw new TypeError('Unknown playback budget device');
     const config=this.#config(householdId)??{};
-    const policies=normalizePlaybackBudgetPolicies(config.governance?.playback_budgets);
     const nowMs=this.#clock.now(); const day=this.#calendar(nowMs,householdId);
+    // Day-scoped policies (`days:`) only exist on their weekdays: off-day they
+    // neither meter nor block, and their balance is never written.
+    const policies=normalizePlaybackBudgetPolicies(config.governance?.playback_budgets).filter(policy=>policyAppliesOn(policy,day.localDate));
     return {householdId,deviceId,config,policies,nowMs,...day};
   }
   async #load(key) {

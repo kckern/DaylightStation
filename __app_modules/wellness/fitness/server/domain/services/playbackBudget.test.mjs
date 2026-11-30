@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizePlaybackBudgetPolicies, reconcileBudget, reserveBudget, settleBudget, budgetView } from './playbackBudget.mjs';
+import { normalizePlaybackBudgetPolicies, policyAppliesOn, reconcileBudget, reserveBudget, settleBudget, budgetView } from './playbackBudget.mjs';
 import { classifySupervision } from '../../../shared/supervision.mjs';
 const [policy] = [{ id: 'unattended', match: 'governed', when: 'unattended', limit_minutes: 15 }];
 const config = () => normalizePlaybackBudgetPolicies([policy])[0];
@@ -8,9 +8,23 @@ const start = () => reconcileBudget(null, config(), facts);
 describe('playback budget policy and durable grants', () => {
   it('normalizes 15 minutes and rejects invalid or duplicate policies', () => {
     expect(config()).toMatchObject({ id: 'unattended', limitMs: 900000 });
-    for (const n of [0, -1, NaN, Infinity]) expect(() => normalizePlaybackBudgetPolicies([{ ...policy, limit_minutes: n }])).toThrow();
+    for (const n of [-1, NaN, Infinity, '5']) expect(() => normalizePlaybackBudgetPolicies([{ ...policy, limit_minutes: n }])).toThrow();
     expect(() => normalizePlaybackBudgetPolicies([policy, policy])).toThrow();
     expect(normalizePlaybackBudgetPolicies(undefined)).toEqual([]);
+  });
+  it('accepts a zero-minute limit: the policy allows no unattended playback', () => {
+    const [none] = normalizePlaybackBudgetPolicies([{ ...policy, limit_minutes: 0 }]);
+    const record = reconcileBudget(null, none, facts);
+    expect(budgetView(record, none)).toMatchObject({ limitMs: 0, remainingMs: 0, expired: true });
+    expect(reserveBudget(record, none, { id: 'g', streamId: 'browser', nowMs: 100000, nextResetAtMs: 1e9 }).grant).toBeNull();
+  });
+  it('scopes a policy to household-local weekdays with days:', () => {
+    const [sunday] = normalizePlaybackBudgetPolicies([{ ...policy, days: ['Sunday'] }]);
+    expect(sunday.days).toEqual(['sunday']);
+    expect(policyAppliesOn(sunday, '2026-11-29')).toBe(true);  // a Sunday
+    expect(policyAppliesOn(sunday, '2026-11-30')).toBe(false); // Monday
+    expect(policyAppliesOn(config(), '2026-11-30')).toBe(true); // no days: every day
+    for (const days of [[], ['funday'], 'sunday']) expect(() => normalizePlaybackBudgetPolicies([{ ...policy, days }])).toThrow();
   });
   it('uses configured supervisor identities, not a HOT child or exemption', () => {
     expect(classifySupervision({ participantIds: ['child'], supervisorIds: ['parent'] }).supervised).toBe(false);

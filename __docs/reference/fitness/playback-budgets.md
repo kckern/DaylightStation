@@ -10,7 +10,15 @@ governance:
       when: unattended
       limit_minutes: 15
       reset_on: [local_day, supervisor_join]
+    - id: sunday-no-unattended
+      match: governed
+      when: unattended
+      limit_minutes: 0
+      days: [sunday]
+      reset_on: [local_day, supervisor_join]
 ```
+
+`limit_minutes` is zero or more; `0` allows no unattended playback at all (the cover reads *exhausted* from the first frame). `days` is optional, a non-empty list of weekday names (`sunday` … `saturday`, any case) read against the household-local date: on other days the policy does not exist for that day (no balance is written, it neither meters nor blocks). Without `days` a policy applies every day. Every policy that applies must issue a grant, so the strictest one wins: the Sunday entry above blocks a governed child alone on Sunday however hard they work (HOT and challenges never replenish an allowance), while a supervisor on their own strap, or the **Grown-up unlock** below, still lets the video play.
 
 No budget entries preserves existing playback. A supervisor is an active roster participant whose household profile is `type: owner` or has `roles: [guardian]`, the same definition used by unattended HOT governance (`governance.superusers` is retired and ignored). Exemptions and guests do not imply supervision. Presence is instrumented through the roster. A supervisor counts only on their own strap: a supervisor's profile picked in the guest picker is a guest assignment, so it neither stands metering down nor triggers the `supervisor_join` reset.
 
