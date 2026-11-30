@@ -340,8 +340,10 @@ the company tiles stretch their last row.
 Design: `ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md` (v4);
 the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-review.md`.
 
-- **Door:** a fingertip pressing the scanner, pulsing; it shakes when the finger
-  is not known. "Put your finger on the scanner". The recognized finger opens that
+- **Door:** the three coins at rest, a large fingertip pressing the scanner, pulsing
+  (it shakes when the finger is not known), "Put your finger on the scanner", and an
+  arrow bouncing toward the physical scanner (`config.scannerAt`: `below`, the
+  default, `left` or `right`). The recognized finger opens that
   child's bank. While the door is open it holds an identify-anyone intent, so the
   scan is expected (no abuse count). Optional faces from `config.people` open a bank
   by tap; coins still move only by finger.
@@ -350,19 +352,23 @@ the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-r
   minutes, **Buy game time**, and the cheapest price as coins ("15 minutes = 16 or 2");
   the games running in the house ("Join <name>'s game", "Pay for <name>'s time"). One
   row of picture tiles: **Play on another screen** (only when `config.screens` names a
-  screen), then those whose feature is on: Give, Save together (pools), Save,
+  screen), **Shop** when the shop sells more than game time (a dessert, a movie
+  night), then those whose feature is on: Give, Save together (pools), Save,
   Companies (investing), Get dollars (cash out), each with a one-to-three-word hint.
   **Today**: where today's coins came from, as a picture, short words ("Piano", from the
   rule label "Piano (each day done)") and the amount; **Earlier days** opens the rest.
-- **Spending paused** (`bank.paused`, the household switch): said once, in the banner
-  under the header on every screen, and the coin-moving tiles read "Paused"; their
-  primary buttons are off, so a child never fills in a form only to be told no.
+- **Spending paused** (`bank.paused`, the household switch): "Spending is paused. Ask
+  a grown-up." in a banner under the header, the coin-moving tiles and the game-time
+  button read "Paused", and each coin-moving screen shows only its picture and that
+  line, so a child never fills in a form only to be told no.
 - **Idle:** closes to the door after `config.idleMs` (45 s); the last 10 s count down
   in a bar at the bottom ("Your bank closes in 8 seconds"), and any touch keeps it open.
 - **Sub-screens** (Give, Save, Save together, Get dollars, a company) are two columns:
-  the controls on the left, the drawn consequence on the right (the giver's face,
-  the coins, the receiver's face; the jar and the day the coins come back with the
-  extra; the coins and the bill).
+  the controls on the left (only as tall as they are, with a line saying why the
+  number will not go lower), and on the right a stage: the drawn consequence filling
+  it (the giver's face, the coins, the receiver's face; the jar with the extra coin
+  dropping in; the coins and the bill; a company's picture), its caption, and the one
+  blue button, in the same place on every screen.
 - **Give:** who gets it (faces), which coins and how many (coin tiles + picker). Only
   the currencies the household lets a child give (`features.transferCurrencies`,
   from `transfers.currencies`), so gems are never offered.
@@ -370,7 +376,9 @@ the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-r
   a child save is the least that earns one whole extra coin (learned from the
   server's preview, `leastForExtra`). With 1% a week, 4 weeks starts at 25 gold.
 - **Companies:** what the child owns first (worth now, up or down), then every asset
-  as a picture tile under its group; a tap opens one detail view (emblem, blurb,
+  as a picture tile under its group. Each picture is the thing the company makes
+  or the place's flag (`companyPictures.jsx`), matched from the asset's name, then
+  its blurb, then its group; never a letter on a square; a tap opens one detail view (emblem, blurb,
   one picker, one button).
 - **History wording** comes from the server (`BankReadModel.whatFor`, returned as
   `what` beside `text`): a payout is named by its earn rule's label, an unlabelled
@@ -385,7 +393,9 @@ the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-r
   beside the scanner picture and "Name, put your finger on the scanner"; two-finger
   actions show whose turn it is. **Success is a ceremony:** the title becomes what
   happened ("15 minutes more game time!", "Saved! Your coins are growing."), the
-  picture pops in, coins fly between the header's coin tiles and the sheet, the
+  picture pops in, the true number of coins (up to nine) flies from the header's coin
+  tiles around the title and lands on the picture, which reacts (the clock's wedge
+  sweeps in, the bill slides out), the new game time counts up in the sheet, the
   household coin sound plays (`school/_ux/coin.mp3` on the media mount, through
   `lib/economy/coinCeremonyAudio`), and the bank refreshes at once so the header's
   balances count to their new values under the sheet. A refusal shows the server's
@@ -404,7 +414,7 @@ the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-r
   `statements.print_at_week_close: true` every child with a moving week gets a
   slip after the Sunday close (`statements.printer`).
 
-Widget config (all optional): `people`, `screens`, `idleMs`, `parentIdleMs`.
+Widget config (all optional): `people`, `screens`, `idleMs`, `parentIdleMs`, `scannerAt`.
 
 **On its own page, for testing:** `/app/bank` shows the Bank without the Fitness
 frame (`StandaloneBank` from `economy/browser/public.mjs`, registered as the `bank` app).

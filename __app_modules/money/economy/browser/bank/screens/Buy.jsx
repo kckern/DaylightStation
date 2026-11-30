@@ -6,12 +6,24 @@
  * the reason in readable text; a household pause is said once by the bank.
  */
 import { Button } from '@/lib/ui/Button.jsx';
-import { Amount, ScreenHead, Empty } from '../components.jsx';
+import { Amount, ScreenHead, Empty, useTicker } from '../components.jsx';
 import { OfferPic } from '../pictures.jsx';
 import { tileSpans } from './Home.jsx';
 import { amountText, coinWord, coinsMissing, currencyName, priceCoins, unitsText } from '../bankFormat.js';
 
 const SELLS = new Set(['allow', 'parent-approval']);
+
+/** The game time the child has now, counting up as the bank refreshes under the success sheet. */
+function TimeNow({ bank, product }) {
+  const p = bank.products?.[product];
+  const shown = useTicker(Math.floor(Number(p?.available) || 0), 1400);
+  if (!p) return null;
+  return (
+    <p className="bank-sheet__after" data-testid="time-now">
+      <span className="bank-sheet__after-n">{shown}</span> {shown === 1 ? 'minute' : 'minutes'} of game time now
+    </p>
+  );
+}
 
 /** A package's title, number first: "15 minutes", else its own name. */
 export const offerTitle = (item) => (Number.isFinite(item.units?.minutes) ? unitsText(item.units) : item.label || unitsText(item.units));
@@ -38,6 +50,8 @@ export default function Buy({ bank, person, confirm, onBack }) {
       title: `Buy ${what}?`,
       picture: <OfferPic item={item} />,
       coin: q.currency,
+      coins: price,
+      ...(Number.isFinite(item.units?.minutes) && item.product ? { renderAfter: (b) => <TimeNow bank={b} product={item.product} /> } : {}),
       lines: [
         `It costs ${amountText(bank, q.currency, price)}.`,
         ...(item.outcome === 'parent-approval' ? ['A grown-up will need to say yes first.'] : []),

@@ -21,11 +21,19 @@ import { FingerPic } from './pictures.jsx';
 /** The household coin cue (media mount), the one School's coin ceremony plays. */
 export const COIN_SOUND = 'school/_ux/coin.mp3';
 
-/** Coins flying between the header and the sheet: `flow` 'spend' falls in, 'gain' rises out. */
-function CoinBurst({ currency = 'gold', flow = 'spend' }) {
+/** How many coins fly: the true number moved, one to nine. */
+export const burstCount = (n) => Math.max(1, Math.min(9, Math.round(Number(n) || 1)));
+
+/**
+ * Coins flying between the header and the sheet's picture: `flow` 'spend'
+ * comes down from the header's coins and lands on the picture, 'gain' rises
+ * from it. They start once the title has popped, and curve outside it.
+ */
+function CoinBurst({ currency = 'gold', flow = 'spend', count = 9 }) {
+  const n = burstCount(count);
   return (
     <span className={`bank-burst bank-burst--${flow}`} aria-hidden="true">
-      {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+      {Array.from({ length: n }, (_, i) => i).map((i) => (
         <span key={i} className="bank-burst__coin" style={{ '--i': i }}><CurrencyIcon currency={currency} size="2.2em" /></span>
       ))}
     </span>
@@ -34,7 +42,8 @@ function CoinBurst({ currency = 'gold', flow = 'spend' }) {
 
 export default function ConfirmSheet({
   request, title, lines = [], confirmLabel = 'Yes, do it', nameOf, renderResult, onDone, onCancel, onBusyChange,
-  doneTitle = 'Done!', picture = null, flow = 'spend', coin = null, onSettled = null, nextStep = null, sound = COIN_SOUND,
+  doneTitle = 'Done!', picture = null, flow = 'spend', coin = null, coins = 9, onSettled = null, nextStep = null, sound = COIN_SOUND,
+  renderAfter = null, bank = null,
 }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank-confirm' }), []);
   const { start, cancel, phase, intent, error, result, waitingFor } = useMarketIntent();
@@ -82,7 +91,7 @@ export default function ConfirmSheet({
   return (
     <div className={`bank-sheet bank-sheet--${phase}`} role="dialog" aria-label={heading}>
       <div className="bank-sheet__card">
-        {phase === 'done' && <CoinBurst currency={coin || request.currency || 'gold'} flow={flow} />}
+        {phase === 'done' && <CoinBurst currency={coin || request.currency || 'gold'} flow={flow} count={coins} />}
         <h2 className="bank-sheet__title">{heading}</h2>
         {picture && phase !== 'waiting' && !failed && <div className={`bank-sheet__pic${phase === 'done' ? ' is-done' : ''}`}>{picture}</div>}
 
@@ -120,6 +129,8 @@ export default function ConfirmSheet({
 
         {phase === 'done' && (
           <div className="bank-sheet__done" data-testid="bank-done">
+            {/* What arrived, counting up as the bank refreshes (e.g. the game time now). */}
+            {renderAfter && bank ? renderAfter(bank) : null}
             {renderResult ? renderResult(result) : null}
             <Button variant="primary" onClick={() => onDone?.(result)}>Back to my bank</Button>
           </div>

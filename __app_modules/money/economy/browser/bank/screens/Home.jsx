@@ -23,7 +23,10 @@ export const TABS = [
   { id: 'cashout', label: 'Get dollars', feature: 'cashOut' },
 ];
 /** Verbs that move coins, so a paused household closes them. */
-const SPENDS = new Set(['give', 'pools', 'save', 'invest', 'cashout', 'remote']);
+export const SPENDS = new Set(['shop', 'give', 'pools', 'save', 'invest', 'cashout', 'remote']);
+
+/** The shop sells more than time (a dessert, a movie night): then it gets its own tile. */
+export const sellsTreats = (bank) => (bank.catalogue || []).some((o) => !Number.isFinite(o.units?.minutes));
 
 /**
  * Games running in the house (spec §7.3): join one you are not in, or pay for
@@ -82,6 +85,7 @@ function Games({ bank, confirm, screenLabel }) {
 /** What each verb is for, in one to three words, from what the child already has there. */
 export function verbHint(id, bank) {
   const n = (list) => (Array.isArray(list) ? list.length : 0);
+  if (id === 'shop') return 'Treats and time';
   if (id === 'give') return 'Send coins';
   if (id === 'pools') return n(bank.pools) ? `${n(bank.pools)} going` : 'With others';
   if (id === 'save') return n(bank.deposits) ? `${n(bank.deposits)} growing` : 'Get extra back';
@@ -168,6 +172,7 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
   const [earlier, setEarlier] = useState(false);
   const metered = Object.entries(bank.products || {}).filter(([, p]) => p?.kind === 'metered');
   const verbs = [
+    ...(sellsTreats(bank) ? [{ id: 'shop', label: 'Shop' }] : []),
     ...(canRemote ? [{ id: 'remote', label: 'Play on another screen' }] : []),
     ...TABS.filter((t) => bank.features?.[t.feature]),
   ];
@@ -203,7 +208,10 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
           {(bank.approvalsWaiting || []).length > 0 && (
             <p className="bank-note">Waiting for a grown-up to say yes: {bank.approvalsWaiting.length}</p>
           )}
-          <Button variant="primary" className="bank-primary" onClick={() => onGo('buy')}>Buy game time</Button>
+          {/* Paused: the button still opens the shop to look, and says it is paused like the tiles do. */}
+          <Button variant={bank.paused ? 'secondary' : 'primary'} className={`bank-primary${bank.paused ? ' is-closed' : ''}`} onClick={() => onGo('buy')}>
+            {bank.paused ? 'Game time (paused)' : 'Buy game time'}
+          </Button>
           {price && (
             <p className="bank-time-card__price" aria-label="Price">
               {minutesText(price.minutes)} =
@@ -224,7 +232,7 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
           {verbs.map((v) => {
             const closed = bank.paused && SPENDS.has(v.id);
             return (
-              <Button key={v.id} variant="plain" className={`bank-tile${closed ? ' is-closed' : ''}`} data-verb={v.id} aria-label={v.label} onClick={() => onGo(v.id)}>
+              <Button key={v.id} variant="plain" className={`bank-tile${closed ? ' is-closed' : ''}`} data-verb={v.id} aria-label={v.label} onClick={() => onGo(v.id === 'shop' ? 'buy' : v.id)}>
                 <span className="bank-tile__pic" aria-hidden="true"><VerbPic verb={v.id} /></span>
                 <span className="bank-tile__name">{v.label}</span>
                 <span className="bank-tile__hint">{closed ? 'Paused' : verbHint(v.id, bank)}</span>
@@ -280,10 +288,14 @@ function WeekStatement({ bank }) {
         ? (
           <>
           <p className="bank-week__line">
-            This week you earned
+            This week
             {currencyList(bank).filter((c) => earned.some(([k]) => k === c)).map((c) => {
               const n = wholeCoins(statement.rows.earned[c]);
-              return <CoinTile key={c} currency={c} n={n} word={coinWord(bank, c, n)} size="sm" />;
+              return (
+                <span key={c} className={`bank-week__chip bank-history__leg--${c}`} aria-label={`earned ${n} ${coinWord(bank, c, n)}`}>
+                  +{n} <CurrencyIcon currency={c} size="1.1em" label={coinWord(bank, c, n)} />
+                </span>
+              );
             })}
           </p>
           {otherLines.map((l) => <p key={l} className="bank-week__line">{l}</p>)}

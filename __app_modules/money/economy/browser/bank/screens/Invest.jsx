@@ -12,7 +12,7 @@ import { AssetPic, StackPic } from '../pictures.jsx';
 import { IconArrowRight } from '@tabler/icons-react';
 import { amountText, coinWord, currencyName, dayText, wholeCoins } from '../bankFormat.js';
 
-function AssetDetail({ asset, bank, person, confirm, onClose }) {
+function AssetDetail({ asset, bank, person, confirm }) {
   const have = wholeCoins(bank.balances?.[asset.currency] ?? 0);
   const [want, setAmount] = useState(1);
   const amount = Math.max(1, Math.min(want, have));
@@ -21,6 +21,7 @@ function AssetDetail({ asset, bank, person, confirm, onClose }) {
     title: `Put ${amountText(bank, asset.currency, amount)} into ${asset.name}?`,
     picture: <AssetPic asset={asset} />,
     coin: asset.currency,
+    coins: amount,
     lines: ['The price goes up and down. You could get back more, or less.'],
     confirmLabel: 'Yes, invest',
     doneTitle: `You own a piece of ${asset.name}!`,
@@ -36,19 +37,19 @@ function AssetDetail({ asset, bank, person, confirm, onClose }) {
         {asset.blurb && <p className="bank-asset-blurb">{asset.blurb}</p>}
         {have > 0 && !asset.stale ? (
           <>
+            <h3 className="bank-card__title">How many {coinWord(bank, asset.currency)}?</h3>
             <Stepper label={`Coins into ${asset.name}`} value={amount} min={1} max={have} onChange={setAmount} />
-            <Button variant="primary" className="bank-primary" disabled={!!bank.paused} onClick={go}>Invest {amountText(bank, asset.currency, amount)}</Button>
           </>
         ) : !asset.stale && <p className="bank-why">You need {coinWord(bank, asset.currency)} to invest.</p>}
-        <Button variant="secondary" onClick={onClose}>Pick another</Button>
       </div>
       <div className="bank-split__picture">
-        <div className="bank-trade">
+        <div className="bank-stage bank-trade">
           <StackPic amount={amount} currency={asset.currency} />
           <IconArrowRight className="bank-trade__arrow" stroke={2.5} aria-hidden="true" />
           <AssetPic asset={asset} />
         </div>
         <p className="bank-split__caption">Your <Amount currency={asset.currency} n={amount} name={currencyName(bank, asset.currency)} /> could grow, or shrink.</p>
+        {have > 0 && !asset.stale && <Button variant="primary" className="bank-primary" onClick={go}>Invest {amountText(bank, asset.currency, amount)}</Button>}
       </div>
     </article>
   );
@@ -105,7 +106,7 @@ export default function Invest({ bank, person, confirm, onBack }) {
                       {gain > 0 ? `Up ${gain}` : gain < 0 ? `Down ${-gain}` : 'No change'}
                     </p>
                     {p.stale && <p className="bank-why">Price from {dayText(p.asOf)}.</p>}
-                    <Button variant="secondary" disabled={!!bank.paused} onClick={() => sell(p)}>Sell</Button>
+                    <Button variant="secondary" onClick={() => sell(p)}>Sell</Button>
                   </div>
                 </article>
               );
@@ -115,7 +116,7 @@ export default function Invest({ bank, person, confirm, onBack }) {
       )}
       {/* Said once for the screen, not in grey italics on every card. */}
       {assets.some((a) => a.stale) && <p className="bank-why" role="status">Prices are not up to date right now, so buying waits until they are.</p>}
-      {picked ? <AssetDetail key={picked.id} asset={picked} bank={bank} person={person} confirm={confirm} onClose={() => setOpen(null)} />
+      {picked ? <AssetDetail key={picked.id} asset={picked} bank={bank} person={person} confirm={confirm} />
         : assets.length === 0 ? <Empty>Nothing to invest in right now.</Empty> : groupAssets(assets).map((g) => (
           <section key={g.name || '_'} className="bank-asset-group" data-testid={`asset-group-${g.name || 'none'}`}>
             {g.name && <h4 className="bank-asset-group__title">{g.name}</h4>}

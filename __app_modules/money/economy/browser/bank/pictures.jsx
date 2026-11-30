@@ -11,10 +11,10 @@ import { COIN_PALETTES } from '@/lib/icons/CoinIcon.jsx';
 import TicketIcon from '@/lib/icons/TicketIcon.jsx';
 import { CurrencyIcon } from './components.jsx';
 import {
-  IconPiano, IconPencil, IconBook, IconCards, IconBike, IconLeaf, IconArrowsExchange, IconClock,
-  IconDeviceLaptop, IconFirstAidKit, IconFlame, IconWindmill, IconDeviceGamepad2, IconBuildingBank,
+  IconPiano, IconPencil, IconBook, IconBike, IconLeaf, IconArrowsExchange, IconClock,
   IconLanguage, IconTrophy, IconStar, IconGift, IconCoin,
 } from '@tabler/icons-react';
+import { companyPicture } from './companyPictures.jsx';
 
 const GEM = { rim: '#5b3fc0', face: '#b79cff', highlight: '#ece6fb', inner: '#8f6cf0', light: '#d3c4ff' };
 /** The palette a currency's coins are drawn in. */
@@ -23,20 +23,22 @@ export const metalOf = (currency) => (currency === 'gems' || currency === 'gem' 
 /** Game time's own colour: never gold (money) or blue (do this). */
 const TIME = '#5ee0c8';
 
-function wedge(frac, r = 38, c = 50) {
-  if (frac >= 1) return null;
-  const a = frac * 2 * Math.PI;
-  const x = c + r * Math.sin(a); const y = c - r * Math.cos(a);
-  return `M${c} ${c} L${c} ${c - r} A${r} ${r} 0 ${frac > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)} Z`;
-}
+const WEDGE_R = 19; const WEDGE_C = 2 * Math.PI * WEDGE_R;
 
-/** One clock face with `frac` of the hour filled in. */
-function Clock({ frac, x = 0, scale = 1 }) {
-  const d = wedge(frac);
+/**
+ * One clock face with `frac` of the hour filled in. The fill is a thick stroke
+ * round the centre, so it can sweep in (CSS animates its dash) when the time
+ * arrives.
+ */
+function Clock({ frac, x = 0 }) {
+  const f = Math.max(0, Math.min(1, frac));
   return (
-    <g transform={`translate(${x} 0) scale(${scale})`}>
+    <g transform={`translate(${x} 0)`}>
       <circle cx="50" cy="50" r="46" fill="#0d1015" stroke="#eef2f6" strokeWidth="5" />
-      {frac >= 1 ? <circle cx="50" cy="50" r="38" fill={TIME} /> : frac > 0 && <path d={d} fill={TIME} />}
+      {f > 0 && (
+        <circle className="bank-pic__wedge" cx="50" cy="50" r={WEDGE_R} fill="none" stroke={TIME} strokeWidth={WEDGE_R * 2}
+          strokeDasharray={`${(f * WEDGE_C).toFixed(2)} ${WEDGE_C.toFixed(2)}`} transform="rotate(-90 50 50)" />
+      )}
       {[0, 1, 2, 3].map((i) => (
         <rect key={i} x="48" y="7" width="4" height="9" rx="2" fill="#eef2f6" transform={`rotate(${i * 90} 50 50)`} />
       ))}
@@ -47,21 +49,21 @@ function Clock({ frac, x = 0, scale = 1 }) {
 
 /**
  * Game time as clocks: 15 minutes is a quarter of a face, 60 a whole one,
- * 2 hours two whole faces (at most three are drawn).
+ * 2 hours two whole faces side by side (at most three are drawn).
  */
 export function ClockPic({ minutes = 0, className = '' }) {
   const m = Math.max(0, Number(minutes) || 0);
   const faces = Math.min(3, Math.max(1, Math.ceil(m / 60)));
   const fracs = Array.from({ length: faces }, (_, i) => Math.max(0, Math.min(1, (m - i * 60) / 60)));
-  const w = 100 + (faces - 1) * 70;
+  const w = 100 + (faces - 1) * 106;
   return (
     <svg className={`bank-pic bank-pic--clock ${className}`} viewBox={`0 0 ${w} 100`} aria-hidden="true">
-      {fracs.map((f, i) => <Clock key={i} frac={f} x={i * 70} />)}
+      {fracs.map((f, i) => <Clock key={i} frac={f} x={i * 106} />)}
     </svg>
   );
 }
 
-function IceCream() {
+export function IceCream() {
   return (
     <svg className="bank-pic bank-pic--treat" viewBox="0 0 100 100" aria-hidden="true">
       <path d="M30 46 L50 96 L70 46 Z" fill="#d99a52" stroke="#8a5a22" strokeWidth="3" strokeLinejoin="round" />
@@ -74,7 +76,7 @@ function IceCream() {
   );
 }
 
-function Popcorn() {
+export function Popcorn() {
   return (
     <svg className="bank-pic bank-pic--treat" viewBox="0 0 100 100" aria-hidden="true">
       {[[30, 30], [44, 22], [58, 26], [70, 34], [38, 38], [52, 34], [64, 40], [26, 42]].map(([x, y], i) => (
@@ -97,19 +99,16 @@ export function OfferPic({ item }) {
 }
 
 /** A side-on stack of `n` coin discs in a currency's metal, bottom at `y`. */
-function Stack({ n, x, y, w = 46, h = 7, currency, glow = false }) {
+function Stack({ n, x, y, w = 46, h = 7, currency }) {
   const m = metalOf(currency);
   return (
     <g>
       {Array.from({ length: n }, (_, i) => (
         <g key={i}>
-          <rect x={x} y={y - (i + 1) * h} width={w} height={h} rx={h / 2} fill={m.inner} stroke={glow ? TIME : m.rim} strokeWidth={glow ? 2.6 : 1.6} />
+          <rect x={x} y={y - (i + 1) * h} width={w} height={h} rx={h / 2} fill={m.face} stroke={m.rim} strokeWidth="1.6" />
           <rect x={x + 5} y={y - (i + 1) * h + 1.6} width={w - 10} height="1.6" rx="0.8" fill={m.highlight} opacity="0.8" />
         </g>
       ))}
-      {glow && n > 0 && (
-        <path className="bank-pic__spark" transform={`translate(${x + w + 6} ${y - n * h - 4})`} d="M0 -8 L2 -2 L8 0 L2 2 L0 8 L-2 2 L-8 0 L-2 -2 Z" fill={TIME} />
-      )}
     </g>
   );
 }
@@ -117,19 +116,43 @@ function Stack({ n, x, y, w = 46, h = 7, currency, glow = false }) {
 /** How many discs a picture draws for an amount: a few always, never hundreds. */
 export const discsFor = (n, most = 9) => (n <= 0 ? 0 : Math.max(1, Math.min(most, Math.round(Math.sqrt(n) * 1.6))));
 
+/** A coin seen face-on, in the household palette (the extra coin dropping into the jar). */
+function CoinFace({ cx, cy, r, currency }) {
+  const m = metalOf(currency);
+  return (
+    <g>
+      <circle cx={cx} cy={cy + r * 0.12} r={r} fill={m.rim} />
+      <circle cx={cx} cy={cy} r={r} fill={m.face} stroke={m.rim} strokeWidth="2" />
+      <circle cx={cx} cy={cy} r={r * 0.72} fill="none" stroke={m.inner} strokeWidth={r * 0.14} />
+      <path d={`M${cx - r * 0.35} ${cy - r * 0.45} q${r * 0.3} -${r * 0.2} ${r * 0.6} 0`} stroke={m.highlight} strokeWidth={r * 0.14} fill="none" strokeLinecap="round" />
+    </g>
+  );
+}
+
 /**
- * Savings: a glass jar holding the coins being put away, and the extra coins
- * it pays back stacked on top in a glow.
+ * Savings: a glass jar holding the coins being put away in columns that fill
+ * its width, and the extra coins it pays back drawn full size above it,
+ * dropping in. `fillTo` (0..1) marks a goal line (a shared jar's target).
  */
-export function JarPic({ amount = 0, extra = 0, currency = 'gold' }) {
-  const main = discsFor(amount, 8);
+export function JarPic({ amount = 0, extra = 0, currency = 'gold', fillTo = null }) {
+  const discs = discsFor(amount, 24);
+  const cols = discs > 12 ? 3 : discs > 5 ? 2 : 1;
+  const per = Math.ceil(discs / cols);
+  const colW = 64 / cols;
   const more = extra > 0 ? Math.min(3, Math.max(1, Math.round(extra))) : 0;
   return (
-    <svg className="bank-pic bank-pic--jar" viewBox="0 0 120 130" aria-hidden="true">
-      <rect x="34" y="6" width="52" height="12" rx="4" fill="#b88a2e" stroke="#7a5a18" strokeWidth="2" />
+    <svg className="bank-pic bank-pic--jar" viewBox="0 -44 120 174" aria-hidden="true">
+      {more > 0 && (
+        <g className="bank-pic__drop">
+          {Array.from({ length: more }, (_, i) => <CoinFace key={i} cx={60 + (i - (more - 1) / 2) * 30} cy={-22} r={15} currency={currency} />)}
+        </g>
+      )}
       <path d="M30 22 Q26 22 26 30 L22 112 Q22 124 34 124 L86 124 Q98 124 98 112 L94 30 Q94 22 90 22 Z" fill="rgba(124,196,255,0.10)" stroke="#a3c8e8" strokeWidth="3" />
-      <Stack n={main} x={37} y={118} currency={currency} />
-      {more > 0 && <g className="bank-pic__extra"><Stack n={more} x={37} y={118 - main * 7} currency={currency} glow /></g>}
+      {Array.from({ length: cols }, (_, c) => (
+        <Stack key={c} n={Math.max(0, Math.min(per, discs - c * per))} x={28 + c * colW + 2} y={118} w={colW - 4} h={7} currency={currency} />
+      ))}
+      {fillTo != null && <path d={`M24 ${(118 - 92 * Math.min(1, fillTo)).toFixed(1)} L96 ${(118 - 92 * Math.min(1, fillTo)).toFixed(1)}`} stroke="#ffd24a" strokeWidth="3" strokeDasharray="6 5" />}
+      <rect x="30" y="12" width="60" height="13" rx="4" fill="#b88a2e" stroke="#7a5a18" strokeWidth="2" />
       <path d="M34 34 L32 100" stroke="#fff" strokeOpacity="0.35" strokeWidth="4" strokeLinecap="round" />
     </svg>
   );
@@ -191,50 +214,15 @@ export function FingerPic({ state = null }) {
   );
 }
 
-const ASSET_ICONS = {
-  tech: IconDeviceLaptop, health: IconFirstAidKit, energy: IconFlame, 'clean-energy': IconWindmill,
-  'video-games': IconDeviceGamepad2, banks: IconBuildingBank,
-};
-const GROUP_HUES = { 'Lots of companies at once': '#3f7fd8', 'Around the world': '#2fa39a', 'Kinds of business': '#b9662f', 'One company': '#8a57d6' };
-const hueFor = (asset) => GROUP_HUES[asset.group] || '#5a6b80';
-
-function Skyline() {
-  return (
-    <svg className="bank-pic bank-pic--emblem" viewBox="0 0 100 100" aria-hidden="true">
-      {[[8, 46, 18], [28, 26, 20], [50, 38, 18], [70, 18, 22]].map(([x, y, w], i) => (
-        <g key={i}>
-          <rect x={x} y={y} width={w} height={92 - y} rx="2" fill="#eef2f6" />
-          {Array.from({ length: Math.floor((86 - y) / 12) }, (_, r) => (
-            <rect key={r} x={x + 4} y={y + 6 + r * 12} width={w - 8} height="5" rx="1" fill="#3f7fd8" opacity="0.55" />
-          ))}
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-function Globe() {
-  return (
-    <svg className="bank-pic bank-pic--emblem" viewBox="0 0 100 100" aria-hidden="true">
-      <circle cx="50" cy="50" r="40" fill="#eef2f6" />
-      <path d="M30 30 Q42 24 48 34 Q44 44 34 44 Q26 40 30 30 Z M56 22 Q70 26 74 40 Q64 46 58 38 Q52 30 56 22 Z M52 56 Q66 52 70 64 Q64 80 54 76 Q48 66 52 56 Z M22 56 Q32 54 36 62 Q32 70 24 66 Z" fill="#2fa39a" />
-      <circle cx="50" cy="50" r="40" fill="none" stroke="#1c7a72" strokeWidth="3" />
-    </svg>
-  );
-}
-
 /**
- * An asset's emblem: a skyline for "lots of companies", a globe for a place,
- * a picture of the business, or a company's initial on its own badge.
+ * An asset's picture: the object its company makes, its place's flag, or its
+ * fund's skyline (companyPictures.jsx), on a plate tinted by its group. Never a
+ * letter on a square; a coin stack only when nothing at all matches.
  */
+const GROUP_HUES = { 'Lots of companies at once': '#3f7fd8', 'Around the world': '#2fa39a', 'Kinds of business': '#c9773a', 'One company': '#8a57d6' };
 export function AssetPic({ asset }) {
-  const hue = hueFor(asset);
-  let art;
-  if (asset.group === 'Lots of companies at once') art = <Skyline />;
-  else if (asset.group === 'Around the world') art = <Globe />;
-  else if (ASSET_ICONS[asset.id]) { const I = ASSET_ICONS[asset.id]; art = <I className="bank-pic bank-pic--emblem-icon" stroke={2.2} aria-hidden="true" />; }
-  else art = <span className="bank-asset-pic__initial" aria-hidden="true">{String(asset.name || asset.id).replace(/^the\s+/i, '')[0]}</span>;
-  return <span className="bank-asset-pic" style={{ '--asset-hue': hue }}>{art}</span>;
+  const hue = GROUP_HUES[asset.group] || '#5a6b80';
+  return <span className="bank-asset-pic" style={{ '--asset-hue': hue }}>{companyPicture(asset) || <StackPic amount={9} currency={asset.currency || 'gold'} />}</span>;
 }
 
 /** Shorten a rule label for a child: "Piano (each day done)" → "Piano". */
@@ -294,8 +282,43 @@ export function VerbPic({ verb }) {
   if (verb === 'give') return <GiftPic />;
   if (verb === 'pools') return <PoolPic />;
   if (verb === 'save') return <JarPic amount={12} extra={1} currency="gold" />;
-  if (verb === 'invest') return <Skyline />;
+  if (verb === 'invest') return companyPicture({ name: '500 biggest companies' });
+  if (verb === 'shop') return <IceCream />;
   if (verb === 'cashout') return <BillPic usd={1} />;
   if (verb === 'remote') return <TvPic />;
   return null;
+}
+
+/**
+ * Where the scanner is: an arrow pointing off the screen toward the physical
+ * reader (`side`: below, left or right), bouncing toward it.
+ */
+export function ScannerArrow({ side = 'below' }) {
+  const rot = { below: 0, left: 90, right: -90 }[side] ?? 0;
+  return (
+    <svg className={`bank-pic bank-pic--arrow is-${side}`} viewBox="0 0 60 80" aria-hidden="true" style={{ transform: `rotate(${rot}deg)` }}>
+      <path d="M22 4 L38 4 L38 44 L54 44 L30 76 L6 44 L22 44 Z" fill="#7cc4ff" stroke="#1b3550" strokeWidth="3" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Car() {
+  return (
+    <svg className="bank-pic" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M8 66 L8 52 Q8 46 16 44 L28 26 Q32 20 40 20 L64 20 Q72 20 76 28 L84 44 Q94 46 94 54 L94 66 Z" fill="#ff8fab" stroke="#1b2129" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M32 42 L40 28 L50 28 L50 42 Z M56 42 L56 28 L66 28 L74 42 Z" fill="#7cc4ff" />
+      <circle cx="28" cy="68" r="10" fill="#2b313a" stroke="#1b2129" strokeWidth="3" /><circle cx="74" cy="68" r="10" fill="#2b313a" stroke="#1b2129" strokeWidth="3" />
+      <rect x="30" y="8" width="40" height="12" rx="3" fill="#ffd24a" stroke="#1b2129" strokeWidth="3" />
+    </svg>
+  );
+}
+
+/** The picture for a shared jar's goal. */
+export function GoalPic({ goal }) {
+  const g = String(goal || '').toLowerCase();
+  if (/movie|film/.test(g)) return <Popcorn />;
+  if (/game/.test(g)) return companyPicture({ name: 'video games' });
+  if (/treat|dessert|ice|cake/.test(g)) return <IceCream />;
+  if (/trip|holiday|travel/.test(g)) return <Car />;
+  return <JarPic amount={6} currency="silver" />;
 }

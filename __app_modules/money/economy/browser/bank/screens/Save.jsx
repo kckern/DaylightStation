@@ -78,6 +78,7 @@ export default function Save({ bank, person, confirm, onBack }) {
     title: `Save ${amountText(bank, cur, amount)}?`,
     picture: <JarPic amount={amount} extra={extra} currency={cur} />,
     coin: cur,
+    coins: amount,
     lines: [back
       ? `They come back on ${back}${extra > 0 ? `, with ${amountText(bank, cur, extra)} extra` : ''}.`
       : `They come back in ${termText(offer.term)}.`],
@@ -123,21 +124,24 @@ export default function Save({ bank, person, confirm, onBack }) {
               <>
                 <h3 className="bank-card__title">How many {coinWord(bank, cur)}?</h3>
                 <Stepper label="Coins to save" value={amount} min={min} max={max} onChange={setAmount} />
+                {min > planMin
+                  ? <p className="bank-picker__why">{min} is the least that earns an extra coin.</p>
+                  : <p className="bank-picker__why">{min} is the least this plan takes.</p>}
                 {preview?.error && <p className="bank-preview is-refused" role="status">{preview.error}</p>}
-                <Button variant="primary" className="bank-primary" disabled={paused} onClick={save}>Save {amountText(bank, cur, amount)}</Button>
               </>
             ) : (
               <p className="bank-why">Save at least {amountText(bank, cur, min)} to earn an extra one. You have {have}.</p>
             )}
           </div>
           <div className="bank-split__picture" aria-live="polite">
-            <JarPic amount={enough ? amount : 0} extra={enough ? extra : 0} currency={cur} />
+            <div className="bank-stage"><JarPic amount={enough ? amount : 0} extra={enough ? extra : 0} currency={cur} /></div>
             {enough && back && (
               <p className="bank-split__caption" role="status">
                 On {back} you get <Amount currency={cur} n={amount} name={currencyName(bank, cur)} /> back
                 {extra > 0 && <> plus <strong className="bank-split__extra"><Amount currency={cur} n={extra} name={currencyName(bank, cur)} /> extra</strong></>}
               </p>
             )}
+            {enough && <Button variant="primary" className="bank-primary" onClick={save}>Save {amountText(bank, cur, amount)}</Button>}
           </div>
         </article>
       )}

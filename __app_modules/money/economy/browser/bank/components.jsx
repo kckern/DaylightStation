@@ -14,11 +14,11 @@ export function Face({ id, name, size = 'md' }) {
   const [broken, setBroken] = useState(false);
   const label = name || id || '';
   const initials = label.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  // Initials sit under the photo, so a slow photo shows a name, not a black disc.
   return (
     <span className={`bank-face bank-face--${size}`} data-person={id}>
-      {broken || !id
-        ? <span className="bank-face__initials" aria-label={label}>{initials}</span>
-        : <img src={DaylightMediaPath(`/static/img/users/${id}`)} alt={label} onError={() => setBroken(true)} />}
+      <span className="bank-face__initials" aria-label={broken || !id ? label : undefined} aria-hidden={broken || !id ? undefined : 'true'}>{initials}</span>
+      {!broken && id && <img src={DaylightMediaPath(`/static/img/users/${id}`)} alt={label} onError={() => setBroken(true)} />}
     </span>
   );
 }
@@ -134,4 +134,20 @@ export function ScreenHead({ title, onBack }) {
 
 export function Empty({ children }) {
   return <p className="bank-empty">{children}</p>;
+}
+
+/**
+ * A coin-moving screen while the household has paused spending: its picture
+ * and one line, never a form a child fills in only to be told no.
+ */
+export function PausedScreen({ title, picture, onBack }) {
+  return (
+    <div className="bank-screen">
+      <ScreenHead title={title} onBack={onBack} />
+      <div className="bank-paused" role="status">
+        <div className="bank-paused__pic">{picture}</div>
+        <p className="bank-paused__text">Spending is paused. Ask a grown-up.</p>
+      </div>
+    </div>
+  );
 }

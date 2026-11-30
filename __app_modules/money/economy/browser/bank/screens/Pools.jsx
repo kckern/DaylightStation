@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import { Amount, Choices, CurrencyIcon, Face, ScreenHead, Stepper } from '../components.jsx';
-import { JarPic } from '../pictures.jsx';
+import { GoalPic, JarPic } from '../pictures.jsx';
 import { amountText, currencyList, currencyName, dayText, wholeCoins } from '../bankFormat.js';
 
 export const POOL_GOALS = ['Movie night', 'A new game', 'A treat to share', 'A family trip'];
@@ -24,8 +24,9 @@ function PoolCard({ pool, bank, person, nameOf, confirm }) {
   const add = () => confirm({
     request: { owner: person, action: 'contribute', details: { poolId: pool.id, amount } },
     title: `Add ${amountText(bank, pool.currency, amount)} to ${pool.name}?`,
-    picture: <JarPic amount={bal + amount} currency={pool.currency} />,
+    picture: <JarPic amount={bal + amount} currency={pool.currency} fillTo={pool.target > 0 ? Math.min(1, (bal + amount) / pool.target) : null} />,
     coin: pool.currency,
+    coins: amount,
     lines: [`It goes toward: ${pool.goal || pool.name}.`],
     confirmLabel: 'Yes, add it',
     doneTitle: `Added to ${pool.name}!`,
@@ -34,19 +35,19 @@ function PoolCard({ pool, bank, person, nameOf, confirm }) {
   const join = () => confirm({
     request: { owner: person, action: 'pool-join', details: { poolId: pool.id } },
     doneTitle: `You are in ${pool.name}!`, sound: null,
-    title: `Join ${pool.name}?`, lines: [`You can add coins toward ${pool.goal || pool.name}.`], confirmLabel: 'Yes, join',
-    renderResult: () => <p className="bank-sheet__line">You are in {pool.name}.</p>,
+    title: `Join the ${pool.name} jar?`, lines: [`You can add coins toward ${pool.goal || pool.name}.`], confirmLabel: 'Yes, join',
+    renderResult: () => <p className="bank-sheet__line">You are saving for {pool.name} now.</p>,
   });
   const approve = () => confirm({
     request: { owner: person, action: 'pool-approve', details: { poolId: pool.id } },
     doneTitle: 'Your yes is counted!',
-    title: `Spend ${pool.name}?`, lines: [`You are saying yes to spending the pool on ${pool.goal || pool.name}.`], confirmLabel: 'Yes, spend it',
-    renderResult: (r) => <p className="bank-sheet__line">{r?.state === 'spent' ? 'The pool is spent.' : 'Your yes is counted.'}</p>,
+    title: `Spend the ${pool.name} jar?`, lines: [`You are saying yes to spending the jar on ${pool.goal || pool.name}.`], confirmLabel: 'Yes, spend it',
+    renderResult: (r) => <p className="bank-sheet__line">{r?.state === 'spent' ? 'The jar is spent.' : 'Your yes is counted.'}</p>,
   });
 
   return (
     <article className="bank-card bank-card--pic" data-testid={`pool-${pool.id}`}>
-      <JarPic amount={bal} currency={pool.currency} />
+      <JarPic amount={bal} currency={pool.currency} fillTo={1} />
       <div className="bank-card__body">
       <h3 className="bank-card__title">{pool.name}</h3>
       {pool.goal && pool.goal !== pool.name && <p className="bank-card__label">{pool.goal}</p>}
@@ -79,23 +80,26 @@ function NewPool({ bank, person, confirm }) {
   const [target, setTarget] = useState(50);
   const go = () => confirm({
     request: { owner: person, action: 'pool-create', details: { name: goal, goal, target, currency } },
-    title: `Start a pool for ${goal}?`, lines: [`Goal: ${amountText(bank, currency, target)}.`], confirmLabel: 'Yes, start it',
-    picture: <JarPic amount={target} currency={currency} />, coin: currency, sound: null, doneTitle: 'Your pool is ready!',
-    renderResult: () => <p className="bank-sheet__line">Your pool is ready. Others can join it now.</p>,
+    title: `Start a shared jar for ${goal}?`, lines: [`Goal: ${amountText(bank, currency, target)}.`], confirmLabel: 'Yes, start it',
+    picture: <GoalPic goal={goal} />, coin: currency, sound: null, doneTitle: 'Your shared jar is ready!',
+    renderResult: () => <p className="bank-sheet__line">Others can join it and add coins now.</p>,
   });
   return (
     <article className="bank-split">
       <div className="bank-split__controls">
-        <h3 className="bank-card__title">Start a new pool</h3>
-        <Choices label="Goal" value={goal} onChange={setGoal} options={POOL_GOALS.map((g) => ({ value: g, label: g }))} />
+        <h3 className="bank-card__title">What are you saving for?</h3>
+        <Choices label="Goal" value={goal} onChange={setGoal}
+          options={POOL_GOALS.map((g) => ({ value: g, aria: g, label: <span className="bank-goal"><span className="bank-goal__pic"><GoalPic goal={g} /></span>{g}</span> }))} />
+        <h3 className="bank-card__title">Which coins?</h3>
         <Choices label="Pool currency" value={currency} onChange={setCurrency}
           options={currencies.map((c) => ({ value: c, aria: currencyName(bank, c), label: <><CurrencyIcon currency={c} /> {currencyName(bank, c)}</> }))} />
+        <h3 className="bank-card__title">How many coins is the goal?</h3>
         <Stepper label="Pool goal" value={target} min={5} max={1000} step={5} bigStep={50} all={false} onChange={setTarget} />
-        <Button variant="primary" className="bank-primary" disabled={!!bank.paused} onClick={go}>Start a pool for {goal}</Button>
       </div>
       <div className="bank-split__picture">
-        <JarPic amount={target} currency={currency} />
-        <p className="bank-split__caption">{goal}: everyone fills one jar to <Amount currency={currency} n={target} name={currencyName(bank, currency)} /></p>
+        <div className="bank-stage bank-goal-stage"><span className="bank-goal-stage__goal"><GoalPic goal={goal} /></span><JarPic amount={0} currency={currency} fillTo={1} /></div>
+        <p className="bank-split__caption">Everyone fills one jar to <Amount currency={currency} n={target} name={currencyName(bank, currency)} /></p>
+        <Button variant="primary" className="bank-primary" onClick={go}>Start saving for {goal}</Button>
       </div>
     </article>
   );

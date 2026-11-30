@@ -42,7 +42,6 @@ export default function Give({ bank, person, targets, nameOf, confirm, onBack })
 
   const refused = preview?.outcome === 'refuse' || preview?.outcome === 'quote-only';
   const what = amountText(bank, currency, amount);
-  const paused = !!bank.paused;
   const gift = (
     <div className="bank-gift">
       <Face id={person} name={nameOf(person)} size="lg" />
@@ -57,6 +56,7 @@ export default function Give({ bank, person, targets, nameOf, confirm, onBack })
     title: `Give ${what} to ${nameOf(to)}?`,
     picture: gift,
     coin: currency,
+    coins: amount,
     lines: [`${nameOf(person)} puts a finger on the scanner first, then ${nameOf(to)}.`],
     confirmLabel: 'Yes, give it',
     doneTitle: `${nameOf(to)} got your gift!`,
@@ -86,10 +86,10 @@ export default function Give({ bank, person, targets, nameOf, confirm, onBack })
           </section>
         </div>
         <div className="bank-split__picture" aria-live="polite">
-          {gift}
+          <div className="bank-stage">{gift}</div>
           <p className="bank-split__caption">{nameOf(to)} gets <Amount currency={currency} n={amount} name={coinWord(bank, currency, amount)} /></p>
-          {!paused && preview?.message && <p className={`bank-preview${refused ? ' is-refused' : ''}`} role="status">{preview.message}</p>}
-          <Button variant="primary" className="bank-primary" disabled={paused || refused || amount < 1 || !to} onClick={go}>Give {what} to {nameOf(to)}</Button>
+          {preview?.message && <p className={`bank-preview${refused ? ' is-refused' : ''}`} role="status">{preview.message}</p>}
+          <Button variant="primary" className="bank-primary" disabled={refused || amount < 1 || !to} onClick={go}>Give {what} to {nameOf(to)}</Button>
         </div>
       </div>
     </div>

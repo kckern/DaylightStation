@@ -12,9 +12,14 @@ import getLogger from '@/lib/logging/Logger.js';
 import { useBankIdentity } from '../identityContext.js';
 import { marketApi } from '../../market/marketApi.js';
 import { Face } from '../components.jsx';
-import { FingerPic } from '../pictures.jsx';
+import { FingerPic, ScannerArrow } from '../pictures.jsx';
+import { CurrencyIcon } from '../components.jsx';
 
-export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) {
+/**
+ * `scannerAt` is where the physical scanner sits relative to the screen
+ * (`config.scannerAt`: below, left or right); the Door points at it.
+ */
+export default function Door({ people = [], nameOf, onOpen, onGrownUp = null, scannerAt = 'below' }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank-door' }), []);
   const identity = useBankIdentity();
 
@@ -55,7 +60,10 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
 
   const state = identity?.unlockState;
   return (
-    <div className="bank-door">
+    <div className={`bank-door is-scanner-${scannerAt}`}>
+      <div className="bank-door__coins" aria-hidden="true">
+        {['silver', 'gold', 'gems'].map((c) => <CurrencyIcon key={c} currency={c} size="2.6em" />)}
+      </div>
       {(hasReader || people.length === 0) && <FingerPic state={state === 'denied' || state === 'preparing' ? state : null} />}
       {/* No reader (a grown-up's browser): faces are the way in. */}
       <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Put your finger on the scanner' : 'Tap your face to open your bank'}</h1>
@@ -73,6 +81,7 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
           ))}
         </div>
       )}
+      {hasReader && <div className="bank-door__arrow"><ScannerArrow side={scannerAt} /></div>}
       {onGrownUp && (
  <Button variant="secondary" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
       )}

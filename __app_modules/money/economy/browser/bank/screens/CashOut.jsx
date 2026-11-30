@@ -11,7 +11,7 @@ import { marketApi } from '../../market/marketApi.js';
 import { Amount, Empty, ScreenHead, Stepper } from '../components.jsx';
 import { BillPic, StackPic } from '../pictures.jsx';
 import { IconArrowRight } from '@tabler/icons-react';
-import { amountText, currencyName, dayText, usdText, wholeCoins } from '../bankFormat.js';
+import { amountText, coinWord, currencyName, dayText, usdText, wholeCoins } from '../bankFormat.js';
 
 export default function CashOut({ bank, person, confirm, onBack }) {
   const [want, setCoins] = useState(1);
@@ -37,9 +37,10 @@ export default function CashOut({ bank, person, confirm, onBack }) {
   const cur = quote?.currency || 'gold';
   const go = () => confirm({
     request: { owner: person, action: 'cash-out', details: { coins } },
-    title: `Trade ${amountText(bank, cur, coins)} for ${usdText(quote.usd)}?`,
+    title: `Get ${usdText(quote.usd)} for ${amountText(bank, cur, coins)}?`,
     picture: <BillPic usd={quote.usd} />,
     coin: cur,
+    coins,
     lines: ['A certificate prints. Give it to a grown-up to get the money.'],
     confirmLabel: 'Yes, print it',
     doneTitle: `${usdText(quote.usd)} is yours!`,
@@ -55,14 +56,17 @@ export default function CashOut({ bank, person, confirm, onBack }) {
         : max < minCoins ? <Empty>You need at least {minCoins} earned {currencyName(bank, cur).toLowerCase()} to cash out.</Empty> : (
         <article className="bank-split">
           <div className="bank-split__controls">
-            <p className="bank-card__label">You can trade up to <Amount currency={cur} n={max} name={currencyName(bank, cur)} /></p>
+            <h3 className="bank-card__title">How many {coinWord(bank, cur)}?</h3>
             <Stepper label="Coins to cash out" value={coins} min={minCoins} max={max} onChange={setCoins} />
-            <Button variant="primary" className="bank-primary" disabled={quote.coins !== coins || !!bank.paused} onClick={go}>Cash out {amountText(bank, cur, coins)} for {usdText(quote.usd)}</Button>
+            <p className="bank-picker__why">{minCoins} is the least you can trade. You can trade up to {max}.</p>
           </div>
-          <div className="bank-split__picture bank-trade" aria-live="polite">
-            <div className="bank-trade__side"><StackPic amount={coins} currency={cur} /><Amount currency={cur} n={coins} name={currencyName(bank, cur)} /></div>
-            <IconArrowRight className="bank-trade__arrow" stroke={2.5} aria-hidden="true" />
-            <div className="bank-trade__side"><BillPic usd={quote.usd} /><strong className="bank-trade__usd" role="status">{usdText(quote.usd)}</strong></div>
+          <div className="bank-split__picture" aria-live="polite">
+            <div className="bank-stage bank-trade">
+              <div className="bank-trade__side"><StackPic amount={coins} currency={cur} /><Amount currency={cur} n={coins} name={currencyName(bank, cur)} /></div>
+              <IconArrowRight className="bank-trade__arrow" stroke={2.5} aria-hidden="true" />
+              <div className="bank-trade__side"><BillPic usd={quote.usd} /><strong className="bank-trade__usd" role="status">{usdText(quote.usd)}</strong></div>
+            </div>
+            <Button variant="primary" className="bank-primary" disabled={quote.coins !== coins} onClick={go}>Get {usdText(quote.usd)} for {amountText(bank, cur, coins)}</Button>
           </div>
         </article>
       ))}

@@ -17,6 +17,7 @@
  * state to it; the bank never reads a host's context.
  *   screens: [id | {id, label}]  screens for "Play on another screen"
  *   idleMs:  number              idle return, default 45000
+ *   scannerAt: below|left|right  where the fingerprint scanner sits, default below
  *   parentIdleMs: number         grown-up panel idle close, default 60000
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -24,7 +25,9 @@ import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
 import { useBank, useIdle } from './useBank.js';
 import { makeNamer, doorPeople, giveTargets } from './people.js';
-import { CoinTile, Face } from './components.jsx';
+import { CoinTile, Face, PausedScreen } from './components.jsx';
+import { BillPic, GiftPic, JarPic, PoolPic, TvPic } from './pictures.jsx';
+import { companyPicture } from './companyPictures.jsx';
 import { coinWord, currencyList, wholeCoins } from './bankFormat.js';
 import ConfirmSheet from './ConfirmSheet.jsx';
 import Door from './screens/Door.jsx';
@@ -40,6 +43,16 @@ import ParentPanel from './screens/ParentPanel.jsx';
 import './Bank.scss';
 
 export const IDLE_MS = 45000;
+
+/** Coin-moving screens: while spending is paused each shows its picture and one line instead of its form. */
+const PAUSED_PICTURES = {
+  give: { title: 'Give', picture: () => <GiftPic /> },
+  pools: { title: 'Save together', picture: () => <PoolPic /> },
+  save: { title: 'Save', picture: () => <JarPic amount={12} currency="gold" /> },
+  invest: { title: 'Companies', picture: () => companyPicture({ name: '500 biggest companies' }) },
+  cashout: { title: 'Get dollars', picture: () => <BillPic usd={1} /> },
+  remote: { title: 'Play on another screen', picture: () => <TvPic /> },
+};
 
 function normalizeScreens(list, here) {
   return (Array.isArray(list) ? list : [])
@@ -100,7 +113,7 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
     return <ParentPanel people={people} screens={screens} nameOf={nameOf} idleMs={ms} onClose={() => setGrownUp(false)} />;
   }
   if (!person) {
-    return <div className="bank-app"><Door people={people} nameOf={nameOf} onOpen={open} onGrownUp={() => setGrownUp(true)} /></div>;
+    return <div className="bank-app"><Door people={people} nameOf={nameOf} onOpen={open} onGrownUp={() => setGrownUp(true)} scannerAt={config?.scannerAt || 'below'} /></div>;
   }
 
   const common = { bank, person, nameOf, confirm, onBack: () => go('home'), onGo: go };
@@ -115,6 +128,8 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
     );
   } else if (!bank) {
     body = <p className="bank-loading" role="status">Opening your bank…</p>;
+  } else if (bank.paused && PAUSED_PICTURES[screen]) {
+    body = <PausedScreen title={PAUSED_PICTURES[screen].title} picture={PAUSED_PICTURES[screen].picture()} onBack={() => go('home')} />;
   } else if (screen === 'buy') body = <Buy {...common} />;
   else if (screen === 'remote') body = <Remote {...common} screens={screens} />;
   else if (screen === 'give') body = <Give {...common} targets={targets} />;
@@ -125,10 +140,11 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
   else body = <Home bank={bank} onGo={go} screenLabel={screenLabel} confirm={confirm} canRemote={screens.length > 0} />;
 
   const onHome = !!bank && screen === 'home' && !(error && !bank);
+  const pausedScreen = !!bank?.paused && !!PAUSED_PICTURES[screen];
   // Said once, here, for every screen: never a form a child fills in only to be told no.
-  const banner = bank && (bank.mode === 'off' || bank.configValid === false)
+  const banner = pausedScreen ? null : bank && (bank.mode === 'off' || bank.configValid === false)
     ? 'The bank is closed right now. You can look, but nothing can change.'
-    : bank?.paused ? 'Spending is paused right now. You can look, but you cannot buy, give or save until a grown-up turns it back on.'
+    : bank?.paused ? 'Spending is paused. Ask a grown-up.'
       : bank?.mode === 'dry-run' ? 'Practice mode: nothing really changes yet.' : null;
 
   return (
@@ -151,7 +167,7 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
       {banner && <p className="bank-banner" role="status">{banner}</p>}
       <main className="bank-body">{body}</main>
       {sheet && (
-        <ConfirmSheet key={sheet.sheetKey} {...sheet} nameOf={nameOf} onDone={sheetDone} onCancel={sheetCancel} onSettled={sheetSettled} onBusyChange={setBusy} />
+        <ConfirmSheet key={sheet.sheetKey} {...sheet} bank={bank} nameOf={nameOf} onDone={sheetDone} onCancel={sheetCancel} onSettled={sheetSettled} onBusyChange={setBusy} />
       )}
       {left != null && (
         <div className="bank-idle" role="alert">
