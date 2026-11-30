@@ -42,4 +42,12 @@ public class GameLaunchActivityTest {
                 GameLaunchActivity.moved("/storage/emulated/0/Android/data/com.retroarch.ra32/files/retroarch.cfg", "com.retroarch.ra32", "com.retroarch.aarch64"));
         assertEquals("/x/y", GameLaunchActivity.moved("/x/y", "com.retroarch.ra32", "com.retroarch.ra32"));
     }
+
+    @Test public void retroArchQuitsOnLeavingWhereItCannotBeEnded() {
+        assertFalse(GameLaunchActivity.quitsOnLeaving(29));   // the game tablet, Android 10
+        assertFalse(GameLaunchActivity.quitsOnLeaving(33));
+        assertTrue(GameLaunchActivity.quitsOnLeaving(34));    // Android 14: killBackgroundProcesses refuses
+        assertTrue(GameLaunchActivity.quitsOnLeaving(37));
+        assertEquals("QUITFOCUS", GameLaunchActivity.QUITFOCUS);
+    }
 }

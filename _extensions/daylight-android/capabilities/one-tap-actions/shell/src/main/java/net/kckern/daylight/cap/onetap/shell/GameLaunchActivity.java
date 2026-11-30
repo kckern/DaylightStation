@@ -27,6 +27,10 @@ import android.widget.Toast;
  * with the core and config paths moved to its folders, so a shortcut made for one build
  * still starts the game where only the other is installed.
  *
+ * A game switch: up to Android 13 another game's RetroArch is ended first; from Android 14,
+ * where an app may not end another's process, RetroArch is started with QUITFOCUS so it
+ * quits when it leaves the screen and every start finds it closed.
+ *
  * Two things the device holds itself win over RetroArch's own, so nothing has to be set up
  * inside RetroArch: a core packed into this APK (the device file's gameCores, unpacked in this
  * app's library folder as lib<core>_libretro_android.so) is passed as LIBRETRO, and the config
@@ -63,7 +67,7 @@ public final class GameLaunchActivity extends Activity {
         Toast.makeText(this, "Could not start the game: RetroArch did not open", Toast.LENGTH_LONG).show();
     }
 
-    /** True when the start waits on another game's RetroArch quitting; this activity finishes then. */
+    /** Always false now: the start is immediate (the activity finishes at once). */
     private boolean launch(Intent from) {
         String rom = from == null ? null : from.getStringExtra("ROM");
         if (rom == null || rom.isEmpty()) return false;
@@ -87,40 +91,38 @@ public final class GameLaunchActivity extends Activity {
         if (packed != null) game.putExtra("LIBRETRO", packed);
         java.io.File config = new java.io.File(gamesFolder(), CONFIG_FILE);
         if (config.isFile()) game.putExtra("CONFIGFILE", config.getPath());
-        if (sameGame) {
+        if (quitsOnLeaving(android.os.Build.VERSION.SDK_INT)) {
+            // From Android 14 no app may end another app's process, and a game started into a
+            // running RetroArch leaves it stuck or crashes it. So RetroArch is told to quit as
+            // soon as it leaves the screen (QUITFOCUS, as external launchers do): every start
+            // finds it closed, and a switch is a plain start. Leaving a game ends it; the battery
+            // save is written every autosave_interval (home's config: 10 s).
+            game.putExtra(QUITFOCUS, "true");   // a string, as RetroArch reads it
+            game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        } else if (sameGame) {
             // Back to where it was left; a RetroArch no longer running starts it again from the extras.
             game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(game);
-            prefs.edit().putString(LAST, rom).apply();
-            return false;
-        }
-        // Another game may be open: RetroArch ignores a new game while one runs, so it is asked
-        // to quit first (its command port, which home's config opens; quitting writes the
-        // battery save), and, where Android still allows it (up to Android 13), its process
-        // is ended too. Off the main thread: the quit takes up to a few seconds.
-        final String pkg = retroArch;
-        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        new Thread(() -> {
-            boolean quit = RetroArchCommand.quitAndWait(RetroArchCommand.PORT, 4000);
+        } else {
+            // Up to Android 13: another game's RetroArch in the background is ended first.
             ActivityManager am = getSystemService(ActivityManager.class);
             try {
-                if (am != null) am.killBackgroundProcesses(pkg);
+                if (am != null) am.killBackgroundProcesses(retroArch);
             } catch (RuntimeException refused) {
                 android.util.Log.w("DaylightGame", "RetroArch in the background not ended", refused);
             }
-            android.util.Log.i("DaylightGame", "starting " + new java.io.File(rom).getName() + (quit ? " after the open game quit" : ""));
-            runOnUiThread(() -> {
-                try {
-                    startActivity(game);
-                    prefs.edit().putString(LAST, rom).apply();
-                } catch (RuntimeException e) {
-                    notStarted(e);
-                }
-                done();
-            });
-        }, "Daylight-game-switch").start();
-        return true;
+            game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        android.util.Log.i("DaylightGame", "starting " + new java.io.File(rom).getName());
+        startActivity(game);
+        prefs.edit().putString(LAST, rom).apply();
+        return false;
     }
+
+    /** RetroArch's extra that makes it quit when it loses the screen. */
+    static final String QUITFOCUS = "QUITFOCUS";
+
+    /** Whether RetroArch must quit on leaving: where this app can no longer end it (Android 14+). Pure. */
+    static boolean quitsOnLeaving(int sdk) { return sdk >= 34; }
 
     /**
      * Whether that build is installed. The package manager, not resolveActivity: on a Samsung
