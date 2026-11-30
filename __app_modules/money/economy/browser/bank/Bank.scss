@@ -36,9 +36,13 @@
   flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
-  // One base size from the screen height: ~27px at 1080p, ~19 CSS px on the
-  // garage kiosk (its 1.39 zoom makes that 27 device px).
-  font-size: clamp(16px, 2.5vh, 44px);
+  // One base size from the bank's OWN height (a size container), not the
+  // window's: inside the Fitness frame the bank gets less than the screen, and
+  // a base taken from the window pushed every screen off the bottom.
+  // ~18 CSS px in the garage frame (745 px tall).
+  container-type: size;
+  font-size: 16px;
+  > * { font-size: clamp(12px, 2.45cqh, 40px); }
   font-family: 'Roboto Condensed', var(--ds-font-family, sans-serif);
   line-height: 1.3;
   color: var(--bank-ink);
@@ -76,14 +80,13 @@
   display: flex;
   align-items: center;
   gap: 0.8em;
-  min-height: 3.6em;
-  padding: 0.55em 1.2em;
+  padding: 0.3em 1em;
   background: #0f1318;
   border-bottom: 0.1em solid var(--bank-trim);
   color: var(--bank-ink);
-  &__name { flex: 1; margin: 0; font-size: 1.5em; font-weight: 700; }
+  &__name { flex: 1; margin: 0; font-size: 1.25em; font-weight: 700; }
   &__balances { display: flex; gap: 0.6em; align-items: center; }
-  .bank-done { min-width: 5.5em; background: transparent; color: var(--bank-ink); border-color: var(--bank-line); }
+  .bank-done { min-width: 5em; min-height: 2em; background: transparent; color: var(--bank-ink); border-color: var(--bank-line); }
   &.is-under-sheet { pointer-events: none; .bank-done { visibility: hidden; } }
 }
 
@@ -172,7 +175,6 @@
   justify-content: center;
   gap: 0.6em;
   text-align: center;
-  .bank-pic--finger { width: 17em; height: 19.5em; }
   &__coins { display: flex; gap: 0.5em; margin-bottom: 0.2em; }
   &__arrow { position: absolute; left: 50%; bottom: 0.4em; width: 3.4em; height: 4.4em; margin-left: -1.7em; animation: bank-point 1.2s ease-in-out infinite; }
   &.is-scanner-left .bank-door__arrow { left: 1.2em; bottom: 50%; margin: 0; }
@@ -191,14 +193,6 @@
 }
 .bank-app .bank-door__grownup { position: absolute; right: 1em; bottom: 0.8em; min-height: 2em; font-size: 0.85em; color: var(--bank-mid); }
 
-.bank-pic--finger {
-  .bank-pic__pulse { transform-origin: 60px 106px; animation: bank-pulse 2s ease-out infinite; opacity: 0; }
-  .bank-pic__pulse--late { animation-delay: 1s; }
-  .bank-pic__tip { animation: bank-press 2s ease-in-out infinite; }
-  &.is-denied .bank-pic__tip { animation: bank-shake 0.5s ease-in-out 2; }
-  &.is-denied .bank-pic__pulse { stroke: var(--bank-bad); }
-  &.is-preparing { opacity: 0.5; .bank-pic__pulse, .bank-pic__tip { animation: none; } }
-}
 @keyframes bank-pulse { 0% { transform: scale(0.8); opacity: 0.9; } 100% { transform: scale(1.7); opacity: 0; } }
 @keyframes bank-press { 0%, 100% { transform: translateY(-14px); } 45%, 60% { transform: translateY(0); } }
 @keyframes bank-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
@@ -553,7 +547,7 @@
   &__pic.is-done { animation: bank-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
   &__line { margin: 0.3em 0; font-size: 1.05em; color: var(--bank-mid); }
   &__big { margin: 0.4em 0; font-size: 1.35em; font-weight: 700; }
-  &__who { display: flex; align-items: center; gap: 1em; .bank-pic--finger { width: 4.4em; height: 5.2em; } }
+  &__who { display: flex; align-items: center; gap: 1em; }
   &__actions { display: flex; gap: 0.6em; justify-content: center; margin-top: 0.8em; align-self: stretch; .ds-touch { flex: 1 1 auto; white-space: nowrap; min-height: 2.6em; } }
   &__finger, &__done, &__failed { display: flex; flex-direction: column; align-items: center; gap: 0.4em; }
   &--done .bank-sheet__title { color: var(--bank-ink); font-size: 1.9em; animation: bank-pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
@@ -712,7 +706,6 @@
 // Confirm sheet: pictures big enough to read; the waiting finger twice its old size,
 // and an arrow at the screen's edge pointing at the scanner.
 .bank-sheet__pic { height: 10em; .bank-asset-pic { width: 10em; } }
-.bank-sheet__who .bank-pic--finger { width: 8.8em; height: 10.3em; }
 .bank-sheet--waiting { padding-bottom: 9.4em; }
 .bank-sheet__arrow {
   position: absolute; left: 50%; bottom: 0.4em; width: 6.8em; height: 8.8em; margin-left: -3.4em; z-index: 3;
@@ -735,7 +728,6 @@
 // at twice the size; a touch on the drawing makes it jump.
 .bank-door {
   padding-bottom: 9.6em;
-  .bank-pic--finger { width: 11.5em; height: 13.4em; }
   .bank-door__title { max-width: none; font-size: 2.1em; }
   &__coins { padding: 0 1.2em 0.25em; gap: 0.9em; font-size: 0.8em; border-bottom: 0.4em solid var(--bank-trim); border-radius: 0.3em; box-shadow: 0 0.3em 0 #6b5214; margin-bottom: 0.6em; }
   &__pad { display: flex; justify-content: center; }
@@ -790,3 +782,50 @@
 .bank-app .bank-primary.is-closed { color: #ffcdc6; border-color: #6b2a24; background: #2a1010; }
 .bank-paused { background: radial-gradient(ellipse 60% 20% at 50% 70%, rgba(255, 160, 150, 0.12), transparent 70%), #10141a; }
 .bank-paused__text { color: #ffcdc6; }
+
+// ---- Fit: every screen fits the bank's box; nothing scrolls on a kiosk ----
+.bank-fingerprint {
+  display: block; width: 8em; height: 8em; color: #38bdf8;
+  filter: drop-shadow(0 0 0.5em rgba(56, 189, 248, 0.45));
+  animation: bank-breathe 1.4s ease-in-out infinite;
+  > svg { display: block; width: 100%; height: 100%; }
+  &.is-denied { color: #ef4444; filter: drop-shadow(0 0 0.5em rgba(239, 68, 68, 0.5)); animation: bank-shake 0.5s ease-in-out 2; }
+  &.is-preparing { opacity: 0.5; animation: none; }
+}
+@keyframes bank-breathe { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(1.06); opacity: 1; } }
+.bank-sheet__who .bank-fingerprint { width: 5.5em; height: 5.5em; }
+.bank-door { padding-bottom: 8em; gap: 0.5em; }
+.bank-door__title { margin-top: 0.4em; }
+
+.bank-body { display: flex; flex-direction: column; padding: 0.8em 1em 1em; }
+.bank-screen { flex: 1; min-height: 0; }
+.bank-screen-head { flex: 0 0 auto; }
+.bank-home { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
+.bank-home.is-earlier { grid-template-rows: auto minmax(8em, 1fr) minmax(0, 1.2fr); }
+.bank-tiles .bank-tile { min-height: 0; }
+.bank-tiles .bank-tile__pic { flex: 1 1 0; min-height: 2.5em; max-height: 12em; }
+.bank-tiles .bank-tile__pic > svg { width: auto; max-width: 100%; }
+// Today shows one row of chips; Earlier days scrolls inside its own band.
+.bank-today { min-height: 0; display: flex; flex-direction: column; }
+.bank-today__list { max-height: 2.1em; overflow: hidden; }
+.bank-home.is-earlier .bank-today { overflow-y: auto; .bank-today__list { max-height: none; } }
+
+// Shop: rows share the height; pictures take only what is left.
+.bank-shop { flex: 1; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
+.bank-shop__item { min-height: 0; overflow: hidden; padding: 0.7em 0.9em 0.8em; gap: 0.35em; }
+.bank-shop__pic, .bank-shop__item[data-faces] .bank-shop__pic,
+.bank-shop__item[style*="span 3"] .bank-shop__pic, .bank-shop__item[style*="span 6"] .bank-shop__pic { flex: 1 1 0; min-height: 2.5em; max-height: 8em; }
+.bank-shop__name { font-size: 1.3em; }
+
+// Split screens: the panels fill what is left under the screen head.
+.bank-split { flex: 1; min-height: 0; }
+.bank-split__picture { min-height: 0; }
+.bank-stage { min-height: 0; > .bank-pic { height: 100%; max-height: 100%; } > .bank-pic--jar { height: 100%; max-height: 17em; } }
+
+// Companies: compact tiles so every group fits.
+.bank-asset-group { margin-bottom: 0.2em; }
+.bank-asset-group__title { margin: 0.2em 0 0.3em; font-size: 1em; }
+.bank-app .bank-asset-tile { min-height: 3.4em; padding: 0.35em 0.7em; .bank-asset-pic { width: 2.7em; height: 2.7em; } }
+.bank-asset-tiles { gap: 0.5em; }
+.bank-tiles .bank-tile__pic > .bank-asset-pic { height: 100%; width: auto; max-width: 100%; aspect-ratio: 1 / 1; }
+.bank-today .bank-link { align-self: flex-start; }

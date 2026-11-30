@@ -11,6 +11,7 @@ import { COIN_PALETTES } from '@/lib/icons/CoinIcon.jsx';
 import TicketIcon from '@/lib/icons/TicketIcon.jsx';
 import { CurrencyIcon } from './components.jsx';
 import { companyPicture } from './companyPictures.jsx';
+import FingerprintIcon from '@/lib/icons/FingerprintIcon.jsx';
 
 const GEM = { rim: '#5b3fc0', face: '#b79cff', highlight: '#ece6fb', inner: '#8f6cf0', light: '#d3c4ff' };
 /** The palette a currency's coins are drawn in. */
@@ -202,22 +203,15 @@ export function StackPic({ amount = 0, currency = 'gold', most = 9 }) {
 }
 
 /**
- * The finger scanner: a fingertip pressing a glowing pad. `state` 'denied'
- * shakes it; 'preparing' dims it. The pulse rings say "do this now".
+ * The scanner prompt: the household fingerprint glyph (the one the Fitness
+ * unlock prompt uses), in the "waiting for a finger" blue, breathing. `state`
+ * 'denied' turns it red and shakes it; 'preparing' dims it.
  */
 export function FingerPic({ state = null }) {
   return (
-    <svg className={`bank-pic bank-pic--finger${state ? ` is-${state}` : ''}`} viewBox="0 0 120 140" aria-hidden="true">
-      <circle className="bank-pic__pulse" cx="60" cy="106" r="30" fill="none" stroke="#7cc4ff" strokeWidth="3" />
-      <circle className="bank-pic__pulse bank-pic__pulse--late" cx="60" cy="106" r="30" fill="none" stroke="#7cc4ff" strokeWidth="3" />
-      <rect x="22" y="92" width="76" height="34" rx="10" fill="#0d1015" stroke="#3a4a5c" strokeWidth="3" />
-      <rect x="34" y="100" width="52" height="18" rx="6" fill="#1b3550" stroke="#7cc4ff" strokeWidth="2" />
-      <g className="bank-pic__tip">
-        <path d="M44 100 L44 38 Q44 20 60 20 Q76 20 76 38 L76 100 Z" fill="#f2c9a6" stroke="#b9876a" strokeWidth="3" />
-        <path d="M50 42 Q60 30 70 42 M50 52 Q60 40 70 52 M50 62 Q60 50 70 62" fill="none" stroke="#c9967a" strokeWidth="2.2" strokeLinecap="round" />
-        <path d="M48 30 Q60 18 72 30 L72 34 Q60 26 48 34 Z" fill="#fbe6d6" />
-      </g>
-    </svg>
+    <span className={`bank-fingerprint${state ? ` is-${state}` : ''}`} aria-hidden="true">
+      <FingerprintIcon size="100%" />
+    </span>
   );
 }
 

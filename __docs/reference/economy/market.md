@@ -328,9 +328,12 @@ a coin stack turning into a dollar bill, a company is its emblem (`pictures.jsx`
 SVG drawn from the data, so a picture never disagrees with its number). Colour has one
 job each: silver, gold and purple are money only; blue is "do this" and "picked"; mint
 is game time. Surfaces carry a bevel and a dark lip (no hairline gradients: they read
-as moiré on the panel). Every size is in em off one base from the screen height
-(~27 px at 1080p), so the layout reads from across a room on the garage kiosk, a TV or
-`/app/bank`. One vocabulary: "silver coins", "gold coins", "gems" (`bankFormat.coinWord`),
+as moiré on the panel). Every size is in em off one base
+taken from the bank's own box (`.bank-app` is a size container: `2.45cqh`, ~18 px in
+the garage's Fitness frame), never the window, so every screen fits its frame with no
+scrolling on the garage kiosk, a TV or `/app/bank`. The header shrink-wraps (small
+coin tiles); Today shows one row of chips and Earlier days scrolls in its own band.
+One vocabulary: "silver coins", "gold coins", "gems" (`bankFormat.coinWord`),
 and "the scanner" for the fingerprint reader. Primary buttons name the outcome
 ("Give 1 silver coin to Sam", "Cash out 10 gold coins for $1.00"). Amounts use one
 picker: a big number between round − and +, with −10 / +10 / **All** as buttons of the
@@ -341,8 +344,9 @@ Design: `ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md` 
 the reviews it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-review.md`,
 `…/2026-11-29-garage-bank-v4-kids-ux-review.md` and `…/2026-11-30-garage-bank-v4-round2-kids-ux-review.md`.
 
-- **Door:** the three coins on a brass shelf, a large fingertip pressing the scanner,
-  pulsing (it shakes when the finger is not known), "Your bank: put your finger on the
+- **Door:** the three coins on a brass shelf, the household fingerprint glyph (the
+  Fitness unlock prompt's `FingerprintIcon`), breathing blue (red and shaking when the
+  finger is not known), "Your bank: put your finger on the
   scanner", and an arrow bouncing toward the physical scanner (`config.scannerAt`:
   `below`, the default, `left` or `right`). The drawing is not the scanner: a touch on
   it makes the arrow jump and grow (logged as `bank.door.picture-touch`). The recognized finger opens that
@@ -404,7 +408,7 @@ the reviews it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-
   and nudges the price buttons when there is a choice. A package the child can't afford stays, its price a dashed outline with
   "N more silver coins" under it.
 - **Confirm sheet:** the picture of the thing, its summary, then the child's face
-  beside the scanner picture and "Name, put your finger on the scanner", with the
+  beside the fingerprint glyph and "Name, put your finger on the scanner", with the
   scanner arrow at the screen's edge pointing at the real scanner; two-finger
   actions show whose turn it is. **Success is a ceremony:** the title becomes what
   happened ("15 minutes more game time!", "Saved! Your coins are growing."), the

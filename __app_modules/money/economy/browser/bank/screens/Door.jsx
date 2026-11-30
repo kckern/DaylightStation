@@ -3,8 +3,8 @@
  * reader opens that child's bank (an identify lock: any recognized finger).
  * The faces from `config.people`, when listed, open a bank by tap; coins still
  * only move with a finger on the confirm sheet. The most-seen screen in the
- * bank, so it is a picture first: a fingertip pressing the scanner, pulsing,
- * shaking when the reader does not know the finger. The drawing is not the
+ * bank: the household fingerprint glyph, breathing, red and shaking when the
+ * reader does not know the finger. The drawing is not the
  * scanner: a touch on it makes the arrow to the real one jump (and is logged,
  * so the count says whether the picture misleads).
  */

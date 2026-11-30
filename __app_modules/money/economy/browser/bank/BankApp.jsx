@@ -157,7 +157,7 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
           <div className="bank-head__balances" aria-label="Your coins">
             {currencyList(bank).map((c) => (
               <span key={c} data-testid={`balance-${c}`}>
-                <CoinTile currency={c} tick n={wholeCoins(bank.balances?.[c] ?? 0)} word={coinWord(bank, c, wholeCoins(bank.balances?.[c] ?? 0))} />
+                <CoinTile currency={c} tick size="sm" n={wholeCoins(bank.balances?.[c] ?? 0)} word={coinWord(bank, c, wholeCoins(bank.balances?.[c] ?? 0))} />
               </span>
             ))}
           </div>

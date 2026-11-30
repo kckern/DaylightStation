@@ -192,7 +192,7 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
   const before = days.filter((d) => d.label !== 'Today');
 
   return (
-    <div className="bank-home">
+    <div className={`bank-home${earlier ? ' is-earlier' : ''}`}>
       <section className="bank-coins-hero" aria-label="Your coins">
         <div className="bank-coins-hero__tiles">
           {currencyList(bank).map((c) => {
