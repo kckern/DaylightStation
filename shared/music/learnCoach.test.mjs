@@ -155,6 +155,31 @@ describe('focused recovery and honest feedback', () => {
     expect(projection(plan, outcome(outcome(undefined, plan, task, none), plan, task, none)).goldResume.depth).toBe(1);
   });
 
+  it('below the deepest drill, missed notes find the notes with the click running, then go back to the beat', () => {
+    // 2026-11-24: a child missed 19 times in a row on the deepest drill at the slowest speed, every one a missing note.
+    const plan = planOf(); const task = choose(plan, 'timed-50-rh');
+    let state;
+    for (let take = 0; take < 40; take++) {
+      const current = projection(plan, state).goldResume;
+      if (current?.reason === 'find-notes') break;
+      state = outcome(state, plan, current ?? task, bad);
+    }
+    const floor = projection(plan, state).goldResume;
+    expect(floor).toMatchObject({ reason: 'find-notes', mode: 'metronome', label: 'Find the notes', criteria: { completeness: 1, cleanliness: 0.8 } });
+    expect(floor.criteria.placement).toBeUndefined();
+    expect(floor.depth).toBeLessThanOrEqual(3);
+    // It is the same bars and hands as the drill it came from, which it returns to after two passes.
+    expect(floor.range).toEqual(floor.parent.range);
+    expect(floor.parts).toEqual(floor.parent.parts);
+    state = outcome(outcome(state, plan, floor, good), plan, floor, good);
+    expect(projection(plan, state).goldResume.key).toBe(floor.parent.key);
+    // Misses on timing alone never drop to it: those go slower or to the rhythm, as before.
+    const timingOnly = { ...good, verdict: { passed: false, failed_criteria: ['placement'] }, criteria: { completeness: 1, cleanliness: 1, placement: 0.3 } };
+    let timed;
+    for (let take = 0; take < 40; take++) timed = outcome(timed, plan, projection(plan, timed).goldResume ?? task, timingOnly);
+    expect(projection(plan, timed).goldResume?.reason).not.toBe('find-notes');
+  });
+
   it('reads a green take the way the run did: placement waived on a cued step, never on Mastery', () => {
     // Every note in its window, a steady lag: placement under the 0.8 bar, the engine passed it (inWindowPasses).
     const green = { ...good, criteria: { completeness: 1, cleanliness: 1, placement: 0.68 }, verdict: { passed: true, failed_criteria: [], failed_gates: [] } };

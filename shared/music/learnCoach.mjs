@@ -654,6 +654,27 @@ function joinRecovery(plan, join, task, result) {
  * that is already the task, the bar alone; a one-bar task drops to its harder hand.
  */
 function recovery(plan, task, result) {
+  return smallerStep(plan, task, result) ?? findTheNotes(plan, task, result);
+}
+
+/**
+ * THE FLOOR: no smaller step is left (the deepest drill, or one bar in one hand) and the misses are notes, not
+ * timing. The same bars and hands with the click still running and the notes judged without the clock
+ * (`metronome`), so a child who cannot yet find the notes at the beat finds them first; two passes return to
+ * the timed drill it came from. Was: the coach handed back the same drill, and a child missed it 19 times in a
+ * row at the slowest speed, every miss a missing note (2026-11-24, Santa Claus bars 1-5 at 30%).
+ */
+function findTheNotes(plan, task, result) {
+  if (task.mode !== 'cued' || task.rhythm || task.reason === 'find-notes') return null;
+  const notesMissing = (result.criteria?.completeness ?? 0) < task.criteria.completeness
+    || (result.criteria?.cleanliness ?? 0) < task.criteria.cleanliness;
+  if (!notesMissing) return null;
+  return makeCoachTask(plan, { ...task, mode: 'metronome', criteria: { completeness: task.criteria.completeness, cleanliness: task.criteria.cleanliness },
+    required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null,
+    label: 'Find the notes', parent: task, depth: Math.min(MAX_DRILL_DEPTH, (task.depth ?? 0) + 1), reason: 'find-notes', mastery: false, completes: false });
+}
+
+function smallerStep(plan, task, result) {
   if ((task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
   let range = { ...task.range };
   let parts = [...task.parts];
