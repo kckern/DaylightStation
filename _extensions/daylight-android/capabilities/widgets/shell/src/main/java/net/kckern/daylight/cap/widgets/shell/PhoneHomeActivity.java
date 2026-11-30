@@ -832,9 +832,9 @@ public class PhoneHomeActivity extends Activity {
     }
 
     /**
-     * One game as a tile in the system's grid (shell-kit AdaptiveGrid: three across a phone, six
+     * One game as a tile in the system's grid (shell-kit AdaptiveGrid: four across a phone, eight
      * on the tablet): the box art whole in a frame of the system's box shape (fitted, never cropped or stretched),
-     * the title and what a tap does under it, the ✓, › or + in the art's corner. Its tag is the
+     * the title under it (and a download's progress or failure), the ✓, › or + in the art's corner. Its tag is the
      * cue and its line is kept, so a download's progress updates it in place.
      */
     private void gameTile(JSONObject g) {
@@ -842,7 +842,7 @@ public class PhoneHomeActivity extends Activity {
         final String title = g.optString("title", g.optString("label"));
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setPadding(dp(Space.S), dp(Space.S), dp(Space.S), dp(Space.M));
+        tile.setPadding(dp(Space.XS), dp(Space.XS), dp(Space.XS), dp(Space.S));
         tile.setBackground(t.pressable(t.round(t.surface, Radius.MEDIUM)));
         tile.setFocusable(true);
         tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -865,24 +865,25 @@ public class PhoneHomeActivity extends Activity {
         cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
         cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         art.addView(cover, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        TextView cue = PlaylistPicker.glyph(this, "", 20, t.ink);
+        TextView cue = PlaylistPicker.glyph(this, "", 16, t.ink);
         cue.setGravity(Gravity.CENTER);
-        cue.setBackground(DaylightTheme.round(t.surfaceVariant, dp(16)));
+        cue.setBackground(DaylightTheme.round(t.surfaceVariant, dp(12)));
         cue.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        android.widget.FrameLayout.LayoutParams cp = new android.widget.FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP | Gravity.END);
+        android.widget.FrameLayout.LayoutParams cp = new android.widget.FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END);
         art.addView(cue, cp);
         tile.addView(art, new LinearLayout.LayoutParams(-1, -2));
         String artPath = g.optString("art", "");
         if (!artPath.isEmpty()) loadLocalCover(cover, artPath);
         else loadCover(cover, g.optString("cover", ""));
-        TextView name = t.text(this, title, Type.BODY, t.ink, true);
+        TextView name = t.text(this, title, Type.CAPTION, t.ink, true);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setPadding(dp(Space.XS), dp(Space.S), dp(Space.XS), 0);
+        name.setPadding(dp(Space.XS), dp(Space.XS), dp(Space.XS), 0);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         tile.addView(name);
-        TextView line = label("", Type.LABEL, t.inkMuted);
-        line.setMaxLines(2);
+        TextView line = label("", Type.CAPTION, t.inkMuted);
+        line.setMaxLines(1);
+        line.setEllipsize(android.text.TextUtils.TruncateAt.END);
         line.setPadding(dp(Space.XS), 0, dp(Space.XS), 0);
         line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         tile.addView(line);
@@ -929,17 +930,23 @@ public class PhoneHomeActivity extends Activity {
             glyph = "+";
         }
         String spoken = text;
-        line.setText(shortGameLine(text));
+        String shown = shortGameLine(text);
+        line.setText(shown);
+        // A line only while something is happening: the +, › or ✓ on the art already says
+        // whether the game is on offer, on this device or on the home screen.
+        line.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
         cue.setText(glyph);
         row.setContentDescription(g.optString("title", g.optString("label")) + ", " + spoken);
     }
 
-    /** A tile's line: the state without the instruction (the tile itself is the button). */
-    private static String shortGameLine(String text) {
-        if (text.startsWith("Tap to download")) return "Tap to add";
-        if (text.startsWith("Downloaded")) return "Downloaded";
-        if (text.startsWith("Set up on this device")) return "On this device";
-        return text;
+    /**
+     * A tile's line: a download's progress or failure, nothing otherwise (the cue on the art
+     * shows the state; TalkBack and the game's sheet carry the full wording).
+     */
+    static String shortGameLine(String text) {
+        if (text.startsWith("Downloading")) return text;
+        if (text.startsWith("Didn't download")) return "Didn't download";
+        return "";
     }
 
     private boolean downloading(String id) {
@@ -2808,7 +2815,8 @@ public class PhoneHomeActivity extends Activity {
      * under what is on the page (shell-kit AdaptiveGrid; the column count follows the width).
      * Boxed choices are at least 180 dp, up to four across; flat list items at least 320 dp, up
      * to three (one on a phone, so a list never stretches across a tablet); game tiles and
-     * playlist covers at least 104 dp (three box arts across a phone), game tiles up to six.
+     * playlist covers at least 104 dp (three across a phone); game tiles at least 76 dp (four box
+     * arts across a phone), up to eight.
      */
     private AdaptiveGrid gridFor(int kind) {
         if (grid != null && gridKind == kind && grid.getParent() == column) return grid;
@@ -2826,7 +2834,7 @@ public class PhoneHomeActivity extends Activity {
                 lp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
                 break;
             case GRID_TILES:
-                grid = new AdaptiveGrid(this, 104, 6).gutter(Space.S);
+                grid = new AdaptiveGrid(this, 76, 8).gutter(Space.S);
                 lp.topMargin = dp(Space.S);
                 break;
             default:

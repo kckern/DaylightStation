@@ -411,8 +411,9 @@ RetroArch is installed, when its build packs game cores (`gameCores:` in the dev
 or when it has a `game:` action. The tab lists the household's game library
 (`GET /api/v1/emulator/library`) on the systems RetroArch here has a core for (nes, snes,
 genesis, gb, gbc, gba; others, such as n64 or gamegear, are left out), grouped by system, as
-tiles of box art (at least 104 dp each: three across a phone, six on the tablet in
-landscape; the art is fitted whole, never cropped). The `game:` lines of the device's
+tiles of box art (at least 76 dp each: four across a phone, eight on the tablet in
+landscape; the art is fitted whole, never cropped). Under the art is the title; the corner of the art shows + (on offer), › (on this device) or ✓
+(on the home screen), and a line appears only while a download runs or after one fails. The `game:` lines of the device's
 settings are listed in their system too.
 
 **RetroArch, set up from home, with no adb.** Games play in libretro's buildbot RetroArch,

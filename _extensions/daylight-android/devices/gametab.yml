@@ -12,7 +12,7 @@ abis: []
 # Somebody's own device: neither the control API nor the lifeline listens. The inbox token
 # (Play on, Keep) is this device's own entry in the private tokens file.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 20, versionName: "0.1-gametab.20" }
+shell: { versionCode: 22, versionName: "0.1-gametab.22" }
 # Emulator cores packed into the APK, as on the phone (devices/phone.yml): RetroArch is
 # handed the core's file in this app's library folder, so the tablet plays with no core
 # installed inside RetroArch. Its RetroArch is the 32-bit ra32, so the cores are 32-bit.
