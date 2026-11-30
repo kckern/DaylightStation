@@ -9,6 +9,7 @@ let hold = null; // a promise the next PUT waits on: a save still in flight
 vi.mock('../../../lib/api.mjs', () => ({
   DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); if (hold) await hold; if (fail) { const e = new Error(fail); fail = null; throw e; } return {}; },
 }));
+if (!window.PointerEvent) window.PointerEvent = class PointerEvent extends MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; } };
 const { RowEditor } = await import('./RowEditor.jsx');
 const { SignOffPanel } = await import('./SignOffPanel.jsx');
 
@@ -473,3 +474,32 @@ describe('the part menu offers the cue bleep level on a single bleeped cue', asy
     expect(has({ ...word, effect: 'mute', bleepLevel: null })).toBe(false);
   });
 });
+
+describe('the editing loop (owner, 2026-11-30)', () => {
+  beforeEach(() => { calls.length = 0; fail = null; hold = null; vi.restoreAllMocks(); });
+  it('I / O plays the whole part from 1 s before its in point to 1 s past its out', async () => {
+    const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.9);
+    show(word); // 70.2–70.6
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const [from, to] = play.mock.calls.at(-1);
+    expect(from).toBeCloseTo(69.2, 3); expect(to).toBeCloseTo(71.9, 3);
+  });
+  it('dragging an edge loops around that edge; letting go plays the whole part', async () => {
+    const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });
+    show(word); // window 64–76 (12 s) over 400 px from x 100; the end edge 70.6 is at x 320
+    const trk = document.querySelector('.cf-strip__track');
+    fireEvent.pointerDown(screen.getByRole('slider', { name: 'End' }), { clientX: 320, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(trk, { clientX: 340, pointerId: 1 });
+    const end = Number(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuenow'));
+    expect(end).toBeGreaterThan(70.6);
+    expect(play.mock.calls.at(-1)[0]).toBeCloseTo(end - 1, 2); // 1 s before the moving end
+    expect(play.mock.calls.at(-1)[1]).toBeCloseTo(end + 0.5, 2); // 0.5 s past it
+    fireEvent.pointerUp(trk, { clientX: 340, pointerId: 1 });
+    await waitFor(() => expect(play.mock.calls.at(-1)[0]).toBeCloseTo(69.2, 2)); // the whole part, from 1 s before the in
+    expect(play.mock.calls.at(-1)[1]).toBeCloseTo(end + 1, 2);
+  });
+});
+

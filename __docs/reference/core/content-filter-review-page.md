@@ -295,6 +295,14 @@ seeks the film there. While a handle has keyboard focus the station's `←` `→
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
 
+**The editing loop (owner, 2026-11-30).** While an edge of the part in hand is dragged, the film loops
+from 1 s before that edge to 0.5 s past it (`previewStore.playSpan`, restarted at most every 0.5 s), so
+the cut is heard as it moves. When a change settles (a drag let go, I / O, a handle nudge, a moved part
+dropped), it plays the whole part once from 1 s before the in point to 1 s past the out point, then
+pauses (`LOOP_LEAD_SEC`, `LOOP_TAIL_SEC`, `EDGE_TAIL_SEC` in `RowEditor.jsx`). Logged at debug:
+`content_filter.review.edge_loop`, `whole_pass`. A manual pan or zoom of the strip (wheel, Shift +
+wheel) stops it following the playhead until playback resumes after a pause or a seek jumps over 2 s.
+
 **A hand fix hides exactly what you mark (owner, 2026-11-30).** Once a part is hand-fixed it is never
 padded: the resolver skips `widenCue` for `handFixed` cues, the strip saves the span exactly as shown,
 and a part can be as short as 0.05 s (`MIN_GAP`). The padded-core conversion described next applied

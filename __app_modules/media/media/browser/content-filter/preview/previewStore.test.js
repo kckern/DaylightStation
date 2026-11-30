@@ -145,3 +145,20 @@ describe('previewStore review-player additions', () => {
     expect(seek).not.toHaveBeenCalled();
   });
 });
+
+describe('playSpan: play a stretch once, then pause (the editing loop, 2026-11-30)', () => {
+  it('seeks, plays, and pauses once the playhead passes the end; a newer span replaces it', () => {
+    vi.useFakeTimers();
+    let t = 0; const seek = vi.fn((s) => { t = s; }); const play = vi.fn(); const pause = vi.fn();
+    const unbind = previewStore.bind({ position: () => t, seek, play, pause });
+    previewStore.playSpan(99, 105);
+    expect(seek).toHaveBeenLastCalledWith(99); expect(play).toHaveBeenCalledTimes(1);
+    t = 104.9; vi.advanceTimersByTime(60); expect(pause).not.toHaveBeenCalled();
+    t = 105.05; vi.advanceTimersByTime(60); expect(pause).toHaveBeenCalledTimes(1);
+    // a seek away stands the watch down without pausing
+    previewStore.playSpan(200, 210); t = 50; vi.advanceTimersByTime(60); t = 211; vi.advanceTimersByTime(60);
+    expect(pause).toHaveBeenCalledTimes(1);
+    unbind(); vi.useRealTimers();
+  });
+});
+

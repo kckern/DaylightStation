@@ -12,6 +12,8 @@ import { useSyncExternalStore } from 'react';
 
 /** Jump/replay lead: seek this many seconds before a cue's `in`. */
 export const PREVIEW_LEAD_SEC = 4;
+const SPAN_WATCH_MS = 50;
+let spanWatch = null;
 
 const INITIAL = Object.freeze({
   ratingKey: null,
@@ -110,6 +112,26 @@ export const previewStore = {
   replayLast() { jumpTo(snapshot.lastFired); },
   /** Play if paused, pause if playing (Admin review: Space). Returns 'playing' | 'paused' | null (no player). */
   togglePlay() { return binding.togglePlay ? binding.togglePlay() : null; },
+  pause() { binding.pause?.(); },
+  /**
+   * Play `from`..`to` once and pause past `to` (Admin review's editing loop, owner 2026-11-30). A
+   * newer span replaces this one; a seek away from it (before `from` or past `to` by another hand)
+   * stands the watch down without pausing.
+   */
+  playSpan(from, to) {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return;
+    clearInterval(spanWatch);
+    const start = Math.max(0, from);
+    binding.seek(start);
+    binding.play?.();
+    spanWatch = setInterval(() => {
+      const t = binding.position();
+      if (!Number.isFinite(t)) return;
+      if (t >= to) { clearInterval(spanWatch); spanWatch = null; binding.pause?.(); }
+      else if (t < start - 0.5) { clearInterval(spanWatch); spanWatch = null; }
+    }, SPAN_WATCH_MS);
+  },
+  stopSpan() { clearInterval(spanWatch); spanWatch = null; },
   peek(id, options) { if (id != null) binding.peek(String(id), options); },
   /** Unsaved timing the preview plays (Admin review); null or {} clears. */
   setDrafts(map) {

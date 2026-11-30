@@ -247,6 +247,7 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
       seek,
       play,
       hold,
+      pause: () => { const el = getMediaEl?.(); if (el && !el.paused) el.pause?.(); },
       togglePlay: () => {
         const el = getMediaEl?.();
         if (!el) return null;

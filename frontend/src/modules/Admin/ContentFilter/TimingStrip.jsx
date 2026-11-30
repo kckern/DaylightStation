@@ -71,6 +71,8 @@ export function panWindow([from, to], by) {
 
 const SCRUB_MS = 100;
 const FOLLOW_MS = 250;
+const FOLLOW_STILL_TICKS = 2;
+const FOLLOW_SEEK_SEC = 2;
 const FOCUS = '__focus';
 // The reach of an edge for a press on the track; a press on a handle's own box always takes it.
 const GRAB_PX = 16;
@@ -83,7 +85,7 @@ const GRAB_PX = 16;
  * `onPartMenu(row, { x, y })`: a right-click on a band opens that part's menu (PartMenu.jsx); the
  * part in hand's band passes `row`, a neighbour's its own `row`.
  */
-export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, neighbours = [], onNeighbourChange = () => {},
+export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, onEdgeMove = null, neighbours = [], onNeighbourChange = () => {},
   row = null, onPartMenu = null, applying = false, onDragging = () => {} }) {
   const [win, setWin] = useState(() => windowFor(saved));
   const [dragging, setDragging] = useState(null);
@@ -102,6 +104,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
       const box = el.getBoundingClientRect();
       if (!box.width) return;
       e.preventDefault();
+      follow.current.manual = true; // a manual pan or zoom beats following the playhead (2026-11-30)
       setWin((w) => {
         const width = w[1] - w[0];
         // Shift + wheel pans. Chrome turns it into a sideways scroll (deltaX, deltaY 0), others keep
@@ -125,10 +128,24 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   // outside the window centres it on the playhead at the same zoom; playing past the end pages on.
   const draggingNow = useRef(false);
   draggingNow.current = Boolean(dragging);
+  // A manual pan or zoom takes precedence over following (owner, 2026-11-30: Shift+wheel while the
+  // film played fought the follow). It lasts until playback resumes after a pause (the playhead held
+  // still for FOLLOW_STILL_TICKS, then moves) or a seek jumps more than FOLLOW_SEEK_SEC.
+  const follow = useRef({ manual: false, lastT: null, still: 0 });
   useEffect(() => {
     const timer = setInterval(() => {
       const t = previewStore.currentTime();
-      if (t == null || draggingNow.current) return;
+      const f = follow.current;
+      if (t != null) {
+        if (f.lastT != null) {
+          const step = Math.abs(t - f.lastT);
+          if (step > FOLLOW_SEEK_SEC) { f.manual = false; f.still = 0; }
+          else if (step < 0.01) f.still += 1;
+          else { if (f.still >= FOLLOW_STILL_TICKS) f.manual = false; f.still = 0; }
+        }
+        f.lastT = t;
+      }
+      if (t == null || draggingNow.current || f.manual) return;
       setWin((w) => {
         if (t >= w[0] && t <= w[1]) return w;
         const width = w[1] - w[0];
@@ -231,7 +248,9 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     }
     const v = Math.min(Math.max(round2(t - d.offset), win[0]), win[1]);
     move(id, edge, v, { grow: false });
-    // The paused film follows the handle, so the edge is judged by eye.
+    // The part in hand: the card loops the film around the edge being dragged (onEdgeMove,
+    // 2026-11-30). Otherwise the paused film follows the handle, so the edge is judged by eye.
+    if (onEdgeMove && id === FOCUS) { onEdgeMove(edge, v); return; }
     const at = Date.now();
     if (at - scrubAt.current >= SCRUB_MS) { scrubAt.current = at; previewStore.seekTo(v); }
   };

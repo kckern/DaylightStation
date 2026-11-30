@@ -29,6 +29,12 @@ import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-fil
  * Every button carries its key. The full keymap is behind ? in the header.
  */
 const logger = createAppLogger('admin').child('content-filter');
+/** The editing loop: lead before the in point, tail past the out point, and the edge loop's tail. */
+export const LOOP_LEAD_SEC = 1;
+export const LOOP_TAIL_SEC = 1;
+export const EDGE_TAIL_SEC = 0.5;
+const EDGE_LOOP_MS = 500;
+const PASS_SETTLE_MS = 250;
 const API = 'api/v1/content-filter';
 /** A trimmed span saves itself this long after the last move (owner, 2026-11-23: no Save step). */
 export const AUTOSAVE_MS = 500;
@@ -65,6 +71,20 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [span, setSpan] = useState([row.in, row.out]);
   const [drafts, setDrafts] = useState({});
   const [gripped, setGripped] = useState(false);
+  // The editing loop (owner, 2026-11-30): while an edge is dragged the film loops around it; once a
+  // change settles (a drag let go, I / O, a nudge, a moved part dropped) it plays the whole part from
+  // LOOP_LEAD_SEC before the in point to LOOP_TAIL_SEC past the out point, then pauses.
+  const edited = useRef(false);
+  const lastEdgeLoop = useRef(0);
+  const passTimer = useRef(null);
+  const editSpan = (next) => { edited.current = true; setSpan(next); };
+  const edgeLoop = (edge, v) => {
+    const now = Date.now();
+    if (now - lastEdgeLoop.current < EDGE_LOOP_MS) return;
+    lastEdgeLoop.current = now;
+    previewStore.playSpan(v - LOOP_LEAD_SEC, v + EDGE_TAIL_SEC);
+    logger.debug('content_filter.review.edge_loop', { rk: ratingKey, rowId: row.id, edge: edge === 0 ? 'in' : 'out', at: v });
+  };
   // Undo steps per part: each autosave pushes what it replaced ({ row, prev, wasHandFixed }[]).
   const history = useRef({});
   const skipKey = useRef(null);
@@ -227,6 +247,17 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   };
   useEffect(() => { if (!changedCount) skipKey.current = null; }, [changedCount]);
   useEffect(() => {
+    if (!edited.current || gripped) return undefined;
+    edited.current = false;
+    clearTimeout(passTimer.current);
+    passTimer.current = setTimeout(() => {
+      previewStore.playSpan(span[0] - LOOP_LEAD_SEC, span[1] + LOOP_TAIL_SEC);
+      logger.debug('content_filter.review.whole_pass', { rk: ratingKey, rowId: row.id, span });
+    }, PASS_SETTLE_MS);
+    return undefined;
+  }, [span[0], span[1], gripped]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { clearTimeout(passTimer.current); }, []);
+  useEffect(() => {
     if (!changedCount || disabled || gripped || skipKey.current === autoKey) return undefined;
     const timer = setTimeout(saveTiming, AUTOSAVE_MS);
     return () => clearTimeout(timer);
@@ -242,7 +273,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     if (edge === 0 && v > span[1] - gap) { refuse("The playhead is at or after this part's end: move to before the out point, or set the out point first (O)."); return; }
     if (edge === 1 && v < span[0] + gap) { refuse("The playhead is at or before this part's start: move past the in point, or set the in point first (I)."); return; }
     setNotice(null);
-    setSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
+    editSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };
   const resetDrafts = () => { setSpan([row.in, row.out]); setDrafts({}); setNotice(null); };
   // Drafts play before they are saved (owner, 2026-11-22: "drag, confirm, then save when I'm
@@ -370,7 +401,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={setSpan} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
+          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} applying={pending === 'nudge'} />
         ) : (

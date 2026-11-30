@@ -401,3 +401,22 @@ describe('grabbing a handle (owner, 2026-11-30: the out handle kept moving the p
   });
 });
 
+describe('a manual pan beats following the playhead (owner, 2026-11-30)', () => {
+  it('after Shift+wheel the strip stays put while the film plays on; a pause then play follows again', () => {
+    vi.useFakeTimers();
+    let t = 100; vi.spyOn(previewStore, 'currentTime').mockImplementation(() => t);
+    show({ initial: [100, 104] }); // window 94–110
+    const trk = document.querySelector('.cf-strip__track');
+    act(() => { trk.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, shiftKey: true, deltaY: -200, clientX: 300 })); }); // pan 8 s left: 86–102
+    const left = () => parseFloat(start().style.left);
+    const panned = left();
+    for (const x of [100.5, 101, 101.5, 102, 102.5, 103, 103.5]) { t = x; act(() => { vi.advanceTimersByTime(260); }); } // plays past 102
+    expect(left()).toBeCloseTo(panned, 3); // no fight: the manual view holds
+    act(() => { vi.advanceTimersByTime(260); }); act(() => { vi.advanceTimersByTime(260); }); act(() => { vi.advanceTimersByTime(260); }); // paused at 103.5
+    t = 104; act(() => { vi.advanceTimersByTime(260); }); // plays again
+    t = 104.3; act(() => { vi.advanceTimersByTime(260); });
+    expect(left()).not.toBeCloseTo(panned, 1); // following again
+    vi.useRealTimers();
+  });
+});
+
