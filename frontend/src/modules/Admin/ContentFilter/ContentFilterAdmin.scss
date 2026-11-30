@@ -272,6 +272,9 @@
 .cf-strip.is-disabled .cf-strip__band { background: var(--ds-text-low); }
 .cf-strip.is-disabled .cf-strip__handle { cursor: default; }
 .cf-strip.is-disabled .cf-strip__handle::before { background: var(--ds-text-low); }
+// A part's band can be dragged whole to move it (2026-11-30).
+.cf-strip:not(.is-disabled) .cf-strip__band:not(.is-locked) { cursor: grab; }
+.cf-strip.is-dragging .cf-strip__band { cursor: grabbing; }
 // Locked by a filter run (owner, 2026-11-30: grey alone read as broken): hatched, with the reason on it.
 .cf-strip.is-run-locked { position: relative; }
 .cf-strip.is-run-locked .cf-strip__track { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--ds-border) 6px 8px); }

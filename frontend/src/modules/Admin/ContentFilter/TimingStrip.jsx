@@ -181,11 +181,20 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
         if (d <= GRAB_PX && (!best || d < best.d)) best = { id: part.id, edge, d };
       }
     }
-    if (!best) return;
+    // Away from an edge, a press inside an editable band takes the whole part: dragging moves it,
+    // length kept (owner, 2026-11-30: "the duration is probably right, but the position needs
+    // adjustment"). A press that does not move stays a click (seek).
+    if (!best) {
+      const t0 = timeAt(e.clientX);
+      const inside = t0 == null ? null : parts.find((q) => q.editable && t0 >= q.span[0] && t0 <= q.span[1]);
+      if (!inside) return;
+      best = { id: inside.id, edge: 'both', d: 0 };
+    }
     e.preventDefault?.();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const t = timeAt(e.clientX);
-    drag.current = { id: best.id, edge: best.edge, offset: t == null ? 0 : t - spanOf(best.id)[best.edge], moved: false };
+    const from = spanOf(best.id);
+    drag.current = { id: best.id, edge: best.edge, offset: t == null ? 0 : t - (best.edge === 'both' ? from[0] : from[best.edge]), x: e.clientX, moved: false };
     setDragging({ id: best.id, edge: best.edge });
     onDragging(true);
   };
@@ -194,7 +203,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const d = drag.current;
     if (!d) return;
     onUp(d.id, d.edge)(e);
-    suppressClick.current = true;
+    // A whole-part press that never moved is a click: it seeks, as a press on the strip always has.
+    suppressClick.current = d.edge !== 'both' || d.moved;
     // A pointer drag never keeps the keyboard: ← → go on stepping through the parts.
     const focused = document.activeElement;
     if (focused?.getAttribute?.('role') === 'slider' && track.current?.contains(focused)) focused.blur();
@@ -204,6 +214,14 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     if (!d || d.id !== id || d.edge !== edge || disabled) return;
     const t = timeAt(e.clientX);
     if (t == null) return;
+    if (edge === 'both') {
+      if (!d.moved && Math.abs(e.clientX - d.x) < 3) return;
+      d.moved = true;
+      const s = shift(id, round2(t - d.offset));
+      const at = Date.now();
+      if (s != null && at - scrubAt.current >= SCRUB_MS) { scrubAt.current = at; previewStore.seekTo(s); }
+      return;
+    }
     const v = Math.min(Math.max(round2(t - d.offset), win[0]), win[1]);
     move(id, edge, v, { grow: false });
     // The paused film follows the handle, so the edge is judged by eye.
@@ -221,6 +239,18 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const v = spanOf(id)?.[edge];
     if (v <= win[0] && win[0] > 0) setWin([Math.max(0, win[0] - 3), win[1]]);
     else if (v >= win[1]) setWin([win[0], win[1] + 3]);
+  };
+  /** Move part `id` to start at `start`, length kept, never before 0 or across a neighbour. Returns the start. */
+  const shift = (id, start) => {
+    const cur = spanOf(id);
+    if (!cur) return null;
+    const len = cur[1] - cur[0];
+    const others = parts.filter((x) => x.id !== id);
+    const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
+    const ceil = Math.min(Infinity, ...others.filter((x) => x.span[0] >= cur[1] - 1e-6).map((x) => x.span[0]));
+    const s = round3(Math.min(Math.max(start, floor), ceil - len));
+    if (s !== cur[0]) report(id, [s, round3(s + len)]);
+    return s;
   };
   const onKey = (id, edge) => (e) => {
     if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;

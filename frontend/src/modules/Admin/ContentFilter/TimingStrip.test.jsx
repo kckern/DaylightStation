@@ -355,3 +355,36 @@ describe('panning and following the film (owner, 2026-11-30)', () => {
   });
 });
 
+describe('moving a whole part (owner, 2026-11-30: the length is right, the place is not)', () => {
+  // Window 94–110 s over 400 px from x = 100: 25 px a second. The part is 100–104 s (x 250–350).
+  const trk = () => document.querySelector('.cf-strip__track');
+  it('dragging inside the band moves both edges by the drag, keeping the length', () => {
+    show({ initial: [100, 104] });
+    fireEvent.pointerDown(trk(), { clientX: 300, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(trk(), { clientX: 340, pointerId: 1 }); // +1.6 s
+    fireEvent.pointerUp(trk(), { clientX: 340, pointerId: 1 });
+    expect(shown()).toBe('1:41.60–1:45.60, 4 s');
+  });
+  it('the moved part stops at 0 and at a neighbour, still keeping its length', () => {
+    function Two() {
+      const [span, setSpan] = useState([100, 104]);
+      return <><TimingStrip span={span} saved={[100, 104]} onChange={setSpan}
+        neighbours={[{ id: 'n', span: [105, 106], saved: [105, 106], editable: false, label: 'next' }]} /><output>{spanText(span)}</output></>;
+    }
+    render(<Two />);
+    fireEvent.pointerDown(trk(), { clientX: 300, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(trk(), { clientX: 400, pointerId: 1 }); // +4 s would overlap 105–106
+    fireEvent.pointerUp(trk(), { clientX: 400, pointerId: 1 });
+    expect(shown()).toBe('1:41.00–1:45.00, 4 s');
+  });
+  it('a press on the band that does not move seeks the film there, as before', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    show({ initial: [100, 104] });
+    fireEvent.pointerDown(trk(), { clientX: 300, button: 0, pointerId: 1 });
+    fireEvent.pointerUp(trk(), { clientX: 300, pointerId: 1 });
+    fireEvent.click(trk(), { clientX: 300 });
+    expect(seek).toHaveBeenCalledWith(102);
+    expect(shown()).toBe('1:40.00–1:44.00, 4 s');
+  });
+});
+

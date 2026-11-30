@@ -403,9 +403,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       <div className="cf-card-part__actions">
         <div className="cf-card-part__play">
           <KeyButton k="Space" role="secondary" color="gray" className="is-icon" onClick={handlers.togglePlay} aria-label="Play or pause the film" title="Play or pause the film (Space)"><IconPlayerPlay size={16} aria-hidden="true" /></KeyButton>
-          <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title="Play this part with its effect, from 4 s before">Filtered</KeyButton>
+          <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title={unfiltered ? 'Put the filter back on, where the film is (Enter)' : 'Play this part with its effect, from 4 s before (Enter)'}>Filtered</KeyButton>
           <KeyButton k="W" role="secondary" color={unfiltered ? 'orange' : 'gray'} aria-pressed={unfiltered}
-            onClick={handlers.playWithout} title="Play this part with the effect off, to judge it"><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
+            onClick={handlers.playWithout} title={unfiltered ? 'Put the filter back on, where the film is (W)' : 'Lift the filter off this part where the film is, to see what it hides. No setting changes (W)'}><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
         </div>
         {playing ? null : stage === 'refine' ? null : (
           <div className="cf-card-part__verdicts">

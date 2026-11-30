@@ -255,13 +255,14 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
         el.pause?.(); logger().debug('content-filter.toggle-play', { to: 'paused' });
         return 'paused';
       },
-      peek: (id) => {
+      // `seek: false` lifts the filter where the film is (Admin review's in-place peek, owner 2026-11-30).
+      peek: (id, { seek = true } = {}) => {
         const items = cuesRef.current.filter((c) => c.id === id || c.scene === id || c.subject === id || baseId(c.id) === id);
         if (!items.length) { logger().warn('content-filter.peek.unknown', { id }); return; }
         bypassRef.current.add(id);
         const start = Math.min(...items.map((c) => c.in));
-        logger().info('content-filter.peek', { id, in: +start.toFixed(2) });
-        previewStore.jumpToCue({ in: start });
+        logger().info('content-filter.peek', { id, in: +start.toFixed(2), seek });
+        if (seek) previewStore.jumpToCue({ in: start });
       },
       unpeek: () => { bypassRef.current.clear(); },
       refresh: () => reloadFilterData(),

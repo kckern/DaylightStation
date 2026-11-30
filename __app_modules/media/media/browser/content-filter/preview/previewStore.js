@@ -110,7 +110,7 @@ export const previewStore = {
   replayLast() { jumpTo(snapshot.lastFired); },
   /** Play if paused, pause if playing (Admin review: Space). Returns 'playing' | 'paused' | null (no player). */
   togglePlay() { return binding.togglePlay ? binding.togglePlay() : null; },
-  peek(id) { if (id != null) binding.peek(String(id)); },
+  peek(id, options) { if (id != null) binding.peek(String(id), options); },
   /** Unsaved timing the preview plays (Admin review); null or {} clears. */
   setDrafts(map) {
     const next = map && Object.keys(map).length ? map : null;

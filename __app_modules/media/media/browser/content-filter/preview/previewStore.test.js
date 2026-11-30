@@ -92,10 +92,10 @@ describe('previewStore', () => {
     const refresh = vi.fn(async () => true);
     const close = vi.fn();
     const unbind = previewStore.bind({ peek, refresh, close });
-    previewStore.peek('va1');
+    previewStore.peek('va1', { seek: false });
     await expect(previewStore.refresh()).resolves.toBe(true);
     previewStore.close();
-    expect(peek).toHaveBeenCalledWith('va1');
+    expect(peek).toHaveBeenCalledWith('va1', { seek: false });
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
     unbind();

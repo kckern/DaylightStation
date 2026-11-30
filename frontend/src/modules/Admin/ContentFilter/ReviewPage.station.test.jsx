@@ -144,7 +144,7 @@ describe('review station keys', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(reviewCalls()).toHaveLength(0); expect(selected()).toBe('cue:w1');
   });
-  it('Space plays and pauses the film, even with a button focused; Enter replays the part; W plays it without', () => {
+  it('Space plays and pauses the film, even with a button focused; Enter replays the part; W peeks in place and toggles back (2026-11-30)', () => {
     const toggle = vi.spyOn(previewStore, 'togglePlay');
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     const peek = vi.spyOn(previewStore, 'peek');
@@ -157,13 +157,25 @@ describe('review station keys', () => {
     expect(toggle).toHaveBeenCalledTimes(2);
     expect(selected()).toBe('cue:w1');
     press('Enter'); expect(jump).toHaveBeenLastCalledWith({ in: 10 });
-    press('w'); expect(peek).toHaveBeenCalledWith('w1');
+    jump.mockClear();
+    // W lifts the filter off the part where the film is: no seek.
+    press('w'); expect(peek).toHaveBeenCalledWith('w1', { seek: false });
+    expect(jump).not.toHaveBeenCalled();
+    // W again, or Enter while peeking, puts the filter back where the film is.
+    const unpeek = vi.spyOn(previewStore, 'unpeek');
+    previewStore.publish({ peeking: 'w1' });
+    press('Enter'); expect(unpeek).toHaveBeenCalledTimes(1);
+    expect(jump).not.toHaveBeenCalled();
+    previewStore.publish({ peeking: 'w1' });
+    press('w'); expect(unpeek).toHaveBeenCalledTimes(2);
+    expect(peek).toHaveBeenCalledTimes(1);
   });
-  it('an effect key applies the effect, replays the part with it, and records no verdict: the part waits for A', async () => {
+  it('an effect key applies the effect where the film is (no seek, 2026-11-30), and records no verdict: the part waits for A', async () => {
     const refresh = vi.spyOn(previewStore, 'refresh').mockResolvedValue(true);
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     show(); jump.mockClear(); press('m');
-    await waitFor(() => expect(jump).toHaveBeenCalledWith({ in: 10 }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(jump).not.toHaveBeenCalled();
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['PUT api/v1/content-filter/77/cues/w1']);
     expect(calls[0].body).toEqual({ effect: 'mute' });
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -665,7 +677,7 @@ describe('review station keys', () => {
 
 describe('bleep level keys', () => {
   const settingsPuts = () => calls.filter((c) => c.path.endsWith('/77/settings'));
-  it('] and [ step the per-film level by 0.05, one debounced write, replaying the cue', async () => {
+  it('] and [ step the per-film level by 0.05, one debounced write, refreshing where the film is', async () => {
     payload = { ...three(), bleepLevel: { film: null, profile: 0.3 } };
     previewStore.bind({ refresh: async () => true });
     const jump = vi.spyOn(previewStore, 'jumpToCue');
@@ -676,7 +688,8 @@ describe('bleep level keys', () => {
     await waitFor(() => expect(settingsPuts()).toHaveLength(1));
     expect(settingsPuts()[0]).toEqual({ path: 'api/v1/content-filter/77/settings', method: 'PUT', body: { settings: { bleepLevel: 0.35 } } });
     expect(screen.getByRole('status').textContent).toMatch(/Bleep level 35%/);
-    await waitFor(() => expect(jump).toHaveBeenCalledWith({ in: 10 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(jump).not.toHaveBeenCalled(); // the playhead stays put (2026-11-30)
   });
   it.each(['debounced', 'flushed on departure'])('saves the prior film level once (%s) without refreshing the new player', async mode => {
     let finish;

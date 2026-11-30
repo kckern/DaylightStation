@@ -79,6 +79,19 @@ tooltip (`RunBadge`; the library's `job` carries `kind`, `startedAt` and each st
 measured count while a run is open). Logged: `content_filter.review.run_lock_shown`,
 `run_lock_stop`, `run_lock_stop_failed`.
 
+**Moving a whole part (owner, 2026-11-30).** Pressing inside a part's band on the timing strip, away
+from its edges (the 12 px edge grab still wins), takes the whole part: dragging moves both edges
+together, length kept, never before 0 or across a neighbour, and the paused film follows its start. A
+press that does not move is a click and seeks, as before. It saves like any timing change.
+
+**Peeking and the playhead (owner, 2026-11-30: "the editor needs to be able to peek through to see
+what needs to be censored without changing a setting to Don't filter", and changing the handling or
+filtered/unfiltered must not reset the playhead).** **W** / **Unfiltered** lifts the filter off the part
+in hand *where the film is* (`previewStore.peek(id, { seek: false })`); no setting changes and nothing
+is saved. **W** again, or **Enter** / **Filtered** while peeking, puts it back where the film is; Enter
+when not peeking still replays the part from 4 s before. A handling change or a bleep-level change
+refreshes the filter in place and never seeks. Logged: `content_filter.review.peek_on` / `peek_off`.
+
 **Seek and step keys (owner, 2026-11-30).** `←` `→` seek the film 1 s (Shift: 5 s) and keep the part
 in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
 `Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
