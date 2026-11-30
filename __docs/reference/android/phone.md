@@ -1364,7 +1364,9 @@ home is a new file (lifecycle spec §3.5). Contract:
   app header: the top bar holds the section's icon (24 dp, muted), its name and its actions
   (Play: Search). The mini player sits directly above the bar. A flick sideways moves to the
   neighbouring section in the bar's order. Services and Capture list what is already on the
-  home screen first, then what is Available. A placement banner shows only when it needs an
+  home screen first, then what is Available. "On the home screen" is Android's own list of
+  pinned shortcuts (enabled `pin-<id>`), as on the Games tab, so an icon removed on Home moves
+  back to Available by itself; the placement records stand in only when that list cannot be read. A placement banner shows only when it needs an
   answer (confirm, failed, extra widget).
 - **The Play section** (D4, D5, D9): Continue listening and On this phone are flat 72 dp
   rows (cover, title, by-line, a progress line under Continue's), no box around them;

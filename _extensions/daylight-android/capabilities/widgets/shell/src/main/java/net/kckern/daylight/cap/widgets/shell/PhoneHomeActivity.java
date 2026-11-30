@@ -531,10 +531,36 @@ public class PhoneHomeActivity extends Activity {
         return scroll;
     }
 
+    /**
+     * The items whose pinned shortcut (pin-&lt;id&gt;) the launcher holds and has not had disabled:
+     * Android's own list, as the Games tab reads it, so an icon taken off Home shows as Available
+     * and one placed while no record was kept shows as on the home screen. Null when the list
+     * cannot be read (the placement records stand in).
+     */
+    private java.util.Set<String> pinnedOnHome() {
+        try {
+            android.content.pm.ShortcutManager m = getSystemService(android.content.pm.ShortcutManager.class);
+            if (m == null) return null;
+            java.util.Set<String> out = new java.util.HashSet<>();
+            for (android.content.pm.ShortcutInfo s : m.getPinnedShortcuts()) {
+                String id = s.getId();
+                if (s.isEnabled() && id.startsWith("pin-")) out.add(id.substring("pin-".length()));
+            }
+            return out;
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
     /** Rows for items, with the ones already on the home screen grouped first when there are any. */
     private void addGrouped(List<JSONObject> items, java.util.function.Function<JSONObject, Runnable> addAction) {
         List<JSONObject> added = new ArrayList<>(), rest = new ArrayList<>();
-        for (JSONObject item : items) (placements.isAdded(item.optString("id")) ? added : rest).add(item);
+        java.util.Set<String> pinned = pinnedOnHome();
+        for (JSONObject item : items) {
+            String id = item.optString("id");
+            boolean onHome = pinned != null ? pinned.contains(id) : placements.isAdded(id);
+            (onHome ? added : rest).add(item);
+        }
         if (!added.isEmpty()) {
             section("On your home screen");
             for (JSONObject item : added) {
@@ -555,10 +581,7 @@ public class PhoneHomeActivity extends Activity {
                 .button("Go to Home", Sheet.Style.PRIMARY, () -> startActivity(
                         new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
-                .button("Already removed? Move back to Available", Sheet.Style.TONAL, () -> {
-                    placements.clearAdded(id);
-                    onPlacementChanged();
-                }).show();
+                .show();
     }
 
     private void addServices() {
