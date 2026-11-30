@@ -76,6 +76,11 @@ async function parentProof() {
 }
 
 describe('market composition end to end', () => {
+  it('lists who has a bank: the children by name, never a parent', async () => {
+    const { body } = await http.get('/m/people').expect(200);
+    expect(body).toEqual([{ id: 'k1', name: 'Kid One' }, { id: 'k2', name: 'Kid Two' }]);
+  });
+
   it('buy time at the bank by finger, then RetroArch: warnings at the configured rungs and the stop', async () => {
     await fund('k1', 'silver', 25);
     const bank = (await http.get('/m/people/k1/bank').expect(200)).body;

@@ -117,6 +117,13 @@ export class BankReadModel {
     try { return (await this.#ruleLabels()) || {}; } catch { return {}; }
   }
 
+  /** Who has a bank here: the household's children by name, never a parent. */
+  people() {
+    return (this.#people.list?.() || [])
+      .filter((id) => !this.#people.isParent?.(id))
+      .map((id) => ({ id, name: this.#people.profile(id)?.name || id }));
+  }
+
   async forPerson(person, { historyLimit = 40 } = {}) {
     const r = this.#ledger.config();
     const cfg = r.config;

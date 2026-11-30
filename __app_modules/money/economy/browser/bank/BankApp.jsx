@@ -10,7 +10,8 @@
  * Config (the widget's `config` prop, all optional):
  *   people:  [id | {id, name}]   faces on the Door and people to give to
  *
- * Props: `roster` ([{id, name}]) is the household the host knows (names, and
+ * Props: `initialPerson` opens that child's bank at once (the standalone page).
+ * `roster` ([{id, name}]) is the household the host knows (names, and
  * who a child can give to when config.people is empty). The host maps its own
  * state to it; the bank never reads a host's context.
  *   screens: [id | {id, label}]  screens for "Play on another screen"
@@ -45,9 +46,10 @@ function normalizeScreens(list, here) {
     .filter((s) => s.id && s.id !== here);
 }
 
-export default function BankApp({ config = {}, roster = [], deviceId = null, onMount }) {
+export default function BankApp({ config = {}, roster = [], deviceId = null, initialPerson = null, onMount }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank' }), []);
-  const [person, setPerson] = useState(null);
+  // `initialPerson`: the standalone page's `/app/bank/<id>` opens straight into that bank.
+  const [person, setPerson] = useState(initialPerson || null);
   const [screen, setScreen] = useState('home');
   const [sheet, setSheet] = useState(null);
   const [busy, setBusy] = useState(false);

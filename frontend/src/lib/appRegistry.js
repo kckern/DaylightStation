@@ -27,6 +27,8 @@ export const APP_REGISTRY = {
   'weekly-review':   { label: 'Weekly Review',    icon: null,               param: null, component: () => import("../../../__app_modules/personal/weekly-review/browser/widget.mjs") },
   'party-games':      { participantLaunch:{consumer:{id:'party-games',version:1},outputSchema:'party-games-launch-result/v1'}, label: 'Party Games',       icon: null,               param: { name: 'definitionId' }, component: () => import("../../../__app_modules/games/party-games/browser/widget.mjs") },
   'school':          { label: 'School',           icon: null,               param: null, component: () => import("../../../__app_modules/learning/school/browser/kiosk.mjs") },
+  // The garage kid Bank on its own page, for testing: /app/bank, /app/bank/<child id>.
+  'bank':            { label: 'Bank',             icon: null,               param: { name: 'person' }, component: () => import("../../../__app_modules/money/economy/browser/public.mjs").then((m) => ({ default: m.StandaloneBank })) },
   'controllers':     { label: 'Controllers',      icon: null,               param: null, component: () => import("../../../__app_modules/games/emulator/browser/bluetooth.mjs").then((m) => ({ default: m.ControllersApp })) },
 };
 

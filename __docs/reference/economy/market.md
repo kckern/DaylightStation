@@ -357,12 +357,21 @@ words.
 
 Widget config (all optional): `people`, `screens`, `idleMs`, `parentIdleMs`.
 
+**On its own page, for testing:** `/app/bank` shows the Bank without the Fitness
+frame (`StandaloneBank` from `economy/browser/public.mjs`, registered as the `bank` app).
+`/app/bank/<child id>` opens that child's bank at once. There is no reader in a
+browser, so the Door shows the household's faces from `GET people` and says
+"Tap your face to open your bank"; it opens **no** identify intent (a touch at the
+garage reader must never open a bank in someone's browser). Reading needs no
+finger; every confirm sheet still waits for one at the garage reader, so the page
+cannot move coins on its own.
+
 Logs: `bank.opened` / `bank.closed` (reason `done` or `idle`) and `bank.screen`
 (info: which screen a child went to), component `economy-bank`.
 
 ## API (`/api/v1/economy/market`)
 
-Kid surfaces: `GET people/:id/bank`, `POST quotes`, `POST intents`,
+Kid surfaces: `GET people` (the children who have a bank, `[{id, name}]`), `GET people/:id/bank`, `POST quotes`, `POST intents`,
 `GET|DELETE intents/:id`, `GET transfers/preview`, `GET cash-out/quote`,
 `GET deposits/preview`. Consumers: `POST grants` (from a confirmed intent or a
 remote-start code), `GET grants[?device=]`, `GET grants/:id`,

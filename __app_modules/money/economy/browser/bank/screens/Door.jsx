@@ -33,7 +33,11 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
   // while the door is open (renewed as it expires). Without it, a child who
   // holds no fitness locks would count as a failed scan toward the reader's
   // abuse lockdown when opening their own bank.
+  // Only where there is a reader: a browser (no identity) must not tell the
+  // garage reader to expect a finger, or a touch there would open a bank here.
+  const hasReader = !!identity?.registerIdentify;
   useEffect(() => {
+    if (!hasReader) return undefined;
     let live = true; let current = null; let timer = null;
     const open = async () => {
       const r = await marketApi.openIntent({ owner: '*', action: 'identify', details: { device: 'bank-door' } });
@@ -45,16 +49,17 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
     };
     open();
     return () => { live = false; clearTimeout(timer); if (current) marketApi.cancelIntent(current); };
-  }, [logger]);
+  }, [logger, hasReader]);
 
   const state = identity?.unlockState;
   return (
     <div className="bank-door">
       <CoinIcon metal="gold" size="5rem" />
-      <h1 className="bank-door__title">Touch the reader to open your bank</h1>
+      {/* No reader (a grown-up's browser): faces are the way in. */}
+      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Touch the reader to open your bank' : 'Tap your face to open your bank'}</h1>
       {state === 'denied' && <p className="bank-door__note" role="status">The reader does not know that finger. Try another one.</p>}
       {state === 'preparing' && <p className="bank-door__note" role="status">Getting the reader ready…</p>}
-      {!identity && <p className="bank-door__note">The reader is not connected here.</p>}
+      {!identity && <p className="bank-door__note">{people.length ? 'Coins move only with a finger at the garage reader.' : 'The reader is not connected here.'}</p>}
       {people.length > 0 && (
         <div className="bank-door__faces" aria-label="Or tap your face">
           {people.map((id) => (

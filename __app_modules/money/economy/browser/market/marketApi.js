@@ -23,6 +23,7 @@ async function call(path, data, method = 'GET') {
 }
 
 export const marketApi = {
+  people: () => call('people'),
   bank: (person) => call(`people/${encodeURIComponent(person)}/bank`),
   printStatement: (person) => call(`people/${encodeURIComponent(person)}/statement/print`, {}, 'POST'),
   quote: (person, offer, currency) => call('quotes', { person, offer, currency }, 'POST'),

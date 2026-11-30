@@ -1,0 +1,7 @@
+// The standalone page gives the Bank the whole viewport on the kiosk's own
+// page colour, so it looks as it does in the garage minus the Fitness rail.
+.bank-standalone {
+  height: 100vh;
+  height: 100dvh;
+  background: #1a1a1a; // the Fitness module area (FitnessModuleContainer.scss)
+}
