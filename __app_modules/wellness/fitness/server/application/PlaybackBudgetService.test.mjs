@@ -1,14 +1,27 @@
 import { describe, it, expect } from 'vitest';
 import { PlaybackBudgetService } from './PlaybackBudgetService.mjs';
 const configuration={governance:{superusers:['parent'],playback_budgets:[{id:'unattended',match:'governed',when:'unattended',limit_minutes:15}]},governedLabels:['Movement']};
-function harness() {
+function harness(config=configuration) {
  const records=new Map(); let time=Date.UTC(2026,9,18,12); let fail=false;
  const store={load:async key=>structuredClone(records.get(JSON.stringify(key))??null),save:async ({value,...key})=>{if(fail)throw Error('write failed');records.set(JSON.stringify(key),structuredClone(value));}};
- const service=new PlaybackBudgetService({store,policyConfig:()=>configuration,contentCatalog:{getItem:async id=>({metadata:{labels:id==='video'?['Movement']:['Other']}})},clock:{now:()=>time},calendar:now=>({localDate:new Date(now).toISOString().slice(0,10),nextResetAt:Date.parse(new Date(now).toISOString().slice(0,10)+'T00:00:00Z')+86400000}),deviceDirectory:()=>({'test-tv':{fleet:true}}),logger:{info(){},warn(){}}});
+ const service=new PlaybackBudgetService({store,policyConfig:()=>config,contentCatalog:{getItem:async id=>({metadata:{labels:id==='video'?['Movement']:['Other']}})},clock:{now:()=>time},calendar:now=>({localDate:new Date(now).toISOString().slice(0,10),nextResetAt:Date.parse(new Date(now).toISOString().slice(0,10)+'T00:00:00Z')+86400000}),deviceDirectory:()=>({'test-tv':{fleet:true}}),logger:{info(){},warn(){}}});
  const req={householdId:'test',deviceId:'test-tv',streamId:'browser',participantIds:['child'],contentId:'video'};
  return {service,records,req,advance:ms=>{time+=ms;},fail:()=>{fail=true;}};
 }
 describe('durable playback budget service',()=>{
+ it('a Sunday-only zero-minute policy blocks unattended play on Sunday and is absent on Monday',async()=>{
+  const sundayOff={...configuration,governance:{...configuration.governance,playback_budgets:[...configuration.governance.playback_budgets,{id:'sunday-no-unattended',match:'governed',when:'unattended',limit_minutes:0,days:['sunday']}]}};
+  const h=harness(sundayOff); // the harness clock starts on Sunday 2026-10-18
+  const sunday=await h.service.observe({...h.req,sequence:1});
+  expect(sunday.policies.map(p=>p.id)).toEqual(['unattended','sunday-no-unattended']);
+  expect(sunday.policies[1]).toMatchObject({expired:true,remainingMs:0,grant:null});
+  const parent=await h.service.observe({...h.req,sequence:2,participantIds:['child','parent']});
+  expect(parent.supervised).toBe(true);
+  h.advance(86400000);
+  const monday=await h.service.observe({...h.req,streamId:'monday',sequence:1});
+  expect(monday.policies.map(p=>p.id)).toEqual(['unattended']);
+  expect(monday.policies[0].grant).toMatchObject({ms:5000});
+ });
  it('issues a valid durable reservation and returns the same grant on duplicate requests',async()=>{
   const h=harness(); const first=await h.service.observe({...h.req,sequence:1});
   expect(first.policies[0]).toMatchObject({remainingMs:895000,grant:{ms:5000}});

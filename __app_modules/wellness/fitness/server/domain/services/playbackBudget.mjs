@@ -1,4 +1,5 @@
 const RESETS = ['local_day', 'supervisor_join'];
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const finiteNonnegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 export function normalizePlaybackBudgetPolicies(raw) {
   if (raw == null) return [];
@@ -9,11 +10,20 @@ export function normalizePlaybackBudgetPolicies(raw) {
     ids.add(policy.id);
     if (policy.match !== 'governed' || policy.when !== 'unattended') throw new TypeError('Unsupported playback budget matcher or condition');
     const minutes = policy.limit_minutes;
-    if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) throw new TypeError('limit_minutes must be positive and finite');
+    // 0 is a real limit: no unattended playback at all on the policy's days.
+    if (!finiteNonnegative(minutes)) throw new TypeError('limit_minutes must be zero or more and finite');
+    const days = policy.days == null ? null : policy.days;
+    if (days !== null && (!Array.isArray(days) || days.length === 0 || days.some(day => !WEEKDAYS.includes(String(day).toLowerCase())))) throw new TypeError(`Playback budget days must be a non-empty list of ${WEEKDAYS.join('/')}`);
     const resetOn = policy.reset_on ?? RESETS;
     if (!Array.isArray(resetOn) || RESETS.some(key => !resetOn.includes(key)) || resetOn.some(key => !RESETS.includes(key))) throw new TypeError('Playback budget resets must include local_day and supervisor_join');
-    return { id: policy.id, match: policy.match, when: policy.when, limitMs: Math.round(minutes * 60000), resetOn: [...RESETS] };
+    return { id: policy.id, match: policy.match, when: policy.when, limitMs: Math.round(minutes * 60000), resetOn: [...RESETS], days: days && [...new Set(days.map(day => String(day).toLowerCase()))] };
   });
+}
+/** A policy with `days` applies only on those household-local weekdays; without it, every day. */
+export function policyAppliesOn(policy, localDate) {
+  if (!policy.days) return true;
+  const [y, m, d] = localDate.split('-').map(Number);
+  return policy.days.includes(WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]);
 }
 export function reconcileBudget(record, policy, { localDate, supervised }) {
   const dayChanged = record && record.localDate !== localDate;
