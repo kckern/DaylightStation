@@ -111,7 +111,20 @@ core's viewport from the server, which measures the bezel's opening from the ove
 lays it out as RetroArch 1.22 does (the emulator reference, `handheldPicture.mjs`): a bezel
 keeps its declared aspect (16:9 when none), letterboxed on this 16:10 screen, unless the
 overlay asks for auto separation (Genesis), and `custom_viewport_x/_y` are offsets from where
-a viewport of that size would sit centred, not corner positions. The older generator below
+a viewport of that size would sit centred, not corner positions.
+
+Game Boy and Game Boy Color share the Gambatte core, so a core override alone would put a
+Color game in the grey Game Boy's bezel. `config/Gambatte/gbc.cfg` is a RetroArch content-folder
+override (it applies to ROMs in a folder named `gbc`, which is where Daylight keeps them) that
+swaps in `overlays/borders/gbc_bezel/`, the web player's Game Boy Color art with touch areas on
+its drawn buttons. Everything else, including the viewport, comes from `Gambatte.cfg`: the two
+arts have the same screen cut-out (803x725 at 556,115 of 1920x1080), so the 5x picture fits
+both. If the Color art ever changes shape, the server must learn to send a viewport for
+`gbc.cfg` (today it computes one per core override only). The Game Boy overlay's `a` and `b`
+touch areas were the wrong way round in the Shield's copy (touching A pressed B); ours names
+each for the button drawn under it.
+
+The older generator below
 predates that: `retroarch/viewport.mjs` turns each console manifest's `presentation.screen` hole into
 those numbers, and `overrides.mjs` writes each core's override and preset:
 
