@@ -25,7 +25,7 @@ function AssetBuy({ asset, bank, person, confirm }) {
       {have > 0 && !asset.stale ? (
         <div className="bank-row">
           <Stepper label={`Coins into ${asset.name}`} value={amount} min={1} max={have} onChange={setAmount} />
-          <Button variant="primary" onClick={go}>Invest</Button>
+          <Button variant="primary" onClick={go}>Invest {amountText(bank, asset.currency, amount)}</Button>
         </div>
       ) : !asset.stale && <p className="bank-why">You need {currencyName(bank, asset.currency).toLowerCase()} to invest.</p>}
     </article>

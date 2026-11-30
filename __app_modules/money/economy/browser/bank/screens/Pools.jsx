@@ -52,7 +52,7 @@ function PoolCard({ pool, bank, person, nameOf, confirm }) {
           {have > 0 && (
             <div className="bank-row">
               <Stepper label={`Add to ${pool.name}`} value={amount} min={1} max={have} onChange={setAmount} />
-              <Button variant="primary" onClick={add}>Add</Button>
+              <Button variant="primary" onClick={add}>Add {amountText(bank, pool.currency, amount)}</Button>
             </div>
           )}
           {reached && <Button variant="primary" onClick={approve}>Say yes to spending it</Button>}
@@ -79,7 +79,7 @@ function NewPool({ bank, person, confirm }) {
       <Choices label="Pool currency" value={currency} onChange={setCurrency}
         options={currencies.map((c) => ({ value: c, aria: currencyName(bank, c), label: <><CurrencyIcon currency={c} /> {currencyName(bank, c)}</> }))} />
       <Stepper label="Pool goal" value={target} min={5} max={1000} step={5} bigStep={50} onChange={setTarget} />
-      <Button variant="primary" onClick={go}>Start pool</Button>
+      <Button variant="primary" onClick={go}>Start a pool for {goal}</Button>
     </article>
   );
 }

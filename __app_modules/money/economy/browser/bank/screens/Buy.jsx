@@ -6,7 +6,7 @@
  */
 import { Button } from '@/lib/ui/Button.jsx';
 import { Amount, ScreenHead, Empty } from '../components.jsx';
-import { amountText, coinsMissing, currencyName, priceCoins, unitsText } from '../bankFormat.js';
+import { amountText, coinWord, coinsMissing, currencyName, priceCoins, unitsText } from '../bankFormat.js';
 
 const SELLS = new Set(['allow', 'parent-approval']);
 
@@ -58,12 +58,12 @@ export default function Buy({ bank, person, confirm, onBack }) {
                     <div key={q.currency} className="bank-price">
                       {i > 0 && <span className="bank-price__or">or</span>}
                       <div className="bank-price__pay">
-                        <Button variant={can ? 'primary' : 'secondary'} disabled={!can}
+                        <Button variant="secondary" className={`bank-price__btn bank-price__btn--${q.currency}`} disabled={!can}
                           aria-label={`Buy with ${price} ${currencyName(bank, q.currency)}`}
                           onClick={() => buy(item, q)}>
                           <Amount currency={q.currency} n={price} name={currencyName(bank, q.currency)} size="1.5rem" />
                         </Button>
-                        {sells && !can && short > 0 && <span className="bank-price__short">{short} more {currencyName(bank, q.currency).toLowerCase()}</span>}
+                        {sells && !can && short > 0 && <span className="bank-price__short">{short} more {coinWord(bank, q.currency, short)}</span>}
                       </div>
                     </div>
                   );

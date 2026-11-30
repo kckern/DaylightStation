@@ -76,6 +76,11 @@ async function parentProof() {
 }
 
 describe('market composition end to end', () => {
+  it('says which currencies a child can give, so Give never offers one the server refuses', async () => {
+    const { body } = await http.get('/m/people/k1/bank').expect(200);
+    expect(body.features.transferCurrencies).toEqual(['silver']);
+  });
+
   it('lists who has a bank: the children by name, never a parent', async () => {
     const { body } = await http.get('/m/people').expect(200);
     expect(body).toEqual([{ id: 'k1', name: 'Kid One' }, { id: 'k2', name: 'Kid Two' }]);

@@ -30,11 +30,19 @@ export function currencyList(bank) {
 
 export const currencyName = (bank, c) => bank?.currencies?.[c]?.name || (c ? c[0].toUpperCase() + c.slice(1) : '');
 
-/** "20 silver", "1 gem" — the plain words for an amount. */
-export function amountText(bank, currency, n) {
+/**
+ * The one vocabulary every screen uses: "silver coins", "1 gold coin", "gems".
+ * Silver and gold are coins; gems are gems. Never a bare "coins".
+ */
+export function coinWord(bank, currency, n = 2) {
   const name = currencyName(bank, currency).toLowerCase();
-  const plural = n === 1 && name.endsWith('s') ? name.slice(0, -1) : name;
-  return `${n} ${plural}`;
+  if (currency === 'gems' || currency === 'gem' || name.startsWith('gem')) return n === 1 ? 'gem' : 'gems';
+  return `${name} ${n === 1 ? 'coin' : 'coins'}`;
+}
+
+/** "20 silver coins", "1 gem" — an amount in the bank's words. */
+export function amountText(bank, currency, n) {
+  return `${n} ${coinWord(bank, currency, n)}`;
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;

@@ -23,8 +23,8 @@ import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
 import { useBank, useIdle } from './useBank.js';
 import { makeNamer, doorPeople, giveTargets } from './people.js';
-import { Amount, Face } from './components.jsx';
-import { currencyList, currencyName, wholeCoins } from './bankFormat.js';
+import { CoinTile, Face } from './components.jsx';
+import { coinWord, currencyList, wholeCoins } from './bankFormat.js';
 import ConfirmSheet from './ConfirmSheet.jsx';
 import Door from './screens/Door.jsx';
 import Home from './screens/Home.jsx';
@@ -129,12 +129,12 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
           <div className="bank-head__balances" aria-label="Your coins">
             {currencyList(bank).map((c) => (
               <span key={c} data-testid={`balance-${c}`}>
-                <Amount currency={c} n={wholeCoins(bank.balances?.[c] ?? 0)} name={currencyName(bank, c)} size="1.9rem" />
+                <CoinTile currency={c} n={wholeCoins(bank.balances?.[c] ?? 0)} word={coinWord(bank, c, wholeCoins(bank.balances?.[c] ?? 0))} />
               </span>
             ))}
           </div>
         )}
-        <Button variant="secondary" onClick={() => close('done')}>Done</Button>
+        <Button variant="secondary" className="bank-done" onClick={() => close('done')}>Done</Button>
       </header>
       {banner && <p className="bank-banner" role="status">{banner}</p>}
       <main className="bank-body">{body}</main>

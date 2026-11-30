@@ -1,22 +1,25 @@
 /**
- * Give coins to someone in the household. Two fingers: the giver confirms,
+ * Give silver or gold coins to someone in the household, in two numbered
+ * steps (who; which coins and how many). Two fingers: the giver confirms,
  * then the receiver. The preview line is the server's word on whether the
  * gift is allowed before anyone touches the reader.
  */
 import { useEffect, useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import { marketApi } from '../../market/marketApi.js';
-import { Amount, Choices, Empty, Face, ScreenHead, Stepper } from '../components.jsx';
-import { amountText, currencyList, currencyName, wholeCoins } from '../bankFormat.js';
-
-export const NOTES = ['Thank you!', 'Happy birthday!', 'For sharing', 'Just because'];
+import { Choices, CoinTile, Empty, Face, ScreenHead, Stepper } from '../components.jsx';
+import { amountText, coinWord, currencyList, wholeCoins } from '../bankFormat.js';
 
 export default function Give({ bank, person, targets, nameOf, confirm, onBack }) {
-  const currencies = currencyList(bank).filter((c) => wholeCoins(bank.balances?.[c] ?? 0) > 0);
+  // Only what the household lets a child give (features.transferCurrencies),
+  // and only what they have: never offer gems the server will refuse.
+  const allowed = bank.features?.transferCurrencies;
+  const currencies = currencyList(bank)
+    .filter((c) => !Array.isArray(allowed) || allowed.includes(c))
+    .filter((c) => wholeCoins(bank.balances?.[c] ?? 0) > 0);
   const [to, setTo] = useState(targets[0] || null);
   const [currency, setCurrency] = useState(currencies[0] || null);
   const [amount, setAmount] = useState(1);
-  const [note, setNote] = useState(null);
   const [preview, setPreview] = useState(null);
   const max = wholeCoins(bank.balances?.[currency] ?? 0);
 
@@ -32,33 +35,40 @@ export default function Give({ bank, person, targets, nameOf, confirm, onBack })
   }, [person, to, currency, amount]);
 
   if (!targets.length) return <div className="bank-screen"><ScreenHead title="Give" onBack={onBack} /><Empty>There is no one to give to here.</Empty></div>;
-  if (!currencies.length) return <div className="bank-screen"><ScreenHead title="Give" onBack={onBack} /><Empty>You have no coins to give yet.</Empty></div>;
+  if (!currencies.length) return <div className="bank-screen"><ScreenHead title="Give" onBack={onBack} /><Empty>You have nothing you can give yet.</Empty></div>;
 
   const refused = preview?.outcome === 'refuse' || preview?.outcome === 'quote-only';
+  const what = amountText(bank, currency, amount);
   const go = () => confirm({
-    request: { owner: person, action: 'transfer', details: { to, currency, amount, ...(note ? { note } : {}) } },
-    title: `Give ${amountText(bank, currency, amount)} to ${nameOf(to)}?`,
-    lines: [`${nameOf(person)} touches the reader first, then ${nameOf(to)}.`, ...(note ? [`Note: ${note}`] : [])],
+    request: { owner: person, action: 'transfer', details: { to, currency, amount } },
+    title: `Give ${what} to ${nameOf(to)}?`,
+    lines: [`${nameOf(person)} touches the reader first, then ${nameOf(to)}.`],
     confirmLabel: 'Yes, give it',
-    renderResult: () => <p className="bank-sheet__line">{nameOf(to)} got {amountText(bank, currency, amount)}.</p>,
+    renderResult: () => <p className="bank-sheet__line">{nameOf(to)} got {what}.</p>,
   });
 
   return (
-    <div className="bank-screen">
+    <div className="bank-screen bank-give">
       <ScreenHead title="Give" onBack={onBack} />
-      <h3 className="bank-ask">To who?</h3>
-      <Choices label="Give to" value={to} onChange={setTo}
-        options={targets.map((id) => ({ value: id, aria: nameOf(id), label: <><Face id={id} name={nameOf(id)} size="sm" /> {nameOf(id)}</> }))} />
-      <h3 className="bank-ask">Which coins?</h3>
-      <Choices label="Currency" value={currency} onChange={setCurrency}
-        options={currencies.map((c) => ({ value: c, aria: currencyName(bank, c), label: <Amount currency={c} n={wholeCoins(bank.balances[c])} name={currencyName(bank, c)} /> }))} />
-      <h3 className="bank-ask">How many?</h3>
-      <Stepper label="Amount" value={amount} min={1} max={max} onChange={setAmount} />
-      <h3 className="bank-ask">Add a note</h3>
-      <Choices label="Note" value={note} onChange={(v) => setNote(v === note ? null : v)} options={NOTES.map((n) => ({ value: n, label: n }))} />
+      <section className="bank-step">
+        <h3 className="bank-step__title"><span className="bank-step__n">1</span> Who gets it?</h3>
+        <Choices label="Give to" value={to} onChange={setTo}
+          options={targets.map((id) => ({ value: id, aria: nameOf(id), label: <span className="bank-person"><Face id={id} name={nameOf(id)} size="lg" /><span>{nameOf(id)}</span></span> }))} />
+      </section>
+      <section className="bank-step">
+        <h3 className="bank-step__title"><span className="bank-step__n">2</span> Which coins, and how many?</h3>
+        <div className="bank-step__row">
+          <Choices label="Currency" value={currency} onChange={setCurrency}
+            options={currencies.map((c) => {
+              const n = wholeCoins(bank.balances[c]);
+              return { value: c, aria: coinWord(bank, c), label: <CoinTile currency={c} n={n} word={coinWord(bank, c, n)} size="lg" /> };
+            })} />
+          <Stepper label="Amount" value={amount} min={1} max={max} onChange={setAmount} />
+        </div>
+      </section>
       {preview?.message && <p className={`bank-preview${refused ? ' is-refused' : ''}`} role="status">{preview.message}</p>}
       <div className="bank-main-actions">
-        <Button variant="primary" className="bank-primary" disabled={refused || amount < 1 || !to} onClick={go}>Give</Button>
+        <Button variant="primary" className="bank-primary" disabled={refused || amount < 1 || !to} onClick={go}>Give {what} to {nameOf(to)}</Button>
       </div>
     </div>
   );

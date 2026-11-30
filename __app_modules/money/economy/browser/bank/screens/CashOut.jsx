@@ -50,7 +50,7 @@ export default function CashOut({ bank, person, confirm, onBack }) {
           <p className="bank-card__label">You can cash out up to <Amount currency={cur} n={max} name={currencyName(bank, cur)} /></p>
           <Stepper label="Coins to cash out" value={coins} min={minCoins} max={max} onChange={setCoins} />
           <p className="bank-preview" role="status">That is {usdText(quote.usd)}.</p>
-          <Button variant="primary" className="bank-primary" disabled={quote.coins !== coins} onClick={go}>Cash out</Button>
+          <Button variant="primary" className="bank-primary" disabled={quote.coins !== coins} onClick={go}>Cash out {amountText(bank, cur, coins)} for {usdText(quote.usd)}</Button>
         </article>
       ))}
       {certs.length > 0 && (

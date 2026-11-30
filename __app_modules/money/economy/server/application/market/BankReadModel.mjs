@@ -173,7 +173,7 @@ export class BankReadModel {
         return { id, name: a.name || id, blurb: a.blurb || null, group: a.group || null, currency: a.currency, price, stale };
       }) : [],
       instruments: Object.values(this.#money.instruments()).filter((i) => i.owner === person && ['issued', 'pending-print'].includes(i.state)),
-      features: { transfers: !!cfg.transfers.enabled, pools: !!cfg.pools.enabled, cashOut: !!cfg.cash_out.enabled, cashIn: !!cfg.cash_in.enabled, investing: !!cfg.investing.enabled, savings: Object.keys(cfg.deposit_offers || {}).length > 0 },
+      features: { transfers: !!cfg.transfers.enabled, transferCurrencies: cfg.transfers.enabled ? (cfg.transfers.currencies || []) : [], pools: !!cfg.pools.enabled, cashOut: !!cfg.cash_out.enabled, cashIn: !!cfg.cash_in.enabled, investing: !!cfg.investing.enabled, savings: Object.keys(cfg.deposit_offers || {}).length > 0 },
       approvalsWaiting: this.#money.approvals('pending').filter((a) => a.from === person || a.person === person),
       openIntents: this.#intents.open().filter((i) => i.owner === person),
       history,
