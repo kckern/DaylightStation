@@ -64,6 +64,24 @@ describe('ContentFilterReview nudges', () => {
     await expect(setup({ state: s }).review.nudgeCue({ ratingKey: '9', cueId: 'va1', nudge })).rejects.toMatchObject({ status: 400 });
     void review;
   });
+  // A long part trimmed to the moment that matters moves one edge inward by more than 30 s: the
+  // limit guards how far a fix reaches past the measured part, not how much of it is let go.
+  it.each([
+    ['its end', { in: 310, out: 314 }, { startMs: 300000, endMs: 304000 }],
+    ['its start', { in: 365, out: 370 }, { startMs: 355000, endMs: 360000 }],
+  ])('saves a long part trimmed from %s by more than 30 s', async (_n, nudge, want) => {
+    const { review, state } = setup();
+    await review.nudgeScene({ ratingKey: '9', sceneId: 'sc1', nudge });
+    expect(state.override.sceneOverrides.sc1).toEqual(want);
+  });
+  it.each([
+    ['starts more than 30 s before', { in: 279.9, out: 312 }],
+    ['ends more than 30 s after', { in: 360, out: 400.1 }],
+  ])('refuses a fix that %s the measured part', async (_n, nudge) => {
+    const { review } = setup();
+    await expect(review.nudgeScene({ ratingKey: '9', sceneId: 'sc1', nudge }))
+      .rejects.toMatchObject({ status: 400, message: 'A hand fix can reach at most 30 seconds past the measured part.' });
+  });
   it('clears a nudge with null, and nudges a scene', async () => {
     const { review, state } = setup();
     await review.nudgeCue({ ratingKey: '9', cueId: 'va1', nudge: { in: 110.1, out: 110.7 } });

@@ -182,7 +182,9 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     if (!dirtyTiming.current) return false;
     count('blocked');
     logger.info('content_filter.review.unsaved_timing_blocked', { rk, rowId: latest.current.selectedId, what, ...(dirtyDetail.current || {}) });
-    setMessage(UNSAVED_TIMING);
+    // A draft the server refused is not saving: say why, and the way out (2026-11-30).
+    const refused = dirtyDetail.current?.refused;
+    setMessage(refused ? `This timing was not saved: ${refused} Change it, or press Esc to drop it.` : UNSAVED_TIMING);
     return true;
   };
 

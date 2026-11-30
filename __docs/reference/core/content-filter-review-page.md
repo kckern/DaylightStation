@@ -255,6 +255,10 @@ stop with "Timing is saving: one moment, or press Esc to drop it" (`content_filt
 `what`); `Esc` drops the change (`…unsaved_timing_dropped`). Nothing is discarded without a word.
 A draft the autosave wrote no longer holds the cursor, though the strip shows it until the re-audit
 brings the saved span back (holding it that long refused 21 moves in a minute: review 2026-11-23).
+A draft the server **refuses** is not retried as it stands: the card reads "Timing not saved" with
+the server's own sentence (not the HTTP text), and a held move says "This timing was not saved:
+<reason> Change it, or press Esc to drop it." (`…unsaved_timing_blocked` carries `refused`). Changing
+the span again autosaves the new draft.
 
 **List** (`ReviewList.jsx`, `partVisuals.jsx`): the parts of the rail tab in hand (on Plays: "Nothing
 here needs a verdict"; on Refine: what refine does, and "Nothing is left to refine." when empty); "To

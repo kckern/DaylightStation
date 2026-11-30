@@ -28,7 +28,8 @@ vi.mock('../../../lib/hooks/useApiResource.js', () => ({
 }));
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => {
   calls.push({ path, body, method });
-  if (failNext && failNext(path, method)) throw new Error('nope');
+  const fail = failNext && failNext(path, method);
+  if (fail) throw (fail instanceof Error ? fail : new Error('nope'));
   const cue = /\/cues\/([^/]+)$/.exec(path);
   if (!ignoreEffects && method === 'PUT' && cue && body?.effect && body.effect !== 'profile') {
     payload = { ...payload, rows: payload.rows.map((r) => (r.members?.includes(cue[1]) ? { ...r, effect: body.effect, acts: true } : r)) };
@@ -292,6 +293,26 @@ describe('review station keys', () => {
     press('ArrowRight');
     expect(selected()).toBe('cue:w2');
     expect(log.info).not.toHaveBeenCalledWith('content_filter.review.unsaved_timing_blocked', expect.anything());
+  });
+  it('a timing save the server refuses says so in plain words, and the cursor names the way out (2026-11-30)', async () => {
+    const refusal = Object.assign(new Error('HTTP 400: Bad Request - {"error":"Too far."}'), { status: 400, body: { error: 'Too far.' } });
+    failNext = (path, method) => (method === 'PUT' && path.includes('/cues/') ? refusal : false);
+    show();
+    const start = screen.getByRole('slider', { name: 'Start' });
+    start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
+    expect(await screen.findByText('Timing not saved', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText('Too far.')).toBeTruthy();
+    expect(screen.queryByText(/HTTP 400/)).toBeNull();
+    expect(screen.queryByText('Saving timing…')).toBeNull();
+    press('ArrowRight');
+    expect(selected()).toBe('cue:w1');
+    expect(screen.getByText('This timing was not saved: Too far. Change it, or press Esc to drop it.')).toBeTruthy();
+    expect(screen.queryByText('Timing is saving: one moment, or press Esc to drop it')).toBeNull();
+    expect(log.info).toHaveBeenCalledWith('content_filter.review.unsaved_timing_blocked', expect.objectContaining({ rowId: 'cue:w1', refused: 'Too far.' }));
+    press('Escape');
+    expect(await screen.findByText('Timing change dropped.')).toBeTruthy();
+    press('ArrowRight');
+    expect(selected()).toBe('cue:w2');
   });
   it('the effect button stays enabled while a timing autosave is out', async () => {
     let finish;

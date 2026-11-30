@@ -53,6 +53,8 @@ function KeyButton({ k, role, variant, icon = false, className = '', children, .
 const membersOf = (r) => r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : []);
 const singleOf = (r) => isSceneRow(r) || membersOf(r).length === 1;
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+/** What the server said (`{ error }` body), not the transport's "HTTP 400: Bad Request - {…}". */
+export const plainError = (err) => (typeof err?.body?.error === 'string' && err.body.error.trim()) || err?.message || 'That did not work.';
 
 export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, wordRulings = {},
   position = null, handlers = {}, refineState = null, canUndo = false, status = null, stage = 'review',
@@ -67,6 +69,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const skipKey = useRef(null);
   // The drafts the last autosave wrote: saved, though the audit has not caught up with them yet.
   const [savedKey, setSavedKey] = useState(null);
+  // The drafts the server refused ({ key, error }): not saving any more, so the card and the station
+  // say so instead of "Saving timing…" (2026-11-30: a refused trim sat on "saving" until Esc).
+  const [refused, setRefused] = useState(null);
   const [, bump] = useReducer((n) => n + 1, 0);
   const [cardText, setCardText] = useState(row.card?.text || '');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -99,7 +104,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const levelWrites = useRef(0);
   useEffect(() => { if (!levelWrites.current) { setCueLevel(savedCueLevel); cueLevelSaved.current = savedCueLevel; } }, [row.id, savedCueLevel]);
 
-  const act = async (key, calls, done) => {
+  const act = async (key, calls, done, onRefused) => {
     setPending(key); setNotice(null);
     try {
       await queueWrite(ratingKey, async () => { for (const [path, body, method] of calls) await DaylightAPI(path, body, method); });
@@ -109,7 +114,10 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       return true;
     } catch (err) {
       logger.warn('review.action_failed', { ratingKey, row: row.id, key, error: err.message });
-      setNotice(err.message || 'That did not work.');
+      // The server's own sentence, not the transport's "HTTP 400: Bad Request - {…}".
+      const said = plainError(err);
+      setNotice(said);
+      onRefused?.(said);
       return false;
     } finally { setPending(null); }
   };
@@ -157,7 +165,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     const calls = [...(changedOwn ? rule({ nudge: { in: span[0], out: span[1] } }) : []),
       ...changedOthers.flatMap((n) => ruleFor(n.row, { nudge: { in: drafts[n.id][0], out: drafts[n.id][1] } }))];
     skipKey.current = key; // a refused or slow-to-refresh save never re-fires on the same draft
-    const ok = await act('nudge', calls, null);
+    const ok = await act('nudge', calls, null, (error) => setRefused({ key, error }));
     if (ok) {
       (history.current[row.id] ||= []).push(entries);
       setSavedKey(key);
@@ -209,9 +217,11 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   // the re-audit lands (seconds), and holding the cursor that long refused every move (review
   // 2026-11-23: 21 moves refused in a minute, then a page reload).
   const unsaved = Boolean(changedCount) && autoKey !== savedKey;
+  const refusedError = unsaved && refused?.key === autoKey ? refused.error : null;
   useEffect(() => {
-    dirtyPort?.(unsaved ? resetDrafts : null, unsaved ? { own: changedOwn, others: changedOthers.map((n) => n.id), draft: changedOwn ? span : null, saved: [row.in, row.out] } : undefined);
-  }, [unsaved, row.in, row.out, autoKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    dirtyPort?.(unsaved ? resetDrafts : null, unsaved ? { own: changedOwn, others: changedOthers.map((n) => n.id), draft: changedOwn ? span : null, saved: [row.in, row.out],
+      ...(refusedError ? { refused: refusedError } : {}) } : undefined);
+  }, [unsaved, row.in, row.out, autoKey, refusedError]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => dirtyPort?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   // E opens the effect menu and S saves the timing (ReviewPage wires the keys to these).
   useEffect(() => {
@@ -326,7 +336,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         )}
         <div className="cf-card-part__save">
           {unsaved || pending === 'nudge' ? (
-            <Text size="xs" c="dimmed" role="status" className="cf-card-part__autosave">{pending === 'nudge' ? 'Saving…' : 'Saving timing…'}</Text>
+            <Text size="xs" c="dimmed" role="status" className="cf-card-part__autosave">{pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…'}</Text>
           ) : (
             <>
               {history.current[row.id]?.length ? (

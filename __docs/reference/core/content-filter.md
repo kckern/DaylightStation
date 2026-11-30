@@ -1062,8 +1062,10 @@ with a nudge and an unknown effect is refused before anything is saved. The libr
 title index every 10 minutes.
 
 - **Nudge** — `PUT /:rk/cues/:id` or `/scenes/:id` with `nudge: { in, out }` (local seconds;
-  null drops it), stored as `startMs`/`endMs` on the VidAngel clock. Each edge may move at most
-  30 s, `in < out`, and both must map through the copy's sync. The resolver plays a nudged cue on
+  null drops it), stored as `startMs`/`endMs` on the VidAngel clock. The fix may reach at most
+  30 s past the measured part on either side (refused with "A hand fix can reach at most 30 seconds
+  past the measured part."); inside the part any trim is allowed, so a 39 s part can be cut to its
+  first 3 s. `in < out`, and both must map through the copy's sync. The resolver plays a nudged cue on
   that span (`handFixed: true`). A nudged mute counts as covering its word for certification only
   if it still contains a measured (`ms`/`frame`) word; on a safe-window word the nudge *is* the pin.
 - **Mark reviewed** — `PUT /:rk/review/:rowId { span }` stores `review.<rowId>` in the override

@@ -102,14 +102,18 @@ export class ContentFilterReview {
     return { raw, ref, refined, override: (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` } };
   }
 
-  /** Local seconds -> integer ms on the VidAngel clock, within MAX_NUDGE_SEC of `from` (VidAngel s). */
+  /**
+   * Local seconds -> integer ms on the VidAngel clock. The fix may reach at most MAX_NUDGE_SEC past
+   * the measured part `from` (VidAngel s) on either side; inside it, any trim is fine. (The limit was
+   * per edge, which refused trimming a 39 s part to its first 3 s: owner, 2026-11-30.)
+   */
   static #toVa(nudge, from, sync) {
     const a = Number(nudge?.in); const b = Number(nudge?.out);
     if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) throw new ReviewError('The start must be before the end.', 400);
     const va = sync ? [unmapTime(a, sync), unmapTime(b, sync)] : [a, b];
     if (va.some((t) => t == null)) throw new ReviewError('That time is outside this copy of the film.', 400);
-    if (Math.abs(va[0] - from.in) > MAX_NUDGE_SEC || Math.abs(va[1] - from.out) > MAX_NUDGE_SEC) {
-      throw new ReviewError(`A nudge can move each edge at most ${MAX_NUDGE_SEC} seconds.`, 400);
+    if (va[0] < from.in - MAX_NUDGE_SEC || va[1] > from.out + MAX_NUDGE_SEC) {
+      throw new ReviewError(`A hand fix can reach at most ${MAX_NUDGE_SEC} seconds past the measured part.`, 400);
     }
     return { startMs: Math.round(va[0] * 1000), endMs: Math.round(va[1] * 1000) };
   }
