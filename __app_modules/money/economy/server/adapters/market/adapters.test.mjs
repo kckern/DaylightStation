@@ -86,4 +86,25 @@ describe('MarketPrinter', () => {
     expect((await new MarketPrinter({ printerRegistry: reg({ dispatched: true, verification: 'faulted', faults: ['paper-out'] }) }).print([], { id: 'x' }))).toEqual({ ok: false, error: 'paper-out' });
     expect((await new MarketPrinter({ printerRegistry: { resolve: () => { throw new Error('none'); } } }).print([], { id: 'x' })).ok).toBe(false);
   });
+
+  it('quotes through an injected IQuoteProvider, and logs a source naming no known provider', async () => {
+    const cfg = { config: { mode: 'live', price_sources: { a: { kind: 'feed', provider: 'house', symbol: 'X' }, b: { kind: 'feed', provider: 'nobody' } } } };
+    const warns = [];
+    const house = { name: 'house', quote: async (s) => ({ value: s.symbol === 'X' ? 42 : 0, open: true }) };
+    const feed = new MarketQuoteFeed({ getConfig: () => cfg, providers: [house], logger: { warn: (e, d) => warns.push([e, d]) }, clock: () => 1000 });
+    await feed.pollOnce();
+    expect(feed.snapshot().a).toEqual({ value: 42, open: true, at: 1000 });
+    expect(feed.snapshot().b).toBeUndefined();
+    expect(warns).toContainEqual(['economy.feed.poll-failed', { source: 'b', provider: 'nobody', error: 'unknown feed provider nobody' }]);
+  });
+
+  it('the feed and every bundled vendor implement their ports', async () => {
+    const { IMarketQuotes } = await import('../../application/ports/IMarketQuotes.mjs');
+    const { IQuoteProvider } = await import('../../application/ports/IQuoteProvider.mjs');
+    const { defaultQuoteProviders } = await import('./MarketQuoteFeed.mjs');
+    expect(new MarketQuoteFeed({ getConfig: () => ({}) })).toBeInstanceOf(IMarketQuotes);
+    const providers = defaultQuoteProviders({ fetchImpl: async () => ({}) });
+    expect(providers.map((p) => p.name)).toEqual(['yahoo', 'stooq', 'frankfurter', 'static']);
+    for (const p of providers) expect(p).toBeInstanceOf(IQuoteProvider);
+  });
 });
