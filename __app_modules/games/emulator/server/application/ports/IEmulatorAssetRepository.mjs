@@ -23,6 +23,11 @@ export class IEmulatorAssetRepository {
     throw new Error('IEmulatorAssetRepository.getHandheldFileResource not implemented');
   }
 
+  /** Optional: a small handheld text file ({ runner, file, nested }) as UTF-8, or null when absent. */
+  readHandheldText(_fileRef) {
+    return null;
+  }
+
   /** Optional: { bytes, sha256 } of a handheld install file, or null when absent. */
   async describeHandheldFile(_fileRef) {
     throw new Error('IEmulatorAssetRepository.describeHandheldFile not implemented');

@@ -171,6 +171,45 @@ describe('handheld presentation', () => {
     expect(await svc.getHandheldPresentation({ runner: 'other', width: 1, height: 1 })).toBeNull();
   });
 
+  it('fits the hole to the bezel when the overlay keeps its aspect on a wider screen', async () => {
+    const rect = { x: 21.51, y: 12.963, width: 56.979, height: 71.111 };
+    // 2340x1080, 16:9 bezel: drawn 1920 wide from x=210.
+    expect(viewport(rect, 2340, 1080, 16 / 9)).toEqual({
+      custom_viewport_x: Math.round(210 + 0.21510 * 1920) - Math.round((2340 - Math.round(0.56979 * 1920)) / 2),
+      custom_viewport_y: Math.round(0.12963 * 1080) - Math.round((1080 - Math.round(0.71111 * 1080)) / 2),
+      custom_viewport_width: Math.round(0.56979 * 1920),
+      custom_viewport_height: Math.round(0.71111 * 1080),
+    });
+    // A screen narrower than the bezel stretches it: the tablet's numbers stay.
+    expect(viewport(rect, 1920, 1200, 16 / 9)).toEqual(viewport(rect, 1920, 1200));
+
+    const files = {
+      'presentation/config/Snes9x/Snes9x.cfg': 'input_overlay = "{root}/overlays/borders/sfc/sfc.cfg"\ninput_overlay_auto_scale = "true"\n',
+      'presentation/overlays/borders/sfc/sfc.cfg': 'overlays = 1\noverlay0_aspect_ratio = 1.7777778\n',
+      'presentation/config/Gambatte/Gambatte.cfg': 'input_overlay = "{root}/overlays/borders/gb/gb.cfg"\n',
+      'presentation/overlays/borders/gb/gb.cfg': 'overlay0_aspect_ratio = 1.7777778\n',
+    };
+    const assetRepository = {
+      getEngineResource: vi.fn(), getRomResource: vi.fn(), getArtResource: vi.fn(), getSystemLogoResource: vi.fn(),
+      listHandheldTree: vi.fn(() => Object.keys(files).map((k) => k.replace('presentation/', ''))),
+      describeHandheldFile: vi.fn(async () => ({ bytes: 3, sha256: 'cd'.repeat(32) })),
+      readHandheldText: vi.fn(({ file }) => files[file] ?? null),
+    };
+    const saveRepository = {
+      getSaveResource: vi.fn(), storeSaveArtifact: vi.fn(), deleteSave: vi.fn(),
+      getStateResource: vi.fn(), storeStateArtifact: vi.fn(), deleteState: vi.fn(), listUsers: vi.fn(),
+    };
+    const svc = new EmulatorResourceService({
+      assetRepository, saveRepository, resolveGameRules: () => null, logger: logger(),
+      loadConfig: () => ({ systems: { snes: { screen: rect }, gb: { screen: rect } } }),
+      readHandheldConfig: () => ({ runners: { retroarch: { apps: [], presentation: { dir: 'presentation', cores: { Snes9x: 'snes', Gambatte: 'gb' } } } } }),
+    });
+    const p = await svc.getHandheldPresentation({ runner: 'retroarch', width: 2340, height: 1080 });
+    expect(p.viewports.Snes9x).toEqual(viewport(rect, 2340, 1080, 1.7777778));
+    // No auto-scale in its override: taken as stretched.
+    expect(p.viewports.Gambatte).toEqual(viewport(rect, 2340, 1080));
+  });
+
   it('matches the game tablet: SNES at 1920x1200', () => {
     expect(viewport({ x: 21.51, y: 12.963, width: 56.979, height: 71.111 }, 1920, 1200))
       .toEqual({ custom_viewport_x: 0, custom_viewport_y: -18, custom_viewport_width: 1094, custom_viewport_height: 853 });

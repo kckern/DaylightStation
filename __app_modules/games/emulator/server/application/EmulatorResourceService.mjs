@@ -97,9 +97,31 @@ export class EmulatorResourceService {
         this.#logger.warn('emulator.handheld.presentation_no_screen', { runner, core, system });
         continue;
       }
-      viewports[core] = handheldViewport(rect, Math.max(width, height), Math.min(width, height));
+      const aspect = this.#bezelAspect({ runner, dir, core, listed: files });
+      viewports[core] = handheldViewport(rect, Math.max(width, height), Math.min(width, height), aspect);
     }
     return { files, viewports };
+  }
+
+  /**
+   * The aspect a core's bezel keeps when auto-scaled: overlay0_aspect_ratio of the overlay
+   * its override names (input_overlay = "{root}/..."), when input_overlay_auto_scale is on.
+   * Null when either is missing or unreadable, so the bezel is taken as stretched.
+   */
+  #bezelAspect({ runner, dir, core, listed }) {
+    if (typeof this.#assets.readHandheldText !== 'function') return null;
+    const has = (rel) => listed.some((f) => f.path === rel);
+    const overrideRel = `config/${core}/${core}.cfg`;
+    if (!has(overrideRel)) return null;
+    const read = (rel) => {
+      try { return this.#assets.readHandheldText({ runner, file: `${dir}/${rel}`, nested: true }); } catch { return null; }
+    };
+    const override = read(overrideRel);
+    if (!override || !/^\s*input_overlay_auto_scale\s*=\s*"?true"?\s*$/m.test(override)) return null;
+    const overlayRel = override.match(/^\s*input_overlay\s*=\s*"\{root\}\/([^"]+)"\s*$/m)?.[1];
+    if (!overlayRel || !safePresentationPath(overlayRel) || !has(overlayRel)) return null;
+    const value = Number(read(overlayRel)?.match(/^\s*overlay0_aspect_ratio\s*=\s*"?([0-9.]+)"?\s*$/m)?.[1]);
+    return Number.isFinite(value) && value > 0.5 && value < 5 ? value : null;
   }
 
   /** One presentation file as a resource; ENOENT when absent or not a safe path. */

@@ -96,6 +96,15 @@ export class FilesystemEmulatorAssetRepository extends IEmulatorAssetRepository 
     return out.sort();
   }
 
+  /** A small handheld text file (a RetroArch .cfg) as UTF-8; null when absent or over 256 KB. */
+  readHandheldText({ runner, file, nested = false }) {
+    const filePath = this.#handheldPath({ runner, file, nested });
+    let stat;
+    try { stat = getFileStats(filePath); } catch { return null; }
+    if (!stat.isFile() || stat.size > 256 * 1024) return null;
+    return readBinaryFromPath(filePath).toString('utf8');
+  }
+
   /** A runner's install file (`_handheld/<runner>/<file>`) as a range resource. */
   getHandheldFileResource({ runner, file, nested = false }) {
     const filePath = this.#handheldPath({ runner, file, nested });

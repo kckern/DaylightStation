@@ -100,7 +100,9 @@ The presets are `_extensions/game-tablet/retroarch/presets/`:
   `color_toggle`), with the first four passes at 3x the LCD.
 
 **Bezels** are the Shield's overlay borders. On RetroArch 1.22 Android a full-screen overlay
-is stretched to the screen (it does not keep 16:9), and `custom_viewport_x/_y` are offsets
+is stretched to a screen narrower than its declared `overlay0_aspect_ratio` (the tablet's
+16:10 under a 16:9 bezel) and kept at that aspect, centred, on a wider one (a phone), and
+`custom_viewport_x/_y` are offsets
 from where a viewport of that size would sit centred, not corner positions.
 `retroarch/viewport.mjs` turns each console manifest's `presentation.screen` hole into
 those numbers, and `overrides.mjs` writes each core's override and preset:

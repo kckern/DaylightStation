@@ -5,9 +5,12 @@
 // generator (_extensions/game-tablet/retroarch) re-exports it.
 //
 // Two facts about RetroArch 1.22 on Android, both measured on the game tablet:
-// - A full-screen overlay is stretched to the whole screen; it does not keep the
-//   bezel's 16:9 (input_overlay_auto_scale had no effect). So the hole is the rect's
-//   percentages of the screen itself.
+// - A full-screen overlay that declares overlayN_aspect_ratio, with
+//   input_overlay_auto_scale on, keeps that aspect on a screen WIDER than it (measured on
+//   the S24, 2340x1080 with a 16:9 bezel: the bezel is 1920 wide and centred, black bars
+//   left and right). On a narrower screen (the tablet's 16:10) it is stretched to the
+//   whole screen, and so is an overlay that declares no aspect. The hole is the rect's
+//   percentages of the box the bezel is drawn in.
 // - custom_viewport_x / _y are offsets from where a viewport of that size would sit
 //   centered on screen, not positions from the top-left corner.
 
@@ -19,8 +22,19 @@ export function holeBox(rect, screenW, screenH) {
   return { x: px(rect.x, screenW), y: px(rect.y, screenH), width: px(rect.width, screenW), height: px(rect.height, screenH) };
 }
 
-export function viewport(rect, screenW, screenH) {
-  const hole = holeBox(rect, screenW, screenH);
+/** Where the bezel is drawn: centred at its aspect when the screen is wider, else the whole screen. */
+export function bezelBox(screenW, screenH, bezelAspect = null) {
+  if (typeof bezelAspect === 'number' && bezelAspect > 0 && screenW / screenH > bezelAspect) {
+    const width = Math.round(screenH * bezelAspect);
+    return { x: Math.round((screenW - width) / 2), y: 0, width, height: screenH };
+  }
+  return { x: 0, y: 0, width: screenW, height: screenH };
+}
+
+export function viewport(rect, screenW, screenH, bezelAspect = null) {
+  const box = bezelBox(screenW, screenH, bezelAspect);
+  const inBox = holeBox(rect, box.width, box.height);
+  const hole = { ...inBox, x: box.x + inBox.x, y: box.y + inBox.y };
   return {
     custom_viewport_x: hole.x - Math.round((screenW - hole.width) / 2),
     custom_viewport_y: hole.y - Math.round((screenH - hole.height) / 2),

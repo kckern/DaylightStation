@@ -416,7 +416,14 @@ _width, _height } } }` for a screen of `w` x `h` pixels (computed for landscape:
 longer side is the width). Each viewport places the picture in the bezel opening of the
 system's manifest (`presentation.screen`), by `application/handheldViewport.mjs`, the same
 maths the game tablet's generator uses (`_extensions/game-tablet/retroarch/viewport.mjs`
-re-exports it). 400 without a sane screen size, 404 for a runner without a presentation.
+re-exports it). The opening is taken as a share of the box the bezel is drawn in: when the
+core's override turns on `input_overlay_auto_scale` and its overlay declares
+`overlay0_aspect_ratio`, RetroArch keeps that aspect, centred, on a wider screen (a 16:9
+bezel on a 19.5:9 phone), so the box is that width; otherwise (a narrower screen, or no
+aspect declared) the bezel is stretched and the box is the whole screen. Every overlay in
+the presentation also sets `overlayN_block_x_separation` and `_y_separation`: auto-scale
+otherwise pushes each button toward the screen edges, away from the button painted on the
+bezel, which doubled the d-pad and Select/Start on the phone. 400 without a sane screen size, 404 for a runner without a presentation.
 **`GET .../presentation/:runner/file?path=`** serves one listed file (ranged). A path may
 hold spaces in a segment ("Genesis Plus GX"), never `..`, an empty segment or a leading
 dot, and stays inside the folder.
