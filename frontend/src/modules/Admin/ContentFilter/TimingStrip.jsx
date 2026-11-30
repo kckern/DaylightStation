@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Playhead } from './Playhead.jsx';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 
 /**
@@ -16,7 +17,6 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
  */
 export const MIN_GAP = 0.05;
 const MIN_WINDOW = 12;
-const PLAYHEAD_MS = 100;
 const LABEL_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
 // Labels sit right of their tick; past this share of the track there is no room for one.
 const LABEL_UNTIL = 0.86;
@@ -83,7 +83,6 @@ const GRAB_PX = 12;
 export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, saving = false, minGap = MIN_GAP, neighbours = [], onNeighbourChange = () => {},
   row = null, onPartMenu = null, applying = false, onDragging = () => {} }) {
   const [win, setWin] = useState(() => windowFor(saved));
-  const [now, setNow] = useState(null);
   const [dragging, setDragging] = useState(null);
   const track = useRef(null);
   const drag = useRef(null);
@@ -111,12 +110,6 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-  useEffect(() => {
-    const read = () => setNow(previewStore.currentTime());
-    read();
-    const timer = setInterval(read, PLAYHEAD_MS);
-    return () => clearInterval(timer);
   }, []);
 
   // minGap: the narrowest a part's span may be (a padded part cannot be narrower than its pads).
@@ -260,7 +253,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const changed = span[0] !== saved[0] || span[1] !== saved[1];
   const band = (a, b) => ({ left: pct(Math.max(a, win[0])), right: `${100 - parseFloat(pct(Math.min(b, win[1])))}%` });
   return (
-    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
+    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${dragging ? ' is-dragging' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
       <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here"
         onPointerDown={grab} onPointerMove={trackMove} onPointerUp={trackUp} onPointerCancel={trackUp} onContextMenu={partMenu}>
         {ticks.map((t) => (
@@ -279,7 +272,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
         <span className="cf-strip__band" style={band(span[0], span[1])} title={row?.label}>
           {row?.label ? <span className="cf-strip__bandlabel">{row.label}</span> : null}
         </span>
-        {now != null && now >= win[0] && now <= win[1] ? <span className="cf-strip__playhead" data-testid="playhead" style={{ left: pct(now) }} /> : null}
+        <Playhead from={win[0]} span={win[1] - win[0]} className="cf-strip__playhead" testId="playhead" />
         {/* Handles in time order, so Tab walks the strip left to right. */}
         {parts.filter((x) => x.editable).flatMap((x) => [[x, 0], [x, 1]])
           .sort((a, b) => a[0].span[a[1]] - b[0].span[b[1]]).map(([x, edge]) => handle(x, edge))}

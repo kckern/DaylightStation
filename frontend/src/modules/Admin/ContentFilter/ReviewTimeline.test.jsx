@@ -76,7 +76,9 @@ describe('ReviewTimeline', () => {
     it('both lanes draw the playhead', () => {
       vi.spyOn(previewStore, 'currentTime').mockReturnValue(505);
       show({ selectedId: 'cue:b' });
-      expect(document.querySelectorAll('.cf-timeline__playhead')).toHaveLength(2);
+      const heads = [...document.querySelectorAll('.cf-timeline__playhead')];
+      expect(heads).toHaveLength(2);
+      expect(heads.every((h) => h.style.display !== 'none')).toBe(true);
       vi.restoreAllMocks();
     });
   });

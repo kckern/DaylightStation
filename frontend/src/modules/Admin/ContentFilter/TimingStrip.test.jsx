@@ -206,9 +206,10 @@ describe('TimingStrip', () => {
     vi.useFakeTimers();
     const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
     show();
-    expect(screen.queryByTestId('playhead')).toBeNull();
+    expect(screen.getByTestId('playhead').style.display).toBe('none');
     previewStore.currentTime.mockReturnValue(102);
-    act(() => { vi.advanceTimersByTime(120); });
+    act(() => { vi.advanceTimersByTime(20); }); // the next frame, not a 100 ms poll
+    expect(screen.getByTestId('playhead').style.display).toBe('');
     expect(screen.getByTestId('playhead').style.left).toBe('50%');
     fireEvent.click(document.querySelector('.cf-strip__track'), { clientX: 200 });
     expect(seek).toHaveBeenCalledWith(98);

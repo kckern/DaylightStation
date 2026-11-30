@@ -4,6 +4,7 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
 import { plays, rowAction } from './reviewScope.js';
 import { timecode } from './ReviewList.jsx';
 import { Button } from '../../../lib/ui/Button.jsx';
+import { Playhead } from './Playhead.jsx';
 
 /**
  * Two lanes for the rows in the current scope: the whole film, and a window around the cursor.
@@ -15,10 +16,10 @@ import { Button } from '../../../lib/ui/Button.jsx';
  */
 export const WINDOW_SEC = 90;
 const NEAR_PX = 6;
-const PLAYHEAD_MS = 250;
+const LENGTH_MS = 1000;
 const pct = (v) => `${Math.max(0, Math.min(100, v * 100))}%`;
 
-function Lane({ name, label, title, rows, from, span, selectedId, onSelect, now, onPartMenu }) {
+function Lane({ name, label, title, rows, from, span, selectedId, onSelect, onPartMenu }) {
   const track = useRef(null);
   const pick = (e) => {
     if (e.target.closest?.('[data-mark]')) return;
@@ -54,17 +55,17 @@ function Lane({ name, label, title, rows, from, span, selectedId, onSelect, now,
               onContextMenu={onPartMenu ? (e) => { e.preventDefault(); onPartMenu(r, { x: e.clientX, y: e.clientY }); } : undefined} />
           );
         })}
-        {now != null && now >= from && now <= from + span ? <span className="cf-timeline__playhead" style={{ left: pct((now - from) / span) }} /> : null}
+        <Playhead from={from} span={span} className="cf-timeline__playhead" />
       </div>
     </div>
   );
 }
 
 export function ReviewTimeline({ rows = [], selectedId = null, onSelect = () => {}, onPartMenu = null }) {
-  const [now, setNow] = useState(() => previewStore.currentTime());
+  // The playhead draws itself every frame (Playhead.jsx); only the film's length is polled.
   const [length, setLength] = useState(() => previewStore.duration());
   useEffect(() => {
-    const timer = setInterval(() => { setNow(previewStore.currentTime()); setLength(previewStore.duration()); }, PLAYHEAD_MS);
+    const timer = setInterval(() => setLength(previewStore.duration()), LENGTH_MS);
     return () => clearInterval(timer);
   }, []);
   if (!rows.length) return <Text size="sm" c="dimmed">Nothing in this view. Change the filters.</Text>;
@@ -76,8 +77,8 @@ export function ReviewTimeline({ rows = [], selectedId = null, onSelect = () => 
   const near = rows.filter((r) => r.in >= from && r.in <= from + WINDOW_SEC);
   return (
     <div className="cf-timeline" aria-label="Timeline">
-      <Lane name="film" label="Film" title={`The whole film, 0:00–${timecode(end)}`} rows={rows} from={0} span={end} selectedId={selectedId} onSelect={onSelect} now={now} onPartMenu={onPartMenu} />
-      <Lane name="window" label="Near" title={`${timecode(from)}–${timecode(from + WINDOW_SEC)}`} rows={near} from={from} span={WINDOW_SEC} selectedId={selectedId} onSelect={onSelect} now={now} onPartMenu={onPartMenu} />
+      <Lane name="film" label="Film" title={`The whole film, 0:00–${timecode(end)}`} rows={rows} from={0} span={end} selectedId={selectedId} onSelect={onSelect} onPartMenu={onPartMenu} />
+      <Lane name="window" label="Near" title={`${timecode(from)}–${timecode(from + WINDOW_SEC)}`} rows={near} from={from} span={WINDOW_SEC} selectedId={selectedId} onSelect={onSelect} onPartMenu={onPartMenu} />
     </div>
   );
 }

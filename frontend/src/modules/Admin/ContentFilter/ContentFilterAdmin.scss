@@ -275,6 +275,15 @@
 // A timing save in flight: grey like a locked strip, but the handles stay live (owner, 2026-11-30).
 .cf-strip.is-saving .cf-strip__band { background: var(--ds-text-low); }
 .cf-strip.is-saving .cf-strip__handle::before { background: var(--ds-text-low); }
+// Motion (owner, 2026-11-30): discrete jumps (zoom, a key nudge, a save landing, the Near lane moving)
+// glide; a handle in the pointer's grip never trails it; the playhead draws itself every frame
+// (Playhead.jsx) and is never transitioned.
+@media (prefers-reduced-motion: no-preference) {
+  .cf-strip:not(.is-dragging) .cf-strip__handle,
+  .cf-strip:not(.is-dragging) .cf-strip__band,
+  .cf-strip:not(.is-dragging) .cf-strip__tick { transition: left 140ms ease-out, right 140ms ease-out; }
+  .cf-timeline__mark { transition: left 160ms ease-out, width 160ms ease-out; }
+}
 .cf-keybar__pick { appearance: none; border: 0; padding: 2px 4px; background: none; font: inherit; cursor: pointer; border-radius: var(--admin-radius-sm); }
 .cf-keybar__pick:hover { background: var(--ds-surface-alt); }
 .cf-keybar__pick:hover .cf-keybar__item { color: var(--ds-text-high); }

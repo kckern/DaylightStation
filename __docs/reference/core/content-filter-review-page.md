@@ -268,6 +268,14 @@ leaves a newer span on screen, and only the latest save's reload (or a mismatch,
 before 0; a sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
 seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
 
+**Motion.** The playhead on the strip and both timeline lanes is `Playhead.jsx`: it reads the film's
+time every animation frame and writes its own `left` (no React state, nothing written while paused),
+so it moves with the picture and jumps cleanly on a seek. It was polled into state every 100 ms (strip)
+and 250 ms (lanes), and stepped. Discrete jumps glide instead: the strip's handles, band and ticks
+(zoom, a key nudge, a save landing) and the lanes' marks ease out over 140–160 ms, inside
+`prefers-reduced-motion: no-preference`. Nothing transitions while a handle is in the pointer's grip
+(`.cf-strip.is-dragging`), and the playhead is never transitioned.
+
 **Unsaved timing holds the cursor.** While any span in the strip differs from its saved one and the
 autosave has not written it, stepping (keys,
 ‹ ›), picking another part (list, timeline), changing tab, a verdict, Undo and Refine all
