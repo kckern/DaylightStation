@@ -14,7 +14,7 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
  * pending colour, and returns to grey once the film's timing is refreshed.
  * A click on the strip seeks the film there. It only edits `span`; RowEditor saves it.
  */
-const MIN_GAP = 0.05;
+export const MIN_GAP = 0.05;
 const MIN_WINDOW = 12;
 const PLAYHEAD_MS = 100;
 const LABEL_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
@@ -46,6 +46,28 @@ export function windowFor([a, b]) {
   return [Math.floor(from), Math.ceil(to)];
 }
 
+// Wheel zoom (owner, 2026-11-30): one notch scales the window by ZOOM_STEP around the pointer.
+const ZOOM_STEP = 1.25;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 600;
+/**
+ * The window after zooming by `factor` (> 1 out, < 1 in) around the time `at`: `at` stays under the
+ * pointer, the width stays within ZOOM_MIN..ZOOM_MAX seconds, and the window never starts before 0.
+ */
+export function zoomWindow([from, to], at, factor) {
+  const width = to - from;
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, width * factor));
+  const share = width > 0 ? Math.min(1, Math.max(0, (at - from) / width)) : 0.5;
+  let a = at - share * next;
+  if (a < 0) a = 0;
+  return [round3(a), round3(a + next)];
+}
+/** The window moved by `by` seconds, never before 0. */
+export function panWindow([from, to], by) {
+  const a = Math.max(0, from + by);
+  return [round3(a), round3(a + (to - from))];
+}
+
 const SCRUB_MS = 100;
 const FOCUS = '__focus';
 const GRAB_PX = 12;
@@ -58,7 +80,7 @@ const GRAB_PX = 12;
  * `onPartMenu(row, { x, y })`: a right-click on a band opens that part's menu (PartMenu.jsx); the
  * part in hand's band passes `row`, a neighbour's its own `row`.
  */
-export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, neighbours = [], onNeighbourChange = () => {},
+export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, saving = false, minGap = MIN_GAP, neighbours = [], onNeighbourChange = () => {},
   row = null, onPartMenu = null, applying = false, onDragging = () => {} }) {
   const [win, setWin] = useState(() => windowFor(saved));
   const [now, setNow] = useState(null);
@@ -67,7 +89,29 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const drag = useRef(null);
   const scrubAt = useRef(0);
   const suppressClick = useRef(false);
-  useEffect(() => { setWin(windowFor(saved)); }, [saved[0], saved[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new saved span re-frames the strip only when it is off screen, so a save keeps the zoom.
+  useEffect(() => { setWin((w) => (saved[0] >= w[0] && saved[1] <= w[1] ? w : windowFor(saved))); }, [saved[0], saved[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The wheel zooms around the pointer; a sideways scroll (or Shift + wheel) pans. Non-passive, so the
+  // page does not scroll under the strip.
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      const box = el.getBoundingClientRect();
+      if (!box.width) return;
+      e.preventDefault();
+      setWin((w) => {
+        const width = w[1] - w[0];
+        const sideways = e.shiftKey ? e.deltaY : e.deltaX;
+        if (Math.abs(sideways) > Math.abs(e.shiftKey ? 0 : e.deltaY)) return panWindow(w, (sideways / box.width) * width);
+        if (!e.deltaY) return w;
+        const at = w[0] + (Math.min(Math.max(e.clientX - box.left, 0), box.width) / box.width) * width;
+        return zoomWindow(w, at, e.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   useEffect(() => {
     const read = () => setNow(previewStore.currentTime());
     read();
@@ -75,7 +119,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     return () => clearInterval(timer);
   }, []);
 
-  const parts = [{ id: FOCUS, span, saved, editable: true, focus: true },
+  // minGap: the narrowest a part's span may be (a padded part cannot be narrower than its pads).
+  const parts = [{ id: FOCUS, span, saved, editable: true, focus: true, minGap },
     ...neighbours.filter((n) => n.span[1] >= win[0] && n.span[0] <= win[1])];
   const spanOf = (id) => parts.find((x) => x.id === id)?.span;
   const report = (id, next) => (id === FOCUS ? onChange(next) : onNeighbourChange(id, next));
@@ -94,7 +139,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const others = parts.filter((x) => x.id !== id);
     const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
     const ceil = Math.min(Infinity, ...others.filter((x) => x.span[0] >= cur[1] - 1e-6).map((x) => x.span[0]));
-    let v = edge === 0 ? Math.min(Math.max(floor, t), cur[1] - MIN_GAP) : Math.min(Math.max(t, cur[0] + MIN_GAP), ceil);
+    const gap = parts.find((x) => x.id === id)?.minGap ?? MIN_GAP;
+    let v = edge === 0 ? Math.min(Math.max(floor, t), cur[1] - gap) : Math.min(Math.max(t, cur[0] + gap), ceil);
     v = round3(v);
     if (grow && v <= win[0]) setWin([Math.max(0, Math.floor(v - 3)), win[1]]);
     else if (grow && v >= win[1]) setWin([win[0], Math.ceil(v + 3)]);
@@ -191,17 +237,18 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     onPartMenu(target, { x: e.clientX, y: e.clientY });
   };
 
-  const minor = width <= 60 ? 1 : width <= 300 ? 5 : 30;
-  const labelStep = LABEL_STEPS.find((st) => width / st <= 8) || 600;
+  // Zoomed in, the ticks go to tenths and the labels to whole seconds.
+  const minor = width <= 3 ? 0.1 : width <= 12 ? 0.5 : width <= 60 ? 1 : width <= 300 ? 5 : 30;
+  const labelStep = [1, ...LABEL_STEPS].find((st) => width / st <= 8) || 600;
   const ticks = [];
-  for (let t = Math.ceil(win[0] / minor) * minor; t <= win[1]; t += minor) ticks.push(t);
+  for (let i = Math.ceil(win[0] / minor); i * minor <= win[1]; i += 1) ticks.push(Math.round(i * minor * 10) / 10);
   const handle = (part, edge) => {
     const name = `${part.focus ? '' : `${part.label}: `}${edge === 0 ? 'Start' : 'End'}`;
     const value = part.span[edge];
     const live = dragging && dragging.id === part.id && dragging.edge === edge;
     return (
       <span key={`${part.id}:${edge}`} role="slider" tabIndex={disabled ? -1 : 0} aria-label={name} aria-orientation="horizontal" aria-disabled={disabled || undefined}
-        aria-valuemin={edge === 0 ? win[0] : round3(part.span[0] + MIN_GAP)} aria-valuemax={edge === 0 ? round3(part.span[1] - MIN_GAP) : win[1]}
+        aria-valuemin={edge === 0 ? win[0] : round3(part.span[0] + (part.minGap ?? MIN_GAP))} aria-valuemax={edge === 0 ? round3(part.span[1] - (part.minGap ?? MIN_GAP)) : win[1]}
         aria-valuenow={value} aria-valuetext={fineTimecode(value)}
         title={`${name} ${fineTimecode(value)}: drag, or Tab to it and use ← → (Shift 0.5 s); Home or End sets it at the playhead`}
         className={`cf-strip__handle is-${edge === 0 ? 'start' : 'end'}${part.focus ? '' : ' is-neighbour'}${live ? ' is-dragging' : ''}`} style={{ left: pct(value) }}
@@ -213,7 +260,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const changed = span[0] !== saved[0] || span[1] !== saved[1];
   const band = (a, b) => ({ left: pct(Math.max(a, win[0])), right: `${100 - parseFloat(pct(Math.min(b, win[1])))}%` });
   return (
-    <div className={`cf-strip${disabled ? ' is-disabled' : ''}`} aria-label="Timing">
+    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
       <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here"
         onPointerDown={grab} onPointerMove={trackMove} onPointerUp={trackUp} onPointerCancel={trackUp} onContextMenu={partMenu}>
         {ticks.map((t) => (

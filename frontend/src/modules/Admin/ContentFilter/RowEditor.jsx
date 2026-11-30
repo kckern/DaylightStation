@@ -10,7 +10,7 @@ import { LANGUAGE_GROUPS } from '../../../../../shared/contracts/content-filter/
 import { groupLabel, timecode } from './ReviewList.jsx';
 import { isSceneRow, plays } from './reviewScope.js';
 import { whyLine } from './whyLine.js';
-import { TimingStrip } from './TimingStrip.jsx';
+import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
 import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisuals.jsx';
 import { EffectMenu } from './EffectMenu.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
@@ -77,21 +77,41 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [menuOpen, setMenuOpen] = useState(false);
   // The popover under the effect button: the skip's card, or this word's rulings.
   const [panel, setPanel] = useState(null);
-  // Where the last timing save left this part's edges, to compare with where the re-audit puts them.
-  const landed = useRef(null);
+  // This part's timing saves not yet seen in a reloaded row, oldest first: { shown, sent }. The
+  // handles stay live while a save is out (owner, 2026-11-30: "the most recent one should win"), so a
+  // reload can carry an older save than the span on screen; only the latest save's reload replaces it.
+  const sentSaves = useRef([]);
+  // The span on screen now, so a reload can tell a draft moved after the last save.
+  const spanNow = useRef([row.in, row.out]);
+  const lastRowId = useRef(row.id);
   useEffect(() => {
-    const was = landed.current;
-    if (was && was.rowId === row.id) {
-      landed.current = null;
+    const sameRow = lastRowId.current === row.id;
+    lastRowId.current = row.id;
+    let keep = false;
+    const queue = sentSaves.current;
+    if (sameRow && queue.length) {
+      const at = Array.isArray(row.core) ? row.core : [row.in, row.out];
+      const near = (a, b) => Math.abs(a[0] - b[0]) <= 0.002 && Math.abs(a[1] - b[1]) <= 0.002;
+      const i = queue.findIndex((q) => near(q.sent, at));
+      const was = i >= 0 ? queue[i] : queue[queue.length - 1];
       const driftMs = Math.round(Math.max(Math.abs(row.in - was.shown[0]), Math.abs(row.out - was.shown[1])) * 1000);
-      (driftMs > 20 ? logger.warn : logger.info).call(logger, 'content_filter.review.timing_landed',
-        { rk: ratingKey, rowId: row.id, dropped: was.shown, sent: was.sent, shown: [row.in, row.out], core: row.core ?? null, driftMs });
-    }
-    setSpan([row.in, row.out]); setDrafts({}); setCardText(row.card?.text || ''); setNotice(null);
+      (i < 0 || driftMs > 20 ? logger.warn : logger.info).call(logger, 'content_filter.review.timing_landed',
+        { rk: ratingKey, rowId: row.id, dropped: was.shown, sent: was.sent, shown: [row.in, row.out], core: row.core ?? null, driftMs, newer: i >= 0 ? queue.length - 1 - i : null });
+      if (i >= 0) {
+        queue.splice(0, i + 1);
+        // An older save landed, or the parent moved the span since the last one: the screen stays theirs.
+        keep = queue.length > 0 || !same(spanNow.current, was.shown);
+      } else queue.length = 0;
+    } else if (!sameRow) sentSaves.current = [];
+    if (!keep) { setSpan([row.in, row.out]); setDrafts({}); }
+    setCardText(row.card?.text || ''); setNotice(null);
   }, [row.id, row.in, row.out, row.card?.text]); // eslint-disable-line react-hooks/exhaustive-deps
   // A run locks what it rewrites (effects, timing, card); Approve and Redo stay open, except on a
   // part being refined (its verdict waits for the new timing).
   const disabled = Boolean(busyText) || Boolean(pending);
+  // The timing strip and I / O lock only for a run; a save in flight greys them but they stay live,
+  // and the autosave writes whatever moved once that save is in.
+  const stripDisabled = Boolean(busyText);
   // The effect stays changeable while a timing save is out: its write queues behind it (effectHolds.js).
   const fxDisabled = Boolean(busyText);
   const verdictLocked = Boolean(pending) || Boolean(refineState?.state);
@@ -139,6 +159,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const toCore = (r, [a, b]) => (Array.isArray(r?.core) && Number.isFinite(r.core[0]) && Number.isFinite(r.core[1])
     ? [Math.round((a + r.core[0] - r.in) * 1000) / 1000, Math.round((b + r.core[1] - r.out) * 1000) / 1000]
     : [a, b]);
+  // A padded part is never narrower than its pads plus the strip's least gap: inside that the part
+  // itself would end before it starts (2026-11-30: a 30 ms word dragged under its 0.35 s of pads, refused).
+  const minGapOf = (r) => (Array.isArray(r?.core) ? Math.round(((r.core[0] - r.in) + (r.out - r.core[1]) + MIN_GAP) * 1000) / 1000 : MIN_GAP);
   const nudgeOf = (r, s) => { const [a, b] = toCore(r, s); return { in: a, out: b }; };
   const ruleFor = (r, body) => (isSceneRow(r)
     ? [[`${base}/scenes/${encodeURIComponent(r.peekId)}`, body, 'PUT']]
@@ -170,8 +193,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
   // The parts the strip shows beside this one: filtered, one cue each (a hand fix is per cue).
   const near = neighbours.filter((r) => r.id !== row.id && !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out))
-    .map((r) => ({ id: r.id, span: drafts[r.id] || [r.in, r.out], saved: [r.in, r.out], editable: singleOf(r) && !isSceneRow(r),
+    .map((r) => ({ id: r.id, span: drafts[r.id] || [r.in, r.out], saved: [r.in, r.out], editable: singleOf(r) && !isSceneRow(r), minGap: minGapOf(r),
       family: effectFamily(r), label: r.label, row: r }));
+  spanNow.current = span;
   const changedOwn = !same(span, [row.in, row.out]);
   const changedOthers = near.filter((n) => drafts[n.id] && !same(drafts[n.id], n.saved));
   const changedCount = (changedOwn ? 1 : 0) + changedOthers.length;
@@ -188,7 +212,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     if (ok) {
       (history.current[row.id] ||= []).push(entries);
       setSavedKey(key);
-      if (changedOwn) landed.current = { rowId: row.id, shown: span, sent: toCore(row, span) };
+      if (changedOwn) sentSaves.current.push({ shown: span, sent: toCore(row, span) });
       logger.info('content_filter.review.timing_autosaved', { rk: ratingKey, rowId: row.id, parts: entries.length,
         ...(changedOwn ? { shown: span, sent: toCore(row, span), was: [row.in, row.out] } : {}) });
       // The player reads its filter once: refresh it, so the saved timing plays once the drafts clear.
@@ -213,12 +237,13 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   }, [autoKey, changedCount, disabled, gripped]); // eslint-disable-line react-hooks/exhaustive-deps
   // I / O: an edge of the part in hand at the playhead, as a draft (owner, 2026-11-22).
   const mark = (edge) => {
-    if (disabled || !single || playing) return;
+    if (stripDisabled || !single || playing) return;
     const t = previewStore.currentTime();
     if (t == null) { setNotice('Play the film first.'); return; }
     const v = Math.round(t * 1000) / 1000;
-    if (edge === 0 && v >= span[1] - 0.05) { setNotice("The playhead is after this part's end: set the out point first (O)."); return; }
-    if (edge === 1 && v <= span[0] + 0.05) { setNotice("The playhead is before this part's start: set the in point first (I)."); return; }
+    const gap = minGapOf(row);
+    if (edge === 0 && v > span[1] - gap) { setNotice("The playhead is after this part's end: set the out point first (O)."); return; }
+    if (edge === 1 && v < span[0] + gap) { setNotice("The playhead is before this part's start: set the in point first (I)."); return; }
     setNotice(null);
     setSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };
@@ -347,7 +372,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={setSpan} onNotice={setNotice} disabled={disabled} onDragging={setGripped}
+          <TimingStrip span={span} saved={[row.in, row.out]} onChange={setSpan} onNotice={setNotice} disabled={stripDisabled} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} applying={pending === 'nudge'} />
         ) : (

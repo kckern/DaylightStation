@@ -272,6 +272,9 @@
 .cf-strip.is-disabled .cf-strip__band { background: var(--ds-text-low); }
 .cf-strip.is-disabled .cf-strip__handle { cursor: default; }
 .cf-strip.is-disabled .cf-strip__handle::before { background: var(--ds-text-low); }
+// A timing save in flight: grey like a locked strip, but the handles stay live (owner, 2026-11-30).
+.cf-strip.is-saving .cf-strip__band { background: var(--ds-text-low); }
+.cf-strip.is-saving .cf-strip__handle::before { background: var(--ds-text-low); }
 .cf-keybar__pick { appearance: none; border: 0; padding: 2px 4px; background: none; font: inherit; cursor: pointer; border-radius: var(--admin-radius-sm); }
 .cf-keybar__pick:hover { background: var(--ds-surface-alt); }
 .cf-keybar__pick:hover .cf-keybar__item { color: var(--ds-text-high); }

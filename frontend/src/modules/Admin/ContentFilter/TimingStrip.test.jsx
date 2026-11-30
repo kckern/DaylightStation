@@ -7,12 +7,14 @@ import { MantineProvider } from '@mantine/core';
 const calls = [];
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); return {}; } }));
 const { previewStore } = await import('../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs');
-const { TimingStrip, fineTimecode, spanText, windowFor } = await import('./TimingStrip.jsx');
+const { TimingStrip, fineTimecode, spanText, windowFor, zoomWindow, panWindow } = await import('./TimingStrip.jsx');
 const { RowEditor } = await import('./RowEditor.jsx');
 const { useReviewKeys } = await import('./useReviewKeys.js');
 
 // jsdom has no layout: the track is 400 px wide from x = 100.
 const BOX = { left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) };
+if (!window.WheelEvent) window.WheelEvent = class WheelEvent extends MouseEvent { constructor(type, init = {}) { super(type, init); this.deltaX = init.deltaX ?? 0; this.deltaY = init.deltaY ?? 0; } };
+globalThis.WheelEvent = window.WheelEvent;
 if (!window.PointerEvent) window.PointerEvent = class PointerEvent extends MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; } };
 const start = () => screen.getByRole('slider', { name: 'Start' });
 const end = () => screen.getByRole('slider', { name: 'End' });
@@ -298,3 +300,33 @@ it('a right-button press on a handle does not start a drag (it is the part menu)
   fireEvent.pointerUp(start(), { clientX: 200, button: 2, pointerId: 1 });
   expect(shown()).toBe(before);
 });
+
+describe('wheel zoom (owner, 2026-11-30: scroll wheel zooms the cue timeline)', () => {
+  it('zooms around the pointer time, within 1 s to 10 min, never before 0', () => {
+    expect(zoomWindow([94, 110], 102, 0.5)).toEqual([98, 106]); // the middle stays the middle
+    expect(zoomWindow([94, 110], 94, 0.5)).toEqual([94, 102]); // the left edge stays put
+    expect(zoomWindow([100, 101.2], 100.6, 0.5)).toEqual([100.1, 101.1]); // no narrower than 1 s
+    expect(zoomWindow([0, 500], 250, 2)).toEqual([0, 600]); // no wider than 10 min, from 0
+    expect(zoomWindow([2, 14], 8, 2)).toEqual([0, 24]); // would start at -4: held at 0
+    expect(panWindow([94, 110], -100)).toEqual([0, 16]);
+  });
+  it('the wheel over the strip zooms in around the pointer and keeps the page from scrolling', () => {
+    show({ initial: [100, 104] }); // window 94–110 over a 400 px track at x 100
+    const trackEl = document.querySelector('.cf-strip__track');
+    const ev = new WheelEvent('wheel', { deltaY: -100, clientX: 300, bubbles: true, cancelable: true }); // pointer at 102 s
+    act(() => { trackEl.dispatchEvent(ev); });
+    expect(ev.defaultPrevented).toBe(true);
+    // 16 s / 1.25 = 12.8 s around 102: the start handle (100 s) moves right on the track
+    expect(parseFloat(start().style.left)).toBeCloseTo(((100 - 95.6) / 12.8) * 100, 6);
+  });
+  it('a save keeps the zoom when the saved span is still on screen', () => {
+    const { rerender } = render(<TimingStrip span={[100, 104]} saved={[100, 104]} />);
+    const trackEl = document.querySelector('.cf-strip__track');
+    act(() => { trackEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 300, bubbles: true, cancelable: true })); });
+    const zoomed = start().style.left;
+    rerender(<TimingStrip span={[100.2, 104]} saved={[100.2, 104]} />);
+    expect(start().style.left).not.toBe(zoomed); // the handle moved within the same window …
+    expect(parseFloat(start().style.left)).toBeCloseTo(((100.2 - 95.6) / 12.8) * 100, 3); // … not a re-framed one
+  });
+});
+

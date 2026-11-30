@@ -5,8 +5,9 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
 
 const calls = [];
 let fail = null;
+let hold = null; // a promise the next PUT waits on: a save still in flight
 vi.mock('../../../lib/api.mjs', () => ({
-  DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); if (fail) { const e = new Error(fail); fail = null; throw e; } return {}; },
+  DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); if (hold) await hold; if (fail) { const e = new Error(fail); fail = null; throw e; } return {}; },
 }));
 const { RowEditor } = await import('./RowEditor.jsx');
 const { SignOffPanel } = await import('./SignOffPanel.jsx');
@@ -16,7 +17,7 @@ const shown = { id: 'cue:v1', peekId: 'v1', members: ['v1'], kind: 'picture', gr
 const show = (row, extra = {}) => { const onChanged = vi.fn(); render(<MantineProvider><RowEditor ratingKey="77" row={row} onChanged={onChanged} {...extra} /></MantineProvider>); return onChanged; };
 
 const skippedWord = { id: 'cue:l1', peekId: 'l1', members: ['l1'], kind: 'scenes', group: 'blasphemy', label: 'L*rd', modality: 'said', in: 2664, out: 2670, effect: 'skip-card', card: null, handFixed: false, unsure: ['exchange-by-length'], timing: 'rough', reviewed: null };
-beforeEach(() => { calls.length = 0; fail = null; });
+beforeEach(() => { calls.length = 0; fail = null; hold = null; });
 const btn = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 // The effects live in a menu on the effect button (Fable design 2026-11-22).
 const openEffects = async () => { fireEvent.click(screen.getByRole('button', { name: /^Effect:/ })); return screen.findByRole('menu'); };
@@ -162,6 +163,32 @@ describe('RowEditor (the part card)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1].body).toEqual({ nudge: { in: 70.2, out: 70.6 } });
+  });
+  it('a save in flight greys the strip but the handles stay live, and the latest position is what saves', async () => {
+    let release; hold = new Promise((r) => { release = r; });
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.1);
+    const { rerender } = render(<MantineProvider><RowEditor ratingKey="77" row={word} onChanged={() => {}} /></MantineProvider>);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(screen.getByLabelText('Timing').className).toContain('is-saving');
+    // still in flight: the end moves anyway
+    previewStore.currentTime.mockReturnValue(70.9);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
+    expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuetext')).toBe('1:10.90');
+    hold = null; release();
+    await waitFor(() => expect(calls).toHaveLength(2), { timeout: 3000 });
+    expect(calls[1].body).toEqual({ nudge: { in: 70.1, out: 70.9 } });
+    // the reload of the first save lands: the newer span stays on screen
+    rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, in: 70.1, handFixed: true }} onChanged={() => {}} /></MantineProvider>);
+    expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuetext')).toBe('1:10.90');
+  });
+  it('a padded part stops at its pads: the start cannot pass the end less the pads', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.7);
+    show({ ...word, in: 70, out: 70.75, core: [70.2, 70.6] });
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
+    // pads 0.2 + 0.15 and the 0.05 least gap: the start can go no later than 70.75 - 0.4
+    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuenow')).toBe('70.35');
+    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuemax')).toBe('70.35');
   });
   it('dragging a neighbour too saves both timings together, with no Save press', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(71.4);

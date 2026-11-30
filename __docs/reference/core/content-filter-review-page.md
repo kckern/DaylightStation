@@ -256,6 +256,18 @@ left alone saves back exactly, and a dragged edge stays where it was dropped onc
 (Before 2026-11-30 the padded span was saved as the edges and padded again: a trim about the size of a
 pad snapped back, and the untouched edge crept out by its pad on every save.)
 
+**A save in flight never stops the handles.** While a timing save is out the strip greys
+(`.cf-strip.is-saving`) but its handles and I / O stay live; only a filter run locks them. The
+autosave holds until that save is in, then writes the span as it is now, so the most recent position
+wins. Each reload of a save is matched to the saves sent, oldest first: the reload of an older save
+leaves a newer span on screen, and only the latest save's reload (or a mismatch, logged as a
+`timing_landed` warn) replaces it. A padded part cannot be dragged narrower than its pads plus 0.05 s
+(`minGap`): inside that the part itself would end before it starts.
+
+**The wheel zooms the strip** around the pointer (one notch ×1.25), from 1 s to 10 minutes wide, never
+before 0; a sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
+seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
+
 **Unsaved timing holds the cursor.** While any span in the strip differs from its saved one and the
 autosave has not written it, stepping (keys,
 ‹ ›), picking another part (list, timeline), changing tab, a verdict, Undo and Refine all
@@ -393,7 +405,7 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `unsaved_timing_blocked` | `rk, rowId, what` (`step`, `pick`, `verdict`, `tab`, `undo`, `refine`) plus `own` (this part's span is a draft), `others` (row ids of other drafted parts), `draft` (`[in,out]` or null), `saved` (`[in,out]`) |
 | `unsaved_timing_dropped` | `rk, rowId` (Esc) |
 | `timing_autosaved` | `rk, rowId, parts`; for this part also `shown` (the dropped span), `sent` (the edges saved), `was` (the span before) |
-| `timing_landed` (warn when `driftMs` > 20) | `rk, rowId, dropped, sent, shown, core, driftMs`: where the re-audit put the part after a save, against where it was dropped |
+| `timing_landed` (warn when `driftMs` > 20 or no save matches) | `rk, rowId, dropped, sent, shown, core, driftMs, newer` (saves sent after the one that landed; null when none matched): where the re-audit put the part after a save, against where it was dropped |
 | `part_menu`, `part_menu.action`, `part_menu.dropped` | `rk, rowId, from` / `action, value` / `action, cursor` |
 | `refine`, `refine_queued`, `refine_failed` (warn), `rework` | `rk, cues, what` (`rework`: `rows, cues, kind, reasons`; failed: `error`) |
 | `bleep_level`, `bleep_level_failed`, `cue_bleep_level`, `cue_bleep_level_failed` | `rk, level?, scope?, value, rowId?, error?` |
