@@ -401,7 +401,8 @@
 }
 // A coin tile inside a choice is the whole button face.
 .bank-choices .ds-touch:has(.bank-coin-tile) { padding: 0.3em; background: transparent; border-color: transparent; box-shadow: none; }
-.bank-choices .ds-touch[aria-checked='true']:has(.bank-coin-tile) { background: transparent; }
+// The picked coin keeps its blue ring: the rule above strips chrome, never the selection.
+.bank-choices .ds-touch[aria-checked='true']:has(.bank-coin-tile) { background: transparent; border-color: var(--bank-pick); box-shadow: 0 0 0 0.14em var(--bank-pick); }
 
 // How many: a big display between round − and +, the jumps as buttons of the same height.
 .bank-picker {
