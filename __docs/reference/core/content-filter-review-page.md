@@ -21,7 +21,7 @@ rail that also serves as tabs"). Directly under the header, one 36 px row: three
 chevrons, **Refine › Review › Approve**, then a plain tab **Plays n**. The chevrons are both the
 film's progress and the page's navigation (`role="tablist"` / `tab`, `aria-selected`, roving focus;
 ← → Home End move between tabs while one has focus; a click does not keep focus, so ← → go on
-stepping through parts). It replaced the "Refine first" line under the header and the list's
+seeking the film). It replaced the "Refine first" line under the header and the list's
 Filtered / Plays control.
 
 | Stage | What it says (`railStages`) | Selecting it shows |
@@ -67,6 +67,11 @@ picture (scoped CSS under `.cf-review__player`).
 never moves focus (`.cf-review-page` mousedown), so Space always pauses and outlines nothing; a ring
 shows only for the keyboard (`:focus-visible`). Text fields and menus keep their own focus.
 
+**Seek and step keys (owner, 2026-11-30).** `←` `→` seek the film 1 s (Shift: 5 s) and keep the part
+in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
+`Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
+timing handle or rail tab keeps `←` `→` for itself, as before.
+
 **Timeline** (`ReviewTimeline.jsx`): two lanes, **Film** (the whole film) and **Near** (90 s around
 the part in hand; its range is the label's tooltip, so the label never changes width). Everything
 on a lane goes somewhere when clicked (owner: "anything on a timeline, you click it, it should go
@@ -96,7 +101,7 @@ pick is refused, e.g. while unsaved timing holds the cursor).
 
 1. **Identity**: the **effect button** (icon, word, ▾, `E`) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
-   tooltip); the timing chip; `5/17`; ‹ › (← →).
+   tooltip); the timing chip; `5/17`; ‹ › (Page Up / Page Down).
 2. **Why** (`whyLine.js`, one line, full text in its tooltip) and **Refine (R)**: filled only when
    refining is the fix, a quiet "Refine again" once refine has tried the part, its run state in
    place of the button (Waiting / Refining… / Queued).
@@ -255,7 +260,7 @@ handle (`previewStore.seekTo`, every 100 ms). The window holds still during a dr
 3 s when a handle is let go at its edge. Keyboard: Tab to a handle (`role="slider"`, "Start" / "End",
 a neighbour's "heck: Start"): `←` `→` move it 0.1 s, with Shift 0.5 s, `Home` / `End` put it at the
 playhead, `Esc` lets go of it. The start stays at least 0.05 s before the end. A click on the strip
-seeks the film there. While a handle has keyboard focus the station's `←` `→` do not step parts; a
+seeks the film there. While a handle has keyboard focus the station's `←` `→` do not seek the film; a
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
 

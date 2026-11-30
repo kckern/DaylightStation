@@ -112,7 +112,14 @@ function FilmReview({ ratingKey, rowId, owner }) {
   };
   const keyHandlers = { ...station.handlers, playWithout: playUnfiltered,
     openEffect: () => cardPorts.current.openEffect?.(),
-    markIn: () => cardPorts.current.markIn?.(), markOut: () => cardPorts.current.markOut?.() };
+    markIn: () => cardPorts.current.markIn?.(), markOut: () => cardPorts.current.markOut?.(),
+    // ← → seek the film; the part in hand stays (owner, 2026-11-30).
+    seekBy: (by) => {
+      const t = previewStore.currentTime();
+      if (t == null) return;
+      previewStore.seekTo(Math.round((t + by) * 10) / 10);
+      logger.debug('content_filter.review.seek', { rk: ratingKey, by, to: Math.max(0, t + by) });
+    } };
   const { redoOpen, openRedo, closeRedo } = useReviewKeys(keyHandlers, {
     enabled: Boolean(data?.rows), partKeys: stage !== 'approve', redoOwner: `${ratingKey}\u001f${selected?.id ?? ''}`,
   });

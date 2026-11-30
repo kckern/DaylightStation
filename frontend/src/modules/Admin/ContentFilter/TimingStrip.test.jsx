@@ -252,17 +252,17 @@ describe('the strip in the part card', () => {
     expect(end().getAttribute('aria-valuetext')).toBe('1:44.00');
     expect(screen.queryByRole('button', { name: /^Save timing/ })).toBeNull();
   });
-  it('a focused handle keeps ← → from the station keys (they step parts everywhere else)', () => {
-    const next = vi.fn();
-    function Station() { useReviewKeys({ next, prev: next }); return <RowEditor ratingKey="77" row={word} />; }
+  it('a focused handle keeps ← → from the station keys (they seek the film everywhere else)', () => {
+    const seekBy = vi.fn();
+    function Station() { useReviewKeys({ seekBy }); return <RowEditor ratingKey="77" row={word} />; }
     render(<MantineProvider><Station /></MantineProvider>);
     end().focus();
     fireEvent.keyDown(end(), { key: 'ArrowRight' });
-    expect(next).not.toHaveBeenCalled();
+    expect(seekBy).not.toHaveBeenCalled();
     expect(end().getAttribute('aria-valuetext')).toBe('1:44.10');
     end().blur();
     fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-    expect(next).toHaveBeenCalledTimes(1);
+    expect(seekBy).toHaveBeenCalledWith(1);
   });
 });
 

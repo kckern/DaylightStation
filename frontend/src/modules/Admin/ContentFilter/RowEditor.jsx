@@ -356,8 +356,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         <span className="cf-card-part__where" aria-label={position ? `Part ${position.index + 1} of ${position.total}` : 'Not in this list'}>
           {position ? `${position.index + 1}/${position.total}` : '–'}
         </span>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.prev} disabled={!position || position.index <= 0} aria-label="Previous part" title="Previous part (←)"><IconChevronLeft size={18} /></UnstyledButton>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.next} disabled={Boolean(position) && position.index >= position.total - 1} aria-label="Next part" title="Next part (→)"><IconChevronRight size={18} /></UnstyledButton>
+        <UnstyledButton className="cf-card-part__step" onClick={handlers.prev} disabled={!position || position.index <= 0} aria-label="Previous part" title="Previous part (Page Up)"><IconChevronLeft size={18} /></UnstyledButton>
+        <UnstyledButton className="cf-card-part__step" onClick={handlers.next} disabled={Boolean(position) && position.index >= position.total - 1} aria-label="Next part" title="Next part (Page Down)"><IconChevronRight size={18} /></UnstyledButton>
       </div>
 
       <div className="cf-card-part__why">
