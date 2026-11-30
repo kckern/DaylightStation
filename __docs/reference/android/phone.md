@@ -1258,6 +1258,17 @@ No title or content id is logged.
   commands alone are not drawn: on the legacy session a car reads they are
   `ACTION_REWIND`/`ACTION_FAST_FORWARD`. The step is 10 s (`SEEK_STEP_MS`). The
   phone's media notification follows the same layout.
+- **Every controller hears when the commands change.** The session player decides its
+  commands from the item playing, but the wrapped player never says when that answer
+  changes, and its own commands event reaches the session unfiltered. So after each item,
+  timeline or state change the service announces the session player's commands to the
+  session's listeners (`announceCommands`, posted after the dispatch so it is the last
+  word; logcat `session commands: track skips off`). Without it, Now playing opened over
+  a course started from its page kept music's commands: it drew the music layout and its
+  Next went out as a skip the session refused, so Next did nothing.
+- **Next track is measured like Next.** The custom action skips on the wrapped player,
+  around the session player's skip, so it tells the tap meter itself
+  (`CarControls.onSkip`): `media.transition` says `how: next` for it, not `other`.
 
 ### Steering-wheel buttons
 

@@ -12,7 +12,7 @@ abis: []
 # all. Its installed components (the link activity, the tiles, the widget) reach the
 # payload in-process. Debugging is over adb: logcat, and run-as for its files.
 control: { port: 8780, lifelinePort: 8781, bind: none }
-shell: { versionCode: 294, versionName: "0.1-phone.294" }
+shell: { versionCode: 295, versionName: "0.1-phone.295" }
 # Emulator cores packed into the APK, so RetroArch plays with no core installed inside it:
 # the game start hands RetroArch the core's file in this app's library folder. From the
 # household core folder (DAYLIGHT_GAME_CORES_DIR: emulation/_handheld/retroarch/cores).

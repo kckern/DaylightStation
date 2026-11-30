@@ -131,6 +131,31 @@ public class DaylightMediaService extends MediaLibraryService {
         widgetUpdates.postDelayed(chapterTick, 2000);
     }
 
+    /** The session player's commands as last announced to the session's listeners. */
+    private Player.Commands announcedCommands;
+    private final android.os.Handler commandsAnnouncer = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable announceCommands = this::announceCommands;
+
+    /**
+     * Tells the session's listeners (and through them every controller) the session player's
+     * commands. Run after each item, timeline or state change, always: the wrapped player's own
+     * commands event reaches the session unfiltered, so ours is repeated as the last word.
+     */
+    private void announceCommands() {
+        Player sp = sessionPlayerRef;
+        if (sp == null) return;
+        Player.Commands now = sp.getAvailableCommands();
+        if (!now.equals(announcedCommands)) {
+            Log.i(TAG, "session commands: track skips " + (now.contains(Player.COMMAND_SEEK_TO_NEXT) ? "on" : "off"));
+        }
+        announcedCommands = now;
+        Player.Events events = new Player.Events(new androidx.media3.common.FlagSet.Builder().add(Player.EVENT_AVAILABLE_COMMANDS_CHANGED).build());
+        for (Player.Listener l : sessionListeners) {
+            l.onAvailableCommandsChanged(now);
+            l.onEvents(sp, events);
+        }
+    }
+
     private void emitMetadata() {
         Player sp = sessionPlayerRef;
         if (sp == null) return;
@@ -638,6 +663,22 @@ public class DaylightMediaService extends MediaLibraryService {
             }
         };
         sessionPlayerRef = sessionPlayer;
+        CarControls.onSkip = how -> meter.tap(how, SystemClock.elapsedRealtime());
+        // The session player's commands follow the item (long-form withholds track skips, a
+        // video offers Next only when something follows), so a change is announced: the wrapped
+        // player never says so, and a controller that connected over another item would keep its
+        // old commands (Now playing's Next then went out as a skip the session refused, silently).
+        player.addListener(new Player.Listener() {
+            @Override public void onEvents(Player p, Player.Events events) {
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_AVAILABLE_COMMANDS_CHANGED)) {
+                    // After this dispatch: the wrapped player's own (unfiltered) commands event
+                    // reaches the session in it, and ours must be the last word.
+                    commandsAnnouncer.removeCallbacks(announceCommands);
+                    commandsAnnouncer.post(announceCommands);
+                }
+            }
+        });
         final QueuePlayer queuePlayer = (QueuePlayer) sessionPlayer;
         final androidx.media3.exoplayer.RenderersFactory upgradeRenderers = renderers;
         final androidx.media3.datasource.DataSource.Factory upgradeSource = source;
@@ -1010,6 +1051,8 @@ public class DaylightMediaService extends MediaLibraryService {
         if (callback != null) { callback.sleep.release(); callback = null; }
         net.kckern.daylight.shellkit.NowPlayingNote.update("local", "", "", false, android.os.SystemClock.elapsedRealtime());
         if (seamless != null) { seamless.leave(); seamless = null; }
+        commandsAnnouncer.removeCallbacks(announceCommands);
+        CarControls.onSkip = null;
         if (session != null) { session.release(); session = null; }
         if (player != null) { player.release(); player = null; }
         if (io != null) { stopPlexSessions(plexSessions.all()); io.shutdown(); io = null; }
