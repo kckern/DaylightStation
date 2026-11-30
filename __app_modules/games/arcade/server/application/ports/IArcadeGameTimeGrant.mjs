@@ -18,4 +18,13 @@ export class IArcadeGameTimeGrant {
    *   null when no grant exists, which must NOT be read as unlimited.
    */
   async forSession(_session) { throw new Error('IArcadeGameTimeGrant.forSession must be implemented'); }
+
+  /**
+   * Optional. Asked BEFORE a game launches: would play on this device find
+   * time? No side effects.
+   * @param {{deviceId: string, userId?: string|null}} _request
+   * @returns {Promise<{allowed: boolean, reason?: string, via?: string}|null>}
+   *   null when this grant source has no opinion (launch is not its call).
+   */
+  async mayStart(_request) { return null; }
 }

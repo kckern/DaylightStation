@@ -48,10 +48,12 @@ function withinAnyWindow(windows, at) {
  * @param {Set<string>|string[]} [input.satisfied]  Assertions currently true of this person.
  * @param {boolean} [input.deviceBlocked]  The meter has lost sight of this device.
  * @param {number|null} [input.controllers]
+ * @param {{allowed: boolean, reason?: string}|null} [input.playTime]  The grant
+ *   source's answer to "would play here find time?"; null is no opinion.
  * @returns {{allowed: boolean, reasons: string[]}}
  */
 export function assessEligibility({
-  at, policy = {}, contentId = null, satisfied = [], deviceBlocked = false, controllers = null,
+  at, policy = {}, contentId = null, satisfied = [], deviceBlocked = false, controllers = null, playTime = null,
 }) {
   const reasons = [];
   const have = satisfied instanceof Set ? satisfied : new Set(satisfied || []);
@@ -73,6 +75,9 @@ export function assessEligibility({
   if (title?.min_players && controllers !== null && controllers < title.min_players) {
     reasons.push(`needs_${title.min_players}_controllers`);
   }
+
+  // Paid time is one input among the rest: only a definite "no" refuses.
+  if (playTime && playTime.allowed === false) reasons.push(playTime.reason || 'no_play_time');
 
   return { allowed: reasons.length === 0, reasons };
 }

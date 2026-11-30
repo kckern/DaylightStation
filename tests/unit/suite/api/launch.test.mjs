@@ -60,3 +60,25 @@ describe('POST /api/v1/launch', () => {
     });
   });
 });
+
+describe('GET /api/v1/launch/intent', () => {
+  const mount = (launchService) => {
+    const app = express();
+    app.use('/api/v1/launch', createLaunchRouter({ launchService, logger: { info: vi.fn(), error: vi.fn() } }));
+    return app;
+  };
+
+  it('passes the calling kiosk (?device=) to the gate', async () => {
+    const resolveIntent = vi.fn().mockResolvedValue({ target: 't/a', params: {} });
+    const res = await request(mount({ resolveIntent })).get('/api/v1/launch/intent/retroarch:n64/mario-kart-64?device=livingroom-tv');
+    expect(res.status).toBe(200);
+    expect(resolveIntent).toHaveBeenCalledWith('retroarch:n64/mario-kart-64', undefined, { deviceId: 'livingroom-tv' });
+  });
+
+  it('answers a gate refusal with 403, its code and reasons', async () => {
+    const refusal = Object.assign(new Error('No game time on this screen yet'), { status: 403, code: 'PLAY_TIME_NEEDED', details: { reasons: ['no_play_time'] } });
+    const res = await request(mount({ resolveIntent: vi.fn().mockRejectedValue(refusal) })).get('/api/v1/launch/intent/retroarch:n64/mario-kart-64');
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: 'No game time on this screen yet', code: 'PLAY_TIME_NEEDED', details: { reasons: ['no_play_time'] } });
+  });
+});

@@ -170,6 +170,8 @@
   &__title { margin: 0; font-size: 1.8rem; }
 }
 .bank-ask { margin: 14px 0 8px; font-size: 1.2rem; color: var(--bank-mid); }
+.bank-asset-group { margin-bottom: 14px; }
+.bank-asset-group__title { margin: 10px 0 6px; font-size: 1rem; text-transform: uppercase; letter-spacing: .06em; color: var(--bank-mid); }
 .bank-empty { font-size: 1.2rem; color: var(--bank-low); }
 // Wide enough for a whole stepper (−10 − n + +10) on one row inside a card.
 .bank-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(540px, 1fr)); gap: 16px; }

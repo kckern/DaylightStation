@@ -13,6 +13,7 @@ export class LaunchService {
   #prepareLaunch;
   #logger;
   #supervision;
+  #launchGate;
 
   /**
    * @param {Object} config
@@ -23,6 +24,11 @@ export class LaunchService {
    * @param {Function} [config.prepareLaunch] - async (item) => void; best-effort device
    *   prep before a launch or intent hand-off (e.g. RetroArch per-game overrides).
    *   Must not throw; errors are logged and the launch proceeds.
+   * @param {Function} [config.launchGate] - async ({contentId, deviceId, item}) →
+   *   {allowed, reasons} | null: may play start there? (the arcade's eligibility,
+   *   which includes paid game time on an enforced device). A refusal throws
+   *   403 PLAY_TIME_NEEDED (no paid time) or NOT_ELIGIBLE, before anything is
+   *   prepared or launched. null / allowed: launch proceeds.
    * @param {Object} [config.logger]
   */
   constructor(config) {
@@ -40,6 +46,7 @@ export class LaunchService {
     this.#loadSchedule = config.loadSchedule || (() => null);
     this.#findDeviceByConstraint = config.findDeviceByConstraint || (() => null);
     this.#prepareLaunch = typeof config.prepareLaunch === 'function' ? config.prepareLaunch : null;
+    this.#launchGate = typeof config.launchGate === 'function' ? config.launchGate : null;
     this.#logger = config.logger || console;
   }
 
@@ -110,7 +117,10 @@ export class LaunchService {
       });
     }
 
-    // 4. Execute
+    // 4. May play start there?
+    await this.#gate({ contentId, deviceId: resolvedDeviceId, item });
+
+    // 5. Execute
     if (this.#supervision) await this.#supervision.authorize({...accessContext, deviceId:resolvedDeviceId, activityId:contentId});
     await this.#prepare(item, contentId);
     const context = {...accessContext, deviceId:resolvedDeviceId, activityId:contentId};
@@ -127,9 +137,13 @@ export class LaunchService {
    * Used by FKB clients to launch via fully.startIntent() instead of ADB.
    *
    * @param {string} contentId - Compound content ID
+   * @param {Object} [accessContext]
+   * @param {Object} [options]
+   * @param {string} [options.deviceId] - the device that will start the intent
+   *   (the calling kiosk); falls back to the content's device constraint.
    * @returns {Promise<{ target: string, params: Object } | null>}
    */
-  async resolveIntent(contentId, accessContext) {
+  async resolveIntent(contentId, accessContext, { deviceId = null } = {}) {
     if (this.#supervision && !accessContext) await this.#supervision.authorize(accessContext);
     const resolved = this.#contentCatalog.resolve(contentId);
     if (!resolved) return null;
@@ -138,9 +152,24 @@ export class LaunchService {
     if (!item?.launchIntent) return null;
 
     if (this.#supervision) await this.#supervision.authorize({...accessContext, activityId:contentId});
+    // The kiosk starts this intent itself, so the gate runs here: without paid
+    // time the intent is never handed over.
+    const gateDevice = accessContext?.deviceId || deviceId || (item.deviceConstraint ? this.#findDeviceByConstraint(item.deviceConstraint) : null);
+    await this.#gate({ contentId, deviceId: gateDevice, item });
     await this.#prepare(item, contentId);
     if (this.#supervision) await this.#supervision.authorize({...accessContext, activityId:contentId});
     return item.launchIntent;
+  }
+
+  async #gate({ contentId, deviceId, item }) {
+    if (!this.#launchGate || !deviceId) return;
+    const verdict = await this.#launchGate({ contentId, deviceId, item });
+    if (!verdict || verdict.allowed !== false) return;
+    const reasons = verdict.reasons || [];
+    const code = reasons.includes('no_play_time') ? 'PLAY_TIME_NEEDED' : 'NOT_ELIGIBLE';
+    this.#logger.info?.('launch.service.refused', { contentId, deviceId, code, reasons });
+    const message = code === 'PLAY_TIME_NEEDED' ? 'No game time on this screen yet' : 'Games are not allowed right now';
+    throw Object.assign(new ValidationError(message, { code, details: { reasons, deviceId } }), { status: 403 });
   }
 
   async #prepare(item, contentId) {

@@ -372,3 +372,17 @@ describe('devices on the Android kiosk app', () => {
     expect(gets.some(url => url.startsWith('http://10.20.30.9:2323/') && url.includes('webOverlayUrl'))).toBe(true);
   });
 });
+
+describe('launch eligibility asks the grant source for paid time', () => {
+  const noTime = { forSession: async () => null, mayStart: async () => ({ allowed: false, reason: 'no_play_time' }) };
+  const downAdb = () => { const fail = async () => { throw new Error('unreachable'); }; return { connect: fail, shell: fail, shellArgv: fail, amStart: fail, isProcessRunning: fail }; };
+  it('refuses a start on a metered device with enforcement enabled and no paid time', async () => {
+    const r = build({ tv: metered }, { gamesConfig: { ...gamesConfig, arcade_sessions: { mode: 'enabled' } }, grants: noTime, createAdbAdapter: downAdb });
+    expect(await r.checkEligibility.execute({ deviceId: 'tv' })).toMatchObject({ allowed: false, reasons: ['no_play_time'] });
+    expect((await r.checkEligibility.execute({ deviceId: 'office-pc' })).allowed).toBe(true);
+  });
+  it('does not ask while enforcement is observe-only', async () => {
+    const r = build({ tv: metered }, { grants: noTime, createAdbAdapter: downAdb });
+    expect((await r.checkEligibility.execute({ deviceId: 'tv' })).allowed).toBe(true);
+  });
+});

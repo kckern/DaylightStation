@@ -63,6 +63,15 @@
     color: #4caf50; // data-color: launch success
   }
 
+  &__gate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    text-align: center;
+    strong { font-size: 1.4em; color: #ffb300; } // data-color: launch gate refusal
+  }
+
   &__error {
     color: #f44336; // data-color: launch failure
     display: flex;

@@ -68,4 +68,16 @@ describe('CheckArcadeGameEligibility — an input we cannot gather is not a refu
     });
     expect((await c.execute({ deviceId: 'tv' })).allowed).toBe(false);
   });
+  it('refuses when the grant source says there is no paid time on the device', async () => {
+    const asked = [];
+    const check = new CheckArcadeGameEligibility({ playTimeFor: async (q) => { asked.push(q); return { allowed: false, reason: 'no_play_time' }; }, logger: { info() {}, warn() {} } });
+    expect(await check.execute({ deviceId: 'livingroom-tv' })).toEqual({ allowed: false, reasons: ['no_play_time'] });
+    expect(asked).toEqual([{ userId: null, deviceId: 'livingroom-tv' }]);
+  });
+  it('allows when paid time is there, or the grant source has no opinion or fails', async () => {
+    const quiet = { info() {}, warn() {} };
+    expect((await new CheckArcadeGameEligibility({ playTimeFor: async () => ({ allowed: true, via: 'remote-start' }), logger: quiet }).execute({ deviceId: 'd' })).allowed).toBe(true);
+    expect((await new CheckArcadeGameEligibility({ playTimeFor: async () => null, logger: quiet }).execute({ deviceId: 'd' })).allowed).toBe(true);
+    expect((await new CheckArcadeGameEligibility({ playTimeFor: async () => { throw new Error('down'); }, logger: quiet }).execute({ deviceId: 'd' })).allowed).toBe(true);
+  });
 });

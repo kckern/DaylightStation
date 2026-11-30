@@ -9,6 +9,9 @@ import "./LaunchCard.scss";
 
 const LOAD_MS = 3000;
 
+/** The launch gate said no (no paid time, or not eligible): a final answer. */
+const isGateRefusal = (err) => err?.code === 'PLAY_TIME_NEEDED' || err?.code === 'NOT_ELIGIBLE';
+
 const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
   const logger = useMemo(() => getLogger().child({ component: 'LaunchCard' }), []);
   const [status, setStatus] = useState('loading');
@@ -66,8 +69,10 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
 
         // If FKB is available, try to launch via intent (no ADB needed)
         if (isFKBAvailable()) {
-          return fetch(`/api/v1/launch/intent/${launch.contentId}`)
-            .then(r => r.ok ? r.json() : null)
+          return fetch(`/api/v1/launch/intent/${launch.contentId}${deviceId ? `?device=${encodeURIComponent(deviceId)}` : ''}`)
+            // A gate refusal (403 PLAY_TIME_NEEDED / NOT_ELIGIBLE) is an answer,
+            // not a missing intent: never fall through to a second launch path.
+            .then(r => r.ok ? r.json() : (r.status === 403 ? r.json().then(d => Promise.reject(d)) : null))
             .then(intentData => {
               if (intentData?.target && intentData?.params) {
                 const [pkg, activity] = intentData.target.split('/');
@@ -82,7 +87,7 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
               // Intent not available — fall through to API launch below
               return doApiLaunch();
             })
-            .catch(() => doApiLaunch());
+            .catch((err) => (isGateRefusal(err) ? Promise.reject(err) : doApiLaunch()));
         }
 
         return doApiLaunch();
@@ -117,7 +122,10 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
       })
       .catch(errData => {
         const message = errData?.error || errData?.message || 'Launch failed';
-        if (errData?.code === 'OUTSIDE_SCHEDULE') {
+        if (isGateRefusal(errData)) {
+          logger.info('launch.blocked.gate', { contentId: launch.contentId, targetDeviceId: deviceId || null, code: errData.code, reasons: errData.details?.reasons });
+          setStatus(errData.code === 'PLAY_TIME_NEEDED' ? 'need-time' : 'not-now');
+        } else if (errData?.code === 'OUTSIDE_SCHEDULE') {
           logger.info('launch.blocked.schedule', { contentId: launch.contentId, nextWindow: errData.details?.nextWindow });
           setStatus('blocked');
           setNextWindow(errData.details?.nextWindow || null);
@@ -154,7 +162,7 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
       onClose?.();
       return;
     }
-    if (status === 'blocked' && (isSelect || e.code === 'MediaPlayPause')) {
+    if (['blocked', 'need-time', 'not-now'].includes(status) && (isSelect || e.code === 'MediaPlayPause')) {
       e.preventDefault();
       onClose?.();
     }
@@ -186,6 +194,17 @@ const LaunchCard = ({ launch, title, thumbnail, metadata, onClose }) => {
             {status === 'loading' && <span className="launch-card__spinner">Loading...</span>}
             {status === 'launching' && <span className="launch-card__spinner">Launching...</span>}
             {status === 'success' && <span className="launch-card__success">Launched</span>}
+            {status === 'need-time' && (
+              <div className="launch-card__gate" data-testid="launch-need-time">
+                <strong>No game time on this screen yet.</strong>
+                <span>Go to the Bank, choose Play on another screen, and pick this TV.</span>
+              </div>
+            )}
+            {status === 'not-now' && (
+              <div className="launch-card__gate" data-testid="launch-not-now">
+                <strong>Games are not allowed right now.</strong>
+              </div>
+            )}
             {status === 'error' && (
               <div className="launch-card__error">
                 <span>{errorMsg}</span>

@@ -225,7 +225,11 @@ A parent's grant is unlimited ("family time", `POST …/parent/grants`).
   the grant's ceiling from the market. A game switch continues the same sitting.
   Unpaid play on an enforced device follows `market.arcade.unpaid`
   (`stop`, the fallback, or `allow`). Enforcement itself stays behind
-  `games.yml arcade_sessions.mode: enabled`.
+  `games.yml arcade_sessions.mode: enabled`. With it on, **launching** is gated
+  too: `MarketArcadeGrants.mayStart` tells the arcade's eligibility check, before
+  the launch, whether the device has an open grant or an armed remote-start, and
+  the TV refuses the launch without one (`PLAY_TIME_NEEDED`;
+  `__docs/reference/gaming/arcade-game-sessions.md`, The launch gate).
 - **The browser emulator** (Fitness app): with `paidPlay: true` in the emulator
   settings, choosing a game asks for a touch at the reader instead of the admin
   gate (`usePaidPlay`). The touch confirms an identify-anyone intent; the grant is
@@ -305,6 +309,9 @@ person (others join with their own finger).
 - **Investments** (`assets`, `investing`): long only, real gains and losses
   against `house:interest`, `max_percent_of_balance`, `max_per_asset`,
   `min_hold`, fresh quote required; a formula source makes a fund.
+  Each asset is `{ name, blurb, group, source, currency, hours }`. `group` is
+  the heading it sits under on the Bank's Invest screen (groups in config order,
+  ungrouped assets first); it also appears as a field on the Admin Savings form.
 
 ## The Bank (Fitness app, `fitness:bank`)
 

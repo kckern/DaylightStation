@@ -170,7 +170,7 @@ export class BankReadModel {
       assets: cfg.investing.enabled ? Object.entries(cfg.assets || {}).map(([id, a]) => {
         let price = null; let stale = false;
         try { price = this.#savings.priceOf(id).value; } catch { stale = true; }
-        return { id, name: a.name || id, blurb: a.blurb || null, currency: a.currency, price, stale };
+        return { id, name: a.name || id, blurb: a.blurb || null, group: a.group || null, currency: a.currency, price, stale };
       }) : [],
       instruments: Object.values(this.#money.instruments()).filter((i) => i.owner === person && ['issued', 'pending-print'].includes(i.state)),
       features: { transfers: !!cfg.transfers.enabled, pools: !!cfg.pools.enabled, cashOut: !!cfg.cash_out.enabled, cashIn: !!cfg.cash_in.enabled, investing: !!cfg.investing.enabled, savings: Object.keys(cfg.deposit_offers || {}).length > 0 },

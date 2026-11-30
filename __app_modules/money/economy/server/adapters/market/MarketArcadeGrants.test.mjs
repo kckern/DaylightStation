@@ -60,4 +60,22 @@ describe('market arcade grants', () => {
     await t.market.openGrant({ product: 'game-time', device: 'garage-tv', consumer: 'arcade', participants: ['k1'], meter: 'self' });
     expect(await t.bridge.forSession(session({ deviceId: 'garage-tv' }))).toMatchObject({ grantedMs: null });
   });
+  it('mayStart: refuses a launch with no time on the device; a remote-start, family time or an admin allows it; nothing opens', async () => {
+    const t = await setup();
+    expect(await t.bridge.mayStart({ deviceId: 'livingroom-tv' })).toEqual({ allowed: false, reason: 'no_play_time' });
+    expect(await t.bridge.mayStart({ deviceId: 'livingroom-tv', userId: 'mom' })).toEqual({ allowed: true, via: 'admin' });
+    const i = await t.intents.create({ owner: 'k1', action: 'remote-start', details: { product: 'game-time', device: 'livingroom-tv' } });
+    await t.intents.scan(i.id, { person: 'k1' });
+    expect(await t.bridge.mayStart({ deviceId: 'livingroom-tv' })).toEqual({ allowed: true, via: 'remote-start' });
+    expect(t.market.openGrants({ product: 'game-time' })).toHaveLength(0);
+    expect(await t.bridge.mayStart({ deviceId: 'office-tv' })).toMatchObject({ allowed: false });
+    await t.market.openGrant({ product: 'game-time', device: 'office-tv', consumer: 'arcade', participants: ['mom'], unlimited: true });
+    expect(await t.bridge.mayStart({ deviceId: 'office-tv' })).toEqual({ allowed: true, via: 'grant' });
+  });
+  it('mayStart has no opinion when unpaid play is allowed or the market is not live', async () => {
+    const t = await setup({ arcade: { product: 'game-time', unpaid: 'allow' } });
+    expect(await t.bridge.mayStart({ deviceId: 'livingroom-tv' })).toBeNull();
+    const off = new MarketArcadeGrants({ market: t.market, intents: t.intents, getConfig: () => ({ valid: true, config: { ...t.ledger.config().config, mode: 'off' } }) });
+    expect(await off.mayStart({ deviceId: 'livingroom-tv' })).toBeNull();
+  });
 });

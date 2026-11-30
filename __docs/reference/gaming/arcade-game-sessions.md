@@ -210,6 +210,33 @@ followed by "one minute". When a session ends the port is told
 The browser emulator meters its own market grant (`meter: self`), so the
 arcade enforcer never tries to stop it.
 
+### The launch gate
+
+Launching a RetroArch title (`retroarch:*`) through the launch API is itself a
+start of play, so it asks `CheckArcadeGameEligibility` first, for the device the
+game would start on. Both paths are gated: `POST /api/v1/launch` (ADB) and
+`GET /api/v1/launch/intent/<contentId>?device=<id>` (the kiosk starts the
+intent itself, so without a yes it is never handed over).
+
+On a metered device (`arcade_session_observation: true`) with
+`arcade_sessions.mode: enabled`, eligibility includes paid time: the grants
+port's optional `mayStart({deviceId, userId})` answers before launch, with no
+side effects. The household market says yes when the device has an open grant
+(a child's paid time, or a grown-up's family time from the Bank's grown-up
+panel) or a remote-start a child confirmed at the reader for that device in
+the last 15 minutes (the Bank's **Play on another screen**); otherwise
+`no_play_time`. It has no opinion (`null`, allowed) while the market is not
+live or `market.arcade.unpaid: allow`. In observe-only mode it is not asked.
+
+A refusal answers 403 with `code: PLAY_TIME_NEEDED` (no paid time) or
+`NOT_ELIGIBLE` (any other reason: play window, blind meter) and
+`details.reasons`, and nothing is prepared or launched (`launch.service.refused`).
+The TV's launch card shows "No game time on this screen yet" with how to get
+it, or "Games are not allowed right now" (`launch.blocked.gate`).
+
+RetroArch opened some other way (the device's own launcher) is not gated at
+launch; the enforcer catches it as unpaid play (`grantedMs: 0`) and stops it.
+
 ## The countdown overlay
 
 A device shows a countdown only if its configuration declares one. The overlay is
