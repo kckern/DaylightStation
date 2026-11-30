@@ -98,6 +98,32 @@ public class PresentationSyncTest {
         assertFalse(new File(root, "overlays/borders/genesis/border.png").exists());
     }
 
+    @Test public void aCopyCutShortResumesWithoutFetchingWhatLandedAgain() throws Exception {
+        home.put("a.png", new byte[] { 1 });
+        home.put("b.png", new byte[] { 2 });
+        home.put("c.png", new byte[] { 3 });
+        File root = tmp.newFolder("retroarch2");
+        PresentationSync.Io dying = new PresentationSync.Io() {
+            int n;
+            @Override public String url(String path) { return io.url(path); }
+            @Override public Http http() { return io.http(); }
+            @Override public GameFetch fetch() {
+                return (url, dest, limit, progress) -> {
+                    if (++n == 2) throw new java.io.InterruptedIOException("app closed");
+                    return io.fetch().to(url, dest, limit, progress);
+                };
+            }
+            @Override public void note(String message) { }
+        };
+        try {
+            PresentationSync.sync(dying, "/api/v1/emulator/handheld/presentation/retroarch", 2340, 1080, root);
+            fail("expected the interruption");
+        } catch (java.io.InterruptedIOException expected) { /* cut short */ }
+        fetched.clear();
+        assertEquals(2, PresentationSync.sync(io, "/api/v1/emulator/handheld/presentation/retroarch", 2340, 1080, root));
+        assertEquals("only the two that had not landed", 2, fetched.size());
+    }
+
     @Test public void refusesPathsThatLeaveTheFolder() throws Exception {
         assertEquals(CFG, PresentationSync.safePath(CFG));
         for (String bad : new String[] { "../x", "a/../b", "/abs", "a//b", ".hidden", "", "a\\b" }) {

@@ -135,6 +135,9 @@ final class GameShelf {
             t.setDaemon(true);
             return t;
         });
+        // The emulator's config and presentation follow home from every start, not only when
+        // someone opens the Games tab: a device set up from home stays in step with it.
+        downloads.execute(this::refreshSetup);
     }
 
     void stop() {

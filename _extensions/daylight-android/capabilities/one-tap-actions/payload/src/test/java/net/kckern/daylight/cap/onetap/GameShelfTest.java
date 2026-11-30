@@ -121,7 +121,8 @@ public class GameShelfTest {
 
     @Test public void theListIsTheLibraryOnTheSupportedSystemsEachAvailable() throws Exception {
         JSONObject l = list();
-        assertEquals("[https://home.example/api/v1/emulator/library, https://home.example/api/v1/emulator/handheld]", asked.toString());
+        assertTrue(asked.toString(), asked.contains("https://home.example/api/v1/emulator/library"));
+        assertTrue(asked.toString(), asked.contains("https://home.example/api/v1/emulator/handheld"));
         assertFalse(l.has("offline"));
         assertEquals(5, l.getJSONArray("games").length());
         JSONObject red = game(l, "g-gb-pokemon-red");
@@ -270,6 +271,13 @@ public class GameShelfTest {
                                 .put("url", "/api/v1/emulator/handheld/files/retroarch/evil.apk").put("bytes", 1)))
                 .put("settings", new JSONObject().put("video_driver", "gl").put("autosave_interval", 10)
                         .put("bad\"key", "x").put("menu_driver", "glui\"\ninput_x = \"y")))).toString();
+    }
+
+    @Test public void aStartReadsHomesSetupWithoutTheGamesTab() throws Exception {
+        long until = System.currentTimeMillis() + 3000;
+        while (!asked.contains("https://home.example/api/v1/emulator/handheld") && System.currentTimeMillis() < until) Thread.sleep(10);
+        assertTrue(asked.toString(), asked.contains("https://home.example/api/v1/emulator/handheld"));
+        assertFalse("the library waits for the tab", asked.contains("https://home.example/api/v1/emulator/library"));
     }
 
     @Test public void theListSaysTheEmulatorIsMissingAndWhatHomeOffersForThisCpu() throws Exception {

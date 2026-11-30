@@ -146,10 +146,13 @@ final class PresentationSync {
                 part.delete();
             }
             next.put(path, key);
+            // Recorded as it lands, so a copy cut short (the app closed) resumes where it stopped.
+            state.put(path, key);
+            Files.write(stateFile.toPath(), state.toString().getBytes(StandardCharsets.UTF_8));
             written++;
         }
         // What home no longer lists goes.
-        for (Iterator<String> it = state.keys(); it.hasNext(); ) {
+        for (Iterator<String> it = readState(stateFile).keys(); it.hasNext(); ) {
             String old = it.next();
             if (listed.contains(old) || safePath(old) == null) continue;
             File gone = new File(root, old);
