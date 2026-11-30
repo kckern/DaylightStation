@@ -1,7 +1,8 @@
 import { isEmulatorAssetRepository } from "./ports/IEmulatorAssetRepository.mjs";
 import { isEmulatorSaveRepository } from "./ports/IEmulatorSaveRepository.mjs";
 import { normalizeHandheldConfig, safePresentationPath } from "./handheldManifest.mjs";
-import { viewport as handheldViewport } from "./handheldViewport.mjs";
+import { overlayLayout, measureOpening, pictureViewport } from "./handheldPicture.mjs";
+import { nativeSize } from "./loadEmulatorConfig.mjs";
 
 const NOOP_LOGGER = { warn() {}, info() {}, debug() {}, error() {} };
 
@@ -13,6 +14,8 @@ export class EmulatorResourceService {
   #resolveGameRules;
   #readHandheldConfig;
   #logger;
+  /** Overlay openings measured from their art, by overlay path and the digests of its files. */
+  #openings = new Map();
 
   constructor({
     assetRepository, saveRepository, loadConfig, resolveGameRules,
@@ -70,8 +73,11 @@ export class EmulatorResourceService {
   /**
    * A runner's presentation for one screen: every file of its presentation folder
    * (relative path, size, sha256) for the device to copy into its own folder, and each
-   * core's viewport, computed from the console manifest's bezel opening for that screen
-   * (landscape: width is the longer side). Null when the runner has no presentation.
+   * core's viewport for that screen (landscape: width is the longer side): the picture fitted
+   * into the opening of the bezel overlay the core's override names, measured from the
+   * overlay's art and laid out as RetroArch lays it out on that screen (handheldPicture.mjs).
+   * The console manifest's `screen` (the web bezel's opening) stands in only when the overlay
+   * cannot be measured. Null when the runner has no presentation.
    * @returns {Promise<{ files: { path, bytes, sha256 }[], viewports: Record<string, object> }|null>}
    */
   async getHandheldPresentation({ runner, width, height }) {
@@ -89,39 +95,69 @@ export class EmulatorResourceService {
       const info = await this.#assets.describeHandheldFile({ runner, file: `${dir}/${rel}`, nested: true });
       if (info) files.push({ path: rel, bytes: info.bytes, sha256: info.sha256 });
     }
+    const screenW = Math.max(width, height), screenH = Math.min(width, height);
     const viewports = {};
     const systems = this.#loadConfig()?.systems ?? {};
     for (const [core, system] of Object.entries(cores)) {
-      const rect = systems[system]?.screen;
-      if (!rect) {
-        this.#logger.warn('emulator.handheld.presentation_no_screen', { runner, core, system });
-        continue;
+      const bezel = await this.#bezel({ runner, dir, core, files, screenW, screenH });
+      let opening = bezel?.opening;
+      if (!opening) {
+        const rect = systems[system]?.screen;
+        if (!rect) {
+          this.#logger.warn('emulator.handheld.presentation_no_screen', { runner, core, system });
+          continue;
+        }
+        opening = { x: rect.x / 100, y: rect.y / 100, width: rect.width / 100, height: rect.height / 100 };
+        this.#logger.info('emulator.handheld.presentation_manifest_opening', { runner, core, system });
       }
-      const aspect = this.#bezelAspect({ runner, dir, core, listed: files });
-      viewports[core] = handheldViewport(rect, Math.max(width, height), Math.min(width, height), aspect);
+      const layout = bezel?.layout ?? { aspect: 16 / 9, separateX: false, separateY: false };
+      const native = systems[system]?.native ?? nativeSize(system);
+      viewports[core] = pictureViewport({ opening, layout, system, native, screenW, screenH });
     }
     return { files, viewports };
   }
 
   /**
-   * The aspect a core's bezel keeps when auto-scaled: overlay0_aspect_ratio of the overlay
-   * its override names (input_overlay = "{root}/..."), when input_overlay_auto_scale is on.
-   * Null when either is missing or unreadable, so the bezel is taken as stretched.
+   * A core's bezel: the layout of the overlay its override names (input_overlay =
+   * "{root}/..."), and that overlay's opening measured from its art (cached by the digests of
+   * the cfg and its images). Without input_overlay_auto_scale RetroArch stretches the overlay
+   * to the screen, so its aspect is the screen's. Null when the override names no listed overlay.
    */
-  #bezelAspect({ runner, dir, core, listed }) {
+  async #bezel({ runner, dir, core, files, screenW, screenH }) {
     if (typeof this.#assets.readHandheldText !== 'function') return null;
-    const has = (rel) => listed.some((f) => f.path === rel);
+    const sha = (rel) => files.find((f) => f.path === rel)?.sha256;
     const overrideRel = `config/${core}/${core}.cfg`;
-    if (!has(overrideRel)) return null;
+    if (!sha(overrideRel)) return null;
     const read = (rel) => {
       try { return this.#assets.readHandheldText({ runner, file: `${dir}/${rel}`, nested: true }); } catch { return null; }
     };
     const override = read(overrideRel);
-    if (!override || !/^\s*input_overlay_auto_scale\s*=\s*"?true"?\s*$/m.test(override)) return null;
-    const overlayRel = override.match(/^\s*input_overlay\s*=\s*"\{root\}\/([^"]+)"\s*$/m)?.[1];
-    if (!overlayRel || !safePresentationPath(overlayRel) || !has(overlayRel)) return null;
-    const value = Number(read(overlayRel)?.match(/^\s*overlay0_aspect_ratio\s*=\s*"?([0-9.]+)"?\s*$/m)?.[1]);
-    return Number.isFinite(value) && value > 0.5 && value < 5 ? value : null;
+    const overlayRel = override?.match(/^\s*input_overlay\s*=\s*"\{root\}\/([^"]+)"\s*$/m)?.[1];
+    if (!overlayRel || !safePresentationPath(overlayRel) || !sha(overlayRel)) return null;
+    const text = read(overlayRel);
+    if (!text) return null;
+    const layout = overlayLayout(text);
+    if (!/^\s*input_overlay_auto_scale\s*=\s*"?true"?\s*$/m.test(override)) {
+      Object.assign(layout, { aspect: screenW / screenH, separateX: false, separateY: false });
+    }
+    const base = overlayRel.includes('/') ? overlayRel.slice(0, overlayRel.lastIndexOf('/') + 1) : '';
+    const pieces = [...new Set(layout.pieces.map((p) => p.image))].map((image) => ({ image, rel: base + image }));
+    if (pieces.some(({ rel }) => !safePresentationPath(rel) || !sha(rel))) return { layout, opening: null };
+    const key = [overlayRel, sha(overlayRel), ...pieces.map(({ rel }) => sha(rel))].join('|');
+    if (!this.#openings.has(key)) {
+      let opening = null;
+      if (typeof this.#assets.readHandheldImage === 'function') {
+        const images = new Map();
+        for (const { image, rel } of pieces) {
+          const img = await this.#assets.readHandheldImage({ runner, file: `${dir}/${rel}`, nested: true }).catch(() => null);
+          if (img) images.set(image, img);
+        }
+        opening = measureOpening(layout, images);
+      }
+      if (!opening) this.#logger.warn('emulator.handheld.overlay_opening_unmeasured', { runner, core, overlay: overlayRel });
+      this.#openings.set(key, opening);
+    }
+    return { layout, opening: this.#openings.get(key) };
   }
 
   /** One presentation file as a resource; ENOENT when absent or not a safe path. */

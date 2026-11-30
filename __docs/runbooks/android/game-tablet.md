@@ -85,6 +85,9 @@ garbles typed capitals, so search in lower case.
 | crt-pi with `CURVATURE` defined | gl | 60 fps |
 | gameboy (Harlequin, all passes at viewport) | gl | ~37 fps |
 | gameboy, passes 0-3 at 3x source | gl | 60 fps |
+| gameboy, passes 0-3 at 4x source (2026-11-29) | gl | ~51 fps |
+| gameboy, passes 0-3 at 5x source | gl | ~35 fps |
+| gameboy, passes 0-1 at 5x, blurs at 3x | gl | ~41 fps |
 
 **The on-screen FPS readout is not game speed.** It counts screen refreshes. Measure with
 the frame counter instead (`framecount_show = "true"`): read it twice, 10 s apart. Full
@@ -97,14 +100,19 @@ The presets are `_extensions/game-tablet/retroarch/presets/`:
 - `gameboy.glslp`: Game Boy, Color, Advance. The Shield's preset (Harlequin dot matrix,
   gbp palette, paper background, `color_toggle 1`, `response_time 0.33`) on our GLSL port
   from `media/vendor/shaders/gameboy/` (libretro's GLSL pack is the older v1.0 without
-  `color_toggle`), with the first four passes at 3x the LCD.
+  `color_toggle`), with the first four passes at 3x the LCD. The handheld presentation's
+  pass 4 draws the dot gaps at screen resolution and reads each dot's colour from the 3x
+  passes (see the emulator shaders README), so the grid is even at 5x (800x720) with the
+  passes still at 3x. Sampling the 3x texture nearest-neighbour at 5x made dots 1 and 2
+  pixels wide by turns, which showed as moiré.
 
-**Bezels** are the Shield's overlay borders. On RetroArch 1.22 Android a full-screen overlay
-is stretched to a screen narrower than its declared `overlay0_aspect_ratio` (the tablet's
-16:10 under a 16:9 bezel) and kept at that aspect, centred, on a wider one (a phone), and
-`custom_viewport_x/_y` are offsets
-from where a viewport of that size would sit centred, not corner positions.
-`retroarch/viewport.mjs` turns each console manifest's `presentation.screen` hole into
+**Bezels** are the Shield's overlay borders. The Daylight app's presentation sync gets each
+core's viewport from the server, which measures the bezel's opening from the overlay art and
+lays it out as RetroArch 1.22 does (the emulator reference, `handheldPicture.mjs`): a bezel
+keeps its declared aspect (16:9 when none), letterboxed on this 16:10 screen, unless the
+overlay asks for auto separation (Genesis), and `custom_viewport_x/_y` are offsets from where
+a viewport of that size would sit centred, not corner positions. The older generator below
+predates that: `retroarch/viewport.mjs` turns each console manifest's `presentation.screen` hole into
 those numbers, and `overrides.mjs` writes each core's override and preset:
 
 ```bash

@@ -28,6 +28,11 @@ const CORE_NATIVE = {
 };
 const DEFAULT_NATIVE = { width: 160, height: 144 };
 
+/** A system's or core's native picture size ({ width, height }); the Game Boy's when unknown. */
+export function nativeSize(key) {
+  return CORE_NATIVE[typeof key === 'string' ? key.toLowerCase() : key] || DEFAULT_NATIVE;
+}
+
 function resolveNative({ gameNative, systemNative, core }) {
   if (gameNative && Number.isFinite(gameNative.width) && Number.isFinite(gameNative.height)) {
     return { width: gameNative.width, height: gameNative.height };
