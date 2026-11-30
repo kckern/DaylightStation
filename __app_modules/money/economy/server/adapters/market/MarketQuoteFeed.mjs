@@ -1,19 +1,38 @@
 /**
- * Feed quotes for price sources of kind `feed` (spec §5). Polls only the
- * symbols that live config references, caches the last good reading, and
- * never invents one: a failed poll leaves the old reading to age out and go
- * stale (the market then refuses offers that depend on it).
+ * Feed quotes for price sources of kind `feed` (spec §5); implements the
+ * market's IMarketQuotes port. Polls only the sources that live config
+ * references, caches the last good reading, and never invents one: a failed
+ * poll leaves the old reading to age out and go stale (the market then refuses
+ * offers that depend on it).
  *
- * Providers (config price_sources.<id>.provider):
- *   stooq       equities/ETFs, `symbol: spy.us` (no key; CSV quote endpoint)
+ * Vendors are IQuoteProvider adapters in ./quoteProviders/, chosen by each
+ * source's `provider:` (config price_sources.<id>.provider):
+ *   yahoo       equities/ETFs, `symbol: SPY`
+ *   stooq       equities/ETFs, `symbol: spy.us` (endpoint removed 2026-11)
  *   frankfurter FX, `pair: USD/KRW`
  *   static      `value:` (for tests and household-defined pegs)
+ * This class owns only the polling, the cache and staleness.
  */
-export class MarketQuoteFeed {
-  #getConfig; #fetch; #logger; #values = {}; #timer = null; #clock;
+import { IMarketQuotes } from '../../application/ports/IMarketQuotes.mjs';
+import { YahooChartQuoteProvider } from './quoteProviders/YahooChartQuoteProvider.mjs';
+import { StooqQuoteProvider } from './quoteProviders/StooqQuoteProvider.mjs';
+import { FrankfurterFxProvider } from './quoteProviders/FrankfurterFxProvider.mjs';
+import { StaticQuoteProvider } from './quoteProviders/StaticQuoteProvider.mjs';
 
-  constructor({ getConfig, fetchImpl = globalThis.fetch, logger = null, clock = () => Date.now() }) {
-    this.#getConfig = getConfig; this.#fetch = fetchImpl; this.#logger = logger; this.#clock = clock;
+export const defaultQuoteProviders = ({ fetchImpl = globalThis.fetch, clock = () => Date.now() } = {}) => [
+  new YahooChartQuoteProvider({ fetchImpl, clock }),
+  new StooqQuoteProvider({ fetchImpl, clock }),
+  new FrankfurterFxProvider({ fetchImpl }),
+  new StaticQuoteProvider(),
+];
+
+export class MarketQuoteFeed extends IMarketQuotes {
+  #getConfig; #providers; #logger; #values = {}; #timer = null; #clock;
+
+  constructor({ getConfig, fetchImpl = globalThis.fetch, providers = null, logger = null, clock = () => Date.now() }) {
+    super();
+    this.#getConfig = getConfig; this.#logger = logger; this.#clock = clock;
+    this.#providers = new Map((providers || defaultQuoteProviders({ fetchImpl, clock })).map((p) => [p.name, p]));
   }
 
   snapshot() { return this.#values; }
@@ -28,7 +47,9 @@ export class MarketQuoteFeed {
     if ((this.#getConfig()?.config?.mode ?? 'off') === 'off') return this.#values;
     for (const [id, s] of this.#feeds()) {
       try {
-        const q = await this.#quote(s);
+        const provider = this.#providers.get(s.provider);
+        if (!provider) throw new Error(`unknown feed provider ${s.provider}`);
+        const q = await provider.quote(s);
         if (q && Number.isFinite(q.value)) this.#values[id] = { ...q, at: this.#clock() };
       } catch (e) {
         this.#logger?.warn?.('economy.feed.poll-failed', { source: id, provider: s.provider, error: e.message });
@@ -40,29 +61,6 @@ export class MarketQuoteFeed {
       if (!v || now - v.at > (s.max_age_ms ?? 15 * 60000)) this.#logger?.warn?.('economy.feed.stale', { source: id });
     }
     return this.#values;
-  }
-
-  async #quote(s) {
-    if (s.provider === 'static') return { value: s.value, open: true };
-    if (s.provider === 'stooq') {
-      const sym = encodeURIComponent(String(s.symbol || '').toLowerCase());
-      const res = await this.#fetch(`https://stooq.com/q/l/?s=${sym}&f=sd2t2c&h&e=csv`);
-      if (!res.ok) throw new Error(`stooq ${res.status}`);
-      const [, row] = (await res.text()).trim().split('\n');
-      const [, date, time, close] = row.split(',');
-      const value = Number(close);
-      if (!Number.isFinite(value)) throw new Error('stooq returned no price');
-      const ageMs = this.#clock() - Date.parse(`${date}T${time}Z`);
-      return { value, open: Number.isFinite(ageMs) ? ageMs < 30 * 60000 : null, quoteDate: date };
-    }
-    if (s.provider === 'frankfurter') {
-      const [from, to] = String(s.pair || '').split('/');
-      const res = await this.#fetch(`https://api.frankfurter.app/latest?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
-      if (!res.ok) throw new Error(`frankfurter ${res.status}`);
-      const j = await res.json();
-      return { value: Number(j?.rates?.[to]), open: true, quoteDate: j?.date };
-    }
-    throw new Error(`unknown feed provider ${s.provider}`);
   }
 
   start(everyMs = 5 * 60000) {
