@@ -75,6 +75,17 @@ track seeks the film to that time and keeps the part in hand. Each mark has a 12
 lanes draw the film's playhead, and the Film lane runs to the film's real end
 (`previewStore.duration`), not to its last part.
 
+**Seeking on the lanes (owner, 2026-11-30).** A press on empty track seeks there and holding the
+button scrubs (a seek every 80 ms, the last where it is let go); hovering shows the time under the
+pointer. On the **Film** lane only a direct hit on a mark takes a part (a whole film's marks are too
+dense for the 6 px reach, which made most clicks select instead of seek); **Near** keeps the 6 px
+reach. The zoomed views are outlined where they sit: Near on the Film lane, the timing strip's window
+(`stripView.js`, published by the strip) on both. When the film goes outside Near (a seek, or playing
+on), Near follows the playhead until another part is taken. The timing strip does the same: a seek
+outside its window centres it on the playhead at the same zoom, and playing past its end pages on,
+so a part can be added or edited anywhere. Shift + wheel pans the strip in every browser (Chrome
+sends it as a sideways scroll).
+
 **List** (`ReviewList.jsx`): one 32 px line per part (status, time, effect and channel icons,
 label, status word, timing icon; "Not reviewed" is the hollow circle alone, its word for screen
 readers), the part in hand marked but never expanded (the card carries its details). The **effect

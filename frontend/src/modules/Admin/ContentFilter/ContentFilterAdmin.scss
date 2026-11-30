@@ -297,6 +297,15 @@
 .cf-timeline__lane { display: flex; align-items: center; gap: var(--ds-space-sm); }
 .cf-timeline__label { flex: 0 0 40px; white-space: nowrap; font-size: 11px; color: var(--ds-text-mid); }
 .cf-timeline__track { position: relative; flex: 1; height: 24px; box-sizing: border-box; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-sm); overflow: hidden; cursor: pointer; }
+.cf-timeline__track { touch-action: none; }
+// The zoomed views, outlined where they sit (owner, 2026-11-30): Near on the Film lane, the strip on both.
+.cf-timeline__view { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 0; border: 1px solid var(--ds-text-mid); border-radius: 2px; background: var(--ds-surface-raised, var(--ds-surface)); }
+.cf-timeline__view.is-strip { border-color: var(--ds-warning); border-width: 1px 2px; }
+.cf-timeline__mark { z-index: 1; }
+// Film lane: only a direct hit takes a part, so its marks keep their own width as the hit area.
+.cf-timeline__lane[data-lane="film"] .cf-timeline__mark::after { width: 100%; }
+.cf-timeline__hover { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ds-text-mid); pointer-events: none; z-index: 3; }
+.cf-timeline__hovertime { position: absolute; top: 50%; transform: translateY(-50%); left: 4px; padding: 0 4px; font-size: 10px; line-height: 14px; white-space: nowrap; color: var(--ds-text-high, var(--ds-text)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 2px; }
 .cf-timeline__playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 2; }
 .cf-timeline__mark { position: absolute; top: 3px; bottom: 3px; padding: 0; border: 0; border-radius: 2px; cursor: pointer; background: var(--ds-text-low); opacity: 0.75; }
 // A transparent pad makes every mark at least 12px wide to the pointer, whatever it draws.

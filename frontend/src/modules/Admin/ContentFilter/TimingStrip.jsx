@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Playhead } from './Playhead.jsx';
+import { stripView } from './stripView.js';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 
 /**
@@ -69,6 +70,7 @@ export function panWindow([from, to], by) {
 }
 
 const SCRUB_MS = 100;
+const FOLLOW_MS = 250;
 const FOCUS = '__focus';
 const GRAB_PX = 12;
 
@@ -101,8 +103,12 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
       e.preventDefault();
       setWin((w) => {
         const width = w[1] - w[0];
-        const sideways = e.shiftKey ? e.deltaY : e.deltaX;
-        if (Math.abs(sideways) > Math.abs(e.shiftKey ? 0 : e.deltaY)) return panWindow(w, (sideways / box.width) * width);
+        // Shift + wheel pans. Chrome turns it into a sideways scroll (deltaX, deltaY 0), others keep
+        // deltaY: take whichever moved. A trackpad's own sideways swipe pans too.
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+          const by = e.shiftKey ? (e.deltaY || e.deltaX) : e.deltaX;
+          return by ? panWindow(w, (by / box.width) * width) : w;
+        }
         if (!e.deltaY) return w;
         const at = w[0] + (Math.min(Math.max(e.clientX - box.left, 0), box.width) / box.width) * width;
         return zoomWindow(w, at, e.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
@@ -110,6 +116,26 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  // The timeline outlines this window (stripView.js).
+  useEffect(() => { stripView.set(win); }, [win[0], win[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => stripView.set(null), []);
+  // The strip goes where the film goes (owner, 2026-11-30: add or edit off the visible strip): a seek
+  // outside the window centres it on the playhead at the same zoom; playing past the end pages on.
+  const draggingNow = useRef(false);
+  draggingNow.current = Boolean(dragging);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const t = previewStore.currentTime();
+      if (t == null || draggingNow.current) return;
+      setWin((w) => {
+        if (t >= w[0] && t <= w[1]) return w;
+        const width = w[1] - w[0];
+        const paging = t > w[1] && t - w[1] < width * 0.25;
+        return panWindow(w, (paging ? t - width * 0.1 : t - width / 2) - w[0]);
+      });
+    }, FOLLOW_MS);
+    return () => clearInterval(timer);
   }, []);
 
   // minGap: the narrowest a part's span may be (a padded part cannot be narrower than its pads).

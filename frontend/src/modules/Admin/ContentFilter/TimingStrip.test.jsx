@@ -331,3 +331,27 @@ describe('wheel zoom (owner, 2026-11-30: scroll wheel zooms the cue timeline)', 
   });
 });
 
+describe('panning and following the film (owner, 2026-11-30)', () => {
+  const wheel = (init) => { const el = document.querySelector('.cf-strip__track'); const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 300, ...init }); act(() => { el.dispatchEvent(ev); }); return ev; };
+  const left = () => parseFloat(start().style.left);
+  it('Shift + wheel pans, whether the browser sends deltaY (Firefox) or turns it into deltaX (Chrome)', () => {
+    show({ initial: [100, 104] }); // window 94–110 over 400 px
+    const before = left();
+    wheel({ shiftKey: true, deltaX: 100, deltaY: 0 }); // Chrome: 100 px of a 400 px track = 4 s right
+    expect(left()).toBeCloseTo(((100 - 98) / 16) * 100, 3);
+    wheel({ shiftKey: true, deltaY: -100 }); // Firefox: 4 s back left
+    expect(left()).toBeCloseTo(before, 3);
+  });
+  it('a seek outside the window centres the strip on the playhead at the same zoom', () => {
+    vi.useFakeTimers();
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(null);
+    show({ initial: [100, 104] }); // window 94–110 (16 s)
+    previewStore.currentTime.mockReturnValue(300);
+    act(() => { vi.advanceTimersByTime(300); }); // the follow check moves the window
+    act(() => { vi.advanceTimersByTime(40); }); // the playhead's next frames draw in it
+    expect(screen.getByTestId('playhead').style.display).toBe('');
+    expect(parseFloat(screen.getByTestId('playhead').style.left)).toBeCloseTo(50, 1); // 292–308
+    vi.useRealTimers();
+  });
+});
+
