@@ -119,4 +119,24 @@ describe('content-filter scenes routes', () => {
     writeFileSync(path.join(mediaDir, 'content-filter/edl/77.edl.yml'), yaml.dump({ sourceRef: { workId: 5, tagSetId: 6 }, cues: [{ id: 'va-rough-only' }] }));
     expect((await request(app).put('/cf/77/cues/va-rough-only').send({ effect: 'mute' })).status).toBe(404);
   });
+
+  test('a VideoSkip film with a refined EDL is served it, and rules its refined cues', async () => {
+    writeFileSync(path.join(mediaDir, 'content-filter/edl/90.edl.yml'), yaml.dump({
+      source: 'videoskip', sourceRef: { skipFileId: 400 }, cues: [{ id: 'vs400-01', in: 248, out: 249, category: 'language/profanity' }],
+    }));
+    writeFileSync(path.join(mediaDir, 'content-filter/refined/videoskip-400.edl.yml'), yaml.dump({
+      timebase: { clock: 'videoskip' }, cues: [{ id: 'vs400-01', in: 248.2, out: 248.6, precision: 'ms', category: 'language/profanity' }],
+    }));
+    const served = await request(app).get('/cf/90');
+    expect(served.status).toBe(200);
+    expect(served.body.edl.timebase.clock).toBe('videoskip');
+    expect((await request(app).put('/cf/90/cues/vs400-01').send({ effect: 'mute' })).status).toBe(200);
+  });
+
+  test('a film whose EDL has no source id still serves its rough cues', async () => {
+    writeFileSync(path.join(mediaDir, 'content-filter/edl/89.edl.yml'), yaml.dump({ cues: [{ id: 'x1', in: 1, out: 2 }] }));
+    const served = await request(app).get('/cf/89');
+    expect(served.status).toBe(200);
+    expect(served.body.edl.cues[0].id).toBe('x1');
+  });
 });

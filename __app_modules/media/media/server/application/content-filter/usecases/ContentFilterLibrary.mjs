@@ -129,8 +129,7 @@ export class ContentFilterLibrary {
     const live = await this.#repo.getEdl(rk);
     // A film not matched to Plex whose EDL `map` set aside stays listed from the parked copy (facts only).
     const raw = live ?? (parkedOk && typeof this.#repo.getParkedEdl === 'function' ? await this.#repo.getParkedEdl(rk) : null);
-    const ref = live?.sourceRef;
-    const refined = ref?.workId != null && ref?.tagSetId != null ? await this.#repo.getRefinedEdl(ref) : null;
+    const refined = live ? await this.#repo.getRefinedEdl(live) : null;
     const record = await this.#jobs.record(rk);
     const audit = record?.audit || null;
     const run = (record?.runs || []).at(-1) || null;

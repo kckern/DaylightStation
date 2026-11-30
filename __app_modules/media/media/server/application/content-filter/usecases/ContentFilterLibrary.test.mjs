@@ -13,7 +13,8 @@ const setup = () => {
     listOverrides: vi.fn(async () => ['1', '9']),
     getEdl: vi.fn(async (rk) => (rk === '1' || rk === '9' ? { title: rk === '9' ? 'Zed' : 'Back to the Future', sourceRef: { workId: Number(rk), tagSetId: 1 } }
       : rk === '2' ? { title: 'Annie' } : null)),
-    getRefinedEdl: vi.fn(async ({ workId }) => (workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : { certification: { level: 'none' } })),
+    // As the repository: no refined EDL for an EDL with no source ids.
+    getRefinedEdl: vi.fn(async (edl) => (edl?.sourceRef?.workId == null ? null : edl.sourceRef.workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : { certification: { level: 'none' } })),
     getOverride: vi.fn(async (rk) => (rk === '1' ? { review: { 'cue:a': { span: [1, 2] } } } : null)),
   };
   const records = { 1: { runs: [{ status: 'failed', step: 'refine', steps: [{ name: 'refine', error: 'boom' }] }], audit: { ok: true, digest: 'D', rows: [{ id: 'cue:a', in: 1, out: 2 }, { id: 'cue:b', in: 3, out: 4 }] } } };
@@ -159,7 +160,7 @@ describe('ContentFilterLibrary', () => {
       const { repo, lib } = withPlex(plex);
       repo.getEdl.mockImplementation(async (rk) => (rk === '1' || rk === '9' ? { title: rk === '9' ? 'Zed' : 'Back to the Future', year: 2001, sourceRef: { workId: Number(rk), tagSetId: 1 } }
         : rk === '2' ? { title: 'Annie' } : null));
-      repo.getRefinedEdl.mockImplementation(async ({ workId }) => (workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : null));
+      repo.getRefinedEdl.mockImplementation(async (edl) => (edl?.sourceRef?.workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : null));
       const all = await lib.list({});
       const active = await lib.list({ view: 'active' });
       expect(all.films.map((f) => f.ratingKey).sort()).toEqual(['1', '2', '9']);

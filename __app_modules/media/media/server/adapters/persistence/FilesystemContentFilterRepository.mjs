@@ -1,3 +1,4 @@
+import { refinedEdlNameOf } from '../../domain/content-filter/refine/refinedEdl.mjs';
 import {
   buildContainedPath,
   fileExists,
@@ -51,16 +52,16 @@ export class FilesystemContentFilterRepository extends IContentFilterRepository 
     return this.#readYaml(this.#mediaDir, `content-filter/edl/_rekeyed/${ratingKey}.edl.yml`);
   }
 
-  async getRefinedEdl({ workId, tagSetId } = {}) {
-    const id = /^\d+$/;
-    if (!id.test(String(workId ?? '')) || !id.test(String(tagSetId ?? ''))) return null;
-    return this.#readYaml(this.#mediaDir, `content-filter/refined/${workId}-${tagSetId}.edl.yml`);
+  /** The refined EDL of a film, by its rough EDL (`getEdl`): any source with one (refinedEdlNameOf). */
+  async getRefinedEdl(edl) {
+    const name = refinedEdlNameOf(edl);
+    return name ? this.#readYaml(this.#mediaDir, `content-filter/refined/${name}`) : null;
   }
 
-  async saveRefinedEdl({ workId, tagSetId } = {}, edl) {
-    const id = /^\d+$/;
-    if (!id.test(String(workId ?? '')) || !id.test(String(tagSetId ?? ''))) throw new Error('saveRefinedEdl needs numeric workId and tagSetId');
-    this.#writeYaml(this.#mediaDir, `content-filter/refined/${workId}-${tagSetId}.edl.yml`, edl);
+  async saveRefinedEdl(edl, refined) {
+    const name = refinedEdlNameOf(edl);
+    if (!name) throw new Error("This film's cue source has no refined EDL");
+    this.#writeYaml(this.#mediaDir, `content-filter/refined/${name}`, refined);
   }
 
   async getTranscript(ratingKey, part) {

@@ -20,12 +20,13 @@ export class IContentFilterRepository {
    * The shareable refined EDL for a VidAngel tag set (cues on VidAngel's clock), or null.
    * @param {{ workId: number|string, tagSetId: number|string }} _ref
    */
-  async getRefinedEdl(_ref) {
+  /** @param {object} _edl the film's rough EDL (getEdl); null when its source has no refined EDL */
+  async getRefinedEdl(_edl) {
     throw new Error('IContentFilterRepository.getRefinedEdl not implemented');
   }
 
   /** Write a refined EDL back (scenes, card drafts). */
-  async saveRefinedEdl(_ref, _edl) {
+  async saveRefinedEdl(_edl, _refined) {
     throw new Error('IContentFilterRepository.saveRefinedEdl not implemented');
   }
 

@@ -17,17 +17,15 @@ export async function createFilterJobs({ householdDir, dataDir, mediaDir, logger
   const contentFilterRepository = new FilesystemContentFilterRepository({ householdDir, mediaDir });
   const refinedFor = async (rk) => {
     const edl = await contentFilterRepository.getEdl(rk);
-    const ref = edl?.sourceRef;
-    return { edl, refined: ref?.workId != null && ref?.tagSetId != null ? await contentFilterRepository.getRefinedEdl(ref) : null };
+    return { edl, refined: edl ? await contentFilterRepository.getRefinedEdl(edl) : null };
   };
   const digestOf = async (rk) => filterDigest({ refined: (await refinedFor(rk)).refined, override: await contentFilterRepository.getOverride(rk) });
   async function applyResults(rk, results) {
     const { edl = null, refined = null, override = null, refineReview = null, transcripts = null } = results || {};
     if (edl) await contentFilterRepository.saveEdl(rk, edl);
     if (refined) {
-      const ref = (edl || await contentFilterRepository.getEdl(rk))?.sourceRef;
-      if (ref?.workId == null || ref?.tagSetId == null) throw new Error('No VidAngel tag set for this film; cannot save its refined EDL');
-      await contentFilterRepository.saveRefinedEdl(ref, refined);
+      // Any source with a refined EDL (VidAngel, VideoSkip); the repository refuses one without.
+      await contentFilterRepository.saveRefinedEdl(edl || await contentFilterRepository.getEdl(rk), refined);
     }
     // The worker's override is the one it was handed at claim time; review marks recorded while it
     // ran (plain verdicts are allowed then) live only in the current file, so they are kept.

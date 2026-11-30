@@ -96,10 +96,9 @@ export class ContentFilterReview {
   /** `allowRough`: a film with only VidAngel's rough EDL reads too (`refined: null`); its rows come from an audit of the raw EDL. */
   async #film(ratingKey, { allowRough = false } = {}) {
     const raw = await this.#repo.getEdl(ratingKey);
-    const ref = raw?.sourceRef;
-    const refined = ref?.workId != null && ref?.tagSetId != null ? await this.#repo.getRefinedEdl(ref) : null;
+    const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
     if (!refined && !(allowRough && raw)) throw new ReviewError('This film has no refined filter yet.', 404);
-    return { raw, ref, refined, override: (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` } };
+    return { raw, refined, override: (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` } };
   }
 
   /**
@@ -418,10 +417,10 @@ export class ContentFilterReview {
         this.#logger.info?.('content-filter.signoff.refused', { ratingKey, missing: state.signOff.missing });
         throw new ReviewError('Not ready to approve.', 409, { missing: state.signOff.missing });
       }
-      const { ref, refined } = await this.#film(ratingKey);
+      const { raw, refined } = await this.#film(ratingKey);
       const at = this.#clock().toISOString();
       const certification = signOff({ certification: { ...refined.certification, level: 'machine' } }, { by: String(by || 'admin'), at });
-      await this.#repo.saveRefinedEdl(ref, { ...refined, certification });
+      await this.#repo.saveRefinedEdl(raw, { ...refined, certification });
       this.#logger.info?.('content-filter.signoff.approved', { ratingKey, by });
       return certification;
     });
@@ -429,10 +428,10 @@ export class ContentFilterReview {
 
   async withdraw({ ratingKey, by }) {
     return this.#queue.run(ratingKey, async () => {
-      const { ref, refined } = await this.#film(ratingKey);
+      const { raw, refined } = await this.#film(ratingKey);
       const { parent: _p, ...rest } = refined.certification || {};
       const certification = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };
-      await this.#repo.saveRefinedEdl(ref, { ...refined, certification });
+      await this.#repo.saveRefinedEdl(raw, { ...refined, certification });
       this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by });
       return certification;
     });
