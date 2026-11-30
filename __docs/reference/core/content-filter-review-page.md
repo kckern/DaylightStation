@@ -248,6 +248,14 @@ seeks the film there. While a handle has keyboard focus the station's `←` `→
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
 
+**The strip shows the padded span; a save writes the part's own edges.** A row's `in`/`out` are what
+the filter hides, the effect's pads included (a mute: 0.2 s before, 0.15 s after). The row also
+carries `core: [in, out]`, the part's own edges inside those pads (rows version 5). A save, the draft
+the player previews, and Undo all send `core` moved by however far each edge was dragged. So an edge
+left alone saves back exactly, and a dragged edge stays where it was dropped once the re-audit lands.
+(Before 2026-11-30 the padded span was saved as the edges and padded again: a trim about the size of a
+pad snapped back, and the untouched edge crept out by its pad on every save.)
+
 **Unsaved timing holds the cursor.** While any span in the strip differs from its saved one and the
 autosave has not written it, stepping (keys,
 ‹ ›), picking another part (list, timeline), changing tab, a verdict, Undo and Refine all
@@ -384,7 +392,8 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `effect_preview_stale` (warn) | `rk, rowId` |
 | `unsaved_timing_blocked` | `rk, rowId, what` (`step`, `pick`, `verdict`, `tab`, `undo`, `refine`) plus `own` (this part's span is a draft), `others` (row ids of other drafted parts), `draft` (`[in,out]` or null), `saved` (`[in,out]`) |
 | `unsaved_timing_dropped` | `rk, rowId` (Esc) |
-| `timing_autosaved` | `rk, rowId, parts` |
+| `timing_autosaved` | `rk, rowId, parts`; for this part also `shown` (the dropped span), `sent` (the edges saved), `was` (the span before) |
+| `timing_landed` (warn when `driftMs` > 20) | `rk, rowId, dropped, sent, shown, core, driftMs`: where the re-audit put the part after a save, against where it was dropped |
 | `part_menu`, `part_menu.action`, `part_menu.dropped` | `rk, rowId, from` / `action, value` / `action, cursor` |
 | `refine`, `refine_queued`, `refine_failed` (warn), `rework` | `rk, cues, what` (`rework`: `rows, cues, kind, reasons`; failed: `error`) |
 | `bleep_level`, `bleep_level_failed`, `cue_bleep_level`, `cue_bleep_level_failed` | `rk, level?, scope?, value, rowId?, error?` |

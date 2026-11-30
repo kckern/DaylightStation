@@ -148,6 +148,9 @@ function widenCue(eff, treatments) {
     ? (t.srtLineWidthMs ?? base.srtLineWidthMs)
     : (t.approxWidthMs ?? base.approxWidthMs)) / 1000;
 
+  // The part's own edges before the pads: what a hand fix sets (Admin review edits the padded span
+  // it shows, and saves these shifted by the drag, so a save never pads an edge twice).
+  eff.coreIn = eff.in; eff.coreOut = eff.out;
   let start = eff.in - lead;
   let end = eff.out + trail;
   if (!PRECISE.has(eff.precision) && approxWidth > 0 && end - start < approxWidth) {

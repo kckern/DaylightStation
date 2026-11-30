@@ -142,6 +142,27 @@ describe('RowEditor (the part card)', () => {
     expect(calls[0]).toEqual({ path: 'api/v1/content-filter/77/cues/w1', body: { nudge: { in: 70.1, out: 70.8 } }, method: 'PUT' });
     expect(onChanged).toHaveBeenCalled();
   });
+  it('a padded part saves its own edges: the untouched edge exactly, the dragged one moved by the drag', async () => {
+    // Shown 70.0–70.75 is the mute's pads (0.2 lead, 0.15 trail) around the part's own 70.2–70.6.
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.5);
+    show({ ...word, in: 70, out: 70.75, core: [70.2, 70.6] });
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    // the end was pulled in 0.25 s, so the part ends 0.25 s earlier; the start is not padded twice
+    expect(calls[0].body).toEqual({ nudge: { in: 70.2, out: 70.35 } });
+  });
+  it('Undo on a padded part puts back its own previous edges, not the padded span', async () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.1);
+    const hand = { ...word, in: 70, out: 70.75, core: [70.2, 70.6], handFixed: true };
+    const { rerender } = render(<MantineProvider><RowEditor ratingKey="77" row={hand} onChanged={() => {}} /></MantineProvider>);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(calls[0].body).toEqual({ nudge: { in: 70.3, out: 70.6 } });
+    rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...hand, in: 70.1, core: [70.3, 70.6] }} onChanged={() => {}} /></MantineProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1].body).toEqual({ nudge: { in: 70.2, out: 70.6 } });
+  });
   it('dragging a neighbour too saves both timings together, with no Save press', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(71.4);
     const near = { ...word, id: 'cue:w2', peekId: 'w2', members: ['w2'], label: 'heck', in: 71.0, out: 71.5 };

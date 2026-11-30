@@ -4,7 +4,7 @@
  * reasons the machine is unsure of it. Moments are the preview rail's (`buildMoments`, folded by
  * `unitKey`), so Admin and the preview count the same things.
  *
- * Row = { id, peekId, kind: 'words'|'picture'|'scenes', group, label, category, modality, in, out,
+ * Row = { id, peekId, kind: 'words'|'picture'|'scenes', group, label, category, modality, in, out, core?,
  *         effect, acts, timing, card: { text, approved }|null, handFixed, unsure: string[], members: string[] }
  * members: the cue ids a ruling or a send-back applies to (one for a cue, all for a subject, none for a scene).
  * acts: false for a part that plays (effect 'off'; why: 'settings', or 'removed' by a verdict). Every tag in the EDL is a
@@ -96,6 +96,8 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
       tracked: !!tracked,
       in: ms(m.in),
       out: ms(m.out),
+      // The part's own edges inside the pads `in`/`out` show: a hand fix saves these, moved by the drag.
+      ...(!isScene ? { core: [ms(m.coreIn), ms(m.coreOut)] } : {}),
       effect: m.effect,
       acts: true,
       timing: timingOf(all),

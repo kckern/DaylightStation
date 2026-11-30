@@ -77,7 +77,18 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [menuOpen, setMenuOpen] = useState(false);
   // The popover under the effect button: the skip's card, or this word's rulings.
   const [panel, setPanel] = useState(null);
-  useEffect(() => { setSpan([row.in, row.out]); setDrafts({}); setCardText(row.card?.text || ''); setNotice(null); }, [row.id, row.in, row.out, row.card?.text]);
+  // Where the last timing save left this part's edges, to compare with where the re-audit puts them.
+  const landed = useRef(null);
+  useEffect(() => {
+    const was = landed.current;
+    if (was && was.rowId === row.id) {
+      landed.current = null;
+      const driftMs = Math.round(Math.max(Math.abs(row.in - was.shown[0]), Math.abs(row.out - was.shown[1])) * 1000);
+      (driftMs > 20 ? logger.warn : logger.info).call(logger, 'content_filter.review.timing_landed',
+        { rk: ratingKey, rowId: row.id, dropped: was.shown, sent: was.sent, shown: [row.in, row.out], core: row.core ?? null, driftMs });
+    }
+    setSpan([row.in, row.out]); setDrafts({}); setCardText(row.card?.text || ''); setNotice(null);
+  }, [row.id, row.in, row.out, row.card?.text]); // eslint-disable-line react-hooks/exhaustive-deps
   // A run locks what it rewrites (effects, timing, card); Approve and Redo stay open, except on a
   // part being refined (its verdict waits for the new timing).
   const disabled = Boolean(busyText) || Boolean(pending);
@@ -121,6 +132,14 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       return false;
     } finally { setPending(null); }
   };
+  // A row shows the padded span the filter hides; a hand fix sets the part's own edges inside the
+  // pads (`row.core`). Move those by however far an edge was dragged, so an edge left alone saves
+  // back exactly and a dragged one lands where it was dropped (2026-11-30: each save padded the
+  // span again, so trims snapped back and untouched edges crept out by the pad).
+  const toCore = (r, [a, b]) => (Array.isArray(r?.core) && Number.isFinite(r.core[0]) && Number.isFinite(r.core[1])
+    ? [Math.round((a + r.core[0] - r.in) * 1000) / 1000, Math.round((b + r.core[1] - r.out) * 1000) / 1000]
+    : [a, b]);
+  const nudgeOf = (r, s) => { const [a, b] = toCore(r, s); return { in: a, out: b }; };
   const ruleFor = (r, body) => (isSceneRow(r)
     ? [[`${base}/scenes/${encodeURIComponent(r.peekId)}`, body, 'PUT']]
     : membersOf(r).map((id) => [`${base}/cues/${encodeURIComponent(id)}`, body, 'PUT']));
@@ -162,14 +181,16 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     const key = autoKey;
     const entries = [...(changedOwn ? [{ row, prev: [row.in, row.out], wasHandFixed: Boolean(row.handFixed) }] : []),
       ...changedOthers.map((n) => ({ row: n.row, prev: n.saved, wasHandFixed: Boolean(n.row.handFixed) }))];
-    const calls = [...(changedOwn ? rule({ nudge: { in: span[0], out: span[1] } }) : []),
-      ...changedOthers.flatMap((n) => ruleFor(n.row, { nudge: { in: drafts[n.id][0], out: drafts[n.id][1] } }))];
+    const calls = [...(changedOwn ? rule({ nudge: nudgeOf(row, span) }) : []),
+      ...changedOthers.flatMap((n) => ruleFor(n.row, { nudge: nudgeOf(n.row, drafts[n.id]) }))];
     skipKey.current = key; // a refused or slow-to-refresh save never re-fires on the same draft
     const ok = await act('nudge', calls, null, (error) => setRefused({ key, error }));
     if (ok) {
       (history.current[row.id] ||= []).push(entries);
       setSavedKey(key);
-      logger.info('content_filter.review.timing_autosaved', { rk: ratingKey, rowId: row.id, parts: entries.length });
+      if (changedOwn) landed.current = { rowId: row.id, shown: span, sent: toCore(row, span) };
+      logger.info('content_filter.review.timing_autosaved', { rk: ratingKey, rowId: row.id, parts: entries.length,
+        ...(changedOwn ? { shown: span, sent: toCore(row, span), was: [row.in, row.out] } : {}) });
       // The player reads its filter once: refresh it, so the saved timing plays once the drafts clear.
       previewStore.refresh().catch(() => false);
     }
@@ -180,7 +201,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     const stack = history.current[row.id];
     if (!stack?.length || disabled || unsaved) return;
     const entries = stack[stack.length - 1];
-    const calls = entries.flatMap((e) => ruleFor(e.row, { nudge: e.wasHandFixed ? { in: e.prev[0], out: e.prev[1] } : null }));
+    const calls = entries.flatMap((e) => ruleFor(e.row, { nudge: e.wasHandFixed ? nudgeOf(e.row, e.prev) : null }));
     const ok = await act('nudge', calls, null);
     if (ok) { stack.pop(); bump(); previewStore.refresh().catch(() => false); }
   };
@@ -205,8 +226,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   // Drafts play before they are saved (owner, 2026-11-22: "drag, confirm, then save when I'm
   // satisfied"): every unsaved span in the strip goes to the preview store, which the player applies.
   const draftMap = {};
-  if (changedOwn && single && !isScene) draftMap[membersOf(row)[0]] = span;
-  for (const n of changedOthers) if (!isSceneRow(n.row)) draftMap[membersOf(n.row)[0]] = drafts[n.id];
+  if (changedOwn && single && !isScene) draftMap[membersOf(row)[0]] = toCore(row, span);
+  for (const n of changedOthers) if (!isSceneRow(n.row)) draftMap[membersOf(n.row)[0]] = toCore(n.row, drafts[n.id]);
   const draftKey = JSON.stringify(draftMap);
   useEffect(() => { previewStore.setDrafts(JSON.parse(draftKey)); }, [draftKey]);
   useEffect(() => () => previewStore.setDrafts(null), []);

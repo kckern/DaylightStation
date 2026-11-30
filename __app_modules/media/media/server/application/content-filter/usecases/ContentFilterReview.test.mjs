@@ -30,10 +30,10 @@ const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSI
 };
 
 describe('ContentFilterReview row version', () => {
-  it('an audit stored before rows carried `tracked` (version 3) is out of date', async () => {
-    const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 3, rows: rowsOf() } }).review.get({ ratingKey: '9' });
+  it('an audit stored before rows carried `core` (version 4) is out of date', async () => {
+    const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 4, rows: rowsOf() } }).review.get({ ratingKey: '9' });
     expect(r.audit.fresh).toBe(false);
-    expect(REVIEW_ROWS_VERSION).toBe(4);
+    expect(REVIEW_ROWS_VERSION).toBe(5);
   });
 });
 
