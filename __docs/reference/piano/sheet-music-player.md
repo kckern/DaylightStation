@@ -398,6 +398,12 @@ The score's share is about 72% on the tablet. **Green means pass** (owner, 2026-
 Mastery, a take whose every note was hit inside its window, none off-beat and no wrong key, passes its
 timing even under the 0.8 placement bar (`policy.inWindowPasses`, set by `learnPracticeRequirement`;
 decided in `assessmentAttempt.js`). The placement score is still recorded. Mastery (Gold) keeps the bar.
+The coach reads the same verdict: `passedFor` (`shared/music/learnCoach.mjs`) counts placement as met on a
+non-Mastery cued step when the take's `verdict.passed` is true and `verdict.failed_criteria` does not name
+placement, so a green take earns its credit and the coach moves on. (Until 2026-11-29 the coach re-judged
+placement against the bar, refused a pass the run had already taken, and the office kiosk sat on the finished
+take with no card and no way on.) If the two ever disagree again, `LearnCoach` logs
+`piano.learn.coach.verdict-disagrees` and starts the next take of the same step instead of waiting.
 The status line also names the piece after the step and bars (`piano-learn-lab__piece`, the first part to
 shrink to an ellipsis). The score's share there is about 70% of the 1280×720 canvas.
 
@@ -1208,6 +1214,16 @@ as for every timed take, and the loop gives way to it. A saved `mode: 'metronome
 under its take. The click and the pips read one anchor fixed when the run is ready (`beatLoop.js`), so what is lit
 is what is heard. Nothing waits for the child: the first note starts the take whenever they like, and the
 cue reads "Play when you feel the beat".
+The loop's first click sounds `BEAT_LOOP_LEAD_MS` (1.5 s) after the run is ready, so a new take starts on a
+moment of silence rather than seeming to carry on the last take's click. On the status line the loop's pips
+share the prompt slot with "Press a key to start"; there its sentence and "or a pedal" are hidden (the loop
+keeps its spoken label), so the two never run into each other (`LearnLeadInHeader.journey`).
+
+**No arming in the first 500 ms.** A Learn take ignores a key in the first 500 ms after its run is installed
+(`ExerciseRun` `armSettleMs`, passed by `LearnLab`; logged as `piano.exercise-input-ignored` with
+`reason: 'settle'`), and `data-armed` appears only once that window is over. The key that dismissed the last
+result card is often the song's first note: playing on (Jingle Bells, E E E) armed the next count-in
+60–150 ms after the run appeared, and the count was nearly over by the time the child looked up.
 
 Notation, the assessment cursor and verdicts remain dominant in the lab. Wrong
 pitches reveal the still-owed keyboard notes until the cursor advances. **Back** is always

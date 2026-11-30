@@ -78,6 +78,12 @@ export function learnPracticeRequirement(rung, tempoPercent = rung.tempoPercent,
  * ops:docs/_wip/audits/2026-11-20-sheetmusic-learn-take-ux-audit.md
  */
 const LEARNING_PLACEMENT_SHARE = 0.6;
+/**
+ * A Learn take does not arm on a key in its first 500 ms (ExerciseRun `armSettleMs`): the key that dismissed
+ * the last result card is often the song's first note, and the next one armed the new count-in before the
+ * run was on screen (Jingle Bells, E E E, 2026-11-29).
+ */
+const LEARN_ARM_SETTLE_MS = 500;
 function learningTempoTake(rung, tempoPercent, rhythm = false) {
   if (rung.mode !== 'cued') return false;
   // The pitch-free rhythm step is a warm-up at any tempo, score tempo included: tapping eighths at 120 bpm
@@ -376,7 +382,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
     <ExerciseRun rhythmOnly={rhythm} {...(maxCueRestarts != null ? { maxCueRestarts } : {})}
       key={`${segment.id}:${rung.id}:${take}:${tempoPercent}`} instance={null} score={runScore} intent="practice"
       practiceMode={rung.mode} practiceRequirement={requirement} programId={projection.id}
-      leadInLoop={rung.mode === 'cued' && coachingTask?.leadIn === true && !rhythm}
+      leadInLoop={rung.mode === 'cued' && coachingTask?.leadIn === true && !rhythm} armSettleMs={LEARN_ARM_SETTLE_MS}
       clickGain={clickLevel.gain}
       stepId={drill ? drill.stepId : projection.steps[stepIndex]?.id} drillProjection={projection}
       hideHeading scoreLayoutPolicy="whole-passage"

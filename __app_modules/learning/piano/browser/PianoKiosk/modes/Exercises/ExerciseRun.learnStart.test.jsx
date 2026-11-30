@@ -380,6 +380,20 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
     expect(current.onFailed).not.toHaveBeenCalled();
   });
 
+  it('with a settle window, a key the moment the run appears starts nothing; one after it starts the count', async () => {
+    // The key that dismissed the last result card is often the song's first note (E E E): the next E must
+    // not arm the new count-in before the run is on screen (2026-11-29).
+    await mount({ armSettleMs: 500 });
+    expect(run().dataset.armed).toBeUndefined();
+    strike(64);
+    expect(events('piano.exercise-countdown-started')).toHaveLength(0);
+    expect(events('piano.exercise-input-ignored').at(-1)).toMatchObject({ reason: 'settle', ignored: [64] });
+    // (`data-armed` follows on the settle timer, which runs on the real clock here; the journeys wait on it.)
+    advance(500);
+    strike(64);
+    expect(events('piano.exercise-countdown-started')).toEqual([expect.objectContaining({ reason: 'arming-key', downbeat: true })]);
+  });
+
   it('a key while paused starts nothing; after resume a key starts the count', async () => {
     await mount({ maxCueRestarts: 0 });
     act(() => { current = { ...current, paused: true }; rerender(); });

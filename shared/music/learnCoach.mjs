@@ -283,7 +283,21 @@ function assessable(result, task) {
 
 function passedFor(result, task) {
   return Object.entries(task.criteria).every(([criterion, threshold]) => Number.isFinite(result.criteria?.[criterion])
-    && result.criteria[criterion] >= threshold);
+    && (result.criteria[criterion] >= threshold || greenTakeWaives(result, task, criterion)));
+}
+
+/**
+ * GREEN MEANS PASS, HERE TOO. A cued Learn take whose every note landed inside its window (none off-beat, no
+ * wrong key) passes its timing under the placement bar on every step but Mastery (`policy.inWindowPasses`,
+ * assessmentAttempt.js, 2026-11-28). The engine records that as a passed verdict naming no placement
+ * failure, and the coach reads it the same way: judging placement against the bar a second time refused a
+ * pass the run had already taken, and the office screen sat on the finished take with no way on
+ * (2026-11-29). Mastery (Gold) keeps the bar, so a green take never tests a Mastery step out.
+ */
+function greenTakeWaives(result, task, criterion) {
+  if (criterion !== 'placement' || task.mode !== 'cued' || task.mastery) return false;
+  const verdict = result?.verdict;
+  return verdict?.passed === true && Array.isArray(verdict.failed_criteria) && !verdict.failed_criteria.includes('placement');
 }
 
 function canProve(actual, wanted) {
