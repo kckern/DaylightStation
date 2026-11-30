@@ -293,7 +293,9 @@ export class ContentFilterScenes {
       const raw = await this.#repo.getEdl(ratingKey);
       const ref = raw?.sourceRef;
       const refined = ref ? await this.#repo.getRefinedEdl({ workId: ref.workId, tagSetId: ref.tagSetId }) : null;
-      if (!refined?.cues?.some((c) => c.id === cueId)) return null;
+      // A film with no refined EDL (a VideoSkip or MCF EDL has no VidAngel work to refine) plays
+      // its rough cues, and the player applies cueOverrides to those by id, so rule them there.
+      if (!(refined || raw)?.cues?.some((c) => c.id === cueId)) return null;
       const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
       const all = { ...(override.cueOverrides || {}) };
       const next = { ...(all[cueId] || {}) };
