@@ -22,10 +22,11 @@
  * This is deliberately NOT a linter. It has no opinions about style and cannot
  * be argued with: either the file parses or the build is broken.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, extname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { transformSync } from 'esbuild';
+import { transformSync, version as esbuildVersion } from 'esbuild';
 import { listIndexFiles, readIndexFiles } from './index-snapshot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -80,8 +81,42 @@ const failures = [];
 let parsed = 0;
 let scanned = 0;
 
+// Staged runs remember which blobs were already clean: a blob's parse result
+// depends only on its bytes, its extension and the esbuild version, so a file
+// unchanged since a passing commit is not parsed again. The cache lives in the
+// shared git dir (every worktree benefits) and holds only clean results, so a
+// broken blob is always re-checked. Removing the file clears it.
+const cleanCache = (() => {
+  if (!STAGED) return null;
+  try {
+    const dir = join(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT, encoding: 'utf8' }).trim(), 'daylight-gate-cache');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `parse-clean-esbuild-${esbuildVersion}.txt`);
+    let known = new Set();
+    try { known = new Set(readFileSync(file, 'utf8').split('\n').filter(Boolean)); } catch { /* first run */ }
+    const blobs = new Map();
+    for (const entry of execFileSync('git', ['ls-files', '-s', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0')) {
+      const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
+      if (m) blobs.set(m[2], m[1]);
+    }
+    return { file, known, blobs, fresh: [] };
+  } catch {
+    return null; // no cache is only slower, never wrong
+  }
+})();
+const cacheKey = (file) => {
+  const sha = cleanCache?.blobs.get(file);
+  return sha ? `${sha}${extname(file)}` : null;
+};
+let cached = 0;
+
 const stagedFiles = STAGED
   ? listIndexFiles().filter((file) => !file.split('/').some((part) => SKIP_DIRS.has(part)))
+    .filter((file) => {
+      const key = cacheKey(file);
+      if (key && cleanCache.known.has(key)) { cached += 1; return false; }
+      return true;
+    })
   : null;
 const stagedSnapshot = STAGED
   ? readIndexFiles(stagedFiles.filter((file) => MARKER_EXT.has(extname(file))), ROOT)
@@ -102,6 +137,7 @@ for (const file of candidateFiles) {
   }
   scanned += 1;
 
+  const key = STAGED ? cacheKey(relative(ROOT, file)) : null;
   const marker = MARKER.exec(source);
   if (marker) {
     const line = source.slice(0, marker.index).split('\n').length;
@@ -113,7 +149,7 @@ for (const file of candidateFiles) {
     continue; // a conflicted file will not parse either; one finding is enough
   }
 
-  if (!PARSE_EXT.has(ext)) continue;
+  if (!PARSE_EXT.has(ext)) { if (key) cleanCache.fresh.push(key); continue; }
   try {
     // Parse only. No bundling, no resolution — an unresolvable import is a
     // different problem with a different owner (the boot-image guard).
@@ -123,6 +159,7 @@ for (const file of candidateFiles) {
       sourcefile: file,
     });
     parsed += 1;
+    if (key) cleanCache.fresh.push(key);
   } catch (error) {
     const [first] = error?.errors ?? [];
     failures.push({
@@ -133,6 +170,10 @@ for (const file of candidateFiles) {
   }
 }
 
+if (cleanCache?.fresh.length) {
+  try { appendFileSync(cleanCache.file, `${cleanCache.fresh.join('\n')}\n`); } catch { /* cache is optional */ }
+}
+
 if (failures.length) {
   console.error(`\nParse gate FAILED — ${failures.length} file(s) will not load:\n`);
   for (const f of failures) console.error(`  ${f.file}:${f.line}\n    ${f.why}`);
@@ -141,4 +182,4 @@ if (failures.length) {
   process.exit(1);
 }
 
-console.log(`Parse gate OK — ${parsed} parsed, ${scanned} ${STAGED ? 'staged ' : ''}files scanned for conflict markers.`);
+console.log(`Parse gate OK — ${parsed} parsed, ${scanned} ${STAGED ? 'staged ' : ''}files scanned for conflict markers${cached ? `, ${cached} unchanged and already clean` : ''}.`);
