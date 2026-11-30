@@ -547,6 +547,12 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   The child's keys and pedals start nothing while it plays, and it records nothing. When it ends (or on
   Stop) the drill is ready to play. Logs: `piano.learn.control` `listen`/`listen-pause`/`listen-play`,
   `piano.learn.listen.stop` (`reason: stop|end`).
+- **Every touch in a drill is logged** (`piano.learn.touch`, one capture-phase listener on the `LearnLab`
+  root): `label` (the touched control's accessible name or text), `zone` (`result`, `prompt`, `status-line`,
+  `rail`, `keyboard`, `score`, `settings`, `other`), `control`, `pointer`, `phase` (ready, countdown,
+  running, paused, done, listening), `resultShown`, the coach step (`skill`, `depth`, `reason`) and the run's
+  context. A drill is meant to run from the piano; these lines are how to find each junction that still
+  sends a child to the glass. Until 2026-11-29 the result card's buttons logged nothing of their own.
 - **Coins and board.** The coach rail's left zone is the piece's passages as coins
   (the path's tokens, without its caption, bars, play disc, ladder or All), this unit
   ringed; a coin opens its unit (`piano.learn.path.open`). On the tablet the ladder at

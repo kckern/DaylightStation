@@ -324,8 +324,29 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   const bars = coachingTask ? passageName : segment.barLabel;
   const pieceTitle = score?.title ? String(score.title) : (score?.id ? titleFromScoreId(score.id) : null);
 
+  // EVERY TOUCH IN A DRILL IS LOGGED (owner, 2026-11-29: "once they're in learning mode it should be spoon-fed,
+  // or they choose through the keyboard"). A child reaching up from the piano is the thing to design away, and
+  // the result card's buttons logged nothing of their own, so an audit could only infer them. One capture-phase
+  // listener names what was touched (`label`), where (`zone`) and what the drill was showing (`phase`), so the
+  // log store can list every junction that sends a child to the glass.
+  const logTouch = (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const control = target?.closest('button, [role="button"], a, input, [aria-label]');
+    const label = (control?.getAttribute('aria-label') || control?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+    const zone = target?.closest('.piano-exercise-run__result, .piano-exercise-run__result-actions') ? 'result'
+      : target?.closest('.piano-learn-lab__prompt') ? 'prompt'
+        : target?.closest('.piano-learn-lab__toolbar') ? 'status-line'
+          : target?.closest('.piano-learn-lab__rail') ? 'rail'
+            : target?.closest('.piano-exercise-run__keys') ? 'keyboard'
+              : target?.closest('.piano-exercise-run__score, .piano-exercise-run__stage') ? 'score'
+                : target?.closest('.piano-learn-lab__settings') ? 'settings' : 'other';
+    logger.info('piano.learn.touch', { ...controlContext, label, zone, control: control ? control.tagName.toLowerCase() : null,
+      pointer: event.pointerType || null, phase: phaseShown, resultShown: Boolean(resultLabel) || runPhase === 'done',
+      skill: coachingTask?.skill ?? null, depth: coachingTask?.depth ?? null, reason: coachingTask?.reason ?? null });
+  };
+
   return <section className={`piano-learn-lab${coachingTask ? ' piano-learn-lab--coach' : ''}`} role="dialog" aria-modal="true" aria-label={`${passageName} · ${rung.label}`}
-    data-input={keyOnly ? 'keyboard-only' : undefined}>
+    data-input={keyOnly ? 'keyboard-only' : undefined} onPointerDownCapture={logTouch}>
     <header className="piano-learn-lab__toolbar" data-phase={phaseShown}>
       {/* THE STATUS LINE, left to right (2026-11-24): who is playing, what to do and which bars on one line,
           the prompt slot (how to start; the count; nothing during a take; the way on after one), and on the
