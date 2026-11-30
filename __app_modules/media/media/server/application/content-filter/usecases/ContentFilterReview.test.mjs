@@ -125,7 +125,8 @@ describe('ContentFilterReview marks and sign-off', () => {
     expect((await review.get({ ratingKey: '9' })).signOff.missing).toContain('1 parts changed since you reviewed them');
   });
   it('an uncovered nudge, a failed audit and a stale audit are named', async () => {
-    const s = base(); s.override.cueOverrides = { va1: { startMs: 100300, endMs: 100700 } };
+    // Only a fix with no length leaves a word uncovered since the parent's timing wins (2026-11-30).
+    const s = base(); s.override.cueOverrides = { va1: { startMs: 100500, endMs: 100500 } };
     const r = await setup({ state: s, audit: { ok: false, digest: 'OLD', rowsVersion: REVIEW_ROWS_VERSION, rows: [{ id: 'cue:va1', in: 110.2, out: 110.6, label: 'damn', members: ['va1'] }] }, digest: 'NEW' }).review.get({ ratingKey: '9' });
     expect(r.audit.fresh).toBe(false);
     expect(r.signOff.missing).toEqual(['Not machine-certified: 1 mutes do not cover their word (damn)', 'The final check found a problem', 'The check is out of date. It runs again when this page is open.', '1 part has no verdict']);

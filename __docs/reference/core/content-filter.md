@@ -1080,8 +1080,10 @@ title index every 10 minutes.
   30 s past the measured part on either side (refused with "A hand fix can reach at most 30 seconds
   past the measured part."); inside the part any trim is allowed, so a 39 s part can be cut to its
   first 3 s. `in < out`, and both must map through the copy's sync. The resolver plays a nudged cue on
-  that span (`handFixed: true`). A nudged mute counts as covering its word for certification only
-  if it still contains a measured (`ms`/`frame`) word; on a safe-window word the nudge *is* the pin.
+  that span (`handFixed: true`). A nudged mute counts as covering its word for certification whenever
+  it has both edges and a length: the parent's timing wins, on a measured (`ms`/`frame`) word as on a
+  safe-window one (owner, 2026-11-30, "mine wins": a trim narrower than the measured word is
+  deliberate; the stricter rule had taken a film off the screens over six hand-trimmed words).
 - **Mark reviewed** — `PUT /:rk/review/:rowId { span }` stores `review.<rowId>` in the override
   with the span reviewed; 409 "This part moved. Reload the list." when the span no longer matches.
   A mark stops counting when a later audit moves its row (it stays, named as "changed since you

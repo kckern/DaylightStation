@@ -158,12 +158,12 @@ describe('computeAudit: words treated as exchanges', () => {
 });
 
 describe('computeAudit certification counts nudges', () => {
-  it('a nudge that uncovers a word blocks certification', () => {
+  it("a hand fix narrower than the word still certifies: the parent's timing wins (owner, 2026-11-30)", () => {
     const edl = { timebase: { clock: 'vidangel' }, certification: { level: 'machine' },
       cues: [{ id: 'va1', type: 'mute', category: 'language/x', in: 100.2, out: 100.6, precision: 'ms' }] };
     const r = computeAudit({ edl, profile: { categories: { 'language/x': { effect: 'mute' } } },
       override: { cueOverrides: { va1: { startMs: 100300, endMs: 100700 } } } });
-    expect(r.certification).toEqual({ level: 'none', blocking: ['va1'] });
+    expect(r.certification.level).toBe('machine');
   });
 });
 

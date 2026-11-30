@@ -17,14 +17,14 @@ const PRECISE = new Set(['ms', 'frame']);
 const hasNudge = (ov) => Number.isFinite(ov?.startMs) && Number.isFinite(ov?.endMs);
 
 /**
- * Whether a household nudge (`startMs`/`endMs`, VidAngel clock) covers a mute.
- * On an ms/frame cue it must contain the measured word; on any other cue the
- * nudge is the pin (a person placed it on the word) — owner's ruling 2026-11-07.
+ * Whether a household nudge (`startMs`/`endMs`, the source's clock) covers a mute. A nudge is a
+ * person placing the mute on the word by ear, so any nudge with both edges and a length covers it,
+ * on an approximate cue (owner, 2026-11-07) and on a measured ms/frame one too (owner, 2026-11-30:
+ * "mine wins" — a parent's trim narrower than the measured word is deliberate, and treating it as
+ * uncovered took Sonic off the screens).
  */
 export function nudgeCovers(cue, ov) {
-  if (!hasNudge(ov) || ov.startMs >= ov.endMs) return false;
-  if (!PRECISE.has(cue.precision)) return true;
-  return ov.startMs <= Math.round(cue.in * 1000) && ov.endMs >= Math.round(cue.out * 1000);
+  return hasNudge(ov) && ov.startMs < ov.endMs;
 }
 
 /**
