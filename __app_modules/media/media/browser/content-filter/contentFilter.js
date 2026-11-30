@@ -172,7 +172,7 @@ function draftSpan(drafts, id) {
 
 /**
  * The override a saved timing draft would leave (ContentFilterReview's nudge): on a refined EDL a
- * household nudge, `startMs`/`endMs` on the VidAngel clock (the draft unmapped through this copy's
+ * household nudge, `startMs`/`endMs` on the source's clock (the draft unmapped through this copy's
  * sync); otherwise the cue's own local `in`/`out`. Either way the cue becomes one span: the measured
  * segments go, so its pieces are never each given the whole draft (2026-11-23: two identical
  * blackout pieces, #0 and #1, on top of one another). A draft outside this copy changes nothing.
@@ -233,7 +233,7 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
   // sync remaps imported (foreign-timed) cues onto this file: t_local = t*scale + offset.
   // Manual addCues are authored in local time, so they are NOT synced.
   const sync = override?.sync;
-  // A refined EDL keeps every cue on VidAngel's clock; this copy's sync maps it
+  // A refined EDL keeps every cue on its source's clock; this copy's sync maps it
   // (one speed, one offset per segment when the cut differs). Its precise cues
   // are only precise on the part the sync was fitted for.
   const refinedEdl = isRefinedEdl(edl);
@@ -282,7 +282,7 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
     const coarseEdges = (cue.refine?.edges ?? ov.refine?.edges) === 'coarse';
     const handNudge = synced && refinedEdl && Number.isFinite(ov.startMs) && Number.isFinite(ov.endMs);
     if (handNudge) {
-      // A household nudge (VidAngel clock, ms) replaces the pipeline's span: one span, no
+      // A household nudge (source clock, ms) replaces the pipeline's span: one span, no
       // segments, mapped through this copy's sync. It is also the pin for a safe-window word.
       const spans = syncSpan(ov.startMs / 1000, ov.endMs / 1000);
       if (!spans.length) { notInCut++; continue; }
@@ -736,7 +736,7 @@ function applyScenes(out, { edl, profile, override, sync, refinedEdl }) {
   }).flatMap((sc) => sc.cues || []));
   // Effects first, then bridge neighbours of a shared group with the same effect
   // across a short gap, so the child sees one black (or one card), not black-picture-black.
-  // A household nudge on a scene (VidAngel clock, ms) replaces its in/out.
+  // A household nudge on a scene (source clock, ms) replaces its in/out.
   const nudged = scenes.map((sc) => {
     const so = ov[sc.id];
     return Number.isFinite(so?.startMs) && Number.isFinite(so?.endMs)

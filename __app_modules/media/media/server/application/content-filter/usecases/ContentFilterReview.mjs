@@ -93,7 +93,7 @@ export class ContentFilterReview {
     this.#logger = logger; this.#clock = clock; this.#queue = titleQueue;
   }
 
-  /** `allowRough`: a film with only VidAngel's rough EDL reads too (`refined: null`); its rows come from an audit of the raw EDL. */
+  /** `allowRough`: a film with only its source's rough EDL reads too (`refined: null`); its rows come from an audit of the raw EDL. */
   async #film(ratingKey, { allowRough = false } = {}) {
     const raw = await this.#repo.getEdl(ratingKey);
     const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
@@ -102,7 +102,7 @@ export class ContentFilterReview {
   }
 
   /**
-   * Local seconds -> integer ms on the VidAngel clock. The fix may reach at most MAX_NUDGE_SEC past
+   * Local seconds -> integer ms on the source's clock. The fix may reach at most MAX_NUDGE_SEC past
    * the measured part `from` (VidAngel s) on either side; inside it, any trim is fine. (The limit was
    * per edge, which refused trimming a 39 s part to its first 3 s: owner, 2026-11-30.)
    */

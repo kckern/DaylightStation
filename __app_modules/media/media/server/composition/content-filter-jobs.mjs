@@ -25,7 +25,9 @@ export async function createFilterJobs({ householdDir, dataDir, mediaDir, logger
     if (edl) await contentFilterRepository.saveEdl(rk, edl);
     if (refined) {
       // Any source with a refined EDL (VidAngel, VideoSkip); the repository refuses one without.
-      await contentFilterRepository.saveRefinedEdl(edl || await contentFilterRepository.getEdl(rk), refined);
+      const rough = edl || await contentFilterRepository.getEdl(rk);
+      if (!rough) throw new Error('This film has no cue list to keep a refined EDL for');
+      await contentFilterRepository.saveRefinedEdl(rough, refined);
     }
     // The worker's override is the one it was handed at claim time; review marks recorded while it
     // ran (plain verdicts are allowed then) live only in the current file, so they are kept.

@@ -12,7 +12,7 @@ const ms = (t) => Math.round(t * 1000) / 1000;
 const COPY_KEYS = ['frameIn', 'frameOut'];
 
 const ID = /^\d+$/;
-const idOf = (v) => (v != null && ID.test(String(v)) ? String(v) : null);
+const idOf = (v) => ((typeof v === 'number' || typeof v === 'string') && ID.test(String(v)) ? String(v) : null);
 
 /**
  * File name of a rough EDL's refined EDL, by its source: VidAngel `<workId>-<tagSetId>.edl.yml`
@@ -21,7 +21,7 @@ const idOf = (v) => (v != null && ID.test(String(v)) ? String(v) : null);
  */
 export function refinedEdlNameOf(edl) {
   const ref = edl?.sourceRef || {};
-  const source = edl?.source ?? (ref.workId != null ? 'vidangel' : null);
+  const source = edl?.source || (ref.workId != null ? 'vidangel' : null);
   if (source === 'vidangel') {
     const work = idOf(ref.workId); const tagSet = idOf(ref.tagSetId);
     return work && tagSet ? `${work}-${tagSet}.edl.yml` : null;

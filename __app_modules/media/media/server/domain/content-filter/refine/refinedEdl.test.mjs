@@ -233,3 +233,13 @@ describe('refinedEdlNameOf: one refined file per film, for any cue source', () =
   });
 });
 
+describe('refinedEdlNameOf edge cases (final review 2026-11-30)', () => {
+  it('an empty source with both VidAngel ids is VidAngel, as buildRefinedEdl treats it', () => {
+    expect(refinedEdlNameOf({ source: '', sourceRef: { workId: 1, tagSetId: 2 } })).toBe('1-2.edl.yml');
+  });
+  it('an id must be one number or digit string, not a list', () => {
+    expect(refinedEdlNameOf({ source: 'videoskip', sourceRef: { skipFileId: [12] } })).toBeNull();
+    expect(refinedEdlNameOf({ source: 'vidangel', sourceRef: { workId: [1], tagSetId: 2 } })).toBeNull();
+  });
+});
+
