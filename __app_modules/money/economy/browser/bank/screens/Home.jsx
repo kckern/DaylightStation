@@ -90,6 +90,22 @@ export function verbHint(id, bank) {
   return '';
 }
 
+/**
+ * Column spans on a 6-column grid so a row of tiles never leaves a hole: up to
+ * 3 tiles share one row; 4 are 2 + 2; 5 are 3 + 2 with the last two widened.
+ */
+export function tileSpans(n) {
+  if (n <= 0) return [];
+  const perRow = n <= 3 ? n : n === 4 ? 2 : 3;
+  const spans = [];
+  for (let i = 0; i < n; i++) {
+    const rowStart = Math.floor(i / perRow) * perRow;
+    const inRow = Math.min(perRow, n - rowStart);
+    spans.push(6 / inRow);
+  }
+  return spans;
+}
+
 const VERB_ICONS = { give: IconGift, pools: IconUsersGroup, save: IconPigMoney, invest: IconChartLine, cashout: IconCash, remote: IconDeviceTv };
 
 /** What the cheapest game time costs, in words: "15 minutes costs 16 silver coins or 2 gold coins". */
@@ -135,6 +151,7 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
     return { id: g.id, device: g.device, min: msToMinutes(me?.remainingMs ?? g.remainingMs) };
   });
   const price = cheapestTime(bank);
+  const spans = tileSpans(verbs.length);
   const days = historyByDay((bank.history || []).slice(0, 20), now ?? Date.now());
 
   return (
@@ -159,11 +176,11 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
 
       {verbs.length > 0 && (
         <nav className="bank-tiles" aria-label="More">
-          {verbs.map((v) => {
+          {verbs.map((v, i) => {
             const Icon = VERB_ICONS[v.id];
             return (
-              <Button key={v.id} variant="plain" className="bank-tile" aria-label={v.label} onClick={() => onGo(v.id)}>
-                {Icon && <Icon className="bank-tile__icon" aria-hidden="true" stroke={1.75} />}
+              <Button key={v.id} variant="plain" className="bank-tile" data-verb={v.id} style={{ gridColumn: `span ${spans[i]}` }} aria-label={v.label} onClick={() => onGo(v.id)}>
+                {Icon && <span className="bank-tile__medal" aria-hidden="true"><Icon className="bank-tile__icon" stroke={1.9} /></span>}
                 <span className="bank-tile__name">{v.label}</span>
                 <span className="bank-tile__hint">{verbHint(v.id, bank)}</span>
               </Button>

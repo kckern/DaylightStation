@@ -51,3 +51,17 @@ describe('save wording', async () => {
     expect(backText('Sun, Dec 27', '50 gold coins', '2 gold coins')).toBe('On Sun, Dec 27 you get 50 gold coins back plus 2 gold coins more.');
   });
 });
+
+describe('home tile grid', async () => {
+  const { tileSpans } = await import('./screens/Home.jsx');
+  it('never leaves an empty slot: every row of tiles fills the 6-column grid', () => {
+    for (let n = 1; n <= 7; n++) {
+      const spans = tileSpans(n);
+      let row = 0;
+      for (const s of spans) { row += s; if (row > 6) throw new Error(`overflow at n=${n}`); if (row === 6) row = 0; }
+      expect(row).toBe(0);
+    }
+    expect(tileSpans(5)).toEqual([2, 2, 2, 3, 3]);
+    expect(tileSpans(4)).toEqual([3, 3, 3, 3]);
+  });
+});

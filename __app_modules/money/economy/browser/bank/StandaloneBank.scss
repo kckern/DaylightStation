@@ -1,7 +1,7 @@
 // The standalone page gives the Bank the whole viewport. The Bank paints its
-// own sky; this only keeps the page that colour while it loads.
+// own vault background; this only keeps the page that colour while it loads.
 .bank-standalone {
   height: 100vh;
   height: 100dvh;
-  background: #cfe9f7;
+  background: #14181e;
 }

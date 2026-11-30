@@ -1,39 +1,35 @@
-// Kid-facing Bank — TV-first (the garage display, a living-room TV, /app/bank).
+// Kid-facing Bank — TV-first, dark: a night vault inside the dark Fitness app.
 //
-// Its own place, not a dark dashboard: a sky page, white cards, navy ink, one
-// deep-blue colour for "do this", and money as the only other colour (silver
-// and gold coins as metal, gems purple). Everything is in em off one base size
-// taken from the screen height, so the same layout reads from across a room on
-// any TV. Type is Atkinson Hyperlegible Next (self-hosted by Media), built for
-// legibility at a distance. No all caps, no gradients, no translucency except
-// the scrim under a sheet.
-// Design: ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md (v2)
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url("/fonts/atkinson-hyperlegible-next/latin.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
+// The concept mockup was inspiration, not a template (owner ruling
+// 2026-11-29): its ideas — tangible coins, numbered steps, verb buttons —
+// expressed in the app's own dark language and font (Roboto Condensed). Surfaces
+// carry material instead of sitting flat: a faint banknote guilloché on the page,
+// a fine highlight trim on cards, a brass-ruled banknote frame on the game-time
+// card, coin medallions on the action tiles. Gold is the one "do this" colour;
+// money (silver and gold coins, purple gems) is the only other colour. Every size
+// is in em off one base from the screen height, so it reads from across a room.
+// Design: ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md (v3)
 
 .bank-app {
-  --bank-sky: #cfe9f7;        // the page
-  --bank-sky-deep: #b5dcf1;   // inset areas on the page
-  --bank-card: #ffffff;
-  --bank-card-soft: #f1f8fd;
-  --bank-ink: #0d2b45;        // text, the header band
-  --bank-mid: #3d5a75;        // secondary text: 7.3:1 on white, 5.7:1 on sky
-  --bank-line: #c4dcea;
-  --bank-action: #0e5c93;     // the one "do this" colour
-  --bank-action-hi: #0a4673;
-  --bank-focus: #ffb300;      // focus ring: reads on sky, white and navy
-  --bank-good: #1f8f4e;
-  --bank-bad: #b3261e;
-  --bank-silver: #dfe5ea; --bank-silver-edge: #8a97a4; --bank-silver-ink: #46525e;
-  --bank-gold: #ffd24a;   --bank-gold-edge: #b88400;   --bank-gold-ink: #6b4a00;
+  --bank-sky: #14181e;        // the page (a shade deeper than the Fitness frame)
+  --bank-sky-deep: #0d1015;   // insets: the number display, the progress track
+  --bank-card: #1d232c;
+  --bank-card-soft: #252d38;
+  --bank-ink: #eef2f6;        // text
+  --bank-mid: #a3b1c0;        // secondary text: 7.4:1 on cards
+  --bank-line: #313b48;
+  --bank-trim: #b88a2e;       // brass: header rule, banknote frame
+  --bank-action: #f2b631;     // the one "do this" colour: gold
+  --bank-action-hi: #ffc94d;
+  --bank-action-ink: #1d1503;
+  --bank-focus: #7cc4ff;      // focus ring: never confused with the gold action
+  --bank-good: #43c46b;
+  --bank-bad: #ff7b6e;
+  --bank-silver: #dfe5ea; --bank-silver-edge: #8a97a4; --bank-silver-ink: #3c4752;
+  --bank-gold: #ffd24a;   --bank-gold-edge: #b88400;   --bank-gold-ink: #5a3e00;
   --bank-gem: #ece6fb;    --bank-gem-edge: #7a5ad6;    --bank-gem-ink: #4b2fa8;
+  // Coin figures written on a dark surface (not on a coin face): light metals.
+  --bank-silver-text: #d5dce2; --bank-gold-text: #ffd24a; --bank-gem-text: #c3adff;
 
   position: relative;
   height: 100%;
@@ -44,10 +40,14 @@
   // One base size from the screen height: ~27px at 1080p, ~19 CSS px on the
   // garage kiosk (its 1.39 zoom makes that 27 device px).
   font-size: clamp(16px, 2.5vh, 44px);
-  font-family: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, sans-serif;
+  font-family: 'Roboto Condensed', var(--ds-font-family, sans-serif);
   line-height: 1.3;
   color: var(--bank-ink);
-  background: var(--bank-sky);
+  // Banknote guilloché: two faint rosettes of fine rings from opposite corners.
+  background-color: var(--bank-sky);
+  background-image:
+    repeating-radial-gradient(circle at 0 100%, rgba(242, 182, 49, 0.035) 0 0.06em, transparent 0.06em 0.7em),
+    repeating-radial-gradient(circle at 100% 0, rgba(124, 196, 255, 0.03) 0 0.06em, transparent 0.06em 0.7em);
   *, *::before, *::after { box-sizing: border-box; }
 
   // The shared touch button, in the bank's own terms (em, not px).
@@ -57,10 +57,10 @@
     font-size: 1em; font-weight: 700;
     border-radius: 0.6em;
     border: 0.09em solid var(--bank-line);
-    background: var(--bank-card); color: var(--bank-ink);
+    background: var(--bank-card-soft); color: var(--bank-ink);
     &:focus-visible { outline: 0.18em solid var(--bank-focus); outline-offset: 0.12em; }
   }
-  .ds-touch--primary { background: var(--bank-action); border-color: var(--bank-action); color: #fff; }
+  .ds-touch--primary { background: var(--bank-action); border-color: var(--bank-action); color: var(--bank-action-ink); }
   .ds-touch--primary:hover:not(:disabled) { background: var(--bank-action-hi); }
   .ds-touch--plain { background: transparent; border-color: transparent; }
   .ds-touch:disabled { opacity: 0.5; }
@@ -76,18 +76,19 @@
   align-items: center;
   gap: 0.8em;
   padding: 0.55em 1.2em;
-  background: var(--bank-ink);
-  color: #fff;
+  background: #0f1318;
+  border-bottom: 0.08em solid var(--bank-trim);
+  color: var(--bank-ink);
   &__name { flex: 1; margin: 0; font-size: 1.5em; font-weight: 700; }
   &__balances { display: flex; gap: 0.6em; align-items: center; }
-  .bank-done { min-width: 5.5em; background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.55); }
+  .bank-done { min-width: 5.5em; background: transparent; color: var(--bank-ink); border-color: var(--bank-line); }
 }
 
 .bank-banner {
   margin: 0;
   padding: 0.5em 1.2em;
-  background: #fff3cd;
-  color: #5c4400;
+  background: #3a2c08;
+  color: #ffe3a1;
   font-size: 0.95em;
 }
 
@@ -119,11 +120,11 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   vertical-align: middle;
-  &--silver .bank-amount__n { color: var(--bank-silver-ink); }
-  &--gold .bank-amount__n { color: var(--bank-gold-ink); }
-  &--gems .bank-amount__n { color: var(--bank-gem-ink); }
+  &--silver .bank-amount__n { color: var(--bank-silver-text); }
+  &--gold .bank-amount__n { color: var(--bank-gold-text); }
+  &--gems .bank-amount__n { color: var(--bank-gem-text); }
 }
-.ds-touch--primary .bank-amount__n { color: #fff; }
+.ds-touch--primary .bank-amount__n { color: var(--bank-action-ink); }
 
 // A coin you could pick up: metal face, a darker rim underneath, the figure and the word.
 .bank-coin-tile {
@@ -165,7 +166,7 @@
     padding: 0.6em 0.9em;
     border-radius: 1em;
     background: var(--bank-card);
-    border-color: var(--bank-card);
+    border-color: var(--bank-line);
     .ds-touch__label { display: flex; flex-direction: column; align-items: center; gap: 0.35em; font-size: 1.1em; }
   }
 }
@@ -210,22 +211,42 @@
 .bank-tiles {
   grid-area: tiles;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));   // spans from tileSpans(): no empty slot
   gap: 0.7em;
-  align-content: start;
+  align-content: stretch;
   .bank-tile {
+    --verb: #6fa8ff; --verb-hi: #b6d3ff; --verb-edge: #2f5f9e;
     height: 100%;
     min-height: 5em;
-    padding: 0.7em 0.8em;
+    padding: 0.7em 0.9em;
     border-radius: 0.9em;
-    background: var(--bank-card);
-    border: 0.09em solid var(--bank-card);
+    background-color: var(--bank-card);
+    // Fine engraving keyed to the tile's own colour, faint.
+    background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--verb) 7%, transparent) 0 0.06em, transparent 0.06em 0.55em);
+    border: 0.06em solid var(--bank-line);
+    box-shadow: inset 0 0.07em 0 rgba(255, 255, 255, 0.05);
     justify-content: flex-start;
-    .ds-touch__label { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 0.55em; align-items: center; text-align: left; width: 100%; }
+    .ds-touch__label { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 0.7em; align-items: center; text-align: left; width: 100%; }
+    &:hover:not(:disabled), &:focus-visible { border-color: var(--verb); }
   }
-  .bank-tile__icon { grid-row: 1 / span 2; width: 1.9em; height: 1.9em; color: var(--bank-action); }
-  .bank-tile__name { font-size: 1.05em; font-weight: 700; }
-  .bank-tile__hint { font-size: 0.78em; font-weight: 400; color: var(--bank-mid); line-height: 1.25; }
+  .bank-tile[data-verb='give']    { --verb: #ff8fab; --verb-hi: #ffd0dc; --verb-edge: #a83a59; }
+  .bank-tile[data-verb='pools']   { --verb: #3fd0c3; --verb-hi: #b4f1eb; --verb-edge: #1c7a72; }
+  .bank-tile[data-verb='save']    { --verb: #6fd17d; --verb-hi: #c7f0cd; --verb-edge: #2c7a37; }
+  .bank-tile[data-verb='invest']  { --verb: #6fa8ff; --verb-hi: #c3dbff; --verb-edge: #2f5f9e; }
+  .bank-tile[data-verb='cashout'] { --verb: #f2b631; --verb-hi: #ffe39a; --verb-edge: #9a6c00; }
+  .bank-tile[data-verb='remote']  { --verb: #b38cff; --verb-hi: #e0d1ff; --verb-edge: #6243b0; }
+  // The icon sits in a coin medallion: a struck face, a rim, the verb's colour.
+  .bank-tile__medal {
+    grid-row: 1 / span 2;
+    display: inline-grid; place-items: center;
+    width: 2.7em; height: 2.7em; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, var(--verb-hi), var(--verb) 62%);
+    border: 0.1em solid var(--verb-edge);
+    box-shadow: 0 0.1em 0 0 var(--verb-edge), inset 0 0 0 0.12em color-mix(in srgb, #fff 25%, transparent);
+  }
+  .bank-tile__icon { width: 1.6em; height: 1.6em; color: #14181e; }
+  .bank-tile__name { font-size: 1.15em; font-weight: 700; }
+  .bank-tile__hint { font-size: 0.82em; font-weight: 400; color: var(--bank-mid); line-height: 1.25; }
 }
 
 // History: day headings, then time · amount · what, as columns.
@@ -244,9 +265,9 @@
   &__time { color: var(--bank-mid); font-variant-numeric: tabular-nums; }
   &__amount { display: inline-flex; gap: 0.5em; font-weight: 700; font-variant-numeric: tabular-nums; }
   &__leg { display: inline-flex; align-items: center; gap: 0.25em; }
-  &__leg--silver { color: var(--bank-silver-ink); }
-  &__leg--gold { color: var(--bank-gold-ink); }
-  &__leg--gems { color: var(--bank-gem-ink); }
+  &__leg--silver { color: var(--bank-silver-text); }
+  &__leg--gold { color: var(--bank-gold-text); }
+  &__leg--gems { color: var(--bank-gem-text); }
   &__leg.is-out { color: var(--bank-mid); }
 }
 
@@ -301,6 +322,7 @@
 }
 // Why something can't happen: readable, never the faintest text on screen.
 .bank-why { margin: 0; font-size: 0.95em; color: var(--bank-mid); }
+.bank-why--banner { padding: 0.5em 0.9em; border-radius: 0.6em; background: #3a2c08; color: #ffe3a1; border: 0.06em solid #6b5214; }
 
 // Numbered steps (Give): one decision each, in order.
 .bank-step {
@@ -311,7 +333,7 @@
   &__n {
     display: inline-grid; place-items: center;
     width: 1.6em; height: 1.6em; border-radius: 50%;
-    background: var(--bank-action); color: #fff; font-size: 0.85em;
+    background: var(--bank-action); color: var(--bank-action-ink); font-weight: 700; font-size: 0.85em;
   }
   &__row { display: flex; align-items: center; gap: 1.6em; flex-wrap: wrap; }
 }
@@ -320,9 +342,9 @@
 // Pick-one choices: the picked one carries a heavy action-coloured ring.
 .bank-choices {
   display: flex; flex-wrap: wrap; gap: 0.6em;
-  .ds-touch { background: var(--bank-card-soft); border-color: var(--bank-line); }
+  .ds-touch { background: var(--bank-sky-deep); border-color: var(--bank-line); }
   .ds-touch[aria-checked='true'],
-  .ds-touch[aria-checked='true']:hover:not(:disabled) { background: var(--bank-card); border-color: var(--bank-action); box-shadow: 0 0 0 0.12em var(--bank-action); color: var(--bank-ink); }
+  .ds-touch[aria-checked='true']:hover:not(:disabled) { background: var(--bank-card-soft); border-color: var(--bank-action); box-shadow: 0 0 0 0.12em var(--bank-action); color: var(--bank-ink); }
   .ds-touch__label { display: inline-flex; align-items: center; gap: 0.4em; }
 }
 // A coin tile inside a choice is the whole button face.
@@ -341,8 +363,9 @@
     min-width: 3.6em;
     padding: 0.15em 0.5em;
     border-radius: 0.4em;
-    background: var(--bank-ink);
-    color: #fff;
+    background: var(--bank-sky-deep);
+    box-shadow: inset 0 0.08em 0.2em rgba(0, 0, 0, 0.6), 0 0 0 0.05em var(--bank-line);
+    color: var(--bank-action);
     font-size: 2.2em;
     font-weight: 700;
     text-align: center;
@@ -350,7 +373,7 @@
   }
   &__unit { font-size: 0.45em; font-weight: 400; }
   &__jumps { display: flex; gap: 0.5em; }
-  .bank-picker__jump { min-height: 1.9em; padding: 0.2em 0.8em; border-radius: 1em; background: var(--bank-card-soft); border-color: var(--bank-line); font-size: 0.9em; }
+  .bank-picker__jump { min-height: 1.9em; padding: 0.2em 0.8em; border-radius: 1em; background: var(--bank-sky-deep); border-color: var(--bank-line); font-size: 0.9em; }
 }
 
 // Buy: one row per package, prices on the right.
@@ -412,12 +435,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(13, 43, 69, 0.6);
+  background: rgba(5, 8, 12, 0.78);
   &__card {
     width: min(26em, 92%);
     padding: 1.2em;
     border-radius: 1.1em;
     background: var(--bank-card);
+    border: 0.06em solid var(--bank-line);
     text-align: center;
   }
   &__title { margin: 0 0 0.5em; font-size: 1.5em; }
@@ -456,3 +480,23 @@
   &__approvals li { display: flex; flex-direction: column; gap: 0.3em; padding: 0.3em 0; border-bottom: 0.05em solid var(--bank-line); }
 }
 .bank-parent__confirm { display: flex; flex-direction: column; gap: 0.25em; }
+
+// Material: cards are dark panels with a fine highlight trim, not flat rectangles.
+.bank-time-card, .bank-history, .bank-card, .bank-step, .bank-offers, .bank-door__face {
+  border: 0.06em solid var(--bank-line);
+  box-shadow: inset 0 0.07em 0 rgba(255, 255, 255, 0.05), 0 0.15em 0.4em rgba(0, 0, 0, 0.35);
+}
+// The game-time card is a banknote: fine engraving and an inner brass rule.
+.bank-time-card {
+  position: relative;
+  background-image: repeating-linear-gradient(135deg, rgba(242, 182, 49, 0.05) 0 0.06em, transparent 0.06em 0.55em);
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0.4em;
+    border: 0.06em solid color-mix(in srgb, var(--bank-trim) 60%, transparent);
+    border-radius: 0.7em;
+    pointer-events: none;
+  }
+  > * { position: relative; z-index: 1; }
+}

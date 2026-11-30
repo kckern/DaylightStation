@@ -320,13 +320,17 @@ The economy module's Bank (`browser/bank/`), registered by Fitness through
 (`BankIdentityProvider`) and a plain `roster` prop (`[{id, name}]`, mapped from
 the Fitness context there). The economy never imports Fitness or reads its state.
 
-**Look (TV-first, 2026-11-29 v2).** The Bank is its own place: a sky page, white
-cards, a navy header band, one deep-blue colour for the action, and money as the
-only other colour (silver and gold coins as metal tiles, gems purple). Every size
-is in em off one base taken from the screen height (~27 px at 1080p), so the same
-layout reads from across a room on the garage kiosk, a TV or `/app/bank`. Type is
-Atkinson Hyperlegible Next. One vocabulary on every screen: "silver coins", "gold
-coins", "gems" (`bankFormat.coinWord`). Primary buttons name the outcome ("Give 1
+**Look (TV-first, dark, 2026-11-29 v3).** A night vault inside the dark Fitness app,
+in its font (Roboto Condensed): a near-black page with a faint banknote guilloché,
+dark cards with a fine highlight trim, a brass rule under the header, the game-time
+card framed like a banknote (fine engraving, an inner brass rule), and each action
+tile's icon in a coin medallion of its own colour. Gold is the one "do this" colour;
+money is the only other (silver and gold coins as metal tiles, gems purple). Every size
+is in em off one base from the screen height (~27 px at 1080p), so the same layout
+reads from across a room on the garage kiosk, a TV or `/app/bank`. The action tiles
+sit on a 6-column grid sized by their count (`tileSpans`: 5 tiles are 3 + 2, the last
+two widened), so a row never has an empty slot. One vocabulary on every screen:
+"silver coins", "gold coins", "gems" (`bankFormat.coinWord`). Primary buttons name the outcome ("Give 1
 silver coin to Sam", "Save 5 gold coins", "Cash out 10 gold coins for $1.00").
 Amounts use one picker: a big number between round − and +, with ±10 chips.
 Design and the concept-mockup principles: `ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md`.
