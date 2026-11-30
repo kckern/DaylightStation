@@ -72,7 +72,8 @@ export function panWindow([from, to], by) {
 const SCRUB_MS = 100;
 const FOLLOW_MS = 250;
 const FOCUS = '__focus';
-const GRAB_PX = 12;
+// The reach of an edge for a press on the track; a press on a handle's own box always takes it.
+const GRAB_PX = 16;
 
 /**
  * `neighbours` (Fable design 2026-11-22, owner: two bleeps close together must both show and be
@@ -175,7 +176,13 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     if (!box?.width) return;
     const x = e.clientX - box.left;
     let best = null;
-    for (const part of parts.filter((q) => q.editable)) {
+    // A press on a handle grabs that handle wherever in its box it lands (2026-11-30: the out
+    // handle's box reaches 16 px past its edge, the reach was 12 px, so a press there seeked).
+    const hit = e.target?.closest?.('[data-edge]');
+    if (hit && parts.some((q) => q.editable && q.id === hit.getAttribute('data-part'))) {
+      best = { id: hit.getAttribute('data-part'), edge: Number(hit.getAttribute('data-edge')), d: 0 };
+    }
+    for (const part of best ? [] : parts.filter((q) => q.editable)) {
       for (const edge of [0, 1]) {
         const d = Math.abs(((part.span[edge] - win[0]) / width) * box.width - x);
         if (d <= GRAB_PX && (!best || d < best.d)) best = { id: part.id, edge, d };
@@ -296,7 +303,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const value = part.span[edge];
     const live = dragging && dragging.id === part.id && dragging.edge === edge;
     return (
-      <span key={`${part.id}:${edge}`} role="slider" tabIndex={disabled ? -1 : 0} aria-label={name} aria-orientation="horizontal" aria-disabled={disabled || undefined}
+      <span key={`${part.id}:${edge}`} data-part={part.id} data-edge={edge} role="slider" tabIndex={disabled ? -1 : 0} aria-label={name} aria-orientation="horizontal" aria-disabled={disabled || undefined}
         aria-valuemin={edge === 0 ? win[0] : round3(part.span[0] + (part.minGap ?? MIN_GAP))} aria-valuemax={edge === 0 ? round3(part.span[1] - (part.minGap ?? MIN_GAP)) : win[1]}
         aria-valuenow={value} aria-valuetext={fineTimecode(value)}
         title={`${name} ${fineTimecode(value)}: drag, or Tab to it and use ← → (Shift 0.5 s); Home or End sets it at the playhead`}

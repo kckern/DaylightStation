@@ -153,16 +153,11 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       return false;
     } finally { setPending(null); }
   };
-  // A row shows the padded span the filter hides; a hand fix sets the part's own edges inside the
-  // pads (`row.core`). Move those by however far an edge was dragged, so an edge left alone saves
-  // back exactly and a dragged one lands where it was dropped (2026-11-30: each save padded the
-  // span again, so trims snapped back and untouched edges crept out by the pad).
-  const toCore = (r, [a, b]) => (Array.isArray(r?.core) && Number.isFinite(r.core[0]) && Number.isFinite(r.core[1])
-    ? [Math.round((a + r.core[0] - r.in) * 1000) / 1000, Math.round((b + r.core[1] - r.out) * 1000) / 1000]
-    : [a, b]);
-  // A padded part is never narrower than its pads plus the strip's least gap: inside that the part
-  // itself would end before it starts (2026-11-30: a 30 ms word dragged under its 0.35 s of pads, refused).
-  const minGapOf = (r) => (Array.isArray(r?.core) ? Math.round(((r.core[0] - r.in) + (r.out - r.core[1]) + MIN_GAP) * 1000) / 1000 : MIN_GAP);
+  // A hand fix hides exactly the span on screen (owner, 2026-11-30: what you mark is what is
+  // hidden), so a save sends the shown span as it is and a part can be as short as MIN_GAP. The
+  // resolver never pads a hand-fixed cue, so the span lands where it was dropped.
+  const toCore = (_r, [a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000];
+  const minGapOf = () => MIN_GAP;
   const nudgeOf = (r, s) => { const [a, b] = toCore(r, s); return { in: a, out: b }; };
   const ruleFor = (r, body) => (isSceneRow(r)
     ? [[`${base}/scenes/${encodeURIComponent(r.peekId)}`, body, 'PUT']]
@@ -243,8 +238,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     if (t == null) { setNotice('Play the film first.'); return; }
     const v = Math.round(t * 1000) / 1000;
     const gap = minGapOf(row);
-    if (edge === 0 && v > span[1] - gap) { setNotice("The playhead is after this part's end: set the out point first (O)."); return; }
-    if (edge === 1 && v < span[0] + gap) { setNotice("The playhead is before this part's start: set the in point first (I)."); return; }
+    const refuse = (why) => { setNotice(why); logger.info('content_filter.review.mark_refused', { rk: ratingKey, rowId: row.id, edge: edge === 0 ? 'in' : 'out', at: v, span }); };
+    if (edge === 0 && v > span[1] - gap) { refuse("The playhead is at or after this part's end: move to before the out point, or set the out point first (O)."); return; }
+    if (edge === 1 && v < span[0] + gap) { refuse("The playhead is at or before this part's start: move past the in point, or set the in point first (I)."); return; }
     setNotice(null);
     setSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };

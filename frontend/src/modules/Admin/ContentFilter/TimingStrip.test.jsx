@@ -388,3 +388,16 @@ describe('moving a whole part (owner, 2026-11-30: the length is right, the place
   });
 });
 
+describe('grabbing a handle (owner, 2026-11-30: the out handle kept moving the playhead instead)', () => {
+  it('a press anywhere on the out handle grabs it, even 15 px past its edge, and never seeks', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    show({ initial: [100, 104] }); // window 94–110 over 400 px from x 100: the end edge is at x 350
+    fireEvent.pointerDown(end(), { clientX: 365, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(document.querySelector('.cf-strip__track'), { clientX: 390, pointerId: 1 }); // +1 s
+    fireEvent.pointerUp(document.querySelector('.cf-strip__track'), { clientX: 390, pointerId: 1 });
+    fireEvent.click(document.querySelector('.cf-strip__track'), { clientX: 390 });
+    expect(shown()).toBe('1:40.00–1:45.00, 5 s');
+    expect(seek.mock.calls.map((c) => c[0])).not.toContain(105.6);
+  });
+});
+

@@ -143,14 +143,13 @@ describe('RowEditor (the part card)', () => {
     expect(calls[0]).toEqual({ path: 'api/v1/content-filter/77/cues/w1', body: { nudge: { in: 70.1, out: 70.8 } }, method: 'PUT' });
     expect(onChanged).toHaveBeenCalled();
   });
-  it('a padded part saves its own edges: the untouched edge exactly, the dragged one moved by the drag', async () => {
-    // Shown 70.0–70.75 is the mute's pads (0.2 lead, 0.15 trail) around the part's own 70.2–70.6.
+  it('a hand fix hides exactly the span on screen: what you mark is what is hidden (owner, 2026-11-30)', async () => {
+    // Shown 70.0–70.75 is the mute's pads around the part's own 70.2–70.6; a hand fix is never padded.
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.5);
     show({ ...word, in: 70, out: 70.75, core: [70.2, 70.6] });
     fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
-    // the end was pulled in 0.25 s, so the part ends 0.25 s earlier; the start is not padded twice
-    expect(calls[0].body).toEqual({ nudge: { in: 70.2, out: 70.35 } });
+    expect(calls[0].body).toEqual({ nudge: { in: 70, out: 70.5 } });
   });
   it('Undo on a padded part puts back its own previous edges, not the padded span', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.1);
@@ -158,11 +157,11 @@ describe('RowEditor (the part card)', () => {
     const { rerender } = render(<MantineProvider><RowEditor ratingKey="77" row={hand} onChanged={() => {}} /></MantineProvider>);
     fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
-    expect(calls[0].body).toEqual({ nudge: { in: 70.3, out: 70.6 } });
-    rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...hand, in: 70.1, core: [70.3, 70.6] }} onChanged={() => {}} /></MantineProvider>);
+    expect(calls[0].body).toEqual({ nudge: { in: 70.1, out: 70.75 } });
+    rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...hand, in: 70.1, core: [70.1, 70.75] }} onChanged={() => {}} /></MantineProvider>);
     fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
     await waitFor(() => expect(calls).toHaveLength(2));
-    expect(calls[1].body).toEqual({ nudge: { in: 70.2, out: 70.6 } });
+    expect(calls[1].body).toEqual({ nudge: { in: 70, out: 70.75 } });
   });
   it('a save in flight greys the strip but the handles stay live, and the latest position is what saves', async () => {
     let release; hold = new Promise((r) => { release = r; });
@@ -182,13 +181,12 @@ describe('RowEditor (the part card)', () => {
     rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, in: 70.1, handFixed: true }} onChanged={() => {}} /></MantineProvider>);
     expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuetext')).toBe('1:10.90');
   });
-  it('a padded part stops at its pads: the start cannot pass the end less the pads', () => {
+  it('a part can be marked as short as 0.05 s: no padding floor (2026-11-30: an out point kept being refused at 0.4 s)', () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.7);
     show({ ...word, in: 70, out: 70.75, core: [70.2, 70.6] });
     fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
-    // pads 0.2 + 0.15 and the 0.05 least gap: the start can go no later than 70.75 - 0.4
-    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuenow')).toBe('70.35');
-    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuemax')).toBe('70.35');
+    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuenow')).toBe('70.7');
+    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuemax')).toBe('70.7');
   });
   it('dragging a neighbour too saves both timings together, with no Save press', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(71.4);

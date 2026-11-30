@@ -140,6 +140,9 @@ const WIDEN_DEFAULTS = {
  * for VidAngel second-approx points. Never returns a negative start.
  */
 function widenCue(eff, treatments) {
+  // A hand fix hides exactly what the parent marked: never padded (owner, 2026-11-30, as for hand
+  // parts: "what you mark is what is hidden"; the pads had put a 0.4 s floor under a mute's span).
+  if (eff.handFixed) { eff.coreIn = eff.in; eff.coreOut = eff.out; return eff; }
   const base = WIDEN_DEFAULTS[eff.effect];
   if (!base) return eff;
   const t = (treatments && treatments[eff.effect]) || {};

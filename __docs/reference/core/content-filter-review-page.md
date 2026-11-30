@@ -295,6 +295,14 @@ seeks the film there. While a handle has keyboard focus the station's `←` `→
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
 
+**A hand fix hides exactly what you mark (owner, 2026-11-30).** Once a part is hand-fixed it is never
+padded: the resolver skips `widenCue` for `handFixed` cues, the strip saves the span exactly as shown,
+and a part can be as short as 0.05 s (`MIN_GAP`). The padded-core conversion described next applied
+before this and is superseded: its pads had put a 0.4 s floor under a mute, so an out point kept being
+refused. An I / O press the strip refuses says why and logs `content_filter.review.mark_refused`. A
+press anywhere on a handle's 20 px box grabs that handle (the out handle's box reaches 16 px past its
+edge; a 12 px reach had sent those presses to seek), and a press on the track takes an edge within 16 px.
+
 **The strip shows the padded span; a save writes the part's own edges.** A row's `in`/`out` are what
 the filter hides, the effect's pads included (a mute: 0.2 s before, 0.15 s after). The row also
 carries `core: [in, out]`, the part's own edges inside those pads (rows version 5). A save, the draft

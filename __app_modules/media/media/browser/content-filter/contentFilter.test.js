@@ -1297,8 +1297,9 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
     const mine = ofCue(cues);
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ effect: 'blackout', firstPiece: true });
-    expect(mine[0].in).toBeLessThanOrEqual(3801.6);
-    expect(mine[0].out).toBeGreaterThanOrEqual(3840.2);
+    // A draft is a hand fix: unpadded since 2026-11-30, so its edges are the draft's (sync round-trip within 1 ms).
+    expect(mine[0].in).toBeLessThanOrEqual(3801.601);
+    expect(mine[0].out).toBeGreaterThanOrEqual(3840.199);
     expect(sameShape(cues)).toBeNull();
   });
 
