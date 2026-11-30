@@ -820,8 +820,10 @@ preview store and effect words, `browser/playback.mjs` for the Player). Two jobs
 ### Library and stages
 
 `GET /api/v1/content-filter/library?stage=&q=&view=` lists the films that have an EDL: every matched
-movie with VidAngel tags (`media/content-filter/plex-vidangel-map.yml`) plus every title with an
-override, kept only when a rough VidAngel EDL (`edl/<rk>.edl.yml`) or a refined one exists. Rough
+movie with VidAngel tags (`media/content-filter/plex-vidangel-map.yml`), every title with an
+override, and every EDL from another source (a converted VideoSkip or MCF file: no VidAngel work,
+so `map` never indexes it; listed by its key, its match decided by the live Plex film there like
+an override's; a VidAngel EDL the index left out as a duplicate stays out), kept only when a rough VidAngel EDL (`edl/<rk>.edl.yml`) or a refined one exists. Rough
 EDLs come from VidAngel and cannot be made here; the household only refines them, so a mapped
 film with no EDL yet is not listed (in no section, not counted, not found by search). It stays in
 the map, and its EDL comes from an export. Each listed film has a

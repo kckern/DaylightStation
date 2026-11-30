@@ -40,6 +40,12 @@ export class FilesystemContentFilterRepository extends IContentFilterRepository 
     return this.#readYaml(this.#mediaDir, `content-filter/edl/${ratingKey}.edl.yml`);
   }
 
+  /** Rating keys of every rough EDL (`edl/<rk>.edl.yml`; the parked ones in `_rekeyed/` excluded). */
+  async listEdls() {
+    const dir = buildContainedPath(this.#mediaDir, 'content-filter/edl');
+    return dir ? listFiles(dir).map((n) => /^(\d+)\.edl\.yml$/.exec(n)?.[1]).filter(Boolean) : [];
+  }
+
   async getParkedEdl(ratingKey) {
     if (!/^\d+$/.test(String(ratingKey ?? ''))) return null;
     return this.#readYaml(this.#mediaDir, `content-filter/edl/_rekeyed/${ratingKey}.edl.yml`);

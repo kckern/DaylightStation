@@ -64,6 +64,9 @@ export class IContentFilterRepository {
     throw new Error('IContentFilterRepository.getOverride not implemented');
   }
 
+  /** Rating keys of every rough EDL file (any source). Optional: a library without it lists indexed films only. */
+  async listEdls() { return []; }
+
   /** Rating keys of every title with an override. */
   async listOverrides() {
     throw new Error('IContentFilterRepository.listOverrides not implemented');

@@ -195,8 +195,9 @@ describe('ContentFilterLibrary', () => {
       getLibrarySections: vi.fn(async () => ({ MediaContainer: { Directory: [{ key: '1', type: 'movie' }] } })),
       getContainer: vi.fn(async () => ({ MediaContainer: { Metadata: items } })),
     });
-    const build = ({ map, unmatched = {}, edls, items, overrides = [], parked = {} }) => {
+    const build = ({ map, unmatched = {}, edls, items, overrides = [], parked = {}, edlKeys = null }) => {
       const repo = {
+        ...(edlKeys ? { listEdls: vi.fn(async () => edlKeys) } : {}),
         getParkedEdl: vi.fn(async (rk) => parked[rk] || null),
         getMatchIndex: vi.fn(async () => ({ map, unmatched })),
         listOverrides: vi.fn(async () => overrides),
@@ -267,6 +268,23 @@ describe('ContentFilterLibrary', () => {
         items: [{ ratingKey: '2', title: 'Casino Royale', year: 1954 }] });
       expect(await lib.matchOf('2')).toMatchObject({ match: 'unmatched', title: 'Casino Royale', year: 2006, unmatched: { text: 'Plex has the 1954 film' } });
       expect(await lib.matchOf('404')).toMatchObject({ match: 'unmatched', unmatched: { reason: 'not-in-plex' } });
+    });
+    it('an EDL from another source (no VidAngel work) is listed and searchable by its own title; a VidAngel EDL the index left out is not', async () => {
+      const videoskip = { title: 'Home Alone', year: 1990, runtimeUnalteredSec: 6174, source: 'videoskip', sourceRef: { skipFileId: 362 } };
+      const lib = build({ map: { 'plex:1': m('Back to the Future', 11) },
+        edls: { 1: e('Back to the Future', 1985, 11), 2: e('Back to the Future', 1985, 11), 7: videoskip, 8: { title: 'Wrong', year: 1990, runtimeUnalteredSec: 6000, sourceRef: {} } },
+        edlKeys: ['1', '2', '7', '8'],
+        items: [{ ratingKey: '1', title: 'Back to the Future', year: 1985 }, { ratingKey: '7', title: 'Home Alone', year: 1990, duration: 6180 * 1000 }, { ratingKey: '8', title: 'Wrong', year: 1954 }] });
+      const { films, meta } = await lib.list({});
+      const by = Object.fromEntries(films.map((f) => [f.ratingKey, f]));
+      expect(Object.keys(by).sort()).toEqual(['1', '7', '8']);
+      expect(by['7']).toMatchObject({ title: 'Home Alone', year: 1990, stage: 'rough', match: 'verified', linked: true });
+      expect(by['7'].thumb).toMatch(/metadata\/7\/thumb/);
+      // Its key still has to be the film: another year's film is not matched.
+      expect(by['8']).toMatchObject({ match: 'unmatched', unmatched: { reason: 'year-mismatch' } });
+      expect(meta).toMatchObject({ total: 3, verified: 2 });
+      expect((await lib.list({ q: 'home alone' })).films.map((f) => f.ratingKey)).toEqual(['7']);
+      expect((await lib.matchOf('7')).match).toBe('verified');
     });
     it('a search lists both sections; each film carries its match', async () => {
       const lib = build({ map: { 'plex:1': m('Robin Hood', 11), 'plex:2': m('Robin Hood', 12) },

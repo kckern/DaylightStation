@@ -1,6 +1,7 @@
 /**
  * The Admin library (spec "Build it"): every matched movie with VidAngel tags, plus every title
- * with a household override, that HAS an EDL (rough VidAngel export or refined; a mapped film with
+ * with a household override, plus every EDL from another source (no VidAngel work, so never in the
+ * match index), that HAS an EDL (rough VidAngel export or refined; a mapped film with
  * none yet is not listed), each with its stage, its reviewed count and the rail's counts
  * (`rail: { toRefine, toCheck, redo }`). Per-film facts are cached in memory and
  * invalidated when a run settles, an audit lands or the film is written. Plex is asked only which
@@ -65,6 +66,16 @@ export class ContentFilterLibrary {
       if (/^\d+$/.test(rk) && !out.has(rk)) out.set(rk, { kind: 'unmatched', title: u?.title ?? null, reason: u?.reason ?? 'not-in-plex', plexYears: u?.plexYears || [] });
     }
     for (const rk of await this.#repo.listOverrides()) if (!out.has(String(rk))) out.set(String(rk), { kind: 'override', title: null });
+    // An EDL from another source (VideoSkip, MCF ...) has no VidAngel work, so `map` never indexes
+    // it: list it by its key and let the live Plex film decide its match. A VidAngel EDL the index
+    // left out (a duplicate of a work it holds at another key) stays out: `map` owns those.
+    if (typeof this.#repo.listEdls === 'function') {
+      for (const rk of await this.#repo.listEdls()) {
+        if (out.has(String(rk))) continue;
+        const edl = await this.#repo.getEdl(rk);
+        if (edl && edl.sourceRef?.workId == null) out.set(String(rk), { kind: 'edl', title: null });
+      }
+    }
     this.#index = out;
     this.#workAt = workAt;
     this.#indexAt = this.#now();
