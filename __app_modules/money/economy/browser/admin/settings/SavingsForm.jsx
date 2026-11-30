@@ -45,6 +45,7 @@ function Asset({ a, setA, path, ctx }) {
     <Row>
       <TextF label="Name" {...b('name')} />
       <TextF label="Blurb" multiline {...b('blurb')} />
+      <TextF label="Group" placeholder="heading on the Invest screen" {...b('group')} />
       <SelF label="Price source" data={Object.keys(ctx.price_sources || {})} {...b('source')} />
       <SelF label="Currency" data={Object.keys(ctx.currencies || {})} {...b('currency')} />
       <SelF label="Trades" data={[{ value: 'market', label: 'Market hours only' }]} placeholder="any time" {...b('hours')} />

@@ -32,6 +32,18 @@ function AssetBuy({ asset, bank, person, confirm }) {
   );
 }
 
+/** Assets in config order, gathered under their `group` (ungrouped first). */
+export function groupAssets(assets) {
+  const groups = [];
+  for (const a of assets) {
+    const name = a.group || null;
+    let g = groups.find((x) => x.name === name);
+    if (!g) { g = { name, assets: [] }; if (name === null) groups.unshift(g); else groups.push(g); }
+    g.assets.push(a);
+  }
+  return groups;
+}
+
 export default function Invest({ bank, person, confirm, onBack }) {
   const positions = bank.positions || [];
   const assets = bank.assets || [];
@@ -72,11 +84,14 @@ export default function Invest({ bank, person, confirm, onBack }) {
       <h3 className="bank-ask">Buy</h3>
       {/* Said once for the screen, not in grey italics on every card. */}
       {assets.some((a) => a.stale) && <p className="bank-why" role="status">Prices are not up to date right now, so buying waits until they are.</p>}
-      {assets.length === 0 ? <Empty>Nothing to invest in right now.</Empty> : (
-        <div className="bank-cards">
-          {assets.map((a) => <AssetBuy key={a.id} asset={a} bank={bank} person={person} confirm={confirm} />)}
-        </div>
-      )}
+      {assets.length === 0 ? <Empty>Nothing to invest in right now.</Empty> : groupAssets(assets).map((g) => (
+        <section key={g.name || '_'} className="bank-asset-group" data-testid={`asset-group-${g.name || 'none'}`}>
+          {g.name && <h4 className="bank-asset-group__title">{g.name}</h4>}
+          <div className="bank-cards">
+            {g.assets.map((a) => <AssetBuy key={a.id} asset={a} bank={bank} person={person} confirm={confirm} />)}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

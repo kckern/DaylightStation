@@ -305,6 +305,9 @@ person (others join with their own finger).
 - **Investments** (`assets`, `investing`): long only, real gains and losses
   against `house:interest`, `max_percent_of_balance`, `max_per_asset`,
   `min_hold`, fresh quote required; a formula source makes a fund.
+  Each asset is `{ name, blurb, group, source, currency, hours }`. `group` is
+  the heading it sits under on the Bank's Invest screen (groups in config order,
+  ungrouped assets first); it also appears as a field on the Admin Savings form.
 
 ## The Bank (Fitness app, `fitness:bank`)
 
