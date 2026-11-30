@@ -54,7 +54,7 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
   const state = identity?.unlockState;
   return (
     <div className="bank-door">
-      <CoinIcon metal="gold" size="5rem" />
+      <CoinIcon metal="gold" size="4.5em" />
       {/* No reader (a grown-up's browser): faces are the way in. */}
       <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Touch the reader to open your bank' : 'Tap your face to open your bank'}</h1>
       {state === 'denied' && <p className="bank-door__note" role="status">The reader does not know that finger. Try another one.</p>}

@@ -411,8 +411,13 @@ RetroArch is installed, when its build packs game cores (`gameCores:` in the dev
 or when it has a `game:` action. The tab lists the household's game library
 (`GET /api/v1/emulator/library`) on the systems RetroArch here has a core for (nes, snes,
 genesis, gb, gbc, gba; others, such as n64 or gamegear, are left out), grouped by system, as
-tiles of box art (at least 76 dp each: four across a phone, eight on the tablet in
-landscape; the art is fitted whole, never cropped). Under the art is the title; the corner of the art shows + (on offer), › (on this device) or ✓
+tiles of box art (at least 76 dp each: four across a phone, eight on the tablet; the art is
+fitted whole, never cropped). A system with a full row of games keeps rows of its own, in the
+library's order; the smaller ones come last and share rows (shell-kit `SystemShelf`, packed by
+`ShelfMath`): each box shape (tall, square, wide) is packed on its own, largest first, then rows
+of different shapes are merged where they fit, so a system with one game does not take a whole
+row. Each keeps its heading over its own columns (two lines when needed), and a thin line parts
+the systems of a shared row. The packing follows the window, so a rotated tablet repacks. Under the art is the title; the corner of the art shows + (on offer), › (on this device) or ✓
 (on the home screen), and a line appears only while a download runs or after one fails. The `game:` lines of the device's
 settings are listed in their system too.
 

@@ -93,10 +93,17 @@ describe('BankApp door and home', () => {
     api.bank.mockResolvedValue({ ok: true, value: { ...makeBank(), statement: { since: '2026-11-22T00:00:00Z', lines: ['Earned: 30 silver', 'Spent: 10 silver'] } } });
     api.printStatement.mockResolvedValue({ ok: true, value: { printed: true } });
     await openByFinger();
-    expect(screen.getByText('Earned: 30 silver')).toBeInTheDocument();
+    expect(screen.getByText(/Earned: 30 silver/)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Print my week'));
     await screen.findByText('Your week is printing.');
     expect(api.printStatement).toHaveBeenCalledWith('kid1');
+  });
+
+  it('this week shows earnings as coin tiles and still says what was spent', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: { ...makeBank(), statement: { since: '2026-11-22T00:00:00Z', rows: { earned: { silver: 30 } }, lines: ['Earned: 30 silver', 'Spent: 10 silver'] } } });
+    await openByFinger();
+    expect(screen.getByText(/This week you earned/)).toBeInTheDocument();
+    expect(screen.getByText('Spent: 10 silver')).toBeInTheDocument();
   });
 
   it('opens the bank of whoever touches the reader, with whole-coin balances', async () => {
@@ -151,7 +158,7 @@ describe('BankApp door and home', () => {
 describe('BankApp buying', () => {
   it('prices round up, a refused package shows its reason, and a buy waits for the finger', async () => {
     await openByFinger();
-    fireEvent.click(screen.getByRole('button', { name: 'Buy time' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buy game time' }));
     const card = screen.getByTestId('offer-gt-15');
     expect(card).toHaveTextContent('15 minutes');
     const goldBtn = screen.getByRole('button', { name: 'Buy with 2 Gold' });
@@ -176,7 +183,7 @@ describe('BankApp buying', () => {
   it("shows the server's words when the intent is refused", async () => {
     api.openIntent.mockResolvedValue({ ok: false, code: 'UNAFFORDABLE', message: 'You need 3 more gold.' });
     await openByFinger();
-    fireEvent.click(screen.getByRole('button', { name: 'Buy time' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buy game time' }));
     fireEvent.click(screen.getByRole('button', { name: 'Buy with 20 Silver' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, buy it' }));
     expect(await screen.findByTestId('bank-failed')).toHaveTextContent('You need 3 more gold.');
@@ -184,7 +191,7 @@ describe('BankApp buying', () => {
 
   it('shows a failed intent message', async () => {
     await openByFinger();
-    fireEvent.click(screen.getByRole('button', { name: 'Buy time' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buy game time' }));
     fireEvent.click(screen.getByRole('button', { name: 'Buy with 20 Silver' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, buy it' }));
     await screen.findByTestId('bank-waiting');
@@ -223,6 +230,15 @@ describe('BankApp other actions', () => {
     expect(done).toHaveTextContent('starts counting when the game opens on that screen');
   });
 
+  it('Give offers only the currencies the household lets a child give', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: makeBank({ features: { transfers: true, transferCurrencies: ['silver', 'gold'] } }) });
+    api.previewTransfer.mockResolvedValue({ ok: true, value: { outcome: 'allow', message: 'ok' } });
+    await openByFinger({ config: { people: [{ id: 'kid1', name: 'Kid One' }, { id: 'kid2', name: 'Kid Two' }] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Give' }));
+    expect(await screen.findByRole('radio', { name: 'silver coins' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'gems' })).toBeNull();
+  });
+
   it('a gift needs two fingers and says whose turn it is', async () => {
     api.bank.mockResolvedValue({ ok: true, value: makeBank({ features: { transfers: true } }) });
     api.previewTransfer.mockResolvedValue({ ok: true, value: { outcome: 'allow', message: 'Kid Two gets 1 silver.' } });
@@ -234,10 +250,9 @@ describe('BankApp other actions', () => {
     expect(await screen.findByText('Kid Two gets 1 silver.')).toBeInTheDocument();
     expect(api.previewTransfer).toHaveBeenCalledWith({ from: 'kid1', to: 'kid2', currency: 'silver', amount: 1 });
     fireEvent.click(screen.getByRole('button', { name: 'Amount plus' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Thank you!' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Give$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Give 2 silver coins to Kid Two' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, give it' }));
-    await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'transfer', details: { to: 'kid2', currency: 'silver', amount: 2, note: 'Thank you!' } }));
+    await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'transfer', details: { to: 'kid2', currency: 'silver', amount: 2 } }));
     expect(await screen.findByTestId('bank-waiting')).toHaveTextContent('Kid One, touch the reader to confirm');
     await act(async () => { update({ id: 'i3', state: 'open', parties: ['kid1', 'kid2'], confirmed: ['kid1'] }); });
     expect(screen.getByTestId('bank-waiting')).toHaveTextContent('Now Kid Two, touch the reader');
@@ -249,7 +264,7 @@ describe('BankApp other actions', () => {
     await openByFinger({ config: { people: ['kid1', 'kid2'] } });
     fireEvent.click(screen.getByRole('button', { name: 'Give' }));
     expect(await screen.findByText('Gifts are capped at 20 a week.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Give$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Give \d+ silver coins? to / })).toBeDisabled();
   });
 
   it('cash out previews dollars and prints on confirm', async () => {
@@ -260,7 +275,7 @@ describe('BankApp other actions', () => {
     expect(await screen.findByText('That is $0.25.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Coins to cash out plus' }));
     expect(await screen.findByText('That is $0.50.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Cash out$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cash out \d+ gold coins? for \$/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, print it' }));
     await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'cash-out', details: { coins: 2 } }));
   });
@@ -270,9 +285,9 @@ describe('BankApp other actions', () => {
     api.previewDeposit.mockResolvedValue({ ok: true, value: { interestAtMaturity: 1.4, maturesAt: '2026-12-26T12:00:00Z' } });
     await openByFinger();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText(/you get 5 back plus 1 more/)).toBeInTheDocument();
+    expect(await screen.findByText(/you get 5 gold coins back plus 1 gold coin more/)).toBeInTheDocument();
     expect(api.previewDeposit).toHaveBeenCalledWith('kid1', 'save-4w', 5);
-    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Save \d+ gold coins?$/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, save them' }));
     await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'deposit', details: { offerId: 'save-4w', amount: 5 } }));
   });

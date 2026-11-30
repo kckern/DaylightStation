@@ -1,14 +1,16 @@
 /**
- * One child's bank: game time left with Buy time (what most visits are for),
- * a plain list of the other things the household has switched on
- * (features.*), this week, and the last few lines of history in words.
- * Balances live in the header (BankApp), beside the child's name.
+ * One child's bank, laid out for a TV across the garage: game time with its
+ * price and Buy time (what most visits are for), the other things the
+ * household has switched on as picture tiles (features.*), this week as coin
+ * chips, and the history grouped by day with times. Balances live in the
+ * header (BankApp), beside the child's name.
  */
 import { useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import { marketApi } from '../../market/marketApi.js';
-import { CurrencyIcon, Empty, Face } from '../components.jsx';
-import { wholeCoins, minutesText, msToMinutes } from '../bankFormat.js';
+import { IconGift, IconPigMoney, IconUsersGroup, IconChartLine, IconCash, IconDeviceTv, IconPrinter } from '@tabler/icons-react';
+import { CoinTile, CurrencyIcon, Empty, Face } from '../components.jsx';
+import { amountText, coinWord, currencyList, minutesText, msToMinutes, priceCoins, wholeCoins } from '../bankFormat.js';
 
 export const TABS = [
   { id: 'give', label: 'Give', feature: 'transfers' },
@@ -72,22 +74,73 @@ function Games({ bank, confirm, screenLabel }) {
   );
 }
 
-/**
- * What each verb is for, in one line, from what the child already has there.
- * A plain list (the Nook Stop menu) instead of a row of equal buttons.
- */
+/** What each verb is for, in one line, from what the child already has there. */
 export function verbHint(id, bank) {
   const n = (list) => (Array.isArray(list) ? list.length : 0);
-  if (id === 'give') return 'Send coins to someone';
-  if (id === 'pools') return n(bank.pools) ? `${n(bank.pools)} ${n(bank.pools) === 1 ? 'pool' : 'pools'} going` : 'Save up together for something';
-  if (id === 'save') return n(bank.deposits) ? `${n(bank.deposits)} ${n(bank.deposits) === 1 ? 'saving' : 'savings'} growing` : 'Put gold away and get more back';
-  if (id === 'invest') return n(bank.positions) ? `You own ${n(bank.positions)}` : 'Own a tiny piece of big companies';
-  if (id === 'cashout') return 'Turn gold into real money';
+  if (id === 'give') {
+    const allowed = bank.features?.transferCurrencies;
+    const words = (Array.isArray(allowed) && allowed.length ? allowed : ['silver', 'gold']).map((c) => coinWord(bank, c));
+    return `Send ${words.join(' or ')} to someone`;
+  }
+  if (id === 'pools') return n(bank.pools) ? `${n(bank.pools)} ${n(bank.pools) === 1 ? 'pool' : 'pools'} going` : 'Save up with others for one thing';
+  if (id === 'save') return n(bank.deposits) ? `${n(bank.deposits)} ${n(bank.deposits) === 1 ? 'saving' : 'savings'} growing` : 'Lock gold coins away, get extra back';
+  if (id === 'invest') return n(bank.positions) ? `You own ${n(bank.positions)}` : 'Own a tiny piece of real companies';
+  if (id === 'cashout') return 'Trade gold coins for real dollars';
   if (id === 'remote') return 'Use your game time on a TV';
   return '';
 }
 
-export default function Home({ bank, onGo, screenLabel, confirm, canRemote = false }) {
+/**
+ * Column spans on a 6-column grid so a row of tiles never leaves a hole: up to
+ * 3 tiles share one row; 4 are 2 + 2; 5 are 3 + 2 with the last two widened.
+ */
+export function tileSpans(n) {
+  if (n <= 0) return [];
+  const perRow = n <= 3 ? n : n === 4 ? 2 : 3;
+  const spans = [];
+  for (let i = 0; i < n; i++) {
+    const rowStart = Math.floor(i / perRow) * perRow;
+    const inRow = Math.min(perRow, n - rowStart);
+    spans.push(6 / inRow);
+  }
+  return spans;
+}
+
+const VERB_ICONS = { give: IconGift, pools: IconUsersGroup, save: IconPigMoney, invest: IconChartLine, cashout: IconCash, remote: IconDeviceTv };
+
+/** What the cheapest game time costs, in words: "15 minutes costs 16 silver coins or 2 gold coins". */
+export function cheapestTime(bank) {
+  const offers = (bank.catalogue || []).filter((o) => o.kind === 'metered' && Number.isFinite(o.units?.minutes) && (o.quotes || []).length);
+  if (!offers.length) return null;
+  const o = offers.reduce((a, b) => (a.units.minutes <= b.units.minutes ? a : b));
+  const prices = o.quotes.map((q) => amountText(bank, q.currency, priceCoins(q.amount)));
+  return `${minutesText(o.units.minutes)} costs ${prices.join(' or ')}`;
+}
+
+const DAY_MS = 86400000;
+/** "Today", "Yesterday", or "Thursday, Nov 27" for a history day. */
+export function dayLabel(iso, now = Date.now()) {
+  const d = new Date(iso); const t = new Date(now);
+  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOf(t) - startOf(d)) / DAY_MS);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+}
+const timeText = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+/** History lines grouped by the day they happened, newest first. */
+export function historyByDay(history, now = Date.now()) {
+  const groups = [];
+  for (const h of history || []) {
+    const label = Number.isFinite(Date.parse(h.at)) ? dayLabel(h.at, now) : 'Earlier';
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(h); else groups.push({ label, items: [h] });
+  }
+  return groups;
+}
+
+export default function Home({ bank, onGo, screenLabel, confirm, canRemote = false, now = null }) {
   const metered = Object.entries(bank.products || {}).filter(([, p]) => p?.kind === 'metered');
   const verbs = [
     ...(canRemote ? [{ id: 'remote', label: 'Play on another screen' }] : []),
@@ -97,53 +150,64 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
     const me = (g.participants || []).find((p) => p.person === bank.person);
     return { id: g.id, device: g.device, min: msToMinutes(me?.remainingMs ?? g.remainingMs) };
   });
-  const history = (bank.history || []).slice(0, 8);
+  const price = cheapestTime(bank);
+  const spans = tileSpans(verbs.length);
+  const days = historyByDay((bank.history || []).slice(0, 20), now ?? Date.now());
 
   return (
     <div className="bank-home">
-      <section className="bank-time-hero" aria-label="Game time">
+      <section className="bank-time-card" aria-label="Game time">
         {metered.map(([id, p]) => (
-          <div key={id} className="bank-time-hero__figure" data-testid={`time-${id}`}>
-            <span className="bank-time-hero__label">{p.label || 'Game time'} left</span>
-            <span className="bank-time-hero__n">{minutesText(p.available)}</span>
+          <div key={id} className="bank-time-card__figure" data-testid={`time-${id}`}>
+            <span className="bank-time-card__label">{p.label || 'Game time'} left</span>
+            <span className="bank-time-card__n">{minutesText(p.available)}</span>
           </div>
         ))}
+        {price && <p className="bank-time-card__price">{price}</p>}
         {playing.map((g) => (
-          <p key={g.id} className="bank-time-hero__playing">Playing on {screenLabel(g.device)}: {minutesText(g.min)} left</p>
+          <p key={g.id} className="bank-time-card__playing">Playing on {screenLabel(g.device)}: {minutesText(g.min)} left</p>
         ))}
         {(bank.approvalsWaiting || []).length > 0 && (
           <p className="bank-note">Waiting for a grown-up to say yes: {bank.approvalsWaiting.length}</p>
         )}
-        <Button variant="primary" className="bank-primary" onClick={() => onGo('buy')}>Buy time</Button>
+        <Button variant="primary" className="bank-primary" onClick={() => onGo('buy')}>Buy game time</Button>
         <Games bank={bank} confirm={confirm} screenLabel={screenLabel} />
       </section>
 
       {verbs.length > 0 && (
-        <nav className="bank-verbs" aria-label="More">
-          {verbs.map((v) => (
-            <Button key={v.id} variant="plain" className="bank-verb" aria-label={v.label} onClick={() => onGo(v.id)}>
-              <span className="bank-verb__name">{v.label}</span>
-              <span className="bank-verb__hint">{verbHint(v.id, bank)}</span>
-            </Button>
-          ))}
+        <nav className="bank-tiles" aria-label="More">
+          {verbs.map((v, i) => {
+            const Icon = VERB_ICONS[v.id];
+            return (
+              <Button key={v.id} variant="plain" className="bank-tile" data-verb={v.id} style={{ gridColumn: `span ${spans[i]}` }} aria-label={v.label} onClick={() => onGo(v.id)}>
+                {Icon && <span className="bank-tile__medal" aria-hidden="true"><Icon className="bank-tile__icon" stroke={1.9} /></span>}
+                <span className="bank-tile__name">{v.label}</span>
+                <span className="bank-tile__hint">{verbHint(v.id, bank)}</span>
+              </Button>
+            );
+          })}
         </nav>
       )}
 
-      <div className="bank-ledger">
-        <WeekStatement person={bank.person} statement={bank.statement} />
-        <section className="bank-history" aria-label="What happened">
+      <section className="bank-history" aria-label="What happened">
+        <div className="bank-history__head">
           <h3>What happened</h3>
-          {history.length === 0
-            ? <Empty>Nothing yet.</Empty>
-            : (
+          <WeekStatement bank={bank} />
+        </div>
+        {days.length === 0
+          ? <Empty>Nothing yet.</Empty>
+          : days.map((d) => (
+            <div key={d.label} className="bank-history__day">
+              <h4 className="bank-history__date">{d.label}</h4>
               <ul>
-                {history.map((h) => (
+                {d.items.map((h) => (
                   <li key={h.id}>
+                    <span className="bank-history__time">{Number.isFinite(Date.parse(h.at)) ? timeText(h.at) : ''}</span>
                     <span className="bank-history__amount">
-                      {Object.entries(h.amounts || {}).map(([c, d]) => (
-                        <span key={c} className={`bank-history__leg bank-amount--${c}${d < 0 ? ' is-out' : ''}`}>
-                          <CurrencyIcon currency={c} size="1.1em" label={c} />
-                          <span className="bank-amount__n">{d < 0 ? '\u2212' : '+'}{signedWhole(d)}</span>
+                      {Object.entries(h.amounts || {}).map(([c, delta]) => (
+                        <span key={c} className={`bank-history__leg bank-history__leg--${c}${delta < 0 ? ' is-out' : ''}`}>
+                          <CurrencyIcon currency={c} size="1.1em" label={coinWord(bank, c)} />
+                          {delta < 0 ? '\u2212' : '+'}{signedWhole(delta)}
                         </span>
                       ))}
                     </span>
@@ -151,9 +215,9 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
                   </li>
                 ))}
               </ul>
-            )}
-        </section>
-      </div>
+            </div>
+          ))}
+      </section>
     </div>
   );
 }
@@ -164,22 +228,43 @@ function signedWhole(d) {
   return w === 0 && Math.abs(d) > 0 ? '<1' : w;
 }
 
-/** This week in plain words, with a "print my week" slip. */
-function WeekStatement({ person, statement }) {
+/** This week, from the statement's figures: "This week you earned [41 silver coins] [4 gems]", and a print button. */
+function WeekStatement({ bank }) {
   const [note, setNote] = useState(null);
-  const lines = statement?.lines || [];
+  const statement = bank.statement;
   if (!statement) return null;
+  const earned = Object.entries(statement.rows?.earned || {}).filter(([, v]) => wholeCoins(v) > 0);
+  const lines = statement.lines || [];
+  // The earned figures show as coin tiles; every other line (spent, gave away,
+  // put away, interest…) still reads in words after them.
+  const otherLines = lines.filter((l) => !/^Earned\b/.test(l));
   const print = async () => {
     setNote('Printing…');
-    const r = await marketApi.printStatement(person);
+    const r = await marketApi.printStatement(bank.person);
     setNote(r.ok ? 'Your week is printing.' : r.message);
   };
   return (
-    <section className="bank-week" aria-label="This week">
-      <h3>This week</h3>
-      {lines.length === 0 ? <Empty>Nothing moved this week yet.</Empty> : lines.map((l) => <p key={l} className="bank-week__line">{l}</p>)}
-      {lines.length > 0 && <Button variant="plain" className="bank-link" onClick={print}>Print my week</Button>}
+    <div className="bank-week" aria-label="This week">
+      {earned.length > 0
+        ? (
+          <>
+          <p className="bank-week__line">
+            This week you earned
+            {currencyList(bank).filter((c) => earned.some(([k]) => k === c)).map((c) => {
+              const n = wholeCoins(statement.rows.earned[c]);
+              return <CoinTile key={c} currency={c} n={n} word={coinWord(bank, c, n)} size="sm" />;
+            })}
+          </p>
+          {otherLines.map((l) => <p key={l} className="bank-week__line">{l}</p>)}
+          </>
+        )
+        : <p className="bank-week__line">{lines.length ? lines.join('. ') : 'Nothing moved this week yet.'}</p>}
+      {lines.length > 0 && (
+        <Button variant="plain" className="bank-link" onClick={print}>
+          <IconPrinter aria-hidden="true" stroke={1.75} /> Print my week
+        </Button>
+      )}
       {note && <p className="bank-week__note" role="status">{note}</p>}
-    </section>
+    </div>
   );
 }

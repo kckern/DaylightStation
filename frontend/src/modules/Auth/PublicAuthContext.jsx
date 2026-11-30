@@ -5,8 +5,9 @@ import { useRefreshableRead } from '../../lib/hooks/useRefreshableRead.js';
 
 export const PublicAuthContext = createContext(null);
 
-/** Own the public context read used by both app startup and the sign-in form. */
-export function SetupCheck({ children }) {
+/** Own the public context read used by both app startup and the sign-in form.
+ * `fallback` is drawn until the read settles (the page's boot surface). */
+export function SetupCheck({ children, fallback = null }) {
   const { pathname } = useLocation();
   const bypass = pathname === '/setup' || pathname.startsWith('/invite/');
   const [released, setReleased] = useState(false);
@@ -49,7 +50,7 @@ export function SetupCheck({ children }) {
 
   const current = result?.pathname === pathname ? result : null;
   const data = current?.data ?? null;
-  if (!released && !bypass) return null;
+  if (!released && !bypass) return fallback;
   if (!bypass && data?.needsSetup && !data.setupAdmin) return <Navigate to="/setup" replace />;
 
   return <PublicAuthContext.Provider value={{ data, error: current?.error, pending: !bypass && !current, reload }}>

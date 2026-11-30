@@ -16,6 +16,8 @@ describe('bankFormat', () => {
     expect(unitsText({ uses: 1 })).toBe('1 use');
     expect(minutesText(1)).toBe('1 minute');
     expect(amountText({ currencies: { gems: { name: 'Gems' } } }, 'gems', 1)).toBe('1 gem');
+    expect(amountText({ currencies: { silver: { name: 'Silver' } } }, 'silver', 20)).toBe('20 silver coins');
+    expect(amountText({ currencies: { gold: { name: 'Gold' } } }, 'gold', 1)).toBe('1 gold coin');
     expect(usdText(2.5)).toBe('$2.50');
     expect(termText('4w')).toBe('4 weeks');
     expect(termText('1d')).toBe('1 day');
@@ -45,7 +47,21 @@ describe('save wording', async () => {
     expect(planText({ label: 'Rainy day', term: '2w' })).toBe('Rainy day · 2 weeks');
   });
   it('never promises "plus 0 more"', () => {
-    expect(backText('Sun, Dec 27', 5, 0.3)).toBe('On Sun, Dec 27 you get your 5 back.');
-    expect(backText('Sun, Dec 27', 50, 2)).toBe('On Sun, Dec 27 you get 50 back plus 2 more.');
+    expect(backText('Sun, Dec 27', '5 gold coins', null)).toBe('On Sun, Dec 27 you get your 5 gold coins back.');
+    expect(backText('Sun, Dec 27', '50 gold coins', '2 gold coins')).toBe('On Sun, Dec 27 you get 50 gold coins back plus 2 gold coins more.');
+  });
+});
+
+describe('home tile grid', async () => {
+  const { tileSpans } = await import('./screens/Home.jsx');
+  it('never leaves an empty slot: every row of tiles fills the 6-column grid', () => {
+    for (let n = 1; n <= 7; n++) {
+      const spans = tileSpans(n);
+      let row = 0;
+      for (const s of spans) { row += s; if (row > 6) throw new Error(`overflow at n=${n}`); if (row === 6) row = 0; }
+      expect(row).toBe(0);
+    }
+    expect(tileSpans(5)).toEqual([2, 2, 2, 3, 3]);
+    expect(tileSpans(4)).toEqual([3, 3, 3, 3]);
   });
 });

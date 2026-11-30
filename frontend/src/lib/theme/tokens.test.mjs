@@ -33,6 +33,12 @@ describe('DS token contract', () => {
     expect(vars['--ds-motion-base']).toBe('200ms');
   });
 
+  it('emits the boot surface background and spinner period', () => {
+    const vars = dsCssVars();
+    expect(vars['--ds-screen-background']).toBe('#000');
+    expect(vars['--ds-motion-spin']).toBe('1100ms');
+  });
+
   it('emits the skeleton colour roles and sweep duration', () => {
     expect(dsCssVars()).toMatchObject({
       '--ds-skeleton-base': 'rgb(255 255 255 / 6%)',

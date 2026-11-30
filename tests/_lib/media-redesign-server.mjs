@@ -457,7 +457,7 @@ export function createAcceptancePreviewPlugin({ app, allowedTitles, policy, sour
     }
     // Supervision (parental access) is off for the acceptance household: the
     // app's SupervisionHost waits on this before it draws anything, and the
-    // allowlist below would refuse it, parking every journey on "Checking access…".
+    // allowlist below would refuse it, parking every journey on the access check (the boot surface).
     if (req.method === 'GET' && path === '/api/v1/supervision/bootstrap') {
       res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify({ enabled: false }));

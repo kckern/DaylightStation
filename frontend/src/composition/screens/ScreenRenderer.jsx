@@ -46,6 +46,9 @@ import { useFleetDeviceIdentity } from "../../../../__capabilities/screen-host/b
 import { resolveScreenDevice, screenName, startScreenAnnounce, routeScreenId, screenFrame, lockPageScroll } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
 import { getDeviceId } from '../../lib/deviceIdentity.js';
 import { ActionLoadingShell } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
+import { BootSurface } from '../../lib/ui/BootSurface.jsx';
+import { ErrorState } from '../../lib/ui/states.jsx';
+import { useScreenConfig } from './useScreenConfig.js';
 import { layoutOwnsRouting } from "../../../../__capabilities/screen-host/browser/lifecycle.mjs";
 import { resolveScreenAppPath, preservesScreenPath } from './screenAppPath.js';
 import { rescueGesture, RESCUE_PRESSES, RESCUE_WINDOW_MS } from "../../../../__capabilities/screen-host/browser/input.mjs";
@@ -249,18 +252,35 @@ function useScreenKeyLabels(input) {
   return keys;
 }
 
+/** A config load failure in words for whoever is standing at the screen; the status code is in the log. */
+function screenLoadFailure(error) {
+  const status = error?.status;
+  const what = status === 401 || status === 403
+    ? 'This screen isn’t allowed to load its settings.'
+    : status >= 500 || error?.transient || status == null
+      ? 'The server isn’t answering.'
+      : 'The screen settings didn’t load.';
+  return `${what} Trying again automatically.`;
+}
+
 export function ScreenRenderer({ screenId: propScreenId }) {
   useDocumentTitle('Screen');
   const params = useParams();
   // A bare /screen (or /screens) is the ad-hoc screen: /screen?queue=… plays in any browser.
   const screenId = propScreenId || routeScreenId(params.screenId);
 
-  const [config, setConfig] = useState(null);
-  const screenKeys = useScreenKeyLabels(config?.input);
+  // The config fetch (prefetched at page load when it can be): see useScreenConfig.js.
+  const configLoad = useScreenConfig(screenId);
+  // `$browser` (an ad-hoc screen) becomes this browser's own id before anything
+  // subscribes, publishes or acks under the device name.
+  const resolvedConfig = useMemo(
+    () => (configLoad.data ? resolveScreenDevice(configLoad.data, getDeviceId()) : null),
+    [configLoad.data],
+  );
+  const config = resolvedConfig?.config ?? null;
   /** True on an ad-hoc screen: its device is this browser (`$browser` resolved), not a fleet name. */
-  const [browserScreen, setBrowserScreen] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const browserScreen = resolvedConfig?.browserScreen ?? false;
+  const screenKeys = useScreenKeyLabels(config?.input);
   const inputHealthyRef = React.useRef(false);
   const screenRootRef = React.useRef(null);
 
@@ -397,30 +417,6 @@ export function ScreenRenderer({ screenId: propScreenId }) {
     };
   }, [screenId]);
 
-  // Fetch screen configuration
-  useEffect(() => {
-    if (!screenId) {
-      setError('No screen ID provided');
-      setLoading(false);
-      return;
-    }
-
-    const fetchConfig = async () => {
-      try {
-        const data = await DaylightAPI(`api/v1/screens/${screenId}`);
-        // `$browser` (an ad-hoc screen) becomes this browser's own id before anything
-        // subscribes, publishes or acks under the device name.
-        const resolved = resolveScreenDevice(data, getDeviceId());
-        setBrowserScreen(resolved.browserScreen);
-        setConfig(resolved.config);
-      } catch (err) {
-        setError(`Failed to load screen "${screenId}": ${err.message}`);
-      }
-      setLoading(false);
-    };
-
-    fetchConfig();
-  }, [screenId]);
 
   // Initialize input system
   useEffect(() => {
@@ -503,28 +499,40 @@ export function ScreenRenderer({ screenId: propScreenId }) {
   // ad-hoc screen) is the whole window: no margin, letterbox or scroll.
   const frame = screenFrame(config);
 
-  // Always render the dark viewport wrapper to prevent white flash during loading
+  // The loaded screen sits in its viewport: design resolution centred on the theme background.
   const viewport = (content) => (
     <div className={frame.viewportClass} style={frame.viewportStyle}>
       {content}
     </div>
   );
 
-  if (loading) {
-    return viewport(
-      <div className="screen-root screen-root--loading">Loading screen: {screenId}...</div>
+  // Until the config lands the screen is the shared boot surface: the same black
+  // surface the supervision check and the route chunk showed before it.
+  if (configLoad.status === 'loading') {
+    return <BootSurface tone="screen" label="Starting screen" />;
+  }
+
+  if (configLoad.status === 'not-found') {
+    return (
+      <BootSurface tone="screen">
+        <ErrorState
+          title="This screen isn’t set up"
+          error={{ message: `No screen is named “${screenId}”.` }}
+          onRetry={configLoad.retry}
+        />
+      </BootSurface>
     );
   }
 
-  if (error) {
-    return viewport(
-      <div className="screen-root screen-root--error"><h2>Screen Error</h2><p>{error}</p></div>
-    );
-  }
-
-  if (!config) {
-    return viewport(
-      <div className="screen-root screen-root--not-found">Screen not found: {screenId}</div>
+  if (configLoad.status === 'error' || !config) {
+    return (
+      <BootSurface tone="screen">
+        <ErrorState
+          title="Can’t load this screen"
+          error={{ message: screenLoadFailure(configLoad.error) }}
+          onRetry={configLoad.retry}
+        />
+      </BootSurface>
     );
   }
 

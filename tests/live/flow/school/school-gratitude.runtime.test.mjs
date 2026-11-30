@@ -8,7 +8,7 @@ async function world(page,{refusal=null,followUp=false}={}){
   await page.route('**/api/**',async route=>{
     const req=route.request(),url=new URL(req.url());
     const json=value=>route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
-    // The ordinary household with supervision disabled; without this the screen waits on "Checking access…".
+    // The ordinary household with supervision disabled; without this the screen waits on the access check (the boot surface).
     if(url.pathname==='/api/v1/supervision/bootstrap')return json({enabled:false});
     if(url.pathname.endsWith('/roster'))return json([{id:LEARNER,name:'Test Learner',birthyear:2016}]);
     if(url.pathname.endsWith('/materials'))return json({materials:[]});

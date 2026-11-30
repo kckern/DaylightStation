@@ -66,7 +66,7 @@ public class PhoneHomeActivity extends Activity {
      */
     private AdaptiveGrid grid;
     private int gridKind;
-    private static final int GRID_BOXES = 1, GRID_LIST = 2, GRID_TILES = 3, GRID_COVERS = 4;
+    private static final int GRID_BOXES = 1, GRID_LIST = 2, GRID_COVERS = 4;
     /** The window's size class (Material 3), read each time the home is drawn. */
     private WindowClass wc = WindowClass.COMPACT;
     private LinearLayout placementPanel;
@@ -759,13 +759,20 @@ public class PhoneHomeActivity extends Activity {
             column.addView(label("Home's game library has no games for this device's systems yet.", Type.BODY, t.ink));
             return;
         }
+        // One shelf: a console with a row of games keeps its own rows; the smaller ones share
+        // rows at the end (shell-kit ShelfMath), so a console with one game does not take a row.
+        net.kckern.daylight.shellkit.SystemShelf shelf = new net.kckern.daylight.shellkit.SystemShelf(this, 76, 8).gutter(Space.S).divider(t.outline);
         for (java.util.Map.Entry<String, List<JSONObject>> group : bySystem.entrySet()) {
-            section(systemNames.get(group.getKey()));
             List<JSONObject> rows = new ArrayList<>(group.getValue());
             // On the home screen first, then downloaded, then the rest of the library.
             java.util.Collections.sort(rows, (a, b) -> gameRank(a) - gameRank(b));
-            for (JSONObject g : rows) gameTile(g);
+            List<View> tiles = new ArrayList<>();
+            for (JSONObject g : rows) tiles.add(gameTile(g));
+            double aspect = rows.isEmpty() ? 1.0 : rows.get(0).optDouble("coverAspect", 1.0);
+            shelf.addGroup(systemHeading(systemNames.get(group.getKey())), tiles, net.kckern.daylight.shellkit.ShelfMath.shape(aspect));
         }
+        grid = null;
+        column.addView(shelf, new LinearLayout.LayoutParams(-1, -2));
         TextView foot = label("Games play in RetroArch. A downloaded game stays on this device until you remove it: "
                 + "touch and hold it.", Type.LABEL, t.inkMuted);
         foot.setPadding(0, dp(Space.XL), 0, 0);
@@ -832,12 +839,12 @@ public class PhoneHomeActivity extends Activity {
     }
 
     /**
-     * One game as a tile in the system's grid (shell-kit AdaptiveGrid: four across a phone, eight
+     * One game as a tile for the games shelf (shell-kit SystemShelf: four across a phone, eight
      * on the tablet): the box art whole in a frame of the system's box shape (fitted, never cropped or stretched),
      * the title under it (and a download's progress or failure), the ✓, › or + in the art's corner. Its tag is the
      * cue and its line is kept, so a download's progress updates it in place.
      */
-    private void gameTile(JSONObject g) {
+    private View gameTile(JSONObject g) {
         final String id = g.optString("id");
         final String title = g.optString("title", g.optString("label"));
         LinearLayout tile = new LinearLayout(this);
@@ -894,8 +901,18 @@ public class PhoneHomeActivity extends Activity {
         tile.setOnClickListener(v -> tapGame(g));
         tile.setOnLongClickListener(v -> { gameSheet(g); return true; });
         net.kckern.daylight.shellkit.UiTelemetry.tag(tile, "games.tile");
-        gridFor(GRID_TILES).addItem(tile);
         if (placementPanel != null) setupRows.add(tile);
+        return tile;
+    }
+
+    /** A console's heading in the games shelf: a section title that may take two lines over a shared row. */
+    private TextView systemHeading(String name) {
+        TextView heading = label(name, Type.TITLE, t.ink);
+        heading.setMaxLines(2);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.setPadding(0, dp(Space.L), 0, dp(Space.S));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        return heading;
     }
 
     /**
@@ -2815,8 +2832,7 @@ public class PhoneHomeActivity extends Activity {
      * under what is on the page (shell-kit AdaptiveGrid; the column count follows the width).
      * Boxed choices are at least 180 dp, up to four across; flat list items at least 320 dp, up
      * to three (one on a phone, so a list never stretches across a tablet); game tiles and
-     * playlist covers at least 104 dp (three across a phone); game tiles at least 76 dp (four box
-     * arts across a phone), up to eight.
+     * playlist covers at least 104 dp (three across a phone). Game tiles are in a SystemShelf.
      */
     private AdaptiveGrid gridFor(int kind) {
         if (grid != null && gridKind == kind && grid.getParent() == column) return grid;
@@ -2832,10 +2848,6 @@ public class PhoneHomeActivity extends Activity {
                 grid = new AdaptiveGrid(this, 320, 3).rowGap(0);
                 lp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
                 lp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
-                break;
-            case GRID_TILES:
-                grid = new AdaptiveGrid(this, 76, 8).gutter(Space.S);
-                lp.topMargin = dp(Space.S);
                 break;
             default:
                 grid = new AdaptiveGrid(this, 104, 8).gutter(Space.M).rowGap(Space.XS).equalRowHeights(false);

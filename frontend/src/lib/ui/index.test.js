@@ -10,7 +10,7 @@ const PUBLIC_EXPORTS = [
   'useOverlayScrollLock', 'useSheetSubmission', 'useKeyedSubmission', 'usePressHoldOffer',
   'useFocusAfterRemoval', 'useFocusRegion', 'useRetryRegion',
   'DismissStackProvider', 'useDismissLayer',
-  'LoadingState', 'ErrorState', 'EmptyState', 'StateMessage',
+  'LoadingState', 'ErrorState', 'EmptyState', 'StateMessage', 'BootSurface',
   'SectionCard', 'StatCard', 'Skeleton', 'DateStepper', 'createAppLogger',
   'TouchButton', 'ToastRegion', 'Toast', 'Button', 'SubmitButton', 'Select', 'UiIcon',
   'splitTopMore', 'TopMoreList', 'TopMoreMenu',

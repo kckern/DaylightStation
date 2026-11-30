@@ -320,32 +320,46 @@ The economy module's Bank (`browser/bank/`), registered by Fitness through
 (`BankIdentityProvider`) and a plain `roster` prop (`[{id, name}]`, mapped from
 the Fitness context there). The economy never imports Fitness or reads its state.
 
-Every screen shows the child's coins beside their name (icon and figure; the
-icon names the currency). Surfaces are solid token colours, secondary text is
-`--ds-text-mid` (≥4.5:1), and each screen has one primary button sized to its
-words.
+**Look (TV-first, dark, 2026-11-29 v3).** A night vault inside the dark Fitness app,
+in its font (Roboto Condensed): a near-black page with a faint banknote guilloché,
+dark cards with a fine highlight trim, a brass rule under the header, the game-time
+card framed like a banknote (fine engraving, an inner brass rule), and each action
+tile's icon in a coin medallion of its own colour. Gold is the one "do this" colour;
+money is the only other (silver and gold coins as metal tiles, gems purple). Every size
+is in em off one base from the screen height (~27 px at 1080p), so the same layout
+reads from across a room on the garage kiosk, a TV or `/app/bank`. The action tiles
+sit on a 6-column grid sized by their count (`tileSpans`: 5 tiles are 3 + 2, the last
+two widened), so a row never has an empty slot. One vocabulary on every screen:
+"silver coins", "gold coins", "gems" (`bankFormat.coinWord`). Primary buttons name the outcome ("Give 1
+silver coin to Sam", "Save 5 gold coins", "Cash out 10 gold coins for $1.00").
+Amounts use one picker: a big number between round − and +, with ±10 chips.
+Design and the concept-mockup principles: `ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md`.
 
 - **Door:** "Touch the reader to open your bank". The recognized finger opens
   that child's bank. While the door is open it holds an identify-anyone intent,
   so the scan is expected (no abuse count). Optional faces from `config.people`
   open a bank by tap; coins still move only by finger.
-- **Home:** game time left as the large figure with **Buy time** under it, plus
-  the games running in the house ("Join <name>'s game", "Pay for <name>'s time"
-  when a player is running out). Beside it, a plain list of the other verbs, each
-  with a one-line hint from the child's own state ("2 savings growing"): **Play on
-  another screen** (only when `config.screens` names a screen; a remote-start that
-  shows the start code), then those whose feature is on: Give, Pools, Save,
-  Invest, Cash out. Below: this week and the last 8 history lines as two columns,
-  the amount (coin icon and signed figure) and what it was for. Closes to the door
-  after `config.idleMs` (45 s).
+- **Home:** a game-time card (minutes left, what the cheapest time costs — "15 minutes
+  costs 16 silver coins or 2 gold coins" — and **Buy game time**), the games running in
+  the house ("Join <name>'s game", "Pay for <name>'s time"), and picture tiles for the
+  other verbs, each with a one-line hint from the child's own state: **Play on another
+  screen** (only when `config.screens` names a screen), then those whose feature is
+  on: Give, Pools, Save, Invest, Cash out. Below: **What happened**, grouped under
+  Today / Yesterday / the date, each line its time, coin and amount, and what it was
+  for; "This week you earned" as coin tiles and **Print my week** beside the heading.
+  Closes to the door after `config.idleMs` (45 s).
+- **Give:** two numbered steps — 1 who gets it (faces), 2 which coins and how many
+  (coin tiles + picker). Only the currencies the household lets a child give
+  (`features.transferCurrencies`, from `transfers.currencies`), so gems are never offered.
 - **History wording** comes from the server (`BankReadModel.whatFor`, returned as
   `what` beside `text`): a payout is named by its earn rule's label
   ("Piece polished near full speed"), an unlabelled rule by its id in words
   ("Worksheet done"), a migrated `week-close` as "Silver turned into gold". A
   child never sees `payout:` or a dashed id.
 - **Buy time:** one row per package (label, size, any reason it is held back),
-  its price in each currency on the right with "or" between them. A package the
-  child can't afford stays, with "N more silver" under its price.
+  its price in each currency on the right with "or" between them; each price wears
+  its coin's face (silver looks silver). A package the child can't afford stays, its
+  price a dashed outline with "N more silver coins" under it.
 - **Confirm sheet:** every value-moving action shows its summary, then "Name,
   touch the reader"; two-finger actions show whose turn it is. The server's
   refusal text is shown as is.

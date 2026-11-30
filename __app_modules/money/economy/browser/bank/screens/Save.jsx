@@ -23,10 +23,12 @@ export const planText = (o) => {
   return !term || String(o.label || '').includes(term) ? (o.label || term) : `${o.label} · ${term}`;
 };
 
-/** What the saver gets back; "plus 0 more" promises nothing, so it is left out. */
-export function backText(day, amount, interest) {
-  const extra = wholeCoins(interest);
-  return extra > 0 ? `On ${day} you get ${amount} back plus ${extra} more.` : `On ${day} you get your ${amount} back.`;
+/**
+ * What the saver gets back, in the bank's words ("5 gold coins"); "plus 0
+ * more" promises nothing, so it is left out.
+ */
+export function backText(day, amountWords, extraWords) {
+  return extraWords ? `On ${day} you get ${amountWords} back plus ${extraWords} more.` : `On ${day} you get your ${amountWords} back.`;
 }
 
 const canBreak = (ew) => !!ew && ew !== 'none' && ew.mode !== 'none' && ew.mode !== 'forbidden' && ew.allowed !== false;
@@ -94,10 +96,10 @@ export default function Save({ bank, person, confirm, onBack }) {
             <>
               <Stepper label="Coins to save" value={amount} min={min} max={max} onChange={setAmount} />
               {preview?.interestAtMaturity != null && (
-                <p className="bank-preview" role="status">{backText(dayText(preview.maturesAt), amount, preview.interestAtMaturity)}</p>
+                <p className="bank-preview" role="status">{backText(dayText(preview.maturesAt), amountText(bank, offer.currency, amount), wholeCoins(preview.interestAtMaturity) > 0 ? amountText(bank, offer.currency, wholeCoins(preview.interestAtMaturity)) : null)}</p>
               )}
               {preview?.error && <p className="bank-preview is-refused" role="status">{preview.error}</p>}
-              <Button variant="primary" className="bank-primary" onClick={save}>Save</Button>
+              <Button variant="primary" className="bank-primary" onClick={save}>Save {amountText(bank, offer.currency, amount)}</Button>
             </>
           ) : <p className="bank-why">You need {min} {currencyName(bank, offer?.currency).toLowerCase()} to start this plan.</p>}
         </article>

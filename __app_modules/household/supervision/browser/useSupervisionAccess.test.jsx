@@ -27,6 +27,17 @@ describe('bounded canonical kiosk access',()=>{
   await act(async()=>{event({kind:'EntitlementDecisionChanged',payload:{capabilityId:'supervision.interactive',subject:{kind:'device',id:'portal'},to:{decision:'denied'}}});});
   expect(result.current.allowed).toBe(false);
  });
+ it('focus_within_a_current_lease_rechecks_without_closing_the_activity',async()=>{
+  const seen=[];let response=permit;
+  const api=apiFor(async()=>response);
+  const {result}=renderHook(()=>{const access=useSupervisionAccess({...context,api,subscribe});seen.push(access.allowed);return access;});
+  await settle();expect(result.current.allowed).toBe(true);seen.length=0;
+  await act(async()=>{window.dispatchEvent(new Event('focus'));});await settle();
+  expect(result.current.allowed).toBe(true);expect(seen).not.toContain(false);
+  response={...permit,allowed:false,reason:'SUPERVISION_BLOCKED',epoch:1};
+  await act(async()=>{document.dispatchEvent(new Event('visibilitychange'));});await settle();
+  expect(result.current.allowed).toBe(false);expect(result.current.reason).toBe('SUPERVISION_BLOCKED');
+ });
  it('a local stop survives remount and cannot be cleared by an old permit or event',async()=>{
   let response=permit;
   const opts={...context,api:apiFor(async()=>response),subscribe};

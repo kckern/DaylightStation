@@ -48,15 +48,22 @@ export function useSupervisionAccess({deviceId,activityId,learnerId,requestId,se
     }catch(error){if(current())setAccess(previous=>{
       if(previous.enabled===false && !forceEnforcement)return previous;
       if(!invalidate && previous.allowed && clock.now()<leaseDeadline.current && error.status!==403)return previous;
-      return {...previous,allowed:false,reason:error.status===403?'SUPERVISION_BLOCKED':'connection'};
+      // Stamped with this context so the fault is reported as itself, not masked as a fresh check. It opens nothing.
+      return {...previous,contextKey:context,allowed:false,reason:error.status===403?'SUPERVISION_BLOCKED':'connection'};
     });}
     finally{clearTimeout(timeout);if(version===generation.current)inFlight.current=false;}
   },[api,subscribe,clock,context]);
   useEffect(()=>{
     mounted.current=true;
     const invalidate=()=>{void refresh({invalidate:true});};
+    // Regaining focus or visibility re-checks access. While the lease is still current that
+    // check runs behind the open activity (a deny or a 403 still closes it); only a lease
+    // that ran out (a throttled background timer can miss its deadline) closes it first.
+    // Invalidating on every focus unmounted the activity: a screen dropped its player and
+    // replayed its whole boot each time the window took focus.
+    const recheck=()=>{if(clock.now()<leaseDeadline.current)void refresh();else invalidate();};
     const stop=event=>{latch.current=event.detail??readLocalStop();generation.current++;inFlight.current=false;clearTimeout(leaseTimer.current);setAccess(previous=>({...previous,allowed:false,reason:'SUPERVISION_BLOCKED'}));};
-    const visibility=()=>{if(document.visibilityState==='visible')invalidate();};
+    const visibility=()=>{if(document.visibilityState==='visible')recheck();};
     const onEvent=event=>{
       if(event?.topic==='supervision.changed'){
         if(!event.deviceIds || event.deviceIds.includes(canonicalDevice.current))void refresh({invalidate:true,forceEnforcement:true});
@@ -71,10 +78,10 @@ export function useSupervisionAccess({deviceId,activityId,learnerId,requestId,se
       else void refresh({invalidate:true,forceEnforcement:true});
     };
     const unsubscribe=subscribe(onEvent);const poll=setInterval(()=>{void refresh();},1000);
-    window.addEventListener('focus',invalidate);document.addEventListener('visibilitychange',visibility);window.addEventListener(LOCAL_STOP_EVENT,stop);
+    window.addEventListener('focus',recheck);document.addEventListener('visibilitychange',visibility);window.addEventListener(LOCAL_STOP_EVENT,stop);
     void refresh({invalidate:true});
-    return()=>{mounted.current=false;generation.current++;inFlight.current=false;clearInterval(poll);clearTimeout(leaseTimer.current);unsubscribe?.();window.removeEventListener('focus',invalidate);document.removeEventListener('visibilitychange',visibility);window.removeEventListener(LOCAL_STOP_EVENT,stop);};
-  },[refresh,subscribe]);
+    return()=>{mounted.current=false;generation.current++;inFlight.current=false;clearInterval(poll);clearTimeout(leaseTimer.current);unsubscribe?.();window.removeEventListener('focus',recheck);document.removeEventListener('visibilitychange',visibility);window.removeEventListener(LOCAL_STOP_EVENT,stop);};
+  },[refresh,subscribe,clock]);
   const sameContext=access.contextKey===context;
   return {...access,allowed:access.allowed && (access.enabled===false || sameContext),reason:sameContext?access.reason:'checking',refresh};
 }

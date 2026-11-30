@@ -1,6 +1,6 @@
 # Screen Framework
 
-**Last Updated:** 2026-03-02
+**Last Updated:** 2026-11-29
 **Status:** Phase 4 complete (overlays/subscriptions/input wiring)
 **Related:** [Backend Architecture](./backend-architecture.md) | [Configuration](./configuration.md)
 
@@ -15,8 +15,10 @@ Route: `/screen/:screenId` — config loaded from `/api/v1/screens/:id`, served 
 ## Architecture
 
 ```
+main.jsx (page load) → prefetch /api/v1/screens/{id}, beside the setup and access checks
+  → SetupCheck → Suspense → SupervisionHost/Boundary   (each draws BootSurface while it waits)
 ScreenRenderer
-  → fetch config from /api/v1/screens/{id}
+  → useScreenConfig: take the prefetched config (or fetch), BootSurface until it lands
   → set --screen-* CSS variables from config.theme
   → ScreenDataProvider (shared data sources)
     → ScreenOverlayProvider (three slots: fullscreen/pip/toast)
@@ -127,6 +129,44 @@ straight in the URL: `/screen?queue=<list>`, `/screen?play=<content id>`,
 
 Charades on a laptop: `/screen?open=party-games/charades:fhe&name=MacBook`. A household
 list on any browser: `/screen?queue=dailey-family`.
+
+## Boot surface
+
+From first paint to the first widget a screen shows one surface: black, with a
+spinner that fades in after 600 ms (so a fast boot is plain black). Every gate
+above the layout draws the same `BootSurface` (`frontend/src/lib/ui/BootSurface.jsx`)
+instead of a placeholder of its own:
+
+| Gate | What it waits on | Where |
+|------|------------------|-------|
+| Setup check | `GET /api/v1/auth/context` | `SetupCheck` `fallback` in `main.jsx` |
+| Route chunk | the lazy screen bundle | the `Suspense` fallback in `main.jsx` |
+| Access check | `GET /api/v1/supervision/bootstrap` (and the permit when supervision is on) | `SupervisionBoundary` `renderChecking`, from `SupervisionHost` |
+| Screen config | `GET /api/v1/screens/:id` | `ScreenRenderer` (`useScreenConfig`) |
+| Initial action | `?play=` / `?queue=` / `?open=` mounting its overlay | `ActionLoadingShell` |
+
+Each gate mounts its own surface. The spinner's reveal and rotation are keyed to
+page time (`bootMarkDelays`), not to mount time, so a hand-off does not blink or
+restart it. Screen routes boot on black (`tone="screen"`; the theme `screen-bg`
+is unknown until the config lands); other routes boot on `--ds-background`
+(`tone="app"`).
+
+The surface speaks only when something is wrong:
+
+- **Connection fault during the access check:** "Can’t reach the server. Retrying…"
+  (the check polls every second). Seen during every backend restart.
+- **Config failed:** an `ErrorState`, "Can’t load this screen", with Retry. It also
+  retries by itself after 2, 4, 8, 15, then every 30 s, because a kiosk that boots
+  during a restart has nobody to press Retry.
+- **No such screen** (404): "This screen isn’t set up", with Retry; no automatic retry.
+
+**The config fetch starts at page load.** `main.jsx` calls `prefetchScreenConfig`
+(`frontend/src/composition/screens/screenConfigPrefetch.js`) beside the route
+chunk preload, so it runs alongside the setup and access checks instead of after
+them. `useScreenConfig` takes that request once if it is under 30 s old;
+otherwise it fetches. A response for an earlier `screenId` is aborted and
+ignored. It logs `screen.config.requested`, `screen.config.loaded` (`ms`,
+`prefetched`) and `screen.config.failed` (`status`, `retryInMs`).
 
 ## Resolution & Centering
 
@@ -379,32 +419,26 @@ Garmin watch can send the same request over Wi-Fi
 ### Frontend
 
 ```
-frontend/src/screen-framework/
+frontend/src/composition/screens/
 ├── ScreenRenderer.jsx          # Main entry point
-├── index.js                    # Barrel exports (v0.3.0)
-├── panels/
-│   ├── PanelRenderer.jsx       # Recursive flex layout
-│   └── PanelRenderer.css       # Base panel + theme styles
-├── data/
-│   ├── ScreenDataProvider.jsx  # Coordinated data context
-│   └── DataManager.js          # Legacy singleton (unused)
+├── useScreenConfig.js          # Config load: prefetch take, abort, retry, logs
+├── screenConfigPrefetch.js     # Config fetch started at page load (main.jsx)
 ├── actions/
 │   └── ScreenActionHandler.jsx # ActionBus → overlay bridge
-├── overlays/
-│   ├── ScreenOverlayProvider.jsx  # Three-slot overlay system
-│   └── ScreenOverlayProvider.css
-├── subscriptions/
-│   └── useScreenSubscriptions.js  # WS topic → overlay triggers
-├── input/                      # Input adapters (Phase 2)
-│   ├── ActionBus.js
-│   ├── InputManager.js
-│   ├── actionMap.js
-│   ├── useScreenAction.js
-│   └── adapters/
 └── widgets/
-    ├── registry.js             # Name → component map
-    ├── builtins.js             # Dashboard widget registrations
-    └── WidgetWrapper.jsx       # Legacy wrapper (unused)
+    └── builtins.js             # Dashboard widget registrations
+
+__capabilities/screen-host/browser/
+├── ActionLoadingShell.jsx      # Boot surface while an initial action mounts
+├── panels/PanelRenderer.jsx    # Recursive flex layout (+ PanelRenderer.css)
+├── data/ScreenDataProvider.jsx # Coordinated data context
+├── overlays/ScreenOverlayProvider.jsx  # Three-slot overlay system
+├── subscriptions/useScreenSubscriptions.js  # WS topic → overlay triggers
+├── input/                      # ActionBus, InputManager, actionMap, adapters
+├── identity/adhocScreen.js     # Ad-hoc screen id, screenFrame, page-scroll lock
+└── widgets/registry.js         # Name → component map
+
+frontend/src/lib/ui/BootSurface.jsx  # The boot surface every gate draws
 ```
 
 ### Backend

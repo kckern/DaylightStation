@@ -38,22 +38,48 @@ export function Amount({ currency, n, name, size = '1.2em', className = '' }) {
   );
 }
 
-/** − value + with big buttons; steps of `bigStep` too when the range is wide. */
+/**
+ * How many: one big number in a display, round − and + either side, and the
+ * jumps (±10) as small chips under it. A kiosk never asks for a typed number,
+ * and a TV remote reaches every part by arrows.
+ */
 export function Stepper({ value, min = 0, max = Infinity, step = 1, bigStep = null, onChange, label, unit = null }) {
   const clamp = (v) => Math.min(max, Math.max(min, v));
   const big = bigStep || (max - min > 30 ? 10 : null);
   return (
-    <div className="bank-stepper" role="group" aria-label={label}>
-      {big && <Button variant="secondary" aria-label={`${label} minus ${big}`} disabled={value <= min} onClick={() => onChange(clamp(value - big))}>−{big}</Button>}
-      <Button variant="secondary" aria-label={`${label} minus`} disabled={value <= min} onClick={() => onChange(clamp(value - step))}>−</Button>
-      <output className="bank-stepper__value" aria-live="polite" aria-label={label}>{value}{unit && <span className="bank-stepper__unit"> {unit}</span>}</output>
-      <Button variant="secondary" aria-label={`${label} plus`} disabled={value >= max} onClick={() => onChange(clamp(value + step))}>+</Button>
-      {big && <Button variant="secondary" aria-label={`${label} plus ${big}`} disabled={value >= max} onClick={() => onChange(clamp(value + big))}>+{big}</Button>}
+    <div className="bank-picker" role="group" aria-label={label}>
+      <div className="bank-picker__row">
+        <Button variant="secondary" className="bank-picker__step" aria-label={`${label} minus`} disabled={value <= min} onClick={() => onChange(clamp(value - step))}>−</Button>
+        <output className="bank-picker__display" aria-live="polite" aria-label={label}>
+          {value}{unit && <span className="bank-picker__unit"> {unit}</span>}
+        </output>
+        <Button variant="secondary" className="bank-picker__step" aria-label={`${label} plus`} disabled={value >= max} onClick={() => onChange(clamp(value + step))}>+</Button>
+      </div>
+      {big && (
+        <div className="bank-picker__jumps">
+          <Button variant="plain" className="bank-picker__jump" aria-label={`${label} minus ${big}`} disabled={value <= min} onClick={() => onChange(clamp(value - big))}>−{big}</Button>
+          <Button variant="plain" className="bank-picker__jump" aria-label={`${label} plus ${big}`} disabled={value >= max} onClick={() => onChange(clamp(value + big))}>+{big}</Button>
+        </div>
+      )}
     </div>
   );
 }
 
-/** A row of pick-one choices (currency, person, note). */
+/**
+ * A currency as a thing you could pick up: the metal coin (or the gem), the
+ * figure, and its name ("silver coins"). Money is the only colour on screen.
+ */
+export function CoinTile({ currency, n, word, size = 'md' }) {
+  return (
+    <span className={`bank-coin-tile bank-coin-tile--${currency} bank-coin-tile--${size}`}>
+      <CurrencyIcon currency={currency} size="1.5em" label={word} />
+      <span className="bank-coin-tile__n">{n}</span>
+      <span className="bank-coin-tile__word">{word}</span>
+    </span>
+  );
+}
+
+/** A row of pick-one choices (a person, a currency, a plan). */
 export function Choices({ options, value, onChange, label }) {
   return (
     <div className="bank-choices" role="radiogroup" aria-label={label}>
