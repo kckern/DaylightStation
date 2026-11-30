@@ -203,6 +203,17 @@ describe('LearnLab', () => {
     expect(exercise.props.incompleteAfterMs).toBeNull();
   });
 
+  it('logs every touch in the drill: what was touched, where, and what the drill was showing', () => {
+    render(<LearnLab {...base} />);
+    phase('running');
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Pause' }), { pointerType: 'touch' });
+    expect(log.info).toHaveBeenCalledWith('piano.learn.touch', expect.objectContaining({ label: 'Pause', zone: 'prompt', control: 'button',
+      phase: 'running', passageId: 'm0-3', scoreId: 'score', runId: expect.any(String) }));
+    // A touch on nothing in particular (the music) is logged too, as the score's zone or 'other'.
+    fireEvent.pointerDown(document.querySelector('.piano-learn-lab'));
+    expect(log.info.mock.calls.filter(([event]) => event === 'piano.learn.touch')).toHaveLength(2);
+  });
+
   it('offers what can be done now: Change practice before a take, Pause during it, Resume and Start over paused', () => {
     const onChangePractice = vi.fn();
     render(<LearnLab {...base} onChangePractice={onChangePractice} />);
