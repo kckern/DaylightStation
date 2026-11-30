@@ -1,14 +1,12 @@
-// Kid-facing Bank — TV-first, dark: a night vault inside the dark Fitness app.
-//
-// The concept mockup was inspiration, not a template (owner ruling
-// 2026-11-29): its ideas — tangible coins, numbered steps, verb buttons —
-// expressed in the app's own dark language and font (Roboto Condensed). Surfaces
-// carry material instead of sitting flat: a faint banknote guilloché on the page,
-// a fine highlight trim on cards, a brass-ruled banknote frame on the game-time
-// card, coin medallions on the action tiles. Gold is the one "do this" colour;
-// money (silver and gold coins, purple gems) is the only other colour. Every size
-// is in em off one base from the screen height, so it reads from across a room.
-// Design: ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md (v3)
+// Kid-facing Bank — TV-first, dark, inside the dark Fitness app (host font:
+// Roboto Condensed). v4: pictures carry the meaning (clocks, jars, a dollar bill,
+// the finger scanner), success is a ceremony (coins fly, numbers count, the
+// coin sound), and colour has one job each: gold, silver and purple are money
+// only; blue is "do this" and "picked"; mint is game time. Surfaces carry
+// material at a scale that survives across a room (bevels, rims and the drawn
+// pictures), never hairline gradients, which read as moiré on the panel.
+// Every size is in em off one base from the screen height.
+// Design: ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md (v4)
 
 .bank-app {
   --bank-sky: #14181e;        // the page (a shade deeper than the Fitness frame)
@@ -18,11 +16,12 @@
   --bank-ink: #eef2f6;        // text
   --bank-mid: #a3b1c0;        // secondary text: 7.4:1 on cards
   --bank-line: #313b48;
-  --bank-trim: #b88a2e;       // brass: header rule, banknote frame
-  --bank-action: #f2b631;     // the one "do this" colour: gold
-  --bank-action-hi: #ffc94d;
-  --bank-action-ink: #1d1503;
-  --bank-focus: #7cc4ff;      // focus ring: never confused with the gold action
+  --bank-trim: #b88a2e;       // brass: the header rule, a jar's lid
+  --bank-action: #2f7fe0;     // the one "do this" colour: blue, never a money colour
+  --bank-action-hi: #4b93ee;
+  --bank-action-ink: #ffffff;
+  --bank-pick: #7cc4ff;       // what is picked, and focus
+  --bank-time: #5ee0c8;       // game time
   --bank-good: #43c46b;
   --bank-bad: #ff7b6e;
   --bank-silver: #dfe5ea; --bank-silver-edge: #8a97a4; --bank-silver-ink: #3c4752;
@@ -43,11 +42,8 @@
   font-family: 'Roboto Condensed', var(--ds-font-family, sans-serif);
   line-height: 1.3;
   color: var(--bank-ink);
-  // Banknote guilloché: two faint rosettes of fine rings from opposite corners.
-  background-color: var(--bank-sky);
-  background-image:
-    repeating-radial-gradient(circle at 0 100%, rgba(242, 182, 49, 0.035) 0 0.06em, transparent 0.06em 0.7em),
-    repeating-radial-gradient(circle at 100% 0, rgba(124, 196, 255, 0.03) 0 0.06em, transparent 0.06em 0.7em);
+  // One soft light from above, no pattern.
+  background: radial-gradient(ellipse 90% 60% at 50% 0%, #1b2129, var(--bank-sky) 70%);
   *, *::before, *::after { box-sizing: border-box; }
 
   // The shared touch button, in the bank's own terms (em, not px).
@@ -58,38 +54,45 @@
     border-radius: 0.6em;
     border: 0.09em solid var(--bank-line);
     background: var(--bank-card-soft); color: var(--bank-ink);
-    &:focus-visible { outline: 0.18em solid var(--bank-focus); outline-offset: 0.12em; }
+    box-shadow: 0 0.12em 0 0 #0a0d11;
+    &:focus-visible { outline: 0.18em solid var(--bank-pick); outline-offset: 0.12em; }
+    &:active:not(:disabled) { transform: translateY(0.08em); box-shadow: none; }
   }
-  .ds-touch--primary { background: var(--bank-action); border-color: var(--bank-action); color: var(--bank-action-ink); }
+  .ds-touch--primary { background: var(--bank-action); border-color: #1d5fb0; color: var(--bank-action-ink); box-shadow: 0 0.14em 0 0 #164a8a; }
   .ds-touch--primary:hover:not(:disabled) { background: var(--bank-action-hi); }
-  .ds-touch--plain { background: transparent; border-color: transparent; }
-  .ds-touch:disabled { opacity: 0.5; }
+  .ds-touch--plain { background: transparent; border-color: transparent; box-shadow: none; }
+  .ds-touch:disabled { opacity: 0.45; box-shadow: none; }
 
   // A TV never shows a grey system scrollbar down the edge.
   scrollbar-color: var(--bank-line) transparent;
   scrollbar-width: thin;
 }
 
-// Header: a navy band, the child, their coins as tiles, Done. Always the same place.
+// Header: the child, their coins as tiles (not on Home, where they are the hero), Done.
 .bank-head {
+  position: relative;
+  z-index: 11;                // above the confirm sheet's scrim: the coins count under the ceremony
   display: flex;
   align-items: center;
   gap: 0.8em;
+  min-height: 3.6em;
   padding: 0.55em 1.2em;
   background: #0f1318;
-  border-bottom: 0.08em solid var(--bank-trim);
+  border-bottom: 0.1em solid var(--bank-trim);
   color: var(--bank-ink);
   &__name { flex: 1; margin: 0; font-size: 1.5em; font-weight: 700; }
   &__balances { display: flex; gap: 0.6em; align-items: center; }
   .bank-done { min-width: 5.5em; background: transparent; color: var(--bank-ink); border-color: var(--bank-line); }
+  &.is-under-sheet { pointer-events: none; .bank-done { visibility: hidden; } }
 }
 
 .bank-banner {
   margin: 0;
-  padding: 0.5em 1.2em;
+  padding: 0.55em 1.2em;
   background: #3a2c08;
   color: #ffe3a1;
-  font-size: 0.95em;
+  font-size: 1em;
+  font-weight: 700;
 }
 
 .bank-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1em 1.2em 1.2em; }
@@ -136,7 +139,7 @@
   padding: 0.25em 0.7em 0.3em 0.45em;
   border-radius: 0.55em;
   border: 0.08em solid;
-  box-shadow: 0 0.14em 0 0 var(--tile-edge);
+  box-shadow: 0 0.14em 0 0 var(--tile-edge), inset 0 0.1em 0 rgba(255, 255, 255, 0.55);
   color: var(--tile-ink);
   background: var(--tile-face);
   line-height: 1.05;
@@ -148,19 +151,27 @@
   &--gems   { --tile-face: var(--bank-gem);    --tile-edge: var(--bank-gem-edge);    --tile-ink: var(--bank-gem-ink);    border-color: var(--bank-gem-edge); }
   &--sm { font-size: 0.8em; }
   &--lg { font-size: 1.35em; padding: 0.35em 0.9em 0.4em 0.55em; }
+  &--xl { font-size: 1.55em; padding: 0.3em 0.8em 0.35em 0.45em; border-radius: 0.45em; }
+  &.is-ticking { animation: bank-tick 0.3s ease-in-out infinite alternate; }
 }
+@keyframes bank-tick { to { transform: scale(1.06); } }
 
-// Door
+// Pictures: drawn to fill their box.
+.bank-pic { display: block; width: 100%; height: 100%; overflow: visible; }
+.bank-source-icon { width: 1.3em; height: 1.3em; flex: 0 0 auto; color: var(--bank-mid); }
+
+// Door: the finger scanner picture, pulsing; it shakes on an unknown finger.
 .bank-door {
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.7em;
+  gap: 0.6em;
   text-align: center;
-  &__title { margin: 0; font-size: 2em; font-weight: 700; max-width: 30ch; }
-  &__note { margin: 0; font-size: 1em; color: var(--bank-mid); }
+  .bank-pic--finger { width: 9em; height: 10.5em; }
+  &__title { margin: 0; font-size: 2.1em; font-weight: 700; max-width: 30ch; }
+  &__note { margin: 0; font-size: 1.1em; color: var(--bank-mid); &.is-denied { color: #ffd0c9; font-weight: 700; } }
   &__faces { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.9em; margin-top: 0.6em; }
   .bank-door__face {
     padding: 0.6em 0.9em;
@@ -170,126 +181,134 @@
     .ds-touch__label { display: flex; flex-direction: column; align-items: center; gap: 0.35em; font-size: 1.1em; }
   }
 }
-.bank-door__grownup {
-  position: absolute;
-  right: 1em;
-  bottom: 0.7em;
-  font-size: 0.85em;
-  color: var(--bank-mid);
-}
+.bank-app .bank-door__grownup { position: absolute; right: 1em; bottom: 0.8em; min-height: 2em; font-size: 0.85em; color: var(--bank-mid); }
 
-// Home: game time and the tiles across the top, history filling the rest.
+.bank-pic--finger {
+  .bank-pic__pulse { transform-origin: 60px 106px; animation: bank-pulse 2s ease-out infinite; opacity: 0; }
+  .bank-pic__pulse--late { animation-delay: 1s; }
+  .bank-pic__tip { animation: bank-press 2s ease-in-out infinite; }
+  &.is-denied .bank-pic__tip { animation: bank-shake 0.5s ease-in-out 2; }
+  &.is-denied .bank-pic__pulse { stroke: var(--bank-bad); }
+  &.is-preparing { opacity: 0.5; .bank-pic__pulse, .bank-pic__tip { animation: none; } }
+}
+@keyframes bank-pulse { 0% { transform: scale(0.8); opacity: 0.9; } 100% { transform: scale(1.7); opacity: 0; } }
+@keyframes bank-press { 0%, 100% { transform: translateY(-14px); } 45%, 60% { transform: translateY(0); } }
+@keyframes bank-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+
+// Home: the child's coins and game time across the top, the verbs, then today.
 .bank-home {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas: "time tiles" "history history";
-  gap: 1em;
-  min-height: 100%;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  grid-template-areas: "coins time" "tiles tiles" "today today";
+  gap: 0.9em;
+}
+
+.bank-coins-hero {
+  grid-area: coins;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.8em;
+  padding: 1em 1.2em;
+  &__tiles { display: flex; flex-wrap: nowrap; gap: 0.6em; }
 }
 
 .bank-time-card {
   grid-area: time;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.45em;
-  padding: 1em 1.2em;
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  align-items: center;
+  column-gap: 1.1em;
+  row-gap: 0.4em;
+  padding: 0.9em 1.2em;
   border-radius: 1em;
   background: var(--bank-card);
-  &__figure { display: flex; flex-direction: column; }
-  &__label { font-size: 1em; color: var(--bank-mid); font-weight: 700; }
-  &__n { font-size: 3em; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
-  &__price { margin: 0; font-size: 0.95em; color: var(--bank-mid); }
+  &__clock { width: 7.5em; height: 7.5em; }
+  &__side { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4em; min-width: 0; }
+  &__figure { display: flex; align-items: baseline; gap: 0.35em; flex-wrap: wrap; }
+  &__n { font-size: 3.2em; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--bank-time); }
+  &__label { font-size: 1.1em; font-weight: 700; }
+  &__price { margin: 0; display: flex; align-items: center; gap: 0.4em; flex-wrap: wrap; font-size: 1em; color: var(--bank-mid); }
+  &__quote { display: inline-flex; align-items: center; gap: 0.4em; }
+  &__or { color: var(--bank-mid); }
   &__playing { margin: 0; font-size: 0.95em; color: var(--bank-mid); }
+  .bank-games { grid-column: 1 / -1; }
 }
 .bank-note { margin: 0.2em 0; color: var(--bank-mid); font-size: 0.95em; }
 
 // The screen's one "do this", sized to its words.
 .bank-app .bank-primary { align-self: flex-start; min-height: 2.6em; padding-inline: 1.4em; font-size: 1.15em; }
 
+// The verbs: one row, one picture each.
 .bank-tiles {
   grid-area: tiles;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));   // spans from tileSpans(): no empty slot
+  grid-template-columns: repeat(var(--tiles, 5), minmax(0, 1fr));
   gap: 0.7em;
-  align-content: stretch;
   .bank-tile {
-    --verb: #6fa8ff; --verb-hi: #b6d3ff; --verb-edge: #2f5f9e;
     height: 100%;
-    min-height: 5em;
-    padding: 0.7em 0.9em;
+    min-height: 7.4em;
+    padding: 0.7em 0.6em 0.6em;
     border-radius: 0.9em;
-    background-color: var(--bank-card);
-    // Fine engraving keyed to the tile's own colour, faint.
-    background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--verb) 7%, transparent) 0 0.06em, transparent 0.06em 0.55em);
-    border: 0.06em solid var(--bank-line);
-    box-shadow: inset 0 0.07em 0 rgba(255, 255, 255, 0.05);
-    justify-content: flex-start;
-    .ds-touch__label { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 0.7em; align-items: center; text-align: left; width: 100%; }
-    &:hover:not(:disabled), &:focus-visible { border-color: var(--verb); }
+    background: var(--bank-card);
+    border: 0.08em solid var(--bank-line);
+    box-shadow: inset 0 0.08em 0 rgba(255, 255, 255, 0.06), 0 0.18em 0 0 #0a0d11;
+    .ds-touch__label { display: flex; flex-direction: column; align-items: center; gap: 0.2em; width: 100%; text-align: center; }
+    &:hover:not(:disabled), &:focus-visible { border-color: var(--bank-pick); }
+    &.is-closed { opacity: 0.6; .bank-tile__hint { color: #ffe3a1; font-weight: 700; } }
   }
-  .bank-tile[data-verb='give']    { --verb: #ff8fab; --verb-hi: #ffd0dc; --verb-edge: #a83a59; }
-  .bank-tile[data-verb='pools']   { --verb: #3fd0c3; --verb-hi: #b4f1eb; --verb-edge: #1c7a72; }
-  .bank-tile[data-verb='save']    { --verb: #6fd17d; --verb-hi: #c7f0cd; --verb-edge: #2c7a37; }
-  .bank-tile[data-verb='invest']  { --verb: #6fa8ff; --verb-hi: #c3dbff; --verb-edge: #2f5f9e; }
-  .bank-tile[data-verb='cashout'] { --verb: #f2b631; --verb-hi: #ffe39a; --verb-edge: #9a6c00; }
-  .bank-tile[data-verb='remote']  { --verb: #b38cff; --verb-hi: #e0d1ff; --verb-edge: #6243b0; }
-  // The icon sits in a coin medallion: a struck face, a rim, the verb's colour.
-  .bank-tile__medal {
-    grid-row: 1 / span 2;
-    display: inline-grid; place-items: center;
-    width: 2.7em; height: 2.7em; border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, var(--verb-hi), var(--verb) 62%);
-    border: 0.1em solid var(--verb-edge);
-    box-shadow: 0 0.1em 0 0 var(--verb-edge), inset 0 0 0 0.12em color-mix(in srgb, #fff 25%, transparent);
-  }
-  .bank-tile__icon { width: 1.6em; height: 1.6em; color: #14181e; }
+  .bank-tile__pic { display: block; width: 3.8em; height: 3.3em; > svg { width: 100%; height: 100%; } }
   .bank-tile__name { font-size: 1.15em; font-weight: 700; }
-  .bank-tile__hint { font-size: 0.82em; font-weight: 400; color: var(--bank-mid); line-height: 1.25; }
+  .bank-tile__hint { font-size: 0.85em; font-weight: 400; color: var(--bank-mid); line-height: 1.2; }
 }
 
-// History: day headings, then time · amount · what, as columns.
-.bank-history {
-  grid-area: history;
-  min-height: 0;
-  padding: 0.9em 1.2em;
+// Today: where the coins came from, as pictures and short words.
+.bank-today {
+  grid-area: today;
+  padding: 0.8em 1.2em 0.6em;
   border-radius: 1em;
   background: var(--bank-card);
-  &__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; flex-wrap: wrap; }
-  h3 { margin: 0; font-size: 1.15em; }
-  &__day + &__day { margin-top: 0.5em; }
-  &__date { margin: 0.5em 0 0.2em; font-size: 0.9em; color: var(--bank-mid); font-weight: 700; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: grid; grid-template-columns: 5em 7.5em 1fr; align-items: center; gap: 0.6em; padding: 0.3em 0; border-top: 0.05em solid var(--bank-line); font-size: 0.95em; }
-  &__time { color: var(--bank-mid); font-variant-numeric: tabular-nums; }
-  &__amount { display: inline-flex; gap: 0.5em; font-weight: 700; font-variant-numeric: tabular-nums; }
-  &__leg { display: inline-flex; align-items: center; gap: 0.25em; }
-  &__leg--silver { color: var(--bank-silver-text); }
-  &__leg--gold { color: var(--bank-gold-text); }
-  &__leg--gems { color: var(--bank-gem-text); }
-  &__leg.is-out { color: var(--bank-mid); }
+  &__title { margin: 0 0 0.4em; font-size: 1.15em; }
+  &__date { margin: 0.5em 0 0.3em; font-size: 0.9em; color: var(--bank-mid); font-weight: 700; }
+  &__list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.45em; }
+  &__item {
+    display: inline-flex; align-items: center; gap: 0.45em;
+    padding: 0.3em 0.75em 0.3em 0.5em;
+    border-radius: 2em;
+    background: var(--bank-sky-deep);
+    border: 0.06em solid var(--bank-line);
+    font-size: 0.95em;
+  }
+  &__what { font-weight: 700; }
+  &__amount { display: inline-flex; gap: 0.4em; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bank-link { margin-top: 0.3em; }
 }
+.bank-history__leg { display: inline-flex; align-items: center; gap: 0.2em; }
+.bank-history__leg--silver { color: var(--bank-silver-text); }
+.bank-history__leg--gold { color: var(--bank-gold-text); }
+.bank-history__leg--gems { color: var(--bank-gem-text); }
+.bank-history__leg.is-out { color: var(--bank-mid); }
 
 .bank-week {
   display: flex;
   align-items: center;
   gap: 0.6em;
   flex-wrap: wrap;
-  &__line { margin: 0; display: inline-flex; align-items: center; gap: 0.45em; flex-wrap: wrap; font-size: 0.95em; }
+  &__line { margin: 0; display: inline-flex; align-items: center; gap: 0.45em; flex-wrap: wrap; font-size: 1em; }
   &__note { margin: 0; font-size: 0.9em; color: var(--bank-mid); }
 }
 .bank-app .bank-link {
   min-height: 2em;
   padding-inline: 0.3em;
-  font-size: 0.9em;
-  color: var(--bank-action);
+  font-size: 0.95em;
+  color: var(--bank-pick);
   .ds-touch__label { display: inline-flex; align-items: center; gap: 0.3em; }
   svg { width: 1.2em; height: 1.2em; }
 }
 
 // Sub-screens
-.bank-screen { display: flex; flex-direction: column; gap: 0.8em; }
+.bank-screen { display: flex; flex-direction: column; gap: 0.8em; min-height: 100%; }
 .bank-screen-head {
   display: flex;
   align-items: center;
@@ -298,11 +317,50 @@
 }
 .bank-ask { margin: 0.4em 0 0; font-size: 1.05em; color: var(--bank-mid); }
 .bank-empty { margin: 0; font-size: 1em; color: var(--bank-mid); }
-// Invest: assets grouped under headings (config order), in sentence case.
-.bank-asset-group { margin-bottom: 0.8em; }
-.bank-asset-group__title { margin: 0.6em 0 0.4em; font-size: 1.1em; font-weight: 700; color: var(--bank-mid); }
 .bank-time { margin: 0; font-size: 1.15em; }
 .bank-main-actions { display: flex; gap: 0.7em; flex-wrap: wrap; }
+
+// Two columns: the controls on the left, the drawn consequence on the right.
+.bank-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1em;
+  min-height: 0;
+  &__controls {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 0.7em;
+    padding: 1em 1.2em;
+    border-radius: 1em;
+    background: var(--bank-card);
+  }
+  &__picture {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.8em;
+    padding: 1em;
+    border-radius: 1em;
+    background: var(--bank-sky-deep);
+    border: 0.08em solid var(--bank-line);
+    text-align: center;
+    > .bank-pic { width: auto; height: 12em; max-width: 100%; }
+    .bank-primary { align-self: center; }
+  }
+  &__caption { margin: 0; font-size: 1.2em; font-weight: 700; display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.35em; max-width: 24em; }
+  &__extra { color: var(--bank-time); display: inline-flex; align-items: center; gap: 0.3em; }
+}
+.bank-trade {
+  flex-direction: row;
+  .bank-asset-pic { width: 7em; height: 7em; }
+  .bank-coin-row { font-size: 1.6em; }
+  &__side { display: flex; flex-direction: column; align-items: center; gap: 0.4em; font-size: 1.3em; }
+  .bank-pic--stack { width: 4.5em; height: 6em; }
+  .bank-pic--bill { width: 9em; height: 4.7em; }
+  &__arrow { width: 2.4em; height: 2.4em; color: var(--bank-mid); flex: 0 0 auto; }
+  &__usd { font-size: 1.3em; color: #9fd8b3; }
+}
+.bank-gift {
+  display: flex; align-items: center; gap: 0.5em;
+  .bank-pic--stack { width: 3.6em; height: 4.8em; }
+  .bank-trade__arrow { width: 1.8em; height: 1.8em; color: var(--bank-mid); }
+}
 
 // Wide enough for a whole picker inside a card.
 .bank-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(20em, 1fr)); gap: 0.8em; }
@@ -315,48 +373,42 @@
   border-radius: 1em;
   background: var(--bank-card);
   &--wide { grid-column: 1 / -1; }
+  &--pic { flex-direction: row; align-items: center; gap: 1em; > .bank-pic, > .bank-asset-pic { width: 5em; height: 5.4em; flex: 0 0 auto; } }
+  &__body { display: flex; flex-direction: column; align-items: flex-start; gap: 0.45em; min-width: 0; flex: 1; }
   &__title { margin: 0; font-size: 1.3em; }
-  &__label { margin: 0; font-size: 0.95em; color: var(--bank-mid); }
-  // A bar or a list spans the card.
+  &__label { margin: 0; font-size: 1em; color: var(--bank-mid); }
   > .bank-progress, > .bank-list, > ul { align-self: stretch; }
 }
+.bank-card__body > .bank-progress { align-self: stretch; }
 // Why something can't happen: readable, never the faintest text on screen.
-.bank-why { margin: 0; font-size: 0.95em; color: var(--bank-mid); }
+.bank-why { margin: 0; font-size: 1em; color: var(--bank-mid); }
 .bank-why--banner { padding: 0.5em 0.9em; border-radius: 0.6em; background: #3a2c08; color: #ffe3a1; border: 0.06em solid #6b5214; }
 
-// Numbered steps (Give): one decision each, in order.
+// Give: who, then which coins and how many.
 .bank-step {
-  padding: 0.9em 1.2em;
-  border-radius: 1em;
-  background: var(--bank-card);
-  &__title { display: flex; align-items: center; gap: 0.5em; margin: 0 0 0.6em; font-size: 1.15em; }
-  &__n {
-    display: inline-grid; place-items: center;
-    width: 1.6em; height: 1.6em; border-radius: 50%;
-    background: var(--bank-action); color: var(--bank-action-ink); font-weight: 700; font-size: 0.85em;
-  }
-  &__row { display: flex; align-items: center; gap: 1.6em; flex-wrap: wrap; }
+  &__title { margin: 0 0 0.5em; font-size: 1.15em; }
+  &__row { display: flex; align-items: center; gap: 1.4em; flex-wrap: wrap; }
 }
 .bank-person { display: inline-flex; flex-direction: column; align-items: center; gap: 0.3em; }
 
-// Pick-one choices: the picked one carries a heavy action-coloured ring.
+// Pick-one choices: the picked one carries a heavy blue ring, never gold.
 .bank-choices {
   display: flex; flex-wrap: wrap; gap: 0.6em;
   .ds-touch { background: var(--bank-sky-deep); border-color: var(--bank-line); }
   .ds-touch[aria-checked='true'],
-  .ds-touch[aria-checked='true']:hover:not(:disabled) { background: var(--bank-card-soft); border-color: var(--bank-action); box-shadow: 0 0 0 0.12em var(--bank-action); color: var(--bank-ink); }
+  .ds-touch[aria-checked='true']:hover:not(:disabled) { background: var(--bank-card-soft); border-color: var(--bank-pick); box-shadow: 0 0 0 0.14em var(--bank-pick); color: var(--bank-ink); }
   .ds-touch__label { display: inline-flex; align-items: center; gap: 0.4em; }
 }
 // A coin tile inside a choice is the whole button face.
-.bank-choices .ds-touch:has(.bank-coin-tile) { padding: 0.3em; background: transparent; border-color: transparent; }
+.bank-choices .ds-touch:has(.bank-coin-tile) { padding: 0.3em; background: transparent; border-color: transparent; box-shadow: none; }
 .bank-choices .ds-touch[aria-checked='true']:has(.bank-coin-tile) { background: transparent; }
 
-// How many: a big display between round − and +, the ±10 jumps as chips under it.
+// How many: a big display between round − and +, the jumps as buttons of the same height.
 .bank-picker {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.4em;
+  gap: 0.5em;
   &__row { display: flex; align-items: center; gap: 0.6em; }
   .bank-picker__step { width: 2.4em; height: 2.4em; min-height: 0; padding: 0; border-radius: 50%; font-size: 1.3em; }
   &__display {
@@ -365,60 +417,99 @@
     border-radius: 0.4em;
     background: var(--bank-sky-deep);
     box-shadow: inset 0 0.08em 0.2em rgba(0, 0, 0, 0.6), 0 0 0 0.05em var(--bank-line);
-    color: var(--bank-action);
+    color: var(--bank-ink);
     font-size: 2.2em;
     font-weight: 700;
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
   &__unit { font-size: 0.45em; font-weight: 400; }
-  &__jumps { display: flex; gap: 0.5em; }
-  .bank-picker__jump { min-height: 1.9em; padding: 0.2em 0.8em; border-radius: 1em; background: var(--bank-sky-deep); border-color: var(--bank-line); font-size: 0.9em; }
+  &__jumps { display: flex; gap: 0.7em; }
+  .bank-picker__jump { min-width: 4.2em; min-height: 2.9em; padding: 0.2em 0.8em; font-size: 1.05em; border-radius: 0.7em; }
 }
 
-// Buy: one row per package, prices on the right.
-.bank-offers {
-  list-style: none; margin: 0; padding: 0.3em 1.2em;
-  border-radius: 1em; background: var(--bank-card);
-  display: flex; flex-direction: column;
-}
-.bank-offer {
-  display: flex;
-  align-items: center;
-  gap: 1em;
-  padding: 0.7em 0;
-  border-bottom: 0.05em solid var(--bank-line);
-  &:last-child { border-bottom: 0; }
-  &__what { flex: 1; display: flex; flex-direction: column; gap: 0.15em; min-width: 0; }
-  &__name { margin: 0; font-size: 1.25em; }
-  &__size { margin: 0; font-size: 0.95em; color: var(--bank-mid); &:empty { display: none; } }
-  &__prices { display: flex; align-items: flex-start; gap: 0.5em; }
-  &.is-off .bank-offer__name { color: var(--bank-mid); }
+// Buy: a shop of picture cards, the number first, prices as coins.
+.bank-shop {
+  list-style: none; margin: 0; padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));   // spans from tileSpans(): no empty slot
+  gap: 0.8em;
+  &__item {
+    display: grid;
+    grid-template-columns: 5.5em minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas: "pic what" "pic prices";
+    align-items: center;
+    column-gap: 1em; row-gap: 0.6em;
+    padding: 0.9em 1.1em;
+    border-radius: 1em;
+    background: var(--bank-card);
+    &.is-off .bank-shop__name { color: var(--bank-mid); }
+  }
+  &__pic { grid-area: pic; width: 5.5em; height: 5.5em; display: grid; place-items: center; .bank-pic { max-height: 100%; } }
+  &__what { grid-area: what; display: flex; flex-direction: column; gap: 0.15em; min-width: 0; }
+  &__name { margin: 0; font-size: 1.45em; }
+  &__sub { margin: 0; font-size: 1em; color: var(--bank-mid); }
+  &__prices { grid-area: prices; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 0.5em; }
 }
 .bank-price {
   display: flex;
   align-items: flex-start;
   gap: 0.5em;
-  &__or { align-self: center; font-size: 0.95em; color: var(--bank-mid); }
+  &__or { align-self: center; font-size: 0.95em; color: var(--bank-mid); padding-top: 0.2em; }
   &__pay { display: flex; flex-direction: column; align-items: center; gap: 0.15em; .ds-touch { min-width: 5em; } }
-  &__short { font-size: 0.8em; color: var(--bank-mid); }
+  &__short { font-size: 0.85em; color: var(--bank-ink); font-weight: 700; }
   // A price is a coin you hand over: silver looks silver, gold looks gold.
-  .bank-app & .bank-price__btn { border-width: 0.08em; box-shadow: 0 0.12em 0 0 var(--tile-edge); background: var(--tile-face); border-color: var(--tile-edge); }
+  .bank-app & .bank-price__btn { border-width: 0.08em; box-shadow: 0 0.14em 0 0 var(--tile-edge), inset 0 0.1em 0 rgba(255, 255, 255, 0.55); background: var(--tile-face); border-color: var(--tile-edge); }
   .bank-app & .bank-price__btn .bank-amount__n { color: var(--tile-ink); }
   .bank-app & .bank-price__btn--silver { --tile-face: var(--bank-silver); --tile-edge: var(--bank-silver-edge); --tile-ink: var(--bank-silver-ink); }
   .bank-app & .bank-price__btn--gold   { --tile-face: var(--bank-gold);   --tile-edge: var(--bank-gold-edge);   --tile-ink: var(--bank-gold-ink); }
   .bank-app & .bank-price__btn--gems   { --tile-face: var(--bank-gem);    --tile-edge: var(--bank-gem-edge);    --tile-ink: var(--bank-gem-ink); }
-  // Not enough: an outline of the coin, still readable, never a grey ghost.
+  // Not enough (or not now): an outline of the coin, still readable, never a grey ghost.
   .bank-app & .bank-price__btn:disabled { opacity: 1; background: transparent; box-shadow: none; border-style: dashed; border-color: var(--bank-mid); }
   .bank-app & .bank-price__btn:disabled .bank-amount__n { color: var(--bank-mid); }
 }
+
+// Companies: picture tiles under their group; the last row stretches, so no hole.
+.bank-asset-group { margin-bottom: 0.4em; }
+.bank-asset-group__title { margin: 0.4em 0 0.4em; font-size: 1.1em; font-weight: 700; color: var(--bank-mid); }
+.bank-asset-tiles { display: flex; flex-wrap: wrap; gap: 0.6em; }
+.bank-app .bank-asset-tile {
+  flex: 1 1 10em;
+  min-height: 4.2em;
+  padding: 0.5em 0.8em;
+  border-radius: 0.8em;
+  background: var(--bank-card);
+  border: 0.08em solid var(--bank-line);
+  box-shadow: 0 0.16em 0 0 #0a0d11;
+  justify-content: flex-start;
+  .ds-touch__label { display: flex; align-items: center; gap: 0.6em; text-align: left; }
+  .bank-asset-pic { width: 2.8em; height: 2.8em; }
+  &:hover:not(:disabled), &:focus-visible { border-color: var(--bank-pick); }
+}
+.bank-asset-tile__name { font-size: 1em; font-weight: 700; line-height: 1.15; }
+.bank-asset-pic {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  > svg { width: 100%; height: 100%; }
+  width: 4em; height: 4em;
+  border-radius: 0.6em;
+  background: var(--asset-hue);
+  box-shadow: inset 0 -0.15em 0 rgba(0, 0, 0, 0.25), inset 0 0.1em 0 rgba(255, 255, 255, 0.25);
+  padding: 0.14em;
+  color: #fff;
+  .bank-pic--emblem-icon { width: 78%; height: 78%; }
+}
+.bank-asset-pic__initial { font-size: 1.6em; font-weight: 700; line-height: 1; .bank-asset-tile & { font-size: 1.4em; } }
+.bank-card--pic > .bank-asset-pic { width: 4em; height: 4em; }
+.bank-asset-head { display: flex; align-items: center; gap: 0.8em; }
+.bank-asset-blurb { margin: 0; font-size: 1.1em; max-width: 30em; }
 
 .bank-row { display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap; }
 .bank-members { display: flex; gap: 0.2em; }
 .bank-list { margin: 0; padding-left: 1.2em; font-size: 0.95em; li { margin: 0.2em 0; } }
 .bank-progress {
-  height: 0.6em;
-  border-radius: 0.3em;
+  height: 0.7em;
+  border-radius: 0.35em;
   background: var(--bank-sky-deep);
   overflow: hidden;
   span { display: block; height: 100%; background: var(--bank-good); transition: width var(--ds-motion-base, 200ms) ease; }
@@ -428,6 +519,7 @@
 .bank-code { margin: 0.3em 0; font-size: 3em; font-weight: 700; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
 
 // Confirm sheet: the scrim is the one translucent thing (it sits over content).
+// The header stays above it, so balances count while the ceremony plays.
 .bank-sheet {
   position: absolute;
   inset: 0;
@@ -435,20 +527,27 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(5, 8, 12, 0.78);
+  padding-top: 3.6em;
+  background: rgba(5, 8, 12, 0.82);
   &__card {
-    width: min(26em, 92%);
-    padding: 1.2em;
+    position: relative;
+    width: min(28em, 92%);
+    padding: 1.2em 1.4em;
     border-radius: 1.1em;
     background: var(--bank-card);
-    border: 0.06em solid var(--bank-line);
+    border: 0.08em solid var(--bank-line);
+    box-shadow: 0 0.4em 1.4em rgba(0, 0, 0, 0.5);
     text-align: center;
   }
-  &__title { margin: 0 0 0.5em; font-size: 1.5em; }
-  &__line { margin: 0.3em 0; font-size: 1em; color: var(--bank-mid); }
-  &__big { margin: 0.5em 0; font-size: 1.35em; font-weight: 700; }
+  &__title { margin: 0 0 0.4em; font-size: 1.6em; }
+  &__pic { display: flex; justify-content: center; margin: 0.2em auto 0.5em; height: 7em; > * { height: 100%; } .bank-pic { width: auto; } .bank-asset-pic { width: 7em; } }
+  &__pic.is-done { animation: bank-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+  &__line { margin: 0.3em 0; font-size: 1.05em; color: var(--bank-mid); }
+  &__big { margin: 0.4em 0; font-size: 1.35em; font-weight: 700; }
+  &__who { display: flex; align-items: center; gap: 1em; .bank-pic--finger { width: 4.4em; height: 5.2em; } }
   &__actions { display: flex; gap: 0.6em; justify-content: center; margin-top: 0.8em; .ds-touch { flex: 1; min-height: 2.6em; } }
   &__finger, &__done, &__failed { display: flex; flex-direction: column; align-items: center; gap: 0.4em; }
+  &--done .bank-sheet__title { color: var(--bank-time); font-size: 1.9em; animation: bank-pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
   &__turns {
     display: flex; gap: 0.8em; list-style: none; padding: 0; margin: 0;
     li { display: flex; align-items: center; gap: 0.3em; color: var(--bank-mid); }
@@ -456,9 +555,53 @@
     li.is-done { color: var(--bank-good); }
   }
 }
+@keyframes bank-pop { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+// The coin burst: a spend falls from the header's coins into the sheet; a gain rises to them.
+.bank-burst {
+  position: absolute; left: 50%; top: 0; width: 0; height: 0; pointer-events: none;
+  &__coin {
+    position: absolute; left: -1em; top: 0;
+    animation: bank-fall 1.5s cubic-bezier(0.45, 0, 0.55, 1) both;
+    animation-delay: calc(var(--i) * 0.12s);
+    --x: calc((var(--i) - 4) * 1.5em);
+    filter: drop-shadow(0 0.2em 0.3em rgba(0, 0, 0, 0.5));
+  }
+  &--gain .bank-burst__coin { animation-name: bank-rise; }
+}
+@keyframes bank-fall {
+  0% { transform: translate(calc(var(--x) * 0.2 + 12em), -7em) scale(0.8); opacity: 0; }
+  12% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translate(calc(var(--x) * 0.5), 8em) scale(1.25); opacity: 0; }
+}
+@keyframes bank-rise {
+  0% { transform: translate(calc(var(--x) * 0.5), 8em) scale(1.25); opacity: 0; }
+  12% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translate(calc(var(--x) * 0.2 + 12em), -7em) scale(0.8); opacity: 0; }
+}
+
+// The idle countdown: the bank never closes on a child without warning.
+.bank-idle {
+  position: absolute; inset: auto 0 0 0; z-index: 12;
+  display: flex; align-items: center; justify-content: center; gap: 0.8em;
+  padding: 0.7em 1.2em;
+  background: #3a2c08;
+  border-top: 0.1em solid var(--bank-trim);
+  color: #ffe3a1;
+  &__n { margin: 0; font-size: 2em; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 1.5em; text-align: center; }
+  &__text { margin: 0; font-size: 1.15em; font-weight: 700; }
+}
+
+// Savings jar: the extra coin glows on top.
+.bank-pic__extra { animation: bank-glow 1.6s ease-in-out infinite alternate; }
+.bank-pic__spark { animation: bank-glow 1.2s ease-in-out infinite alternate; }
+@keyframes bank-glow { from { opacity: 0.55; } to { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
   .bank-progress span { transition: none; }
+  .bank-app *, .bank-app *::before, .bank-app *::after { animation: none !important; }
 }
 
 // Games in the house: join, or pay for a guest's time (spec §7.3)
@@ -481,22 +624,13 @@
 }
 .bank-parent__confirm { display: flex; flex-direction: column; gap: 0.25em; }
 
-// Material: cards are dark panels with a fine highlight trim, not flat rectangles.
-.bank-time-card, .bank-history, .bank-card, .bank-step, .bank-offers, .bank-door__face {
-  border: 0.06em solid var(--bank-line);
-  box-shadow: inset 0 0.07em 0 rgba(255, 255, 255, 0.05), 0 0.15em 0.4em rgba(0, 0, 0, 0.35);
+// Material at a scale that reads across a room: a bevel on top, a dark lip under.
+.bank-time-card, .bank-today, .bank-card, .bank-split__controls, .bank-shop__item, .bank-door__face {
+  border: 0.08em solid var(--bank-line);
+  box-shadow: inset 0 0.1em 0 rgba(255, 255, 255, 0.06), 0 0.2em 0 0 #0a0d11;
 }
-// The game-time card is a banknote: fine engraving and an inner brass rule.
-.bank-time-card {
-  position: relative;
-  background-image: repeating-linear-gradient(135deg, rgba(242, 182, 49, 0.05) 0 0.06em, transparent 0.06em 0.55em);
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0.4em;
-    border: 0.06em solid color-mix(in srgb, var(--bank-trim) 60%, transparent);
-    border-radius: 0.7em;
-    pointer-events: none;
-  }
-  > * { position: relative; z-index: 1; }
-}
+// Game time is a mint-rimmed card: its own colour, nobody's money.
+.bank-time-card { border-color: color-mix(in srgb, var(--bank-time) 45%, var(--bank-line)); }
+
+// A few coins drawn as themselves (the household CoinIcon), not as a stack.
+.bank-coin-row { display: inline-flex; gap: 0.15em; align-items: center; }

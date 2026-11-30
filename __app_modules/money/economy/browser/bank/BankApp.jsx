@@ -5,7 +5,8 @@
  * Save / Invest / Cash out. Every value-moving action goes through the
  * ConfirmSheet, which opens a market intent and waits for a finger at the
  * reader. After `config.idleMs` (45 s) without a touch the bank returns to the
- * Door so balances do not stay on a shared screen.
+ * Door so balances do not stay on a shared screen; the last 10 s count down on
+ * screen and any touch keeps it open.
  *
  * Config (the widget's `config` prop, all optional):
  *   people:  [id | {id, name}]   faces on the Door and people to give to
@@ -73,7 +74,11 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
     setPerson(null); setScreen('home'); setSheet(null); setBusy(false);
   }, [logger, person]);
 
-  const bump = useIdle({ armed: !!person && !busy, ms: Number(config?.idleMs) > 0 ? Number(config.idleMs) : IDLE_MS, onIdle: () => close('idle') });
+  const { bump, left } = useIdle({ armed: !!person && !busy, ms: Number(config?.idleMs) > 0 ? Number(config.idleMs) : IDLE_MS, onIdle: () => close('idle') });
+
+  // Whether children see the countdown and stay, or let it close: the idle question the audit asked.
+  const counting = left != null;
+  useEffect(() => { if (counting) logger.info('bank.idle.countdown', { person }); }, [counting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = useCallback((id, how) => {
     logger.info('bank.opened', { person: id, how });
@@ -83,8 +88,11 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
   // Info, not debug: which screens children actually use is the question the
   // next design pass needs answered.
   const go = useCallback((s) => { logger.info('bank.screen', { person, screen: s }); setScreen(s); }, [logger, person]);
-  const confirm = useCallback((props) => setSheet(props), []);
+  // Each confirm is a new sheet (a refusal's "pay with gold instead" opens a fresh one).
+  const confirm = useCallback((props) => setSheet({ ...props, sheetKey: Date.now() }), []);
   const sheetDone = useCallback(() => { setSheet(null); refresh(); }, [refresh]);
+  // The server said done: refresh now, so the header counts to the new balance under the ceremony.
+  const sheetSettled = useCallback(() => { refresh(); }, [refresh]);
   const sheetCancel = useCallback(() => { setSheet(null); refresh(); }, [refresh]);
 
   if (grownUp) {
@@ -95,7 +103,7 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
     return <div className="bank-app"><Door people={people} nameOf={nameOf} onOpen={open} onGrownUp={() => setGrownUp(true)} /></div>;
   }
 
-  const common = { bank, person, nameOf, confirm, onBack: () => go('home') };
+  const common = { bank, person, nameOf, confirm, onBack: () => go('home'), onGo: go };
   const screenLabel = (id) => screens.find((s) => s.id === id)?.label || id;
   let body = null;
   if (error && !bank) {
@@ -116,20 +124,24 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
   else if (screen === 'cashout') body = <CashOut {...common} />;
   else body = <Home bank={bank} onGo={go} screenLabel={screenLabel} confirm={confirm} canRemote={screens.length > 0} />;
 
+  const onHome = !!bank && screen === 'home' && !(error && !bank);
+  // Said once, here, for every screen: never a form a child fills in only to be told no.
   const banner = bank && (bank.mode === 'off' || bank.configValid === false)
     ? 'The bank is closed right now. You can look, but nothing can change.'
-    : bank?.mode === 'dry-run' ? 'Practice mode: nothing really changes yet.' : null;
+    : bank?.paused ? 'Spending is paused right now. You can look, but you cannot buy, give or save until a grown-up turns it back on.'
+      : bank?.mode === 'dry-run' ? 'Practice mode: nothing really changes yet.' : null;
 
   return (
     <div className="bank-app" onPointerDownCapture={bump} onKeyDownCapture={bump}>
-      <header className="bank-head">
+      <header className={`bank-head${sheet ? ' is-under-sheet' : ''}`}>
         <Face id={person} name={bank?.name || nameOf(person)} size="md" />
         <h1 className="bank-head__name">{bank?.name || nameOf(person)}&rsquo;s bank</h1>
-        {bank && (
+        {/* Home shows the coins big as its hero; every other screen keeps them here. */}
+        {bank && !onHome && (
           <div className="bank-head__balances" aria-label="Your coins">
             {currencyList(bank).map((c) => (
               <span key={c} data-testid={`balance-${c}`}>
-                <CoinTile currency={c} n={wholeCoins(bank.balances?.[c] ?? 0)} word={coinWord(bank, c, wholeCoins(bank.balances?.[c] ?? 0))} />
+                <CoinTile currency={c} tick n={wholeCoins(bank.balances?.[c] ?? 0)} word={coinWord(bank, c, wholeCoins(bank.balances?.[c] ?? 0))} />
               </span>
             ))}
           </div>
@@ -139,7 +151,13 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
       {banner && <p className="bank-banner" role="status">{banner}</p>}
       <main className="bank-body">{body}</main>
       {sheet && (
-        <ConfirmSheet key={sheet.title} {...sheet} nameOf={nameOf} onDone={sheetDone} onCancel={sheetCancel} onBusyChange={setBusy} />
+        <ConfirmSheet key={sheet.sheetKey} {...sheet} nameOf={nameOf} onDone={sheetDone} onCancel={sheetCancel} onSettled={sheetSettled} onBusyChange={setBusy} />
+      )}
+      {left != null && (
+        <div className="bank-idle" role="alert">
+          <p className="bank-idle__n">{left}</p>
+          <p className="bank-idle__text">Your bank closes in {left} {left === 1 ? 'second' : 'seconds'}. Touch anywhere to keep it open.</p>
+        </div>
       )}
     </div>
   );

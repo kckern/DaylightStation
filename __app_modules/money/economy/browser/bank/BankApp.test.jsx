@@ -75,7 +75,7 @@ beforeEach(() => {
 
 async function openByFinger(props = {}) {
   render(<BankApp {...props} />);
-  expect(screen.getByText('Touch the reader to open your bank')).toBeInTheDocument();
+  expect(screen.getByText('Put your finger on the scanner')).toBeInTheDocument();
   await waitFor(() => expect(ident.registerIdentify).toHaveBeenCalledWith('bank-open'));
   await act(async () => { identity.door({ matched: true, userId: 'kid1' }); });
   await screen.findByText(/Kid One/);
@@ -113,7 +113,10 @@ describe('BankApp door and home', () => {
     expect(screen.getByTestId('balance-gold')).toHaveTextContent('262');
     expect(screen.getByTestId('balance-gold')).not.toHaveTextContent('262.7');
     expect(screen.getByTestId('balance-gems')).toHaveTextContent('74');
-    expect(screen.getByTestId('time-game-time')).toHaveTextContent(/Game time left\s*25 minutes/);
+    expect(screen.getByTestId('time-game-time')).toHaveTextContent(/25\s*minutes of game time/);
+    // Home shows today; earlier days open on a tap.
+    expect(screen.queryByText('+5 gold · Sunday')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier days' }));
     expect(screen.getByText('+5 gold · Sunday')).toBeInTheDocument();
     expect(ident.clearUnlock).toHaveBeenCalled();
   });
@@ -129,7 +132,7 @@ describe('BankApp door and home', () => {
   it('says so when the finger is unknown', () => {
     ident.unlockState = 'denied';
     render(<BankApp />);
-    expect(screen.getByText(/does not know that finger/)).toBeInTheDocument();
+    expect(screen.getByText(/That finger is not known/)).toBeInTheDocument();
   });
 
   it('shows only the tabs whose features are on', async () => {
@@ -142,16 +145,18 @@ describe('BankApp door and home', () => {
     expect(screen.queryByRole('button', { name: 'Cash out' })).toBeNull();
   });
 
-  it('returns to the Door after the idle time', async () => {
-    await openByFinger({ config: { idleMs: 60 } });
-    await waitFor(() => expect(screen.getByText('Touch the reader to open your bank')).toBeInTheDocument(), { timeout: 1000 });
+  it('counts down before it returns to the Door after the idle time', async () => {
+    await openByFinger({ config: { idleMs: 1500 } });
+    // The last seconds are on screen: the bank never closes on a child without warning.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Your bank closes in \d+ second/);
+    await waitFor(() => expect(screen.getByText('Put your finger on the scanner')).toBeInTheDocument(), { timeout: 3000 });
     expect(screen.queryByTestId('balance-silver')).toBeNull();
   });
 
   it('Done closes the bank', async () => {
     await openByFinger();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.getByText('Touch the reader to open your bank')).toBeInTheDocument();
+    expect(screen.getByText('Put your finger on the scanner')).toBeInTheDocument();
   });
 });
 
@@ -168,16 +173,20 @@ describe('BankApp buying', () => {
 
     fireEvent.click(goldBtn);
     expect(screen.getByRole('dialog', { name: 'Buy 15 minutes?' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, buy it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pay 2 gold coins' }));
     await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'purchase', offer: 'gt-15', currency: 'gold' }));
-    expect(await screen.findByTestId('bank-waiting')).toHaveTextContent('touch the reader to confirm');
+    expect(await screen.findByTestId('bank-waiting')).toHaveTextContent('put your finger on the scanner');
     // The confirm holds an identify lock so an admin finger is not read as the emergency gesture.
     expect(ident.registerIdentify).toHaveBeenCalledWith('bank-confirm');
 
     await act(async () => { finishWait({ state: 'done', intent: { id: 'i1', state: 'done', result: { entitlement: { id: 'e1' } } } }); });
-    expect(await screen.findByTestId('bank-done')).toHaveTextContent('You bought 15 minutes.');
-    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    // Success is a ceremony: the title says what happened, and the bank refreshes at once
+    // so the header's coins count down under it.
+    expect(await screen.findByRole('dialog', { name: '15 minutes more game time!' })).toBeInTheDocument();
+    expect(screen.getByTestId('bank-done')).toHaveTextContent('2 gold coins paid.');
     await waitFor(() => expect(api.bank).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my bank' }));
+    await waitFor(() => expect(api.bank).toHaveBeenCalledTimes(3));
   });
 
   it("shows the server's words when the intent is refused", async () => {
@@ -185,7 +194,7 @@ describe('BankApp buying', () => {
     await openByFinger();
     fireEvent.click(screen.getByRole('button', { name: 'Buy game time' }));
     fireEvent.click(screen.getByRole('button', { name: 'Buy with 20 Silver' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, buy it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pay 20 silver coins' }));
     expect(await screen.findByTestId('bank-failed')).toHaveTextContent('You need 3 more gold.');
   });
 
@@ -193,7 +202,7 @@ describe('BankApp buying', () => {
     await openByFinger();
     fireEvent.click(screen.getByRole('button', { name: 'Buy game time' }));
     fireEvent.click(screen.getByRole('button', { name: 'Buy with 20 Silver' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, buy it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pay 20 silver coins' }));
     await screen.findByTestId('bank-waiting');
     await act(async () => { finishWait({ state: 'failed', intent: { id: 'i1', state: 'failed', error: { code: 'POLICY_REFUSED', message: 'No games after bedtime.' } } }); });
     expect(await screen.findByTestId('bank-failed')).toHaveTextContent('No games after bedtime.');
@@ -207,7 +216,7 @@ describe('BankApp home, deslopified (2026-11-29)', () => {
   });
 
   it('shows what a history line was for in words, beside its amount', async () => {
-    api.bank.mockResolvedValue({ ok: true, value: { ...makeBank(), history: [{ id: 'h9', at: '2026-11-29T10:00:00Z', text: '+1 gems · Piece polished near full speed', what: 'Piece polished near full speed', amounts: { gems: 1 } }] } });
+    api.bank.mockResolvedValue({ ok: true, value: { ...makeBank(), history: [{ id: 'h9', at: new Date().toISOString(), text: '+1 gems · Piece polished near full speed', what: 'Piece polished near full speed', amounts: { gems: 1 } }] } });
     await openByFinger();
     expect(screen.getByText('Piece polished near full speed')).toBeInTheDocument();
     expect(screen.queryByText(/payout:/)).toBeNull();
@@ -253,9 +262,9 @@ describe('BankApp other actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Give 2 silver coins to Kid Two' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, give it' }));
     await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'transfer', details: { to: 'kid2', currency: 'silver', amount: 2 } }));
-    expect(await screen.findByTestId('bank-waiting')).toHaveTextContent('Kid One, touch the reader to confirm');
+    expect(await screen.findByTestId('bank-waiting')).toHaveTextContent('Kid One, put your finger on the scanner');
     await act(async () => { update({ id: 'i3', state: 'open', parties: ['kid1', 'kid2'], confirmed: ['kid1'] }); });
-    expect(screen.getByTestId('bank-waiting')).toHaveTextContent('Now Kid Two, touch the reader');
+    expect(screen.getByTestId('bank-waiting')).toHaveTextContent('Now Kid Two, put your finger on the scanner');
   });
 
   it('a refused gift preview blocks the Give button', async () => {
@@ -271,10 +280,11 @@ describe('BankApp other actions', () => {
     api.bank.mockResolvedValue({ ok: true, value: makeBank({ features: { cashOut: true } }) });
     api.cashOutQuote.mockImplementation(async (p, coins) => ({ ok: true, value: { currency: 'gold', coins, usd: coins * 0.25, eligible: 40.6 } }));
     await openByFinger();
-    fireEvent.click(screen.getByRole('button', { name: 'Cash out' }));
-    expect(await screen.findByText('That is $0.25.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Get dollars' }));
+    const said = () => screen.getAllByRole('status').map((e) => e.textContent).join(' ');
+    await waitFor(() => expect(said()).toContain('$0.25'));
     fireEvent.click(screen.getByRole('button', { name: 'Coins to cash out plus' }));
-    expect(await screen.findByText('That is $0.50.')).toBeInTheDocument();
+    await waitFor(() => expect(said()).toContain('$0.50'));
     fireEvent.click(screen.getByRole('button', { name: /^Cash out \d+ gold coins? for \$/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, print it' }));
     await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'kid1', action: 'cash-out', details: { coins: 2 } }));
@@ -285,7 +295,8 @@ describe('BankApp other actions', () => {
     api.previewDeposit.mockResolvedValue({ ok: true, value: { interestAtMaturity: 1.4, maturesAt: '2026-12-26T12:00:00Z' } });
     await openByFinger();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText(/you get 5 gold coins back plus 1 gold coin more/)).toBeInTheDocument();
+    // The jar's caption shows the extra coin, never a promise of nothing.
+    await waitFor(() => expect(screen.getAllByRole('status').map((e) => e.textContent).join(' ')).toMatch(/you get\D*5 back plus\D*1 extra/));
     expect(api.previewDeposit).toHaveBeenCalledWith('kid1', 'save-4w', 5);
     fireEvent.click(screen.getByRole('button', { name: /^Save \d+ gold coins?$/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, save them' }));
@@ -325,5 +336,17 @@ describe('BankApp games in the house', () => {
     api.bank.mockResolvedValue({ ok: true, value: makeBank({ openGames: [game({ participants: [{ person: 'kid1', name: 'Kid One' }] })] }) });
     await openByFinger();
     expect(screen.queryByRole('region', { name: 'Games in the house' })).toBeNull();
+  });
+});
+
+describe('BankApp save never offers a nothing extra', () => {
+  it('raises the least amount to the first one that earns a whole extra coin', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: makeBank({ features: { savings: true }, depositOffers: [{ id: 'save-4w', label: 'Four weeks', currency: 'gold', term: '4w', min: 5, max: 100 }] }) });
+    // 1% a week for 4 weeks: 5 coins earn 0.2, so the least that earns one is 25.
+    api.previewDeposit.mockImplementation(async (p, o, amount) => ({ ok: true, value: { interestAtMaturity: amount * 0.0406, maturesAt: '2026-12-26T12:00:00Z' } }));
+    await openByFinger();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('button', { name: 'Save 25 gold coins' }, { timeout: 3000 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole('status').map((e) => e.textContent).join(' ')).toMatch(/back plus\D*1 extra/));
   });
 });

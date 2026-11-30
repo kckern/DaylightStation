@@ -10,13 +10,32 @@
  * itself reaches the intent on the server.
  */
 import { useEffect, useMemo, useRef } from 'react';
+import { playCoinCue } from '@/lib/economy/coinCeremonyAudio.js';
 import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
 import { useMarketIntent } from '../market/useMarketIntent.js';
 import { useBankIdentity } from './identityContext.js';
-import { Face } from './components.jsx';
+import { Face, CurrencyIcon } from './components.jsx';
+import { FingerPic } from './pictures.jsx';
 
-export default function ConfirmSheet({ request, title, lines = [], confirmLabel = 'Yes, do it', nameOf, renderResult, onDone, onCancel, onBusyChange }) {
+/** The household coin cue (media mount), the one School's coin ceremony plays. */
+export const COIN_SOUND = 'school/_ux/coin.mp3';
+
+/** Coins flying between the header and the sheet: `flow` 'spend' falls in, 'gain' rises out. */
+function CoinBurst({ currency = 'gold', flow = 'spend' }) {
+  return (
+    <span className={`bank-burst bank-burst--${flow}`} aria-hidden="true">
+      {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+        <span key={i} className="bank-burst__coin" style={{ '--i': i }}><CurrencyIcon currency={currency} size="2.2em" /></span>
+      ))}
+    </span>
+  );
+}
+
+export default function ConfirmSheet({
+  request, title, lines = [], confirmLabel = 'Yes, do it', nameOf, renderResult, onDone, onCancel, onBusyChange,
+  doneTitle = 'Done!', picture = null, flow = 'spend', coin = null, onSettled = null, nextStep = null, sound = COIN_SOUND,
+}) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank-confirm' }), []);
   const { start, cancel, phase, intent, error, result, waitingFor } = useMarketIntent();
   const identity = useBankIdentity();
@@ -42,8 +61,12 @@ export default function ConfirmSheet({ request, title, lines = [], confirmLabel 
     if (!['done', 'failed', 'refused', 'expired'].includes(phase) || reported.current === phase) return;
     reported.current = phase;
     const data = { action: request.action, owner: request.owner, phase, code: error?.code || null };
-    if (phase === 'done') logger.info('bank.intent.done', data);
-    else logger.warn('bank.intent.not-done', data);
+    if (phase === 'done') {
+      logger.info('bank.intent.done', data);
+      if (sound) playCoinCue({ sound });
+      onSettled?.(result);
+    } else logger.warn('bank.intent.not-done', data);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, error, request, logger]);
 
   const go = () => { reported.current = null; logger.info('bank.intent.start', { action: request.action, owner: request.owner }); start(request); };
@@ -52,11 +75,16 @@ export default function ConfirmSheet({ request, title, lines = [], confirmLabel 
   const parties = intent?.parties || [request.owner];
   const second = waitingFor && parties.length > 1 && waitingFor !== parties[0];
   const who = waitingFor || request.owner;
+  const failed = phase === 'failed' || phase === 'refused' || phase === 'expired';
+  const heading = phase === 'done' ? doneTitle : failed ? 'Nothing changed' : title;
+  const next = failed && phase !== 'expired' && nextStep ? nextStep(error) : null;
 
   return (
-    <div className="bank-sheet" role="dialog" aria-label={title}>
+    <div className={`bank-sheet bank-sheet--${phase}`} role="dialog" aria-label={heading}>
       <div className="bank-sheet__card">
-        <h2 className="bank-sheet__title">{title}</h2>
+        {phase === 'done' && <CoinBurst currency={coin || request.currency || 'gold'} flow={flow} />}
+        <h2 className="bank-sheet__title">{heading}</h2>
+        {picture && phase !== 'waiting' && !failed && <div className={`bank-sheet__pic${phase === 'done' ? ' is-done' : ''}`}>{picture}</div>}
 
         {(phase === 'idle' || phase === 'opening') && (
           <>
@@ -70,9 +98,12 @@ export default function ConfirmSheet({ request, title, lines = [], confirmLabel 
 
         {phase === 'waiting' && (
           <div className="bank-sheet__finger" data-testid="bank-waiting">
-            <Face id={who} name={nameOf?.(who)} size="lg" />
+            <div className="bank-sheet__who">
+              <Face id={who} name={nameOf?.(who)} size="lg" />
+              <FingerPic />
+            </div>
             <p className="bank-sheet__big">
-              {second ? `Now ${nameOf?.(who) || who}, touch the reader` : `${nameOf?.(who) || who}, touch the reader to confirm`}
+              {second ? `Now ${nameOf?.(who) || who}, put your finger on the scanner` : `${nameOf?.(who) || who}, put your finger on the scanner`}
             </p>
             {parties.length > 1 && (
               <ol className="bank-sheet__turns" aria-label="Whose turn">
@@ -89,20 +120,21 @@ export default function ConfirmSheet({ request, title, lines = [], confirmLabel 
 
         {phase === 'done' && (
           <div className="bank-sheet__done" data-testid="bank-done">
-            <p className="bank-sheet__big">Done!</p>
             {renderResult ? renderResult(result) : null}
-            <Button variant="primary" onClick={() => onDone?.(result)}>OK</Button>
+            <Button variant="primary" onClick={() => onDone?.(result)}>Back to my bank</Button>
           </div>
         )}
 
-        {(phase === 'failed' || phase === 'refused' || phase === 'expired') && (
+        {failed && (
           <div className="bank-sheet__failed" data-testid="bank-failed">
             <p className="bank-sheet__big">
-              {phase === 'expired' ? 'Time ran out. Nothing changed.' : (error?.message || 'That did not work. Nothing changed.')}
+              {phase === 'expired' ? 'Time ran out before a finger reached the scanner.' : (error?.message || 'That did not work.')}
             </p>
+            {next?.text && <p className="bank-sheet__line">{next.text}</p>}
             <div className="bank-sheet__actions">
-              <Button variant="secondary" onClick={() => onCancel?.()}>OK</Button>
+              <Button variant="secondary" onClick={() => onCancel?.()}>Back</Button>
               {phase === 'expired' && <Button variant="primary" onClick={go}>Try again</Button>}
+              {next?.label && next.run && <Button variant="primary" onClick={next.run}>{next.label}</Button>}
             </div>
           </div>
         )}

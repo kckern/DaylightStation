@@ -41,14 +41,16 @@ describe('people', () => {
 });
 
 describe('save wording', async () => {
-  const { planText, backText } = await import('./screens/Save.jsx');
+  const { planText, leastForExtra } = await import('./screens/Save.jsx');
   it('names a plan once when its label already says the term', () => {
     expect(planText({ label: 'Savings, 4 weeks', term: '4w' })).toBe('Savings, 4 weeks');
     expect(planText({ label: 'Rainy day', term: '2w' })).toBe('Rainy day · 2 weeks');
   });
-  it('never promises "plus 0 more"', () => {
-    expect(backText('Sun, Dec 27', '5 gold coins', null)).toBe('On Sun, Dec 27 you get your 5 gold coins back.');
-    expect(backText('Sun, Dec 27', '50 gold coins', '2 gold coins')).toBe('On Sun, Dec 27 you get 50 gold coins back plus 2 gold coins more.');
+  it('never offers an amount whose extra rounds to nothing', () => {
+    expect(leastForExtra(0.0406, 5)).toBe(25);   // 4 weeks at 1% a week
+    expect(leastForExtra(0.0829, 10)).toBe(13);  // 8 weeks
+    expect(leastForExtra(0.5, 5)).toBe(5);       // the plan's own minimum still holds
+    expect(leastForExtra(undefined, 5)).toBe(5); // before the first preview
   });
 });
 

@@ -1,8 +1,9 @@
 /**
  * Small pieces every bank screen uses: a person's face, a coin amount, a
- * stepper (a kiosk never asks for a typed number) and a back bar.
+ * stepper (a kiosk never asks for a typed number), a number that counts to its
+ * new value, and a back bar.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import CoinIcon from '@/lib/icons/CoinIcon.jsx';
 import GemIcon from '@/lib/icons/GemIcon.jsx';
@@ -39,13 +40,39 @@ export function Amount({ currency, n, name, size = '1.2em', className = '' }) {
 }
 
 /**
- * How many: one big number in a display, round − and + either side, and the
- * jumps (±10) as small chips under it. A kiosk never asks for a typed number,
- * and a TV remote reaches every part by arrows.
+ * A number that counts to its new value instead of jumping, so a child sees
+ * coins leave and game time arrive. Reduced motion jumps at once.
  */
-export function Stepper({ value, min = 0, max = Infinity, step = 1, bigStep = null, onChange, label, unit = null }) {
+export function useTicker(target, ms = 900) {
+  const [shown, setShown] = useState(target);
+  const from = useRef(target);
+  useEffect(() => {
+    const start = from.current;
+    if (start === target || !Number.isFinite(start) || !Number.isFinite(target)) { from.current = target; setShown(target); return undefined; }
+    const still = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (still || typeof requestAnimationFrame === 'undefined') { from.current = target; setShown(target); return undefined; }
+    let raf = 0; const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      const v = Math.round(start + (target - start) * (1 - (1 - k) ** 3));
+      from.current = v; setShown(v);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, ms]);
+  return shown;
+}
+
+/**
+ * How many: one big number between round − and +, and the jumps under it as
+ * buttons of the same size: ±10 when the range is wide, and "All" (the most
+ * allowed) so 147 coins is one tap, not fourteen.
+ */
+export function Stepper({ value, min = 0, max = Infinity, step = 1, bigStep = null, onChange, label, unit = null, all = true }) {
   const clamp = (v) => Math.min(max, Math.max(min, v));
   const big = bigStep || (max - min > 30 ? 10 : null);
+  const canAll = all && Number.isFinite(max) && max - min > 3;
   return (
     <div className="bank-picker" role="group" aria-label={label}>
       <div className="bank-picker__row">
@@ -55,10 +82,11 @@ export function Stepper({ value, min = 0, max = Infinity, step = 1, bigStep = nu
         </output>
         <Button variant="secondary" className="bank-picker__step" aria-label={`${label} plus`} disabled={value >= max} onClick={() => onChange(clamp(value + step))}>+</Button>
       </div>
-      {big && (
+      {(big || canAll) && (
         <div className="bank-picker__jumps">
-          <Button variant="plain" className="bank-picker__jump" aria-label={`${label} minus ${big}`} disabled={value <= min} onClick={() => onChange(clamp(value - big))}>−{big}</Button>
-          <Button variant="plain" className="bank-picker__jump" aria-label={`${label} plus ${big}`} disabled={value >= max} onClick={() => onChange(clamp(value + big))}>+{big}</Button>
+          {big && <Button variant="secondary" className="bank-picker__jump" aria-label={`${label} minus ${big}`} disabled={value <= min} onClick={() => onChange(clamp(value - big))}>−{big}</Button>}
+          {big && <Button variant="secondary" className="bank-picker__jump" aria-label={`${label} plus ${big}`} disabled={value >= max} onClick={() => onChange(clamp(value + big))}>+{big}</Button>}
+          {canAll && <Button variant="secondary" className="bank-picker__jump" aria-label={`${label} all ${max}`} disabled={value >= max} onClick={() => onChange(max)}>All</Button>}
         </div>
       )}
     </div>
@@ -69,11 +97,13 @@ export function Stepper({ value, min = 0, max = Infinity, step = 1, bigStep = nu
  * A currency as a thing you could pick up: the metal coin (or the gem), the
  * figure, and its name ("silver coins"). Money is the only colour on screen.
  */
-export function CoinTile({ currency, n, word, size = 'md' }) {
+export function CoinTile({ currency, n, word, size = 'md', tick = false }) {
+  const shown = useTicker(n);
+  const v = tick ? shown : n;
   return (
-    <span className={`bank-coin-tile bank-coin-tile--${currency} bank-coin-tile--${size}`}>
+    <span className={`bank-coin-tile bank-coin-tile--${currency} bank-coin-tile--${size}${tick && shown !== n ? ' is-ticking' : ''}`}>
       <CurrencyIcon currency={currency} size="1.5em" label={word} />
-      <span className="bank-coin-tile__n">{n}</span>
+      <span className="bank-coin-tile__n">{v}</span>
       <span className="bank-coin-tile__word">{word}</span>
     </span>
   );
@@ -84,7 +114,7 @@ export function Choices({ options, value, onChange, label }) {
   return (
     <div className="bank-choices" role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <Button key={o.value} variant={o.value === value ? 'primary' : 'secondary'} role="radio" aria-checked={o.value === value}
+        <Button key={o.value} variant="secondary" role="radio" aria-checked={o.value === value}
           aria-label={o.aria || undefined} className="bank-choices__opt" onClick={() => onChange(o.value)}>
           {o.label}
         </Button>

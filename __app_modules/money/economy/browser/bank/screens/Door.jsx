@@ -2,15 +2,17 @@
  * The Door: nobody's balances show until a child is chosen. A finger at the
  * reader opens that child's bank (an identify lock: any recognized finger).
  * The faces from `config.people`, when listed, open a bank by tap; coins still
- * only move with a finger on the confirm sheet.
+ * only move with a finger on the confirm sheet. The most-seen screen in the
+ * bank, so it is a picture first: a fingertip pressing the scanner, pulsing,
+ * shaking when the reader does not know the finger.
  */
 import { useEffect, useMemo } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
-import CoinIcon from '@/lib/icons/CoinIcon.jsx';
 import { useBankIdentity } from '../identityContext.js';
 import { marketApi } from '../../market/marketApi.js';
 import { Face } from '../components.jsx';
+import { FingerPic } from '../pictures.jsx';
 
 export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank-door' }), []);
@@ -54,12 +56,12 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
   const state = identity?.unlockState;
   return (
     <div className="bank-door">
-      <CoinIcon metal="gold" size="4.5em" />
+      {(hasReader || people.length === 0) && <FingerPic state={state === 'denied' || state === 'preparing' ? state : null} />}
       {/* No reader (a grown-up's browser): faces are the way in. */}
-      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Touch the reader to open your bank' : 'Tap your face to open your bank'}</h1>
-      {state === 'denied' && <p className="bank-door__note" role="status">The reader does not know that finger. Try another one.</p>}
-      {state === 'preparing' && <p className="bank-door__note" role="status">Getting the reader ready…</p>}
-      {!identity && <p className="bank-door__note">{people.length ? 'Coins move only with a finger at the garage reader.' : 'The reader is not connected here.'}</p>}
+      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Put your finger on the scanner' : 'Tap your face to open your bank'}</h1>
+      {state === 'denied' && <p className="bank-door__note is-denied" role="status">That finger is not known. Try the finger you set up.</p>}
+      {state === 'preparing' && <p className="bank-door__note" role="status">Getting ready…</p>}
+      {!identity && <p className="bank-door__note">{people.length ? 'Coins move only with a finger on the garage scanner.' : 'The finger scanner is not connected here.'}</p>}
       {people.length > 0 && (
         <div className="bank-door__faces" aria-label="Or tap your face">
           {people.map((id) => (
@@ -72,7 +74,7 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
         </div>
       )}
       {onGrownUp && (
-        <Button variant="plain" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
+ <Button variant="secondary" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
       )}
     </div>
   );

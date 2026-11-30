@@ -195,7 +195,7 @@ export default function ParentPanel({ people = [], screens = [], nameOf: baseNam
   const [actionMsg, setActionMsg] = useState(null);
 
   const close = useCallback((reason) => { logger.info('bank.parent.closed', { reason }); onClose(); }, [logger, onClose]);
-  const bump = useIdle({ armed: true, ms: idleMs, onIdle: () => close('idle') });
+  const { bump } = useIdle({ armed: true, ms: idleMs, onIdle: () => close('idle') });
 
   const names = useMemo(() => new Map((overview?.kids || []).map((k) => [k.person, k.name])), [overview]);
   const nameOf = useCallback((id) => names.get(id) || baseName(id), [names, baseName]);
@@ -221,7 +221,7 @@ export default function ParentPanel({ people = [], screens = [], nameOf: baseNam
   if (proof.refusal) {
     body = <p className="bank-sheet__big" role="status" data-testid="parent-refused">{proof.refusal}</p>;
   } else if (!proof.who) {
-    body = <p className="bank-sheet__big">Grown-up, touch the reader</p>;
+    body = <p className="bank-sheet__big">Grown-up, put your finger on the scanner</p>;
   } else if (!overview) {
     body = (
       <div className="bank-sheet__finger" data-testid="parent-confirm">
