@@ -834,6 +834,14 @@ it. Authored ladders do not carry over.
 Recovery drills (slower beat, one hand, focus bars) work as before on whichever step
 was chosen.
 
+**The floor: Find the notes.** When a timed drill has no smaller step left (the deepest drill, or one bar in
+one hand) and its two misses are missing or wrong notes, the coach hands back the same bars and hands as
+*Find the notes*: `mode: 'metronome'`, the click running, the notes judged without the clock (completeness
+and cleanliness only, no placement; `reason: 'find-notes'`, `learnCoach.mjs` `findTheNotes`). Two passes
+return to the timed drill it came from. Misses on timing alone never drop to it (they go slower, then to the
+rhythm). Before 2026-11-29 the coach handed back the same deepest drill, and a child missed it 19 times in a
+row at the slowest speed, every miss a missing note.
+
 **The kiosk enforces locks; the server records and reports.** The kiosk never offers a
 locked step. `PianoLearnCoachService` still accepts a `selection` or `outcome` for a
 step the child's mode locks, applies it as normal, and logs a warn
