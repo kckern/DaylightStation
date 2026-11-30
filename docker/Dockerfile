@@ -117,7 +117,11 @@ EXPOSE 3111
 # thrash) stays "up" and is invisible to --restart unless-stopped, which only
 # fires on process EXIT. This healthcheck marks the container unhealthy so an
 # autoheal watcher can bounce it. curl is already installed (Layer 1).
-HEALTHCHECK --interval=30s --timeout=8s --start-period=90s --retries=3 \
+# The start period is the boot budget: failures inside it do not count, and the
+# container is healthy at its first answer. 90 s was shorter than a boot on a
+# loaded host (~3 min measured at load average 45-50), so autoheal killed every
+# boot just before it listened and the app looped down for 20+ minutes.
+HEALTHCHECK --interval=30s --timeout=8s --start-period=360s --retries=3 \
   CMD curl -fsS http://localhost:3111/ || exit 1
 
 ENTRYPOINT ["/usr/src/app/entrypoint.sh"]
