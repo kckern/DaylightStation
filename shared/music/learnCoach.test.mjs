@@ -155,6 +155,21 @@ describe('focused recovery and honest feedback', () => {
     expect(projection(plan, outcome(outcome(undefined, plan, task, none), plan, task, none)).goldResume.depth).toBe(1);
   });
 
+  it('reads a green take the way the run did: placement waived on a cued step, never on Mastery', () => {
+    // Every note in its window, a steady lag: placement under the 0.8 bar, the engine passed it (inWindowPasses).
+    const green = { ...good, criteria: { completeness: 1, cleanliness: 1, placement: 0.68 }, verdict: { passed: true, failed_criteria: [], failed_gates: [] } };
+    const plan = planOf();
+    expect(coachFeedback(green, choose(plan, 'timed-50')).reason).toBe('passed');
+    expect(coachFeedback(green, choose(plan, 'mastery')).reason).toBe('timing');
+    // The engine naming placement, or a take it failed, is not waived.
+    expect(coachFeedback({ ...green, verdict: { passed: false, failed_criteria: ['placement'] } }, choose(plan, 'timed-50')).reason).toBe('timing');
+    // A free step judges no placement at all, and a green cued take credits the step it played.
+    const task = choose(plan, 'timed-50');
+    const state = outcome(undefined, plan, task, green);
+    expect(state.evidence.at(-1).passedCredits).toContain(task.key);
+    expect(state.evidence.at(-1).passedCredits).not.toContain(choose(plan, 'mastery').key);
+  });
+
   it('names a shifted entry in the feedback on a cued step, never on a passed take', () => {
     const task = choose(planOf(), 'timed-50');
     expect(coachFeedback({ ...bad, entryShift: { beats: 1 } }, task)).toMatchObject({ reason: 'entry-late', entryShiftBeats: 1,

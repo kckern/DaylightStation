@@ -280,7 +280,14 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       logger.info('piano.learn.tempo.snap-back', { scoreId: score.id, passageId: segment.id, skill: step.skill, from: playedTempo, to: backTo }); }
     if (passed) setChoice(null);
     if (passed) { setMoment({ id: raw.assessmentId, task: played, step, raw, was: { silver: Boolean(certification.silver), gold: Boolean(certification.gold), flower: Boolean(projected?.flower) } }); setResult(null); }
-    else setResult({ task: step, played, raw, message: backTo != null ? { ...message, title: `Back to ${backTo}%` } : message, missed });
+    else if (raw.verdict?.passed === true) {
+      // The run took this take as a pass and showed no result card, so a "try again" card set now has no
+      // screen to stand on: the office kiosk sat on the finished take (2026-11-29). The next take of the
+      // same step follows instead, the way a pass that does not certify moves on.
+      logger.warn('piano.learn.coach.verdict-disagrees', { scoreId: score.id, passageId: segment.id, skill: played.skill, reason: message.reason,
+        placement: roundScore(raw.criteria?.placement), tempoPercent: played.tempoPercent ?? 100 });
+      setSelected(step); setRun(null); setResult(null); setRunNumber((number) => number + 1);
+    } else setResult({ task: step, played, raw, message: backTo != null ? { ...message, title: `Back to ${backTo}%` } : message, missed });
   };
 
   // What the pass amounts to, read from the projection the take has just changed.

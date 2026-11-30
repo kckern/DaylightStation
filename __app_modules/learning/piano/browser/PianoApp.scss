@@ -2607,8 +2607,14 @@
   // a fixed 37rem slot cut "Play it…" and the piece's name with ~400px of it empty). Ready: how to start.
   // Counting: the count. During a take: nothing (the tablet's Pause). After a take: the way on.
   &__prompt { flex: 0 0 auto; max-width: var(--learn-prompt-w); box-sizing: border-box; height: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; min-width: 0; overflow: hidden; }
-  &__cue { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; white-space: nowrap; }
+  // The cue keeps its words whole: it does not shrink, so it can never paint over the count beside it.
+  &__cue { flex: 0 0 auto; display: flex; align-items: baseline; gap: 0.5rem; white-space: nowrap; }
   &__cue:empty { display: none; }
+  // THE BEAT LOOP BEFORE A TAKE (the lead-in, a metronome step): one prompt, not two. The key line and the
+  // beat's pips share the slot; the loop's own sentence and "or a pedal" step aside, or the two ran into each
+  // other and cut the heading's bars and piece name (owner, 2026-11-29). The loop still announces itself.
+  &__prompt:has(.piano-learn-countin[data-loop]) &__cue span { display: none; }
+  &__prompt .piano-learn-countin[data-loop] .piano-learn-countin__cue { display: none; }
   &__cue strong { font-size: 1.25rem; font-weight: 800; color: var(--piano-accent-text, var(--piano-accent)); }
   &__cue span { color: var(--piano-muted); font-size: 1rem; }
   &__slot { flex: 0 1 auto; display: flex; align-items: center; gap: 0.5rem; min-width: 0; overflow: hidden; }

@@ -101,6 +101,13 @@ const CUE_RESTART_PAUSE_MS = 900;
 const CUE_LOG_MARGIN_MS = 150;
 /** The oldest MIDI stamp a start press is trusted at: older (or in the future) is a stale or foreign clock. */
 const PRESS_STAMP_MAX_AGE_MS = 1000;
+/**
+ * A cued Learn take does not arm in its first moments. The key that dismissed the last result card is
+ * often the song's first note and the child plays straight on (Jingle Bells: E E E), so the next E armed
+ * the new count-in 60-150 ms after the run appeared, and the count was nearly over by the time the child
+ * looked up (2026-11-29). A press this soon after the run is installed is ignored, like a count-in press.
+ * The host opts in with `armSettleMs` (LearnLab passes 500 ms); a bare run arms on its first key.
+ */
 const DEFAULT_POLICY = Object.freeze({
   matchWindowMs: 220, missWindowMs: 420, timingToleranceMs: 80, timingWindowMs: 320,
   windowFraction: 0.4, windowMinMs: 80, windowMaxMs: 400,
@@ -455,7 +462,7 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
 const PEDAL_CONTROLLERS = Object.freeze([64, 66, 67]);
 const NO_TARGETS = new Map();
 
-export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onUnavailable }) {
+export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
   const { currentUser } = usePianoUser();
   const { activeNotes: pressedNotes } = usePianoMidiNotes();
@@ -534,6 +541,10 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const [pulseNow, setPulseNow] = useState(() => Date.now());
   const [afterStallHint, setAfterStallHint] = useState(false);
   const previousNotesRef = useRef([]);
+  // When the current runtime was installed: a cued Learn take ignores arming presses for `armSettleMs`.
+  const installedAtRef = useRef(0);
+  // The run takes an arming key (`data-armed`) once its settle window is over: one flag per runtime.
+  const [settledRuntime, setSettledRuntime] = useState(null);
   // The last held set actually handed to the engine. The held matcher grades the
   // WHOLE set on every observation, so re-sending an unchanged set after the
   // cursor has moved on would be read as a wrong chord.
@@ -751,6 +762,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       },
     });
     runtimeRef.current = next;
+    installedAtRef.current = Date.now();
     previousNotesRef.current = [...activeNotesRef.current.keys()];
     lastHeldObservedRef.current = null;
     persistedRef.current = false;
@@ -780,6 +792,12 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   }, [buildAttempt, traceEvent, traceStream]);
 
   useEffect(installRuntime, [installRuntime]);
+  useEffect(() => {
+    if (!runtime) return undefined;
+    if (!(armSettleMs > 0)) { setSettledRuntime(runtime); return undefined; }
+    const timer = globalThis.setTimeout(() => setSettledRuntime(runtime), Math.max(0, installedAtRef.current + armSettleMs - Date.now()));
+    return () => globalThis.clearTimeout(timer);
+  }, [runtime, armSettleMs]);
 
   const snapshot = useSyncExternalStore(
     useCallback((listener) => runtime?.subscribe(listener) || (() => {}), [runtime]),
@@ -1578,6 +1596,10 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       if (snapshot.mode === 'cued') {
         if (!learnCued) { startCountIn(); return; }
         if (cueHoldRef.current) return;
+        if (armSettleMs > 0 && time - installedAtRef.current < armSettleMs) {
+          traceEvent('piano.exercise-input-ignored', { displayedCursor: -1, ignored: onsets, reason: 'settle', held, sinceInstallMs: time - installedAtRef.current });
+          return;
+        }
         // The press is beat one: the count starts at the note-on's own MIDI time (the stamp on
         // `activeNotes`), not at this effect's render a bridge hop later. `onsetTime` keeps the effect's
         // clock while the run is only prepared, so the stamp is read here; one from the future or more
@@ -1639,7 +1661,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       return;
     }
     for (const midi of graded) runtime.observe({ midi, time: onsetTime(midi), clock: 'date-now' });
-  }, [activeNotes, armingPitches, exitHeld, held, heldKey, learnCued, runtime, snapshot.cursor, snapshot.matcher, snapshot.mode, snapshot.status, startCountIn, traceEvent, traceStream]);
+  }, [activeNotes, armingPitches, exitHeld, held, heldKey, learnCued, runtime, snapshot.cursor, snapshot.matcher, snapshot.mode, snapshot.status, startCountIn, traceEvent, traceStream, armSettleMs]);
 
   useEffect(() => () => {
     // NOTHING TO TEAR DOWN IS NOT A TEARDOWN. This cleanup re-runs whenever
@@ -2058,7 +2080,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // The engraved passage's height at the card's width (ScorePassage): the drill fits the score card to
   // it and gives what is left to the keyboard (Exercises.scss, learn-lab with a keyboard).
   return (
-    <section className={`piano-exercise-run is-${intent} is-${phase} is-tier-${runTier}${resolveHold ? ` is-resolve-held is-resolve-${resolveHold.outcome}${resolveHold.settled ? ' is-resolve-settled' : ''}` : ''}`} data-tier={runTier} data-stage={stage} data-surface={surface} data-rails={railSlot ? 'host' : undefined} data-keyboard={keyboardFooter ? 'true' : undefined} data-rhythm={rhythmOnly ? 'true' : undefined} data-phase={phase} data-listening={demo.active ? (demonstration?.playing === false ? 'paused' : 'playing') : undefined} data-count-style={learnCued ? 'up' : undefined} data-count-band={learnCued || learnPulse ? 'true' : undefined} data-entry-shift={entryShift ? String(entryShift.beats) : undefined} data-armed={runtime ? 'true' : undefined} data-expected-cursor={timeline?.expectedCursor ?? eventIndex} data-displayed-cursor={visualCursor.index} data-hunting={countingDown ? undefined : huntHelp ?? undefined}
+    <section className={`piano-exercise-run is-${intent} is-${phase} is-tier-${runTier}${resolveHold ? ` is-resolve-held is-resolve-${resolveHold.outcome}${resolveHold.settled ? ' is-resolve-settled' : ''}` : ''}`} data-tier={runTier} data-stage={stage} data-surface={surface} data-rails={railSlot ? 'host' : undefined} data-keyboard={keyboardFooter ? 'true' : undefined} data-rhythm={rhythmOnly ? 'true' : undefined} data-phase={phase} data-listening={demo.active ? (demonstration?.playing === false ? 'paused' : 'playing') : undefined} data-count-style={learnCued ? 'up' : undefined} data-count-band={learnCued || learnPulse ? 'true' : undefined} data-entry-shift={entryShift ? String(entryShift.beats) : undefined} data-armed={runtime && settledRuntime === runtime ? 'true' : undefined} data-expected-cursor={timeline?.expectedCursor ?? eventIndex} data-displayed-cursor={visualCursor.index} data-hunting={countingDown ? undefined : huntHelp ?? undefined}
       data-beat-pulse={beatPulse ?? undefined} data-downbeat={beatPulse == null || timeline.downbeat == null ? undefined : String(timeline.downbeat)}
       data-score-fit={scoreNeed != null ? 'music' : undefined} style={scoreNeed != null ? { '--score-need': `${scoreNeed}px` } : undefined}>
       <header className="piano-exercise-run__head">
