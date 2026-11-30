@@ -225,7 +225,11 @@ A parent's grant is unlimited ("family time", `POST …/parent/grants`).
   the grant's ceiling from the market. A game switch continues the same sitting.
   Unpaid play on an enforced device follows `market.arcade.unpaid`
   (`stop`, the fallback, or `allow`). Enforcement itself stays behind
-  `games.yml arcade_sessions.mode: enabled`.
+  `games.yml arcade_sessions.mode: enabled`. With it on, **launching** is gated
+  too: `MarketArcadeGrants.mayStart` tells the arcade's eligibility check, before
+  the launch, whether the device has an open grant or an armed remote-start, and
+  the TV refuses the launch without one (`PLAY_TIME_NEEDED`;
+  `__docs/reference/gaming/arcade-game-sessions.md`, The launch gate).
 - **The browser emulator** (Fitness app): with `paidPlay: true` in the emulator
   settings, choosing a game asks for a touch at the reader instead of the admin
   gate (`usePaidPlay`). The touch confirms an identify-anyone intent; the grant is

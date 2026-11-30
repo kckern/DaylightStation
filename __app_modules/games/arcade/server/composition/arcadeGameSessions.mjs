@@ -430,6 +430,12 @@ export function createArcadeGameSessionTracking(config) {
       const census = probe ? await probe.census() : null;
       return census?.connected ?? null;
     },
+    // Paid time gates the start only where the meter enforces it: a metered
+    // device with `arcade_sessions.mode: enabled` and a grant source that can
+    // answer before launch (the household market's `mayStart`).
+    playTimeFor: enforcementMode === 'enabled' && typeof grants?.mayStart === 'function'
+      ? async ({ userId, deviceId }) => (deviceId && deviceIds.includes(deviceId) ? grants.mayStart({ deviceId, userId }) : null)
+      : null,
     logger,
   });
 

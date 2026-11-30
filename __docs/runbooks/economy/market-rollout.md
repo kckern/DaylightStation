@@ -61,14 +61,20 @@ so a reload (`/system/reload`) is enough. `GET …/market/status` → `mode: liv
 ## 4. Open the surfaces
 
 - **Bank tile:** add the bank to the Fitness app's nav (`data/household/fitness/config.yml`),
-  e.g. a `module` item with `id: bank`. Optional widget config: `people` (faces on
-  the door), `screens` (devices for "Play on another screen"), `idleMs`.
+  e.g. a `module_direct` item with `target: {module_id: bank, config: {...}}`.
+  Optional widget config: `people` (faces on the door), `screens` (devices for
+  "Play on another screen" and family time), `idleMs`.
 - **Browser arcade:** `paidPlay: true` in the emulator `settings.yml`. The admin
   gate is replaced by "touch the reader to play on your game time".
 - **RetroArch (living room):** `games.yml → arcade_sessions.mode: enabled` (the
-  arcade's enforcement switch). Unpaid play on that device then stops
-  (`market.arcade.unpaid: stop`); a child starts paid play with the Bank's
-  **Play on another screen**.
+  arcade's enforcement switch; read at boot, so restart). Launching a game on
+  that TV is then gated: without paid time on the screen the TV says so and
+  nothing starts; RetroArch opened any other way is stopped as unpaid play
+  (`market.arcade.unpaid: stop`). A child sends their time with the Bank's
+  **Play on another screen**; a grown-up opens **Family time** from the
+  Bank's grown-up panel. Both need the TV in the Bank tile's `screens`
+  (`target.config.screens: [{id: <device>, label: Living room TV}]` on the
+  `module_direct` nav item).
 - **Reserve:** funding starts on the 1st of the month (`reserve.funding`); fund it
   immediately by waiting for the sweep or restarting on/after the 1st.
 

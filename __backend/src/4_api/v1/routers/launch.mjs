@@ -58,7 +58,8 @@ export function createLaunchRouter(config) {
   /**
    * GET /intent/:contentId - Resolve launch intent params for a content ID.
    * Returns { target, params } that FKB clients can use with fully.startIntent()
-   * to launch apps directly without ADB.
+   * to launch apps directly without ADB. Query `device` = the calling kiosk.
+   * A launch the gate refuses answers 403 { code: PLAY_TIME_NEEDED | NOT_ELIGIBLE }.
    */
   router.get('/intent{/*splat}', async (req, res) => {
     const contentId = splatPath(req);
@@ -68,13 +69,16 @@ export function createLaunchRouter(config) {
 
     try {
       const accessContext = resolveAccessContext ? await resolveAccessContext(req,{activityId:contentId}) : undefined;
-      const result = accessContext ? await launchService.resolveIntent(contentId,accessContext) : await launchService.resolveIntent(contentId);
+      // ?device= names the kiosk that will start the intent (the launch gate
+      // checks paid game time on that screen).
+      const deviceId = typeof req.query?.device === 'string' && req.query.device ? req.query.device : null;
+      const result = await launchService.resolveIntent(contentId, accessContext, { deviceId });
       if (!result) {
         return res.status(404).json({ error: 'No launch intent found for ' + contentId });
       }
       res.json(result);
     } catch (error) {
-      if (error.status >= 400 && error.status < 500) return res.status(error.status).json({error:error.message,code:error.code});
+      if (error.status >= 400 && error.status < 500) return res.status(error.status).json({error:error.message,code:error.code,...(error.details && {details:error.details})});
       logger.error?.('launch.intent.resolve.error', { contentId, error: error.message });
       sendInternalError(res, { error: error.message });
     }

@@ -27,7 +27,7 @@ const HOW = {
   market_live: 'Edit market.mode to live in the household economy config.yml, as the rollout runbook says (the Admin never changes the mode); a reload is enough.',
   paid_play: 'Set paidPlay: true in the emulator settings.yml so the browser arcade plays on game time.',
   bank_tile: 'Add the bank to the Fitness nav (household fitness config.yml), e.g. a module item with id: bank.',
-  tv_enforcement: 'Set arcade_sessions.mode: enabled in games.yml so the living-room RetroArch stops unpaid play.',
+  tv_enforcement: 'Set arcade_sessions.mode: enabled in games.yml (restart) so a living-room RetroArch launch needs game time and unpaid play stops; list the TV in the Bank tile\'s screens.',
 };
 
 const toMs = (v) => {

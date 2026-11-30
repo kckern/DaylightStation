@@ -1164,9 +1164,12 @@ const FitnessApp = () => {
         break;
 
       case 'module_direct':
+        // target.config is the widget's config (e.g. the Bank's `screens`);
+        // its keys also stay spread on the module record as before.
         setActiveModule({
           id: target.module_id,
-          ...(target.config || {})
+          ...(target.config || {}),
+          config: target.config || {},
         });
         setActiveCollection(null);
         setCurrentView('module');

@@ -16,12 +16,17 @@ import { assessEligibility } from "../../domain/services/arcadeGameEligibility.m
  * whole blind-spot design exists to close.
  */
 export class CheckArcadeGameEligibility {
-  #policyFor; #assertionsFor; #isBlocked; #controllersFor; #now; #logger;
+  #policyFor; #assertionsFor; #isBlocked; #controllersFor; #playTimeFor; #now; #logger;
 
+  /**
+   * @param {Function} [deps.playTimeFor] async ({userId, deviceId}) → the grant
+   *   port's `mayStart` answer (paid time on that device), or null.
+   */
   constructor({
-    policyFor = null, assertionsFor = null, isBlocked = null, controllersFor = null,
+    policyFor = null, assertionsFor = null, isBlocked = null, controllersFor = null, playTimeFor = null,
     now = () => new Date(), logger = console,
   }) {
+    this.#playTimeFor = playTimeFor;
     this.#policyFor = policyFor;
     this.#assertionsFor = assertionsFor;
     this.#isBlocked = isBlocked;
@@ -37,6 +42,7 @@ export class CheckArcadeGameEligibility {
     const policy = await this.#safely('policy', () => this.#policyFor?.(), {});
     const satisfied = await this.#safely('assertions', () => this.#assertionsFor?.(userId), []);
     const controllers = await this.#safely('controllers', () => this.#controllersFor?.(deviceId), null);
+    const playTime = await this.#safely('play_time', () => this.#playTimeFor?.({ userId, deviceId }), null);
 
     let deviceBlocked = false;
     try {
@@ -50,6 +56,7 @@ export class CheckArcadeGameEligibility {
       satisfied: satisfied || [],
       deviceBlocked,
       controllers: Number.isFinite(controllers) ? controllers : null,
+      playTime,
     });
 
     if (!result.allowed) {
