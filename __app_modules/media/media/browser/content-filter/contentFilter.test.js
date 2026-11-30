@@ -1273,8 +1273,16 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
   const ofCue = (cues) => cues.filter((c) => baseIdOf(c.id) === 'va3283906' || (c.cues || []).includes('va3283906'));
   const baseIdOf = (id) => String(id).split(/[#@]/)[0];
 
-  it('resolves each segment once: the long one to ONE blackout, nothing stacked', () => {
+  it("the parent's own Blur on it plays as the whole picture, not hidden, nothing stacked (owner, 2026-11-30)", () => {
     const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.profile(20), override: fx.override, part: fx.PART });
+    expect(cues.filter((c) => c.effect === 'blackout')).toHaveLength(0);
+    expect(ofCue(cues).every((c) => c.effect === 'full-blur')).toBe(true);
+    expect(sameShape(cues)).toBeNull();
+    expect(pictureOverlaps(cues)).toEqual([]);
+  });
+
+  it('resolves each segment once: the long one to ONE blackout, nothing stacked', () => {
+    const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.householdProfile(20), override: fx.householdOverride, part: fx.PART });
     const blackouts = cues.filter((c) => c.effect === 'blackout');
     expect(blackouts).toHaveLength(1);
     expect(blackouts[0].in).toBeLessThan(3811.5);
@@ -1284,7 +1292,7 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
   });
 
   it('an untracked blur longer than the hide limit, drafted over its whole span, resolves to ONE blackout piece', () => {
-    const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.profile(20), override: fx.override, part: fx.PART,
+    const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.householdProfile(20), override: fx.householdOverride, part: fx.PART,
       drafts: { va3283906: [3801.6, 3840.2] } });
     const mine = ofCue(cues);
     expect(mine).toHaveLength(1);

@@ -779,12 +779,14 @@ describe('bleep level at playback', () => {
 describe('useContentFilter — an untracked segmented blur (live film shape)', () => {
   beforeEach(() => { vi.clearAllMocks(); resetEffectAdjustedLog(); });
   const shownCalls = () => mockLogger.info.mock.calls.filter((c) => c[0] === 'content-filter.blackout.shown');
-  const PROFILE = fx.profile(5); // stable, as the player's is: a new profile each render re-resolves
+  // The household settings choose this blur (a parent's own Blur no longer becomes a blackout, 2026-11-30).
+  const PROFILE = fx.householdProfile(5); // stable, as the player's is: a new profile each render re-resolves
+  const RULED_PROFILE = fx.profile(5);
   const mount = (props = {}) => {
     const el = makeFakeEl();
     const getMediaEl = () => el;
     const transport = { seek: vi.fn() };
-    const hook = renderHook((p) => useContentFilter({ getMediaEl, transport, edl: fx.edl, override: fx.override,
+    const hook = renderHook((p) => useContentFilter({ getMediaEl, transport, edl: fx.edl, override: fx.householdOverride,
       profile: PROFILE, part: fx.PART, enabled: true, ...p }), { initialProps: props });
     return { el, hook };
   };
@@ -827,7 +829,8 @@ describe('useContentFilter — an untracked segmented blur (live film shape)', (
   });
 
   it('three identical re-resolves log one resolved, one session and one effect.adjusted', () => {
-    const { el, hook } = mount();
+    // The part's own Blur ruling (blur -> full-blur is the one adjustment logged).
+    const { el, hook } = mount({ override: fx.override, profile: RULED_PROFILE });
     for (let i = 0; i < 3; i++) act(() => { hook.rerender({ override: structuredClone(fx.override) }); });
     act(() => { el.currentTime = 10; el.fire('timeupdate'); });
     const named = (n) => [...mockLogger.info.mock.calls, ...mockLogger.sampled.mock.calls].filter((c) => c[0] === n);

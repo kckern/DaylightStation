@@ -278,6 +278,9 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
     // categories the profile marks `regional`, a human ruling, or a profile with no rules at all.
     const regionalOk = !!explicit || !hasProfileRules || rule.regional === true;
     const eff = { ...cue, effect: rule.effect };
+    // The parent chose this part's effect (a ruling, not the household settings): longHide.js never
+    // turns a ruled whole-frame blur into a hidden picture (owner, 2026-11-30).
+    if (ov.effect) eff.ruled = true;
     let measured = ov;
     const coarseEdges = (cue.refine?.edges ?? ov.refine?.edges) === 'coarse';
     const handNudge = synced && refinedEdl && Number.isFinite(ov.startMs) && Number.isFinite(ov.endMs);

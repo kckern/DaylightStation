@@ -109,3 +109,18 @@ describe('long hides end to end', () => {
     expect(raw.every((c) => c.effect === 'full-blur')).toBe(true);
   });
 });
+
+describe("a parent's Blur is never turned into a hidden picture (owner, 2026-11-30: full frame blur)", () => {
+  it('an untracked 8.75 s Blur ruled on the part plays as a whole-picture blur, not a blackout', () => {
+    const edl = { cues: [{ id: 'vs8', type: 'skip', category: 'sex_nudity_immodesty/posters_magazines', label: 'A magazine', in: 1349, out: 1357.75, precision: 'ms', kind: 'visual' }] };
+    const override = { cueOverrides: { vs8: { effect: 'blur' } } };
+    const out = resolveEffectiveCues({ edl, profile: { categories: { sex_nudity_immodesty: { effect: 'blackout' } }, treatments: { 'full-blur': { maxSec: 5 } } }, override });
+    expect(out.map((c) => c.effect)).toEqual(['full-blur']);
+  });
+  it('a long whole-frame blur the household settings chose still becomes a hidden picture', () => {
+    const edl = { cues: [{ id: 'vs8', type: 'skip', category: 'sex_nudity_immodesty/posters_magazines', label: 'A magazine', in: 1349, out: 1357.75, precision: 'ms', kind: 'visual' }] };
+    const out = resolveEffectiveCues({ edl, profile: { categories: { sex_nudity_immodesty: { effect: 'full-blur' } }, treatments: { 'full-blur': { maxSec: 5 } } }, override: {} });
+    expect(out.map((c) => c.effect)).toEqual(['blackout']);
+  });
+});
+

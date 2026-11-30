@@ -79,6 +79,12 @@ tooltip (`RunBadge`; the library's `job` carries `kind`, `startedAt` and each st
 measured count while a run is open). Logged: `content_filter.review.run_lock_shown`,
 `run_lock_stop`, `run_lock_stop_failed`.
 
+**A Blur you choose is never hidden (owner, 2026-11-30: "full frame blur").** An untracked Blur
+plays as a whole-picture blur; the household's long-hide limit (`full-blur.maxSec`, 5 s) turns a
+longer whole-frame blur into a hidden picture only when the household settings chose the blur. A part
+whose effect is the parent's ruling (`cueOverrides.<id>.effect`) is marked `ruled` by the resolver and
+`convertLongHides` skips it; the effect menu's Blur caption says "whole picture (not tracked)".
+
 **Moving a whole part (owner, 2026-11-30).** Pressing inside a part's band on the timing strip, away
 from its edges (the 12 px edge grab still wins), takes the whole part: dragging moves both edges
 together, length kept, never before 0 or across a neighbour, and the paused film follows its start. A

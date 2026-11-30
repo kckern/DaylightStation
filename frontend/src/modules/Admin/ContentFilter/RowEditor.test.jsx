@@ -96,11 +96,11 @@ describe('RowEditor (the part card)', () => {
     expect(item('Mute').getAttribute('aria-checked')).toBe('true');
     expect(item('Bleep').getAttribute('aria-checked')).toBe('false');
   });
-  it('the Blur item says when it plays as the whole picture or hidden', async () => {
+  it('the Blur item says it plays as the whole picture when untracked, however long: a chosen Blur is never hidden (2026-11-30)', async () => {
     const long = { ...shown, tracked: false, in: 3801.6, out: 3840.2 };
     const { unmount } = render(<MantineProvider><RowEditor ratingKey="77" row={long} maxHideSec={20} /></MantineProvider>);
     await openEffects();
-    expect(item('Blur · plays as hide picture \\(not tracked, 39 s\\)')).toBeTruthy();
+    expect(item('Blur · whole picture \\(not tracked\\)')).toBeTruthy();
     unmount(); cleanup();
     render(<MantineProvider><RowEditor ratingKey="77" row={{ ...long, out: 3810 }} maxHideSec={20} /></MantineProvider>);
     await openEffects();
@@ -113,7 +113,7 @@ describe('RowEditor (the part card)', () => {
   it('a shown part the household lets play still says what Blur would play on it', async () => {
     show({ ...shown, acts: false, effect: 'off', tracked: false, in: 3801.6, out: 3840.2 }, { maxHideSec: 20 });
     await openEffects();
-    expect(item('Blur · plays as hide picture \\(not tracked, 39 s\\)')).toBeTruthy();
+    expect(item('Blur · whole picture \\(not tracked\\)')).toBeTruthy();
   });
   it('a word skipped for being long on rough timing says why, and Refine is the primary action', async () => {
     const handlers = { refine: vi.fn() };
