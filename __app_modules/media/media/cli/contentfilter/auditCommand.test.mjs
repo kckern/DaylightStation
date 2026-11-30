@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import yaml from 'js-yaml';
-import { computeAudit, formatAudit, runAudit, AUDIT_USAGE } from './auditCommand.mjs';
+import { computeAudit, formatAudit, runAudit, loadCascade, AUDIT_USAGE } from './auditCommand.mjs';
 
 const sync = { offsetSec: 0, scale: 1 };
 const track = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ in: a + i, grid: 6, cells: [8, 9], box: { x: 0.3, y: 0.2, w: 0.3, h: 0.2 } })).concat([{ in: b + 1, cells: [] }]);
@@ -201,3 +201,18 @@ describe('picture-overlap check', () => {
     expect(r.ok).toBe(true);
   });
 });
+
+describe('loadCascade reads a refined EDL from any source', () => {
+  it('a VideoSkip film with refined/videoskip-<id>.edl.yml audits its refined cues', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'cf-audit-vs-'));
+    const media = path.join(root, 'media'); const data = path.join(root, 'data');
+    for (const d of [path.join(media, 'edl'), path.join(media, 'refined'), path.join(data, 'profiles')]) mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(media, 'edl', '655107.edl.yml'), yaml.dump({ source: 'videoskip', sourceRef: { skipFileId: 362 }, cues: [{ id: 'vs362-01', in: 248, out: 249 }] }));
+    writeFileSync(path.join(media, 'refined', 'videoskip-362.edl.yml'), yaml.dump({ timebase: { clock: 'videoskip' }, cues: [{ id: 'vs362-01', in: 248.2, out: 248.6, precision: 'ms' }] }));
+    writeFileSync(path.join(data, 'profiles', 'family.yml'), yaml.dump({}));
+    const c = loadCascade({ rk: '655107', mediaFilterDir: media, dataFilterDir: data });
+    expect(c.refined).toBe(true);
+    expect(c.edl.timebase.clock).toBe('videoskip');
+  });
+});
+

@@ -1327,3 +1327,15 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
     }
   });
 });
+
+describe('a refined EDL from any source (2026-11-30: VideoSkip films refine too)', () => {
+  it('a hand fix on a refined VideoSkip EDL plays as the nudge, not the old measured in/out', () => {
+    const edl = { timebase: { clock: 'videoskip' }, cues: [{ id: 'vs1', in: 10, out: 10.5, precision: 'ms', category: 'language/profanity/damn', label: 'damn', effect: 'mute' }] };
+    const override = { sync: { scale: 1, offsetSec: 0 }, cueOverrides: { vs1: { in: 20, out: 21, precision: 'ms', refine: { v: 1 }, startMs: 10100, endMs: 10400 } } };
+    const [c] = resolveWithLongHides({ edl, profile: {}, override });
+    expect(c.handFixed).toBe(true);
+    expect(c.coreIn).toBeCloseTo(10.1, 3);
+    expect(c.coreOut).toBeCloseTo(10.4, 3);
+  });
+});
+

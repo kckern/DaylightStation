@@ -13,6 +13,7 @@
  */
 
 // Timing a refine pass measured on this file: no approximate widening.
+import { isRefinedEdl } from '../../../../../shared/contracts/content-filter/refinedTimebase.mjs';
 import { mapSpan, mapTime, unmapTime, snapToFrames } from '../../../../../shared/contracts/content-filter/syncMap.mjs';
 import { cueModality, fitEffectToChannel, isWordLabel } from '../../../../../shared/contracts/content-filter/cueModality.mjs';
 import { languageGroupOf, languageWordOf, groupOfTerm } from '../../../../../shared/contracts/content-filter/languageGroups.mjs';
@@ -235,7 +236,7 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
   // A refined EDL keeps every cue on VidAngel's clock; this copy's sync maps it
   // (one speed, one offset per segment when the cut differs). Its precise cues
   // are only precise on the part the sync was fitted for.
-  const refinedEdl = edl?.timebase?.clock === 'vidangel';
+  const refinedEdl = isRefinedEdl(edl);
   const syncFitsPart = !!sync && (sync.part == null || part == null || String(sync.part) === String(part));
   const syncSpan = (a, b) => (sync ? mapSpan(a, b, sync) : [{ in: a, out: b }]);
   let notInCut = 0;
