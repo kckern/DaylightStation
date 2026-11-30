@@ -1,18 +1,15 @@
 /**
  * Who the bank can show: `config.people` (ids or {id, name}) names the faces
  * on the Door and the people a child can give to. Names come from that entry,
- * then the Fitness roster (fitnessContext.userCollections.all), then the id.
+ * then the host's `roster` ([{id, name}]), then the id.
  */
 const idOf = (p) => (typeof p === 'string' ? p : p?.id || p?.username || p?.slug || null);
 
-export function rosterOf(fitnessContext) {
-  const all = fitnessContext?.userCollections?.all;
-  return Array.isArray(all) ? all : [];
-}
+const rosterOf = (roster) => (Array.isArray(roster) ? roster : []);
 
-export function makeNamer(config, fitnessContext) {
+export function makeNamer(config, roster) {
   const names = new Map();
-  for (const u of rosterOf(fitnessContext)) {
+  for (const u of rosterOf(roster)) {
     const id = idOf(u);
     if (id) names.set(String(id).toLowerCase(), u.displayName || u.name || id);
   }
@@ -32,8 +29,8 @@ export function doorPeople(config) {
 }
 
 /** People a child can give to: config.people, else the roster; never themselves. */
-export function giveTargets(config, fitnessContext, self) {
+export function giveTargets(config, roster, self) {
   const listed = doorPeople(config);
-  const ids = listed.length ? listed : rosterOf(fitnessContext).map(idOf).filter(Boolean);
+  const ids = listed.length ? listed : rosterOf(roster).map(idOf).filter(Boolean);
   return [...new Set(ids)].filter((id) => id !== self);
 }

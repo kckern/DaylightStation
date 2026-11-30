@@ -21,14 +21,13 @@ function AssetBuy({ asset, bank, person, confirm }) {
   return (
     <article className="bank-card" data-testid={`asset-${asset.id}`}>
       <h3 className="bank-card__title">{asset.name}</h3>
-      {asset.blurb && <p className="bank-card__blurb">{asset.blurb}</p>}
-      {asset.stale && <p className="bank-card__why">The price is not up to date, so buying waits.</p>}
+      {asset.blurb && <p className="bank-card__label">{asset.blurb}</p>}
       {have > 0 && !asset.stale ? (
         <div className="bank-row">
           <Stepper label={`Coins into ${asset.name}`} value={amount} min={1} max={have} onChange={setAmount} />
           <Button variant="primary" onClick={go}>Invest</Button>
         </div>
-      ) : !asset.stale && <p className="bank-card__why">You need {currencyName(bank, asset.currency).toLowerCase()} to invest.</p>}
+      ) : !asset.stale && <p className="bank-why">You need {currencyName(bank, asset.currency).toLowerCase()} to invest.</p>}
     </article>
   );
 }
@@ -63,7 +62,7 @@ export default function Invest({ bank, person, confirm, onBack }) {
                 <p className={`bank-gain ${gain > 0 ? 'is-up' : gain < 0 ? 'is-down' : ''}`}>
                   {gain > 0 ? `Up ${gain}` : gain < 0 ? `Down ${-gain}` : 'No change'}
                 </p>
-                {p.stale && <p className="bank-card__why">Price from {dayText(p.asOf)}.</p>}
+                {p.stale && <p className="bank-why">Price from {dayText(p.asOf)}.</p>}
                 <Button variant="secondary" onClick={() => sell(p)}>Sell</Button>
               </article>
             );
@@ -71,6 +70,8 @@ export default function Invest({ bank, person, confirm, onBack }) {
         </div>
       )}
       <h3 className="bank-ask">Buy</h3>
+      {/* Said once for the screen, not in grey italics on every card. */}
+      {assets.some((a) => a.stale) && <p className="bank-why" role="status">Prices are not up to date right now, so buying waits until they are.</p>}
       {assets.length === 0 ? <Empty>Nothing to invest in right now.</Empty> : (
         <div className="bank-cards">
           {assets.map((a) => <AssetBuy key={a.id} asset={a} bank={bank} person={person} confirm={confirm} />)}

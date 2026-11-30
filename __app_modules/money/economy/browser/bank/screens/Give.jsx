@@ -58,7 +58,7 @@ export default function Give({ bank, person, targets, nameOf, confirm, onBack })
       <Choices label="Note" value={note} onChange={(v) => setNote(v === note ? null : v)} options={NOTES.map((n) => ({ value: n, label: n }))} />
       {preview?.message && <p className={`bank-preview${refused ? ' is-refused' : ''}`} role="status">{preview.message}</p>}
       <div className="bank-main-actions">
-        <Button variant="primary" className="bank-big" disabled={refused || amount < 1 || !to} onClick={go}>Give</Button>
+        <Button variant="primary" className="bank-primary" disabled={refused || amount < 1 || !to} onClick={go}>Give</Button>
       </div>
     </div>
   );

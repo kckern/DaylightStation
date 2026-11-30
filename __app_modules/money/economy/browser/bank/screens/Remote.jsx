@@ -38,9 +38,9 @@ export default function Remote({ bank, person, screens, confirm, onBack }) {
             <h3 className="bank-ask">Which screen?</h3>
             <Choices label="Screen" value={device} onChange={setDevice} options={screens.map((s) => ({ value: s.id, label: s.label }))} />
             <div className="bank-main-actions">
-              <Button variant="primary" className="bank-big" disabled={!device || !(time?.available > 0)} onClick={go}>Get it ready</Button>
+              <Button variant="primary" className="bank-primary" disabled={!device || !(time?.available > 0)} onClick={go}>Get it ready</Button>
             </div>
-            {!(time?.available > 0) && <p className="bank-card__why">You have no game time left. Buy some first.</p>}
+            {!(time?.available > 0) && <p className="bank-why">You have no game time left. Buy some first.</p>}
           </>
         )}
     </div>

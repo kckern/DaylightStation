@@ -17,6 +17,18 @@ export function termText(term) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** The plan's own label, with its term only when the label doesn't already say it. */
+export const planText = (o) => {
+  const term = termText(o.term);
+  return !term || String(o.label || '').includes(term) ? (o.label || term) : `${o.label} · ${term}`;
+};
+
+/** What the saver gets back; "plus 0 more" promises nothing, so it is left out. */
+export function backText(day, amount, interest) {
+  const extra = wholeCoins(interest);
+  return extra > 0 ? `On ${day} you get ${amount} back plus ${extra} more.` : `On ${day} you get your ${amount} back.`;
+}
+
 const canBreak = (ew) => !!ew && ew !== 'none' && ew.mode !== 'none' && ew.mode !== 'forbidden' && ew.allowed !== false;
 
 export default function Save({ bank, person, confirm, onBack }) {
@@ -46,7 +58,7 @@ export default function Save({ bank, person, confirm, onBack }) {
     title: `Save ${amountText(bank, offer.currency, amount)}?`,
     lines: [
       `They stay put for ${termText(offer.term)}.`,
-      ...(preview?.interestAtMaturity != null ? [`On ${dayText(preview.maturesAt)} you get them back plus ${amountText(bank, offer.currency, wholeCoins(preview.interestAtMaturity))}.`] : []),
+      ...(preview?.interestAtMaturity != null && wholeCoins(preview.interestAtMaturity) > 0 ? [`On ${dayText(preview.maturesAt)} you get them back plus ${amountText(bank, offer.currency, wholeCoins(preview.interestAtMaturity))}.`] : []),
     ],
     confirmLabel: 'Yes, save them',
     renderResult: () => <p className="bank-sheet__line">Saved. Watch them grow.</p>,
@@ -77,17 +89,17 @@ export default function Save({ bank, person, confirm, onBack }) {
         <article className="bank-card">
           <h3 className="bank-card__title">Save more</h3>
           <Choices label="Savings plan" value={offerId} onChange={setOfferId}
-            options={offers.map((o) => ({ value: o.id, label: `${o.label} · ${termText(o.term)}` }))} />
+            options={offers.map((o) => ({ value: o.id, label: planText(o) }))} />
           {enough ? (
             <>
               <Stepper label="Coins to save" value={amount} min={min} max={max} onChange={setAmount} />
               {preview?.interestAtMaturity != null && (
-                <p className="bank-preview" role="status">On {dayText(preview.maturesAt)} you get {amount} back plus {wholeCoins(preview.interestAtMaturity)} more.</p>
+                <p className="bank-preview" role="status">{backText(dayText(preview.maturesAt), amount, preview.interestAtMaturity)}</p>
               )}
               {preview?.error && <p className="bank-preview is-refused" role="status">{preview.error}</p>}
-              <Button variant="primary" className="bank-big" onClick={save}>Save</Button>
+              <Button variant="primary" className="bank-primary" onClick={save}>Save</Button>
             </>
-          ) : <p className="bank-card__why">You need {min} {currencyName(bank, offer?.currency).toLowerCase()} to start this plan.</p>}
+          ) : <p className="bank-why">You need {min} {currencyName(bank, offer?.currency).toLowerCase()} to start this plan.</p>}
         </article>
       )}
     </div>

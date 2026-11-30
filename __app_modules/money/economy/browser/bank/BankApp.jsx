@@ -9,6 +9,10 @@
  *
  * Config (the widget's `config` prop, all optional):
  *   people:  [id | {id, name}]   faces on the Door and people to give to
+ *
+ * Props: `roster` ([{id, name}]) is the household the host knows (names, and
+ * who a child can give to when config.people is empty). The host maps its own
+ * state to it; the bank never reads a host's context.
  *   screens: [id | {id, label}]  screens for "Play on another screen"
  *   idleMs:  number              idle return, default 45000
  *   parentIdleMs: number         grown-up panel idle close, default 60000
@@ -18,7 +22,8 @@ import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
 import { useBank, useIdle } from './useBank.js';
 import { makeNamer, doorPeople, giveTargets } from './people.js';
-import { Face } from './components.jsx';
+import { Amount, Face } from './components.jsx';
+import { currencyList, currencyName, wholeCoins } from './bankFormat.js';
 import ConfirmSheet from './ConfirmSheet.jsx';
 import Door from './screens/Door.jsx';
 import Home from './screens/Home.jsx';
@@ -40,7 +45,7 @@ function normalizeScreens(list, here) {
     .filter((s) => s.id && s.id !== here);
 }
 
-export default function BankApp({ config = {}, fitnessContext = null, deviceId = null, onMount }) {
+export default function BankApp({ config = {}, roster = [], deviceId = null, onMount }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank' }), []);
   const [person, setPerson] = useState(null);
   const [screen, setScreen] = useState('home');
@@ -49,10 +54,10 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
   const [grownUp, setGrownUp] = useState(false);
   const { bank, error, refresh } = useBank(person);
 
-  const nameOf = useMemo(() => makeNamer(config, fitnessContext), [config, fitnessContext]);
+  const nameOf = useMemo(() => makeNamer(config, roster), [config, roster]);
   const people = useMemo(() => doorPeople(config), [config]);
   const screens = useMemo(() => normalizeScreens(config?.screens, deviceId), [config, deviceId]);
-  const targets = useMemo(() => giveTargets(config, fitnessContext, person), [config, fitnessContext, person]);
+  const targets = useMemo(() => giveTargets(config, roster, person), [config, roster, person]);
 
   useEffect(() => {
     logger.info('bank.mounted', { deviceId, people: people.length, screens: screens.length });
@@ -73,7 +78,9 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
     setPerson(id); setScreen('home'); setSheet(null);
   }, [logger]);
 
-  const go = useCallback((s) => { logger.debug('bank.screen', { person, screen: s }); setScreen(s); }, [logger, person]);
+  // Info, not debug: which screens children actually use is the question the
+  // next design pass needs answered.
+  const go = useCallback((s) => { logger.info('bank.screen', { person, screen: s }); setScreen(s); }, [logger, person]);
   const confirm = useCallback((props) => setSheet(props), []);
   const sheetDone = useCallback(() => { setSheet(null); refresh(); }, [refresh]);
   const sheetCancel = useCallback(() => { setSheet(null); refresh(); }, [refresh]);
@@ -105,7 +112,7 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
   else if (screen === 'save') body = <Save {...common} />;
   else if (screen === 'invest') body = <Invest {...common} />;
   else if (screen === 'cashout') body = <CashOut {...common} />;
-  else body = <Home bank={bank} onGo={go} screenLabel={screenLabel} confirm={confirm} />;
+  else body = <Home bank={bank} onGo={go} screenLabel={screenLabel} confirm={confirm} canRemote={screens.length > 0} />;
 
   const banner = bank && (bank.mode === 'off' || bank.configValid === false)
     ? 'The bank is closed right now. You can look, but nothing can change.'
@@ -116,6 +123,15 @@ export default function BankApp({ config = {}, fitnessContext = null, deviceId =
       <header className="bank-head">
         <Face id={person} name={bank?.name || nameOf(person)} size="md" />
         <h1 className="bank-head__name">{bank?.name || nameOf(person)}&rsquo;s bank</h1>
+        {bank && (
+          <div className="bank-head__balances" aria-label="Your coins">
+            {currencyList(bank).map((c) => (
+              <span key={c} data-testid={`balance-${c}`}>
+                <Amount currency={c} n={wholeCoins(bank.balances?.[c] ?? 0)} name={currencyName(bank, c)} size="1.9rem" />
+              </span>
+            ))}
+          </div>
+        )}
         <Button variant="secondary" onClick={() => close('done')}>Done</Button>
       </header>
       {banner && <p className="bank-banner" role="status">{banner}</p>}

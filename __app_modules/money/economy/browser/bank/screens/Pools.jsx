@@ -73,7 +73,7 @@ function NewPool({ bank, person, confirm }) {
     renderResult: () => <p className="bank-sheet__line">Your pool is ready. Others can join it now.</p>,
   });
   return (
-    <article className="bank-card">
+    <article className="bank-card bank-card--wide">
       <h3 className="bank-card__title">Start a new pool</h3>
       <Choices label="Goal" value={goal} onChange={setGoal} options={POOL_GOALS.map((g) => ({ value: g, label: g }))} />
       <Choices label="Pool currency" value={currency} onChange={setCurrency}

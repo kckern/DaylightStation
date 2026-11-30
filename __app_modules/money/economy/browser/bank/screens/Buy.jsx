@@ -1,7 +1,8 @@
 /**
- * The catalogue: one card per package with its price in each currency. Tap a
- * price to buy with that currency; the confirm sheet takes the finger. A card
- * the policy will not sell shows the server's reason, greyed.
+ * The catalogue as a list (Animal Crossing's shop): one row per package, what
+ * it gets you on the left, its price in each currency on the right. Tap a
+ * price to buy with that currency; the confirm sheet takes the finger. A row
+ * the policy will not sell stays, with the server's reason in readable text.
  */
 import { Button } from '@/lib/ui/Button.jsx';
 import { Amount, ScreenHead, Empty } from '../components.jsx';
@@ -30,40 +31,48 @@ export default function Buy({ bank, person, confirm, onBack }) {
     <div className="bank-screen">
       <ScreenHead title="Buy time" onBack={onBack} />
       {items.length === 0 && <Empty>There is nothing to buy right now.</Empty>}
-      <div className="bank-cards">
+      <ul className="bank-offers">
         {items.map((item) => {
           const sells = SELLS.has(item.outcome);
+          const units = unitsText(item.units);
+          // "Quick play / 15 minutes", once: a blurb that only repeats the size is dropped.
+          const blurb = item.blurb && item.blurb !== units ? item.blurb : null;
+          const quotes = item.quotes || [];
           return (
-            <article key={item.offer} className={`bank-card${sells ? '' : ' is-off'}`} data-testid={`offer-${item.offer}`}>
-              <h3 className="bank-card__title">{unitsText(item.units) || item.label}</h3>
-              <p className="bank-card__label">{item.label}</p>
-              {item.blurb && <p className="bank-card__blurb">{item.blurb}</p>}
-              {!sells && item.message && <p className="bank-card__why">{item.message}</p>}
-              {sells && item.outcome === 'parent-approval' && <p className="bank-card__why">{item.message || 'A grown-up says yes first.'}</p>}
-              <div className="bank-card__prices">
-                {(item.quotes || []).map((q) => {
+            <li key={item.offer} className={`bank-offer${sells ? '' : ' is-off'}`} data-testid={`offer-${item.offer}`}>
+              <div className="bank-offer__what">
+                <h3 className="bank-offer__name">{item.label || units}</h3>
+                <p className="bank-offer__size">{[units !== item.label ? units : null, blurb].filter(Boolean).join('. ')}</p>
+                {!sells && item.message && <p className="bank-why">{item.message}</p>}
+                {sells && item.outcome === 'parent-approval' && <p className="bank-why">{item.message || 'A grown-up says yes first.'}</p>}
+                {(item.unavailable || []).map((u) => (
+                  <p key={u.currency} className="bank-why">{currencyName(bank, u.currency)}: {u.message}</p>
+                ))}
+              </div>
+              <div className="bank-offer__prices">
+                {quotes.map((q, i) => {
                   const price = priceCoins(q.amount);
                   const can = sells && item.affordable?.[q.currency] !== false;
                   const short = coinsMissing(q.amount, bank.balances?.[q.currency] ?? 0);
                   return (
                     <div key={q.currency} className="bank-price">
-                      <Button variant={can ? 'primary' : 'secondary'} disabled={!can}
-                        aria-label={`Buy with ${price} ${currencyName(bank, q.currency)}`}
-                        onClick={() => buy(item, q)}>
-                        <Amount currency={q.currency} n={price} name={currencyName(bank, q.currency)} size="1.6rem" />
-                      </Button>
-                      {sells && !can && short > 0 && <span className="bank-price__short">{short} more {currencyName(bank, q.currency).toLowerCase()}</span>}
+                      {i > 0 && <span className="bank-price__or">or</span>}
+                      <div className="bank-price__pay">
+                        <Button variant={can ? 'primary' : 'secondary'} disabled={!can}
+                          aria-label={`Buy with ${price} ${currencyName(bank, q.currency)}`}
+                          onClick={() => buy(item, q)}>
+                          <Amount currency={q.currency} n={price} name={currencyName(bank, q.currency)} size="1.5rem" />
+                        </Button>
+                        {sells && !can && short > 0 && <span className="bank-price__short">{short} more {currencyName(bank, q.currency).toLowerCase()}</span>}
+                      </div>
                     </div>
                   );
                 })}
-                {(item.unavailable || []).map((u) => (
-                  <p key={u.currency} className="bank-card__why">{currencyName(bank, u.currency)}: {u.message}</p>
-                ))}
               </div>
-            </article>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }

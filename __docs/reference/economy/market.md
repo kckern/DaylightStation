@@ -310,18 +310,35 @@ person (others join with their own finger).
 
 The economy module's Bank (`browser/bank/`), registered by Fitness through
 `widgets/Bank/index.jsx`, which hands it the garage fingerprint identity
-(`BankIdentityProvider`; the economy never imports Fitness).
+(`BankIdentityProvider`) and a plain `roster` prop (`[{id, name}]`, mapped from
+the Fitness context there). The economy never imports Fitness or reads its state.
+
+Every screen shows the child's coins beside their name (icon and figure; the
+icon names the currency). Surfaces are solid token colours, secondary text is
+`--ds-text-mid` (≥4.5:1), and each screen has one primary button sized to its
+words.
 
 - **Door:** "Touch the reader to open your bank". The recognized finger opens
   that child's bank. While the door is open it holds an identify-anyone intent,
   so the scan is expected (no abuse count). Optional faces from `config.people`
   open a bank by tap; coins still move only by finger.
-- **Home:** whole-coin balance cards (gold floors), game time left, the games
-  running in the house ("Join <name>'s game", "Pay for <name>'s time" when a
-  player is running out), **Buy time**, **Play on another screen** (a
-  remote-start for a `config.screens` device; shows the start code), and tabs
-  that appear only when their feature is on: Give, Pools, Save, Invest, Cash out.
-  History in plain words. Closes to the door after `config.idleMs` (45 s).
+- **Home:** game time left as the large figure with **Buy time** under it, plus
+  the games running in the house ("Join <name>'s game", "Pay for <name>'s time"
+  when a player is running out). Beside it, a plain list of the other verbs, each
+  with a one-line hint from the child's own state ("2 savings growing"): **Play on
+  another screen** (only when `config.screens` names a screen; a remote-start that
+  shows the start code), then those whose feature is on: Give, Pools, Save,
+  Invest, Cash out. Below: this week and the last 8 history lines as two columns,
+  the amount (coin icon and signed figure) and what it was for. Closes to the door
+  after `config.idleMs` (45 s).
+- **History wording** comes from the server (`BankReadModel.whatFor`, returned as
+  `what` beside `text`): a payout is named by its earn rule's label
+  ("Piece polished near full speed"), an unlabelled rule by its id in words
+  ("Worksheet done"), a migrated `week-close` as "Silver turned into gold". A
+  child never sees `payout:` or a dashed id.
+- **Buy time:** one row per package (label, size, any reason it is held back),
+  its price in each currency on the right with "or" between them. A package the
+  child can't afford stays, with "N more silver" under its price.
 - **Confirm sheet:** every value-moving action shows its summary, then "Name,
   touch the reader"; two-finger actions show whose turn it is. The server's
   refusal text is shown as is.
@@ -339,6 +356,9 @@ The economy module's Bank (`browser/bank/`), registered by Fitness through
   slip after the Sunday close (`statements.printer`).
 
 Widget config (all optional): `people`, `screens`, `idleMs`, `parentIdleMs`.
+
+Logs: `bank.opened` / `bank.closed` (reason `done` or `idle`) and `bank.screen`
+(info: which screen a child went to), component `economy-bank`.
 
 ## API (`/api/v1/economy/market`)
 

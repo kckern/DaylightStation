@@ -82,7 +82,13 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
   const money = new MoneyService({ ledger, market, facts, printer, people, events, logger: log });
   const savings = new SavingsService({ ledger, market, facts, events, logger: log });
   const intents = new IntentService({ ledger, market, money, savings, people, events, logger: log });
-  const bank = new BankReadModel({ ledger, market, money, savings, intents, people, calendar });
+  // History names a payout by its earn rule's label. The rules bind late (`bind({ earnRules })`),
+  // so this reads them per call and is empty until then.
+  const ruleLabels = async () => {
+    const d = late.earnRules ? await late.earnRules.describe() : null;
+    return Object.fromEntries((d?.ruleset?.rules ?? []).filter((r) => r?.id && r.label).map((r) => [r.id, r.label]));
+  };
+  const bank = new BankReadModel({ ledger, market, money, savings, intents, people, calendar, ruleLabels });
   const jobs = new MarketJobs({ ledger, market, money, savings, intents, scheduler: new NodeApplicationScheduler(), calendar, bank, isParent: (p) => people.isParent(p), logger: log, events });
   let migration = null;
   let unsubscribeIdentity = null;

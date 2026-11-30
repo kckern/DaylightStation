@@ -106,7 +106,7 @@ describe('BankApp door and home', () => {
     expect(screen.getByTestId('balance-gold')).toHaveTextContent('262');
     expect(screen.getByTestId('balance-gold')).not.toHaveTextContent('262.7');
     expect(screen.getByTestId('balance-gems')).toHaveTextContent('74');
-    expect(screen.getByTestId('time-game-time')).toHaveTextContent('Game time left: 25 minutes');
+    expect(screen.getByTestId('time-game-time')).toHaveTextContent(/Game time left\s*25 minutes/);
     expect(screen.getByText('+5 gold · Sunday')).toBeInTheDocument();
     expect(ident.clearUnlock).toHaveBeenCalled();
   });
@@ -190,6 +190,20 @@ describe('BankApp buying', () => {
     await screen.findByTestId('bank-waiting');
     await act(async () => { finishWait({ state: 'failed', intent: { id: 'i1', state: 'failed', error: { code: 'POLICY_REFUSED', message: 'No games after bedtime.' } } }); });
     expect(await screen.findByTestId('bank-failed')).toHaveTextContent('No games after bedtime.');
+  });
+});
+
+describe('BankApp home, deslopified (2026-11-29)', () => {
+  it('offers "Play on another screen" only when a screen is set up — never a dead end', async () => {
+    await openByFinger();
+    expect(screen.queryByRole('button', { name: 'Play on another screen' })).toBeNull();
+  });
+
+  it('shows what a history line was for in words, beside its amount', async () => {
+    api.bank.mockResolvedValue({ ok: true, value: { ...makeBank(), history: [{ id: 'h9', at: '2026-11-29T10:00:00Z', text: '+1 gems · Piece polished near full speed', what: 'Piece polished near full speed', amounts: { gems: 1 } }] } });
+    await openByFinger();
+    expect(screen.getByText('Piece polished near full speed')).toBeInTheDocument();
+    expect(screen.queryByText(/payout:/)).toBeNull();
   });
 });
 

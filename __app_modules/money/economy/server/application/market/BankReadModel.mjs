@@ -15,7 +15,33 @@ const TYPE_WORDS = {
   'cash-out-void': 'Certificate cancelled', adjust: 'Correction', reversal: 'Undone', settle: 'Used',
 };
 
-export function historySentence(t, person, currencies, names = {}, offers = {}) {
+// Old ledger actions a migrated entry still carries (`meta.legacy.action`).
+const LEGACY_WORDS = { 'week-close': 'Silver turned into gold' };
+const sentenceCase = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+/** An id as words, for a rule the ruleset no longer labels: "worksheet-done" → "Worksheet done". */
+const idWords = (id) => sentenceCase(String(id).replace(/[-_]+/g, ' ').trim());
+
+/**
+ * What a ledger entry was for, in words a child reads. A payout is named by
+ * its earn rule's label (`ruleLabels`: rule id → label), else its id in
+ * words; a child never sees `payout:` or a dashed id.
+ */
+export function whatFor(t, person, names = {}, offers = {}, ruleLabels = {}) {
+  const action = t.meta?.legacy?.action;
+  let what = TYPE_WORDS[t.type] || idWords(t.type);
+  if (typeof action === 'string' && action) {
+    if (action.startsWith('payout:')) {
+      const rule = action.slice('payout:'.length);
+      what = ruleLabels?.[rule] || idWords(rule);
+    } else what = LEGACY_WORDS[action] || idWords(action);
+  }
+  if (t.type === 'transfer') what = t.links?.from === person ? `Gift to ${names[t.links.to] || t.links.to}` : `Gift from ${names[t.links?.from] || t.links?.from}`;
+  if (t.type === 'purchase' && t.links?.offer) what = `Bought ${offers[t.links.offer]?.label || offers[t.links.offer]?.blurb || t.links.offer}`;
+  if (t.note) what += ` · ${t.note}`;
+  return what;
+}
+
+export function historySentence(t, person, currencies, names = {}, offers = {}, ruleLabels = {}) {
   const prefix = `acct:${person}:wallet:`;
   const parts = [];
   const net = {};
@@ -27,11 +53,9 @@ export function historySentence(t, person, currencies, names = {}, offers = {}) 
     parts.push(`${d > 0 ? '+' : '−'}${whole === 0 ? '<1' : whole} ${name}`);
   }
   if (!parts.length) return null;
-  let what = t.meta?.legacy?.action || TYPE_WORDS[t.type] || t.type;
-  if (t.type === 'transfer') what = t.links?.from === person ? `Gift to ${names[t.links.to] || t.links.to}` : `Gift from ${names[t.links?.from] || t.links?.from}`;
-  if (t.type === 'purchase' && t.links?.offer) what = `Bought ${offers[t.links.offer]?.label || offers[t.links.offer]?.blurb || t.links.offer}`;
-  if (t.note) what += ` · ${t.note}`;
-  return { id: t.id, at: t.at, text: `${parts.join(', ')} · ${what}`, type: t.type, amounts: net };
+  const what = whatFor(t, person, names, offers, ruleLabels);
+  // `what` on its own so a screen can lay amount and reason out as columns.
+  return { id: t.id, at: t.at, text: `${parts.join(', ')} · ${what}`, what, type: t.type, amounts: net };
 }
 
 /**
@@ -76,10 +100,21 @@ export function weeklyStatement(txns, person, currencies, sinceMs, untilMs = Inf
 export class BankReadModel {
   #ledger; #market; #money; #savings; #intents; #people;
 
-  #calendar;
+  #calendar; #ruleLabels;
 
-  constructor({ ledger, market, money, savings, intents, people, calendar = null }) {
+  /**
+   * @param {object} deps
+   * @param {(() => Promise<object>|object)|null} [deps.ruleLabels] earn rule id → label, for history wording.
+   *   Optional: without it a payout reads as its rule id in words.
+   */
+  constructor({ ledger, market, money, savings, intents, people, calendar = null, ruleLabels = null }) {
     this.#ledger = ledger; this.#market = market; this.#money = money; this.#savings = savings; this.#intents = intents; this.#people = people; this.#calendar = calendar;
+    this.#ruleLabels = ruleLabels;
+  }
+
+  async #labels() {
+    if (!this.#ruleLabels) return {};
+    try { return (await this.#ruleLabels()) || {}; } catch { return {}; }
   }
 
   async forPerson(person, { historyLimit = 40 } = {}) {
@@ -97,10 +132,11 @@ export class BankReadModel {
     for (const [pid, p] of Object.entries(cfg.products)) if (p.kind === 'metered' || p.kind === 'unit') products[pid] = { kind: p.kind, label: p.label || pid, available: this.#market.available(person, pid) };
     const names = {};
     for (const id of this.#people.list?.() || []) names[id] = this.#people.profile(id)?.name || id;
+    const ruleLabels = await this.#labels();
     const history = this.#ledger.transactions()
       .filter((t) => t.lines.some((l) => l.account.startsWith(`acct:${person}:wallet:`)))
       .slice(-historyLimit).reverse()
-      .map((t) => historySentence(t, person, cfg.currencies, names, cfg.offers)).filter(Boolean);
+      .map((t) => historySentence(t, person, cfg.currencies, names, cfg.offers, ruleLabels)).filter(Boolean);
     return {
       person,
       name: names[person] || this.#people.profile(person)?.name || person,

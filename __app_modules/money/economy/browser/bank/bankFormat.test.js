@@ -27,13 +27,25 @@ describe('bankFormat', () => {
 
 describe('people', () => {
   it('names from config, then the roster, then the id', () => {
-    const nameOf = makeNamer({ people: [{ id: 'a', name: 'Ann' }] }, { userCollections: { all: [{ id: 'b', displayName: 'Bo' }] } });
+    const nameOf = makeNamer({ people: [{ id: 'a', name: 'Ann' }] }, [{ id: 'b', name: 'Bo' }]);
     expect(nameOf('a')).toBe('Ann');
     expect(nameOf('b')).toBe('Bo');
     expect(nameOf('cy')).toBe('Cy');
   });
   it('never offers a gift to yourself', () => {
     expect(giveTargets({ people: ['a', 'b'] }, null, 'a')).toEqual(['b']);
-    expect(giveTargets({}, { userCollections: { all: [{ id: 'a' }, { id: 'c' }] } }, 'a')).toEqual(['c']);
+    expect(giveTargets({}, [{ id: 'a' }, { id: 'c' }], 'a')).toEqual(['c']);
+  });
+});
+
+describe('save wording', async () => {
+  const { planText, backText } = await import('./screens/Save.jsx');
+  it('names a plan once when its label already says the term', () => {
+    expect(planText({ label: 'Savings, 4 weeks', term: '4w' })).toBe('Savings, 4 weeks');
+    expect(planText({ label: 'Rainy day', term: '2w' })).toBe('Rainy day · 2 weeks');
+  });
+  it('never promises "plus 0 more"', () => {
+    expect(backText('Sun, Dec 27', 5, 0.3)).toBe('On Sun, Dec 27 you get your 5 back.');
+    expect(backText('Sun, Dec 27', 50, 2)).toBe('On Sun, Dec 27 you get 50 back plus 2 more.');
   });
 });

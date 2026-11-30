@@ -1,12 +1,14 @@
 /**
- * One child's bank: balance cards, game time left, the two main actions, the
- * extra tabs the household has switched on (features.*), and the history.
+ * One child's bank: game time left with Buy time (what most visits are for),
+ * a plain list of the other things the household has switched on
+ * (features.*), this week, and the last few lines of history in words.
+ * Balances live in the header (BankApp), beside the child's name.
  */
 import { useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import { marketApi } from '../../market/marketApi.js';
-import { Amount, Empty, Face } from '../components.jsx';
-import { currencyList, currencyName, wholeCoins, minutesText, msToMinutes } from '../bankFormat.js';
+import { CurrencyIcon, Empty, Face } from '../components.jsx';
+import { wholeCoins, minutesText, msToMinutes } from '../bankFormat.js';
 
 export const TABS = [
   { id: 'give', label: 'Give', feature: 'transfers' },
@@ -70,60 +72,96 @@ function Games({ bank, confirm, screenLabel }) {
   );
 }
 
-export default function Home({ bank, onGo, screenLabel, confirm }) {
+/**
+ * What each verb is for, in one line, from what the child already has there.
+ * A plain list (the Nook Stop menu) instead of a row of equal buttons.
+ */
+export function verbHint(id, bank) {
+  const n = (list) => (Array.isArray(list) ? list.length : 0);
+  if (id === 'give') return 'Send coins to someone';
+  if (id === 'pools') return n(bank.pools) ? `${n(bank.pools)} ${n(bank.pools) === 1 ? 'pool' : 'pools'} going` : 'Save up together for something';
+  if (id === 'save') return n(bank.deposits) ? `${n(bank.deposits)} ${n(bank.deposits) === 1 ? 'saving' : 'savings'} growing` : 'Put gold away and get more back';
+  if (id === 'invest') return n(bank.positions) ? `You own ${n(bank.positions)}` : 'Own a tiny piece of big companies';
+  if (id === 'cashout') return 'Turn gold into real money';
+  if (id === 'remote') return 'Use your game time on a TV';
+  return '';
+}
+
+export default function Home({ bank, onGo, screenLabel, confirm, canRemote = false }) {
   const metered = Object.entries(bank.products || {}).filter(([, p]) => p?.kind === 'metered');
-  const tabs = TABS.filter((t) => bank.features?.[t.feature]);
+  const verbs = [
+    ...(canRemote ? [{ id: 'remote', label: 'Play on another screen' }] : []),
+    ...TABS.filter((t) => bank.features?.[t.feature]),
+  ];
   const playing = (bank.grants || []).map((g) => {
     const me = (g.participants || []).find((p) => p.person === bank.person);
     return { id: g.id, device: g.device, min: msToMinutes(me?.remainingMs ?? g.remainingMs) };
   });
+  const history = (bank.history || []).slice(0, 8);
 
   return (
     <div className="bank-home">
-      <div className="bank-balances">
-        {currencyList(bank).map((c) => (
-          <div key={c} className={`bank-balance bank-balance--${c}`} data-testid={`balance-${c}`}>
-            <Amount currency={c} n={wholeCoins(bank.balances?.[c] ?? 0)} name={currencyName(bank, c)} size="2.6rem" />
-            <span className="bank-balance__name">{currencyName(bank, c)}</span>
+      <section className="bank-time-hero" aria-label="Game time">
+        {metered.map(([id, p]) => (
+          <div key={id} className="bank-time-hero__figure" data-testid={`time-${id}`}>
+            <span className="bank-time-hero__label">{p.label || 'Game time'} left</span>
+            <span className="bank-time-hero__n">{minutesText(p.available)}</span>
           </div>
         ))}
-      </div>
-
-      {metered.map(([id, p]) => (
-        <p key={id} className="bank-time" data-testid={`time-${id}`}>
-          {p.label || 'Game time'} left: <strong>{minutesText(p.available)}</strong>
-        </p>
-      ))}
-      {playing.map((g) => (
-        <p key={g.id} className="bank-time bank-time--playing">Playing on {screenLabel(g.device)}: {minutesText(g.min)} left</p>
-      ))}
-      {(bank.approvalsWaiting || []).length > 0 && (
-        <p className="bank-note">Waiting for a grown-up to say yes: {bank.approvalsWaiting.length}</p>
-      )}
-
-      <Games bank={bank} confirm={confirm} screenLabel={screenLabel} />
-
-      <div className="bank-main-actions">
-        <Button variant="primary" className="bank-big" onClick={() => onGo('buy')}>Buy time</Button>
-        <Button variant="primary" className="bank-big" onClick={() => onGo('remote')}>Play on another screen</Button>
-      </div>
-
-      {tabs.length > 0 && (
-        <div className="bank-tabs">
-          {tabs.map((t) => <Button key={t.id} variant="secondary" onClick={() => onGo(t.id)}>{t.label}</Button>)}
-        </div>
-      )}
-
-      <WeekStatement person={bank.person} statement={bank.statement} />
-
-      <section className="bank-history" aria-label="History">
-        <h3>What happened</h3>
-        {(bank.history || []).length === 0
-          ? <Empty>Nothing yet.</Empty>
-          : <ul>{bank.history.slice(0, 30).map((h) => <li key={h.id}>{h.text}</li>)}</ul>}
+        {playing.map((g) => (
+          <p key={g.id} className="bank-time-hero__playing">Playing on {screenLabel(g.device)}: {minutesText(g.min)} left</p>
+        ))}
+        {(bank.approvalsWaiting || []).length > 0 && (
+          <p className="bank-note">Waiting for a grown-up to say yes: {bank.approvalsWaiting.length}</p>
+        )}
+        <Button variant="primary" className="bank-primary" onClick={() => onGo('buy')}>Buy time</Button>
+        <Games bank={bank} confirm={confirm} screenLabel={screenLabel} />
       </section>
+
+      {verbs.length > 0 && (
+        <nav className="bank-verbs" aria-label="More">
+          {verbs.map((v) => (
+            <Button key={v.id} variant="plain" className="bank-verb" aria-label={v.label} onClick={() => onGo(v.id)}>
+              <span className="bank-verb__name">{v.label}</span>
+              <span className="bank-verb__hint">{verbHint(v.id, bank)}</span>
+            </Button>
+          ))}
+        </nav>
+      )}
+
+      <div className="bank-ledger">
+        <WeekStatement person={bank.person} statement={bank.statement} />
+        <section className="bank-history" aria-label="What happened">
+          <h3>What happened</h3>
+          {history.length === 0
+            ? <Empty>Nothing yet.</Empty>
+            : (
+              <ul>
+                {history.map((h) => (
+                  <li key={h.id}>
+                    <span className="bank-history__amount">
+                      {Object.entries(h.amounts || {}).map(([c, d]) => (
+                        <span key={c} className={`bank-history__leg bank-amount--${c}${d < 0 ? ' is-out' : ''}`}>
+                          <CurrencyIcon currency={c} size="1.1em" label={c} />
+                          <span className="bank-amount__n">{d < 0 ? '\u2212' : '+'}{signedWhole(d)}</span>
+                        </span>
+                      ))}
+                    </span>
+                    <span className="bank-history__what">{h.what || h.text}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+      </div>
     </div>
   );
+}
+
+/** A ledger leg as whole coins; a real amount under one coin reads "<1", never 0. */
+function signedWhole(d) {
+  const w = wholeCoins(Math.abs(d));
+  return w === 0 && Math.abs(d) > 0 ? '<1' : w;
 }
 
 /** This week in plain words, with a "print my week" slip. */
@@ -139,8 +177,8 @@ function WeekStatement({ person, statement }) {
   return (
     <section className="bank-week" aria-label="This week">
       <h3>This week</h3>
-      {lines.length === 0 ? <Empty>Nothing moved this week yet.</Empty> : <ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
-      {lines.length > 0 && <Button variant="secondary" onClick={print}>Print my week</Button>}
+      {lines.length === 0 ? <Empty>Nothing moved this week yet.</Empty> : lines.map((l) => <p key={l} className="bank-week__line">{l}</p>)}
+      {lines.length > 0 && <Button variant="plain" className="bank-link" onClick={print}>Print my week</Button>}
       {note && <p className="bank-week__note" role="status">{note}</p>}
     </section>
   );
