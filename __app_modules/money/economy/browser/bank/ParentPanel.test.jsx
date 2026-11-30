@@ -151,9 +151,9 @@ describe('Grown-up panel', () => {
     render(<BankApp config={{ parentIdleMs: 80 }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Grown-up' }));
     expect(screen.getByText('Grown-up, put your finger on the scanner')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Put your finger on the scanner')).toBeInTheDocument(), { timeout: 1000 });
+    await waitFor(() => expect(screen.getByText('Your bank: put your finger on the scanner')).toBeInTheDocument(), { timeout: 1000 });
     fireEvent.click(screen.getByRole('button', { name: 'Grown-up' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.getByText('Put your finger on the scanner')).toBeInTheDocument();
+    expect(screen.getByText('Your bank: put your finger on the scanner')).toBeInTheDocument();
   });
 });

@@ -6,7 +6,8 @@
  * then today's coins as pictures; earlier days open on a tap.
  * Design: ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md (v4)
  */
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import getLogger from '@/lib/logging/Logger.js';
 import { Button } from '@/lib/ui/Button.jsx';
 import { marketApi } from '../../market/marketApi.js';
 import { IconPrinter } from '@tabler/icons-react';
@@ -170,6 +171,10 @@ function HistoryLine({ bank, h }) {
 
 export default function Home({ bank, onGo, screenLabel, confirm, canRemote = false, now = null }) {
   const [earlier, setEarlier] = useState(false);
+  const logger = useMemo(() => getLogger().child({ component: 'economy-bank-home' }), []);
+  // A paused tile shakes and stays on Home: no trip to a screen that only repeats "paused".
+  const [shook, setShook] = useState(null);
+  useEffect(() => { if (!shook) return undefined; const t = setTimeout(() => setShook(null), 600); return () => clearTimeout(t); }, [shook]);
   const metered = Object.entries(bank.products || {}).filter(([, p]) => p?.kind === 'metered');
   const verbs = [
     ...(sellsTreats(bank) ? [{ id: 'shop', label: 'Shop' }] : []),
@@ -232,7 +237,13 @@ export default function Home({ bank, onGo, screenLabel, confirm, canRemote = fal
           {verbs.map((v) => {
             const closed = bank.paused && SPENDS.has(v.id);
             return (
-              <Button key={v.id} variant="plain" className={`bank-tile${closed ? ' is-closed' : ''}`} data-verb={v.id} aria-label={v.label} onClick={() => onGo(v.id === 'shop' ? 'buy' : v.id)}>
+              <Button key={v.id} variant="plain" className={`bank-tile${closed ? ' is-closed' : ''}${shook === v.id ? ' is-shaking' : ''}`} data-verb={v.id}
+                aria-label={closed ? `${v.label} (paused)` : v.label}
+                onClick={() => {
+                  // The shop still opens to look, as the game-time button does.
+                  if (closed && v.id !== 'shop') { logger.info('bank.home.paused-tile', { verb: v.id }); setShook(v.id); return; }
+                  onGo(v.id === 'shop' ? 'buy' : v.id);
+                }}>
                 <span className="bank-tile__pic" aria-hidden="true"><VerbPic verb={v.id} /></span>
                 <span className="bank-tile__name">{v.label}</span>
                 <span className="bank-tile__hint">{closed ? 'Paused' : verbHint(v.id, bank)}</span>

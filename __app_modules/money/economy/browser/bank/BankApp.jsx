@@ -164,10 +164,10 @@ export default function BankApp({ config = {}, roster = [], deviceId = null, ini
         )}
         <Button variant="secondary" className="bank-done" onClick={() => close('done')}>Done</Button>
       </header>
-      {banner && <p className="bank-banner" role="status">{banner}</p>}
+      {banner && <p className={`bank-banner${bank?.paused && bank.mode !== 'off' && bank.configValid !== false ? ' bank-banner--paused' : ''}`} role="status">{banner}</p>}
       <main className="bank-body">{body}</main>
       {sheet && (
-        <ConfirmSheet key={sheet.sheetKey} {...sheet} bank={bank} nameOf={nameOf} onDone={sheetDone} onCancel={sheetCancel} onSettled={sheetSettled} onBusyChange={setBusy} />
+        <ConfirmSheet key={sheet.sheetKey} {...sheet} bank={bank} scannerAt={config?.scannerAt || 'below'} nameOf={nameOf} onDone={sheetDone} onCancel={sheetCancel} onSettled={sheetSettled} onBusyChange={setBusy} />
       )}
       {left != null && (
         <div className="bank-idle" role="alert">

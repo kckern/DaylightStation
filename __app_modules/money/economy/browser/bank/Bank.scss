@@ -161,7 +161,7 @@
 
 // Pictures: drawn to fill their box.
 .bank-pic { display: block; width: 100%; height: 100%; overflow: visible; }
-.bank-source-icon { width: 1.3em; height: 1.3em; flex: 0 0 auto; color: var(--bank-mid); }
+.bank-source-icon { width: 1.6em; height: 1.6em; flex: 0 0 auto; display: inline-block; > svg { width: 100%; height: 100%; display: block; } }
 
 // Door: the finger scanner picture, pulsing; it shakes on an unknown finger.
 .bank-door {
@@ -651,23 +651,24 @@
   box-shadow: inset 0 0.1em 0 rgba(255, 255, 255, 0.06), 0 0.2em 0 0 #0a0d11;
 }
 .bank-today { background: transparent; padding: 0.2em 0.2em 0; border: 0; box-shadow: none; }
-.bank-split__picture {
-  background: radial-gradient(ellipse 70% 22% at 50% 78%, rgba(124, 196, 255, 0.16), transparent 70%), #10141a;
-  border-color: #26303c;
-}
+.bank-split__picture { border-color: #26303c; }
 // Game time is a mint-rimmed card: its own colour, nobody's money.
 .bank-time-card { border-color: color-mix(in srgb, var(--bank-time) 45%, var(--bank-line)); }
 
 // A few coins drawn as themselves (the household CoinIcon), not as a stack.
 .bank-coin-row { display: inline-flex; gap: 0.15em; align-items: center; }
 
-// The stage: the drawing fills the picture panel's free height.
-.bank-split { align-items: start; }
-.bank-split__controls { align-self: start; }
-.bank-split__picture { align-self: stretch; min-height: 26em; }
+// The stage: the drawing fills the picture panel's free height and stands on
+// its floor (the light is under the objects' feet, not behind them). The
+// controls take the whole column, the amount centred in it.
+.bank-split { align-items: stretch; }
+.bank-split__controls { align-self: stretch; }
+.bank-split__picture { align-self: stretch; min-height: 26em; background: #10141a; }
 .bank-stage {
   flex: 1; align-self: stretch; min-height: 0;
-  display: flex; align-items: center; justify-content: center; gap: 1em;
+  display: flex; align-items: flex-end; justify-content: center; gap: 1em;
+  padding-bottom: 1.4em;
+  background: radial-gradient(ellipse 50% 1.4em at 50% calc(100% - 1.4em), rgba(124, 196, 255, 0.24), transparent 75%);
   > .bank-pic { height: 100%; max-height: 20em; width: auto; max-width: 100%; }
   > .bank-pic--jar { height: 19em; }
 }
@@ -696,5 +697,96 @@
 // Company pictures sit on a plate tinted by their group.
 .bank-asset-pic { background: color-mix(in srgb, var(--asset-hue) 30%, #1d232c); border: 0.08em solid color-mix(in srgb, var(--asset-hue) 70%, #000); padding: 0.18em; }
 .bank-app .bank-asset-tile { min-height: 5.2em; .bank-asset-pic { width: 3.8em; height: 3.8em; } }
-// Wide shop cards (a short last row) centre their content instead of hugging the left.
-.bank-shop__item[style*="span 3"] { justify-content: center; grid-template-columns: 7em minmax(0, auto); .bank-shop__pic { width: 7em; height: 7em; } }
+
+// ---- Round three (ops:docs/_wip/audits/2026-11-30-garage-bank-v4-round2-kids-ux-review.md) ----
+
+// The amount (heading, stepper, its reason) sits in the middle of the controls column, bigger.
+.bank-split__amount {
+  margin-block: auto; align-self: stretch;
+  display: flex; flex-direction: column; align-items: center; gap: 0.6em; text-align: center;
+  .bank-picker { font-size: 1.3em; }
+}
+.bank-give .bank-split__controls { justify-content: space-around; }
+.bank-trade .bank-trade__arrow { align-self: flex-end; margin-bottom: 4.6em; }
+
+// Confirm sheet: pictures big enough to read; the waiting finger twice its old size,
+// and an arrow at the screen's edge pointing at the scanner.
+.bank-sheet__pic { height: 10em; .bank-asset-pic { width: 10em; } }
+.bank-sheet__who .bank-pic--finger { width: 8.8em; height: 10.3em; }
+.bank-sheet--waiting { padding-bottom: 9.4em; }
+.bank-sheet__arrow {
+  position: absolute; left: 50%; bottom: 0.4em; width: 6.8em; height: 8.8em; margin-left: -3.4em; z-index: 3;
+  animation: bank-point 1.2s ease-in-out infinite;
+  &.is-left { left: 1.2em; bottom: 50%; margin: 0; }
+  &.is-right { left: auto; right: 1.2em; bottom: 50%; margin: 0; }
+}
+// What arrived: the jar takes its coins, the receiver's face pops, the company's plate lights.
+.bank-sheet__pic.is-done .bank-pic--jar { transform-origin: 50% 100%; animation: bank-gain 0.7s cubic-bezier(0.3, 1.6, 0.5, 1) 1.5s both; }
+.bank-sheet__pic.is-done .bank-gift > :last-child { animation: bank-gain 0.7s cubic-bezier(0.3, 1.6, 0.5, 1) 1.5s both; }
+.bank-sheet__pic.is-done .bank-asset-pic { animation: bank-light 1s ease-out 1.5s both; }
+@keyframes bank-gain { 0% { transform: scale(1); } 40% { transform: scale(1.14, 0.9); } 100% { transform: scale(1); } }
+@keyframes bank-light {
+  0% { box-shadow: 0 0 0 0 rgba(124, 196, 255, 0); }
+  40% { box-shadow: 0 0 0 0.5em rgba(124, 196, 255, 0.55); }
+  100% { box-shadow: 0 0 0 0.25em rgba(124, 196, 255, 0.35); }
+}
+
+// Door: the coins on a brass shelf, the title clear of the pulse rings, the arrow
+// at twice the size; a touch on the drawing makes it jump.
+.bank-door {
+  padding-bottom: 9.6em;
+  .bank-pic--finger { width: 11.5em; height: 13.4em; }
+  .bank-door__title { max-width: none; font-size: 2.1em; }
+  &__coins { padding: 0 1.2em 0.25em; gap: 0.9em; font-size: 0.8em; border-bottom: 0.4em solid var(--bank-trim); border-radius: 0.3em; box-shadow: 0 0.3em 0 #6b5214; margin-bottom: 0.6em; }
+  &__pad { display: flex; justify-content: center; }
+  &__title { margin-top: 0.9em; }
+  &__arrow { width: 6.8em; height: 8.8em; margin-left: -3.4em; }
+  &__arrow.is-poked { animation: bank-poke 1.4s ease-out; }
+}
+@keyframes bank-poke { 0% { transform: translateY(0) scale(1); } 25% { transform: translateY(1em) scale(1.5); } 50% { transform: translateY(0) scale(1.4); } 75% { transform: translateY(0.8em) scale(1.35); } 100% { transform: translateY(0) scale(1); } }
+
+// Shop: each card is a column, the picture on top at one clock height, so more
+// time is a wider picture, never a smaller one. Cards share the screen's height;
+// the whole card buys when one price can be paid.
+.bank-shop { flex: 1; grid-auto-rows: minmax(min-content, 1fr); }
+.bank-shop__item {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; text-align: center; gap: 0.5em;
+  padding: 1em 1.1em 1.1em;
+  &.is-payable { cursor: pointer; }
+}
+.bank-shop__pic {
+  flex: 1 1 0; min-height: 5em; max-height: 9em; width: 100%; height: auto;
+  display: flex; justify-content: center;
+  > .bank-pic, > svg { height: 100%; width: auto; max-width: 100%; max-height: none; }
+}
+// Every clock is drawn at one height (two hours is two clocks, wider, never smaller);
+// a wide card in a short last row lets its treat grow into the free height.
+.bank-shop__item[data-faces] .bank-shop__pic { flex: 0 0 5.4em; min-height: 5.4em; }
+.bank-shop__item[style*="span 3"] .bank-shop__pic, .bank-shop__item[style*="span 6"] .bank-shop__pic { flex: 1 1 0; min-height: 5em; }
+.bank-shop__what { align-items: center; }
+.bank-shop__prices { justify-content: center; }
+.bank-shop__item.is-nudged .bank-price__btn:not(:disabled) { animation: bank-nudge 0.45s ease-in-out 2; }
+@keyframes bank-nudge { 50% { transform: scale(1.12); } }
+
+// Home: the tiles take the free height, their pictures grow with them.
+.bank-home { min-height: 100%; grid-template-rows: auto minmax(0, 1fr) auto; }
+.bank-tiles .bank-tile .ds-touch__label { height: 100%; }
+.bank-tiles .bank-tile__pic { flex: 1 1 6.4em; height: auto; min-height: 6.4em; max-height: 12em; display: flex; justify-content: center; }
+.bank-tiles .bank-tile__pic > .bank-asset-pic { align-self: center; width: min(100%, 7.5em); height: auto; aspect-ratio: 1 / 1; }
+.bank-tiles .bank-tile.is-shaking { animation: bank-wiggle 0.5s ease-in-out; }
+@keyframes bank-wiggle { 0%, 100% { transform: translateX(0); } 20%, 60% { transform: translateX(-0.35em); } 40%, 80% { transform: translateX(0.35em); } }
+
+// Companies: the object breaks out over its plate's top edge; tiles stop
+// growing past a readable width, and a short last row sits in the middle.
+.bank-asset-pic { overflow: visible; > svg { transform: scale(1.16) translateY(-7%); } }
+.bank-asset-tiles { justify-content: center; }
+.bank-app .bank-asset-tile { max-width: 26em; }
+.bank-asset-name { margin: 0; font-size: 1.6em; }
+.bank-pic--updown { display: inline-block; width: 3.4em; height: 2em; }
+
+// Paused is rose, never a neighbour of gold (money).
+.bank-banner--paused { background: #3a1616; color: #ffcdc6; }
+.bank-tiles .bank-tile.is-closed .bank-tile__hint { color: #ffcdc6; }
+.bank-app .bank-primary.is-closed { color: #ffcdc6; border-color: #6b2a24; background: #2a1010; }
+.bank-paused { background: radial-gradient(ellipse 60% 20% at 50% 70%, rgba(255, 160, 150, 0.12), transparent 70%), #10141a; }
+.bank-paused__text { color: #ffcdc6; }

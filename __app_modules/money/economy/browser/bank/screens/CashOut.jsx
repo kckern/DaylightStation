@@ -56,9 +56,11 @@ export default function CashOut({ bank, person, confirm, onBack }) {
         : max < minCoins ? <Empty>You need at least {minCoins} earned {currencyName(bank, cur).toLowerCase()} to cash out.</Empty> : (
         <article className="bank-split">
           <div className="bank-split__controls">
-            <h3 className="bank-card__title">How many {coinWord(bank, cur)}?</h3>
-            <Stepper label="Coins to cash out" value={coins} min={minCoins} max={max} onChange={setCoins} />
-            <p className="bank-picker__why">{minCoins} is the least you can trade. You can trade up to {max}.</p>
+            <div className="bank-split__amount">
+              <h3 className="bank-card__title">How many {coinWord(bank, cur)}?</h3>
+              <Stepper label="Coins to cash out" value={coins} min={minCoins} max={max} onChange={setCoins} />
+              <p className="bank-picker__why">{minCoins} is the least that gets dollars. You can use up to {max}.</p>
+            </div>
           </div>
           <div className="bank-split__picture" aria-live="polite">
             <div className="bank-stage bank-trade">

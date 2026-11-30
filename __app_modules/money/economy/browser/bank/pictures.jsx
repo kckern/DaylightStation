@@ -10,10 +10,6 @@
 import { COIN_PALETTES } from '@/lib/icons/CoinIcon.jsx';
 import TicketIcon from '@/lib/icons/TicketIcon.jsx';
 import { CurrencyIcon } from './components.jsx';
-import {
-  IconPiano, IconPencil, IconBook, IconBike, IconLeaf, IconArrowsExchange, IconClock,
-  IconLanguage, IconTrophy, IconStar, IconGift, IconCoin,
-} from '@tabler/icons-react';
 import { companyPicture } from './companyPictures.jsx';
 
 const GEM = { rim: '#5b3fc0', face: '#b79cff', highlight: '#ece6fb', inner: '#8f6cf0', light: '#d3c4ff' };
@@ -116,44 +112,55 @@ function Stack({ n, x, y, w = 46, h = 7, currency }) {
 /** How many discs a picture draws for an amount: a few always, never hundreds. */
 export const discsFor = (n, most = 9) => (n <= 0 ? 0 : Math.max(1, Math.min(most, Math.round(Math.sqrt(n) * 1.6))));
 
-/** A coin seen face-on, in the household palette (the extra coin dropping into the jar). */
-function CoinFace({ cx, cy, r, currency }) {
-  const m = metalOf(currency);
-  return (
-    <g>
-      <circle cx={cx} cy={cy + r * 0.12} r={r} fill={m.rim} />
-      <circle cx={cx} cy={cy} r={r} fill={m.face} stroke={m.rim} strokeWidth="2" />
-      <circle cx={cx} cy={cy} r={r * 0.72} fill="none" stroke={m.inner} strokeWidth={r * 0.14} />
-      <path d={`M${cx - r * 0.35} ${cy - r * 0.45} q${r * 0.3} -${r * 0.2} ${r * 0.6} 0`} stroke={m.highlight} strokeWidth={r * 0.14} fill="none" strokeLinecap="round" />
-    </g>
-  );
+/** The household coin (CoinIcon, or the gem) placed inside a drawing, centred on cx, cy. */
+function CoinAt({ cx, cy, r, currency }) {
+  return <g transform={`translate(${cx - r} ${cy - r})`}><CurrencyIcon currency={currency} size={r * 2} /></g>;
 }
 
 /**
  * Savings: a glass jar holding the coins being put away in columns that fill
  * its width, and the extra coins it pays back drawn full size above it,
  * dropping in. `fillTo` (0..1) marks a goal line (a shared jar's target).
+ * `resting` (the Home tile): the extra coin sits still on the lid, no loop.
+ * With no extra coin the drawing has no headroom, so the jar fills its box.
  */
-export function JarPic({ amount = 0, extra = 0, currency = 'gold', fillTo = null }) {
+export function JarPic({ amount = 0, extra = 0, currency = 'gold', fillTo = null, resting = false }) {
   const discs = discsFor(amount, 24);
   const cols = discs > 12 ? 3 : discs > 5 ? 2 : 1;
   const per = Math.ceil(discs / cols);
   const colW = 64 / cols;
   const more = extra > 0 ? Math.min(3, Math.max(1, Math.round(extra))) : 0;
+  const top = resting ? -18 : more > 0 ? -44 : 8;
+  // The goal line sits inside the glass, below the lid, so a full goal never reads as a seam.
+  const goalY = fillTo != null ? (118 - 80 * Math.min(1, fillTo)).toFixed(1) : null;
   return (
-    <svg className="bank-pic bank-pic--jar" viewBox="0 -44 120 174" aria-hidden="true">
-      {more > 0 && (
+    <svg className="bank-pic bank-pic--jar" viewBox={`0 ${top} 120 ${130 - top}`} aria-hidden="true">
+      {more > 0 && !resting && (
         <g className="bank-pic__drop">
-          {Array.from({ length: more }, (_, i) => <CoinFace key={i} cx={60 + (i - (more - 1) / 2) * 30} cy={-22} r={15} currency={currency} />)}
+          {Array.from({ length: more }, (_, i) => <CoinAt key={i} cx={60 + (i - (more - 1) / 2) * 30} cy={-22} r={16} currency={currency} />)}
         </g>
       )}
       <path d="M30 22 Q26 22 26 30 L22 112 Q22 124 34 124 L86 124 Q98 124 98 112 L94 30 Q94 22 90 22 Z" fill="rgba(124,196,255,0.10)" stroke="#a3c8e8" strokeWidth="3" />
       {Array.from({ length: cols }, (_, c) => (
         <Stack key={c} n={Math.max(0, Math.min(per, discs - c * per))} x={28 + c * colW + 2} y={118} w={colW - 4} h={7} currency={currency} />
       ))}
-      {fillTo != null && <path d={`M24 ${(118 - 92 * Math.min(1, fillTo)).toFixed(1)} L96 ${(118 - 92 * Math.min(1, fillTo)).toFixed(1)}`} stroke="#ffd24a" strokeWidth="3" strokeDasharray="6 5" />}
+      {goalY && <path d={`M27 ${goalY} L93 ${goalY}`} stroke="#ffd24a" strokeWidth="3" strokeDasharray="6 5" />}
       <rect x="30" y="12" width="60" height="13" rx="4" fill="#b88a2e" stroke="#7a5a18" strokeWidth="2" />
       <path d="M34 34 L32 100" stroke="#fff" strokeOpacity="0.35" strokeWidth="4" strokeLinecap="round" />
+      {resting && more > 0 && <CoinAt cx={60} cy={-2} r={15} currency={currency} />}
+    </svg>
+  );
+}
+
+/** "Could grow, or shrink": a coin with a green arrow up and a red arrow down. */
+export function GrowShrinkPic({ currency = 'gold' }) {
+  return (
+    <svg className="bank-pic bank-pic--updown" viewBox="0 0 100 60" aria-hidden="true">
+      <path d="M14 34 L24 14 L34 34 Z" fill="#43c46b" stroke="#1b5e33" strokeWidth="2.5" strokeLinejoin="round" />
+      <rect x="20" y="32" width="8" height="16" rx="2" fill="#43c46b" />
+      <CoinAt cx={50} cy={30} r={18} currency={currency} />
+      <path d="M66 26 L86 26 L76 46 Z" fill="#ff7b6e" stroke="#7a2a22" strokeWidth="2.5" strokeLinejoin="round" />
+      <rect x="72" y="12" width="8" height="16" rx="2" fill="#ff7b6e" />
     </svg>
   );
 }
@@ -228,17 +235,66 @@ export function AssetPic({ asset }) {
 /** Shorten a rule label for a child: "Piano (each day done)" → "Piano". */
 export const shortWhat = (what) => String(what || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
 
+/**
+ * Where a history line's coins came from, as small filled drawings in the
+ * bank's own palette (no thin stroke icons): one 100-unit box each.
+ */
+const K = { stroke: '#1b2129', strokeWidth: 5, strokeLinejoin: 'round' };
+const SOURCE_PICS = {
+  piano: () => (<>
+    <rect x="8" y="22" width="84" height="60" rx="6" fill="#eef2f6" {...K} />
+    {[24, 40, 56, 72].map((x) => <path key={x} d={`M${x} 22 L${x} 82`} stroke="#1b2129" strokeWidth="4" />)}
+    {[18, 34, 58, 74].map((x) => <rect key={x} x={x} y="22" width="10" height="34" fill="#1b2129" />)}
+  </>),
+  pencil: () => (<>
+    <path d="M18 70 L64 24 L80 40 L34 86 L14 90 Z" fill="#ffd24a" {...K} />
+    <path d="M64 24 L72 16 Q76 12 80 16 L88 24 Q92 28 88 32 L80 40 Z" fill="#ff8fab" {...K} />
+    <path d="M14 90 L18 70 L34 86 Z" fill="#f2c9a6" {...K} />
+  </>),
+  book: () => (<>
+    <path d="M50 26 Q30 14 10 20 L10 80 Q30 74 50 86 Z" fill="#7cc4ff" {...K} />
+    <path d="M50 26 Q70 14 90 20 L90 80 Q70 74 50 86 Z" fill="#a9d8ff" {...K} />
+  </>),
+  card: () => (<>
+    <rect x="12" y="20" width="64" height="48" rx="6" fill="#b79cff" {...K} />
+    <rect x="26" y="34" width="64" height="48" rx="6" fill="#eef2f6" {...K} />
+    <path d="M42 48 L54 48 L50 66 M62 46 L62 70 M62 56 L70 56" fill="none" stroke="#1b2129" strokeWidth="5" strokeLinecap="round" />
+  </>),
+  bike: () => (<>
+    <circle cx="24" cy="66" r="16" fill="none" stroke="#eef2f6" strokeWidth="7" />
+    <circle cx="76" cy="66" r="16" fill="none" stroke="#eef2f6" strokeWidth="7" />
+    <path d="M24 66 L42 36 L70 36 L76 66 M42 36 L54 66 L70 36 M38 26 L50 26" fill="none" stroke="#ff7b6e" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+  </>),
+  leaf: () => (<>
+    <path d="M18 84 Q14 30 84 16 Q88 76 18 84 Z" fill="#6fd17d" {...K} />
+    <path d="M22 80 Q46 54 70 30" fill="none" stroke="#1d5435" strokeWidth="5" strokeLinecap="round" />
+  </>),
+  trophy: () => (<>
+    <path d="M28 14 L72 14 L70 44 Q68 62 50 62 Q32 62 30 44 Z" fill="#ffd24a" {...K} />
+    <path d="M28 22 Q10 22 14 38 Q18 48 30 48 M72 22 Q90 22 86 38 Q82 48 70 48" fill="none" stroke="#ffd24a" strokeWidth="7" />
+    <rect x="44" y="60" width="12" height="16" fill="#b88400" />
+    <rect x="28" y="76" width="44" height="12" rx="3" fill="#b88a2e" {...K} />
+  </>),
+  star: () => <path d="M50 8 L62 36 L92 38 L68 58 L76 88 L50 72 L24 88 L32 58 L8 38 L38 36 Z" fill="#ffd24a" {...K} />,
+  exchange: () => (<>
+    <path d="M14 34 L70 34 L70 20 L90 40 L70 60 L70 46 L14 46 Z" fill="#5ee0c8" {...K} />
+    <path d="M86 66 L30 66 L30 52 L10 72 L30 92 L30 78 L86 78 Z" fill="#ffd24a" {...K} />
+  </>),
+};
 const SOURCES = [
-  [/piano|piece|passage|polish/, IconPiano], [/worksheet|quiz|sheet/, IconPencil], [/read|book/, IconBook],
-  [/korean|flashcard|card|word/, IconLanguage], [/ring|workout|ride|bike|fitness/, IconBike], [/green/, IconLeaf],
-  [/turned into|exchange|conversion/, IconArrowsExchange], [/bought|time|minutes/, IconClock],
-  [/gave|gift|got .* from/, IconGift], [/interest|saved|saving/, IconCoin], [/won|trophy|best/, IconTrophy],
+  [/piano|piece|passage|polish/, 'piano'], [/worksheet|quiz|sheet/, 'pencil'], [/read|book/, 'book'],
+  [/korean|flashcard|card|word/, 'card'], [/ring|workout|ride|bike|fitness/, 'bike'], [/green/, 'leaf'],
+  [/turned into|exchange|conversion/, 'exchange'], [/bought|time|minutes/, 'clock'],
+  [/gave|gift|got .* from/, 'gift'], [/interest|saved|saving/, 'coin'], [/won|trophy|best/, 'trophy'],
 ];
 /** The picture for where a history line's coins came from. */
 export function SourceIcon({ what }) {
   const w = String(what || '').toLowerCase();
-  const I = SOURCES.find(([re]) => re.test(w))?.[1] || IconStar;
-  return <I className="bank-source-icon" stroke={2} aria-hidden="true" />;
+  const kind = SOURCES.find(([re]) => re.test(w))?.[1] || 'star';
+  if (kind === 'clock') return <span className="bank-source-icon"><ClockPic minutes={45} /></span>;
+  if (kind === 'gift') return <span className="bank-source-icon"><GiftPic /></span>;
+  if (kind === 'coin') return <span className="bank-source-icon"><CurrencyIcon currency="gold" size="100%" /></span>;
+  return <svg className="bank-source-icon" viewBox="0 0 100 100" aria-hidden="true" data-source={kind}>{SOURCE_PICS[kind]()}</svg>;
 }
 
 /** A gift box (the Give tile). */
@@ -281,8 +337,8 @@ export function TvPic() {
 export function VerbPic({ verb }) {
   if (verb === 'give') return <GiftPic />;
   if (verb === 'pools') return <PoolPic />;
-  if (verb === 'save') return <JarPic amount={12} extra={1} currency="gold" />;
-  if (verb === 'invest') return companyPicture({ name: '500 biggest companies' });
+  if (verb === 'save') return <JarPic amount={12} extra={1} currency="gold" resting />;
+  if (verb === 'invest') return <AssetPic asset={{ name: '500 biggest companies', group: 'Lots of companies at once' }} />;
   if (verb === 'shop') return <IceCream />;
   if (verb === 'cashout') return <BillPic usd={1} />;
   if (verb === 'remote') return <TvPic />;

@@ -66,9 +66,9 @@ function Shoe() {
 function Cart() {
   return (<Svg label="cart">
     <rect x="30" y="20" width="20" height="18" fill="#d99a52" {...O} /><rect x="52" y="14" width="22" height="24" fill="#e8b46a" {...O} />
-    <path d="M6 18 L18 18 L28 66 L82 66 L90 38 L22 38" fill="#7cc4ff" fillOpacity="0.25" {...O} />
+    <path d="M6 18 L18 18 L28 66 L82 66 L90 38 L22 38" fill="#cfe6ff" {...O} />
     <path d="M24 48 L86 48 M26 57 L84 57" stroke={INK} strokeWidth="2.5" />
-    <circle cx="34" cy="80" r="7" fill="#2b313a" {...O} /><circle cx="76" cy="80" r="7" fill="#2b313a" {...O} />
+    <circle cx="34" cy="80" r="8" fill="#eef2f6" {...O} /><circle cx="76" cy="80" r="8" fill="#eef2f6" {...O} />
   </Svg>);
 }
 function Box() {
@@ -107,8 +107,8 @@ function Kit() {
 function Drop() {
   return (<Svg label="oil">
     <rect x="10" y="80" width="80" height="10" rx="3" fill="#8a97a4" {...O} />
-    <path d="M50 8 Q76 44 76 58 A26 26 0 0 1 24 58 Q24 44 50 8 Z" fill="#2b313a" {...O} />
-    <path d="M38 56 Q38 68 48 72" fill="none" stroke="#a3b1c0" strokeWidth="4" strokeLinecap="round" />
+    <path d="M50 8 Q76 44 76 58 A26 26 0 0 1 24 58 Q24 44 50 8 Z" fill="#f0b43c" {...O} />
+    <path d="M38 56 Q38 68 48 72" fill="none" stroke="#fff3cf" strokeWidth="4" strokeLinecap="round" />
   </Svg>);
 }
 function Turbine() {
@@ -142,16 +142,27 @@ function Turtle() {
     <path d="M30 72 L36 48 L60 48 L66 72 M36 48 L48 36 L60 48" fill="none" stroke="#1c7a72" strokeWidth="3" />
   </Svg>);
 }
+/** Smaller companies: a row of little houses, clearly smaller than towers. */
+function Houses() {
+  return (<Svg label="houses">
+    <path d="M4 90 L96 90" stroke={INK} strokeWidth="3" strokeLinecap="round" />
+    {[[6, '#ff8fab'], [30, '#ffd24a'], [54, '#7cc4ff'], [78, '#6fd17d']].map(([x, roof], i) => (
+      <g key={i} transform={`translate(${x} ${i % 2 ? 4 : 0})`}>
+        <path d="M0 62 L9 50 L18 62 Z" fill={roof} {...O} />
+        <rect x="2" y="62" width="14" height={i % 2 ? 24 : 28} fill="#eef2f6" {...O} />
+        <rect x="7" y={i % 2 ? 76 : 80} width="4" height="8" fill={INK} />
+      </g>
+    ))}
+  </Svg>);
+}
 /** Buildings: `n` towers, taller for bigger funds; `chip` marks the tech-heavy one. */
-function Skyline({ n = 5, tall = 1, chip = false, homes = false }) {
+function Skyline({ n = 5, tall = 1, chip = false }) {
   const w = 84 / n;
   return (<Svg label="skyline">
     {Array.from({ length: n }, (_, i) => {
-      const h = homes ? 44 : (30 + ((i * 37) % 45)) * tall;
+      const h = (30 + ((i * 37) % 45)) * tall;
       const x = 8 + i * w; const y = 90 - Math.min(80, h);
-      return homes ? (
-        <g key={i}><path d={`M${x + 1} ${y + 10} L${x + w / 2} ${y - 4} L${x + w - 1} ${y + 10} Z`} fill="#ff8fab" {...O} /><rect x={x + 3} y={y + 10} width={w - 6} height={80 - y} fill="#eef2f6" {...O} /></g>
-      ) : (
+      return (
         <g key={i}><rect x={x + 1} y={y} width={w - 2} height={90 - y} fill="#eef2f6" {...O} />
           {Array.from({ length: Math.floor((86 - y) / 10) }, (_, r) => <rect key={r} x={x + 4} y={y + 5 + r * 10} width={w - 8} height="4" fill="#7cc4ff" />)}</g>
       );
@@ -203,7 +214,7 @@ const BY_WORDS = [
   [/growing fast|growing countries|emerging/, () => <Globe sprout />],
   [/whole world|every country/, () => <Globe />],
   [/tech-heavy|100 big/, () => <Skyline n={5} tall={1.1} chip />],
-  [/smaller|2,000/, () => <Skyline n={6} homes />],
+  [/smaller|2,000/, () => <Houses />],
   [/500|biggest companies/, () => <Skyline n={7} tall={1.25} />],
 ];
 

@@ -6,9 +6,9 @@
  */
 import { useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
-import { Amount, Choices, CurrencyIcon, Face, ScreenHead, Stepper } from '../components.jsx';
+import { Amount, Choices, CoinTile, Face, ScreenHead, Stepper } from '../components.jsx';
 import { GoalPic, JarPic } from '../pictures.jsx';
-import { amountText, currencyList, currencyName, dayText, wholeCoins } from '../bankFormat.js';
+import { amountText, coinWord, currencyList, currencyName, dayText, wholeCoins } from '../bankFormat.js';
 
 export const POOL_GOALS = ['Movie night', 'A new game', 'A treat to share', 'A family trip'];
 
@@ -92,7 +92,11 @@ function NewPool({ bank, person, confirm }) {
           options={POOL_GOALS.map((g) => ({ value: g, aria: g, label: <span className="bank-goal"><span className="bank-goal__pic"><GoalPic goal={g} /></span>{g}</span> }))} />
         <h3 className="bank-card__title">Which coins?</h3>
         <Choices label="Pool currency" value={currency} onChange={setCurrency}
-          options={currencies.map((c) => ({ value: c, aria: currencyName(bank, c), label: <><CurrencyIcon currency={c} /> {currencyName(bank, c)}</> }))} />
+          options={currencies.map((c) => {
+            // The same coin plaques as Give: the coin, how many you have, its name.
+            const n = wholeCoins(bank.balances?.[c] ?? 0);
+            return { value: c, aria: currencyName(bank, c), label: <CoinTile currency={c} n={n} word={coinWord(bank, c, n)} size="lg" /> };
+          })} />
         <h3 className="bank-card__title">How many coins is the goal?</h3>
         <Stepper label="Pool goal" value={target} min={5} max={1000} step={5} bigStep={50} all={false} onChange={setTarget} />
       </div>

@@ -1,11 +1,15 @@
 /**
  * The shop: one card per package with a picture of what it gets you (a clock
- * filled to the minutes, a treat), the number first ("15 minutes"), and its
- * price as coins to hand over. Tap a price to buy with that currency; the
- * confirm sheet takes the finger. A card the policy will not sell stays, with
- * the reason in readable text; a household pause is said once by the bank.
+ * filled to the minutes, more clocks for more time, a treat), the number first
+ * ("15 minutes"), and its price as coins to hand over. Tap a price to buy with
+ * that currency; the whole card buys too when exactly one price can be paid,
+ * and nudges the prices when the child has a choice. The confirm sheet takes
+ * the finger. A card the policy will not sell stays, with the reason in
+ * readable text; a household pause is said once by the bank.
  */
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
+import getLogger from '@/lib/logging/Logger.js';
 import { Amount, ScreenHead, Empty, useTicker } from '../components.jsx';
 import { OfferPic } from '../pictures.jsx';
 import { tileSpans } from './Home.jsx';
@@ -13,11 +17,20 @@ import { amountText, coinWord, coinsMissing, currencyName, priceCoins, unitsText
 
 const SELLS = new Set(['allow', 'parent-approval']);
 
-/** The game time the child has now, counting up as the bank refreshes under the success sheet. */
-function TimeNow({ bank, product }) {
-  const p = bank.products?.[product];
-  const shown = useTicker(Math.floor(Number(p?.available) || 0), 1400);
-  if (!p) return null;
+/**
+ * The game time the child has now. It counts on the spot from the total before
+ * the purchase to that total plus the package, as the clock's wedge sweeps in,
+ * so the headline and the number never disagree; once the refreshed bank
+ * arrives its own figure wins.
+ */
+export function TimeNow({ bank, product, before, gain, delayMs = 1500 }) {
+  const first = useRef(bank);
+  const [landed, setLanded] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setLanded(true), delayMs); return () => clearTimeout(t); }, [delayMs]);
+  const live = Math.floor(Number(bank.products?.[product]?.available) || 0);
+  const refreshed = bank !== first.current;
+  const target = !landed ? before : refreshed ? live : before + gain;
+  const shown = useTicker(target, 1400);
   return (
     <p className="bank-sheet__after" data-testid="time-now">
       <span className="bank-sheet__after-n">{shown}</span> {shown === 1 ? 'minute' : 'minutes'} of game time now
@@ -35,7 +48,10 @@ export function gotTitle(item) {
 }
 
 export default function Buy({ bank, person, confirm, onBack }) {
+  const logger = useMemo(() => getLogger().child({ component: 'economy-bank-shop' }), []);
   const items = bank.catalogue || [];
+  const [nudged, setNudged] = useState(null);
+  useEffect(() => { if (!nudged) return undefined; const t = setTimeout(() => setNudged(null), 900); return () => clearTimeout(t); }, [nudged]);
   const refusals = items.filter((i) => !SELLS.has(i.outcome)).map((i) => i.message);
   const shared = items.length > 1 && refusals.length === items.length && refusals.every((m) => m && m === refusals[0]) ? refusals[0] : null;
   const spans = tileSpans(items.length);
@@ -51,7 +67,12 @@ export default function Buy({ bank, person, confirm, onBack }) {
       picture: <OfferPic item={item} />,
       coin: q.currency,
       coins: price,
-      ...(Number.isFinite(item.units?.minutes) && item.product ? { renderAfter: (b) => <TimeNow bank={b} product={item.product} /> } : {}),
+      ...(Number.isFinite(item.units?.minutes) && item.product && bank.products?.[item.product] ? {
+        renderAfter: (b, r) => (r?.approval ? null : (
+          <TimeNow bank={b} product={item.product} gain={Math.round(item.units.minutes)}
+            before={Math.floor(Number(bank.products[item.product].available) || 0)} />
+        )),
+      } : {}),
       lines: [
         `It costs ${amountText(bank, q.currency, price)}.`,
         ...(item.outcome === 'parent-approval' ? ['A grown-up will need to say yes first.'] : []),
@@ -69,9 +90,18 @@ export default function Buy({ bank, person, confirm, onBack }) {
     });
   };
 
+  // A tap anywhere on a card: buy when one price can be paid, else point at the prices.
+  const payable = (item) => (SELLS.has(item.outcome) ? (item.quotes || []).filter((q) => item.affordable?.[q.currency] !== false) : []);
+  const tapCard = (item) => {
+    const can = payable(item);
+    logger.info('bank.shop.card-tap', { offer: item.offer, payable: can.length });
+    if (can.length === 1) buy(item, can[0]);
+    else if (can.length > 1) setNudged(item.offer);
+  };
+
   return (
     <div className="bank-screen">
-      <ScreenHead title="Buy" onBack={onBack} />
+      <ScreenHead title="Shop" onBack={onBack} />
       {items.length === 0 && <Empty>There is nothing to buy right now.</Empty>}
       {/* One reason that holds back every package is said once (the bank's own banner says a pause). */}
       {shared && !bank.paused && <p className="bank-why bank-why--banner" role="status">{shared}</p>}
@@ -82,7 +112,10 @@ export default function Buy({ bank, person, confirm, onBack }) {
           const sub = [item.label !== title ? item.label : null, item.blurb && item.blurb !== title && !/^\d+ minutes$/.test(item.blurb) ? item.blurb : null].filter(Boolean).join(': ');
           const quotes = item.quotes || [];
           return (
-            <li key={item.offer} className={`bank-shop__item${sells ? '' : ' is-off'}`} data-testid={`offer-${item.offer}`} style={{ gridColumn: `span ${spans[idx]}` }}>
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+            <li key={item.offer} className={`bank-shop__item${sells ? '' : ' is-off'}${payable(item).length ? ' is-payable' : ''}${nudged === item.offer ? ' is-nudged' : ''}`}
+              data-testid={`offer-${item.offer}`} data-faces={Number.isFinite(item.units?.minutes) ? Math.min(3, Math.max(1, Math.ceil(item.units.minutes / 60))) : undefined}
+              style={{ gridColumn: `span ${spans[idx]}` }} onClick={() => tapCard(item)}>
               <div className="bank-shop__pic"><OfferPic item={item} /></div>
               <div className="bank-shop__what">
                 <h3 className="bank-shop__name">{title}</h3>
@@ -104,7 +137,7 @@ export default function Buy({ bank, person, confirm, onBack }) {
                       <div className="bank-price__pay">
                         <Button variant="secondary" className={`bank-price__btn bank-price__btn--${q.currency}`} disabled={!can}
                           aria-label={`Buy with ${price} ${currencyName(bank, q.currency)}`}
-                          onClick={() => buy(item, q)}>
+                          onClick={(e) => { e.stopPropagation(); buy(item, q); }}>
                           <Amount currency={q.currency} n={price} name={currencyName(bank, q.currency)} size="1.5rem" />
                         </Button>
                         {item.affordable?.[q.currency] === false && short > 0 && <span className="bank-price__short">{short} more {coinWord(bank, q.currency, short)}</span>}

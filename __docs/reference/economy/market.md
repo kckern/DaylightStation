@@ -338,12 +338,14 @@ same height (147 coins is one tap). No grid leaves an empty slot: the verb tiles
 one row of their count, the shop's cards span a 6-column grid by count (`tileSpans`),
 the company tiles stretch their last row.
 Design: `ops:docs/superpowers/specs/2026-11-29-garage-bank-deslopify-design.md` (v4);
-the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-review.md`.
+the reviews it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-review.md`,
+`…/2026-11-29-garage-bank-v4-kids-ux-review.md` and `…/2026-11-30-garage-bank-v4-round2-kids-ux-review.md`.
 
-- **Door:** the three coins at rest, a large fingertip pressing the scanner, pulsing
-  (it shakes when the finger is not known), "Put your finger on the scanner", and an
-  arrow bouncing toward the physical scanner (`config.scannerAt`: `below`, the
-  default, `left` or `right`). The recognized finger opens that
+- **Door:** the three coins on a brass shelf, a large fingertip pressing the scanner,
+  pulsing (it shakes when the finger is not known), "Your bank: put your finger on the
+  scanner", and an arrow bouncing toward the physical scanner (`config.scannerAt`:
+  `below`, the default, `left` or `right`). The drawing is not the scanner: a touch on
+  it makes the arrow jump and grow (logged as `bank.door.picture-touch`). The recognized finger opens that
   child's bank. While the door is open it holds an identify-anyone intent, so the
   scan is expected (no abuse count). Optional faces from `config.people` open a bank
   by tap; coins still move only by finger.
@@ -355,47 +357,63 @@ the review it answers: `ops:docs/_wip/audits/2026-11-29-garage-bank-v3-kids-ux-r
   screen), **Shop** when the shop sells more than game time (a dessert, a movie
   night), then those whose feature is on: Give, Save together (pools), Save,
   Companies (investing), Get dollars (cash out), each with a one-to-three-word hint.
-  **Today**: where today's coins came from, as a picture, short words ("Piano", from the
+  The tiles take the free height of the screen. **Today**: where today's coins came
+  from, as a small filled drawing (piano keys, a pencil, a leaf…), short words ("Piano", from the
   rule label "Piano (each day done)") and the amount; **Earlier days** opens the rest.
 - **Spending paused** (`bank.paused`, the household switch): "Spending is paused. Ask
-  a grown-up." in a banner under the header, the coin-moving tiles and the game-time
-  button read "Paused", and each coin-moving screen shows only its picture and that
-  line, so a child never fills in a form only to be told no.
+  a grown-up." in a rose banner under the header (never gold's neighbour), the
+  coin-moving tiles and the game-time button read "Paused". A paused tile shakes and
+  stays on Home; a pause that starts while a child is inside a coin-moving screen
+  shows that screen's picture and the line instead of its form, so a child never
+  fills in a form only to be told no.
 - **Idle:** closes to the door after `config.idleMs` (45 s); the last 10 s count down
   in a bar at the bottom ("Your bank closes in 8 seconds"), and any touch keeps it open.
 - **Sub-screens** (Give, Save, Save together, Get dollars, a company) are two columns:
-  the controls on the left (only as tall as they are, with a line saying why the
-  number will not go lower), and on the right a stage: the drawn consequence filling
-  it (the giver's face, the coins, the receiver's face; the jar with the extra coin
-  dropping in; the coins and the bill; a company's picture), its caption, and the one
-  blue button, in the same place on every screen.
+  the controls on the left (the whole column, the amount picker centred in it with a
+  line saying why the number will not go lower), and on the right a stage: the drawn
+  consequence standing on a lit floor (the giver's face, the coins, the receiver's
+  face; the jar with the extra coin dropping in; the coins and the bill; a company's
+  picture), its caption, and the one blue button, in the same place on every screen.
 - **Give:** who gets it (faces), which coins and how many (coin tiles + picker). Only
   the currencies the household lets a child give (`features.transferCurrencies`,
   from `transfers.currencies`), so gems are never offered.
 - **Save:** never offers an amount whose extra rounds to nothing: the least it lets
   a child save is the least that earns one whole extra coin (learned from the
   server's preview, `leastForExtra`). With 1% a week, 4 weeks starts at 25 gold.
+  Until a plan's first preview is back there is no picker and no button ("Working out
+  your extra coins…"), and the button stays off until the preview for the amount on
+  screen is back, so a quick tap never saves coins that earn nothing.
 - **Companies:** what the child owns first (worth now, up or down), then every asset
   as a picture tile under its group. Each picture is the thing the company makes
   or the place's flag (`companyPictures.jsx`), matched from the asset's name, then
-  its blurb, then its group; never a letter on a square; a tap opens one detail view (emblem, blurb,
-  one picker, one button).
+  its blurb, then its group; never a letter on a square. The object breaks out over
+  its plate's top edge; tiles stop growing at a readable width and a short last row
+  sits in the middle. A tap opens one detail view (name, blurb, one picker, the
+  picture on the stage, a coin with an up and a down arrow for "could grow, or
+  shrink", one button).
 - **History wording** comes from the server (`BankReadModel.whatFor`, returned as
   `what` beside `text`): a payout is named by its earn rule's label, an unlabelled
   rule by its id in words ("Worksheet done"), a migrated `week-close` as "Silver
   turned into gold". A child never sees `payout:` or a dashed id; Home drops a
   label's trailing parenthesis.
-- **Buy:** a shop of picture cards, the number first ("15 minutes"), the package's
-  name under it, its price in each currency as coins to hand over (silver looks
-  silver). A package the child can't afford stays, its price a dashed outline with
+- **Shop** (the Shop tile and **Buy game time** both open it): picture cards sharing
+  the screen's height, the picture on top (every clock at one height, so two hours is
+  two clocks, never a smaller picture), the number first ("15 minutes"), the
+  package's name under it, its price in each currency as coins to hand over (silver
+  looks silver). A tap anywhere on a card buys when exactly one price can be paid,
+  and nudges the price buttons when there is a choice. A package the child can't afford stays, its price a dashed outline with
   "N more silver coins" under it.
 - **Confirm sheet:** the picture of the thing, its summary, then the child's face
-  beside the scanner picture and "Name, put your finger on the scanner"; two-finger
+  beside the scanner picture and "Name, put your finger on the scanner", with the
+  scanner arrow at the screen's edge pointing at the real scanner; two-finger
   actions show whose turn it is. **Success is a ceremony:** the title becomes what
   happened ("15 minutes more game time!", "Saved! Your coins are growing."), the
   picture pops in, the true number of coins (up to nine) flies from the header's coin
   tiles around the title and lands on the picture, which reacts (the clock's wedge
-  sweeps in, the bill slides out), the new game time counts up in the sheet, the
+  sweeps in, the bill slides out, the jar takes its coins, the receiver's face pops,
+  the company's plate lights), the new game time counts up in the sheet from the
+  total before to that plus the package (the refreshed bank's own figure wins once it
+  arrives; nothing when a grown-up still has to say yes), the
   household coin sound plays (`school/_ux/coin.mp3` on the media mount, through
   `lib/economy/coinCeremonyAudio`), and the bank refreshes at once so the header's
   balances count to their new values under the sheet. A refusal shows the server's

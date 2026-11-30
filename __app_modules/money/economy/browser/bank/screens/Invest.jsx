@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import { Amount, Empty, ScreenHead, Stepper } from '../components.jsx';
-import { AssetPic, StackPic } from '../pictures.jsx';
+import { AssetPic, GrowShrinkPic, StackPic } from '../pictures.jsx';
 import { IconArrowRight } from '@tabler/icons-react';
 import { amountText, coinWord, currencyName, dayText, wholeCoins } from '../bankFormat.js';
 
@@ -30,16 +30,14 @@ function AssetDetail({ asset, bank, person, confirm }) {
   return (
     <article className="bank-split" data-testid={`asset-${asset.id}`}>
       <div className="bank-split__controls">
-        <div className="bank-asset-head">
-          <AssetPic asset={asset} />
-          <h3 className="bank-card__title">{asset.name}</h3>
-        </div>
+        {/* The picture is on the stage; the head is its name only. */}
+        <h3 className="bank-asset-name">{asset.name}</h3>
         {asset.blurb && <p className="bank-asset-blurb">{asset.blurb}</p>}
         {have > 0 && !asset.stale ? (
-          <>
+          <div className="bank-split__amount">
             <h3 className="bank-card__title">How many {coinWord(bank, asset.currency)}?</h3>
             <Stepper label={`Coins into ${asset.name}`} value={amount} min={1} max={have} onChange={setAmount} />
-          </>
+          </div>
         ) : !asset.stale && <p className="bank-why">You need {coinWord(bank, asset.currency)} to invest.</p>}
       </div>
       <div className="bank-split__picture">
@@ -48,7 +46,7 @@ function AssetDetail({ asset, bank, person, confirm }) {
           <IconArrowRight className="bank-trade__arrow" stroke={2.5} aria-hidden="true" />
           <AssetPic asset={asset} />
         </div>
-        <p className="bank-split__caption">Your <Amount currency={asset.currency} n={amount} name={currencyName(bank, asset.currency)} /> could grow, or shrink.</p>
+        <p className="bank-split__caption"><GrowShrinkPic currency={asset.currency} /> Your <Amount currency={asset.currency} n={amount} name={currencyName(bank, asset.currency)} /> could grow, or shrink.</p>
         {have > 0 && !asset.stale && <Button variant="primary" className="bank-primary" onClick={go}>Invest {amountText(bank, asset.currency, amount)}</Button>}
       </div>
     </article>

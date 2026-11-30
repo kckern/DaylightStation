@@ -4,9 +4,11 @@
  * The faces from `config.people`, when listed, open a bank by tap; coins still
  * only move with a finger on the confirm sheet. The most-seen screen in the
  * bank, so it is a picture first: a fingertip pressing the scanner, pulsing,
- * shaking when the reader does not know the finger.
+ * shaking when the reader does not know the finger. The drawing is not the
+ * scanner: a touch on it makes the arrow to the real one jump (and is logged,
+ * so the count says whether the picture misleads).
  */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
 import { useBankIdentity } from '../identityContext.js';
@@ -59,14 +61,23 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null, sc
   }, [logger, hasReader]);
 
   const state = identity?.unlockState;
+  // A touch on the drawing: "down here", the arrow jumps and grows for a moment.
+  const [poked, setPoked] = useState(0);
+  useEffect(() => { if (!poked) return undefined; const t = setTimeout(() => setPoked(0), 1400); return () => clearTimeout(t); }, [poked]);
+  const poke = () => { logger.info('bank.door.picture-touch', { scannerAt }); setPoked(Date.now()); };
   return (
     <div className={`bank-door is-scanner-${scannerAt}`}>
       <div className="bank-door__coins" aria-hidden="true">
-        {['silver', 'gold', 'gems'].map((c) => <CurrencyIcon key={c} currency={c} size="2.6em" />)}
+        {['silver', 'gold', 'gems'].map((c) => <CurrencyIcon key={c} currency={c} size="5em" />)}
       </div>
-      {(hasReader || people.length === 0) && <FingerPic state={state === 'denied' || state === 'preparing' ? state : null} />}
+      {(hasReader || people.length === 0) && (
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+        <div className="bank-door__pad" onPointerDown={hasReader ? poke : undefined} aria-hidden="true">
+          <FingerPic state={state === 'denied' || state === 'preparing' ? state : null} />
+        </div>
+      )}
       {/* No reader (a grown-up's browser): faces are the way in. */}
-      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Put your finger on the scanner' : 'Tap your face to open your bank'}</h1>
+      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Your bank: put your finger on the scanner' : 'Tap your face to open your bank'}</h1>
       {state === 'denied' && <p className="bank-door__note is-denied" role="status">That finger is not known. Try the finger you set up.</p>}
       {state === 'preparing' && <p className="bank-door__note" role="status">Getting ready…</p>}
       {!identity && <p className="bank-door__note">{people.length ? 'Coins move only with a finger on the garage scanner.' : 'The finger scanner is not connected here.'}</p>}
@@ -81,7 +92,7 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null, sc
           ))}
         </div>
       )}
-      {hasReader && <div className="bank-door__arrow"><ScannerArrow side={scannerAt} /></div>}
+      {hasReader && <div key={poked || 'still'} className={`bank-door__arrow${poked ? ' is-poked' : ''}`}><ScannerArrow side={scannerAt} /></div>}
       {onGrownUp && (
  <Button variant="secondary" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
       )}
