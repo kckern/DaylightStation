@@ -87,6 +87,14 @@ home uses four kinds:
 | Game tiles | 180 dp | 6 | 2 | 5 |
 | Playlist covers | 104 dp | 8 | 3 | 8 |
 
+
+### `SystemShelf`: groups that share rows
+
+Groups of tiles under their headings, in `AdaptiveGrid`'s columns (the Games tab: one group per
+console). A group with at least a row of tiles keeps its own rows; smaller groups come last and
+share rows, packed by the pure `ShelfMath.plan` (per box shape first, then merged where they
+fit; tested on the JVM). The packing runs at every measure. `addGroup(heading, tiles, shape)`,
+`gutter`, `rowGap`, `divider(color)` for the line between groups of a shared row.
 ### `Shelf`: a row that swipes sideways
 
 A title, an optional action at its end ("Show all 8"), and a horizontal row of same-width
