@@ -75,6 +75,8 @@ public class PhoneHomeActivity extends Activity {
     private final Handler timer = new Handler(android.os.Looper.getMainLooper());
     private final Runnable placementTimeout = this::drawPlacement;
     private String addedSeen = "";
+    /** The confirmed placement requests already shown, so each new one is announced once. */
+    private java.util.Set<String> confirmedSeen = new java.util.HashSet<>();
     private final SharedPreferences.OnSharedPreferenceChangeListener placementChanged =
             (prefs, key) -> onPlacementChanged();
     private final ExecutorService artworkWorker = Executors.newFixedThreadPool(3);
@@ -106,6 +108,7 @@ public class PhoneHomeActivity extends Activity {
         placements = new PlacementStore(this);
         swipe = makeSwipe();
         addedSeen = placements.addedSignature();
+        confirmedSeen = placements.addedRequestIds();
         getWindow().setStatusBarColor(t.background);
         getWindow().setNavigationBarColor(t.background);
         // Dark bar icons on the light page; the system's light icons on the dark one.
@@ -2719,7 +2722,12 @@ public class PhoneHomeActivity extends Activity {
     /** A placement finished or was cleared: the item moves between "On your home screen" and "Available". */
     private void onPlacementChanged() {
         String now = placements.addedSignature();
-        boolean newlyAdded = !now.equals(addedSeen);
+        // A new confirmation, even of an item placed before and since taken off Home (its id
+        // is already in the signature, so the signature alone would not change).
+        java.util.Set<String> confirmed = placements.addedRequestIds();
+        boolean newlyConfirmed = !confirmedSeen.containsAll(confirmed);
+        confirmedSeen = confirmed;
+        boolean newlyAdded = !now.equals(addedSeen) || newlyConfirmed;
         if (newlyAdded && tabsShown() && pageHost != null) {
             addedSeen = now;
             rebuildPage();
@@ -2727,8 +2735,7 @@ public class PhoneHomeActivity extends Activity {
             if (tab == HomeSections.GAMES) loadGames();
         }
         // Like any app that pins a shortcut: step aside so the new icon is seen landing on Home.
-        if (newlyAdded && observingPlacement && placements.requests().stream()
-                .anyMatch(r -> !r.playlist && r.status(System.currentTimeMillis()) == LauncherPlacement.Status.ADDED)) {
+        if (newlyConfirmed && observingPlacement) {
             toast("Added to your home screen");
             // Home itself, not whatever task is behind this one (a game left open in RetroArch).
             timer.postDelayed(() -> {

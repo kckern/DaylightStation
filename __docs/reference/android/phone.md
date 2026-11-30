@@ -52,6 +52,10 @@ The row announces **Add to home screen** with its name in TalkBack. **Confirm
 in Android** means Daylight is waiting for the launcher. **Added** means the launcher
 reported success. Check Android Home for the icon. After 10 seconds without a
 callback, **Placement unconfirmed** lets you check your home screen and retry.
+Each confirmed request is announced once ("Added to your home screen", then Home),
+including an item placed before and since taken off Home: the page tells a new
+confirmation by its request (`PlacementStore.addedRequestIds`), not by which items
+were ever added, so placing Goof Troop a second time turns its tile ✓ at once.
 Launchers such as Apex can also offer Daylight in their shortcut chooser. Choose
 a supported service or capture action there when assigning a gesture.
 

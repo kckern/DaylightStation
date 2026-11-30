@@ -95,6 +95,19 @@ final class PlacementStore {
         return String.join(",", ids);
     }
 
+    /**
+     * The placements (not playlists) Android confirmed, by request: a new one is a new placement
+     * even of an item placed before and since taken off Home, which addedSignature cannot tell.
+     */
+    java.util.Set<String> addedRequestIds() {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        long now = System.currentTimeMillis();
+        for (LauncherPlacement request : requests()) {
+            if (!request.playlist && request.status(now) == LauncherPlacement.Status.ADDED) ids.add(request.requestId);
+        }
+        return ids;
+    }
+
     private void migrateStaging() {
         if (prefs.getBoolean(STAGING_MIGRATED, false)) return;
         SharedPreferences.Editor edit = prefs.edit().putBoolean(STAGING_MIGRATED, true);
