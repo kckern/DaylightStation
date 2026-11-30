@@ -334,6 +334,8 @@ describe('two rails: the score gets the screen (tablet 1280x800)',()=>{
    await click(page,'Listen');await page.locator('.piano-exercise-run[data-listening="playing"]').waitFor();
    expect(await rails(page)).toEqual(ready);await shot(page,'rails-5-listening');
    await click(page,'Stop');await page.locator('.piano-exercise-run:not([data-listening])').waitFor();
+   // After a Listen a key arms only once the drill's settle window has passed (2026-11-30).
+   await page.waitForTimeout(600);
    await missedTake(page);
    expect(await rails(page)).toEqual(ready);
    // The way on fits its slot (nothing clipped), and Listen stays beside it.

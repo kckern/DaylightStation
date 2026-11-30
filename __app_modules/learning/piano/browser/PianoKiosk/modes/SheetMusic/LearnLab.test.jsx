@@ -602,6 +602,52 @@ describe('LearnLab', () => {
     expect(log.info).toHaveBeenCalledWith('piano.learn.control', expect.objectContaining({ action: 'listen' }));
   });
 
+  // 2026-11-30: on a free step the first key starts the take, and Listen was then three taps away
+  // (Pause, Start over, Listen; three such chains in the log store in a week).
+  it('a free step keeps Listen beside Pause during a take, and beside Resume while paused: one tap to hear it', () => {
+    const onListen = vi.fn();
+    render(<LearnLab {...base} coachingTask={{ key: 'task' }} onListen={onListen} onOutcome={vi.fn()} />);
+    phase('running');
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    const takeBefore = exercise.props.controlKey;
+    fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
+    expect(onListen).toHaveBeenCalledTimes(1);
+    expect(exercise.props.demonstration).toMatchObject({ playing: true });
+    expect(exercise.props.controlKey).toBe(takeBefore + 1); // a fresh run: the take under way is left
+    expect(log.info).toHaveBeenCalledWith('piano.learn.take-abandoned', expect.objectContaining({ reason: 'listen' }));
+    expect(log.info).toHaveBeenCalledWith('piano.learn.control', expect.objectContaining({ action: 'listen', during: 'take' }));
+    act(() => exercise.props.demonstration.onDone());
+    phase('running');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    phase('paused');
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
+    expect(exercise.props.paused).toBe(false);
+    expect(exercise.props.demonstration).toMatchObject({ playing: true });
+    expect(log.info).toHaveBeenCalledWith('piano.learn.control', expect.objectContaining({ action: 'listen', during: 'paused' }));
+  });
+
+  it('a timed take does not offer Listen mid-take (its count is the take)', () => {
+    render(<LearnLab {...base} rung={{ ...rung, mode: 'cued', tempoPercent: 60 }} onListen={vi.fn()} />);
+    phase('running');
+    expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull();
+    phase('paused');
+    expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull();
+  });
+
+  it('Listen wears the headphones in every state, never the ▶ of Play and Resume', () => {
+    render(<LearnLab {...base} coachingTask={{ key: 'task' }} onListen={vi.fn()} onOutcome={vi.fn()} resultActions={<button type="button">Try again</button>} />);
+    const glyph = () => screen.getByRole('button', { name: 'Listen' }).querySelector('.piano-icon svg')?.outerHTML;
+    const listenGlyph = glyph();
+    expect(listenGlyph).toBeTruthy();
+    phase('done'); // icon-only beside the result's actions
+    expect(glyph()).toBe(listenGlyph);
+    phase('paused');
+    const resume = screen.getByRole('button', { name: 'Resume' }).querySelector('.piano-icon svg')?.outerHTML;
+    expect(glyph()).toBe(listenGlyph);
+    expect(listenGlyph).not.toBe(resume);
+  });
+
   it('the uncoached lab: Back names its passage, the status line its bars, the rail its sets; no Listen', () => {
     render(<LearnLab {...base} />);
     expect(screen.getByRole('button', { name: 'Back to Segment 1' })).toBeInTheDocument();

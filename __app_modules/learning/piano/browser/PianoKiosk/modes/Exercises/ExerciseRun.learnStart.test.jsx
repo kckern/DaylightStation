@@ -394,6 +394,45 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
     expect(events('piano.exercise-countdown-started')).toEqual([expect.objectContaining({ reason: 'arming-key', downbeat: true })]);
   });
 
+  describe('after a Listen ends (2026-11-30)', () => {
+    // Children playing along with the demonstration struck the next key 80-100 ms after it ended, which armed
+    // a count-in they were not ready for; both missed the cue. The drill's settle window applies after Listen too.
+    const listen = (on) => act(() => { current = { ...current, demonstration: on ? { playing: true } : null }; rerender(); });
+    async function listened() {
+      await mount({ armSettleMs: 500 });
+      advance(600); // past the run's own settle window
+      listen(true);
+      strike(64); // playing along: ignored while listening
+      listen(false);
+    }
+
+    it('a key right after Listen ends starts nothing; one after the settle window starts the count', async () => {
+      await listened();
+      advance(80);
+      strike(64);
+      expect(events('piano.exercise-countdown-started')).toHaveLength(0);
+      expect(events('piano.exercise-input-ignored').at(-1)).toMatchObject({ reason: 'listen-settle', ignored: [64], keysReleased: true });
+      advance(500);
+      strike(64);
+      expect(events('piano.exercise-countdown-started')).toEqual([expect.objectContaining({ reason: 'arming-key' })]);
+    });
+
+    it('a key held across the end must be released before a key can start the take', async () => {
+      await mount({ armSettleMs: 500 });
+      advance(600);
+      listen(true);
+      hold([64]);
+      listen(false);
+      advance(700);
+      hold([64, 65]); // a new key, the old one still down
+      expect(events('piano.exercise-countdown-started')).toHaveLength(0);
+      expect(events('piano.exercise-input-ignored').at(-1)).toMatchObject({ reason: 'listen-settle', keysReleased: false });
+      hold([]);
+      strike(64);
+      expect(events('piano.exercise-countdown-started')).toHaveLength(1);
+    });
+  });
+
   it('a key while paused starts nothing; after resume a key starts the count', async () => {
     await mount({ maxCueRestarts: 0 });
     act(() => { current = { ...current, paused: true }; rerender(); });
