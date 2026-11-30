@@ -363,8 +363,9 @@ describe('review station keys', () => {
     payload = { ...three(), job: { kind: 'send-back', status: 'running', cues: ['w2'] } };
     show();
     press('m');
-    // Once on the film card (busyText) and once as the station's message.
-    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(2));
+    // The card shows the run notice (RunLock); the station says why the key did nothing.
+    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(1)); // the station's message
+    expect(document.querySelector('.cf-runlock')).toBeTruthy(); // the card leads with the run notice (2026-11-30)
     expect(calls).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_refused', { rk: '77', rowId: 'cue:w2', to: 'mute', reason: 'run' });
   });
@@ -374,7 +375,8 @@ describe('review station keys', () => {
     // The run puts the cursor on the part being refined (w2); open its list icon.
     fireEvent.click(within(document.querySelector('[data-row-id="cue:w2"]')).getByRole('button', { name: /^Effect:/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Mute/ }));
-    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(1)); // the station's message
+    expect(document.querySelector('.cf-runlock')).toBeTruthy(); // the card leads with the run notice (2026-11-30)
     expect(calls).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_refused', expect.objectContaining({ rowId: 'cue:w2', to: 'mute', reason: 'run' }));
   });
@@ -383,7 +385,8 @@ describe('review station keys', () => {
     show();
     fireEvent.contextMenu(screen.getByRole('button', { name: 'bravo' }), { clientX: 400, clientY: 300 });
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Use household settings/ }));
-    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(1)); // the station's message
+    expect(document.querySelector('.cf-runlock')).toBeTruthy(); // the card leads with the run notice (2026-11-30)
     expect(calls).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_refused', { rk: '77', rowId: 'cue:w2', to: 'profile', reason: 'run' });
   });

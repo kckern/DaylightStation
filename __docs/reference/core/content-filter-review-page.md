@@ -67,6 +67,18 @@ picture (scoped CSS under `.cf-review__player`).
 never moves focus (`.cf-review-page` mousedown), so Space always pauses and outlines nothing; a ring
 shows only for the keyboard (`:focus-visible`). Text fields and menus keep their own focus.
 
+**A run working on the film is shown where it locks (owner, 2026-11-30: a greyed strip with the
+reason in small grey text read as a broken page).** While a run holds the film, the part card leads
+with `RunLock.jsx`: a lock icon, what runs ("Making this film's filter"), how long it has run, the
+phase in plain words with its count and ETA (`runProgress.js`, the film status card's own words), a
+bar, that effects, timing and the card are locked until it finishes and why, and a confirmed **Stop
+the run…**. The timing strip is hatched and says "Locked while the run works", so a run's lock never
+looks like the brief grey of a save in flight. In the library, a film with a run queued or going
+shows it on its poster: a spinner, the phase with its count, a bar, and the elapsed time in its
+tooltip (`RunBadge`; the library's `job` carries `kind`, `startedAt` and each step's status and
+measured count while a run is open). Logged: `content_filter.review.run_lock_shown`,
+`run_lock_stop`, `run_lock_stop_failed`.
+
 **Seek and step keys (owner, 2026-11-30).** `←` `→` seek the film 1 s (Shift: 5 s) and keep the part
 in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
 `Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused

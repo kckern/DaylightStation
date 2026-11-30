@@ -11,6 +11,7 @@ import { groupLabel, timecode } from './ReviewList.jsx';
 import { isSceneRow, plays } from './reviewScope.js';
 import { whyLine } from './whyLine.js';
 import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
+import { RunLock } from './RunLock.jsx';
 import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisuals.jsx';
 import { EffectMenu } from './EffectMenu.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
@@ -56,7 +57,7 @@ const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 /** What the server said (`{ error }` body), not the transport's "HTTP 400: Bad Request - {…}". */
 export const plainError = (err) => (typeof err?.body?.error === 'string' && err.body.error.trim()) || err?.message || 'That did not work.';
 
-export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, wordRulings = {},
+export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, run = null, wordRulings = {},
   position = null, handlers = {}, refineState = null, canUndo = false, status = null, stage = 'review',
   neighbours = [], ports = null, unfiltered = false, onPartMenu = null, filmLevel = null, maxHideSec = null }) {
   const [notice, setNotice] = useState(null);
@@ -295,6 +296,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     // A click must not leave a button focused: Enter would press it again (Enter plays the part).
     <div className="cf-card-part" aria-label="Part under review" data-family={family || 'plays'}
       onMouseDown={(e) => { if (e.target.closest?.('button, [role="slider"]')) e.preventDefault(); }}>
+      {busyText && run ? <RunLock ratingKey={ratingKey} job={run} onChanged={onChanged} /> : null}
       <div className="cf-card-part__identity">
         <Popover opened={Boolean(panel)} onChange={(o) => { if (!o) setPanel(null); }} position="bottom-start" withinPortal width={360} shadow="md" trapFocus>
           <Popover.Target>
@@ -372,7 +374,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={setSpan} onNotice={setNotice} disabled={stripDisabled} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
+          <TimingStrip span={span} saved={[row.in, row.out]} onChange={setSpan} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} applying={pending === 'nudge'} />
         ) : (
@@ -421,7 +423,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         {notice ? <Text size="sm" role="status">{notice}</Text> : null}
         {!notice && refining ? <Text size="xs" c="dimmed">Verdict when the new timing lands.</Text> : null}
         {!notice && !refining && stage === 'refine' && !playing ? <Text size="xs" c="dimmed">Verdicts are given on the Review tab: a verdict resets when its part is refined.</Text> : null}
-        {busyText ? <Text size="xs" c="dimmed">{busyText}</Text> : null}
+        {busyText && !run ? <Text size="sm">{busyText}</Text> : null}
       </div>
     </div>
   );

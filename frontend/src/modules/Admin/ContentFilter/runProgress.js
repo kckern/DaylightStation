@@ -55,6 +55,14 @@ export function measureEta({ progress, now = Date.now() }) {
   return Math.round((elapsed / progress.done) * (progress.total - progress.done));
 }
 
+/** How long a run has gone: "12 min", "1 h 5 min"; null without a start. */
+export function elapsedText(fromIso, now = Date.now()) {
+  const start = Date.parse(fromIso || '');
+  if (!Number.isFinite(start)) return null;
+  const min = Math.max(0, Math.round((now - start) / 60000));
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+}
+
 export function formatEta(seconds) {
   if (seconds == null) return null;
   if (seconds < 60) return 'under a minute';

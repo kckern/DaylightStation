@@ -272,6 +272,20 @@
 .cf-strip.is-disabled .cf-strip__band { background: var(--ds-text-low); }
 .cf-strip.is-disabled .cf-strip__handle { cursor: default; }
 .cf-strip.is-disabled .cf-strip__handle::before { background: var(--ds-text-low); }
+// Locked by a filter run (owner, 2026-11-30: grey alone read as broken): hatched, with the reason on it.
+.cf-strip.is-run-locked { position: relative; }
+.cf-strip.is-run-locked .cf-strip__track { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--ds-border) 6px 8px); }
+.cf-strip__locked { position: absolute; z-index: 4; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 2px 8px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--ds-text-high, var(--ds-text)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-sm); pointer-events: none; }
+// A film processing in the background, on its library poster (owner, 2026-11-30).
+.cf-card__poster-wrap { position: relative; display: block; }
+.cf-card__busy { position: absolute; left: 4px; right: 4px; bottom: 4px; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 6px; padding: 4px 6px; background: var(--ds-surface); border: 1px solid var(--ds-warning); border-radius: var(--admin-radius-sm); }
+.cf-card__busy-text { font-size: 11px; font-weight: 600; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ds-text-high, var(--ds-text)); }
+.cf-card__busy-bar { grid-column: 1 / -1; }
+// The run notice at the top of the part card.
+.cf-runlock { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin-bottom: var(--ds-space-sm); border: 1px solid var(--ds-warning); border-left-width: 4px; border-radius: var(--admin-radius-sm); background: var(--ds-surface); }
+.cf-runlock__head { display: flex; align-items: center; gap: 6px; }
+.cf-runlock__icon { color: var(--ds-warning); flex: 0 0 auto; }
+.cf-runlock__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 // A timing save in flight: grey like a locked strip, but the handles stay live (owner, 2026-11-30).
 .cf-strip.is-saving .cf-strip__band { background: var(--ds-text-low); }
 .cf-strip.is-saving .cf-strip__handle::before { background: var(--ds-text-low); }

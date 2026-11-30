@@ -155,6 +155,18 @@ describe('ContentFilterLibrary', () => {
       expect(active.films.find((f) => f.ratingKey === '2')).toMatchObject({ match: 'unmatched', job: { status: 'running' } });
       expect(active.meta.deferred.unmatched).toBe(0);
     });
+    it('a film with a run in progress carries what its card shows: kind, start, steps and the measured count (2026-11-30)', async () => {
+      const { jobs, lib } = withPlex(plexWith(['1', '9']));
+      jobs.record.mockImplementation(async (rk) => (rk === '1' ? { runs: [{ status: 'running', step: 'refine', kind: 'make', steps: [
+        { name: 'preflight', status: 'done', startedAt: '2026-11-30T18:49:30Z', log: ['x'] },
+        { name: 'refine', status: 'running', startedAt: '2026-11-30T18:49:41Z', progress: { phase: 'measure', done: 5, total: 22, firstAt: '2026-11-30T19:40:00Z', recent: [{ cue: 'a' }] } },
+      ] }] } : null));
+      const film = (await lib.list({})).films.find((f) => f.ratingKey === '1');
+      expect(film.job).toEqual({ status: 'running', step: 'refine', error: null, kind: 'make', startedAt: '2026-11-30T18:49:30Z', steps: [
+        { name: 'preflight', status: 'done' },
+        { name: 'refine', status: 'running', progress: { phase: 'measure', done: 5, total: 22, firstAt: '2026-11-30T19:40:00Z' } },
+      ] });
+    });
     it("view 'active' leaves out untouched rough films and films not matched to Plex, counting them", async () => {
       const plex = plexWith(['1', '9']);
       const { repo, lib } = withPlex(plex);

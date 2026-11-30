@@ -230,7 +230,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
               {keyBar}
             </>
           ) : row ? (
-            <RowEditor key={row.id} ratingKey={ratingKey} row={row} onChanged={reload} busyText={busyText}
+            <RowEditor key={row.id} ratingKey={ratingKey} row={row} onChanged={reload} busyText={busyText} run={running ? data.job : null}
               maxHideSec={data.maxHideSec ?? null} wordRulings={data.wordRulings || {}} handlers={cardHandlers} canUndo={station.canUndo} stage={stage}
               position={index >= 0 ? { index, total: station.scoped.length } : null}
               refineState={refining[row.id] ? { state: refining[row.id] } : null}

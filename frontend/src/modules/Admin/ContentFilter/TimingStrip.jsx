@@ -82,7 +82,7 @@ const GRAB_PX = 12;
  * `onPartMenu(row, { x, y })`: a right-click on a band opens that part's menu (PartMenu.jsx); the
  * part in hand's band passes `row`, a neighbour's its own `row`.
  */
-export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, saving = false, minGap = MIN_GAP, neighbours = [], onNeighbourChange = () => {},
+export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, neighbours = [], onNeighbourChange = () => {},
   row = null, onPartMenu = null, applying = false, onDragging = () => {} }) {
   const [win, setWin] = useState(() => windowFor(saved));
   const [dragging, setDragging] = useState(null);
@@ -279,7 +279,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const changed = span[0] !== saved[0] || span[1] !== saved[1];
   const band = (a, b) => ({ left: pct(Math.max(a, win[0])), right: `${100 - parseFloat(pct(Math.min(b, win[1])))}%` });
   return (
-    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${dragging ? ' is-dragging' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
+    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${disabled && lockedText ? ' is-run-locked' : ''}${dragging ? ' is-dragging' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
+      {disabled && lockedText ? <span className="cf-strip__locked" role="note">{lockedText}</span> : null}
       <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here"
         onPointerDown={grab} onPointerMove={trackMove} onPointerUp={trackUp} onPointerCancel={trackUp} onContextMenu={partMenu}>
         {ticks.map((t) => (

@@ -34,6 +34,22 @@ export const STALE_MAX_MS = 60 * 60 * 1000;
 // A Plex failure is remembered briefly: a blip must not hide linkage for a whole TTL.
 const FAILED_LIVE_TTL_MS = 30 * 1000;
 
+/**
+ * What a library card needs to show a run in progress (owner, 2026-11-30: a film processing in the
+ * background shows a spinner and its progress): kind, when it started, and each step's status with
+ * the refine step's measured count. Only for a queued or running run; a settled one needs none.
+ */
+function runShape(run) {
+  if (run.status !== 'queued' && run.status !== 'running') return {};
+  const steps = (run.steps || []).map((st) => {
+    const p = st.progress;
+    return { name: st.name, status: st.status,
+      ...(p ? { progress: { phase: p.phase ?? null, done: p.done ?? 0, total: p.total ?? 0, firstAt: p.firstAt ?? null } } : {}) };
+  });
+  const startedAt = run.startedAt ?? (run.steps || []).find((st) => st.startedAt)?.startedAt ?? null;
+  return { kind: run.kind ?? null, ...(run.stage ? { stage: run.stage } : {}), startedAt, steps };
+}
+
 export class ContentFilterLibrary {
   #repo; #jobs; #digestOf; #now; #plex; #live = null; #liveAt = null; #liveGoodAt = null; #liveP = null; #gen = 0; #index = null; #workAt = new Map(); #indexAt = 0; #facts = new Map();
 
@@ -147,7 +163,7 @@ export class ContentFilterLibrary {
         audit: audit ? { ok: audit.ok, fresh: refined ? audit.digest === (await this.#digestOf(rk)) : false } : null,
         certificationLevel: refined?.certification?.level ?? 'none', job: run,
       }),
-      job: run ? { status: run.status, step: run.step ?? null, error: failedStep?.error ?? null } : null,
+      job: run ? { status: run.status, step: run.step ?? null, error: failedStep?.error ?? null, ...runShape(run) } : null,
       reviewed: counts ? { n: counts.reviewed, m: counts.total } : null,
       rail,
       // The exported EDL's VidAngel facts, for the Plex match (not shown as such).
