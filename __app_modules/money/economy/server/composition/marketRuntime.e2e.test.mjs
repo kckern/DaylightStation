@@ -176,6 +176,14 @@ describe('market composition end to end', () => {
     expect(rt.jobs.integrity()).toEqual([]);
   });
 
+  it('the bank history names a payout by its earn rule label once the rules are bound', async () => {
+    rt.bindAdmin({ earnRules: { describe: async () => ({ ruleset: { rules: [{ id: 'rings', label: 'Closed your rings' }] } }) } });
+    await rt.ledger.post({ type: 'payout', ref: `legacy:${Math.random()}`, authorizedBy: { kind: 'system', job: 'e2e' }, meta: { legacy: { action: 'payout:rings' } },
+      lines: [{ account: houseId('mint', 'silver'), delta: -2 }, { account: walletId('k1', 'silver'), delta: 2, tranche: 'earned' }] });
+    const { history } = (await http.get('/m/people/k1/bank').expect(200)).body;
+    expect(history[0]).toMatchObject({ what: 'Closed your rings', text: '+2 silver · Closed your rings' });
+  });
+
   it('split billing shares a sitting equally', async () => {
     rt.stop();
     MARKET.multiplayer = { billing: 'split' };

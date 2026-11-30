@@ -183,6 +183,8 @@
   border-radius: 20px;
   background: var(--bank-surface);
   &--wide { grid-column: 1 / -1; }
+  // Cards start their children at the left; a bar or a list still spans the card.
+  > .bank-progress, > .bank-list, > ul { align-self: stretch; }
   &__title { margin: 0; font-size: 1.6rem; }
   &__label { margin: 0; font-size: 1.15rem; color: var(--bank-mid); }
 }

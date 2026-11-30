@@ -82,10 +82,12 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
   const money = new MoneyService({ ledger, market, facts, printer, people, events, logger: log });
   const savings = new SavingsService({ ledger, market, facts, events, logger: log });
   const intents = new IntentService({ ledger, market, money, savings, people, events, logger: log });
-  // History names a payout by its earn rule's label. The rules bind late (`bind({ earnRules })`),
-  // so this reads them per call and is empty until then.
+  // History names a payout by its earn rule's label. The rules arrive late
+  // (`bindAdmin({ earnRules })`), so this reads them per call and is empty until then.
+  // Its own slot: the admin's `late` is local to createAdmin.
+  let earnRulesPort = null;
   const ruleLabels = async () => {
-    const d = late.earnRules ? await late.earnRules.describe() : null;
+    const d = earnRulesPort ? await earnRulesPort.describe() : null;
     return Object.fromEntries((d?.ruleset?.rules ?? []).filter((r) => r?.id && r.label).map((r) => [r.id, r.label]));
   };
   const bank = new BankReadModel({ ledger, market, money, savings, intents, people, calendar, ruleLabels });
@@ -132,6 +134,7 @@ export function createMarketRuntime({ configService, logger = console, eventBus 
      * config for the rollout checklist.
      */
     bindAdmin(ports = {}) {
+      if (ports.earnRules?.describe) earnRulesPort = ports.earnRules;
       try { admin.bind(ports); } catch (error) {
         log.error?.('economy.admin.bind-failed', { error: error.message, ports: Object.keys(ports) });
       }
