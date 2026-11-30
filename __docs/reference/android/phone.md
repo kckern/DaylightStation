@@ -3600,7 +3600,10 @@ says the picture is provisional (`ShareUpgrade`, pure; drawn by `NowPlayingActiv
 - **Mirroring a screen.** The mark is exactly what the screen shows: its session's
   `currentItem.share.upgrade = { progress: 0..1 | null }`, present while the screen shows its
   provisional frame (absent: no mark, an older screen too). Nothing is polled for it. It clears when
-  the screen drops `upgrade` (its swap, or a fetch given up), or the item changes.
+  the screen drops `upgrade` (its swap, or a fetch given up), or the item changes. The screen player
+  carries it in the item's extras and, because Media3 compares metadata without extras, also as the
+  metadata `station` (`ScreenPlayer.upgradeStamp`: `hd:<percent>`, none without an upgrade), so the drop
+  reaches Now playing; before that the mark stayed on after the screen's swap (seen 2026-11-30).
 - **On this phone.** The job is asked every 3 s (`share-status`, the same `/share/jobs/<job>`) while
   it could show. The picture is inset (`UpgradeInset`): scaled to 88% (6% of the width each side) on
   black, lifted so most of the freed height is under the picture, where the mark sits. When the job

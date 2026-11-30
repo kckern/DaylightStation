@@ -378,6 +378,10 @@ final class ScreenPlayer extends SimpleBasePlayer {
                     extras.putBoolean(ShareRef.EXTRA_UPGRADE, true);
                     extras.putFloat(ShareRef.EXTRA_UPGRADE_PROGRESS, e.share.upgradeProgress);
                 }
+                // Media3 compares metadata without its extras, so an item whose only change is the upgrade (the screen's
+                // swap dropping it, or its progress) would reach no controller and the mark would stay. The same state in
+                // a compared field nothing draws makes it a change.
+                meta.setStation(upgradeStamp(e.share));
             }
             meta.setExtras(extras);
         }
@@ -389,6 +393,12 @@ final class ScreenPlayer extends SimpleBasePlayer {
                 .setDurationUs(e.durationMs > 0 ? e.durationMs * 1000 : C.TIME_UNSET)
                 .setIsSeekable(e.durationMs > 0)
                 .build();
+    }
+
+    /** A share's upgrade as a compared metadata value: null with none, else its whole percent (or "?" when unknown). Pure. */
+    static String upgradeStamp(ShareRef share) {
+        if (share == null || !share.upgrade) return null;
+        return "hd:" + (share.upgradeProgress < 0 ? "?" : String.valueOf(Math.round(share.upgradeProgress * 100)));
     }
 
     /** The screen's position carried forward while it plays; capped at the item's length. */
@@ -458,9 +468,15 @@ final class ScreenPlayer extends SimpleBasePlayer {
     @Override protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
         // Next and previous: the new item is shown at once ("Starting <title>…") until the screen reports it.
         int cur = snap.current;
-        if (seekCommand == COMMAND_SEEK_TO_NEXT || seekCommand == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) askItem(cur + 1);
-        else if (seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM || (seekCommand == COMMAND_SEEK_TO_PREVIOUS && mediaItemIndex != cur)) askItem(cur - 1);
-        else if (seekCommand == COMMAND_SEEK_TO_MEDIA_ITEM && mediaItemIndex != cur) askItem(mediaItemIndex);
+        int asked = -1;
+        if (seekCommand == COMMAND_SEEK_TO_NEXT || seekCommand == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) asked = cur + 1;
+        else if (seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM || (seekCommand == COMMAND_SEEK_TO_PREVIOUS && mediaItemIndex != cur)) asked = cur - 1;
+        else if (seekCommand == COMMAND_SEEK_TO_MEDIA_ITEM && mediaItemIndex != cur) asked = mediaItemIndex;
+        if (asked >= 0) {
+            askItem(asked);
+            // The new item is shown from its start, not at the old item's place against the new length.
+            pendingSeek.begin(0, SystemClock.elapsedRealtime());
+        }
         // A seek within the item: the bar stays at the target until the screen has really moved there.
         if ((seekCommand == COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM || (seekCommand == COMMAND_SEEK_TO_MEDIA_ITEM && mediaItemIndex == getCurrentMediaItemIndex()))
                 && positionMs >= 0) {
