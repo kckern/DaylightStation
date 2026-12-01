@@ -184,7 +184,9 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
     ├── mpv.log             # mpv stderr
     ├── avrcp.log           # AVRCP dispatcher events
     ├── playback.lock       # per-slot flock guard for start_playback
-    └── armed.json          # set by scheduled fire / /api/play — drives is_armed_for_play
+    ├── armed.json          # set by scheduled fire / /api/play — drives is_armed_for_play
+    ├── .cast_reconnect.lock/ # one cast reconnect ladder or drop hold per slot (holds its pid)
+    └── cast.log            # output of that ladder / hold
 ```
 
 ---
@@ -220,15 +222,42 @@ devices:
     ha_entity_id: switch.1_bedroom_main_lights
     cast_volume: 30                      # start volume for a cast that names no --volume (else volume.default)
     cast_max_min: 120                    # a cast that names no --duration ends after this many minutes (else 120)
+    cast_reconnect_sec: 60               # a cast whose speaker drops is held open this many seconds for it (else 60)
 ```
 
 Notes:
 - `queue` accepts a bare Plex ratingKey, a `plex:<id>` prefix, or a full URL. The bare form is expanded to `https://daylightlocal.{env.domain}/api/v1/queue/plex/<id>`.
 - `class: public` gates playback on a separate "public class enabled" toggle and turns on the linked HA entity when audio is firing.
-- A cast (`cmd play`) to a `class: public` slot first reads its `ha_entity_id` through DaylightStation. If the light is off, the hub turns it on and records `lit_by_play: true` in the slot's `.armed.json`; when the session ends (`end_session`: stop, Bluetooth drop, auto-stop) the hub turns it off again. A hand-back (`cmd disconnect`) leaves it on, because the light powers the speaker the phone is taking back (`cast.light_kept`). A light that was already on is left on, before and after. If the state cannot be read, the hub still turns the light on for a disconnected speaker but does not claim it, so the end of the cast leaves it alone. Each decision is logged as `cast.light` (and `cast.light_restored` at the end).
+- A cast (`cmd play`) to a `class: public` slot first reads its `ha_entity_id` through DaylightStation. If the light is off, the hub turns it on and records `lit_by_play: true` in the slot's `.armed.json`; when the session ends (`end_session`: stop, a Bluetooth drop the speaker did not come back from, auto-stop) the hub turns it off again. A hand-back (`cmd disconnect`) leaves it on, because the light powers the speaker the phone is taking back (`cast.light_kept`). A light that was already on is left on, before and after. If the state cannot be read, the hub still turns the light on for a disconnected speaker but does not claim it, so the end of the cast leaves it alone. Each decision is logged as `cast.light` (and `cast.light_restored` at the end).
 - A cast to a `class: public` slot ends when its override expires (`cast_max_min`, or the play's `--duration`): the self-check stops mpv, disarms, and restores the light (`cast.expired`), instead of the looping playlist running until Bluetooth drops. A private slot's expired override only disarms.
+- A cast to a `class: public` slot whose speaker does not connect, or drops mid-cast, goes through the cast reconnect ladder below.
 - `daylight_station` (top level) points the hub at DaylightStation for Home Assistant: `base_url` (required), `ha_call_path` (optional, default `/api/v1/home-automation/ha/call`), `ha_state_path` (optional, default `/api/v1/home-automation/ha/state`; the hub GETs `<ha_state_path>/<entity_id>`), `request_timeout_sec` (optional, default 10).
 - A slot can have zero `schedules` (always-on with the fallback `queue`) or any number; the daemon iterates them in order on each refresh and uses the first window currently active.
+
+### Cast reconnect ladder
+
+A public speaker that will not connect after a play, or that drops while a cast is playing, is chased in a fixed order and then given up on. It runs in the background, one per slot (a lock in `slots/<N>/.cast_reconnect.lock`, output in `slots/<N>/cast.log`); a second play while it runs does not start another. It stops the moment the slot is disarmed (someone pressed stop, or the cast expired) or the speaker connects.
+
+**After a play, when the speaker is not connected:**
+
+1. **Page.** The link keeper already pages an armed public slot; the hub also sends one Connect. Wait up to 20 s.
+2. **Power-cycle.** Light off, 4 s, on, 15 s to boot, then wait up to 20 s.
+3. **Re-pair.** Remove the bond on the speaker's controller, power-cycle it (the 10-SYNC has no pairing button; it only enters pairing mode when it boots with no bond to go back to), then scan, pair, trust and connect on that same controller in one `bluetoothctl` session. The link keeper is held off the slot meanwhile. Wait up to 30 s.
+4. **Give up.** Alert `cast_connect_fail` ("<label>: did not connect after page, power-cycle and re-pair") and end the session, which puts a light the cast switched on back off.
+
+**When a playing cast drops** (the slot is armed and has played), mpv is killed at once as for any drop, but the session is not ended:
+
+- If the light now reads off, someone switched it off at the wall: the session ends and the light is left off (`cast.ended reason=light_off`).
+- Otherwise the cast is held for `cast_reconnect_sec` (default 60) while the speaker is paged. If it comes back, the daemon's usual connect handler restarts the armed queue at the track and position the watchdog last saved (`state.json`, every 5 s; a reconnect within two minutes reuses the cached playlist).
+- If not, one power-cycle and 20 s more. Still nothing: the session ends, light restored (`cast.ended reason=no_reconnect`). A drop never re-pairs.
+
+A private slot, or a public slot whose cast never played, ends its session on a drop exactly as before.
+
+**The light rule.** A power-cycle (and so a re-pair) happens only when the cast switched the light on (`lit_by_play`) or the light reads off now; a light that reads off is claimed first, so the end of the cast switches it off again. A light someone had on before the cast is never switched off, so that speaker is only paged. A light that cannot be read is not touched. If stop is pressed while the light is off mid-cycle, it is not switched back on.
+
+**Limits.** At most one power-cycle and one re-pair per cast, counted in `.armed.json` (`cast_power_cycles`, `cast_repairs`), so a drop after a ladder has already power-cycled only pages. The re-pair's own power-cycle is part of the re-pair. If a re-pair does not take, the speaker is left unbonded; the link keeper reports it as not paired and Fix pairs it again.
+
+**Logs.** Each step is `cast.reconnect step=page|power_cycle|repair result=ok|fail|skipped took_sec=<n>`; a hold is `cast.hold`, a stop mid-ladder `cast.reconnect_stopped`, the end `cast.ended reason=no_connect|light_off|no_reconnect`. Tests: `tests/test_cast_reconnect.sh`.
 
 ### Wind-down sessions
 
