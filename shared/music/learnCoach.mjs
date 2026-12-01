@@ -256,8 +256,8 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
   const joinSegments = joins.map((join) => {
     const range = { start: join.inMeasure, end: join.outMeasure };
     const parts = join.playableParts;
-    // A join of two passages is a pair; every other join (the whole piece included) is wide.
-    const joinKind = (join.members ?? []).every((id) => !String(id).startsWith('join:')) ? 'pair' : 'wide';
+    // A join of two passages is a pair; every other join, and the final one always, is wide.
+    const joinKind = join.final ? 'wide' : (join.memberPassages?.length === 2 ? 'pair' : 'wide');
     const joinBar = policy.silver[joinKind];
     const specs = [
       ...(parts.length > 1 ? parts.map((part) => ({ skill: part === 'rh' ? 'right' : part === 'lh' ? 'left' : `notes-${part}`,
@@ -359,8 +359,11 @@ export function silverBarProgress(task, state, dayKey = null) {
   const allowance = task.allowance ?? null;
   const kind = task.unitKind ?? 'wide';
   const clean = saved.clean ?? 0; const allowed = saved.allowed ?? 0; const need = task.required ?? 1;
+  const allowanceOpen = Boolean(allowance) && fails >= allowance.after;
+  // An allowance take counts only while it moves the unit toward met: one of a passage's checks must be fully clean.
+  const room = kind === 'pair' ? allowed < need : allowed < need - 1;
   return { unit, kind, bar: task.criteria?.cleanliness ?? 1, completeness: task.criteria?.completeness ?? 1, need, clean, allowed, fails,
-    allowance, allowanceOpen: Boolean(allowance) && fails >= allowance.after, allowanceBar: allowance?.cleanliness ?? null,
+    allowance, allowanceOpen, allowanceUsable: allowanceOpen && room, allowanceBar: allowance?.cleanliness ?? null,
     met: silverBarCounts(kind, need, clean, allowed) };
 }
 // Passage and wide units need a fully clean check among their passes; a pair may be met by the allowance alone.
@@ -375,16 +378,18 @@ export function silverBarTake(progress, result) {
   const completeness = result?.criteria?.completeness; const cleanliness = result?.criteria?.cleanliness;
   const complete = Number.isFinite(completeness) && completeness >= progress.completeness - BAR_EPSILON;
   const reached = complete && Number.isFinite(cleanliness) && cleanliness >= progress.bar - BAR_EPSILON;
-  const allowedNow = complete && progress.allowanceOpen && Number.isFinite(cleanliness) && cleanliness >= progress.allowanceBar - BAR_EPSILON;
-  const counted = reached ? 'clean' : allowedNow ? 'allowed' : null;
+  const inAllowance = complete && progress.allowanceOpen && Number.isFinite(cleanliness) && cleanliness >= progress.allowanceBar - BAR_EPSILON;
+  const counted = reached ? 'clean' : inAllowance && progress.allowanceUsable ? 'allowed' : null;
+  // Close, but the allowance cannot help any more: neither a count nor a failed check, and the next one must be clean.
+  const close = !counted && inAllowance;
   const clean = progress.clean + (counted === 'clean' ? 1 : 0); const allowed = progress.allowed + (counted === 'allowed' ? 1 : 0);
-  return { cleanliness: Number.isFinite(cleanliness) ? cleanliness : null, counted, clean, allowed,
+  return { cleanliness: Number.isFinite(cleanliness) ? cleanliness : null, counted, close, clean, allowed,
     met: silverBarCounts(progress.kind, progress.need, clean, allowed), allowanceOpen: progress.allowanceOpen };
 }
 
 function ready(state, task) {
   if (state.achievements[task.key]) return true;
-  if (task.assist === 'none' && task.unitKind) return silverBarMet(state, task);
+  if (task.assist === 'none' && task.unitKind && !task.review) return silverBarMet(state, task);
   if (task.required != null) {
     const count = state.counts[task.key];
     return (task.consecutive ? count?.streak : count?.passes) >= task.required;
@@ -505,13 +510,13 @@ function segmentProjection(plan, state, legacy, segment, dayKey = null) {
   // Silver earned by a check under an older (looser) bar keeps its coin, but Gold waits until the unit's bar is met.
   const barTask = segment.tasks.find((task) => task.assist === 'none' && task.unitKind);
   const bar = barTask ? silverBarProgress(barTask, state, dayKey) : null;
-  const gated = Boolean(bar && silverEarned && !gold && !bar.met);
+  const gated = Boolean(bar && silverEarned && !gold && !bar.met && segment.tasks.some((task) => task.track === 'gold'));
   const skills = segment.tasks.map((task) => {
     const inherited = legacyReady(legacy, segment, task);
     const certified = Boolean(silver) && task.track === 'silver';
     if (task === barTask) {
       // While the allowance is open the take is judged at its (lower) threshold, so the kiosk's verdict agrees with the count.
-      const criteria = bar.allowanceOpen ? { ...task.criteria, cleanliness: Math.min(bar.bar, bar.allowanceBar) } : task.criteria;
+      const criteria = bar.allowanceUsable ? { ...task.criteria, cleanliness: Math.min(bar.bar, bar.allowanceBar) } : task.criteria;
       if (gated) return { ...task, criteria, ready: false, provenance: null, successes: state.counts[task.key]?.passes ?? 0, reason: 'silver-bar', label: silverBarWords(bar.kind) };
       return { ...task, criteria, ready: (mastered && !segment.authoredLadder) || certified || ready(state, task) || inherited,
         provenance: state.achievements[task.key]?.provenance ?? (inherited ? 'legacy' : mastered || certified ? 'demonstrated' : null),
@@ -532,6 +537,12 @@ function segmentProjection(plan, state, legacy, segment, dayKey = null) {
 const goldLineage = (task) => { for (let cur = task; cur; cur = cur.parent) if (isGoldWork(cur)) return true; return false; };
 /** The task or any ancestor is the no-beat step: practice at any depth, it proves nothing. */
 const noBeatLineage = (task) => { for (let cur = task; cur; cur = cur.parent) if (cur.reason === 'no-beat') return true; return false; };
+
+/** A unit waiting on its Silver bar is never walled on a check: two checks missed in a row today offer "come back later". */
+function checksMissedTwiceToday(state, segment, dayKey) {
+  const recent = state.evidence.filter((item) => item.task.passageId === segment.id && item.task.assist === 'none' && !item.task.review).slice(-2);
+  return Boolean(dayKey) && recent.length === 2 && recent.every((item) => item.dayKey === dayKey && !item.passedCredits.includes(item.task.key));
+}
 
 function missedTwice(state, segment) {
   // No-beat takes are Gold practice, not Silver misses: leave them out so they never offer "come back later".
@@ -656,13 +667,15 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
     // Units whose Silver was earned under an older bar and whose Gold waits: the first one's Silver check, in lap order.
+    // Units whose Silver was earned under an older bar and whose Gold waits: the first one's Silver check, in lap order.
     silverBarNext: ((gatedUnit) => (gatedUnit ? gatedUnit.skills.find((task) => task.assist === 'none') ?? null : null))(
       [...passages, ...joinLap].find((segment) => segment.silverGated)),
     certifications: by((segment) => segment.certification),
     afterSetAside: by((segment) => open.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id
       ?? (lap === 'gold' ? goldOpen.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id : null) ?? null),
     rhythmSkipped: by((segment) => Boolean(current.skippedRhythm?.[segment.id])),
-    canSetAside: by((segment) => !setAsideToday(segment.id) && ((!segment.certification.silver && missedTwice(current, segment)) || regressedTwiceToday(segment))),
+    canSetAside: by((segment) => !setAsideToday(segment.id) && ((!segment.certification.silver && missedTwice(current, segment)) || regressedTwiceToday(segment)
+      || (segment.silverGated && checksMissedTwiceToday(current, segment, dayKey)))),
     piece: { total: passages.length,
       silver: passages.filter((segment) => segment.certification.silver).length,
       gold: passages.filter((segment) => segment.certification.gold).length,
@@ -773,7 +786,7 @@ function noBeat(plan, task, result, { evidence = [], dayKey = null } = {}) {
     && item.passedCredits.includes(item.task.key))) return null;
   if (task.mode !== 'cued' || task.rhythm || task.reason === 'no-beat' || (task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
   if (!((result.criteria?.completeness ?? 1) < NO_BEAT_COMPLETENESS)) return null;
-  return makeCoachTask(plan, { ...task, skill: 'no-beat', mode: 'free', tempoPercent: null, stepTempoPercent: null,
+  return makeCoachTask(plan, { ...task, ...unbarred(plan, task), skill: 'no-beat', mode: 'free', tempoPercent: null, stepTempoPercent: null,
     criteria: { completeness: task.criteria.completeness, cleanliness: task.criteria.cleanliness },
     required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null, mastery: false, completes: false,
     label: 'Without the beat', parent: task, depth: (task.depth ?? 0) + 1, reason: 'no-beat' });
@@ -795,6 +808,9 @@ function findTheNotes(plan, task, result) {
     required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null,
     label: 'Find the notes', parent: task, depth: Math.min(MAX_DRILL_DEPTH, (task.depth ?? 0) + 1), reason: 'find-notes', mastery: false, completes: false });
 }
+
+/** A drill is practice of the notes, never the unit's Silver bar: it takes the note steps' criteria and sheds the check's unit kind. */
+const unbarred = (plan, task) => (task.unitKind || task.allowance ? { criteria: { ...plan.criteria }, unitKind: undefined, allowance: undefined } : {});
 
 function smallerStep(plan, task, result) {
   if ((task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
@@ -859,12 +875,12 @@ function smallerStep(plan, task, result) {
   } else return null;
   if (joinDrill?.stepDown) {
     const half = plan.segments.find((segment) => segment.id === joinDrill.stepDown);
-    return makeCoachTask(plan, { ...task, range, parts, required: null, assist: null, stallSeconds: null, legacyRequired: null,
+    return makeCoachTask(plan, { ...task, ...unbarred(plan, task), range, parts, required: null, assist: null, stallSeconds: null, legacyRequired: null,
       label: `Play bars ${half.inMeasure + 1}–${half.outMeasure + 1}`, parent: task, depth: (task.depth ?? 0) + 1,
       reason: 'smaller-join', stepDown: half.id, mastery: false, completes: false });
   }
   const reason = joinDrill ? joinDrill.reason : timingOnly && tempoPercent !== task.tempoPercent ? 'slower-beat' : sameRange(range, task.range) ? 'one-hand' : 'focus-bars';
-  return makeCoachTask(plan, { ...task, range, parts, tempoPercent, required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null,
+  return makeCoachTask(plan, { ...task, ...unbarred(plan, task), range, parts, tempoPercent, required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null,
     label: reason === 'slower-beat' ? 'Try a little slower' : reason === 'one-hand' ? 'Practice one hand' : reason === 'seam' ? 'Practice the join' : 'Practice these bars',
     parent: task, depth: (task.depth ?? 0) + 1, reason, mastery: false, completes: false });
 }
@@ -984,7 +1000,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (checkTask) {
     const taken = silverBarTake(silverBarProgress(checkTask, current, dayKey), result);
     if (taken.counted) next.silverBar = { ...current.silverBar, [checkTask.passageId]: { clean: taken.clean, allowed: taken.allowed, lastDay: dayKey ?? null } };
-    else if (dayKey) {
+    else if (dayKey && !taken.close) {
       const prior = current.silverFails?.[checkTask.passageId];
       next.silverFails = { ...current.silverFails, [checkTask.passageId]: { dayKey, count: (prior?.dayKey === dayKey ? prior.count : 0) + 1 } };
     }
@@ -1036,7 +1052,10 @@ export function coachFeedback(result, task, { barLabel = defaultBarLabel, bar = 
     // `bar` is the unit's Silver bar before this take (`silverBarProgress`): a pass is a take the bar counts, and one
     // check of several says so instead of promising Silver.
     const taken = bar ? silverBarTake(bar, result) : null;
+    if (taken?.close) return { title: 'Close: now one with no wrong notes', detail: 'The next one has to be clean.', reason: 'silver-close' };
     if (taken?.counted) {
+      // A unit whose Silver was earned under an older bar opens Gold here: the coin is already its own.
+      if (taken.met && bar.gated) return { title: 'Gold is open', detail: `You played ${bars} with no wrong notes.`, reason: 'gold-open' };
       if (taken.met) return { title: 'Silver!', detail: taken.counted === 'allowed' ? `Close enough: that one counts. You can play ${bars} on your own.` : `You can play ${bars} on your own.`, reason: 'silver' };
       return taken.counted === 'allowed'
         ? { title: 'Close enough: that one counts', detail: 'Play it once more with no wrong notes.', reason: 'silver-allowed' }

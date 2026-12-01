@@ -786,13 +786,19 @@ permissive, and an allowance keeps anyone from being walled in. The check's bar 
 | Unit | Bar | Checks needed | Allowance |
 |---|---|---|---|
 | `passage` (one passage; Bronze. A one-passage piece's passage too) | 1.0, zero wrong keys | 2 passing checks, not necessarily in a row, across takes and days | After 5 *failed* checks of that unit in one household day, a check at 0.95 or better counts as **one** of the two. At least one of the two must be fully clean. |
-| `pair` (a join whose members are both passages) | 1.0 | 1 | After 5 failed checks in one day, a check at 0.95 or better counts. |
-| `wide` (every other join, the whole piece included) | 0.9 | 1 | None. |
+| `pair` (a non-final join of exactly two passages) | 1.0 | 1 | After 5 failed checks in one day, a check at 0.95 or better counts. |
+| `wide` (every other join, and the final join always, even over two passages) | 0.9 | 1 | None. |
 
 The progress is additive saved state, never the capped evidence: `state.silverBar[unit] = { clean, allowed,
 lastDay }` and `state.silverFails[unit] = { dayKey, count }` (failed checks per household day, reset on a new
 day). While the allowance is open the check is judged at the lower threshold, so the verdict the kiosk shows
-agrees with the count; the take is still counted `clean` only if it reached the bar. The result card says
+agrees with the count; the take is still counted `clean` only if it reached the bar. An allowance take counts
+only while it moves the unit toward met (a passage must still end with a clean check, so its second allowance
+take cannot count): that take is "Close: now one with no wrong notes", neither a pass nor a failed check, and the
+verdict threshold goes back to the bar. The kiosk sends the check with the threshold it is judged at; the server
+counts against the plan's own bar, so the two differ only in recovery and streak bookkeeping, never in the count.
+Recovery drills of a failed check take the note steps' criteria and shed the unit's bar; every failed check
+still counts toward `silverFails` however many drills lie between. The result card says
 "That one counts" for one check of several and "Close enough: that one counts" for an allowance take. The
 drilling between checks is the free note steps; a failed free take shows its trouble-spot badges (see
 Trouble-spot badges). Logged as `piano.learn.silver-bar` `{ unit, kind, cleanliness, counted, clean, allowed,
@@ -802,8 +808,11 @@ certificates are kept.
 **Certificates earned under an older bar** keep their coin, but Gold on that unit (and the Gold lap's next
 unit) does not open until the unit's bar is met. The coach then recommends the unit's Silver check with
 `reason: 'silver-bar'` (`projection.silverBarNext`), worded "Play it with no wrong notes to open Gold" for a
-passage or pair and "Play it once more to open Gold" for a wide join. Units with no check of their own (Gold
-or legacy certificates) are not gated.
+passage or pair and "Play it once more to open Gold" for a wide join. Only units that have Gold are gated (the
+final join has none), and units with no check of their own (Gold or legacy certificates) are not gated. A gated
+unit's Gold steps are locked in every skipping mode, so a Gold step cannot be picked around the bar; it offers
+"Come back later" after two checks missed in a row today, so the child is never walled on a check. When the unit
+meets its bar again the card says "Gold is open" and there is no coin ceremony.
 
 Policy comes from `sheetmusic.learn.certification` and resolves through the same
 household, category, piece, user and user-piece layers as other Learn settings (the per-unit blocks merge
@@ -2473,6 +2482,8 @@ It applies to every learner; it is not gated by `sheetmusic.learners`.
 - **Failed take.** The docked result card already keeps the staff up; the flagged notes carry the same red badges
   (the notes the child never reached are not painted green).
 - Marks belong to that take only and are gone when the next one begins.
+- R1's no-beat step is free play, so it shows the badges too (by design). On a grand staff the badge sits over the
+  chord's top note, whichever staff it is on.
 - Code: `Exercises/scoreTroubleSpots.js` (tally and split), `ExerciseRun.jsx` (tally from the run's events, the
   hold), `ScorePassage.jsx` (`troubleSpots` prop, `troubleBadge`).
 - Logs: `piano.learn.trouble-spots` `{ passageId, notes, flagged, worst }` once per judged free Learn take, and

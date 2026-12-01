@@ -281,6 +281,9 @@ export function wrongEventState(event) {
   return event?.type === 'wrong' ? { midi: event.midi, eventId: event.eventId } : null;
 }
 
+/** The events the run asks for: the bank instance's, or the compiled score's. One source for the hold, the badges and the log. */
+const askEventsOf = (instance, snapshot) => (instance ? instance.events : (snapshot.expectation?.events ?? []));
+
 /** A lifted finger answers nothing, so it must not take the after-wrong hint away. */
 export function nextLastWrong(previous, event) {
   if (event?.type === 'ignored' && event.reason === 'held_released') return previous;
@@ -1166,7 +1169,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       onPassedRef.current?.({ ...judgedResult, assessmentId: assessmentIdRef.current });
     };
     const flagged = troubleStepFree
-      ? troubleSpots(wrongTallyRef.current, (instance ? instance.events : snapshot.expectation?.events ?? []).map((event) => event.id)).flagged.length : 0;
+      ? troubleSpots(wrongTallyRef.current, askEventsOf(instance, snapshot).map((event) => event.id)).flagged.length : 0;
     if (flagged > 0) holdTrouble(flagged, firePass); else holdResolve('passed', firePass, true);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once, when the take passes
   }, [judgedResult, resultPassed, onPassed, logger, holdResolve, holdTrouble]);
@@ -1804,7 +1807,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // null whenever there is no attempt to build, so a `!runtime` test placed
   // first swallows them and spins on a skeleton forever.
   const progress = runtime ? assessmentProgress(snapshot) : { eventIndex: 0 };
-  const askEvents = instance ? instance.events : (snapshot.expectation?.events ?? []);
+  const askEvents = askEventsOf(instance, snapshot);
   const eventIndex = Math.min(progress.eventIndex, askEvents.length);
   const visualCursor = timed
     ? { index: timeline.phase === 'countdown' || timeline.phase === 'prepared' ? -1 : timeline.expectedCursor, reason: 'clock' }

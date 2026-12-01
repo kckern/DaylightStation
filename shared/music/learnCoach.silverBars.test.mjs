@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCoachEvent, coachFeedback, coachSummary, createCoachPlan, normalizeCertification, projectCoach, silverBarProgress, silverBarTake, silverBarWords } from './learnCoach.mjs';
 import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
+import { passageAccess, stepAccess } from './learnSkipping.mjs';
 
 const DAY = '2026-12-01';
 const seg = (n) => ({ id: `p${n}`, inMeasure: (n - 1) * 4, outMeasure: n * 4 - 1, playableParts: ['rh', 'lh'] });
@@ -53,7 +54,8 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
     const plan = planOf(1);
     let state = times(undefined, plan, 'p1', FAIL, 5);
     state = times(state, plan, 'p1', take(0.96), 2);
-    expect(state.silverBar.p1).toMatchObject({ clean: 0, allowed: 2 });
+    // The second allowance take cannot count (one of the two must be clean): it is close, not a second pass.
+    expect(state.silverBar.p1).toMatchObject({ clean: 0, allowed: 1 });
     expect(silverOf(plan, state, 'p1')).toBeNull();
     state = play(state, plan, check(plan, 'p1'), take(1));
     expect(silverOf(plan, state, 'p1')).toMatchObject({ provenance: 'check' });
@@ -92,20 +94,24 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
 });
 
 describe('Silver bars: a pair needs one clean check, or one at 0.95 after five failures', () => {
+  const plan = planOf(4);
+  const pair = 'join:p1:p2';
   it('one clean check certifies the pair', () => {
-    const plan = planOf(2);
-    expect(check(plan, 'join:p1:p2')).toMatchObject({ unitKind: 'pair', required: 1, criteria: { cleanliness: 1 } });
-    const state = play(undefined, plan, check(plan, 'join:p1:p2'), take(1));
-    expect(silverOf(plan, state, 'join:p1:p2')).toMatchObject({ provenance: 'check' });
+    expect(check(plan, pair)).toMatchObject({ unitKind: 'pair', required: 1, criteria: { cleanliness: 1 } });
+    const state = play(undefined, plan, check(plan, pair), take(1));
+    expect(silverOf(plan, state, pair)).toMatchObject({ provenance: 'check' });
   });
   it('0.96 counts only after five failed checks that day', () => {
-    const plan = planOf(2);
-    let state = play(undefined, plan, check(plan, 'join:p1:p2'), take(0.96));
-    expect(silverOf(plan, state, 'join:p1:p2')).toBeNull();
-    state = times(state, plan, 'join:p1:p2', FAIL, 4);
-    state = play(state, plan, check(plan, 'join:p1:p2'), take(0.96));
-    expect(silverOf(plan, state, 'join:p1:p2')).toMatchObject({ provenance: 'check' });
-    expect(state.silverBar['join:p1:p2']).toMatchObject({ clean: 0, allowed: 1 });
+    let state = play(undefined, plan, check(plan, pair), take(0.96));
+    expect(silverOf(plan, state, pair)).toBeNull();
+    state = times(state, plan, pair, FAIL, 4);
+    state = play(state, plan, check(plan, pair), take(0.96));
+    expect(silverOf(plan, state, pair)).toMatchObject({ provenance: 'check' });
+    expect(state.silverBar[pair]).toMatchObject({ clean: 0, allowed: 1 });
+  });
+  it('the final join is wide even when it joins only two passages', () => {
+    const two = planOf(2);
+    expect(check(two, 'join:p1:p2')).toMatchObject({ unitKind: 'wide', criteria: { cleanliness: 0.9 } });
   });
 });
 
@@ -158,12 +164,14 @@ describe('Silver bars: a certificate earned under the old bar keeps its coin but
     expect(state.achievements[check(plan, 'p1').key]).toEqual(before);
   });
   it('a wide unit is asked once more, in its own words', () => {
-    const wideOld = planOf(4, OLD_SILVER_POLICY);
-    const widePlan = planOf(4);
-    const state = oldState(['p1', 'p2', 'p3', 'p4', 'join:p1:p2', 'join:p3:p4', 'join:p1:p4'].reduce((acc, id) => play(acc, wideOld, check(wideOld, id), take(0.85)), undefined));
+    const wideOld = planOf(5, OLD_SILVER_POLICY);
+    const widePlan = planOf(5);
+    const state = oldState(['p1', 'p2', 'p3', 'p4', 'p5', 'join:p1:p2', 'join:p3:p4', 'join:p1:p4', 'join:p1:p5'].reduce((acc, id) => play(acc, wideOld, check(wideOld, id), take(0.85)), undefined));
     const p = view(widePlan, state);
     const gated = p.segments.filter((s) => s.silverGated).map((s) => s.id);
     expect(gated).toContain('join:p1:p4');
+    // The final join has no Gold to open, so it is never gated, listed, or worded "to open Gold".
+    expect(gated).not.toContain('join:p1:p5');
     expect(silverBarWords('wide')).toBe('Play it once more to open Gold');
     expect(silverBarWords('pair')).toBe('Play it with no wrong notes to open Gold');
   });
@@ -207,5 +215,85 @@ describe('Silver bars: configuration', () => {
   });
   it('an explicit null allowance turns it off', () => {
     expect(normalizeCertification({ silver: { passage: { allowance: null } } }).silver.passage.allowance).toBeNull();
+  });
+});
+
+describe('Silver bars: edge cases', () => {
+  it('an allowance take counts only while it moves a passage toward met; then it is close, not a failure', () => {
+    const plan = planOf(1);
+    let state = times(undefined, plan, 'p1', FAIL, 5);
+    state = play(state, plan, check(plan, 'p1'), take(0.96));
+    expect(state.silverBar.p1).toMatchObject({ allowed: 1 });
+    const before = view(plan, state).segments[0];
+    // One of the two must be clean: a second allowance take cannot count, and the verdict threshold is back to the bar.
+    expect(before.silverBar.allowanceUsable).toBe(false);
+    expect(before.skills.find((t) => t.assist === 'none').criteria.cleanliness).toBe(1);
+    expect(silverBarTake(before.silverBar, take(0.96))).toMatchObject({ counted: null, close: true });
+    expect(coachFeedback(take(0.96), check(plan, 'p1'), { bar: before.silverBar })).toMatchObject({ reason: 'silver-close', title: 'Close: now one with no wrong notes' });
+    const failsBefore = state.silverFails.p1.count;
+    state = play(state, plan, check(plan, 'p1'), take(0.96));
+    expect(state.silverBar.p1).toMatchObject({ clean: 0, allowed: 1 });
+    expect(state.silverFails.p1.count).toBe(failsBefore);
+    state = play(state, plan, check(plan, 'p1'), take(1));
+    expect(silverOf(plan, state, 'p1')).toMatchObject({ provenance: 'check' });
+  });
+
+  it('a pair that needs two checks may be met by the allowance alone, since it has no clean-check rule', () => {
+    const plan = planOf(4, { silver: { pair: { checkPasses: 2 } } });
+    const id = 'join:p1:p2';
+    let state = times(undefined, plan, id, FAIL, 5);
+    state = play(state, plan, check(plan, id), take(0.96));
+    expect(silverOf(plan, state, id)).toBeNull();
+    state = play(state, plan, check(plan, id), take(0.96));
+    expect(state.silverBar[id]).toMatchObject({ allowed: 2 });
+    expect(silverOf(plan, state, id)).toMatchObject({ provenance: 'check' });
+  });
+
+  it('recovery drills of a failed check do not inherit the bar, and failed checks still open the allowance around them', () => {
+    const plan = planOf(1);
+    let state = times(undefined, plan, 'p1', take(0.5, 0.5), 2);
+    const drill = view(plan, state).recommended;
+    expect(drill.depth).toBeGreaterThan(0);
+    expect(drill.criteria.cleanliness).toBe(0.8);
+    expect(drill.unitKind).toBeUndefined();
+    expect(drill.allowance).toBeUndefined();
+    state = play(state, plan, drill, take(1));
+    state = times(state, plan, 'p1', take(0.5, 0.5), 3);
+    expect(state.silverFails.p1.count).toBe(5);
+    expect(view(plan, state).segments[0].silverBar.allowanceOpen).toBe(true);
+  });
+
+  const oldGated = (count = 1) => {
+    const oldPlan = planOf(count, OLD_SILVER_POLICY);
+    const { silverBar: _b, silverFails: _f, ...state } = ['p1', 'p2'].slice(0, count).reduce((acc, id) => play(acc, oldPlan, check(oldPlan, id), take(0.85)), undefined);
+    return state;
+  };
+
+  it('locks the Gold steps of a gated unit in every skipping mode', () => {
+    const plan = planOf(1);
+    const segment = view(plan, oldGated()).segments[0];
+    expect(segment.silverGated).toBe(true);
+    const gold = segment.skills.find((t) => t.track === 'gold' && !t.rhythm && t.mode === 'cued');
+    for (const mode of ['strict', 'open-to-silver', 'open']) expect(stepAccess(segment, gold, mode)).toBe('locked');
+    expect(passageAccess(segment, 'open')[check(plan, 'p1').key]).toBe('open');
+  });
+
+  it('a gated unit offers "come back later" after two checks missed in a row today', () => {
+    const plan = planOf(1);
+    let state = oldGated();
+    expect(view(plan, state).canSetAside.p1).toBe(false);
+    state = play(state, plan, check(plan, 'p1'), take(0.5));
+    expect(view(plan, state).canSetAside.p1).toBe(false);
+    state = play(state, plan, check(plan, 'p1'), take(0.5));
+    expect(view(plan, state).canSetAside.p1).toBe(true);
+    expect(view(plan, state, '2026-12-02').canSetAside.p1).toBe(false);
+  });
+
+  it('says "Gold is open" (no coin) when a gated unit meets its bar again', () => {
+    const plan = planOf(1);
+    let state = oldGated();
+    state = play(state, plan, check(plan, 'p1'), take(1));
+    const segment = view(plan, state).segments[0];
+    expect(coachFeedback(take(1), check(plan, 'p1'), { bar: segment.silverBar })).toMatchObject({ reason: 'gold-open', title: 'Gold is open' });
   });
 });

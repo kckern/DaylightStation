@@ -286,7 +286,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     // A Silver check is judged against its unit's bar as it stood before this take (certification.silver bars).
     const silverBar = played.assist === 'none' && !played.review ? projected?.silverBar ?? null : null;
     const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end), bar: silverBar });
-    const passed = ['silver', 'passed', 'silver-count', 'silver-allowed'].includes(message.reason);
+    const passed = ['silver', 'passed', 'silver-count', 'silver-allowed', 'gold-open'].includes(message.reason);
     if (silverBar) {
       const taken = silverBarTake(silverBar, raw);
       logger.info('piano.learn.silver-bar', { scoreId: score.id, unit: segment.id, kind: silverBar.kind, cleanliness: roundScore(taken.cleanliness), counted: taken.counted,
@@ -311,7 +311,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       logger.info('piano.learn.tempo.snap-back', { scoreId: score.id, passageId: segment.id, skill: step.skill, from: playedTempo, to: backTo }); }
     if (passed) setChoice(null);
     if (passed) { setMoment({ id: raw.assessmentId, task: played, step, raw, was: { silver: Boolean(certification.silver), gold: Boolean(certification.gold), flower: Boolean(projected?.flower) } }); setResult(null); }
-    else if (raw.verdict?.passed === true) {
+    // A "close" Silver take (the allowance cannot help any more) is a try again, whatever the run's verdict said.
+    else if (raw.verdict?.passed === true && message.reason !== 'silver-close') {
       // The run took this take as a pass and showed no result card, so a "try again" card set now has no
       // screen to stand on: the office kiosk sat on the finished take (2026-11-29). The next take of the
       // same step follows instead, the way a pass that does not certify moves on.

@@ -96,7 +96,8 @@ describe('trouble-spot badges at the end of a Bronze or Silver run',()=>{
    expect(await badges(page)).toHaveLength(1);
    expect(await logged(page,'piano.learn.trouble-spots.hold')).toEqual([]);
    // Any key ends it, and that key (the first note of the take) is not a note of the next take.
-   await page.evaluate(async()=>{window.__hold([60]);await new Promise(r=>setTimeout(r,80));window.__hold([]);});
+   // The key stays DOWN through the next take's arming: it is the take's own first note, and must not be played by it.
+   await page.evaluate(()=>{window.__hold([60]);});
    await page.waitForFunction(()=>window.__logs.some(l=>l.event==='piano.learn.trouble-spots.hold'));
    expect((await logged(page,'piano.learn.trouble-spots.hold')).map(h=>[h.flagged,h.endedBy])).toEqual([[1,'key']]);
    await armed(page);
@@ -104,6 +105,9 @@ describe('trouble-spot badges at the end of a Bronze or Silver run',()=>{
    // The key that ended the hold was not a note of the next take: nothing was matched after the hold ended.
    const matched=await page.evaluate(()=>{const end=window.__logs.find(l=>l.event==='piano.learn.trouble-spots.hold').at;return window.__logs.filter(l=>l.at>=end&&l.event==='piano.exercise-observation'&&/hit|onset_complete|partial/.test(l.data.eventType)).length;});
    expect(matched).toBe(0);
+   await page.evaluate(async()=>{await new Promise(r=>setTimeout(r,300));window.__hold([]);});
+   await page.waitForTimeout(300);
+   expect(await page.evaluate(()=>{const end=window.__logs.find(l=>l.event==='piano.learn.trouble-spots.hold').at;return window.__logs.filter(l=>l.at>=end&&l.event==='piano.exercise-observation'&&/hit|onset_complete|partial/.test(l.data.eventType)).length;})).toBe(0);
    const spots=await logged(page,'piano.learn.trouble-spots');
    expect(spots.at(-1)).toMatchObject({notes:8,flagged:1,worst:2});
    expect(errors).toEqual([]);
