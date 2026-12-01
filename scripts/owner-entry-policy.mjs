@@ -82,6 +82,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/games/chess/cli/chess-calibrate.cli.mjs': null,
   '__app_modules/games/chess/cli/chess-review.cli.mjs': null,
   '__capabilities/state-gates/cli/state-gates-legacy-yaml.cli.mjs': null,
+  '__capabilities/playback/cli/talk-progress-ids.cli.mjs': null,
   '__capabilities/book-catalog/server/domain/BookIdentifier.mjs': 'domain',
   '__capabilities/book-catalog/server/domain/BookRecord.mjs': 'domain',
   '__capabilities/book-catalog/server/domain/BookCoverArt.mjs': 'domain',
