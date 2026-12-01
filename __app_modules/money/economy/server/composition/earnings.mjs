@@ -91,7 +91,53 @@ export function cachedSheetRewards({ weeks, config, logger = console }) {
   };
 }
 
-export async function createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders = [],sessionParticipants = null,previewCacheNow = () => Date.now()}) {
+/**
+ * Every bus fact that can change what the Gem Board (and the priced week it
+ * shares with `GET /earnings/preview`) shows: coins moved on the ledger,
+ * School's facts (graded work, a green day, ladders, story reads, book log,
+ * assignments, scans), a piano lesson or challenge, a workout ending. Each one
+ * drops every kept board and the minute-shared achievement copy; the board's
+ * 60 s backstop covers what nothing announces (a race, a glider run, a board
+ * game win). Wide on purpose: these arrive a few times an hour.
+ */
+export const GEM_BOARD_EVIDENCE_TOPICS = Object.freeze([
+  'economy.coins-changed',
+  'school',
+  'omr',
+  'school.session.outcome-recorded',
+  'school.completion.state-observed',
+  'school.card-ladder.day-complete',
+  'school.language.day-complete',
+  'school.assignments.changed',
+  'piano.lesson.completed',
+  'piano.school-challenge.completed',
+  'fitness.session.ended',
+  'fitness.school-attempt.accepted',
+  'fitness.school-attempt.assessed',
+]);
+
+/**
+ * Drop the Gem Board's kept boards and the preview's shared achievement copy
+ * on every evidence fact (`GEM_BOARD_EVIDENCE_TOPICS`). Internal subscribers
+ * run before the WebSocket broadcast, so a screen that re-reads on the event
+ * never finds the old board. Without a bus it does nothing (the backstop age
+ * still applies).
+ * @returns {{stop: () => void}}
+ */
+export function watchGemBoardEvidence({ eventBus, gemBoard, preview, logger = console }) {
+  if (typeof eventBus?.subscribe !== 'function') return { stop() {} };
+  const unsubscribers = GEM_BOARD_EVIDENCE_TOPICS.map((topic) => eventBus.subscribe(topic, () => {
+    try {
+      preview?.invalidateAchievements?.();
+      gemBoard?.invalidate?.(topic);
+    } catch (err) {
+      logger.warn?.('economy.gems.invalidate-failed', { topic, error: err?.message ?? String(err) });
+    }
+  }));
+  return { stop: () => unsubscribers.forEach((off) => { if (typeof off === 'function') off(); }) };
+}
+
+export async function createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders = [],sessionParticipants = null,previewCacheNow = () => Date.now(),eventBus = null}) {
     const { EarningsPreviewService } = await import("../application/EarningsPreviewService.mjs");
     const { SchoolEarningEvidence } = await import("../adapters/school/SchoolEarningEvidence.mjs");
     const { createEarningsRouter } = await import("../api/earnings.mjs");
@@ -190,6 +236,8 @@ export async function createEconomyEarningsRuntime({schoolLifecycle,economyApi,f
       config: economyApi.configProjection,
       logger: rootLogger.child({ module: 'economy-gem-board' }),
     });
+    // Kept boards and the shared achievement copy drop on new evidence.
+    watchGemBoardEvidence({ eventBus, gemBoard, preview: earningsPreview, logger: rootLogger.child({ module: 'economy-gem-board' }) });
     // What one workout was worth (the fitness coin ceremony) and the week's
     // standings (the fitness home cards, with their Move gems off the board).
     // Read-only over the same preview.

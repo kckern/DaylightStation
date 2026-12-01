@@ -182,6 +182,15 @@ export class EarningsPreviewService {
   }
 
   /**
+   * Drop the minute-shared achievement copy, so the next read (shared or not)
+   * reads the evidence again. Called on each evidence fact on the bus
+   * (`watchGemBoardEvidence`); a read already running is not kept.
+   */
+  invalidateAchievements() {
+    this.#achievementCache.clear();
+  }
+
+  /**
    * The week's achievement evidence, shared for a minute so polled surfaces
    * (fitness standings, the school board) cost one read a minute. `fresh`
    * skips the shared copy and replaces it: a person just opened the Gem Board,
@@ -194,8 +203,9 @@ export class EarningsPreviewService {
     const hit = this.#achievementCache.get(key);
     if (!fresh && hit && nowMs - hit.at < ACHIEVEMENT_TTL_MS) return hit.promise;
     const promise = this.#readAchievements(w, roster);
-    this.#achievementCache.set(key, { at: nowMs, promise });
-    promise.catch(() => this.#achievementCache.delete(key));
+    const entry = { at: nowMs, promise };
+    this.#achievementCache.set(key, entry);
+    promise.catch(() => { if (this.#achievementCache.get(key) === entry) this.#achievementCache.delete(key); });
     for (const [k, v] of this.#achievementCache) if (nowMs - v.at >= ACHIEVEMENT_TTL_MS) this.#achievementCache.delete(k);
     return promise;
   }

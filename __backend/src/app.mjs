@@ -2467,7 +2467,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   // PianoContainer (persistence + the two course algorithms), inject the
   // container into the thin router. fitnessPlayableService provides Plex
   // enrichment for the /courses/:id/playable + /courses/progress endpoints.
-  const { router: pianoRouter, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate } = await createPianoModule({
+  const { router: pianoRouter, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate, pianoAttemptStore, pianoPieceLog } = await createPianoModule({
     configService, userService, rootLogger, contentRegistry, householdId, contentPath, fitnessPlayableService, contentServices, eventBus, shortId, pianoBoardGameDayService, PianoConfigProjection,
     legitDecisionGateway: scopedGateway(decisionGateway, { app: 'piano', feature: 'lesson-legit-notes' }),
     segmentDecisionGateway: scopedGateway(decisionGateway, { app: 'piano', feature: 'sheetmusic-segments' }),
@@ -3361,6 +3361,11 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
       configService, dataService, rootLogger,
       rungLog: pianoGamesModule?.rungLog ?? pianoRungLog,
       gameHistory: pianoGamesModule?.repository ?? null,
+      // The piano module's own stores, so their parse caches (already warm
+      // from the kiosk) are shared: a second attempt store parsed a learner's
+      // whole history again, ~1.5 s on the first Gem Board read after a start.
+      attemptStore: pianoAttemptStore ?? null,
+      pieceLog: pianoPieceLog ?? null,
     });
   });
   await addAchievementProvider('school', async () => {
@@ -3377,7 +3382,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     });
   });
   try {
-    economyEarnings = await createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders,
+    economyEarnings = await createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders,eventBus,
       sessionParticipants: async (sessionId) => {
         const id = String(sessionId ?? '').replace(/^fs_/, '');
         const session = await fitnessServices.sessionService.getSession(id, householdId, { decodeTimeline: false });

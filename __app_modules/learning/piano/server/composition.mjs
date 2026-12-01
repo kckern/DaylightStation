@@ -241,5 +241,7 @@ export async function createPianoModule({configService, userService, rootLogger,
   // `segmentDecisionGateway` arrives scoped to { app: 'piano', feature: 'sheetmusic-segments' }.
   const sheetMusicAdminService = createSheetMusicAdminService({ configService, pianoStudioDatastore, rootLogger, segmentDecisionGateway });
 
-  return {router, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate};
+  // The attempt store and piece log go out too, so the gem economy's piano
+  // achievements share their parse caches instead of building their own.
+  return {router, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate, pianoAttemptStore, pianoPieceLog};
 }
