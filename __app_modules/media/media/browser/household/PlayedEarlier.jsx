@@ -105,7 +105,9 @@ export function PlayedEarlier({ screenId, currentContentId = null }) {
                     <span className="played-earlier-meta" data-testid={`${testId}-when`}>{context}</span>
                   </span>
                 </UnstyledButton>
-                <ItemMenu item={item} onVerb={kind => run(kind, item)} favourite={favourites.has(item.id)} testId={testId} />
+                {/* Where the tap was, for the play's context (media tech doc, "The item channel"). */}
+                <ItemMenu item={item} onVerb={kind => run(kind, item, { entryPoint: { point: 'history', position: index } })}
+                  favourite={favourites.has(item.id)} testId={testId} />
               </li>
             );
           })}

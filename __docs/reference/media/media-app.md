@@ -1530,11 +1530,18 @@ was built before this standard. Measured on 2026-12-01:
   report: their surface, `initiation: 'app'`, the course (Piano) or launch
   context (Fitness: the show, season or playlist the episode was launched
   from) as launched-from, and the pupil or the household riders as audience
-  where known. No other surface sends one yet, so household-list, phone, car
-  and development plays are still indistinguishable from media plays; outcome
+  where known. The Media app sends one on every play it starts, here or on
+  another screen: `surface: media`; `initiation` `picked`, `resumed` (a saved
+  spot), `sent` (another screen) or `queue` (reached by the queue, not the
+  tap); the entry point (home with its row and place in it, search with the
+  result's place, browse, details, history, link); and the show, album or
+  playlist as launched-from when it was played as a whole or from inside its
+  page. No other surface sends one yet, so household-list, phone, car and
+  development plays are still indistinguishable from untagged plays; outcome
   is not recorded, and time actually played is unknown.
-- A play does not record the section it started from, so no section's use can
-  be measured.
+- A Media app play records the section it started from (`context.entry`, and
+  `entry` on the `play.sent` log line), so a section's use can be counted from
+  here on. Plays before this, and plays from other surfaces, have none.
 
 ### Not yet decided
 

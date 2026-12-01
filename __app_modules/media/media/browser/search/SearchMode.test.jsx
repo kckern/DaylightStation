@@ -578,7 +578,7 @@ describe('SearchMode', () => {
       await screen.findByTestId('result-play-all-plex:663508');
       fireEvent.click(screen.getByTestId('result-play-all-plex:663508'));
 
-      expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }));
+      expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
 
@@ -612,7 +612,7 @@ describe('SearchMode', () => {
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
       fireEvent.click(await screen.findByTestId('result-action-playNext-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
 
@@ -627,7 +627,7 @@ describe('SearchMode', () => {
       fireEvent.click(await screen.findByTestId('result-action-more-plex:685088-more'));
       fireEvent.click(await screen.findByTestId('result-action-upNext-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playFirst', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playFirst', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
 
@@ -642,7 +642,7 @@ describe('SearchMode', () => {
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
       fireEvent.click(await screen.findByTestId('result-action-playNow-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(queuePlayNow).not.toHaveBeenCalled();
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
@@ -658,7 +658,7 @@ describe('SearchMode', () => {
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
       fireEvent.click(await screen.findByTestId('result-action-add-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(queueAdd).not.toHaveBeenCalled();
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
       expect(screen.getByTestId('search-mode-input')).toHaveValue('bluey');

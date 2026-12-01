@@ -57,6 +57,14 @@ describe('PlayedEarlier', () => {
     expect(apiMock).toHaveBeenCalledWith('api/v1/media/household/favourites', expect.objectContaining({ id: 'plex:2', kind: 'item' }), 'POST');
   });
 
+  it('a play from its menu says it came from Played earlier, and which row', async () => {
+    render(<MantineProvider><PlayedEarlier screenId="livingroom-tv" /></MantineProvider>);
+    fireEvent.click(await screen.findByTestId('played-earlier-1-more'));
+    fireEvent.click(await screen.findByTestId('played-earlier-1-verb-playNow'));
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:1', expect.objectContaining({ id: 'plex:1' }),
+      { entry: { point: 'history', position: 1 } });
+  });
+
   it('keeps cached history visible and offers Retry after a refresh failure', async () => {
     let failReads = false;
     apiMock.mockImplementation((path, body, method) => {

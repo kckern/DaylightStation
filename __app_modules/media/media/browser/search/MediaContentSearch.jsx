@@ -28,6 +28,7 @@ import { ContentCombobox } from "../../../../../__capabilities/content-catalog/b
 import { useSearchContext } from "./useSearchContext.js";
 import { ScopeChips } from "./ScopeChips.jsx";
 import { useContentDispatch } from "./useContentDispatch.js";
+import { containerLaunch } from "../lib/mediaPlayContext.js";
 import { useDestinationInteraction } from "../cast/destinationInteraction.js";
 import { useNav } from "../shell/NavProvider.jsx";
 import { collapseResultEditions } from "./collapseResultEditions.js";
@@ -65,6 +66,13 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
   // The words the list on screen was ranked for: a pick is remembered
   // against them (a row opened or played is what those words meant).
   const queryRef = useRef('');
+  const shownRef = useRef([]);
+  // Where the tap was, for the play's context (media tech doc, "The item
+  // channel"): the row's place in the results shown, when it is one of them.
+  const searchFrom = useCallback((id) => {
+    const position = shownRef.current.findIndex((row) => row?.id === id);
+    return { entry: { point: 'search', position: position >= 0 ? position : null } };
+  }, []);
   // The empty box offers Continue and recent searches (owner ruling
   // 2026-11-27). Words are remembered, with their scope, only once the person
   // acts on their results (opens or plays a row), never per keystroke.
@@ -112,7 +120,9 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
       mediaLog.habitResultsRanked({ textLength: query.trim().length, boosted: scores.size });
     }
     // The link's card only for the words it was found for (never a stale one).
-    return linkItem && query.trim() === boxText.trim() ? [linkItem, ...ranked] : ranked;
+    const shown = linkItem && query.trim() === boxText.trim() ? [linkItem, ...ranked] : ranked;
+    shownRef.current = shown;
+    return shown;
   }, [scoresFor, rememberedFor, wholeCatalog, linkItem, boxText]);
   // The destination lives in the box: Tab / Shift+Tab (input focused only)
   // and a click on the chip step through where ▶ plays. Outside an aim
@@ -178,9 +188,10 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
     rememberWords();
     // A playable row's own ▶: play it where the ▶ says.
     // A film nobody has chosen a screen for asks where (its ▶ read "Play on…").
-    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what }); };
+    const from = searchFrom(id);
+    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, ...from }); };
     if (!isContainer(item)) {
-      const route = dispatchLeafVerb('playNow', id, item);
+      const route = dispatchLeafVerb('playNow', id, item, from);
       ask(route);
       log.info('dispatch', { contentId: id, route, verb: 'play' });
       return;
@@ -190,15 +201,15 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
     if (cont) {
       mediaLog.collectionContinued({ collectionId: id, contentId: cont.contentId, label: cont.label });
       const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
-      const route = dispatchLeafVerb('playNow', cont.contentId, episode);
+      const route = dispatchLeafVerb('playNow', cont.contentId, episode, { ...from, launchedFrom: containerLaunch(id, item) });
       ask(route, episode);
       log.info('dispatch', { contentId: cont.contentId, route, verb: 'continue' });
       return;
     }
-    const route = playContainerAsQueue(id, item);
+    const route = playContainerAsQueue(id, item, from);
     ask(route);
     log.info('dispatch', { contentId: id, route, verb: 'playAll' });
-  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, recordPick, rememberWords, link]);
+  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, recordPick, rememberWords, link, searchFrom]);
 
   // Trailing ⋯ on a leaf row: Play Now / Play Next / Up Next / Add to Queue
   // / Open detail.
@@ -215,18 +226,19 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
       push('peek', { deviceId });
       return 'close';
     }
-    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { targetIds: [] }); return; }
-    if (action === 'playOn' || action === 'addOn') { setOneShotAction({ kind: action, item }); return; }
+    const from = searchFrom(id);
+    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { ...from, targetIds: [] }); return; }
+    if (action === 'playOn' || action === 'addOn') { setOneShotAction({ kind: action, item, ...from }); return; }
     if (action !== 'detail' && action !== 'details') {
-      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item);
-      if (route === 'ask') setOneShotAction({ kind: 'playOn', item });
+      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item, from);
+      if (route === 'ask') setOneShotAction({ kind: 'playOn', item, ...from });
       return;
     }
     // Details is a look, like selecting the row: the list closes (the words
     // stay) and the info view opens; Back comes back to these results.
     push('detail', { contentId: id, from: 'search' });
     return 'close';
-  }, [push, log, dispatchLeafVerb, runHousehold, recordPick, screenFor, rememberWords, link]);
+  }, [push, log, dispatchLeafVerb, runHousehold, recordPick, screenFor, rememberWords, link, searchFrom]);
 
   return (
     <div data-testid="media-search-bar" className="media-search-bar">

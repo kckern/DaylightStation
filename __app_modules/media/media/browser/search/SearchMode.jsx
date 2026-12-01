@@ -38,6 +38,7 @@ import { useSearchContext } from "./useSearchContext.js";
 import { ScopeChips } from "./ScopeChips.jsx";
 import { DestinationChip, useDestinationCycle } from "./DestinationChip.jsx";
 import { useContentDispatch } from "./useContentDispatch.js";
+import { containerLaunch } from "../lib/mediaPlayContext.js";
 import { useSessionController } from "../controller/useSessionController.js";
 import { useNav } from "../shell/NavProvider.jsx";
 import { applyResultRowVerb } from "./resultRowVerbs.js";
@@ -127,6 +128,13 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   // The words on screen when a row is opened or played (set below, read by
   // the handlers, which are defined before the combobox that owns the text).
   const searchTextRef = useRef('');
+  const resultsRef = useRef([]);
+  // Where the tap was, for the play's context (media tech doc, "The item
+  // channel"): the row's place in the results shown, when it is one of them.
+  const searchFrom = useCallback((id) => {
+    const position = resultsRef.current.findIndex((row) => row?.id === id);
+    return { entry: { point: 'search', position: position >= 0 ? position : null } };
+  }, []);
   // The empty box offers Continue and recent searches (owner ruling
   // 2026-11-27); words are remembered with their scope only when acted on.
   const recents = useSearchRecents({ enabled: !addTo, allScopeKey: scopes[0]?.key ?? null });
@@ -239,9 +247,10 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     // A playable row's own ▶: play it where the ▶ says. Playback is not
     // navigation, so Search stays open for the next pick.
     // A film nobody has chosen a screen for asks where (its ▶ read "Play on…").
-    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, returnFocusRef: searchInputRef }); };
+    const from = searchFrom(id);
+    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, returnFocusRef: searchInputRef, ...from }); };
     if (!isContainer(item)) {
-      const route = dispatchLeafVerb('playNow', id, item);
+      const route = dispatchLeafVerb('playNow', id, item, from);
       ask(route);
       log.info('dispatch', { contentId: id, route, verb: 'play' });
       return;
@@ -251,15 +260,15 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     if (cont) {
       mediaLog.collectionContinued({ collectionId: id, contentId: cont.contentId, label: cont.label });
       const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
-      const route = dispatchLeafVerb('playNow', cont.contentId, episode);
+      const route = dispatchLeafVerb('playNow', cont.contentId, episode, { ...from, launchedFrom: containerLaunch(id, item) });
       ask(route, episode);
       log.info('dispatch', { contentId: cont.contentId, route, verb: 'continue' });
       return;
     }
-    const route = playContainerAsQueue(id, item);
+    const route = playContainerAsQueue(id, item, from);
     ask(route);
     log.info('dispatch', { contentId: id, route, verb: 'playAll' });
-  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, addTo, addOnce, recordPick, rememberWords]);
+  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, addTo, addOnce, recordPick, rememberWords, searchFrom]);
 
   // Trailing ⋯ on a leaf row: Play Now / Play Next / Up Next / Add to Queue
   // / Open detail. Reuses the exact appliers BrowseView rows use (queueOps
@@ -276,7 +285,8 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
       if (deviceId) { pushOverSurface('peek', { deviceId }); closeSurface('dispatch', { navigated: true }); }
       return;
     }
-    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { targetIds: [] }); return; }
+    const from = searchFrom(id);
+    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { ...from, targetIds: [] }); return; }
     if (action === 'playOn' || action === 'addOn') {
       const returnFocusRef = {
         get current() {
@@ -284,19 +294,19 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
           return trigger?.isConnected ? trigger : searchInputRef.current;
         },
       };
-      setOneShotAction({ kind: action, item, returnFocusRef });
+      setOneShotAction({ kind: action, item, returnFocusRef, ...from });
       return;
     }
     if (action !== 'detail' && action !== 'details') {
-      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item);
-      if (route === 'ask') setOneShotAction({ kind: 'playOn', item, returnFocusRef: searchInputRef });
+      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item, from);
+      if (route === 'ask') setOneShotAction({ kind: 'playOn', item, returnFocusRef: searchInputRef, ...from });
       return;
     }
     applyResultRowVerb('detail', item, { queue, push: pushOverSurface });
     // 'detail' is the only verb that navigates; queue mutations leave search
     // and its marker untouched.
     if (action === 'detail' || action === 'details') closeSurface('dispatch', { navigated: true });
-  }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold, recordPick, screenFor, rememberWords]);
+  }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold, recordPick, screenFor, rememberWords, searchFrom]);
 
   const combo = useContentCombobox({
     value: '',
@@ -335,6 +345,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     () => rankByHabits(collapseResultEditions(state.results), scoresFor(searchText), wholeCatalog && isSearching ? rememberedFor(searchText) : null),
     [state.results, scoresFor, rememberedFor, searchText, wholeCatalog, isSearching],
   );
+  resultsRef.current = results;
   // Keep on Phone states stay fresh only while keepable rows are shown.
   useWatchPhoneKeeps(null, { always: results.some(isKeepable) });
 

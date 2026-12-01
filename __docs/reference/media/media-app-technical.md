@@ -540,6 +540,36 @@ is fixed when the item is first resolved: an audience that changes mid-item
 (a rider joining) shows only in the app's own reports, and the row keeps
 whichever context opened it.
 
+The Media app builds its context once per play in `useContentDispatch`
+(`lib/mediaPlayContext.js`): `surface: media`, the initiation, `entry` from
+the surface that was tapped and `launchedFrom` for a container. A local play
+puts it on the queue item; a play sent to a screen puts it on the item
+action's `item`, which travels unchanged through `/device/:id/load`
+(`itemAction`) to the screen's item-action owner, whose queue items the
+screen's Player then reports. Screens loaded by URL (not Media sessions) get
+no item action and so no context. `queueOps` marks every entry that does not
+start now (behind the started one, or added with Add / Play next / Up next)
+`initiation: 'queue'`, so an advancing queue never starts a new started-by
+run. A person starting an entry makes it `picked` again: Play on a held
+queue (local session and a screen's Player), Play after an end, a tap on a
+queue row (local session; screens have no row jump), Play next into an empty
+queue. A book continued at its part in progress starts that part `resumed`.
+A reload of a persisted session, a Move here, a claim and a screen restore or
+handoff mark the current item `resumed`; a quality change keeps the visit's
+context. `decodeItemAction` passes only the known context fields to a screen.
+
+Limits, all deliberate or accepted:
+- Add, Play next and Up next are `queue`, so on a screen a second person
+  adding to a queue someone else started joins that person's "started by".
+- Previous and repeat-all revisiting a picked entry keep `picked`, so that
+  revisit opens a new started-by run.
+- A play continued on another screen (the spot chooser, Play on…) is `sent`,
+  not `resumed`.
+- Plays from embedders with no session controller (the `castTo` branches of
+  `dispatchLeafVerb`, `playContainerAsQueue` and `addContainerToQueue` in
+  `useContentDispatch.js`) carry no context: they send `play:` with no item
+  action.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides

@@ -12,6 +12,7 @@
 //    both reason about the band, never about a global upNext count.
 
 import { normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
+import { withInitiation } from "../../../../../__capabilities/playback/browser/player/lib/playContextFields.js";
 
 function uid() {
   try {
@@ -57,11 +58,49 @@ function toQueueItem(input, { priority = 'queue' } = {}) {
     // the start offset and `resume: false` as "don't apply the server's".
     ...(Number.isFinite(input.seconds) ? { seconds: input.seconds } : {}),
     ...(input.resume === false ? { resume: false } : {}),
+    // How the play started (media tech doc, "The item channel"): the Player
+    // forwards it on every progress report.
+    ...(isPlayContext(input.playContext) ? { playContext: input.playContext } : {}),
   };
+}
+
+function isPlayContext(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * An entry that does not start now is reached later by the queue, not by the
+ * tap that queued it. Its context says so (`initiation: 'queue'`), or the
+ * ledger would start a new "started by" run at it. Entries with no context
+ * are left alone (the ledger keeps its plain gap rule for them).
+ */
+function queued(item) {
+  return withInitiation(item, 'queue');
 }
 
 function toQueueItems(inputs, opts) {
   return (Array.isArray(inputs) ? inputs : [inputs]).map((i) => toQueueItem(i, opts));
+}
+
+/**
+ * The snapshot with one entry's context initiation changed (a person started
+ * it: Play on a held queue, a tap on its row). The current item follows when
+ * it is that entry. Entries with no context are unchanged.
+ */
+export function markInitiation(snapshot, queueItemId, initiation) {
+  const items = snapshot.queue.items;
+  const index = items.findIndex((item) => item.queueItemId === queueItemId);
+  if (index < 0) return snapshot;
+  const marked = withInitiation(items[index], initiation);
+  if (marked === items[index]) return snapshot;
+  const next = { ...snapshot, queue: { ...snapshot.queue, items: items.map((item, i) => (i === index ? marked : item)) } };
+  if (snapshot.queue.currentIndex === index && snapshot.currentItem) next.currentItem = withInitiation(snapshot.currentItem, initiation);
+  return next;
+}
+
+/** Queue entries none of which starts now. */
+function toQueuedItems(inputs, opts) {
+  return toQueueItems(inputs, opts).map(queued);
 }
 
 function countUpNext(items) {
@@ -91,6 +130,7 @@ function itemFields(entry) {
     // PLAY.4a: an explicitly chosen start reaches the Player (see toQueueItem).
     ...(Number.isFinite(entry.seconds) ? { seconds: entry.seconds } : {}),
     ...(entry.resume === false ? { resume: false } : {}),
+    ...(isPlayContext(entry.playContext) ? { playContext: entry.playContext } : {}),
   };
 }
 
@@ -152,11 +192,13 @@ export function playNow(snapshot, input, opts) {
  * order. With one input this is exactly `playNow`.
  */
 export function playNowMany(snapshot, inputs, { clearRest = false, startIndex = 0 } = {}) {
-  const newItems = toQueueItems(inputs);
-  if (newItems.length === 0) return snapshot;
+  const created = toQueueItems(inputs);
+  if (created.length === 0) return snapshot;
   // `startIndex`: an ordered work (a book) is queued whole, in order, and starts
   // at its part in progress; the parts before it stay behind the cursor.
-  const start = Number.isInteger(startIndex) && startIndex > 0 && startIndex < newItems.length ? startIndex : 0;
+  const start = Number.isInteger(startIndex) && startIndex > 0 && startIndex < created.length ? startIndex : 0;
+  // Only the entry that starts now was started by the tap; the rest are queued.
+  const newItems = created.map((item, index) => (index === start ? item : queued(item)));
   const startId = newItems[start].queueItemId;
   if (clearRest) {
     return withQueue(snapshot, newItems, startId,
@@ -188,7 +230,7 @@ export function playNext(snapshot, input) {
  * of the Up Next band, preserving the batch's internal order.
  */
 export function playNextMany(snapshot, inputs) {
-  const newItems = toQueueItems(inputs, { priority: 'upNext' });
+  const newItems = toQueuedItems(inputs, { priority: 'upNext' });
   if (newItems.length === 0) return snapshot;
   const { items, currentIndex } = snapshot.queue;
   const next = [...items];
@@ -213,7 +255,7 @@ export function addUpNext(snapshot, input) {
  * END of the band, preserving the batch's internal order.
  */
 export function addUpNextMany(snapshot, inputs) {
-  const newItems = toQueueItems(inputs, { priority: 'upNext' });
+  const newItems = toQueuedItems(inputs, { priority: 'upNext' });
   if (newItems.length === 0) return snapshot;
   const { items, currentIndex } = snapshot.queue;
   const next = [...items];
@@ -250,7 +292,7 @@ export function addResultFromSnapshot(snapshot) {
 
 /** Batch Add to Queue: append in order without changing playback selection. */
 export function addMany(snapshot, inputs) {
-  const newItems = toQueueItems(inputs);
+  const newItems = toQueuedItems(inputs);
   if (newItems.length === 0) return snapshot;
   const items = [...snapshot.queue.items, ...newItems];
   const currentId = currentIdOf(snapshot);

@@ -65,6 +65,8 @@ import { isShowItem } from "./showOn.js";
 import { usePlaybackQuality } from "../quality/PlaybackQualityProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
+import { isContainerInput } from "../session/containerExpansion.js";
+import { mediaPlayContext, containerLaunch } from "../lib/mediaPlayContext.js";
 
 // Screens that apply an item action's start position: Media sessions (named
 // browsers, and screens commanded over the websocket). Others load by URL and
@@ -74,6 +76,16 @@ function honoursStartPosition(targetId, devices) {
   if (targetId.startsWith('browser:')) return true;
   const device = (devices ?? []).find(d => d?.id === targetId);
   return device?.content_control?.type === 'websocket';
+}
+
+// How this play started (media tech doc, "The item channel"): put on the item
+// handed to the local Player, or on the item action sent to a screen, whose
+// own Player then reports it. `opts.entry` is where the tap was
+// ({point, section, position}); `opts.launchedFrom` the container page it was
+// started from. A whole container played names itself.
+function withPlayContext(input, id, item, opts, { remote = false, resumed = false, container = isContainerInput(input) } = {}) {
+  const launchedFrom = container ? containerLaunch(id, item) : (opts.launchedFrom ?? null);
+  return { ...input, playContext: mediaPlayContext({ remote, resumed, entry: opts.entry, launchedFrom }) };
 }
 
 // Every verb without a one-off destination goes where the ▶ says: the aim,
@@ -150,6 +162,7 @@ export function useContentDispatch() {
     const remote = actionTargets.length > 0;
     const honoured = actionTargets.every(target => honoursStartPosition(target, fleetDevices));
     const resume = resumedFrom != null && honoured ? { startOver: true, resumedFrom } : {};
+    input = withPlayContext(input, id, item, opts, { remote, resumed: resumedFrom != null });
     if (PLAY_KINDS.has(kind)) {
       // Only choices teach: a screen picked (Play on…, Play here), the aim,
       // or the learned screen's own named ▶. A play that went here because
@@ -159,6 +172,8 @@ export function useContentDispatch() {
       mediaLog.playSent({
         contentId: id, kind, targetIds: actionTargets,
         source: explicit ? 'chosen' : (played?.source ?? 'aim'),
+        initiation: input.playContext.initiation,
+        entry: input.playContext.entry ?? null,
       });
     }
     const destination = remote ? {
@@ -245,8 +260,8 @@ export function useContentDispatch() {
     if (item && isShowItem(item)) {
       mediaLog.shownHere({ contentId: id, aimed: targetIds.length });
       // Showing a camera here is looking, not a choice of where films play.
-      if (controller) return runAction('playNow', id, item, { targetIds: [], noLearn: true });
-      const input = resultToQueueInput({ ...item, id }) ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null };
+      if (controller) return runAction('playNow', id, item, { targetIds: [], noLearn: true, entry: opts.entry, launchedFrom: opts.launchedFrom });
+      const input = withPlayContext(resultToQueueInput({ ...item, id }) ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null }, id, item, opts);
       queue.playNow(input, { clearRest: true });
       confirmLocal('playNow', input);
       return 'local';
@@ -281,8 +296,8 @@ export function useContentDispatch() {
       castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { verb: verb === 'add' ? 'queue' : 'play' });
       return 'cast';
     }
-    const input = (item && resultToQueueInput({ ...item, id: item.id ?? id }))
-      ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null };
+    const input = withPlayContext((item && resultToQueueInput({ ...item, id: item.id ?? id }))
+      ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null }, id, item, opts);
     if (verb === 'playNow') queue.playNow(input);
     else queue.add(input);
     confirmLocal(verb === 'playNow' ? 'playNow' : 'add', input);
@@ -298,7 +313,7 @@ export function useContentDispatch() {
   // false/omitted every payload is byte-identical to the pre-Task-15 shape.
   const playContainerAsQueue = useCallback((id, item, opts = {}) => {
     const { shuffle = false } = opts;
-    if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction(shuffle ? 'shuffle' : 'playNow', id, { ...item, itemType: 'container' }, { collection: true });
+    if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction(shuffle ? 'shuffle' : 'playNow', id, { ...item, itemType: 'container' }, { collection: true, entry: opts.entry });
     const title = item?.title ?? null;
     const dest = destinationFor(item);
     if (dest.source === 'ask') return 'ask';
@@ -306,8 +321,8 @@ export function useContentDispatch() {
       castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { shuffle });
       return 'cast';
     }
-    const input = (item && resultToQueueInput({ ...item, id: item.id ?? id }))
-      ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null };
+    const input = withPlayContext((item && resultToQueueInput({ ...item, id: item.id ?? id }))
+      ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null }, id, item, opts, { container: true });
     // Set BEFORE enqueueing: advancement.js only reads config.shuffle when
     // picking the NEXT item, so this can't reorder what's about to load —
     // it just guarantees no listener ever observes a full queue with
@@ -323,16 +338,16 @@ export function useContentDispatch() {
   // destination precedence as ▶, but local calls queue.add and cast targets
   // send the container as `queue:` (append) rather than `play:` (replace) —
   // see castTo's verb option and the header comment above.
-  const addContainerToQueue = useCallback((id, item) => {
-    if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction('add', id, { ...item, itemType: 'container' });
+  const addContainerToQueue = useCallback((id, item, opts = {}) => {
+    if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction('add', id, { ...item, itemType: 'container' }, { entry: opts.entry });
     const title = item?.title ?? null;
     const dest = destinationFor(item);
     if (dest.targetIds.length > 0) {
       castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { verb: 'queue' });
       return 'cast';
     }
-    const input = (item && resultToQueueInput({ ...item, id: item.id ?? id }))
-      ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null };
+    const input = withPlayContext((item && resultToQueueInput({ ...item, id: item.id ?? id }))
+      ?? { contentId: id, title, thumbnail: item?.thumbnail ?? null }, id, item, opts, { container: true });
     queue.add(input);
     confirmLocal('add', input);
     return 'local';

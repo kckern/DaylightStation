@@ -3,6 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { clearUrlCommandToken, useUrlCommand } from "./useUrlCommand.js";
 
+// A deep link is a play picked by following it.
+const LINK = { surface: 'media', initiation: 'picked', entry: { point: 'link', section: null, position: null } };
+
 function makeController() {
   return {
     snapshot: { state: 'idle', currentItem: null },
@@ -17,13 +20,13 @@ describe('useUrlCommand', () => {
   it('invokes queue.playNow for ?play=<contentId>', () => {
     const ctl = makeController();
     renderHook(() => useUrlCommand(ctl, '?play=plex-main:12345'));
-    expect(ctl.queue.playNow).toHaveBeenCalledWith({ contentId: 'plex-main:12345' }, { clearRest: true });
+    expect(ctl.queue.playNow).toHaveBeenCalledWith({ contentId: 'plex-main:12345', playContext: LINK }, { clearRest: true });
   });
 
   it('invokes queue.add for ?queue=<contentId>', () => {
     const ctl = makeController();
     renderHook(() => useUrlCommand(ctl, '?queue=plex:555'));
-    expect(ctl.queue.add).toHaveBeenCalledWith({ contentId: 'plex:555' });
+    expect(ctl.queue.add).toHaveBeenCalledWith({ contentId: 'plex:555', playContext: LINK });
   });
 
   it('applies ?shuffle=1, ?shader=dark, ?volume=0.5 as config patches', () => {
@@ -104,11 +107,11 @@ it('keeps quality fields in Media deep links and includes them in dedupe identit
   localStorage.clear();
   const first = makeController();
   const { unmount } = renderHook(() => useUrlCommand(first, '?play=plex:42&maxResolution=720&maxVideoBitrate=4000&transcode=force&adaptive=false'));
-  expect(first.queue.playNow).toHaveBeenCalledWith({ contentId: 'plex:42', maxResolution: '720', maxVideoBitrate: 4000, transcode: 'force', adaptive: false }, { clearRest: true });
+  expect(first.queue.playNow).toHaveBeenCalledWith({ contentId: 'plex:42', maxResolution: '720', maxVideoBitrate: 4000, transcode: 'force', adaptive: false, playContext: LINK }, { clearRest: true });
   unmount();
   const second = makeController();
   renderHook(() => useUrlCommand(second, '?play=plex:42&maxResolution=480'));
-  expect(second.queue.playNow).toHaveBeenCalledWith({ contentId: 'plex:42', maxResolution: '480' }, { clearRest: true });
+  expect(second.queue.playNow).toHaveBeenCalledWith({ contentId: 'plex:42', maxResolution: '480', playContext: LINK }, { clearRest: true });
 });
 
 it('does not replay an unchanged legacy URL after quality keys are added to the protocol', () => {
@@ -127,6 +130,6 @@ it('queues a saved query by id, as one session item the Player resolves', async 
   const { isContainerInput } = await import('../session/containerExpansion.js');
   const controller = makeController();
   renderHook(() => useUrlCommand(controller, '?queue=query:winter-songs&shuffle=1'));
-  expect(controller.queue.add).toHaveBeenCalledWith({ contentId: 'query:winter-songs' });
+  expect(controller.queue.add).toHaveBeenCalledWith({ contentId: 'query:winter-songs', playContext: LINK });
   expect(isContainerInput(controller.queue.add.mock.calls[0][0])).toBe(false);
 });

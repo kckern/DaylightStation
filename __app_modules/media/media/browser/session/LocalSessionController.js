@@ -17,6 +17,7 @@ import { pickNextQueueItem } from "./advancement.js";
 import { isContainerInput, expandContainerInput } from "./containerExpansion.js";
 import mediaLog from "../logging/mediaLog.js";
 import { seekToLiveEdge } from "../../../../../__capabilities/playback/browser/media/liveEdge.js";
+import { withInitiation, withCurrentInitiation } from "../../../../../__capabilities/playback/browser/player/lib/playContextFields.js";
 import { createItemActionOwner } from "../actions/itemActionOwner.js";
 import { createLocalSessionControls } from "./localSessionControls.js";
 import { normalizePlaybackQuality, playbackQualityChange } from '@shared-contracts/media/playbackQuality.mjs';
@@ -51,6 +52,8 @@ function itemFromQueueEntry(entry) {
     // PLAY.4a: an explicitly chosen start reaches the Player (see toQueueItem).
     ...(Number.isFinite(entry.seconds) ? { seconds: entry.seconds } : {}),
     ...(entry.resume === false ? { resume: false } : {}),
+    // How the play started reaches the Player, which reports it (playContextFields.js).
+    ...(entry.playContext && typeof entry.playContext === 'object' ? { playContext: entry.playContext } : {}),
   };
 }
 
@@ -98,7 +101,10 @@ export function createLocalSessionController({
   const restoredPaused = persistedSnapshot?.currentItem && RESTORE_ACTIVE_STATES.has(persistedSnapshot.state)
     ? { ...persistedSnapshot, state: 'paused' }
     : persistedSnapshot;
-  const restored = restoredPaused ?? createIdleSessionSnapshot({
+  // A reload continues the play it finds rather than picking it: the current
+  // item's context says `resumed` (media tech doc, "The item channel").
+  const restoredResumed = restoredPaused ? withCurrentInitiation(restoredPaused, 'resumed') : restoredPaused;
+  const restored = restoredResumed ?? createIdleSessionSnapshot({
     sessionId: randomUuid(),
     ownerId: clientId,
     now: nowFn(),
@@ -607,16 +613,19 @@ export function createLocalSessionController({
   // `playerDriven` marks every dispatch as player-originated (auto-advance
   // after ended/error/stall) so none of them reads or clears a command's
   // staged `pendingOrigin` — see onTransition.
-  const moveCurrentTo = (entry, { consumeExecutionOrder = false, preserveExecutionOrder = false, playerDriven = false } = {}, opOrigin) => {
+  // `initiation`: a start a person made (Play on a held queue, Play after an
+  // end) rewrites the entry's context, which the queue had marked `queue`.
+  const moveCurrentTo = (entry, { consumeExecutionOrder = false, preserveExecutionOrder = false, playerDriven = false, initiation = null } = {}, opOrigin) => {
     const tag = { __opOrigin: opOrigin, ...(playerDriven ? { __playerDriven: true } : {}) };
-    const initial = snap();
+    const initial = initiation ? qOps.markInitiation(snap(), entry.queueItemId, initiation) : snap();
+    if (initiation) entry = initial.queue.items.find((item) => item.queueItemId === entry.queueItemId) ?? entry;
     let working = initial;
     const oldCurrent = working.queue.items[working.queue.currentIndex];
     if (oldCurrent && oldCurrent.priority === 'upNext' && oldCurrent.queueItemId !== entry.queueItemId) {
       working = qOps.demote(working, oldCurrent.queueItemId);
     }
     if (preserveExecutionOrder) {
-      if (working !== initial) store.replace(working, { type: 'REPLACE_SNAPSHOT', ...tag });
+      if (working !== snap()) store.replace(working, { type: 'REPLACE_SNAPSHOT', ...tag });
     } else {
       store.replace(consumeExecutionOrder
         ? qOps.consumeExecutionVisit(working, entry.queueItemId)
@@ -687,7 +696,11 @@ export function createLocalSessionController({
   const adopt = (incoming, { autoplay = true, preserveQueuePolicy = false, reason } = {}) => {
     const prepared = preparePlaybackOwnerAdoption(incoming);
     if (!prepared.valid) return { ok: false, code: 'INVALID_SNAPSHOT', errors: prepared.errors };
-    const adopted = prepared.snapshot;
+    let adopted = prepared.snapshot;
+    // A move, a claim or a restore continues someone's play rather than
+    // picking it, so its current item's context says `resumed`. A quality
+    // change is the same visit and keeps its context.
+    if (reason !== 'manual-quality' && reason !== 'recovery-quality') adopted = withCurrentInitiation(adopted, 'resumed');
     // A quality change replaces one decoder, not the owner's advancement plan.
     // Handoff adoption materializes executionOrder; local shuffle must remain dynamic.
     if (preserveQueuePolicy) adopted.queue = JSON.parse(JSON.stringify(incoming.queue));
@@ -734,8 +747,9 @@ export function createLocalSessionController({
       const next = qOps.playNextMany(snap(), inputs);
       logQueueMutation('playNext', next, context);
       store.replace(next, { type: 'REPLACE_SNAPSHOT', __opOrigin: opOrigin });
-      // Play Next into an empty queue starts it (parity with add).
-      if (wasEmpty && next.queue.items.length > 0) moveCurrentTo(next.queue.items[0], undefined, opOrigin);
+      // Play Next into an empty queue starts it (parity with add): the tap
+      // started it, so it is picked rather than reached by the queue.
+      if (wasEmpty && next.queue.items.length > 0) moveCurrentTo(next.queue.items[0], { initiation: 'picked' }, opOrigin);
     },
     addUpNext: (inputs, _opts, context, opOrigin) => {
       const next = qOps.addUpNextMany(snap(), inputs);
@@ -776,6 +790,11 @@ export function createLocalSessionController({
           // A book starts at its part in progress (playNow only; an append
           // keeps the whole book in order behind what is queued).
           const startIndex = op === 'playNow' && Number.isInteger(children.startIndex) ? children.startIndex : 0;
+          // Starting at the part in progress continues the book: a pick
+          // becomes `resumed` there (a send stays `sent`).
+          if (startIndex > 0 && children[startIndex]?.playContext?.initiation === 'picked') {
+            children[startIndex] = withInitiation(children[startIndex], 'resumed');
+          }
           return apply(children, startIndex > 0 ? { ...opts, startIndex } : opts, {
             ...context,
             expandedFrom: input.contentId,
@@ -904,12 +923,13 @@ export function createLocalSessionController({
         if (!snap().currentItem) {
           const first = snap().queue.items[0];
           if (!first) return;
-          moveCurrentTo(first, {}, opOrigin);
+          // A held queue started by Play: the Play picked it.
+          moveCurrentTo(first, { initiation: 'picked' }, opOrigin);
         } else if (snap().state === 'ended' && snap().queue.items[snap().queue.currentIndex]) {
           // Play after an item ended here (the queue end, Stop after this
           // one, a cancelled countdown) replays it from the start as a new
           // visit, so its next natural end is a new end.
-          moveCurrentTo(snap().queue.items[snap().queue.currentIndex], {}, opOrigin);
+          moveCurrentTo(snap().queue.items[snap().queue.currentIndex], { initiation: 'picked' }, opOrigin);
         } else {
           stampOrigin(opOrigin);
         }
@@ -1035,7 +1055,8 @@ export function createLocalSessionController({
       jump: (queueItemId) => {
         beginAction();
         controls?.noteCommand('queue');
-        const next = qOps.jump(snap(), queueItemId);
+        // A tap on a queue row picks that entry; the queue did not reach it.
+        const next = qOps.jump(qOps.markInitiation(snap(), queueItemId, 'picked'), queueItemId);
         logQueueMutation('jump', next, { queueItemId });
         store.replace(next);
         loadCurrent(next);

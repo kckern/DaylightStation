@@ -1,8 +1,36 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createScreenItemActions } from './screenItemActions.js';
 import { createLocalSessionController } from "../../../../../__app_modules/media/media/browser/session/LocalSessionController.js";
+import { buildDispatchUrl } from "../../../../../__app_modules/media/media/browser/cast/dispatchUrl.js";
+import { decodeItemAction } from "@shared-contracts/media/item-action.mjs";
 
 describe('screen item actions', () => {
+  it('a play sent from the Media app keeps its context on the screen queue, through the wire (media tech doc, "The item channel")', async () => {
+    const playContext = { surface: 'media', initiation: 'sent', entry: { point: 'home', section: 'carry-on', position: 0 },
+      launchedFrom: { kind: 'album', id: 'plex:900', name: 'An Album' } };
+    const sent = { kind: 'playNow', clearRest: true, operationId: 'ctx-op', tappedAt: Date.now(),
+      item: { contentId: 'plex:900', title: 'An Album', itemType: 'container', playContext },
+      collectionItems: [{ contentId: 'plex:1', format: 'audio', playContext }, { contentId: 'plex:2', format: 'audio', playContext }] };
+    // The sender's URL, as the backend reads it and hands it to the screen.
+    const url = buildDispatchUrl({ deviceId: 'office-tv', play: 'plex:900', dispatchId: 'd-1', itemAction: sent });
+    const received = decodeItemAction(new URLSearchParams(url.split('?')[1]).get('itemAction'));
+    const c = createLocalSessionController({ clientId: 'screen' });
+    // The snapshot handed to the screen's Player (the local controller here
+    // stands in for its capture; its own adopt would mark a move `resumed`).
+    const adopted = [];
+    const actions = createScreenItemActions({ source: {
+      capture: c.portability.capture,
+      applyQueue: queue => { c.store.replace({ ...c.getSnapshot(), queue }); return { ok: true }; },
+      adopt: (snapshot, options) => { adopted.push(structuredClone(snapshot)); return c.portability.adopt(snapshot, options); },
+    }, targetId: 'screen' });
+    expect(await actions.execute(received)).toMatchObject({ ok: true });
+    const snap = adopted.at(-1);
+    // The item the screen's Player plays carries what it was sent…
+    expect(snap.currentItem.playContext).toEqual(playContext);
+    // …and the one its queue reaches next says the queue reached it.
+    expect(snap.queue.items.map(item => item.playContext.initiation)).toEqual(['sent', 'queue']);
+    expect(snap.queue.items[1].playContext.launchedFrom).toEqual(playContext.launchedFrom);
+  });
   it('serializes rapid queue mutations across the actual asynchronous owner commit', async () => {
     const c = createLocalSessionController({ clientId: 'screen' });
     c.queue.playNow({ contentId: 'old', format: 'video' });
