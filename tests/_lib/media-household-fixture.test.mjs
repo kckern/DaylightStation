@@ -125,20 +125,26 @@ describe('seeded household (real services over a temp data dir)', () => {
     expect(body.items.map((i) => i.contentId)).not.toContain(ID.ANATOMY);
   });
 
-  it('suggests rows in order for the screen: favourites, carry on, time of day (3+ days), new', async () => {
+  it('suggests rows in order for the screen: favourites, carry on (no time of day, no new)', async () => {
     const f = make();
     const house = createMediaHouseFixture({ deviceId: 'acceptance-media', name: 'Acceptance receiver', room: 'Virtual browser',
       deviceLiveness: { getLastSnapshot: () => null }, logger: quiet, household: f, registrySeed: f.seeded.registry, routineSnapshot: f.seeded.routines });
     const { body } = await request(house.app).get('/suggestions?deviceId=fleet:acceptance-media').expect(200);
-    expect(body.rows.map((r) => r.id)).toEqual(['favourites', 'carry-on', 'time-of-day', 'new']);
-    const tod = body.rows.find((r) => r.id === 'time-of-day').items;
-    expect(tod.map((i) => i.id)).toEqual([ID.FAITH]);
-    expect(tod[0].days).toBeGreaterThanOrEqual(3);
-    expect(body.rows.find((r) => r.id === 'new').items.map((i) => i.id)).toEqual([ID.MARIO_KART]);
+    expect(body.rows.map((r) => r.id)).toEqual(['favourites', 'carry-on']);
     const fav = body.rows.find((r) => r.id === 'favourites').items.find((i) => i.id === ID.BLUEY);
     expect(fav.continue).toMatchObject({ contentId: ID.KEEPY });
     // The removed item never appears anywhere.
     expect(JSON.stringify(body)).not.toContain(ID.ANATOMY);
+  });
+
+  it('offers picks for now from the seeded library, each with its reason', async () => {
+    const f = make();
+    const house = createMediaHouseFixture({ deviceId: 'acceptance-media', name: 'Acceptance receiver', room: 'Virtual browser',
+      deviceLiveness: { getLastSnapshot: () => null }, logger: quiet, household: f, registrySeed: f.seeded.registry, routineSnapshot: f.seeded.routines });
+    const { body } = await request(house.app).get('/picks').expect(200);
+    const added = body.items.find((i) => i.id === ID.MARIO_KART);
+    expect(added?.reason).toEqual({ code: 'added', text: 'Added this week' });
+    expect(body.items.length).toBeLessThanOrEqual(5);
   });
 
   it('played earlier names each start, newest first, with how it started', async () => {

@@ -3247,6 +3247,45 @@ export class PlexAdapter {
       .slice(0, limit);
   }
 
+  /**
+   * Films and shows nobody has started, from the named library sections
+   * (the Media start page's "Not watched yet" picks). A show counts only when
+   * none of its episodes is watched. Newest additions first, at most `limit`
+   * per section. Sections of another kind (music, photos) are skipped; a
+   * failing section is logged and left out.
+   * @param {{libraryIds: Array<string|number>, limit?: number}} opts
+   * @returns {Promise<Array<{id, type, title, thumbnail, addedAt}>>}
+   */
+  async getUnwatched({ libraryIds = [], limit = 40 } = {}) {
+    const ids = [...new Set((libraryIds || []).map(String).filter((id) => /^\d+$/.test(id)))];
+    const out = [];
+    for (const id of ids) {
+      let metadata = [];
+      try {
+        const response = await this.client.getContainer(
+          `/library/sections/${id}/all?unwatched=1&sort=addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=${limit}`,
+        );
+        metadata = response?.MediaContainer?.Metadata ?? [];
+      } catch (error) {
+        this.logger.warn?.('plex.unwatched.failed', { libraryId: id, error: error.message });
+        continue;
+      }
+      for (const item of metadata) {
+        if (item.type !== 'movie' && item.type !== 'show') continue;
+        if (item.type === 'show' && Number(item.viewedLeafCount) > 0) continue;
+        if (item.type === 'movie' && (Number(item.viewCount) > 0 || Number(item.viewOffset) > 0)) continue;
+        out.push({
+          id: `plex:${item.ratingKey}`,
+          type: item.type,
+          title: item.title ?? null,
+          thumbnail: item.thumb ? `${this.proxyPath}${item.thumb}` : null,
+          addedAt: plexAddedAt(item),
+        });
+      }
+    }
+    return out;
+  }
+
   async getItemsByLabel(labels, opts = {}) {
     const {
       types = ['show', 'movie'],

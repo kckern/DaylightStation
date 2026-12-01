@@ -2,13 +2,13 @@
  * Seeded household backend for the acceptance server (tech doc §2.4–2.9).
  *
  * Mounts the REAL household services — HouseholdMediaMemoryService,
- * MediaSuggestionsService, the play ledger, the favourites/removed YAML store,
+ * MediaSuggestionsService, MediaPicksService, the play ledger, the favourites/removed YAML store,
  * MarkContentWatched and the media router's `/household/*` routes — over a
  * throwaway data directory created per server start (`fs.mkdtemp`) from the
  * committed seed in `tests/_fixtures/media-household-seed/`. The seed holds
  * the same YAML the real datastores read; relative-time tokens in it
  * (`${local:D,M}`, `${iso:D,M}`) are expanded against "now" so spots, plays
- * and time-of-day history are always recent. Writes (favourite, remove /
+ * and the recently-added list are always recent. Writes (favourite, remove /
  * restore, watched) land in the temporary directory only; nothing here reads
  * or writes household data.
  *
@@ -25,6 +25,7 @@ import { createMediaRouter } from "../../__app_modules/media/media/server/api/me
 import { errorHandlerMiddleware } from '../../__backend/src/0_system/http/middleware/index.mjs';
 import { HouseholdMediaMemoryService } from "../../__app_modules/media/media/server/application/HouseholdMediaMemoryService.mjs";
 import { MediaSuggestionsService } from "../../__app_modules/media/media/server/application/MediaSuggestionsService.mjs";
+import { MediaPicksService } from "../../__app_modules/media/media/server/application/MediaPicksService.mjs";
 import { PlayLedgerRecorder } from "../../__app_modules/media/media/server/application/PlayLedgerRecorder.mjs";
 import { LivenessNowPlayingReader } from "../../__app_modules/media/media/server/application/LivenessNowPlayingReader.mjs";
 import { LoadOriginHints } from "../../__app_modules/media/media/server/application/LoadOriginHints.mjs";
@@ -178,15 +179,18 @@ export function createMediaHouseholdFixture({ catalog, livenessService = null, s
     logger,
   });
   let seeded = null;
-  const recentAdditions = { list: async () => (seeded?.recentAdditions || []).map((item) => ({ ...item })) };
   // The screen registry is built after this fixture (it needs our progress
-  // memory for spot folds); suggestions only asks it for merged-screen aliases.
+  // memory for spot folds); bound late for callers that ask for it.
   let boundScreens = null;
-  const lateScreens = { aliasesOf: (...args) => boundScreens?.aliasesOf?.(...args) };
-  const suggestions = new MediaSuggestionsService({
-    memory, playLedger, recentAdditions, screens: lateScreens, nowLocal, logger,
-  });
+  const suggestions = new MediaSuggestionsService({ memory, playLedger, logger });
   memory.onListChanged?.(({ householdId }) => (householdId == null ? suggestions.invalidateAll() : suggestions.invalidate(householdId)));
+  // Something for now: the seeded recently-added list is the only library
+  // source (the real catalog cannot be confined to the allowed titles).
+  const picks = new MediaPicksService({
+    memory, playLedger, nowLocal, logger,
+    library: { recentlyAdded: async () => (seeded?.recentAdditions || []).map((item) => ({ ...item })) },
+  });
+  memory.onListChanged?.(({ reason }) => { if (reason === 'watched') picks.invalidateAll(); });
 
   const router = createMediaRouter({
     mediaQueueService: {},
@@ -216,20 +220,22 @@ export function createMediaHouseholdFixture({ catalog, livenessService = null, s
     resetAt = Date.now();
     seeded = nextSeeded;
     suggestions.invalidateAll();
+    picks.invalidateAll();
     return seeded;
   }
   seed();
 
-  const HOUSEHOLD_PATH = /^\/api\/v1\/media\/(household|suggestions)(\/|\?|$)/;
+  const HOUSEHOLD_PATH = /^\/api\/v1\/media\/(household|suggestions|picks)(\/|\?|$)/;
   return {
     dataDir,
     memory,
     playLedger,
     suggestions,
+    picks,
     progress,
     originHints,
     app,
-    /** The seeded registry-only screens, routine snapshot and "New" list. */
+    /** The seeded registry-only screens, routine snapshot and recently-added list. */
     get seeded() { return seeded; },
     bindScreens(screens) { boundScreens = screens; },
     /** Put the household back to its seeded state (a journey that mutated it); `{ empty: true }` = nothing played yet. */

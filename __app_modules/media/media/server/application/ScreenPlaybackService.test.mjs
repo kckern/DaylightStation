@@ -6,7 +6,7 @@ const NOW = Date.parse('2026-10-03T15:00:00.000Z');
 const at = (minAgo) => new Date(NOW - minAgo * 60_000).toISOString();
 const routine = { kind: 'routine', id: 'automation:kitchen_button_1', name: 'Kitchen Button 1' };
 
-function build({ rows = [], snapshot = null, nowPlaying = [], aliases = null, browserPlayback = null } = {}) {
+function build({ rows = [], snapshot = null, nowPlaying = [], aliases = null, browserPlayback = null, personName = null } = {}) {
   const playLedger = { plays: vi.fn(async (q) => selectPlays(rows, { deviceId: q.deviceId, from: q.from, limit: q.limit })) };
   const memory = {
     nowPlaying: async () => ({ known: true, list: nowPlaying }),
@@ -18,7 +18,7 @@ function build({ rows = [], snapshot = null, nowPlaying = [], aliases = null, br
     nameOf: async (id) => ({ 'browser:dad': "Dad's laptop" }[id] ?? null),
   };
   const livenessService = { getLastSnapshot: (id) => (snapshot && id === 'livingroom-tv' ? { online: true, snapshot } : null) };
-  const service = new ScreenPlaybackService({ playLedger, livenessService, memory, screens, browserPlayback, clock: { now: () => NOW }, logger: { warn: vi.fn() } });
+  const service = new ScreenPlaybackService({ playLedger, livenessService, memory, screens, browserPlayback, clock: { now: () => NOW }, logger: { warn: vi.fn() }, personName });
   return { service, memory, playLedger };
 }
 
@@ -48,6 +48,8 @@ describe('ScreenPlaybackService.startedBy', () => {
       source: 'ledger',
       runStartedAt: at(50),
       audience: [],
+      audiencePeople: [],
+      surface: null,
     });
   });
 
@@ -156,6 +158,18 @@ describe('ScreenPlaybackService.startedBy', () => {
     expect((await service.startedBy({ deviceId: 'livingroom-tv' })).audience).toEqual(['test-learner']);
     const other = build({ rows: rows.slice(1), nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'plex:1' }] });
     expect((await other.service.startedBy({ deviceId: 'livingroom-tv' })).audience).toEqual([]);
+  });
+
+  it('names the audience from the household directory and says which app started the play', async () => {
+    const rows = [
+      { deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson', startedAt: at(2), origin: null, context: { surface: 'piano', initiation: 'app', audience: ['test-learner', 'test-guest'] } },
+    ];
+    const { service } = build({ rows, nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson' }],
+      personName: (id) => ({ 'test-learner': 'Learner' }[id] ?? null) });
+    expect(await service.startedBy({ deviceId: 'livingroom-tv' })).toMatchObject({
+      surface: 'piano',
+      audiencePeople: [{ id: 'test-learner', name: 'Learner' }, { id: 'test-guest', name: null }],
+    });
   });
 
   it('the live snapshot\'s origin wins and a device origin is named from the registry', async () => {

@@ -122,9 +122,9 @@ export function createMediaHouseFixture({
   app.use(express.json());
   app.use(createMediaHouseRouter({
     screenRegistry: screens, routineCatalog: catalog, routineHistory: history, screenPlayback: playback,
-    suggestions: household?.suggestions ?? null, logger,
+    suggestions: household?.suggestions ?? null, picks: household?.picks ?? null, logger,
   }));
-  const HOUSE_PATH = /^\/api\/v1\/media\/(screens|started-by|routines|suggestions)(\/|\?|$)/;
+  const HOUSE_PATH = /^\/api\/v1\/media\/(screens|started-by|routines|suggestions|picks)(\/|\?|$)/;
   return {
     app,
     screens,
