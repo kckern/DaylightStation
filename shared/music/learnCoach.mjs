@@ -14,6 +14,8 @@ export const FLOWER_AFTER = Object.freeze(['both-hands', 'together', 'first-step
 const LEGACY_STEP_PASSES = 6;
 /** Days after a piece is played through before its retention run is offered (and again after each run). */
 export const RETENTION_DAYS = 3;
+/** A cued take under this completeness is a notes problem, not a timing one: step back to free play, not a slower beat. */
+export const NO_BEAT_COMPLETENESS = 0.6;
 /**
  * The Gold ladder's speeds (2026-11-23 late night): the timed steps' tempos, ascending, the last 100, and a floor
  * in beats per minute that lifts any rung that would be slower. Household `sheetmusic.learn.goldTempos` and
@@ -97,10 +99,12 @@ export function coachTaskKey(task) {
   const rhythmTag = task.rhythm ? [['rhythm']] : [];
   // A step down to a join's half has its own key too: it is practice, never the half's own steps.
   const stepDownTag = task.stepDown ? [['step-down', task.stepDown]] : [];
+  // The no-beat step-down has its own key: it is practice and must never be counted as the free Silver steps it resembles.
+  const noBeatTag = task.reason === 'no-beat' ? [['no-beat']] : [];
   if (task.assist === 'none') return JSON.stringify(['silver-check', task.scoreId, task.fingerprint, task.range.start, task.range.end, partsOf(task.parts)]);
   return JSON.stringify([task.scoreId, task.fingerprint, task.range.start, task.range.end,
     partsOf(task.parts), task.mode, task.mode === 'free' ? null : task.tempoPercent, canonical(task.criteria),
-    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag]);
+    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag]);
 }
 
 export function makeCoachTask(plan, spec) {
@@ -654,7 +658,22 @@ function joinRecovery(plan, join, task, result) {
  * that is already the task, the bar alone; a one-bar task drops to its harder hand.
  */
 function recovery(plan, task, result) {
-  return smallerStep(plan, task, result) ?? findTheNotes(plan, task, result);
+  return noBeat(plan, task, result) ?? smallerStep(plan, task, result) ?? findTheNotes(plan, task, result);
+}
+
+/**
+ * R1 (2026-12-01): a cued take that misses on NOTES (completeness under NO_BEAT_COMPLETENESS) is not helped by more
+ * timed takes or a smaller timed drill. The same bars and hands, free, no beat, judged on the notes alone; two passes
+ * return to the timed step (the existing parent return). Timing-only misses keep the slower-beat path. A learner,
+ * Happy Birthday m0-3 at 50%, completeness 0.375 then 0.429: more timed takes were the only offer.
+ */
+function noBeat(plan, task, result) {
+  if (task.mode !== 'cued' || task.rhythm || task.reason === 'no-beat' || (task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
+  if (!((result.criteria?.completeness ?? 1) < NO_BEAT_COMPLETENESS)) return null;
+  return makeCoachTask(plan, { ...task, mode: 'free', tempoPercent: null, stepTempoPercent: null,
+    criteria: { completeness: task.criteria.completeness, cleanliness: task.criteria.cleanliness },
+    required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null, mastery: false, completes: false,
+    label: 'Without the beat', parent: task, depth: (task.depth ?? 0) + 1, reason: 'no-beat' });
 }
 
 /**
@@ -818,7 +837,9 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (!event?.id || current.evidence.some((prior) => prior.id === event.id)) return current;
   if (!validTask(plan, event.task)) throw new Error('Invalid coaching task identity');
   const task = makeCoachTask(plan, event.task);
-  const slot = isGoldWork(task) ? 'goldResume' : 'resume';
+  // A no-beat step-down of a Gold take is Gold work for the resume slot (it returns to a Gold parent).
+  const goldLineage = (at) => { for (let cur = at; cur; cur = cur.parent) if (isGoldWork(cur)) return true; return false; };
+  const slot = isGoldWork(task) || goldLineage(task) ? 'goldResume' : 'resume';
   // Starting a take on a passage set aside today brings it back: the learner chose
   // it, so it is coached again (smaller steps, and "come back later" once more).
   if (event.type === 'selection') {
@@ -837,8 +858,8 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (event.type !== 'outcome' || !assessable(event.result, task)) return current;
   const result = event.result;
   if (chosenTempo(task)) return applyChosenTempo(current, task, result, { plan, now, dayKey, id: event.id, slot });
-  // A step down to a join's half is practice: it proves none of the half's own steps (no credit, no counts).
-  const candidates = task.stepDown ? [] : plan.tasks.filter((candidate) => {
+  // A step down to a join's half, or the no-beat step, is practice: it proves none of the steps it resembles (no credit, no counts).
+  const candidates = task.stepDown || task.reason === 'no-beat' ? [] : plan.tasks.filter((candidate) => {
     if (!canProve(task, candidate)) return false;
     const segment = plan.segments.find((item) => item.id === candidate.passageId);
     if (!segment.authoredLadder || candidate.source === 'demonstration') return true;

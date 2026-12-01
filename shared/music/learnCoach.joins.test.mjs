@@ -355,7 +355,8 @@ describe('step down to the smaller join (2026-11-23 late)', () => {
   it('a timed step down on a join\'s Gold credits none of the passage\'s Gold rungs', () => {
     const plan = planOf(4);
     const timed = plan.segments.find((s) => s.id === 'join:p1:p2').tasks.find((t) => t.skill === 'timed-70');
-    let state = missTwice(ready4(plan), plan, timed, { ...bad, spans: spansOf({ 1: 3, 2: 2 }) });
+    // Notes found but wrong (completeness above the no-beat line), so the join's own step down applies.
+    let state = missTwice(ready4(plan), plan, timed, { ...bad, criteria: { ...bad.criteria, completeness: 0.8 }, spans: spansOf({ 1: 3, 2: 2 }) });
     const down = projectCoach({ plan, state, dayKey }).goldResume;
     expect(down).toMatchObject({ reason: 'smaller-join', stepDown: 'p1', mode: 'cued', tempoPercent: 70, range: { start: 0, end: 3 } });
     state = play(play(state, plan, down), plan, down);
