@@ -334,8 +334,10 @@ export class HouseholdMediaMemoryService {
       householdId: householdId ?? null, deviceId: deviceId ?? null, candidates: candidates.length,
       kept: items.length, dropped: byReason, ledgerRows: build?.reading?.ledgerRows ?? 0,
     };
-    // Every start-page load ranks; a line is worth an info only when it left something out.
-    if (dropped.length) this.#logger.info?.('media.carry-on.ranked', data);
+    // Every start-page load ranks, and nearly every ranking drops a same-series part,
+    // so a line is worth an info only when it left a play out for its kind (an app,
+    // a routine, a test): that is the judgement worth reading later.
+    if (dropped.some(({ reason }) => String(reason).startsWith('kind:'))) this.#logger.info?.('media.carry-on.ranked', data);
     else if (typeof this.#logger.sampled === 'function') this.#logger.sampled('media.carry-on.ranked', data, { maxPerMinute: 6, aggregate: true });
     else this.#logger.debug?.('media.carry-on.ranked', data);
     return {

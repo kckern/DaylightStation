@@ -428,6 +428,14 @@ describe('carry on keeps only plays someone would resume, ranked (Phase 4)', () 
     expect(deps.logger.debug).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ kept: 1, dropped: {} }));
   });
 
+  it('a drop that is not about the play\'s kind (barely started) is not worth an info', async () => {
+    const { service, deps } = withLedger([filmRecord({ playhead: 20, percent: 0 })], [row({ context: { surface: 'media' } })]);
+    const result = await service.carryOn({});
+    expect(result.items).toEqual([]);
+    expect(deps.logger.info).not.toHaveBeenCalledWith('media.carry-on.ranked', expect.anything());
+    expect(deps.logger.debug).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ dropped: { 'barely-started': 1 } }));
+  });
+
   it('one build ranks for many screens without new catalog lookups', async () => {
     const records = [
       P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-a': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),

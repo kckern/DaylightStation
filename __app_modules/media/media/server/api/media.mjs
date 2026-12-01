@@ -280,6 +280,8 @@ export function createMediaRouter(config) {
     }
     const header = String(req.get('X-Daylight-Device') ?? '').trim();
     const deviceId = named ?? (CARRY_ON_SCREEN_ID.test(header) ? header : null);
+    // The answer depends on the asking screen's header, so a cache must key on it.
+    res.vary('X-Daylight-Device');
     res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit, deviceId }));
   }));
 

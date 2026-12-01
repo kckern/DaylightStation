@@ -94,7 +94,7 @@ describe('GET /media/household/carry-on', () => {
   it('without ?deviceId= the asking page is the X-Daylight-Device header (the id the web start page sends on every call)', async () => {
     const { app, householdMediaMemory } = makeApp({ records });
     const spy = vi.spyOn(householdMediaMemory, 'carryOn');
-    await request(app).get('/api/v1/media/household/carry-on?limit=12').set('X-Daylight-Device', 'browser:test-page').expect(200);
+    await request(app).get('/api/v1/media/household/carry-on?limit=12').set('X-Daylight-Device', 'browser:test-page').expect(200).expect('Vary', /X-Daylight-Device/);
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ deviceId: 'browser:test-page' }));
     // An ephemeral tab is no screen: ranked for no screen, not refused.
     await request(app).get('/api/v1/media/household/carry-on').set('X-Daylight-Device', 'ephemeral:test-tab').expect(200);
