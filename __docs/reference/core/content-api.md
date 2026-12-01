@@ -258,7 +258,8 @@ codec is copied, the source audio must be one the mp4 muxer accepts (AAC in prac
   mp4 changes or the time passes, the talk answers 503 without running ffmpeg again.
 - Temp files left by a killed build (older than the 120 s ffmpeg timeout) are removed
   the next time that talk is built.
-- Served with ranges, `ETag` and `Last-Modified` (a rebuilt file gets a new `ETag`).
+- Served with ranges, `ETag` and `Last-Modified` (a rebuilt file gets a new `ETag`)
+  and `Cache-Control: private, no-cache`: clients may store it but revalidate every time.
 
 Answers: `422 {error:'no_audio_rendition'}` for any other type, `400
 {error:'invalid_talk_id'}` for an id that is not plain `[A-Za-z0-9_-]` segments, `404`

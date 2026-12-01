@@ -340,7 +340,8 @@ export function createProxyRouter(config = {}) {
     }
     if (!resource) return res.status(404).json({ error: 'Media file not found', type, path: relativePath });
     return streamMediaResourceWithRanges(req, res, resource, {
-      'Cache-Control': LONG_CACHE,
+      // Derived and rebuilt when its mp4 changes: store, but always revalidate (ETag).
+      'Cache-Control': 'private, no-cache',
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Access-Control-Allow-Origin': '*',

@@ -36,11 +36,23 @@ describe('GET /proxy/local-content/stream/talk/*?stream=audio', () => {
     const res = await request(a).get('/proxy/local-content/stream/talk/a/b/12?stream=audio').set('Range', 'bytes=0-3').expect(206);
     expect(res.headers['content-type']).toMatch(/^audio\/mp4/);
     expect(res.headers['content-range']).toBe('bytes 0-3/10');
+    expect(res.headers['cache-control']).toBe('private, no-cache');
     expect(res.text).toBe('0123');
     expect(proxyMediaService.getLocalContentAudio).toHaveBeenCalledWith({ type: 'talk', mediaRef: 'a/b/12' });
     expect(proxyMediaService.getLocalContentMedia).not.toHaveBeenCalled();
     const whole = await request(a).get('/proxy/local-content/stream/talk/a/b/12?stream=audio').expect(200);
     expect(whole.text).toBe('0123456789');
+  });
+
+  it('the mp4 route (no ?stream=audio) keeps its long cache', async () => {
+    const file = tempFile();
+    const { a, proxyMediaService } = wired(async () => file);
+    proxyMediaService.getLocalContentMedia.mockResolvedValue({
+      kind: 'found', resource: { size: 10, mimeType: 'video/mp4', open: () => fs.createReadStream(file) },
+    });
+    const res = await request(a).get('/proxy/local-content/stream/talk/a/b/12').expect(200);
+    expect(res.headers['cache-control']).toBe('public, max-age=31536000');
+    expect(proxyMediaService.getLocalContentAudio).not.toHaveBeenCalled();
   });
 
   it('422 for a type with no rendition, 404 for a talk with no video, 400 for a bad id, 503 when it cannot be made', async () => {
