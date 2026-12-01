@@ -82,6 +82,7 @@ export function recoveryWording(recovery, names = EMPTY, measures = EMPTY_LIST) 
       : { button: 'Try a little slower', sentence: 'try a little slower' };
   }
   if (recovery.reason === 'rhythm') return { button: 'Tap the rhythm', sentence: 'tap the rhythm' };
+  if (recovery.reason === 'no-beat') return { button: 'Play it without the beat', sentence: 'play it without the beat' };
   const button = recovery.reason === 'one-hand' ? `Practice the ${recovery.parts?.[0] === 'lh' ? 'left' : 'right'} hand`
     : `Practice ${bars()}`;
   return { button, sentence: lower(button) };
@@ -89,8 +90,9 @@ export function recoveryWording(recovery, names = EMPTY, measures = EMPTY_LIST) 
 /** The plan step a task belongs to: itself, or the step a recovery drill came from. */
 const rootOf = (task) => { let at = task; while (at?.parent) at = at.parent; return at; };
 /** What a drill's pass card says comes next: a smaller or growing drill by its bars, otherwise its step. */
-const nextName = (task, segment, measures) => {
-  if (!(task.depth > 0) || task.reason === 'one-hand' || task.reason === 'slower-beat') return setName(rootOf(task));
+// eslint-disable-next-line react-refresh/only-export-components -- pure wording is exported for focused contract tests
+export const nextName = (task, segment, measures) => {
+  if (!(task.depth > 0) || task.reason === 'one-hand' || task.reason === 'slower-beat' || task.reason === 'no-beat') return setName(rootOf(task));
   if (task.range.start === segment.inMeasure && task.range.end === segment.outMeasure) return setName(rootOf(task));
   return measureRangeLabel(measures, task.range.start, task.range.end);
 };

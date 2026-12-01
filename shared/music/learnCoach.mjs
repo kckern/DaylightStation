@@ -684,7 +684,7 @@ function noBeat(plan, task, result, { evidence = [], dayKey = null } = {}) {
     && item.passedCredits.includes(item.task.key))) return null;
   if (task.mode !== 'cued' || task.rhythm || task.reason === 'no-beat' || (task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
   if (!((result.criteria?.completeness ?? 1) < NO_BEAT_COMPLETENESS)) return null;
-  return makeCoachTask(plan, { ...task, mode: 'free', tempoPercent: null, stepTempoPercent: null,
+  return makeCoachTask(plan, { ...task, skill: 'no-beat', mode: 'free', tempoPercent: null, stepTempoPercent: null,
     criteria: { completeness: task.criteria.completeness, cleanliness: task.criteria.cleanliness },
     required: null, assist: null, stallSeconds: null, legacyRequired: null, stepDown: null, mastery: false, completes: false,
     label: 'Without the beat', parent: task, depth: (task.depth ?? 0) + 1, reason: 'no-beat' });

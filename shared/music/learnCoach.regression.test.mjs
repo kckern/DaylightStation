@@ -26,6 +26,7 @@ describe('R1: a cued Gold take that misses on notes steps back to the same bars 
     const resume = view(plan, twice(undefined, plan, step, lost)).goldResume;
     expect(resume).toMatchObject({ passageId: 'tail', mode: 'free', reason: 'no-beat', depth: 1, range: step.range, parts: step.parts });
     expect(resume.criteria.placement).toBeUndefined();
+    expect(resume.skill).toBe('no-beat');
   });
 
   it('a timing-only miss keeps today\'s step (slower beat), never the no-beat step', () => {

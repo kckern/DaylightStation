@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
-import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording, silverReplayStart } from './LearnCoach.jsx';
+import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
 import { applyCoachEvent, coachTaskKey, createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
 const h = vi.hoisted(() => ({ profile: 'guest', lab: null, labs: 0,
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), sampled: vi.fn() } }));
@@ -430,4 +430,15 @@ describe('silverReplayStart (Silver played again on a unit that has it)', () => 
     expect(silverReplayStart({ skills: [step('right'), step('left'), step('silver', { assist: 'none' })] }, { 'k-right': 'locked' })?.skill).toBe('left');
     expect(silverReplayStart({ skills: [step('silver', { assist: 'none' })] })).toBeNull();
   });
+});
+
+it('names the no-beat step-back in child words, never "back to Silver"', () => {
+  const words = recoveryWording({ reason: 'no-beat', range: { start: 0, end: 3 }, parts: ['rh', 'lh'] }, {}, []);
+  expect(words).toEqual({ button: 'Play it without the beat', sentence: 'play it without the beat' });
+});
+
+it('the pass card after a no-beat step names the step it returns to, not its bars', () => {
+  const parent = { skill: 'timed-50', label: 'Gold 50%', range: { start: 0, end: 3 }, depth: 0 };
+  const task = { reason: 'no-beat', depth: 1, parent, range: { start: 1, end: 2 } };
+  expect(nextName(task, { inMeasure: 0, outMeasure: 7 }, [])).toBe('50%');
 });
