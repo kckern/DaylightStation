@@ -11,7 +11,7 @@ import { ChannelIcon, EffectIcon, LEGEND, RefiningIcon, StatusIcon, TimingIcon, 
  * `stage`): the parts refine still has to pin, the filtered parts (the review), or the ones that
  * play (browse only). A part is one line (owner, 2026-11-22: "more compact, better icon usage"):
  * where it stands, its time, its effect and channel as icons (partVisuals.jsx), its label on one
- * line, and its timing as a small mark. A verdict keeps its word in view (Approved, Let play, Redo);
+ * line, and its timing as a small mark. A verdict keeps its word in view (Kept filtered, Lets play, Redo);
  * every icon carries its word as a tooltip, and the "?" in the header opens the icon key. The part in
  * hand opens to its whole label and the same facts in words, with its reasons and card.
  */
@@ -45,8 +45,8 @@ export function timecode(t) {
  */
 export function rowStatus(r) {
   const v = r?.verdict?.verdict || (r?.reviewed ? 'approve' : null);
-  if (v === 'approve') return { glyph: '✓', word: 'Approved', tone: 'done' };
-  if (v === 'remove' || r?.why === 'removed') return { glyph: '×', word: 'Let play', tone: 'done' };
+  if (v === 'approve') return { glyph: '✓', word: 'Kept filtered', tone: 'done' };
+  if (v === 'remove' || r?.why === 'removed') return { glyph: '×', word: 'Lets play', tone: 'done' };
   if (v === 'ignore') return { glyph: '–', word: 'Ignored', tone: 'done' };
   if (v === 'redo') return { glyph: '↻', word: 'Redo', tone: 'redo' };
   if (plays(r)) return { glyph: '', word: 'Plays', tone: 'quiet' };

@@ -12,7 +12,8 @@ import { isSceneRow, plays } from './reviewScope.js';
 import { whyLine } from './whyLine.js';
 import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
 import { RunLock } from './RunLock.jsx';
-import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisuals.jsx';
+import { ChannelIcon, EffectIcon, effectFamily } from './partVisuals.jsx';
+import { PartState } from './PartState.jsx';
 import { EffectMenu } from './EffectMenu.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
@@ -142,7 +143,6 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const isWord = row.modality === 'said' && LANGUAGE_GROUPS.includes(row.group);
   const why = whyLine(row);
   const playing = plays(row);
-  const timing = timingState(row);
   const refining = refineState?.state;
   const verdict = row.verdict?.verdict;
   const wantsCard = row.effect === 'skip-card' || (isScene && row.card);
@@ -419,11 +419,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         <Text className="cf-card-part__title" title={`${row.label} · ${timecode(row.in)}–${timecode(row.out)}`}>{row.label}</Text>
         <span className="cf-card-part__facts" title={[row.group && groupLabel(row.group), row.modality, row.handFixed ? 'hand-fixed' : null].filter(Boolean).join(' · ')}>
           <ChannelIcon row={row} size={16} />
-          {refining ? <span className="cf-card-part__chip is-refining">{refining}</span>
-            : timing ? <span className={`cf-card-part__chip is-${timing.key}${timing.unsure ? ' is-unsure' : ''}`} data-timing={timing.key}
-              title={timing.unsure ? 'Timing unsure: listen before approving' : timing.word}>
-              <span className={`cf-ico cf-ico--timing is-${timing.unsure ? 'unsure' : timing.key}`} aria-hidden="true"><timing.Icon size={13} stroke={1.8} aria-hidden="true" /></span>
-              <span className="cf-card-part__chiptext">{timing.word.startsWith('Timing unsure') ? 'Timing unsure' : timing.word}</span></span> : null}
+          <PartState row={row} refining={refining} />
         </span>
       </div>
 

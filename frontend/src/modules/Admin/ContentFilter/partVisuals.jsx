@@ -22,7 +22,7 @@ export const effectFamily = (row) => (plays(row) ? null : EFFECT[row?.effect]?.f
 
 const CHANNEL = { said: { Icon: IconMessage, word: 'Said' }, heard: { Icon: IconEar, word: 'Heard' }, shown: { Icon: IconEye, word: 'Shown' } };
 const STATUS = {
-  Approved: IconCircleCheck, 'Let play': IconCircleCheck, Ignored: IconMinus, Redo: IconRefresh, Plays: IconPlayerPlay, 'Not reviewed': IconCircle,
+  'Kept filtered': IconCircleCheck, 'Lets play': IconCircleCheck, Ignored: IconMinus, Redo: IconRefresh, Plays: IconPlayerPlay, 'Not reviewed': IconCircle,
 };
 const REFINING = { 'Refining…': IconLoader2, Waiting: IconClock, Queued: IconClock };
 
@@ -35,7 +35,7 @@ const REFINING = { 'Refining…': IconLoader2, Waiting: IconClock, Queued: IconC
 export function timingState(row) {
   if (!row?.timing) return null;
   if (triedRefine(row) && !row.handFixed) {
-    if ((row.unsure || []).includes('refine-giveup')) return { key: 'unsure', word: 'Word not found', Icon: IconAlertTriangle, unsure: true };
+    if ((row.unsure || []).some((u) => u === 'refine-giveup' || u === 'refine-not-found')) return { key: 'unsure', word: 'Word not found', Icon: IconAlertTriangle, unsure: true };
     if (row.timing === 'rough') return { key: 'rough-left', word: 'Rough after refine', Icon: IconAlertTriangle, unsure: true };
     return { key: 'unsure', word: 'Timing unsure: listen before approving', Icon: IconAlertTriangle, unsure: true };
   }
@@ -73,6 +73,13 @@ export function StatusIcon({ status, size }) {
   const Icon = STATUS[status.word] || IconCircle;
   return <span className={`cf-ico cf-ico--status is-${status.tone}`} aria-hidden="true"><Icon size={size || 16} stroke={1.8} /></span>;
 }
+const STATE_ICON = { open: IconCircle, kept: IconCircleCheck, 'lets-play': IconCircleCheck, redo: IconRefresh, plays: IconPlayerPlay };
+/** The icon of a part's state (partState.js): a spinner while it is in a refine. It takes the chip's colour. */
+export function StateIcon({ state, size = 14 }) {
+  if (state.key === 'refining') return <RefiningIcon state={state.text} size={size} />;
+  const Icon = STATE_ICON[state.key] || IconCircle;
+  return <span className="cf-ico cf-ico--state" aria-hidden="true"><Icon size={size} stroke={1.8} /></span>;
+}
 /** A part in a refine: working, or waiting its turn. */
 export function RefiningIcon({ state, size = 14 }) {
   const Icon = REFINING[state] || IconClock;
@@ -90,7 +97,7 @@ const sample = (Icon, className) => <span className={`cf-ico ${className}`} aria
 export const LEGEND = [
   ['Where it stands', [
     [sample(IconCircle, 'cf-ico--status is-open'), 'Not reviewed'],
-    [sample(IconCircleCheck, 'cf-ico--status is-done'), 'Approved, or Let play: reviewed'],
+    [sample(IconCircleCheck, 'cf-ico--status is-done'), 'Kept filtered, or Lets play: reviewed'],
     [sample(IconRefresh, 'cf-ico--status is-redo'), 'Redo'],
     [sample(IconPlayerPlay, 'cf-ico--status is-quiet'), 'Plays under your settings'],
   ]],

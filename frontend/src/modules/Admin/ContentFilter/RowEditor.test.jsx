@@ -29,18 +29,20 @@ const item = (name) => screen.getByRole('menuitem', { name: new RegExp(`^${name}
 
 describe('RowEditor (the part card)', () => {
   beforeEach(() => { calls.length = 0; fail = null; vi.restoreAllMocks(); });
-  it('the timing chip is neutral text with a coloured icon', () => {
-    show({ ...word, timing: 'refined', unsure: [] });
-    const chip = screen.getByText('Refined').closest('.cf-card-part__chip');
-    expect(chip.querySelector('.cf-ico--timing.is-refined')).toBeTruthy();
-    expect(screen.getByText('Refined').className).toContain('cf-card-part__chiptext');
+  it('the part state is said once: one status chip, no timing chip, no "Refined" pill', () => {
+    const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, timing: 'refined', unsure: [] }} onChanged={vi.fn()} /></MantineProvider>);
+    const states = container.querySelectorAll('[role="status"].cf-state');
+    expect(states).toHaveLength(1);
+    expect(states[0].textContent).toBe('Not reviewed');
+    expect(container.querySelector('.cf-card-part__chip')).toBeNull();
+    expect(screen.queryByText('Refined')).toBeNull();
   });
   it('a word refine did not find is never a green "Safe window": amber, in words, with Refine again in More', async () => {
     show({ ...word, timing: 'safe-window', unsure: ['refine-giveup', 'safe-window'] });
     expect(screen.queryByText('Safe window')).toBeNull();
-    const chip = screen.getByText('Word not found').closest('[data-timing]');
-    expect(chip.getAttribute('data-timing')).toBe('unsure');
-    expect(chip.querySelector('.cf-ico--timing.is-unsure')).toBeTruthy();
+    const chip = screen.getByText('Not reviewed · Word not found').closest('.cf-state');
+    expect(chip.getAttribute('data-state')).toBe('open');
+    expect(chip.className).toContain('is-warn');
     expect(screen.getByText(/Refine could not find this word/)).toBeTruthy();
     await openMore();
     expect(screen.getByRole('menuitem', { name: /^Refine again/ })).toBeTruthy();

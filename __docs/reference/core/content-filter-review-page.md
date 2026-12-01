@@ -45,11 +45,14 @@ still plays and pauses the film and `?` lists the keys. Picking a part from the 
 timeline goes back to Review (or Plays).
 
 **Reviewed or not** (owner, 2026-11-22: "verified or not"). A part's status is one of **Not
-reviewed**, **Approved**, **Let play** or **Redo** (and Plays for a part that plays); there is no
-"To do" / "Check" split. A filtered part refine left a `refine-*` reason on (word not found, coarse
-edges, unknown) keeps that doubt on its **timing**: the list's timing icon and the card's timing chip
-are amber, in words ("Word not found", "Rough after refine", "Timing unsure", tooltip "Timing
-unsure: listen before approving"), never a green "Safe window". The rail still counts these parts
+reviewed**, **Kept filtered**, **Lets play** or **Redo** (and Plays for a part that plays); there is no
+"To do" / "Check" split. The part card says it **once**, in one state chip (`PartState.jsx`, words from
+`partState.js`: "Not reviewed", "Kept filtered", "Lets play", "Redo" or "Redo: edges", the refine word,
+"Plays"); the list's status words (`rowStatus`) are the same. There is no separate timing chip, and no
+green "Refined" pill. A filtered part refine left a `refine-*` reason on (word not found, coarse
+edges, unknown) keeps that doubt on its **timing**: the list's timing icon is amber and the card's state chip carries
+the doubt after its word ("Not reviewed · Word not found", "· Rough after refine", "· timing unsure"),
+amber on an open or redo part, never a green "Safe window". The rail still counts these parts
 (`reviewScope.js` `needsCheck`) as "n with unsure timing". Every tab change logs
 `content_filter.review.stage_tab` (`stage`, `from`, `via`: default / click / key / part, `shown`).
 
@@ -388,7 +391,7 @@ here needs a verdict"; on Refine: what refine does, and "Nothing is left to refi
 do only" (on Review only); Film order (default) or Needs a look first; and **?**, the icon key. A part
 is one line (owner 2026-11-22: "more compact, better icon usage, better visual language"): a status
 icon, its time (`m:ss.s`, `h:mm:ss.s` from an hour on), its effect and channel icons, its label on one
-line, the status in a word on every row (`rowStatus`: To do, Check, Approved, Let play, Redo, Ignored,
+line, the status in a word on every row (`rowStatus`: Not reviewed, Kept filtered, Lets play, Redo, Ignored,
 Plays; owner: an icon "should have a word too"),
 and its timing mark, or a spinner / clock while it is in a refine. The part in hand opens to its
 whole label and the same facts in words (span · group · said/shown · effect, its timing, unsure
@@ -396,7 +399,7 @@ reasons, card). Icons are Tabler SVGs, each with its word as tooltip and accessi
 
 | Meaning | Icon | Colour |
 |---------|------|--------|
-| To do / Check / Approved / Let play / Redo / Plays | circle / alert triangle / circle-check / filter-off / refresh / play | white / amber / green / green / orange / grey |
+| Not reviewed / Kept filtered / Lets play / Redo / Plays | circle / circle-check / circle-check / refresh / play | white / green / green / orange / grey |
 | Muted, Bleeped | volume-off, wave | audio (`--cf-fx-audio`) |
 | Blurred, Picture hidden | blur, eye-off | picture (`--cf-fx-picture`) |
 | Skipped | skip-forward | skip (`--cf-fx-skip`) |
@@ -408,9 +411,9 @@ reasons, card). Icons are Tabler SVGs, each with its word as tooltip and accessi
 **Colour roles.** One colour language across the page. **Green is done** (approved, refined, a stage
 complete). **Orange is redo or needs a look** (Redo, rough or unsure timing, a stuck run). **Effect
 families** each own one colour in the list's icons, the part card's effect button and the
-timeline's and strip's marks: audio (mute, bleep), picture (blur, hide), skip. **Chips are neutral**
-(grey text on a neutral pill); only a chip's icon carries a colour (for timing, `.cf-ico--timing`
-with `is-unsure` for amber), so a row of chips never competes with the verdict colours. Grey plays
+timeline's and strip's marks: audio (mute, bleep), picture (blur, hide), skip. **The state chip** (`.cf-state`) is the one chip on the part card: a fixed-height
+pill whose word ellipsizes, coloured by tone (`done` `--ds-success`, `warn` `--ds-warning`, `busy` /
+`neutral` / `quiet` text tokens). The list's timing icons keep their own colours (`.cf-ico--timing`). Grey plays
 or has nothing to say; the accent blue is the stage in hand and the selection.
 
 ## Adding a part by hand (2026-11-30)
