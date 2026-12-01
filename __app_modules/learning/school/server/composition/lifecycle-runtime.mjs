@@ -523,6 +523,29 @@ try {
     setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
   }
 
+  // Opt-in CPU profile of the 04:00 study-day rollover
+  // (DAYLIGHT_SCHOOL_ROLLOVER_PROFILE=on): recording starts 10 s before the
+  // boundary and is written 60 s after it to
+  // <media>/logs/school/profiles/rollover-<weekday>.cpuprofile.
+  if (process.env.DAYLIGHT_SCHOOL_ROLLOVER_PROFILE === 'on') {
+    const { scheduleAtStudyDayBoundary } = await import("./studyDayBoundaryScheduler.mjs");
+    const { createRolloverProfiler } = await import("./rolloverProfiler.mjs");
+    const fsp = await import("node:fs/promises");
+    const { Session } = await import("node:inspector/promises");
+    const profiler = createRolloverProfiler({
+      openSession: async () => { const session = new Session(); session.connect(); return session; },
+      writeFile: async (file, body) => {
+        await fsp.mkdir(path.dirname(file), { recursive: true });
+        await fsp.writeFile(file, body);
+      },
+      mediaDir: configService.getMediaDir(),
+      logger: schoolLifecycleLogger,
+    });
+    const timezone = configService.getTimezone?.() || null;
+    scheduleAtStudyDayBoundary({ timezone, offsetMs: -10_000, run: () => profiler.start(), logger: schoolLifecycleLogger });
+    scheduleAtStudyDayBoundary({ timezone, offsetMs: 60_000, run: (day) => profiler.stop(day), logger: schoolLifecycleLogger });
+  }
+
   // Recompute a learner's board answers the moment new evidence drops them
   // (SchoolDayReadPrefetch): the index hears the event before the Portal
   // does, so the board's re-read joins a computation already running. Only

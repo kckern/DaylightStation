@@ -250,6 +250,13 @@ of a line each; absence of an `http.response` line is not absence of a request.
 | `school.day-read.warmed` / `warm-failed` | The warm-up after boot |
 | `system.event-loop.lag` | Whether the server itself stalled |
 
+Rollover CPU profile (opt-in, `DAYLIGHT_SCHOOL_ROLLOVER_PROFILE=on`, needs a
+restart): recording starts 10 s before the 04:00 study-day boundary and is
+written 60 s after it to `<media>/logs/school/profiles/rollover-<weekday>.cpuprofile`
+(`school.rollover.profile-written` / `profile-failed`). Seven file names,
+overwritten each week; nothing deletes them. Open one in Chrome DevTools,
+Performance, Load profile.
+
 Switches (environment, default on): `DAYLIGHT_SCHOOL_WARM_READS=off`,
 `DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off` (prefetch and backstop refresh),
 `DAYLIGHT_SCHOOL_DAY_READ_REFRESH=off` (backstop refresh only).
