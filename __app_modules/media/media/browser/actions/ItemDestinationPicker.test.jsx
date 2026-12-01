@@ -17,8 +17,8 @@ describe('ItemDestinationPicker with several items', () => {
     const source = seen.at(-1);
     expect(source.play).toBe('plex:a');
     expect(source.itemAction.clearRest).toBe(true);
-    expect(source.itemAction.collectionItems.map((entry) => entry.contentId)).toEqual(['plex:a', 'plex:b']);
-    expect(source.itemAction.collectionItems[1].playContext).toMatchObject({ surface: 'media', initiation: 'sent' });
+    expect(source.itemAction.collectionItems).toEqual([{ contentId: 'plex:a', title: 'A' }, { contentId: 'plex:b', title: 'B' }]);
+    expect(source.itemAction.collectionPlayContext).toMatchObject({ surface: 'media', initiation: 'sent', entry: { point: 'history', position: 2 } });
   });
 
   it('one item stays a plain play', () => {

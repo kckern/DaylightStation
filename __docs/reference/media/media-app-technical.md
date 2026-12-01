@@ -450,7 +450,9 @@ falls back to the screen path.
   Media app's 60 s rule on the speaker's own state decides.
 - **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
   <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
-  add, Play Next or Play First), `handoff-unsupported`, `nothing-to-play`,
+  add, Play Next or Play First, or a play of several items as one queue, such
+  as History's replay: an `itemAction` with more than one `collectionItems`
+  entry), `handoff-unsupported`, `nothing-to-play`,
   `invalid-request`, `unknown_target` (a colour the hub config lacks), and
   every hub skip reason other than `unreachable` (`unknown_target`,
   `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
@@ -951,9 +953,9 @@ most 200), newest first.
   without `?household=`), and which has a `display_name` or `name`. Anyone
   else is dropped from `audience` and from `label`; no name is made from an
   id. Photos are `/static/img/users/<id>`.
-- `tz` is the IANA zone the ledger's `localTime` stamps are written in (the
-  zone `play/log` stamps with, `DEFAULT_TIMEZONE`). The page groups days by
-  each sitting's `localTime` date and formats clock times in `tz`.
+- `tz` is the household's IANA zone (`configService.getTimezone()`, the
+  system `timezone`). The page groups days by each sitting's `localTime` date
+  and formats clock times in `tz`.
 
 **Response:**
 
@@ -982,6 +984,17 @@ The page's ▶ on a sitting never sends a list id: a show or season carries on
 from its newest item through the usual play (its saved spot), and anything
 else plays the sitting's own item ids as one queue (one item action with
 `collectionItems`, at most 50). See media-app.md, "History (job 6)".
+
+**On the wire.** A play on a screen carries its `itemAction` as JSON in the
+load URL's query, so such a list is compacted (`compactCollection` in
+`shared/contracts/media/item-action.mjs`): each entry is `{ contentId, title? }`
+(what a queue entry needs; the Player reads the rest), titles are cut to 48
+characters and kept in play order only while the encoded entries stay within
+4,000 characters, and the play context is sent once as
+`collectionPlayContext`. Every decoder (`decodeItemAction`, and Play here
+through `collectionItemsOf`) gives each entry that context back, known fields
+only. Fifty History items build a URL of about 5 KB (25 KB before), under the
+8 KB a proxy accepts. A speaker refuses such a play with `no-queue`.
 
 #### Favourites
 

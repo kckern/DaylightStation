@@ -1561,8 +1561,10 @@ contexts plays come from are the things the start page offers to start.
       an album, a playlist, or a mix) plays the sitting's own items as one
       queue, in the order they played, at most 50
       (`useContentDispatch.playItemsAsQueue`: one item action with
-      `collectionItems`, here or on a screen; with no screen chosen yet, Play
-      on… sends the same list).
+      `collectionItems`, here or on a screen, compacted to ids and short
+      titles with one shared play context so it fits the load URL; with no
+      screen chosen yet, Play on… sends the same list). A speaker has no
+      queue and refuses it in plain words.
     - A list, album or playlist id is never played: what a list holds today is
       not what was played that evening.
     App and routine rows have no ▶: that app or routine decides what plays

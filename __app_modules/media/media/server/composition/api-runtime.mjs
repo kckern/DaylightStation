@@ -3,7 +3,6 @@ import { MediaSurfaceConfigService } from "../application/MediaSurfaceConfigServ
 import { MediaQueueEvents } from "#apps/events/RealtimePublications.mjs";
 import { MediaQueue } from "../domain/entities/MediaQueue.mjs";
 import path from "path";
-import { DEFAULT_TIMEZONE } from '#domains/core/utils/timezone.mjs';
 
 export async function createMediaApiRuntime({ configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService }) {
   // Household media memory — recent across screens, carry on with per-screen
@@ -52,8 +51,9 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
         const name = profile.display_name || profile.name || null;
         return name ? { name } : null;
       },
-      // The zone play/log's local stamps (nowTs24, the ledger's localTime) use.
-      timezone: () => DEFAULT_TIMEZONE,
+      // The household's zone (system.timezone), which History's day headings
+      // and clock times are read in.
+      timezone: () => configService.getTimezone?.() ?? null,
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }

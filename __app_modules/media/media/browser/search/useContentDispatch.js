@@ -68,6 +68,7 @@ import { aimKey } from "../habits/aimKey.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { isContainerInput } from "../session/containerExpansion.js";
 import { mediaPlayContext, containerLaunch } from "../lib/mediaPlayContext.js";
+import { compactCollection } from '@shared-contracts/media/item-action.mjs';
 
 // Screens that apply an item action's start position: Media sessions (named
 // browsers, and screens commanded over the websocket). Others load by URL and
@@ -200,7 +201,8 @@ export function useContentDispatch() {
       execute: command => {
         castTo(actionTargets, oneOff ? 'fork' : mode, id, item?.title, {
           verb: ['add', 'playNext', 'playFirst'].includes(kind) ? 'queue' : 'play',
-          shuffle: kind === 'shuffle', itemAction: command, ...resume,
+          // Several items ride a GET query: each cut to its id and title, one shared context.
+          shuffle: kind === 'shuffle', itemAction: collectionItems ? compactCollection(command) : command, ...resume,
         });
         return { ok: true, pending: true, operationId: command.operationId };
       },
@@ -214,6 +216,8 @@ export function useContentDispatch() {
     // working while full Media owners always use the common operation seam.
     if (!destination) {
       if ((kind === 'playNow' || kind === 'shuffle') && collectionItems) {
+        // As the owner does for a collection: played in its order, shuffle off.
+        config?.setShuffle?.(false);
         queue.playNow(collectionItems[0], { clearRest: true });
         for (const entry of collectionItems.slice(1)) queue.add(entry);
       } else if (kind === 'playNow' || kind === 'shuffle') {

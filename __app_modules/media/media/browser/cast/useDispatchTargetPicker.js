@@ -22,6 +22,7 @@ import { itemKind } from "../habits/mediaHabits.js";
 import { canPlayOn } from "../habits/playDestination.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { executeItemAction } from "../actions/itemAction.js";
+import { collectionItemsOf } from '@shared-contracts/media/item-action.mjs';
 import { rankScreens, screenCanTop } from "../fleet/screenRanking.js";
 import { usePhoneKeeps, useWatchPhoneKeeps } from "./usePhoneKeeps.jsx";
 import { expandPhoneInstalls } from "./phoneKeeps.js";
@@ -307,7 +308,8 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
       mediaLog.playOnHere({ kind: itemAction.kind, contentId: itemAction.item?.contentId ?? null });
       let result;
       try {
-        result = await executeItemAction({ kind: itemAction.kind, item: itemAction.item, collectionItems: itemAction.collectionItems, destination: local });
+        // A compacted collection (History's replay) takes its shared play context back here.
+        result = await executeItemAction({ kind: itemAction.kind, item: itemAction.item, collectionItems: collectionItemsOf(itemAction), destination: local });
       } catch (error) {
         result = { ok: false, reason: error?.message };
       }

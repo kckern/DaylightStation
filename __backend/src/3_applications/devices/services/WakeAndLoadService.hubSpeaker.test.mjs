@@ -217,6 +217,26 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-queue' });
   });
 
+  it('a play of several items as one queue (a History replay) is refused: a speaker plays one thing', async () => {
+    const { svc, gateway } = makeService();
+    const itemAction = { kind: 'playNow', operationId: 'op-3', tappedAt: 1, clearRest: true,
+      item: { contentId: 'plex:100003' }, collectionItems: [{ contentId: 'plex:100003' }, { contentId: 'plex:100004' }] };
+    const result = await play(svc, { play: 'plex:100003', itemAction });
+    expect(gateway.calls).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-queue' });
+    expect(typeof result.error).toBe('string');
+    expect(result.error).not.toMatch(/no-queue/);
+  });
+
+  it('a play whose collection is a single item still plays it', async () => {
+    const { svc, gateway } = makeService();
+    const itemAction = { kind: 'playNow', operationId: 'op-4', tappedAt: 1,
+      item: { contentId: 'plex:100003' }, collectionItems: [{ contentId: 'plex:100003' }] };
+    const result = await play(svc, { play: 'plex:100003', itemAction });
+    expect(result.refusal).toBeUndefined();
+    expect(gateway.calls.length).toBeGreaterThan(0);
+  });
+
   it('a load with nothing to play is refused without calling the hub', async () => {
     const { svc, gateway } = makeService();
     expect(await play(svc, { open: 'menu' })).toMatchObject({ ok: false, refusal: 'nothing-to-play' });
