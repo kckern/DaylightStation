@@ -197,10 +197,6 @@
 .cf-card-part__chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap;
   color: var(--ds-text-mid); background: var(--ds-surface-alt); }
 // Neutral text; only the icon carries the timing colour (.cf-ico--timing).
-.cf-card-part__where { flex: none; width: 56px; text-align: right; font-size: 12px; color: var(--ds-text-mid); font-variant-numeric: tabular-nums; }
-.cf-card-part__step { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--admin-radius-sm); border: 1px solid var(--ds-border); color: var(--ds-text-high); }
-.cf-card-part__step:hover:not(:disabled) { background: var(--ds-surface-alt); }
-.cf-card-part__step:disabled { opacity: 0.35; cursor: default; }
 .cf-card-part__why { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cf-card-part__why > button { flex: none; } // Refine keeps its whole label and key; the sentence ellipsizes
 .cf-part-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
@@ -216,13 +212,20 @@
 .cf-card__btn .cf-keybar__key { flex: none; }
 .cf-card-part__btn .cf-keybar__key { opacity: 0.55; background: transparent; border-color: currentColor; }
 .cf-card-part__btn.is-secondary.is-gray { border-color: var(--ds-border); }
-.cf-card-part__btn.is-chosen { box-shadow: 0 0 0 2px currentColor; }
-.cf-card-part__actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
-.cf-card-part__play, .cf-card-part__verdicts { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+.cf-card-part__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
+.cf-card-part__play { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
 .cf-card-part__btn { height: 40px; padding: 0 9px; font-size: 13px; }
 .cf-card-part__btn .cf-keybar__key { min-width: 16px; font-size: 10px; }
 .cf-card-part__btn.is-icon { padding: 0 8px; }
-.cf-card-part__verdicts .is-approve { min-width: 96px; }
+// The decision bar: Undo, More | the three verbs | Previous, "17 of 22", Next. Only Keep it filtered is filled.
+.cf-decide { flex: 1 1 560px; display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; }
+.cf-decide__spacer { flex: 1 1 auto; }
+.cf-decide__divider { flex: none; align-self: stretch; width: 1px; margin: 6px 8px; background: var(--ds-border); }
+.cf-decide__where { flex: none; padding: 0 4px; font-size: 13px; color: var(--ds-text-mid); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-decide .cf-card-part__btn { flex: none; white-space: nowrap; }
+.cf-decide .cf-card-part__btn.is-primary { background: var(--ds-accent); border-color: var(--ds-accent); color: var(--ds-on-accent, #fff); }
+.cf-decide .cf-card-part__btn[aria-pressed="true"] { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
+.cf-card-part__btn.is-on { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
 // A narrow card (1280 wide windows) keeps every button whole: the play buttons drop their key
 // labels (their tooltips still name the key) before anything is clipped.
 @container (max-width: 600px) {

@@ -48,6 +48,8 @@ function enqueueLevelWrite(path, owner, value) {
 
 export const RUN_BUSY_TEXT = 'A refine is running: effects, timing and the card text can change when it finishes.';
 
+/** What the status line says once a verdict is saved (the part then moves on). */
+const VERDICT_SAID = { approve: 'Kept filtered.', remove: 'Lets play.' };
 const ORIGINAL_PLAYING_TEXT = 'Original is playing. Switch back to the filtered film to keep it filtered.';
 
 export function useReviewStation({ ratingKey, data, effectHolds = null, reload, refreshReview, selected, select, activeView, runBusy = false, openRowId = null }) {
@@ -234,15 +236,16 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   };
 
   // Runs when a save lands: read the CURRENT scope/rows, and leave a cursor the user moved meanwhile.
-  const advance = (from) => {
+  const advance = (from, said = null) => {
     if (latest.current.selectedId !== from.id) return;
     // A part being refined is skipped: its verdict waits for the new timing.
     const list = (latest.current.scoped || []).filter((r) => r.id === from.id || !latest.current.refining?.[r.id]);
     const sc = latest.current.scope || DEFAULT_SCOPE;
     const next = stepFrom(list, from.id, 1, { onlyOpen: true, scope: sc });
-    if (next) { go(next, 'auto'); return; }
+    if (next) { go(next, 'auto'); if (said) setMessage(said); return; }
     const open = list.filter((r) => r.id !== from.id && isOpen(r, sc)).length;
-    setMessage(open ? `End of this view. ${open} still open above.` : `All ${list.length} in this view reviewed.`);
+    const tail = open ? `End of this view. ${open} still open above.` : `All ${list.length} in this view reviewed.`;
+    setMessage(said ? `${said} ${tail}` : tail);
   };
 
   const guarded = async (key, fn) => {
@@ -267,7 +270,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     if (!activeView.current) return;
     setUndoStack((s) => [...s, { rowId: r.id, verdict, changed: Boolean(change) }]);
     reload();
-    advance(r);
+    advance(r, VERDICT_SAID[verdict]);
   };
 
   // Keeping it filtered (approve, and widen, which approves) is refused while Original plays: the

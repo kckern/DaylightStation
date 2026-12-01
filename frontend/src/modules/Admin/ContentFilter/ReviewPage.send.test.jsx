@@ -43,6 +43,7 @@ describe('refine from the review page', () => {
     payload = base(rows);
     render(ui());
     fireEvent.click(screen.getByRole('button', { name: 'L*rd' }));
+    // This film opens on the Refine tab: the bar there is one Refine button.
     fireEvent.click(within(document.querySelector('.cf-card-part')).getByRole('button', { name: /^Refine/ }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ kind: 'send-back', cues: ['l'] });

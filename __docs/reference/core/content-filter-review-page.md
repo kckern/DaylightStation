@@ -145,28 +145,37 @@ readers), the part in hand marked but never expanded (the card carries its detai
 icon is a control**: it takes that row in hand and opens the effect menu (it stays shut when the
 pick is refused, e.g. while unsaved timing holds the cursor).
 
-**Part card** (`RowEditor.jsx`), one 280 px panel of five lines, none of which grows:
+**Part card** (`RowEditor.jsx`), one 280 px panel of five lines, none of which grows (the decision bar and the play buttons share line 4):
 
 1. **Identity**: the **effect button** (icon, word, ▾, `E`) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
-   tooltip); the timing chip; `5/17`; ‹ › (Page Up / Page Down).
-2. **Why** (`whyLine.js`, one line, full text in its tooltip) and **Refine (R)**: filled only when
-   refining is the fix, a quiet "Refine again" once refine has tried the part, its run state in
-   place of the button (Waiting / Refining… / Queued).
+   tooltip); the timing chip. The position and Previous / Next live in the decision bar.
+2. **Why** (`whyLine.js`, one line, full text in its tooltip). Refine is no longer here: it sits in
+   the decision bar (More, or alone on the Refine tab).
 3. **Timing**: the strip. There is no Save step: a drag, a ← → nudge or I / O saves itself 0.5 s after
    the last move (never while the pointer is still down), shown as "Saving…" and an amber pulsing
    marker under the band that settles to grey. Beside it: **Undo** (the last autosaves of this part,
    back to what each replaced, or to the measured timing if the part had no hand fix) and **Reset**
    (drop the hand fix). A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
    an ellipsis when narrow, full name on hover).
-4. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)** | **Approve (F)**, **Let it play
-   (L)**, **Redo (D)** (the reason prompt), ↶ (U). On the Refine tab there are no verdict buttons.
+4. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)**, then the **decision bar**
+   (`DecisionBar.jsx`, `.cf-decide`, `role="toolbar"` "Decide"), left to right: **Undo** `U` (a
+   labelled tool, only when there is a verdict to undo), **More** ▾ (menu: **Redo…** `D`, which opens
+   the reason prompt, and **Refine** / **Refine again** `R` while refining applies), then the three
+   verbs **Let it play** `L`, **Fix it** `E` (`aria-pressed` while its effect menu is open) and **Keep
+   it filtered** `F`, a divider, and ‹ **Previous** (Page Up), "17 of 22", **Next** › (Page Down). On
+   the Refine tab there are no verbs and no More: one **Refine** `R` button (filled when refining is
+   the fix, outlined as "Refine again" once it has tried). A part that plays has no verbs and no
+   More. Keep it filtered goes through the station's guarded path, so it is refused while the
+   Original plays. After a saved verdict the status reads "Kept filtered." or "Lets play.", then the
+   usual auto-advance.
 
-**Button roles** (one decision per card). Exactly one button is **primary** (filled): **Approve**
-while the part has no verdict. The rest are
-**secondary** (outlined: the other verdicts, the play buttons) or **tool** (quiet: Undo, Reset,
-↶). A chosen verdict stays visible as a ring plus a check on its button (`aria-pressed`), not as a
-second filled button. Only gray buttons get a gray border.
+**Button roles** (one decision per card). Exactly one button is **primary** (filled, the accent
+colour): **Keep it filtered**, only while the part has no verdict, is not being heard unfiltered, and
+the card is not on the Refine tab. Everything else is **secondary** (outlined gray: the other verbs,
+the play buttons) or **tool** (quiet: Undo, More, Previous, Next). No orange, no green, and no ring
+or check on any verb: a part that has a verdict is told so by the list and the status line, not by a
+lit button. Only gray buttons get a gray border.
 5. **Status** (40 px): the station's last message, the redo reasons (one line), notices and run
    notes. On a card narrower than 600 px (a 1280 window) the play buttons drop their key labels
    (their tooltips keep them) before anything is clipped.

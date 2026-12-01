@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { ActionIcon, Button, Menu, Popover, SegmentedControl, Select, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { IconArrowBackUp, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconEye, IconPlayerPlay, IconRestore } from '@tabler/icons-react';
+import { IconArrowBackUp, IconChevronDown, IconEye, IconPlayerPlay, IconRestore } from '@tabler/icons-react';
 import { DaylightAPI } from '../../../lib/api.mjs';
 import { createAppLogger } from '../../../lib/ui/index.js';
 import { queueWrite } from './effectHolds.js';
@@ -16,17 +16,19 @@ import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisual
 import { EffectMenu } from './EffectMenu.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
+import { DecisionBar, Key, KeyButton } from './DecisionBar.jsx';
 import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js';
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
- * better use of the space, the buttons should be more prominent"). Five lines, none of which grows:
- *   1. identity: the effect (a menu, E), the label, its channel, its timing, n/total and ‹ ›
- *   2. why it gets its effect, and Refine (R)
+ * better use of the space, the buttons should be more prominent"). Six lines, none of which grows:
+ *   1. identity: the effect (a menu, E), the label, its channel and its timing
+ *   2. why it gets its effect
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
  *      (AUTOSAVE_MS after the last move), with Undo for the last saves and Reset to the measured timing
- *   4. play (Space), filtered (Enter), unfiltered (W) | Approve (F), Let it play (L), Redo (D), Undo (U)
- *   5. one status line for messages, the redo reasons and run notes
+ *   4. play (Space), filtered (Enter), unfiltered (W)
+ *   5. the decision bar (DecisionBar.jsx): Undo, More | Let it play, Fix it, Keep it filtered | Previous, 17 of 22, Next
+ *   6. one status line for messages, the redo reasons and run notes
  * Every button carries its key. The full keymap is behind ? in the header.
  */
 const logger = createAppLogger('admin').child('content-filter');
@@ -48,14 +50,6 @@ export function effectChoices(modality) {
   const fits = (e) => fitEffectToChannel(e, modality, { hasRegions: true }) === e || fitEffectToChannel(e, modality, { hasRegions: false }) === e;
   return [{ label: 'Use settings', value: 'profile' }, { label: 'Off', value: 'off' },
     ...CUE_EFFECTS.filter(([e]) => fits(e)).map(([value, label]) => ({ label, value }))];
-}
-
-const Key = ({ k }) => <kbd className="cf-keybar__key">{k}</kbd>;
-
-/** A button that shows its key. */
-const ROLE_VARIANT = { primary: 'filled', secondary: 'outline', tool: 'subtle' };
-function KeyButton({ k, role, variant, icon = false, className = '', children, ...rest }) {
-  return <Button size="sm" variant={variant ?? (role ? ROLE_VARIANT[role] : undefined)} className={`cf-card-part__btn ${role ? `is-${role}` : ''} ${rest.color === 'gray' ? 'is-gray' : ''} ${className}`} {...rest}><span className="cf-card__btn">{icon ? <IconCheck size={14} aria-hidden="true" /> : null}<span className="cf-card__btn-label">{children}</span> <Key k={k} /></span></Button>;
 }
 
 const membersOf = (r) => r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : []);
@@ -330,6 +324,10 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     return () => { ports.current = {}; };
   });
 
+  // Refine sits in the decision bar (More, or alone on the Refine tab): filled only where refine is the next step.
+  const refineOffer = !isScene && !playing && !refining && !row.hand
+    ? { show: true, primary: Boolean(why.refine && row.timing === 'rough' && !why.tried), label: row.timing === 'rough' && !why.tried ? 'Refine' : 'Refine again' }
+    : null;
   const showStrip = single && !playing;
   const fx = playing ? (row.why === 'removed' ? 'Plays (removed)' : 'Plays') : effectChip(row.effect);
   const family = effectFamily(row);
@@ -427,21 +425,10 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
               <span className={`cf-ico cf-ico--timing is-${timing.unsure ? 'unsure' : timing.key}`} aria-hidden="true"><timing.Icon size={13} stroke={1.8} aria-hidden="true" /></span>
               <span className="cf-card-part__chiptext">{timing.word.startsWith('Timing unsure') ? 'Timing unsure' : timing.word}</span></span> : null}
         </span>
-        <span className="cf-card-part__where" aria-label={position ? `Part ${position.index + 1} of ${position.total}` : 'Not in this list'}>
-          {position ? `${position.index + 1}/${position.total}` : '–'}
-        </span>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.prev} disabled={!position || position.index <= 0} aria-label="Previous part" title="Previous part (Page Up)"><IconChevronLeft size={18} /></UnstyledButton>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.next} disabled={Boolean(position) && position.index >= position.total - 1} aria-label="Next part" title="Next part (Page Down)"><IconChevronRight size={18} /></UnstyledButton>
       </div>
 
       <div className="cf-card-part__why">
         <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
-        {!isScene && !playing && !refining && !row.hand ? (
-          // Filled only where refine is the next step; a part it already tried gets a quiet "Refine again".
-          <KeyButton k="R" role="tool" size="compact-sm" variant={why.refine && row.timing === 'rough' && !why.tried ? 'light' : undefined} color={why.tried ? 'gray' : undefined} disabled={Boolean(pending)} onClick={handlers.refine}>
-            {row.timing === 'rough' && !why.tried ? 'Refine' : 'Refine again'}
-          </KeyButton>
-        ) : null}
       </div>
 
       <div className="cf-card-part__timing">
@@ -476,18 +463,13 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         <div className="cf-card-part__play">
           <KeyButton k="Space" role="secondary" color="gray" className="is-icon" onClick={handlers.togglePlay} aria-label="Play or pause the film" title="Play or pause the film (Space)"><IconPlayerPlay size={16} aria-hidden="true" /></KeyButton>
           <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title={unfiltered ? 'Put the filter back on, where the film is (Enter)' : 'Play this part with its effect, from 4 s before (Enter)'}>Filtered</KeyButton>
-          <KeyButton k="W" role="secondary" color={unfiltered ? 'orange' : 'gray'} aria-pressed={unfiltered}
+          <KeyButton k="W" role="secondary" color="gray" className={unfiltered ? 'is-on' : ''} aria-pressed={unfiltered}
             onClick={handlers.playWithout} title={unfiltered ? 'Put the filter back on, where the film is (W)' : 'Lift the filter off this part where the film is, to see what it hides. No setting changes (W)'}><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
         </div>
-        {playing ? null : stage === 'refine' ? null : (
-          <div className="cf-card-part__verdicts">
-            <KeyButton k="F" role={changedCount || verdict ? 'secondary' : 'primary'} color="green" className={`is-approve${verdict === 'approve' ? ' is-chosen' : ''}`} icon={verdict === 'approve'} aria-pressed={verdict === 'approve'} disabled={verdictLocked} onClick={() => handlers.verdict?.('approve')}>Approve</KeyButton>
-            <KeyButton k="L" role="secondary" color="gray" className={verdict === 'remove' ? 'is-chosen' : ''} icon={verdict === 'remove'} aria-pressed={verdict === 'remove'} disabled={verdictLocked || Boolean(busyText)}
-              title={busyText ? 'Let it play waits until the refine finishes' : undefined} onClick={() => handlers.verdict?.('remove')}>Let it play</KeyButton>
-            <KeyButton k="D" role="secondary" color="orange" className={verdict === 'redo' ? 'is-chosen' : ''} icon={verdict === 'redo'} aria-pressed={verdict === 'redo'} disabled={verdictLocked} onClick={() => (handlers.redo ? handlers.redo() : handlers.verdict?.('redo'))}>Redo</KeyButton>
-            {canUndo ? <KeyButton k="U" role="tool" className="is-icon" aria-label="Undo the last verdict" title="Undo the last verdict (U)" disabled={Boolean(busyText)} onClick={handlers.undo}><IconArrowBackUp size={16} aria-hidden="true" /></KeyButton> : null}
-          </div>
-        )}
+        <DecisionBar row={row} stage={stage} verdict={verdict} locked={verdictLocked} busy={Boolean(busyText)} original={unfiltered} canUndo={canUndo}
+          position={position} fixOpen={menuOpen} refine={refineOffer}
+          handlers={{ ...handlers, fix: handlers.fix ?? (() => { if (!fxDisabled) setMenuOpen(true); }),
+            redo: handlers.redo ?? (() => handlers.verdict?.('redo')) }} />
       </div>
 
       <div className="cf-card-part__status">

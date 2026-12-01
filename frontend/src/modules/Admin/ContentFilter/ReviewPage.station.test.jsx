@@ -106,6 +106,16 @@ describe('review station keys', () => {
     expect(reload).toHaveBeenCalled();
     expect(verdictLogs()[0][1]).toEqual(expect.objectContaining({ rk: '77', rowId: 'cue:w1', kind: 'words', category: 'profanity', effect: 'bleep', verdict: 'approve', dwellMs: 5000, replays: 2 }));
   });
+  it('after f saves the status says "Kept filtered." and one approve was sent; after l, "Lets play."', async () => {
+    show(); press('f');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Kept filtered.'));
+    expect(reviewCalls()).toHaveLength(1);
+    expect(reviewCalls()[0].body.verdict).toBe('approve');
+    press('l');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Lets play.'));
+    expect(reviewCalls()).toHaveLength(2);
+    expect(reviewCalls()[1].body.verdict).toBe('remove');
+  });
   it('auto-advance skips rows that already have a verdict (a verdict cleared by a moved span is open again)', async () => {
     payload = base([row('cue:w1', 'alpha'), row('cue:w2', 'bravo', { verdict: { verdict: 'approve' }, reviewed: { by: 'x' } }), row('cue:w3', 'charlie')]);
     show(); press('f');
@@ -153,7 +163,7 @@ describe('review station keys', () => {
     show();
     press(' ');
     expect(toggle).toHaveBeenCalledTimes(1);
-    const btn = screen.getByRole('button', { name: 'Next part' }); btn.focus();
+    const btn = screen.getByRole('button', { name: /^Next/ }); btn.focus();
     const notPrevented = fireEvent.keyDown(btn, { key: ' ' });
     expect(notPrevented).toBe(false);
     expect(toggle).toHaveBeenCalledTimes(2);
@@ -464,9 +474,10 @@ describe('review station keys', () => {
   });
   it('the Redo button opens the same reason prompt as D; a reason is a click or a key', async () => {
     show();
-    fireEvent.click(screen.getByRole('button', { name: /^Redo/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^More for this part/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Redo/ }));
     expect(calls).toHaveLength(0);
-    fireEvent.click(within(screen.getByRole('toolbar', { name: 'Redo reason' })).getByRole('button', { name: /timing/ }));
+    fireEvent.click(within(await screen.findByRole('toolbar', { name: 'Redo reason' })).getByRole('button', { name: /timing/ }));
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0].body).toEqual(expect.objectContaining({ verdict: 'redo', reason: 'timing' }));
   });
@@ -572,7 +583,7 @@ describe('review station keys', () => {
     // The effect keys live in the effect menu (E); the card's own buttons carry the rest.
     const menuKeys = async () => { press('e'); await screen.findByRole('menu'); const k = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent); press('Escape'); await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); return k; };
     expect(selected()).toBe('cue:w2');
-    expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'F', 'L', 'D', 'W']));
+    expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'F', 'L', 'W']));
     let keys = await menuKeys();
     expect(keys).toEqual(expect.arrayContaining(['M', 'P'])); expect(keys).not.toContain('B');
     press('PageDown');

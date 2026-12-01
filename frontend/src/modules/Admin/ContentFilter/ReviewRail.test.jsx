@@ -200,7 +200,7 @@ describe('the rail on the review page', () => {
     // Picking a part goes back to the parts.
     fireEvent.click(screen.getByRole('button', { name: 'heck' }));
     expect(open()).toBe('review');
-    expect(screen.getByRole('button', { name: /^Approve/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Keep it filtered/ })).toBeTruthy();
   });
   it('Approve is not a dead end: Space still plays the film, and one button goes back to the parts without a verdict', () => {
     payload = film(rows());
