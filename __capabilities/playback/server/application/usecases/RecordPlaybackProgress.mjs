@@ -146,7 +146,11 @@ export class RecordPlaybackProgress {
     let itemFacts = null;
     const compoundId = assetId.includes(':') ? assetId : `${type}:${assetId}`;
 
-    const resolved = this.contentCatalog.resolveSource(type, compoundId);
+    // A `type` that names no source (an id prefix that is a URL scheme, say)
+    // falls back to the compound id's own prefix.
+    const resolved = this.contentCatalog.resolveSource(type, compoundId)
+      ?? this.contentCatalog.resolve?.(compoundId)
+      ?? null;
     if (resolved) {
       try {
         progressNamespace = await this.contentCatalog.progressNamespace(resolved, compoundId);
