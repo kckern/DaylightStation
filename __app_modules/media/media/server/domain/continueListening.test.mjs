@@ -163,3 +163,15 @@ describe('continue listening — too short to continue', () => {
     expect(totalSeconds({ standalone: false, current: rec('plex:1', { duration: 60 }), parts: null })).toBeNull();
   });
 });
+
+describe('the kind of the newest play (one answer for phone and web)', () => {
+  it('an app or test play takes the book out; ambient, scheduled, occasion, media and unknown keep it', () => {
+    expect(judge({ playKind: 'app' })).toEqual({ status: 'out', reason: 'kind:app' });
+    expect(judge({ playKind: 'not-household' })).toEqual({ status: 'out', reason: 'kind:not-household' });
+    // A routine-started bedtime story is still a book someone is in; a talk played
+    // from a household list (an occasion) stays too.
+    for (const playKind of ['ambient', 'scheduled', 'occasion', 'media', null, undefined]) {
+      expect(judge({ playKind }).status).toBe('qualified');
+    }
+  });
+});

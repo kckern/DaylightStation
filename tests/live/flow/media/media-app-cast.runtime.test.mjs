@@ -7,19 +7,20 @@ test.describe('MediaApp — P4 cast', () => {
     await page.evaluate(() => localStorage.clear());
   });
 
-  test('desktop: the destination lives in the search box chip, not the header, and a click walks the cycle', async ({ page }) => {
+  test('desktop: "Plays on …" sits beside the search box, and a press opens the list without changing it', async ({ page }) => {
     await page.goto('/media');
     const chip = page.getByTestId('search-destination-chip');
     await expect(chip).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('cast-target-chip')).toHaveCount(0);
-    await expect(chip).toHaveText(/^▶ \S/);
-    const first = (await chip.innerText()).trim();
+    await expect(page.getByTestId('media-search-bar').getByTestId('search-destination-chip')).toHaveCount(0);
+    await expect(chip).toHaveText(/^Plays on This device/);
     await chip.click();
-    await expect.poll(async () => (await chip.innerText()).trim()).not.toBe(first);
+    await expect(page.getByTestId('dest-list')).toBeVisible();
+    await expect(chip).toHaveText(/^Plays on This device/);
   });
 
-  // A phone has no header "Playing on" control either: the same chip and ▾
-  // ride the right end of the search launcher (one destination, where you type).
+  // A phone carries the compact destination control at the right end of the
+  // search launcher.
   test.describe('phone launcher chip', () => {
     test.use({ viewport: { width: 390, height: 844 } });
     const row = (page) => page.getByTestId('media-search-launcher-row');
@@ -29,15 +30,12 @@ test.describe('MediaApp — P4 cast', () => {
       const chip = row(page).getByTestId('search-destination-chip');
       await expect(chip).toBeVisible({ timeout: 10000 });
       await expect(page.getByText('Playing on', { exact: true })).toHaveCount(0);
-      await expect(chip).toHaveText(/^▶ \S/);
-      const first = (await chip.innerText()).trim();
-      await chip.click();
-      await expect.poll(async () => (await chip.innerText()).trim()).not.toBe(first);
+      await expect(chip).toHaveText(/^This device/);
     });
 
-    test('the ▾ opens the destination list and Escape closes it', async ({ page }) => {
+    test('a press opens the destination list and Escape closes it', async ({ page }) => {
       await page.goto('/media');
-      await row(page).getByTestId('search-destination-list-toggle').click();
+      await row(page).getByTestId('search-destination-chip').click();
       await expect(page.getByTestId('dest-list')).toBeVisible();
       await expect(page.getByTestId('dest-list-row-local')).toBeVisible();
       await page.keyboard.press('Escape');

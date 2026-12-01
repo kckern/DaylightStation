@@ -166,10 +166,11 @@ test('STEER.11a on the handle: Pause all / Resume all reaches this device and th
     await phone.page.getByTestId('media-search-launcher').click();
     await phone.page.getByTestId('search-mode-input').fill(HOUSE_FIXTURE_TITLE.query);
     // Here on purpose. The film is already on the screen, so its info view's
-    // PLAY is "Start over on <screen>"; Play here plays it on this device.
+    // PLAY is "Start over on <screen>"; its ▾ list's This device plays it here.
     await phone.page.getByTestId(`search-mode-result-${HOUSE_FIXTURE_TITLE.id}`).click();
     await expect(phone.page.getByTestId('detail-play-now')).toHaveText(/Start over on Acceptance receiver/, { timeout: 30000 });
-    await phone.page.getByTestId('detail-play-here').click();
+    await phone.page.getByTestId('detail-play-choose').click();
+    await phone.page.getByTestId('detail-play-choose-list-row-local').click();
     await answerSpotChooser(phone.page);
     const native = phone.page.locator('.video-player video');
     await expect.poll(() => native.evaluate(v => !v.paused && v.currentTime > 0).catch(() => false), { timeout: 90000 }).toBe(true);

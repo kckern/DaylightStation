@@ -46,7 +46,9 @@ describe('the part card while a run works on the film', () => {
   it('leads with the run notice, and the strip says it is locked', () => {
     wrap(<RowEditor ratingKey="77" row={word} busyText={RUN_BUSY_TEXT} run={job} />);
     const card = screen.getByLabelText('Part under review');
-    expect(card.firstElementChild.className).toContain('cf-runlock');
+    // The notice leads the head panel beside the picture (2026-12-01 layout).
+    expect(card.firstElementChild.className).toContain('cf-card-part__head');
+    expect(card.firstElementChild.firstElementChild.className).toContain('cf-runlock');
     expect(screen.getByLabelText('Timing').className).toContain('is-run-locked');
     expect(screen.getByRole('note').textContent).toBe('Locked while the run works');
   });

@@ -1,0 +1,91 @@
+import React from "react";
+// Every play the Media app starts carries how it started (media tech doc,
+// "The item channel"): surface media, the initiation, where the tap was and
+// the container it was started as part of.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+
+vi.mock("../shell/NavProvider.jsx", () => ({ useNav: () => ({ view: 'home', params: {}, push: vi.fn() }) }));
+const dispatchToTarget = vi.fn(() => Promise.resolve(['d-1']));
+vi.mock("../cast/useDispatch.js", () => ({
+  useDispatch: () => ({ dispatchToTarget, dispatches: new Map(), retry: vi.fn(), recordLocal: vi.fn(() => 'a-1'), resolveLocal: vi.fn() }),
+}));
+let controller;
+vi.mock("../controller/useSessionController.js", () => ({
+  useSessionController: () => ({ controller, queue: controller?.queue, config: controller?.config }),
+}));
+let aim = { targetIds: [], mode: 'fork' };
+vi.mock("../cast/useCastTarget.js", () => ({ useCastTarget: () => aim }));
+const playSent = vi.fn();
+vi.mock("../logging/mediaLog.js", () => {
+  const stub = new Proxy({}, { get: (t, k) => (k === 'playSent' ? playSent : (t[k] ??= vi.fn())) });
+  return { default: stub, mediaLog: stub };
+});
+
+import { createLocalSessionController } from "../session/LocalSessionController.js";
+import { useContentDispatch } from "./useContentDispatch.js";
+import { FleetContext } from "../fleet/FleetProvider.jsx";
+
+const DEVICES = [{ id: 'office-tv', name: 'Office TV', content_control: { type: 'websocket' } }];
+const withFleet = ({ children }) => <FleetContext.Provider value={{ devices: DEVICES, store: null }}>{children}</FleetContext.Provider>;
+const HOME = { point: 'home', section: 'carry-on', position: 0 };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  aim = { targetIds: [], mode: 'fork' };
+  controller = createLocalSessionController({ clientId: 'ctx-client' });
+  controller.setPlayerHandle({ play: vi.fn(), pause: vi.fn(), seek: vi.fn() });
+});
+
+async function play(verb, id, item, opts) {
+  const { result } = renderHook(() => useContentDispatch(), { wrapper: withFleet });
+  await act(async () => { result.current.dispatchLeafVerb(verb, id, item, opts); await Promise.resolve(); });
+}
+
+describe('the context of a play from the Media app', () => {
+  it('a local play from a home tile: picked, with the tile it came from', async () => {
+    await play('playNow', 'plex:1', { title: 'Arrival' }, { entry: HOME });
+    const current = controller.getSnapshot().currentItem;
+    expect(current.playContext).toEqual({ surface: 'media', initiation: 'picked', entry: HOME });
+  });
+
+  it('a play continuing a saved spot is resumed', async () => {
+    await play('playNow', 'plex:1', { title: 'Arrival' }, { startAt: 4800, entry: HOME });
+    expect(controller.getSnapshot().currentItem.playContext.initiation).toBe('resumed');
+  });
+
+  it('a play sent to a screen is sent, on the item action the screen applies', async () => {
+    aim = { targetIds: ['office-tv'], mode: 'fork' };
+    await play('playNow', 'plex:1', { title: 'Arrival' }, { entry: { point: 'search', position: 3 } });
+    const call = dispatchToTarget.mock.calls.at(-1)[0];
+    expect(call.itemAction.item.playContext).toEqual({
+      surface: 'media', initiation: 'sent', entry: { point: 'search', section: null, position: 3 },
+    });
+  });
+
+  it('a whole container played names itself as what it was launched from', async () => {
+    aim = { targetIds: ['office-tv'], mode: 'fork' };
+    const { result } = renderHook(() => useContentDispatch(), { wrapper: withFleet });
+    await act(async () => {
+      result.current.playContainerAsQueue('plex:900', { title: 'An Album', type: 'album' }, { entry: { point: 'browse' } });
+      await Promise.resolve();
+    });
+    const call = dispatchToTarget.mock.calls.at(-1)[0];
+    expect(call.itemAction.item.playContext).toEqual({
+      surface: 'media', initiation: 'sent',
+      entry: { point: 'browse', section: null, position: null },
+      launchedFrom: { kind: 'album', id: 'plex:900', name: 'An Album' },
+    });
+  });
+
+  it('an item started from inside a container page carries that container', async () => {
+    const from = { kind: 'playlist', id: 'plex:77', name: 'Road Trip' };
+    await play('playNow', 'plex:1', { title: 'Song' }, { entry: { point: 'browse' }, launchedFrom: from });
+    expect(controller.getSnapshot().currentItem.playContext.launchedFrom).toEqual(from);
+  });
+
+  it('logs the entry with the play, so plays can be counted by section', async () => {
+    await play('playNow', 'plex:1', { title: 'Arrival' }, { entry: HOME });
+    expect(playSent).toHaveBeenCalledWith(expect.objectContaining({ contentId: 'plex:1', initiation: 'picked', entry: HOME }));
+  });
+});

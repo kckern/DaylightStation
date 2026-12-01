@@ -47,6 +47,8 @@ export function currentStep(segment) {
 
 /** `open` or `locked` for one projected step of a projected passage. */
 export function stepAccess(segment, step, mode) {
+  // Gold waits on a Silver bar earned under an older, looser one: no mode lets a child pick a Gold step around it.
+  if (step?.track === 'gold' && !step.ready && segment?.silverGated) return 'locked';
   if (!step || step.ready || step.key === currentStep(segment)?.key) return 'open';
   if (mode === 'open') return 'open';
   if (mode === 'open-to-silver') return step.track === 'silver' || Boolean(segment?.certification?.silver) ? 'open' : 'locked';

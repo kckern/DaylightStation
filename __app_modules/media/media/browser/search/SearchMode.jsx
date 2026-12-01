@@ -6,8 +6,9 @@
 // scope control and the icon cluster the instant the field got focus (the
 // one moment scope mattered). That rule is deleted. On mobile the dock is
 // now a launcher (Dock.jsx); tapping it mounts this component instead, which
-// gets the whole screen: ✕ + input (autofocus) + the destination chip (where
-// ▶ plays; Tab in the box or a tap on it cycles it — DestinationChip.jsx),
+// gets the whole screen: ✕ + input (autofocus) + the compact destination
+// control (where ▶ plays; a tap opens the destination list —
+// DestinationControl.jsx),
 // ScopeChips, StreamStatusLine, then a results list filling the rest.
 //
 // Rendered by the shell (MediaAppShell.jsx), not a route — it overlays
@@ -19,8 +20,9 @@
 // fallback, but NOT the ContentCombobox popover component — a Mantine
 // Combobox portal doesn't fit a full-screen surface. Results render via the
 // shared ResultRow (Content/combobox/ResultRow.jsx): a tap is a LOOK — a
-// leaf opens its detail page, a container its list — and the trailing ▶ that
-// names a screen ("▶ Office Screen") is the one deliberate play; ⋯ holds the
+// leaf opens its detail page, a container its list — and the trailing ▶ (an
+// icon named "Play <title> on Office Screen"; a right-click or long press
+// opens the destination list for that one play) is the one deliberate play; ⋯ holds the
 // rest (Play here, Play Next, Up Next, Add to Queue, Open detail). Results
 // this person picked for these words before come first (habits/). Tapping a row dispatches via the
 // same useContentDispatch path MediaContentSearch already uses.
@@ -36,8 +38,10 @@ import { StreamStatusLine, SourceFailureNote, SearchSkeletonRows } from "../../.
 import { ResultRow } from "../../../../../__capabilities/content-catalog/browser/result-row.mjs";
 import { useSearchContext } from "./useSearchContext.js";
 import { ScopeChips } from "./ScopeChips.jsx";
-import { DestinationChip, useDestinationCycle } from "./DestinationChip.jsx";
+import { DestinationControl } from "./DestinationControl.jsx";
+import { PlayChoice } from "./PlayChoice.jsx";
 import { useContentDispatch } from "./useContentDispatch.js";
+import { containerLaunch } from "../lib/mediaPlayContext.js";
 import { useSessionController } from "../controller/useSessionController.js";
 import { useNav } from "../shell/NavProvider.jsx";
 import { applyResultRowVerb } from "./resultRowVerbs.js";
@@ -120,13 +124,19 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   const { queue } = useSessionController('local');
   const { push } = useNav();
   const { scoresFor, rememberedFor, recordPick } = usePlayDestination();
-  const { cycle: cycleDestination } = useDestinationCycle();
-  // The careful choice: the chip's ▾ list, also opened by Alt+↓ in the box.
+  // The destination list, also opened by Alt+↓ in the box.
   const [destListOpen, setDestListOpen] = useState(false);
   const log = useMemo(() => getLogger().child({ component: 'search-mode' }), []);
   // The words on screen when a row is opened or played (set below, read by
   // the handlers, which are defined before the combobox that owns the text).
   const searchTextRef = useRef('');
+  const resultsRef = useRef([]);
+  // Where the tap was, for the play's context (media tech doc, "The item
+  // channel"): the row's place in the results shown, when it is one of them.
+  const searchFrom = useCallback((id) => {
+    const position = resultsRef.current.findIndex((row) => row?.id === id);
+    return { entry: { point: 'search', position: position >= 0 ? position : null } };
+  }, []);
   // The empty box offers Continue and recent searches (owner ruling
   // 2026-11-27); words are remembered with their scope only when acted on.
   const recents = useSearchRecents({ enabled: !addTo, allScopeKey: scopes[0]?.key ?? null });
@@ -229,7 +239,8 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   // Trailing ▶ on a container row (Task 14, spec D6): explicitly send the
   // whole container to the current destination, replacing the queue. This is
   // playback, not navigation, so SearchMode stays mounted for the next pick.
-  const handlePlayAll = useCallback((item) => {
+  // `targetIds`: one play somewhere else, picked from the row ▶'s list.
+  const handlePlayAll = useCallback((item, targetIds = null) => {
     const id = item?.id;
     if (!id) return;
     if (addTo) { addOnce(id, item, 'playAll'); return; }
@@ -239,9 +250,10 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     // A playable row's own ▶: play it where the ▶ says. Playback is not
     // navigation, so Search stays open for the next pick.
     // A film nobody has chosen a screen for asks where (its ▶ read "Play on…").
-    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, returnFocusRef: searchInputRef }); };
+    const from = { ...searchFrom(id), ...(Array.isArray(targetIds) ? { targetIds } : {}) };
+    const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, returnFocusRef: searchInputRef, ...from }); };
     if (!isContainer(item)) {
-      const route = dispatchLeafVerb('playNow', id, item);
+      const route = dispatchLeafVerb('playNow', id, item, from);
       ask(route);
       log.info('dispatch', { contentId: id, route, verb: 'play' });
       return;
@@ -251,15 +263,32 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     if (cont) {
       mediaLog.collectionContinued({ collectionId: id, contentId: cont.contentId, label: cont.label });
       const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
-      const route = dispatchLeafVerb('playNow', cont.contentId, episode);
+      const route = dispatchLeafVerb('playNow', cont.contentId, episode, { ...from, launchedFrom: containerLaunch(id, item) });
       ask(route, episode);
       log.info('dispatch', { contentId: cont.contentId, route, verb: 'continue' });
       return;
     }
-    const route = playContainerAsQueue(id, item);
+    const route = playContainerAsQueue(id, item, from);
     ask(route);
     log.info('dispatch', { contentId: id, route, verb: 'playAll' });
-  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, addTo, addOnce, recordPick, rememberWords]);
+  }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, addTo, addOnce, recordPick, rememberWords, searchFrom]);
+
+  // A row's ▶ with its destination list (not while adding to one screen,
+  // where the ▶ only ever adds there).
+  const rowLabelsWithChoice = useCallback((item) => {
+    const labels = rowLabelsFor(item);
+    if (addTo || !labels || !labels.playChoice) return labels;
+    return {
+      ...labels,
+      wrapPlay: (button) => (
+        <PlayChoice item={item} asks={!!labels.playAsks} enabled={!labels.playBusy}
+          onPlayOn={(targetIds) => handlePlayAll(item, targetIds)}
+          onChooseSeveral={() => setOneShotAction({ kind: 'playOn', item, returnFocusRef: searchInputRef, ...searchFrom(item.id) })}>
+          {button}
+        </PlayChoice>
+      ),
+    };
+  }, [rowLabelsFor, addTo, handlePlayAll, searchFrom]);
 
   // Trailing ⋯ on a leaf row: Play Now / Play Next / Up Next / Add to Queue
   // / Open detail. Reuses the exact appliers BrowseView rows use (queueOps
@@ -276,7 +305,8 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
       if (deviceId) { pushOverSurface('peek', { deviceId }); closeSurface('dispatch', { navigated: true }); }
       return;
     }
-    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { targetIds: [] }); return; }
+    const from = searchFrom(id);
+    if (action === 'playHere') { dispatchLeafVerb('playNow', id, item, { ...from, targetIds: [] }); return; }
     if (action === 'playOn' || action === 'addOn') {
       const returnFocusRef = {
         get current() {
@@ -284,19 +314,19 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
           return trigger?.isConnected ? trigger : searchInputRef.current;
         },
       };
-      setOneShotAction({ kind: action, item, returnFocusRef });
+      setOneShotAction({ kind: action, item, returnFocusRef, ...from });
       return;
     }
     if (action !== 'detail' && action !== 'details') {
-      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item);
-      if (route === 'ask') setOneShotAction({ kind: 'playOn', item, returnFocusRef: searchInputRef });
+      const route = dispatchLeafVerb(action === 'upNext' ? 'playFirst' : action, id, item, from);
+      if (route === 'ask') setOneShotAction({ kind: 'playOn', item, returnFocusRef: searchInputRef, ...from });
       return;
     }
     applyResultRowVerb('detail', item, { queue, push: pushOverSurface });
     // 'detail' is the only verb that navigates; queue mutations leave search
     // and its marker untouched.
     if (action === 'detail' || action === 'details') closeSurface('dispatch', { navigated: true });
-  }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold, recordPick, screenFor, rememberWords]);
+  }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold, recordPick, screenFor, rememberWords, searchFrom]);
 
   const combo = useContentCombobox({
     value: '',
@@ -335,6 +365,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     () => rankByHabits(collapseResultEditions(state.results), scoresFor(searchText), wholeCatalog && isSearching ? rememberedFor(searchText) : null),
     [state.results, scoresFor, rememberedFor, searchText, wholeCatalog, isSearching],
   );
+  resultsRef.current = results;
   // Keep on Phone states stay fresh only while keepable rows are shown.
   useWatchPhoneKeeps(null, { always: results.some(isKeepable) });
 
@@ -455,8 +486,8 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
           aria-label="Search media"
           value={searchText}
           onChange={(e) => handleInput(e.target.value)}
-          // Tab / Shift+Tab in the box cycle where ▶ plays (an add-to-one-screen
-          // search has no destination to change).
+          // Alt+↓ opens the destination list (an add-to-one-screen search has
+          // no destination to change). Tab moves focus as anywhere else.
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' && e.altKey && !addTo) {
               // Stopped here: the same keydown reaching the document would
@@ -466,16 +497,14 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
               setDestListOpen(true);
               return;
             }
-            if (e.key === 'ArrowDown' && idleActive) { if (moveInRecents(1)) e.preventDefault(); return; }
-            if (e.key !== 'Tab' || addTo || e.altKey || e.ctrlKey || e.metaKey) return;
-            if (cycleDestination(e.shiftKey ? -1 : 1, 'tab')) e.preventDefault();
+            if (e.key === 'ArrowDown' && idleActive) { if (moveInRecents(1)) e.preventDefault(); }
           }}
         />
         {!addTo && (
-          <DestinationChip
+          <DestinationControl
             compact
-            listOpen={destListOpen}
-            onListOpenChange={setDestListOpen}
+            open={destListOpen}
+            onOpenChange={setDestListOpen}
             returnFocusRef={searchInputRef}
           />
         )}
@@ -549,7 +578,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
                         thumbnail={item.thumbnail}
                         onTap={() => { log.info('search.recent-picked', { kind: 'continue', contentId: item.id, via: 'tap' }); handleChange(item.id, item); }}
                         onPlayAll={() => handlePlayAll(item)}
-                        rowLabels={rowLabelsFor(item)}
+                        rowLabels={rowLabelsWithChoice(item)}
                         onAction={handleMore}
                         extraActions={extraActions}
                         testId={`search-mode-continue-${item.id}`}
@@ -650,7 +679,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
               // leaves the hook's query/results intact.
               onTap={() => handleChange(item.id, item)}
               onPlayAll={() => handlePlayAll(item)}
-              rowLabels={rowLabelsFor(item)}
+              rowLabels={rowLabelsWithChoice(item)}
               onAction={handleMore}
               extraActions={extraActions}
               testId={`search-mode-result-${item.id}`}

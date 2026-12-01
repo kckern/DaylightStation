@@ -191,8 +191,9 @@ describe('carry on ordering and songs', () => {
   it('a recent next episode is not crowded out by older unfinished items', async () => {
     const records = [
       P('plex:12', { playhead: 1400, duration: 1400, lastPlayed: '2026-10-02 18:00:00', completedAt: 'x' }),
-      P('plex:film', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-01 21:00:00' }),
-      P('plex:doc', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-02 21:00:00' }),
+      // Older, but not yet stale (a film goes stale after 30 days).
+      P('plex:film', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-20 21:00:00' }),
+      P('plex:doc', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-21 21:00:00' }),
     ];
     const { service } = build({ records });
     const { items } = await service.carryOn({ limit: 2 });
@@ -274,6 +275,17 @@ describe('review fixes', () => {
     expect(new HouseholdMediaMemoryService(deps).canMarkWatched).toBe(true);
     expect(new HouseholdMediaMemoryService({ ...deps, markContentWatched: null }).canMarkWatched).toBe(false);
   });
+
+  it('reads app screens from the media config per call; {} when unset or failing', () => {
+    const { deps } = build();
+    let config = { play_reading: { app_screens: { 'browser:test-a': 'fitness', 'browser:test-b': 'media' } } };
+    const service = new HouseholdMediaMemoryService({ ...deps, playReadingConfig: () => config });
+    expect(service.appScreens()).toEqual({ 'browser:test-a': 'fitness' });
+    config = { play_reading: { app_screens: { 'fleet:test-c': 'piano' } } };
+    expect(service.appScreens()).toEqual({ 'fleet:test-c': 'piano' });
+    expect(new HouseholdMediaMemoryService(deps).appScreens()).toEqual({});
+    expect(new HouseholdMediaMemoryService({ ...deps, playReadingConfig: () => { throw new Error('boom'); } }).appScreens()).toEqual({});
+  });
 });
 
 describe('shared views for other household lists', () => {
@@ -344,5 +356,102 @@ describe('list-change listeners and degraded reads (batch A review)', () => {
   it('is not degraded when every lookup answered (even "not found")', async () => {
     const { service } = build({ records: [P('plex:missing', { playhead: 4800, duration: 7200, lastPlayed: '2026-10-01 21:00:00' })] });
     expect((await service.carryOn({})).degraded).toBe(false);
+  });
+});
+
+describe('carry on keeps only plays someone would resume, ranked (Phase 4)', () => {
+  // now = 2026-10-02 23:00 (build's nowTimestamp)
+  const filmRecord = (over = {}) => P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', lastDevice: 'fleet:livingroom-tv', spots: tvSpot, ...over });
+  const row = (over) => ({ startedAt: '2026-10-02T04:00:00.000Z', localTime: '2026-10-01 21:00:00', deviceId: 'fleet:livingroom-tv', contentId: 'plex:film', kind: 'movie', context: null, origin: null, ...over });
+  const withLedger = (records, rows, extra = {}) => {
+    const { deps } = build({ records, ...extra });
+    const playLedger = { plays: vi.fn(async () => rows) };
+    return { service: new HouseholdMediaMemoryService({ ...deps, playLedger, ...extra.deps }), deps, playLedger };
+  };
+
+  it('leaves out an item whose newest play was in an app (context.surface fitness)', async () => {
+    const { service, deps } = withLedger([filmRecord()], [row({ deviceId: 'browser:test-garage', context: { surface: 'fitness' } })]);
+    expect((await service.carryOn({})).items).toEqual([]);
+    expect(deps.logger.info).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ kept: 0, dropped: { 'kind:app': 1 } }));
+  });
+
+  it('a play recorded before contexts on a configured app screen is an app play; a later Media play brings it back', async () => {
+    const config = { play_reading: { app_screens: { 'browser:test-garage': 'fitness' } } };
+    const appRow = row({ deviceId: 'browser:test-garage', startedAt: '2026-10-02T03:00:00.000Z', localTime: '2026-10-01 20:00:00' });
+    const app = withLedger([filmRecord()], [appRow], { deps: { playReadingConfig: () => config } });
+    expect((await app.service.carryOn({})).items).toEqual([]);
+
+    const later = row({ context: { surface: 'media' } });
+    const media = withLedger([filmRecord()], [appRow, later], { deps: { playReadingConfig: () => config } });
+    expect((await media.service.carryOn({})).items.map((i) => i.contentId)).toEqual(['plex:film']);
+  });
+
+  it('three unfinished episodes of one show return one entry', async () => {
+    const ep = (id, lastPlayed) => P(id, { playhead: 600, duration: 1400, lastPlayed });
+    const { service } = build({ records: [ep('plex:11', '2026-10-01 18:00:00'), ep('plex:12', '2026-10-02 18:00:00'), ep('plex:21', '2026-09-30 18:00:00')] });
+    const { items } = await service.carryOn({});
+    expect(items.map((i) => i.contentId)).toEqual(['plex:12']);
+  });
+
+  it('with no ledger at all, a half-watched film is still returned (unknown kind is kept)', async () => {
+    const { service } = build({ records: [filmRecord()] });
+    expect((await service.carryOn({})).items.map((i) => i.contentId)).toEqual(['plex:film']);
+  });
+
+  it('nowOn still lists an app play that is on a screen now', async () => {
+    const { service } = withLedger([filmRecord()], [row({ deviceId: 'browser:test-garage', context: { surface: 'fitness' } })], {
+      nowPlaying: [{ deviceId: 'browser:test-garage', screenId: null, contentId: 'plex:film', state: 'playing', position: 2500 }],
+    });
+    const result = await service.carryOn({});
+    expect(result.items).toEqual([]);
+    expect(result.nowOn).toEqual([expect.objectContaining({ contentId: 'plex:film', deviceId: 'browser:test-garage' })]);
+  });
+
+  it('this screen (by any of its aliases) breaks a tie', async () => {
+    const records = [
+      P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'browser:test-old-tab': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+      P('plex:doc', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-other': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+    ];
+    const screenAliases = vi.fn(async (id) => (id === 'fleet:test-here' ? [id, 'browser:test-old-tab'] : [id]));
+    const { deps } = build({ records });
+    const here = await new HouseholdMediaMemoryService({ ...deps, screenAliases }).carryOn({ deviceId: 'fleet:test-here' });
+    expect(screenAliases).toHaveBeenCalledWith('fleet:test-here', undefined);
+    expect(here.items.map((i) => i.contentId)).toEqual(['plex:film', 'plex:doc']);
+    const other = await new HouseholdMediaMemoryService({ ...deps, screenAliases }).carryOn({ deviceId: 'fleet:test-other' });
+    expect(other.items.map((i) => i.contentId)).toEqual(['plex:doc', 'plex:film']);
+  });
+
+  it('logs the ranking at info only when something was dropped', async () => {
+    const { service, deps } = withLedger([filmRecord()], [row({ context: { surface: 'media' } })]);
+    await service.carryOn({});
+    expect(deps.logger.info).not.toHaveBeenCalledWith('media.carry-on.ranked', expect.anything());
+    expect(deps.logger.debug).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ kept: 1, dropped: {} }));
+  });
+
+  it('a drop that is not about the play\'s kind (barely started) is not worth an info', async () => {
+    const { service, deps } = withLedger([filmRecord({ playhead: 20, percent: 0 })], [row({ context: { surface: 'media' } })]);
+    const result = await service.carryOn({});
+    expect(result.items).toEqual([]);
+    expect(deps.logger.info).not.toHaveBeenCalledWith('media.carry-on.ranked', expect.anything());
+    expect(deps.logger.debug).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ dropped: { 'barely-started': 1 } }));
+  });
+
+  it('one build ranks for many screens without new catalog lookups', async () => {
+    const records = [
+      P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-a': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+      P('plex:doc', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-b': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+    ];
+    const { service, deps } = build({ records });
+    const built = await service.carryOnBuild({});
+    const lookups = deps.contentCatalog.getItem.mock.calls.length;
+    expect((await service.rankCarryOnBuild(built, { deviceId: 'fleet:test-a' })).items.map((i) => i.contentId)).toEqual(['plex:film', 'plex:doc']);
+    expect((await service.rankCarryOnBuild(built, { deviceId: 'fleet:test-b' })).items.map((i) => i.contentId)).toEqual(['plex:doc', 'plex:film']);
+    expect(deps.contentCatalog.getItem.mock.calls.length).toBe(lookups);
+  });
+
+  it('reads 45 days of the ledger and at least 40 candidates before cutting to the limit', async () => {
+    const { service, playLedger } = withLedger([filmRecord()], []);
+    await service.carryOn({ limit: 1 });
+    expect(playLedger.plays).toHaveBeenCalledWith(expect.objectContaining({ from: new Date(0 - 45 * 86_400_000).toISOString() }));
   });
 });

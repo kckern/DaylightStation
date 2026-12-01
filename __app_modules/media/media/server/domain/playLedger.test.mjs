@@ -9,8 +9,20 @@ describe('buildPlayLedgerRow', () => {
     });
     expect(row).toEqual({
       startedAt: '2026-10-02T03:00:00.000Z', localTime: '2026-10-01 20:00:00', deviceId: 'fleet:livingroom-tv', contentId: 'plex:12',
-      title: 'S1E2', kind: 'episode', parentId: 'plex:10', grandparentId: 'plex:100', origin: 'routine:morning',
+      title: 'S1E2', kind: 'episode', parentId: 'plex:10', grandparentId: 'plex:100', origin: 'routine:morning', context: null,
     });
+  });
+  it('stores a normalised context on the row', () => {
+    const row = buildPlayLedgerRow({
+      deviceId: 'fleet:office-tv', contentId: 'plex:1', startedAt: '2026-12-01T16:00:00.000Z', localTime: '2026-12-01 08:00:00',
+      context: { surface: 'fitness', initiation: 'app', nonsense: true },
+    });
+    expect(row.context).toEqual({ surface: 'fitness', initiation: 'app' });
+  });
+  it('a row without context has context null, and old callers are unaffected', () => {
+    const row = buildPlayLedgerRow({ deviceId: 'd', contentId: 'plex:1', startedAt: 's', localTime: 'l' });
+    expect(row.context).toBeNull();
+    expect(row.origin).toBeNull();
   });
   it('nulls what is unknown and bounds origin', () => {
     const row = buildPlayLedgerRow({ deviceId: 'browser:a', contentId: 'files:x/y', startedAt: 't', localTime: 'l', origin: 'x'.repeat(200) });

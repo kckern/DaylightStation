@@ -1,3 +1,4 @@
+import { badgeLabel } from './scoreTroubleSpots.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { MusicXmlRenderer } from "../../../../../../../__capabilities/music-notation/browser/renderers/MusicXmlRenderer.jsx";
@@ -147,13 +148,16 @@ export function passageCursorBounds({ noteBounds = [], staffBoxes = [], activeSt
  *   with a ◂/▸ tick, lapsed/miss grey, and a recorded wrong pitch marks the
  *   notes still owed at its event with `piano-note-wrong` (an engraved score
  *   has no line to draw an unwritten pitch on). `wrongMidi` is then ignored.
+ * @param {{flagged:{id:string,count:number}[], clean:string[], passed:boolean}|null} [props.troubleSpots] The end of a
+ *   free (Bronze or Silver) run (`scoreTroubleSpots.js`): a flagged note is red with a circled count above its notehead
+ *   (one badge per onset event, over the chord's top note); on a passed take the clean notes are green.
  * @param {boolean} [props.windowOpen] Timed runs: the cursor is lit while the
  *   current event's window is open and dimmed between windows.
  */
 export default function ScorePassage({
   musicXml, sourceId, measures = null, onExpectation, onUnrunnable, cursorIndex = 0, wrongMidi = null, showCursor = false,
   verdicts = null, windowOpen = undefined, activeParts: requestedParts = null, rangeIndices = null, tempoPercent = 100,
-  keepWholePassage = false, wrongNoteGhosts = false, onNaturalHeight = null,
+  keepWholePassage = false, wrongNoteGhosts = false, onNaturalHeight = null, troubleSpots = null,
 }) {
   const containerRef = useRef(null);
   const judged = verdicts instanceof Map;
@@ -568,6 +572,32 @@ export default function ScorePassage({
     };
   }, [elsByOnset, expectation, judged, tiesByStart, verdicts]);
 
+  /**
+   * The trouble spots of a finished free run: a note that took wrong keys is red and carries a circled count (where
+   * and how many, never which pitches); on a passed take the rest are green. Marks are this take's only.
+   */
+  useLayoutEffect(() => {
+    if (!troubleSpots || !expectation) return undefined;
+    const counts = new Map((troubleSpots.flagged ?? []).map((spot) => [spot.id, spot.count]));
+    const clean = new Set(troubleSpots.passed ? troubleSpots.clean ?? [] : []);
+    const classed = []; const badges = [];
+    expectation.events.forEach((event) => {
+      const notes = [...(elsByOnset.get(onsetKey(event.onsetQuarter)) ?? []), ...(tiesByStart.get(onsetKey(event.onsetQuarter)) ?? [])].filter((note) => note.el);
+      const count = counts.get(event.id);
+      if (count) {
+        for (const note of notes) { note.el.classList.add(WRONG); note.el.setAttribute('data-trouble', String(count)); classed.push([note.el, WRONG, true]); }
+        const badge = troubleBadge(notes.map((note) => note.el), count, layout?.staffBoxes ?? []);
+        if (badge) badges.push(badge);
+      } else if (clean.has(event.id)) {
+        for (const note of notes) { note.el.classList.add('piano-note-verdict-hit'); classed.push([note.el, 'piano-note-verdict-hit', false]); }
+      }
+    });
+    return () => {
+      for (const [el, name, flagged] of classed) { el.classList.remove(name); if (flagged) el.removeAttribute('data-trouble'); }
+      for (const badge of badges) badge.remove();
+    };
+  }, [elsByOnset, expectation, layout?.staffBoxes, tiesByStart, troubleSpots]);
+
   // Shown only at its final size: an accepted layout, fitted to the stage. A layout the
   // fitter cannot place (no staff boxes) is shown as engraved rather than never.
   const engravingReady = Boolean(layout) && (presentation != null || !(layout.staffBoxes?.length));
@@ -661,6 +691,43 @@ export function verdictAnchor(el) {
   const stem = rect(el?.querySelector?.('.vf-stem'));
   const stemDown = Boolean(heads.length && stem && (stem.top + stem.bottom) / 2 > (sized.top + sized.bottom) / 2);
   return { bounds: sized, stemDown };
+}
+
+/**
+ * The circled count over a flagged onset: one badge per event, centred on the chord's top note, above the higher of
+ * the staff's top line and the group's own top (a ledger line, a stem), so it never lands on ink. In the SVG's own
+ * coordinates, like `verdictMark`; null where there is no geometry (happy-dom).
+ */
+export function troubleBadge(els, count, staffBoxes = []) {
+  const svg = els.find((el) => el?.ownerSVGElement)?.ownerSVGElement;
+  const matrix = svg?.getScreenCTM?.();
+  if (!matrix) return null;
+  const inverse = matrix.inverse();
+  const toUser = (x, y) => { const point = svg.createSVGPoint(); point.x = x; point.y = y; return point.matrixTransform(inverse); };
+  const anchors = els.map((el) => ({ el, ...verdictAnchor(el) })).filter((anchor) => anchor.bounds);
+  if (!anchors.length) return null;
+  const top = anchors.reduce((best, anchor) => (anchor.bounds.top < best.bounds.top ? anchor : best));
+  const head = toUser(top.bounds.left + top.bounds.width / 2, top.bounds.top);
+  const groupTop = Math.min(...els.map((el) => { const box = el.getBoundingClientRect?.(); return box && box.height ? toUser(box.left, box.top).y : head.y; }));
+  const centre = toUser(0, (top.bounds.top + top.bounds.bottom) / 2).y;
+  const staff = staffBoxes.reduce((nearest, box) => {
+    const distance = Math.abs(centre - (box.top + (box.lineSpacing * 2)));
+    return !nearest || distance < nearest.distance ? { box, distance } : nearest;
+  }, null)?.box;
+  const radius = 7;
+  const cy = Math.min(head.y, groupTop, staff ? staff.top : head.y) - radius - 3;
+  const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  group.setAttribute('class', 'piano-score-passage__trouble');
+  group.setAttribute('data-count', String(count));
+  group.setAttribute('aria-hidden', 'true');
+  const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  circle.setAttribute('cx', head.x); circle.setAttribute('cy', cy); circle.setAttribute('r', radius);
+  const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  text.setAttribute('x', head.x); text.setAttribute('y', cy + 3.5); text.setAttribute('text-anchor', 'middle'); text.setAttribute('font-size', 10);
+  text.textContent = badgeLabel(count);
+  group.append(circle, text);
+  svg.appendChild(group);
+  return group;
 }
 
 /** The owed note, when something else was played. */

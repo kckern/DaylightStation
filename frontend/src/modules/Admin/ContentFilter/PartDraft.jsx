@@ -7,7 +7,9 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
 import { TimingStrip, MIN_GAP, spanText } from './TimingStrip.jsx';
 import { effectFamily } from './partVisuals.jsx';
 import { plays } from './reviewScope.js';
-import { PART_KINDS, WHAT_ORDER, categoriesFor, checkDraft, handlingFor, previewCue, provisionalRow, toPart, withWhat } from './handPart.js';
+import { PART_KINDS, WHAT_ORDER, categoriesFor, checkDraft, handlingFor, channelOf, overlapsOf, previewCue, provisionalRow, toPart, withWhat } from './handPart.js';
+import { StripCaption } from './StripCaption.jsx';
+import { MarkMode } from './MarkMode.jsx';
 import { plainError, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
 
 /**
@@ -27,6 +29,8 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
   const [saving, setSaving] = useState(false);
   const [handlingOpen, setHandlingOpen] = useState(false);
   const handlingRef = useRef(null);
+  const [activeEdge, setActiveEdge] = useState(0);
+  const stripApi = useRef(null);
   const latest = useRef(draft);
   latest.current = draft;
   const set = (patch) => { setNotice(null); onChange({ ...latest.current, ...patch }); };
@@ -45,6 +49,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
     const [a, b] = latest.current.span;
     const span = edge === 0 ? [v, Math.max(b, r3(v + MIN_GAP))] : [Math.min(a, r3(v - MIN_GAP)), v];
     if (span[0] < 0) { setNotice('The playhead is at the start of the film.'); return; }
+    setActiveEdge(edge);
     set({ span, touched: true });
     pass(span);
   };
@@ -68,13 +73,19 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
 
   useEffect(() => {
     if (!ports) return undefined;
-    ports.current = { markIn: () => mark(0), markOut: () => mark(1), openEffect: () => { handlingRef.current?.focus(); setHandlingOpen(true); }, save };
+    ports.current = { markIn: () => mark(0), markOut: () => mark(1),
+      nudge: (by) => { if (saving) return false; const ok = stripApi.current?.nudge(activeEdge, by) ?? false; if (ok) setNotice(null); return ok; }, activeEdge: () => activeEdge, openEffect: () => { handlingRef.current?.focus(); setHandlingOpen(true); }, save };
     return () => { ports.current = {}; };
   });
 
   const k = PART_KINDS[draft.what];
-  const near = neighbours.filter((r) => !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out))
-    .map((r) => ({ id: r.id, span: [r.in, r.out], saved: [r.in, r.out], editable: false, family: effectFamily(r), label: r.label, row: r }));
+  const filtered = neighbours.filter((r) => !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out));
+  // A part marked across a saved one (I / O, Task 10) says so: the first by name, the rest counted.
+  // Only the same channel counts (audio with audio, picture with picture): a word inside a blur is normal.
+  const crossed = overlapsOf(draft.span, filtered, channelOf(draft));
+  const overlapText = crossed.length ? `Overlaps "${crossed[0].label}"${crossed.length > 1 ? ` + ${crossed.length - 1} more` : ''}` : null;
+  const near = filtered
+    .map((r) => ({ id: r.id, span: [r.in, r.out], saved: [r.in, r.out], editable: false, family: effectFamily(r), channel: channelOf(r), label: r.label, row: r }));
   return (
     <div className="cf-card-part cf-part-draft" aria-label="New part" data-family={effectFamily({ effect: draft.effect }) || 'plays'}
       onMouseDown={(e) => { if (e.target.closest?.('button, [role="slider"]')) e.preventDefault(); }}>
@@ -82,6 +93,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
         <IconPlus size={16} aria-hidden="true" />
         <Text className="cf-card-part__title">{draft.label.trim() ? `New part: ${draft.label.trim()}` : 'New part'}</Text>
         <span className="cf-card-part__facts">{spanText(draft.span)}</span>
+        {overlapText ? <span className="cf-part-draft__overlap" title={crossed.map((r) => r.label).join(', ')}>{overlapText}</span> : null}
       </div>
       <div className="cf-part-draft__fields">
         <SegmentedControl size="xs" aria-label="What is it" value={draft.what} disabled={saving}
@@ -96,8 +108,9 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
           dropdownOpened={handlingOpen} onDropdownOpen={() => setHandlingOpen(true)} onDropdownClose={() => setHandlingOpen(false)}
           disabled={saving} comboboxProps={{ withinPortal: false }} onChange={(v) => { if (v) set({ effect: v, effectChosen: true }); setHandlingOpen(false); }} />
       </div>
+      <StripCaption left={<MarkMode alwaysEdges ratingKey={ratingKey} />} />
       <div className="cf-card-part__timing">
-        <TimingStrip span={draft.span} saved={draft.span} minGap={MIN_GAP} disabled={saving} neighbours={near}
+        <TimingStrip span={draft.span} saved={draft.span} channel={channelOf(draft)} minGap={MIN_GAP} disabled={saving} neighbours={near} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
           row={{ id: 'hand-draft', label: draft.label.trim() || k.label }}
           onChange={(span) => set({ span, touched: true })} onNotice={setNotice}
           onDragging={(on) => { if (!on) pass(latest.current.span); }} />

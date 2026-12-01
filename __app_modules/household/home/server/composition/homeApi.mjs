@@ -4,6 +4,7 @@
 import { createHomeAutomationRouter } from "../api/homeAutomation.mjs";
 import { HomeAutomationContainer } from "../application/home-automation/HomeAutomationContainer.mjs";
 import { CallHomeAssistantService } from "../../../../../__capabilities/home-control/server/application/CallHomeAssistantService.mjs";
+import { ReadHomeAssistantEntity } from "../../../../../__capabilities/home-control/server/application/ReadHomeAssistantEntity.mjs";
 import { HomeStateService } from "../application/home-automation/HomeStateService.mjs";
 import { LegacyHomeAutomationService } from "../application/home-automation/LegacyHomeAutomationService.mjs";
 import { createHomeAutomationAdapters } from "../../../../../__backend/src/5_composition/bootstrap.mjs";
@@ -50,6 +51,10 @@ export function createHomeAutomationApiRouter(config) {
   const callHomeAssistantService = adapters.haGateway
     ? new CallHomeAssistantService({ haGateway: adapters.haGateway, logger })
     : null;
+  // GET /ha/state/:entityId — the playback hub reads a speaker light's state.
+  const readHomeAssistantEntity = adapters.haGateway?.getState
+    ? new ReadHomeAssistantEntity({ haGateway: adapters.haGateway })
+    : null;
 
   const weatherRepository = dataService
       ? new YamlWeatherDatastore({ dataService, configService, householdId, logger })
@@ -86,6 +91,7 @@ export function createHomeAutomationApiRouter(config) {
       : null,
     eventAggregationService,
     callHomeAssistantService,
+    readHomeAssistantEntity,
     logger
   });
 }

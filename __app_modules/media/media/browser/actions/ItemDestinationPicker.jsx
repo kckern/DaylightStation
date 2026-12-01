@@ -5,6 +5,7 @@ import { DispatchTargetPicker } from "../cast/DispatchTargetPicker.jsx";
 import { resultToQueueInput } from "../search/resultToQueueInput.js";
 import { isContainerInput } from "../session/containerExpansion.js";
 import { isShowItem } from "../search/showOn.js";
+import { mediaPlayContext, containerLaunch } from "../lib/mediaPlayContext.js";
 
 /** "Play Sonic the Hedgehog on…" — the one heading names the item. */
 export function pickerHeading(verb, title) {
@@ -30,9 +31,17 @@ export function ItemDestinationPicker({ action, onClose, returnFocusRef }) {
   }
   const adding = action.kind === 'addOn';
   const showing = !adding && isShowItem(action.item);
+  // Sent to a screen, whose Player reports how it started (media tech doc,
+  // "The item channel"). `action.entry` / `action.launchedFrom`: where the tap was.
+  const container = isContainerInput(item);
+  const playContext = mediaPlayContext({
+    remote: true,
+    entry: action.entry,
+    launchedFrom: container ? containerLaunch(item.contentId, action.item) : action.launchedFrom,
+  });
   const source = {
     [adding ? 'queue' : 'play']: item.contentId, title: item.title,
-    itemAction: { kind: adding ? 'add' : 'playNow', item, clearRest: !adding && isContainerInput(item) },
+    itemAction: { kind: adding ? 'add' : 'playNow', item: { ...item, playContext }, clearRest: !adding && container },
   };
   return <FormDialog {...modalProps} title={pickerHeading(adding ? 'Add' : (showing ? 'Show' : 'Play'), item.title)}>
     <DispatchTargetPicker source={source} verb={adding ? 'Add' : (showing ? 'Show' : 'Play')} onComplete={onClose} />

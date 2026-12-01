@@ -31,7 +31,7 @@ describe('ContentFilterClips', () => {
     await clips.save('42', { owner: 'w1', name: '7-100_85-116.mp4' }, body(mp4()));
     await expect(clips.save('42', { owner: 'w2', name: '7-100_885-916.mp4' }, body(mp4()))).rejects.toMatchObject({ status: 409 });
     clips.done('42', { owner: 'w1', cut: 1 });
-    expect(await clips.list('42')).toEqual({ clips: [{ name: '7-100_85-116.mp4', start: 85, end: 116, bytes: 64 }], pending: false });
+    expect(await clips.list('42')).toEqual({ clips: [{ name: '7-100_85-116.mp4', start: 85, end: 116, bytes: 64, peaks: false }], pending: false, peaksPending: false });
     expect(logger.info).toHaveBeenCalledWith('content-filter.clips.saved', expect.objectContaining({ ratingKey: '42', bytes: 64 }));
   });
 
@@ -43,6 +43,13 @@ describe('ContentFilterClips', () => {
     expect((await clips.want('42')).windows).toEqual([{ start: 885, end: 916 }]);
     clips.claim('w');
     await clips.save('42', { owner: 'w', name: '7-100_885-916.mp4' }, body(mp4()));
+    // Clips without peaks still queue the film (the worker cuts the peaks); with them, nothing is asked.
+    clips.done('42', { owner: 'w' });
+    expect((await clips.want('42')).queued).toBe(true);
+    clips.claim('w');
+    for (const [start, end] of [[85, 116], [885, 916]]) {
+      await clips.savePeaks('42', { owner: 'w', name: `7-100_${start}-${end}.mp4` }, { v: 1, start, end, rate: 200, peaks: 'AAAA' });
+    }
     clips.done('42', { owner: 'w' });
     expect(await clips.want('42')).toEqual({ queued: false, windows: [] });
     // A while later the worker re-checks the film copy, even with nothing missing.
@@ -104,5 +111,71 @@ describe('ContentFilterClips', () => {
   it('a film with no list asks for nothing', async () => {
     rows = [];
     expect(await make().want('42')).toEqual({ queued: false, windows: [] });
+  });
+
+  describe('peaks', () => {
+    const peaksBody = (start, end) => ({ v: 1, start, end, rate: 200, peaks: Buffer.from([1, 2, 3]).toString('base64') });
+    const stored = async (clips) => {
+      await clips.want('42'); clips.claim('w');
+      await clips.save('42', { owner: 'w', name: '7-100_85-116.mp4' }, body(mp4()));
+      return clips;
+    };
+
+    it('keeps peaks for the claimer only, for a stored clip only', async () => {
+      const clips = await stored(make());
+      await expect(clips.savePeaks('42', { owner: 'x', name: '7-100_85-116.mp4' }, peaksBody(85, 116))).rejects.toMatchObject({ status: 409 });
+      await expect(clips.savePeaks('42', { owner: 'w', name: '7-100_885-916.mp4' }, peaksBody(885, 916))).rejects.toMatchObject({ status: 404 });
+      await expect(clips.savePeaks('42', { owner: 'w', name: '7-100_85-116.mp4' }, peaksBody(85, 117))).rejects.toMatchObject({ status: 400 });
+      expect(await clips.savePeaks('42', { owner: 'w', name: '7-100_85-116.mp4' }, peaksBody(85, 116))).toEqual({ ok: true });
+      expect((await clips.list('42')).clips[0].peaks).toBe(true);
+      expect(await clips.peaksFileOf('42', '7-100_85-116.mp4')).toMatch(/7-100_85-116\.mp4\.peaks\.json$/);
+      expect(await clips.peaksFileOf('42', '7-100_885-916.mp4')).toBeNull();
+      expect(logger.info).toHaveBeenCalledWith('content-filter.clips.peaks-saved', expect.objectContaining({ ratingKey: '42', name: '7-100_85-116.mp4', bins: 3 }));
+    });
+
+    it('queues a film whose clips are all there but lack peaks, and says which', async () => {
+      const clips = make();
+      rows = [{ in: 100, out: 101 }];
+      await stored(clips);
+      clips.done('42', { owner: 'w' });
+      expect(await clips.want('42')).toEqual({ queued: true, windows: [] });
+      expect(clips.claim('w')).toMatchObject({ ratingKey: '42', peaks: [{ name: '7-100_85-116.mp4', start: 85, end: 116 }] });
+      await clips.savePeaks('42', { owner: 'w', name: '7-100_85-116.mp4' }, peaksBody(85, 116));
+      clips.done('42', { owner: 'w' });
+      expect(await clips.want('42')).toEqual({ queued: false, windows: [] });
+    });
+
+    it('is not pending while only peaks are queued: every clip is there, so "preparing clips" stays off', async () => {
+      const clips = make();
+      rows = [{ in: 100, out: 101 }];
+      await stored(clips);
+      clips.done('42', { owner: 'w' });
+      expect(await clips.want('42')).toEqual({ queued: true, windows: [] });
+      expect((await clips.list('42')).pending).toBe(false);
+      expect((await clips.list('42')).peaksPending).toBe(true);
+      rows = [{ in: 100, out: 101 }, { in: 900, out: 901 }];
+      await clips.want('42');
+      expect((await clips.list('42')).pending).toBe(true);
+    });
+
+    it('does not ask again for peaks the worker could not cut, until the recheck passes', async () => {
+      const clips = make();
+      await clips.want('42'); clips.claim('w');
+      await clips.save('42', { owner: 'w', name: '7-100_85-116.mp4' }, body(mp4()));
+      await clips.save('42', { owner: 'w', name: '7-100_885-916.mp4' }, body(mp4()));
+      await clips.savePeaks('42', { owner: 'w', name: '7-100_885-916.mp4' }, peaksBody(885, 916));
+      clips.done('42', { owner: 'w', cut: 2, peaksFailed: ['7-100_85-116.mp4'] });
+      expect(await clips.want('42')).toEqual({ queued: false, windows: [] });
+      t += 7 * 3600e3;
+      expect((await clips.want('42')).queued).toBe(true);
+      expect(clips.claim('w')).toMatchObject({ peaks: [{ name: '7-100_85-116.mp4', start: 85, end: 116 }] });
+    });
+
+    it('removes a clip\'s peaks with the clip', async () => {
+      const clips = await stored(make());
+      await clips.savePeaks('42', { owner: 'w', name: '7-100_85-116.mp4' }, peaksBody(85, 116));
+      await store.remove('42', '7-100_85-116.mp4');
+      expect(readdirSync(path.join(dir, 'content-filter', 'clips', '42'))).toEqual([]);
+    });
   });
 });

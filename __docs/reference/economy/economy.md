@@ -338,7 +338,9 @@ The achievement kinds read the **achievement evidence** port
 provider `{name, activities, week(args)}` and `CompositeAchievementEvidence`
 merges them; a provider that throws makes only its activities
 `indeterminate` (`economy.gems.evidence-unavailable`). The preview reads it once
-per week per minute and only when a rule of those kinds exists.
+per week per minute and only when a rule of those kinds exists; every evidence
+fact on the bus drops that shared copy early (see
+[Kept boards](#kept-boards-and-what-drops-them)).
 
 Any rule may also carry `gem: {category, label, group}` — how its gems
 read on the [Gem Board](#gem-board): `category` is the board row (a lowercase
@@ -414,7 +416,7 @@ are made-up days when they carry `timeliness: makeup`. A whole-document save
 
 | Method / Path | Returns |
 |---|---|
-| GET `/api/v1/earnings/preview?week=` | the roster's week: `{windows, contestClosed, rulesRevision, learners[]}` |
+| GET `/api/v1/earnings/preview?week=` | the roster's week: `{windows, contestClosed, rulesRevision, learners[]}`. Display only: served from the Gem Board's kept priced week (`GemBoardService.pricedWeek`), so the Portal's preview and gems reads cost one computation |
 | GET `/api/v1/earnings/preview/:learnerId?week=` | one learner: `{totals, pending, lines[], work, evidence, multiplier, rulesRevision}` |
 | GET `/api/v1/earnings/rules` | `{ruleset, kinds}` |
 | GET `/api/v1/earnings/gems?week=` | the [Gem Board](#gem-board): `{mode, week, windows, today, contestClosed, rulesRevision, learners[], groups[], categories[], cells, totals}` |
@@ -589,6 +591,100 @@ same preview the payouts use, plus the ledger per learner; the pure fold is
 `mode: 'off'`. The preview shares one achievement read a minute across polled
 surfaces; `?fresh=1` (the overlay always passes it) reads now and replaces the
 shared copy, so a race that just landed shows at once.
+
+#### Kept boards and what drops them
+
+The finished board, with the priced week it folded, is kept and handed to the
+next readers (as copies) until something changes it. It is a **display**
+answer: payouts, the week close, the bank's labels, School's printed prices and
+the admin's what-if all price through `EarningsPreviewService` themselves and
+never read it.
+
+- **Key:** the week asked for (none = today's study day, so the study-day
+  boundary starts a new board), the earn-rules revision (a rules or rates edit
+  is seen at once) and the catalog mode. At most 8 boards are kept. The key
+  does **not** include the roster: a learner added to or removed from the
+  School roster shows at the next drop or within the 60 s backstop.
+- **Dropped by evidence:** `watchGemBoardEvidence`
+  (`composition/earnings.mjs`, `GEM_BOARD_EVIDENCE_TOPICS`) drops every kept
+  board, and the preview's minute-shared achievement copy, on
+  `economy.coins-changed`, `school`, `omr`, `school.session.outcome-recorded`,
+  `school.completion.state-observed`, `school.card-ladder.day-complete`,
+  `school.language.day-complete`, `school.assignments.changed`,
+  `piano.lesson.completed`, `piano.school-challenge.completed`,
+  `fitness.session.ended`, `fitness.school-attempt.accepted`, `.assessed`
+  and `state-gates` (a ring earned mid-workout moves the week's ring silver,
+  and the Portal re-reads on it; computing a board never observes a gate, and
+  a drop never starts a computation, so this cannot loop). Internal
+  subscribers run before the WebSocket broadcast, so a screen that re-reads on
+  the event never gets the old board.
+- **Dropped by writers that announce nothing:** `createEvidenceChangedHook`
+  (`composition/earnings.mjs`) is built in `app.mjs` before the writers and
+  bound to the runtime's `onEvidenceChanged` once it exists (which also drops
+  the shared achievement copy). Each writer gets the callback through its
+  composition and calls it after a successful write, never failing the write:
+  a cycle race saved (`CycleRaceService`), a new Skyline Glider run
+  (`SkylineGliderRunService`), a workout saved or deleted
+  (`FitnessSessionOperations` → `createSessionsChangedFanout`), a board game
+  saved per player or archived (`DataServicePianoGameRepository`, the chess
+  archive `createChessArchiveStore`), a rung reached (`PianoRungLog`), a piece,
+  Silver, Gold or Polish entry (`PianoPieceLog`), and a piano challenge attempt
+  saved or voided (`YamlPianoAttemptStore`; practice attempts tell nothing).
+- **Backstop:** a board older than 60 s is computed again. It is a backstop,
+  not the main path: it covers hand edits, synced files and a writer not
+  listed above, and is the same minute the shared achievement copy already
+  allowed.
+- **Never overtaken:** a computation still running when evidence arrives
+  answers the readers that joined it but is not kept, and no later reader joins
+  it. An older computation that finishes after a newer one never replaces it.
+- **Joining:** readers arriving while a board is being computed wait for it
+  instead of starting their own.
+- **`?fresh=1` keeps its meaning:** it is never answered from a kept board and
+  never joins a computation another reader started (the piano picker looks
+  fresh the moment a game ends, with no settle). It reads the evidence now,
+  and what it read becomes the kept board for the shared readers after it.
+- A caller that passes its own priced `roster` (the fitness standings) folds it
+  on the spot; nothing is kept.
+
+Who asks fresh: the overlay when a person opens it, the fitness ceremony after
+a race, flight or workout, and the piano picker. The Portal's rewards cache
+(`schoolApi.gems`) re-reads in the background on every `school` and
+`state-gates` event and asks for the **shared** board: those same topics drop
+the kept board on the server first, and before 2026-12-01 its `fresh=1` re-read
+every achievement source on every School event.
+
+`economy.gems.board.read` (debug) says how each read was served (`served`:
+`computed`, `kept`, `joined`, or `given` for a caller's roster), with
+`fresh`, `ms`, `ageMs` for a kept board and, for a computation, `stages`:
+`rulesMs`, `rosterMs` (pricing every learner's week, achievements included),
+`lifetimeMs` (ledger history and wallet per learner) and `buildMs` (the fold).
+`economy.gems.board.invalidated` (debug) names the topic that dropped it.
+`GemBoardService.stats()` returns `{computed, kept, joined, invalidations, size}`.
+
+**Measured** on a copy of the household's data, one process, 4 learners, a
+loaded host (load average 12–16), through the earnings router on a local port
+(before → after, 2026-12-01):
+
+| Read | Before | After |
+|---|---|---|
+| First Portal pair (`/preview` + `/gems`) after a start | 4.7 s | 1.6 s |
+| Portal pair, repeated | 548 ms p50, 825 ms worst | 11 ms p50, 17 ms worst |
+| Portal pair after a coins-changed fact | 480 ms p50 | 304 ms p50 |
+| `/gems` shared, repeated | 195 ms | 5 ms |
+| `/gems?fresh=1`, repeated | 390 ms | 311 ms |
+| Burst: two Portal pairs and a fresh overlay together | 847 ms p50, 895 ms worst | 599 ms p50, 669 ms worst |
+
+The first read after a start no longer parses a learner's whole piano attempt
+history a second time: the piano achievements share the piano module's attempt
+store and piece log (`createPianoModule` returns them), already warm from the
+kiosk. Skyline Glider runs are parsed once per file change
+(`YamlSkylineGliderRunDatastore`, ~50 ms → ~12 ms per fresh read). What a
+fresh read still costs is mostly the School term grid's live days (~30 ms) and
+the fitness achievements' session listings (the lifetime ring walk lists every
+session, ~45 ms), owned by those modules. In production the same reads took
+5–12 s at p50 because they queued behind other work on a stalled event loop
+(`system.event-loop.lag` max 2–23 s in those minutes); a kept board takes them
+off that queue.
 
 **The overlay** is `frontend/src/lib/economy/GemBoard/GemBoard.jsx`, shared by
 the fitness ring chart (`FitnessMomentum`: each card's purse, and the
@@ -781,9 +877,10 @@ not celebrated a second time.
   The card renders only on the picker, never over a live game, and a ceremony
   interrupted by opening a game shows again on return. Coin cue from
   `frontend/src/lib/economy/coinCeremonyAudio.js`, primed on the first gesture.
-- **School Portal** (`SchoolApp`): while the panel rests at the keypad, a
-  minute poll and each return to the keypad; drawn over the board pane only,
-  never the keypad, with the coin cue.
+- **School Portal**: no ceremony since the personal reward chests replaced it
+  (2026-11). The chest reads the shared board through the rewards cache. (The
+  status board's `school:gems-look` window event, which nothing listened to,
+  was removed 2026-12-01.)
 - Events: `gem-ceremony.found`, `.none` (debug: a look that found nothing
   new), `.shown`, `.dismissed` (`reason`), `.look-failed`.
 

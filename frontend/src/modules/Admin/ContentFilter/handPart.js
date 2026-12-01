@@ -109,3 +109,27 @@ export function whatOfRow(row) {
   if (row.modality === 'heard') return 'sound';
   return row.effect === 'skip' || row.effect === 'skip-card' ? 'scene' : 'screen';
 }
+
+/** A new part marked with I and O (either order): a draft from `a` to `b`, the span as marked. */
+export function draftSpan(a, b, what = 'word') {
+  const lo = r3(Math.min(a, b));
+  const hi = r3(Math.max(a, b));
+  return { ...draftAt(lo, what), span: [lo, hi], touched: true };
+}
+
+/** A row's or a draft's channel: 'audio' (said, heard; speech, sound) or 'picture' (shown; visual), else null. */
+export function channelOf(x) {
+  const m = x?.modality;
+  if (m === 'said' || m === 'heard') return 'audio';
+  if (m === 'shown') return 'picture';
+  if (x?.kind === 'speech' || x?.kind === 'sound') return 'audio';
+  if (x?.kind === 'visual') return 'picture';
+  return null;
+}
+
+/**
+ * The rows whose `[in, out]` crosses `span` (touching end to end is not crossing). With `channel`, only
+ * the rows on that channel: a word inside a blur is normal, not an overlap (coordinator ruling 2026-12-01).
+ */
+export const overlapsOf = (span, rows = [], channel = null) => rows.filter((r) => Number.isFinite(r.in) && Number.isFinite(r.out) && r.in < span[1] && span[0] < r.out
+  && (!channel || channelOf(r) === channel));

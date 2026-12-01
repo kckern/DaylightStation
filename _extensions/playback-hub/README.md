@@ -166,7 +166,7 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
 | `validate_config.py` | Pre-flight validation of `devices.yml` (schema, MAC format, queue URLs) — called from `playback-hub.sh` on every load |
 | `sync_config.sh` | Cron-driven rsync of `devices.yml` from DaylightStation SSOT in Dropbox |
 | `test_peak_meter.py` | Unit tests for `peak_meter.py` |
-| `devices.yml` | Per-instance config — kept in repo as a reference template; production copy lives on the box and in Dropbox SSOT |
+| `devices.json` | Old legacy-format example config (made-up addresses); `devices.yml` itself is gitignored and lives on the box and in the Dropbox SSOT |
 
 ### Runtime files (on the hub, gitignored)
 
@@ -184,14 +184,19 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
     ├── mpv.log             # mpv stderr
     ├── avrcp.log           # AVRCP dispatcher events
     ├── playback.lock       # per-slot flock guard for start_playback
-    └── armed.json          # set by scheduled fire / /api/play — drives is_armed_for_play
+    ├── armed.json          # set by scheduled fire / /api/play — drives is_armed_for_play
+    ├── .armed.lock         # flock for every armed.json update and disarm
+    ├── .cast_reconnect.lock # flock: one cast reconnect ladder or drop hold per slot
+    ├── .cast_reconnect.pid # pid of that ladder / hold (read by the cast check)
+    ├── .cast_unbonded      # a cast re-pair removed the bond and has not paired it again
+    └── cast.log            # output of that ladder / hold
 ```
 
 ---
 
 ## Configuration
 
-Production config lives at `data/household/playback-hub/config.yml` in the DaylightStation Dropbox SSOT — the path the household config registry (`shared/contracts/householdConfig.mjs`) declares for this app. `sync_config.sh` rsyncs it to the box every 60s via a systemd timer, reading its rsync source from `SYNC_SRC` in `~/playback-hub/sync.env` on the hub. The committed `devices.yml` here is a documentation reference, not a deployment artifact.
+Production config lives at `data/household/playback-hub/config.yml` in the DaylightStation Dropbox SSOT — the path the household config registry (`shared/contracts/householdConfig.mjs`) declares for this app. `sync_config.sh` rsyncs it to the box every 60s via a systemd timer, reading its rsync source from `SYNC_SRC` in `~/playback-hub/sync.env` on the hub. There is no committed `devices.yml`: that name is gitignored, so a copy in this folder is a local working file only. The committed `devices.json` is an old example in the legacy JSON format (made-up MAC addresses); the daemon and `web.py` still fall back to a `devices.json` on the box when no `devices.yml` exists, but the schema below is the current one.
 
 ### Device schema (per slot)
 
@@ -215,14 +220,49 @@ devices:
         end: '21:00'
         queue: plex:675465
         shuffle: true
+    label: Bedroom Bulb Speaker          # optional name people see (status `label`); defaults to `name`
     # For class:public slots only:
     ha_entity_id: switch.1_bedroom_main_lights
+    cast_volume: 30                      # start volume for a cast that names no --volume (else volume.default)
+    cast_max_min: 120                    # a cast that names no --duration ends after this many minutes (else 120)
+    cast_reconnect_sec: 60               # a cast whose speaker drops is held open this many seconds for it (else 60)
 ```
 
 Notes:
 - `queue` accepts a bare Plex ratingKey, a `plex:<id>` prefix, or a full URL. The bare form is expanded to `https://daylightlocal.{env.domain}/api/v1/queue/plex/<id>`.
 - `class: public` gates playback on a separate "public class enabled" toggle and turns on the linked HA entity when audio is firing.
+- A cast (`cmd play`) to a `class: public` slot first reads its `ha_entity_id` through DaylightStation. If the light is off, the hub turns it on and records `lit_by_play: true` in the slot's `.armed.json`; when the session ends (`end_session`: stop, a Bluetooth drop the speaker did not come back from, auto-stop) the hub turns it off again. A hand-back (`cmd disconnect`) leaves it on, because the light powers the speaker the phone is taking back (`cast.light_kept`). A light that was already on is left on, before and after. If the state cannot be read, the hub still turns the light on for a disconnected speaker but does not claim it, so the end of the cast leaves it alone. Each decision is logged as `cast.light` (and `cast.light_restored` at the end).
+- A cast to a `class: public` slot ends when its override expires (`cast_max_min`, or the play's `--duration`): the self-check stops mpv, disarms, and restores the light (`cast.expired`), instead of the looping playlist running until Bluetooth drops. A private slot's expired override only disarms.
+- A cast to a `class: public` slot whose speaker does not connect, or drops mid-cast, goes through the cast reconnect ladder below.
+- `daylight_station` (top level) points the hub at DaylightStation for Home Assistant: `base_url` (required), `ha_call_path` (optional, default `/api/v1/home-automation/ha/call`), `ha_state_path` (optional, default `/api/v1/home-automation/ha/state`; the hub GETs `<ha_state_path>/<entity_id>`), `request_timeout_sec` (optional, default 10).
 - A slot can have zero `schedules` (always-on with the fallback `queue`) or any number; the daemon iterates them in order on each refresh and uses the first window currently active.
+
+### Cast reconnect ladder
+
+A public speaker that will not connect after a play, or that drops while a cast is playing, is chased in a fixed order and then given up on. The daemon owns this work: every 5 s (`CAST_CHECK_INTERVAL`) its cast check starts a connect ladder for an armed public slot with no link whose cast has not played yet, and a drop hold for one whose cast has played. A play (`cmd play`, under the web service) only arms. Each arm first gets a wake window (`wake_until` in `.armed.json`) to connect by itself: 20 s for a play (`CAST_PLAY_WAKE_SEC`), `BT_WAKE_TIMEOUT` (60 s) for a scheduled wake, so a cold bulb that boots slowly still plays its alarm. A scheduled wake to a public slot follows the play's light rule (switch on a light that is not on, claim it only if it read off) and hands its wait to the cast check; if the bulb is still not connected after the window, the ladder runs and its one alert ends the wake. One ladder or hold runs per slot, under `flock` on `slots/<N>/.cast_reconnect.lock`, which the kernel releases if the process dies; the holder's pid is in `.cast_reconnect.pid`, which the cast check reads without touching the lock. Output goes to `slots/<N>/cast.log`. A wait for a link polls the Connected flag and runs the settle check only on a live link, cut to the time left, so it ends within a second of its deadline. After a restart the cast check starts the work again, and the counters in `.armed.json` keep it from power-cycling or re-pairing twice. A run stops as soon as its cast ends (stop, expiry) or is replaced (a new play writes a new `cast_id`), or the speaker holds a link (`bt_link_stable`, the connect handler's own gate).
+
+**When a cast has not played yet:**
+
+1. **Page.** The link keeper already pages an armed public slot; the hub also sends one Connect. Wait up to 20 s.
+2. **Power-cycle.** Light off, 4 s, on, 15 s to boot, then wait up to 20 s.
+3. **Re-pair.** Remove the bond on the speaker's controller, power-cycle it (the 10-SYNC has no pairing button; it only enters pairing mode when it boots with no bond to go back to), then scan, pair, trust and connect on that same controller in one `bluetoothctl` session. The link keeper is held off the slot meanwhile (`.link.json` `hold_until`, which `slot_link.py` keeps and obeys). Wait up to 30 s.
+4. **Give up.** Alert `cast_connect_fail` ("<label>: did not connect after page, power-cycle and re-pair") and end the session, which puts a light the cast switched on back off.
+
+**When a playing cast drops**, mpv is killed at once as for any drop, but the cast stays armed:
+
+- If the light reads off, the owner switched it off at the wall: the cast ends and the light is left off (`cast.ended reason=light_off`, `cast.light_kept reason=light_off`).
+- Otherwise the cast is held for `cast_reconnect_sec` (default 60) while the speaker is paged. When it comes back, the connect handler restarts the armed queue at the song and position the watchdog last saved (`state.json`, every 5 s, with the song's plex id as `track_id` while the slot is armed). On a public slot inside a cast that has played, this resume happens whatever `resume_queue` / `resume_track` say (those flags only govern a fresh start; private slots always follow them), and the song is found by its id in the rebuilt playlist, so a reshuffled cold reconnect resumes the same song; a song no longer in the list starts the new order from its first track.
+- If not, one power-cycle and 20 s more. Still nothing: the session ends, light restored (`cast.ended reason=no_reconnect`). A drop never re-pairs.
+
+A private slot, or a public slot whose cast never played, ends its session on a drop as before.
+
+**The light rule.** The light is read again right before every power-cycle (and so before a re-pair). It is cycled only when the cast switched it on (`lit_by_play`) and it still reads on. If it reads off, its owner switched it off: the cast ends and no Home Assistant call is made; only the cast's first decision, at play time, may switch on a light that reads off. A light someone had on before the cast, or one that cannot be read, is never cycled; that speaker is only paged. If stop is pressed while the light is off mid-cycle, it is not switched back on; if the stop lands with the switch-on, the light is put back off (only if it reads on). A ladder whose cast was replaced by a newer play never switches the light off: the new cast owns it (an off its own cycle had just sent is undone). `end_session` with `keep` touches no light at all, `ha_turn_off_on_stop` included.
+
+**Re-pair safety.** `slots/<N>/.cast_unbonded` is written before the bond is removed and cleared by a successful pair (or by the speaker connecting later). Once the bond is gone the pair attempt always runs, even if the cast is stopped or replaced meanwhile, so a stop never leaves the speaker without a bond. After a stop, a light that reads off is switched on for the pair alone (`cast.light_on_for_repair`) and back off afterwards if it still reads on; a light someone switched on after the stop is left alone. A replaced cast's light is left to the new cast. A failed pair alerts `cast_unpaired` ("<label>: unpaired after a failed re-pair; press Fix on the hub to pair it again"). A marker still there on daemon start or at a self-check, with no ladder running (a re-pair cut short by a restart), raises that alert once.
+
+**Limits.** At most one power-cycle and one re-pair per cast (`cast_power_cycles`, `cast_repairs` in `.armed.json`), so a drop after a ladder has already power-cycled only pages. The re-pair's own power-cycle is part of the re-pair. Every `.armed.json` update and every disarm runs under `flock` on `slots/<N>/.armed.lock`, and an update writes only if the file still exists, so a stop is never undone.
+
+**Logs.** Each step is `cast.reconnect step=page|power_cycle|repair result=ok|fail|skipped took_sec=<n>` (a skip carries `why=done_once|light_off|not_our_light|no_bond`); a hold is `cast.hold`, a run cut short `cast.reconnect_stopped`, the bond steps `cast.unbonded`, `cast.light_on_for_repair`, `cast.repaired result=ok|fail`, `cast.unpaired`, a resume inside a cast `resume.mid_cast`, the end `cast.ended reason=no_connect|light_off|no_reconnect`. Tests: `tests/test_cast_reconnect.sh`, `tests/test_slot_link.py` (hold).
 
 ### Wind-down sessions
 
@@ -319,12 +359,19 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 | `PUT` | `/api/devices/<slot>` | Update device config |
 | `DELETE` | `/api/devices/<slot>` | Remove device |
 | `POST` | `/api/playback/<slot>/<action>` | `toggle` / `play` / `pause` / `next` / `prev` |
+| `POST` | `/api/playback/<slot>/seek` | `{seconds}` (a number ≥ 0): jump to that point in the current track. 409 when nothing is playing |
+| `POST` | `/api/playback/<slot>/jump` | `{index}` (0 up to the playlist length − 1): play that queue entry |
+| `POST` | `/api/playback/<slot>/volume` | `{volume}`: set the volume, held inside the slot's `volume.min`/`volume.max` (0–100 when unset); answers the volume actually set |
+| `POST` | `/api/playback/<slot>/stop` | No body. Ends the session through the daemon (`playback-hub.sh cmd stop <color>`), same as `/api/play` with `action: stop` |
+| `GET` | `/api/queue/<slot>` | `{ok, slot, current, items: [{index, plex_id, title}]}` from mpv's playlist; `current` is the playing entry's index or null, `plex_id` null for non-Plex files. 409 when nothing is playing |
 | `POST` | `/api/play` | Remote dispatch from DaylightStation — `{action,target,content_id,volume,duration_min,resume_previous}` (target = color, "all", "all-private", "all-public") |
 | `GET` | `/api/verify/<color>` | Peak-meter audio-flow check (sink monitor sample) |
 | `GET` | `/api/bt/scan` / `/api/bt/paired` | BT discovery / known-device list — see below |
 | `POST` | `/api/bt/pair` / `/api/bt/unpair` | `{mac}` |
 | `POST` | `/api/service/restart` | Restart the playback-hub daemon |
 | `POST` | `/api/fix/<color\|slot>` | Fix: reconnect → restart player → replay, or bounded pairing; `{ok, code, result}` |
+
+**`/api/play` timing and volume.** A `play` returns once the slot is armed (about 2 s); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
 
 **`/api/bt/paired` covers every controller.** It lists each device BlueZ knows as paired, bonded, trusted or connected on ANY adapter (BlueZ ObjectManager via `busctl`, one call), with per-device `paired`/`bonded`/`trusted`/`connected`/`adapter`/`probe`/`source`. While a scan has discovered devices, `busctl --json` GetManagedObjects exits 1 with no output (systemd 255), so it then reads each `/org/bluez/hciN/dev_*` path with `busctl get-property` (`source: "dbus-tree"`). If D-Bus is unavailable it falls back to `bluetoothctl` (default controller only), probing `info` concurrently under an overall budget; a probe that times out keeps its device with `probe: "timeout"` and `null` flags — never read a missing answer as "unpaired". `/api/bt/scan`'s `paired` flag comes from the same inventory. Tests: `tests/test_bt_inventory.py`.
 
@@ -727,6 +774,15 @@ Prefer that shape over `class: public` for a share-with-a-phone speaker: public 
 validator-required to carry an `ha_entity_id`, and the daemon calls it as
 `ha_call_service switch turn_on`, hardcoded to the `switch` domain. A device with
 no HA power switch cannot satisfy it.
+
+The hub reaches Home Assistant only through the backend: `POST
+/api/v1/home-automation/ha/call` (body `{domain, service, data}`) switches
+things, and `GET /api/v1/home-automation/ha/state/:entityId` reads one entity,
+answering `{ok: true, entityId, state}` (`state: null` for an unknown entity, 400
+for an id that is not `domain.object_id`, 503 when Home Assistant is not
+configured). The read lets a cast learn whether a speaker's light was already on
+before switching it on, so it switches the light off afterwards only when the
+cast turned it on.
 
 ### §5 — Pairing a new device
 

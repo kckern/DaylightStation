@@ -108,4 +108,15 @@ describe('PianoVideoPlayer — resume directive', () => {
     const play = playPropSpy.mock.calls.at(-1)[0];
     expect(play).toMatchObject({ contentId: 'plex:243205', seconds: 0, resume: false });
   });
+
+  it('hands the Player the play context: Piano app, pupil, and the course', async () => {
+    const lecture = { plex: '700001', label: 'Lesson', duration: 600 };
+    render(<PianoVideoPlayer lecture={lecture} source="Test Course" course={{ id: 'plex:675689', title: 'Test Course' }} onBack={vi.fn()} />);
+    await screen.findByTestId('player-stub');
+    const play = playPropSpy.mock.calls.at(-1)[0];
+    expect(play.playContext).toEqual({
+      surface: 'piano', initiation: 'app', audience: ['user_1'],
+      launchedFrom: { kind: 'course', id: 'plex:675689', name: 'Test Course' },
+    });
+  });
 });

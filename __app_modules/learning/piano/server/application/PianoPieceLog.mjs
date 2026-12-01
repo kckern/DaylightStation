@@ -19,9 +19,11 @@ export const PIECE_LEVELS = Object.freeze(['silver', 'gold', 'polish-gem', 'poli
 const ENTRY_KEYS = new Set(['at', 'scoreId', 'level', 'passages', 'fingerprint']);
 
 export class PianoPieceLog {
-  #store; #logger; #clock;
+  #store; #logger; #clock; #onEvidenceChanged;
 
-  constructor({ store, logger = null, clock = () => new Date() }) {
+  /** `onEvidenceChanged(source)` is told after an entry lands (Silver, Gold, Polish: the economy's Gem Board). */
+  constructor({ store, logger = null, clock = () => new Date(), onEvidenceChanged = null }) {
+    this.#onEvidenceChanged = onEvidenceChanged;
     if (!store) throw new Error('PianoPieceLog requires a store');
     this.#store = store;
     this.#logger = logger;
@@ -45,6 +47,7 @@ export class PianoPieceLog {
       const entry = { at: at ?? this.#clock().toISOString(), scoreId, level, passages, fingerprint, ...extra };
       if (this.#store.append(String(userId), entry) === false) throw new Error('write returned false');
       this.#logger?.info?.('piano.piece-log.appended', { ...base, passages });
+      try { this.#onEvidenceChanged?.('piano.piece-log'); } catch { /* never fails the note */ }
       return entry;
     } catch (error) {
       this.#logger?.warn?.('piano.piece-log.append-failed', { ...base, error: error?.message ?? String(error) });

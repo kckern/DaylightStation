@@ -22,4 +22,10 @@ describe('ReviewPlayer', () => {
     cleanup();
     expect(previewStore.isForced('77')).toBe(false);
   });
+  it('while Original plays it shows the "Original: filter off" badge and marks the player', async () => {
+    const { findByTestId, container } = render(<MantineProvider><ReviewPlayer ratingKey="77" original /></MantineProvider>);
+    await findByTestId('player');
+    expect(container.querySelector('.cf-review__original').textContent).toBe('Original: filter off');
+    expect(container.querySelector('.cf-review__player').getAttribute('data-original')).toBe('true');
+  });
 });

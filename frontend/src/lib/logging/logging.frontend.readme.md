@@ -196,6 +196,8 @@ Events sent to the backend follow this structure:
 
 ```typescript
 interface LogEvent {
+  eid: string;          // Unique per page load; the backend drops a repeat
+  redelivered?: true;   // Sent again after the socket it first went out on died
   ts: string;           // ISO 8601 timestamp
   level: string;        // 'debug' | 'info' | 'warn' | 'error'
   event: string;        // Dot-notation event name
@@ -263,6 +265,25 @@ Events are batched and sent as:
 - Exponential backoff: delay × 2
 - Max delay: 6000ms
 - Events queued during disconnection (up to `maxQueue`)
+
+**Writes into a socket that was already dead.** A socket can look open while
+the far end is gone (a backend restart behind the proxy stays writable for
+seconds until the close arrives), and everything written in that stretch is
+lost. Each transport remembers what it wrote into an open socket for
+`REDELIVERY_WINDOW_MS` (60 s, at most 200 messages). When the socket reports
+closed, it hands those back to `WebSocketService`, which queues them for the
+reconnect. Writes made while the socket was already closed are not
+remembered: the service holds those itself.
+
+- Resent events carry `redelivered: true`, and on ingest
+  `context.redelivered: true`. One `logging.transport.redelivered` warn
+  `{count, windowMs, transport}` goes ahead of each resend.
+- Some resent events had in fact arrived. Every event carries an `eid`, and the
+  backend drops a repeat (`__backend/src/1_adapters/logging/eventIdFilter.mjs`,
+  the last 20,000 ids). Events with no `eid` (older bundles, Android, bridges)
+  are always admitted.
+- Find late arrivals with `context.redelivered:true`, and resends with
+  `"logging.transport.redelivered"`.
 
 ## Integration with PlaybackLogger
 

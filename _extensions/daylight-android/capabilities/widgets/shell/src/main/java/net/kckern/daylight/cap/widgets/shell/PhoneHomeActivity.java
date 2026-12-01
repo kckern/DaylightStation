@@ -74,6 +74,8 @@ public class PhoneHomeActivity extends Activity {
     private final List<View> setupRows = new ArrayList<>();
     private final Handler timer = new Handler(android.os.Looper.getMainLooper());
     private final Runnable placementTimeout = this::drawPlacement;
+    /** Requests whose "Android did not confirm" is already logged (drawPlacement runs often). */
+    private final java.util.Set<String> unconfirmedLogged = new java.util.HashSet<>();
     private String addedSeen = "";
     /** The confirmed placement requests already shown, so each new one is announced once. */
     private java.util.Set<String> confirmedSeen = new java.util.HashSet<>();
@@ -556,11 +558,18 @@ public class PhoneHomeActivity extends Activity {
     private void addGrouped(List<JSONObject> items, java.util.function.Function<JSONObject, Runnable> addAction) {
         List<JSONObject> added = new ArrayList<>(), rest = new ArrayList<>();
         java.util.Set<String> pinned = pinnedOnHome();
+        JSONArray onHomeIds = new JSONArray(), staleRecords = new JSONArray();
         for (JSONObject item : items) {
             String id = item.optString("id");
-            boolean onHome = pinned != null ? pinned.contains(id) : placements.isAdded(id);
+            boolean recorded = placements.isAdded(id);
+            boolean onHome = pinned != null ? pinned.contains(id) : recorded;
+            if (onHome) onHomeIds.put(id);
+            if (pinned != null && recorded != onHome) staleRecords.put(id);
             (onHome ? added : rest).add(item);
         }
+        placementEvent("home.on_home", new String[] {"tab", String.valueOf(tab),
+                "source", pinned != null ? "android" : "records", "launcher", launcherPackage()},
+                "ids", onHomeIds, "disagree", staleRecords);
         if (!added.isEmpty()) {
             section("On your home screen");
             for (JSONObject item : added) {
@@ -576,12 +585,44 @@ public class PhoneHomeActivity extends Activity {
 
     /** What to do with something already on the home screen. */
     private void showAddedSheet(String id, String label) {
+        placementEvent("placement.added_sheet", new String[] {"id", id});
         new Sheet(this).heading(label, "On your home screen")
-                .note("To take it off, touch and hold its icon on Home and choose Remove.")
-                .button("Go to Home", Sheet.Style.PRIMARY, () -> startActivity(
-                        new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
+                .note("To take it off, touch and hold its icon on Home and choose Remove. "
+                        + "Can't find it? Add it again and Android puts another one on Home.")
+                .button("Go to Home", Sheet.Style.PRIMARY, () -> {
+                    placementEvent("placement.added_sheet.go_home", new String[] {"id", id});
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                })
+                .button("Add it again", Sheet.Style.TONAL, () -> {
+                    placementEvent("placement.added_sheet.add_again", new String[] {"id", id});
+                    confirmShortcut(id, label);
+                })
                 .show();
+    }
+
+    /** The launcher Home opens to (Apex, One UI Home): pins and widgets behave differently per launcher. */
+    private String launcherPackage() {
+        try {
+            android.content.pm.ResolveInfo home = getPackageManager().resolveActivity(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            return home == null || home.activityInfo == null ? "" : home.activityInfo.packageName;
+        } catch (RuntimeException unreadable) {
+            return "";
+        }
+    }
+
+    /** One placement event: string pairs, then optional name/array pairs. Never throws. */
+    private static void placementEvent(String name, String[] pairs, Object... arrays) {
+        try {
+            JSONObject data = new JSONObject();
+            for (int i = 0; i + 1 < pairs.length; i += 2) data.put(pairs[i], pairs[i + 1]);
+            for (int i = 0; i + 1 < arrays.length; i += 2) data.put((String) arrays[i], arrays[i + 1]);
+            UiTelemetry.event("Home", name, data);
+        } catch (Exception ignored) {
+            // Telemetry never stops a placement.
+        }
     }
 
     private void addServices() {
@@ -2399,6 +2440,8 @@ public class PhoneHomeActivity extends Activity {
         confirmShortcut(title, () -> {
             LauncherPlacement placement = beginPlacement(id, title, false);
             if (placement == null) return;
+            placementEvent("placement.request", new String[] {"id", id, "kind", "bookmark",
+                    "request", placement.requestId, "launcher", launcherPackage()});
             ShortcutManager manager = getSystemService(ShortcutManager.class);
             try {
                 ShortcutInfo shortcut = new ShortcutInfo.Builder(this, "bookmark-" + id)
@@ -2418,13 +2461,22 @@ public class PhoneHomeActivity extends Activity {
             LauncherPlacement placement = beginPlacement(id, title, false);
             if (placement == null) return;
             String request = request("pin", "id", id, "requestId", placement.requestId).toString();
-            call("phone-pin-action", request, result -> {}, message -> refused(placement));
+            placementEvent("placement.request", new String[] {"id", id, "kind", "action",
+                    "request", placement.requestId, "launcher", launcherPackage()});
+            call("phone-pin-action", request, result -> {}, message -> {
+                placementEvent("placement.refused", new String[] {"id", id, "request", placement.requestId,
+                        "why", message == null ? "" : message});
+                refused(placement);
+            });
         });
     }
 
     /** Asks Android to place it at once: Android's own prompt is the confirmation, and a second dialog first is friction. */
     private void confirmShortcut(String title, Runnable pin) {
-        if (placementActive()) return;
+        if (placementActive()) {
+            placementEvent("placement.busy", new String[] {"title", title});
+            return;
+        }
         pin.run();
     }
 
@@ -2794,6 +2846,10 @@ public class PhoneHomeActivity extends Activity {
             LauncherPlacement.Status status = request.status(now);
             // A finished placement is shown by where the item sits (On your home screen), not a banner.
             if (status == LauncherPlacement.Status.ADDED) continue;
+            if (status == LauncherPlacement.Status.UNCONFIRMED && unconfirmedLogged.add(request.requestId)) {
+                placementEvent("placement.unconfirmed", new String[] {"id", request.contentId,
+                        "request", request.requestId, "launcher", launcherPackage()});
+            }
             if (status == LauncherPlacement.Status.CONFIRM) {
                 active = true;
                 timer.postDelayed(placementTimeout, Math.max(1, request.startedAt + LauncherPlacement.TIMEOUT_MS - now));
@@ -2807,6 +2863,7 @@ public class PhoneHomeActivity extends Activity {
         String message;
         switch (status) {
             case CONFIRM: message = "Confirm in Android"; break;
+            // (UNCONFIRMED is logged once per request in drawPlacement.)
             case UNCONFIRMED: message = "Placement unconfirmed. Check Android Home before trying again."; break;
             case REFUSED: message = "Android was not asked to place it. Tap the item to try again."; break;
             case EXTRA_WIDGET:

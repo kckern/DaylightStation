@@ -42,8 +42,9 @@ export function EffectMenu({ row, target, onPick, opened, onChange, children = n
   // The keys the items show work while the menu is open: the letter picks and closes it. A
   // document listener, because Mantine's Escape handling drops any key handler given to the dropdown.
   // Every default of a bare listener is kept: typing targets, repeat, handled events, dialogs and IME.
+  // The off effect keeps its menu item but has no letter (F is Keep it filtered on the page).
   const optionFor = (e) => (opened && e.key.length === 1
-    ? options.find(([k]) => k.toLowerCase() === e.key.toLowerCase()) : undefined);
+    ? options.find(([k, , v]) => v !== 'off' && k.toLowerCase() === e.key.toLowerCase()) : undefined);
   useHotkey(null, (e) => {
     onPick?.(optionFor(e)[0].toLowerCase());
     onChange?.(false);
@@ -62,7 +63,7 @@ export function EffectMenu({ row, target, onPick, opened, onChange, children = n
           return (
             <Menu.Item key={k} onClick={() => onPick?.(k.toLowerCase())} aria-checked={current} role="menuitem"
               leftSection={<span className="cf-fx-menu__check">{current ? <IconCheck size={14} /> : null}</span>}
-              rightSection={<kbd className="cf-keybar__key">{k}</kbd>}>
+              rightSection={v === 'off' ? null : <kbd className="cf-keybar__key">{k}</kbd>}>
               {label === 'Off' ? 'Let it play (off)' : v === 'blur' && blurCaption(row, maxHideSec) ? `${label} · ${blurCaption(row, maxHideSec)}` : label}
             </Menu.Item>
           );

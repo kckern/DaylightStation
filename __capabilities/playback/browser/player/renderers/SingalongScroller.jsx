@@ -124,6 +124,7 @@ export function SingalongScroller({
         onSeekRequestConsumed={onSeekRequestConsumed}
         remountDiagnostics={remountDiagnostics}
         listId={listId}
+        playContext={initialData?.playContext ?? null}
         manualScrollNudge
       />
     </div>

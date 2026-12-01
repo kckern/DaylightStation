@@ -1,4 +1,5 @@
 import { deliveryObservationSummary } from './lib/recovery/deliveryObservation.js';
+import { heldQueueStart } from './lib/heldQueueStart.js';
 import { createRecoveryIdentity, recoverySessionKey, sameRecoveryTarget } from './lib/recovery/recoveryIdentity.js';
 import { getRecoveryLedger } from './lib/recoveryLedger.js';
 import { createContentTimeline, toContentSeconds, readContentPosition, validateMovieCompletion } from './lib/recovery/contentTimeline.js';
@@ -2505,7 +2506,7 @@ const Player = forwardRef(function Player(props, ref) {
     ownerStoppedRef.current = false;
     issueOwnerRevision({ playback: true });
     if (playQueue.length === 0 && queueSnapshot.items.length > 0) {
-      applyQueueSnapshot({ ...queueSnapshot, currentIndex: 0, executionOrder: queueSnapshot.items.map(item => item.queueItemId) });
+      applyQueueSnapshot(heldQueueStart(queueSnapshot));
       setQueueHasAdvanced(true);
       setTargetTimeSeconds(0);
       return { ok: true };

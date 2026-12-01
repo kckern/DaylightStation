@@ -48,6 +48,10 @@ function enqueueLevelWrite(path, owner, value) {
 
 export const RUN_BUSY_TEXT = 'A refine is running: effects, timing and the card text can change when it finishes.';
 
+/** What the status line says once a verdict is saved (the part then moves on). */
+const VERDICT_SAID = { approve: 'Kept filtered.', remove: 'Lets play.' };
+const ORIGINAL_PLAYING_TEXT = 'You are hearing the original. Press W for Filtered, then F.';
+
 export function useReviewStation({ ratingKey, data, effectHolds = null, reload, refreshReview, selected, select, activeView, runBusy = false, openRowId = null }) {
   const rk = String(ratingKey);
   const rows = data?.rows;
@@ -232,15 +236,16 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   };
 
   // Runs when a save lands: read the CURRENT scope/rows, and leave a cursor the user moved meanwhile.
-  const advance = (from) => {
+  const advance = (from, said = null) => {
     if (latest.current.selectedId !== from.id) return;
     // A part being refined is skipped: its verdict waits for the new timing.
     const list = (latest.current.scoped || []).filter((r) => r.id === from.id || !latest.current.refining?.[r.id]);
     const sc = latest.current.scope || DEFAULT_SCOPE;
     const next = stepFrom(list, from.id, 1, { onlyOpen: true, scope: sc });
-    if (next) { go(next, 'auto'); return; }
+    if (next) { go(next, 'auto'); if (said) setMessage(said); return; }
     const open = list.filter((r) => r.id !== from.id && isOpen(r, sc)).length;
-    setMessage(open ? `End of this view. ${open} still open above.` : `All ${list.length} in this view reviewed.`);
+    const tail = open ? `End of this view. ${open} still open above.` : `All ${list.length} in this view reviewed.`;
+    setMessage(said ? `${said} ${tail}` : tail);
   };
 
   const guarded = async (key, fn) => {
@@ -265,16 +270,26 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     if (!activeView.current) return;
     setUndoStack((s) => [...s, { rowId: r.id, verdict, changed: Boolean(change) }]);
     reload();
-    advance(r);
+    advance(r, VERDICT_SAID[verdict]);
+  };
+
+  // Keeping it filtered (approve, and widen, which approves) is refused while Original plays: the
+  // part would be judged unheard. One guard here, so no control can bypass it.
+  const originalPlaying = () => {
+    if (previewStore.getSnapshot().peeking == null) return false;
+    refuse('content_filter.review.verdict_refused', { rk, rowId: row?.id, reason: 'original' });
+    setMessage(ORIGINAL_PLAYING_TEXT);
+    return true;
   };
 
   const verdict = (v, reason) => {
     if (!row) return;
+    if (v === 'approve' && originalPlaying()) return;
     if (heldByTiming('verdict')) return;
     // A verdict on a part whose effect is still saving would judge the old effect (review 2026-11-23).
     if (row.effectHeld) {
       refuse('content_filter.review.verdict_refused', { rk, rowId: row.id, reason: 'effect-saving' });
-      setMessage(v === 'approve' ? 'Saving the effect: one moment, then approve.' : 'Saving the effect: one moment, then try again.');
+      setMessage(v === 'approve' ? 'Saving the effect: one moment, then keep it filtered.' : 'Saving the effect: one moment, then try again.');
       return;
     }
     // A refine moves the part, which drops a verdict on it: wait for the new timing (review 2026-11-21).
@@ -314,7 +329,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     const waited = writesWaiting(rk);
     const held = effectHolds?.hold(row.id, to, label) ?? null;
     const current = () => held == null || effectHolds.isCurrent(row.id, held);
-    setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press A to approve.`);
+    setMessage(to === 'off' ? 'Off: this part now plays. Press Page Down for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`);
     const queuedAt = Date.now();
     let sentCalls = 0;
     queueWrite(rk, async () => {
@@ -329,14 +344,14 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
       logger.info('content_filter.review.effect', { rk, rowId: row.id, kind: row.kind, from, to, waited, saveMs: Date.now() - queuedAt });
       if (!activeView.current) return;
       // The last message wins: an earlier click's failure may have landed after this one was shown.
-      if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press A to approve.`); }
+      if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press Page Down for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`); }
       reload();
       if (!current()) return;
       // The player reads its filter once: refresh it where the film is. The playhead stays put
       // (owner, 2026-11-30: changing the handling reset it); Enter replays the part.
       const accepted = await previewStore.refresh().catch(() => false);
       if (!activeView.current || latest.current.selectedId !== row.id) return;
-      if (!accepted) { logger.warn('content_filter.review.effect_preview_stale', { rk, rowId: row.id }); setMessage(`${label} applied, but the preview could not refresh. Press Enter to play the part, then A to approve.`); }
+      if (!accepted) { logger.warn('content_filter.review.effect_preview_stale', { rk, rowId: row.id }); setMessage(`${label} applied, but the preview could not refresh. Press Enter to play the part, then F to keep it filtered.`); }
     }, (err) => {
       if (held != null) effectHolds.release(row.id, held);
       logger.warn('content_filter.review.action_failed', { rk, rowId: row.id, key: 'effect', to, error: err.message });
@@ -368,6 +383,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
 
   const widen = () => {
     if (!row) return;
+    if (originalPlaying()) return;
     if (row.effectHeld) {
       refuse('content_filter.review.verdict_refused', { rk, rowId: row.id, reason: 'effect-saving' });
       setMessage('Saving the effect: one moment, then try again.');
@@ -692,6 +708,8 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     bleepLevel: changeBleepLevel, setBleepLevel, setHouseholdLevel,
     retryPreview: previewRecovery ? retryPreview : null,
     help: () => setHelpOpen((v) => !v),
+    // A one-line status message from the page (a retired key naming its replacement).
+    say: (text) => setMessage(text),
     timingDirty,
     escape: () => {
       if (helpOpen) { setHelpOpen(false); return true; }

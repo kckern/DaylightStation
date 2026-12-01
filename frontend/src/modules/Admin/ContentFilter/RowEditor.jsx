@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { ActionIcon, Button, Menu, Popover, SegmentedControl, Select, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { IconArrowBackUp, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconEye, IconPlayerPlay, IconRestore } from '@tabler/icons-react';
+import { Button, Menu, Popover, SegmentedControl, Select, Text, TextInput, UnstyledButton } from '@mantine/core';
+import { IconChevronDown } from '@tabler/icons-react';
 import { DaylightAPI } from '../../../lib/api.mjs';
 import { createAppLogger } from '../../../lib/ui/index.js';
 import { queueWrite } from './effectHolds.js';
@@ -12,21 +12,28 @@ import { isSceneRow, plays } from './reviewScope.js';
 import { whyLine } from './whyLine.js';
 import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
 import { RunLock } from './RunLock.jsx';
-import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisuals.jsx';
-import { EffectMenu } from './EffectMenu.jsx';
+import { ChannelIcon, EffectIcon, effectFamily } from './partVisuals.jsx';
+import { PartState } from './PartState.jsx';
+import { EffectMenu, effectOptions } from './EffectMenu.jsx';
+import { FixRow } from './FixRow.jsx';
+import { StripCaption } from './StripCaption.jsx';
+import { MarkMode } from './MarkMode.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
-import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js';
+import { DecisionBar } from './DecisionBar.jsx';
+import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow, channelOf } from './handPart.js';
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
- * better use of the space, the buttons should be more prominent"). Five lines, none of which grows:
- *   1. identity: the effect (a menu, E), the label, its channel, its timing, n/total and ‹ ›
- *   2. why it gets its effect, and Refine (R)
+ * better use of the space, the buttons should be more prominent"). Six lines (the play buttons and the decision bar share the fifth), none of which grows:
+ *   1. identity: the effect (a menu, by click), the label, its channel and its timing
+ *   2. why it gets its effect
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
- *      (AUTOSAVE_MS after the last move), with Undo for the last saves and Reset to the measured timing
- *   4. play (Space), filtered (Enter), unfiltered (W) | Approve (A), Let it play (X), Redo (D), Undo (U)
- *   5. one status line for messages, the redo reasons and run notes
+ *      (AUTOSAVE_MS after the last move)
+ *   4. the fix row (FixRow.jsx): In / Out steps, the effects, Undo timing change, Back to measured timing
+ *   5. the decision bar (DecisionBar.jsx): Undo, More |
+ *      Let it play, Fix it, Keep it filtered | Previous, 17 of 22, Next
+ *   6. one status line for messages, the redo reasons and run notes
  * Every button carries its key. The full keymap is behind ? in the header.
  */
 const logger = createAppLogger('admin').child('content-filter');
@@ -50,14 +57,6 @@ export function effectChoices(modality) {
     ...CUE_EFFECTS.filter(([e]) => fits(e)).map(([value, label]) => ({ label, value }))];
 }
 
-const Key = ({ k }) => <kbd className="cf-keybar__key">{k}</kbd>;
-
-/** A button that shows its key. */
-const ROLE_VARIANT = { primary: 'filled', secondary: 'outline', tool: 'subtle' };
-function KeyButton({ k, role, variant, icon = false, className = '', children, ...rest }) {
-  return <Button size="sm" variant={variant ?? (role ? ROLE_VARIANT[role] : undefined)} className={`cf-card-part__btn ${role ? `is-${role}` : ''} ${rest.color === 'gray' ? 'is-gray' : ''} ${className}`} {...rest}><span className="cf-card__btn">{icon ? <IconCheck size={14} aria-hidden="true" /> : null}<span className="cf-card__btn-label">{children}</span> <Key k={k} /></span></Button>;
-}
-
 const membersOf = (r) => r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : []);
 const singleOf = (r) => isSceneRow(r) || membersOf(r).length === 1;
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
@@ -66,12 +65,17 @@ export const plainError = (err) => (typeof err?.body?.error === 'string' && err.
 
 export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, run = null, wordRulings = {},
   position = null, handlers = {}, refineState = null, canUndo = false, status = null, stage = 'review',
-  neighbours = [], ports = null, unfiltered = false, onPartMenu = null, onPickPart = null, filmLevel = null, maxHideSec = null }) {
+  neighbours = [], ports = null, original = false, onPartMenu = null, onPickPart = null, filmLevel = null, maxHideSec = null }) {
   const [notice, setNotice] = useState(null);
   const [pending, setPending] = useState(null);
   const [span, setSpan] = useState([row.in, row.out]);
   const [drafts, setDrafts] = useState({});
   const [gripped, setGripped] = useState(false);
+  // The fix row (FixRow.jsx): Fix it opens it; a drag or I / O opens it too.
+  const [fixOpen, setFixOpen] = useState(false);
+  // The edge , and . nudge: the last one dragged, focused, nudged or marked with I / O.
+  const [activeEdge, setActiveEdge] = useState(0);
+  const stripApi = useRef(null);
   // The editing loop (owner, 2026-11-30): while an edge is dragged the film loops around it; once a
   // change settles (a drag let go, I / O, a nudge, a moved part dropped) it plays the whole part from
   // LOOP_LEAD_SEC before the in point to LOOP_TAIL_SEC past the out point, then pauses.
@@ -145,7 +149,6 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const isWord = row.modality === 'said' && LANGUAGE_GROUPS.includes(row.group);
   const why = whyLine(row);
   const playing = plays(row);
-  const timing = timingState(row);
   const refining = refineState?.state;
   const verdict = row.verdict?.verdict;
   const wantsCard = row.effect === 'skip-card' || (isScene && row.card);
@@ -213,7 +216,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   // The parts the strip shows beside this one: filtered, one cue each (a hand fix is per cue).
   const near = neighbours.filter((r) => r.id !== row.id && !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out))
     .map((r) => ({ id: r.id, span: drafts[r.id] || [r.in, r.out], saved: [r.in, r.out], editable: singleOf(r) && !isSceneRow(r), minGap: minGapOf(r),
-      family: effectFamily(r), label: r.label, row: r }));
+      family: effectFamily(r), channel: channelOf(r), label: r.label, row: r }));
   spanNow.current = span;
   const changedOwn = !same(span, [row.in, row.out]);
   const changedOthers = near.filter((n) => drafts[n.id] && !same(drafts[n.id], n.saved));
@@ -276,6 +279,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     if (edge === 0 && v > span[1] - gap) { refuse("The playhead is at or after this part's end: move to before the out point, or set the out point first (O)."); return; }
     if (edge === 1 && v < span[0] + gap) { refuse("The playhead is at or before this part's start: move past the in point, or set the in point first (I)."); return; }
     setNotice(null);
+    setActiveEdge(edge); setFixOpen(true);
     editSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };
   const resetDrafts = () => { setSpan([row.in, row.out]); setDrafts({}); setNotice(null); };
@@ -317,15 +321,29 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     logger.info('content_filter.review.part_removed', { rk: ratingKey, partId: row.peekId, kind: row.modality, category: row.category, effect: row.effect, in: row.in, out: row.out });
     handlers.partRemoved?.(row);
   };
-  // E opens the effect menu and S saves the timing (ReviewPage wires the keys to these).
+  // E: closed, opens the fix row; open, switches the active edge (In / Out).
+  const fixKey = () => { if (fxDisabled) return; if (!fixOpen) setFixOpen(true); else setActiveEdge(activeEdge === 0 ? 1 : 0); };
+  useEffect(() => { setFixOpen(false); }, [row.id]);
+  // E opens the fix row and S saves the timing (ReviewPage wires the keys to these).
   useEffect(() => {
     if (!ports) return undefined;
-    ports.current = { openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
+    ports.current = { fix: fixKey,
+      closeFix: () => { if (!fixOpen) return false; setFixOpen(false); return true; },
+      openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
+      nudge: (by) => { if (stripDisabled || !single || playing) return false; return stripApi.current?.nudge(activeEdge, by) ?? false; }, activeEdge: () => activeEdge,
+      // What I / O mean at the playhead (markMode.js): this part's span as shown, and whether it has edges to move.
+      adjustable: () => single && !playing, span: () => span,
       openBleepLevel: () => { if (!disabled && bleepCue) setPanel('bleep'); }, openDetails, removePart };
     return () => { ports.current = {}; };
   });
 
+  // Refine sits in the decision bar (More, or alone on the Refine tab): filled only where refine is the next step.
+  const refineOffer = !isScene && !playing && !refining && !row.hand
+    ? { show: true, primary: Boolean(why.refine && row.timing === 'rough' && !why.tried), label: row.timing === 'rough' && !why.tried ? 'Refine' : 'Refine again' }
+    : null;
   const showStrip = single && !playing;
+  // The same guard as the nudge port: a part with no strip (several parts together, or one that plays) has no edges to step.
+  const edgesOff = stripDisabled || !showStrip;
   const fx = playing ? (row.why === 'removed' ? 'Plays (removed)' : 'Plays') : effectChip(row.effect);
   const family = effectFamily(row);
   const settingsItem = (
@@ -348,100 +366,91 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
   return (
     // A click must not leave a button focused: Enter would press it again (Enter plays the part).
-    <div className="cf-card-part" aria-label="Part under review" data-family={family || 'plays'}
+    // Its parts sit on the page's grid (cf-card-part--spread): the head beside the picture, the
+    // strip and its rows across the width below.
+    <div className="cf-card-part cf-card-part--spread" aria-label="Part under review" data-family={family || 'plays'}
       onMouseDown={(e) => { if (e.target.closest?.('button, [role="slider"]')) e.preventDefault(); }}>
-      {busyText && run ? <RunLock ratingKey={ratingKey} job={run} onChanged={onChanged} /> : null}
-      <div className="cf-card-part__identity">
-        <Popover opened={Boolean(panel)} onChange={(o) => { if (!o) setPanel(null); }} position="bottom-start" withinPortal width={360} shadow="md" trapFocus>
-          <Popover.Target>
-            <span>
-              <EffectMenu row={row} maxHideSec={maxHideSec} opened={menuOpen} onChange={setMenuOpen} disabled={fxDisabled}
-                onPick={(letter) => handlers.effect?.(letter)}
-                target={(
-                  <UnstyledButton className={`cf-card-part__fx is-${family || 'plays'}`} aria-label={`Effect: ${fx}. Change it (E)`} disabled={fxDisabled}>
-                    <EffectIcon row={row} size={18} />
-                    <span>{fx}</span>
-                    <IconChevronDown size={14} aria-hidden="true" />
-                    <Key k="E" />
-                  </UnstyledButton>
-                )}>
-                <Menu.Divider />
-                {row.hand ? null : settingsItem}
-                {levelItem}
-                {wordItem}
-                {cardItem}
-                {handItems}
-              </EffectMenu>
-            </span>
-          </Popover.Target>
-          <Popover.Dropdown>
-            {panel === 'details' && details ? (
-              <div className="cf-card-part__panel">
-                <SegmentedControl size="xs" fullWidth aria-label="What is it" value={details.what} disabled={disabled}
-                  data={WHAT_ORDER.map((w) => ({ value: w, label: PART_KINDS[w].label }))}
-                  onChange={(w) => setDetails((x) => ({ ...x, what: w, category: categoriesFor(w).some((g) => g.items.some((i) => i.value === x.category)) ? x.category : '' }))} />
-                <Select size="xs" label="Category" placeholder="Choose…" searchable data={categoriesFor(details.what)} value={details.category || null} disabled={disabled}
-                  comboboxProps={{ withinPortal: false }} onChange={(v) => setDetails((x) => ({ ...x, category: v || '' }))} />
-                <TextInput size="xs" label="Label" maxLength={80} value={details.label} disabled={disabled} onChange={(e) => { const v = e.currentTarget.value; setDetails((x) => ({ ...x, label: v })); }} />
-                <div className="cf-card-part__cardbtns">
-                  <Button size="compact-xs" disabled={disabled || !details.category || !details.label.trim()} onClick={saveDetails}>Save details</Button>
+      <div className="cf-card-part__head">
+        {busyText && run ? <RunLock ratingKey={ratingKey} job={run} onChanged={onChanged} /> : null}
+        <div className="cf-card-part__identity">
+          <Popover opened={Boolean(panel)} onChange={(o) => { if (!o) setPanel(null); }} position="bottom-start" withinPortal width={360} shadow="md" trapFocus>
+            <Popover.Target>
+              <span>
+                <EffectMenu row={row} maxHideSec={maxHideSec} opened={menuOpen} onChange={setMenuOpen} disabled={fxDisabled}
+                  onPick={(letter) => handlers.effect?.(letter)}
+                  target={(
+                    <UnstyledButton className={`cf-card-part__fx is-${family || 'plays'}`} aria-label={`Effect: ${fx}. Change it`} disabled={fxDisabled}>
+                      <EffectIcon row={row} size={18} />
+                      <span>{fx}</span>
+                      <IconChevronDown size={14} aria-hidden="true" />
+                    </UnstyledButton>
+                  )}>
+                  <Menu.Divider />
+                  {row.hand ? null : settingsItem}
+                  {levelItem}
+                  {wordItem}
+                  {cardItem}
+                  {handItems}
+                </EffectMenu>
+              </span>
+            </Popover.Target>
+            <Popover.Dropdown>
+              {panel === 'details' && details ? (
+                <div className="cf-card-part__panel">
+                  <SegmentedControl size="xs" fullWidth aria-label="What is it" value={details.what} disabled={disabled}
+                    data={WHAT_ORDER.map((w) => ({ value: w, label: PART_KINDS[w].label }))}
+                    onChange={(w) => setDetails((x) => ({ ...x, what: w, category: categoriesFor(w).some((g) => g.items.some((i) => i.value === x.category)) ? x.category : '' }))} />
+                  <Select size="xs" label="Category" placeholder="Choose…" searchable data={categoriesFor(details.what)} value={details.category || null} disabled={disabled}
+                    comboboxProps={{ withinPortal: false }} onChange={(v) => setDetails((x) => ({ ...x, category: v || '' }))} />
+                  <TextInput size="xs" label="Label" maxLength={80} value={details.label} disabled={disabled} onChange={(e) => { const v = e.currentTarget.value; setDetails((x) => ({ ...x, label: v })); }} />
+                  <div className="cf-card-part__cardbtns">
+                    <Button size="compact-xs" disabled={disabled || !details.category || !details.label.trim()} onClick={saveDetails}>Save details</Button>
+                  </div>
                 </div>
-              </div>
-            ) : panel === 'bleep' ? (
-              <div className="cf-card-part__panel">
-                <CueBleepLevel value={cueLevel} film={filmShown} onSet={saveCueLevel} onTest={(l) => playTestBleep(l)} />
-              </div>
-            ) : panel === 'word' ? (
-              <div className="cf-card-part__panel">
-                <Text size="xs" c="dimmed">{`"${word}" in this film`}</Text>
-                <SegmentedControl size="xs" fullWidth data={WORD_CHOICES} value={wordRulings[word] || 'profile'} disabled={disabled} aria-label="This word in this film"
-                  onChange={(v) => act('word', [[`${base}/words/${encodeURIComponent(word)}`, { value: v === 'profile' ? null : v }, 'PUT']])} />
-                <Select size="xs" label={`All ${groupLabel(row.group).toLowerCase()} in this film`} placeholder="Use settings" data={GROUP_CHOICES} disabled={disabled} comboboxProps={{ withinPortal: false }}
-                  onChange={(v) => v && act('group', [[`${base}/settings`, { settings: { language: { [row.group]: v } } }, 'PUT']])} />
-              </div>
-            ) : (
-              <div className="cf-card-part__panel">
-                <TextInput size="xs" data-autofocus label={row.card?.approved ? 'Card (approved)' : 'Card shown in place of the skip'} maxLength={90}
-                  value={cardText} onChange={(e) => setCardText(e.currentTarget.value)} disabled={disabled} />
-                <div className="cf-card-part__cardbtns">
-                  <Button size="compact-xs" disabled={disabled || !cardText.trim()} onClick={() => act('card', rule({ card: { approve: true, text: cardText.trim() } }), 'Card approved.')}>Approve card</Button>
-                  <Button size="compact-xs" variant="subtle" disabled={disabled || !single}
-                    onClick={() => act('draft', [[isScene ? `${base}/scenes/${encodeURIComponent(row.peekId)}/card` : `${base}/cues/${encodeURIComponent(membersOf(row)[0])}/card`, {}, 'POST']], 'Card drafted.')}>Draft</Button>
-                  {row.card?.approved ? <Button size="compact-xs" variant="subtle" color="red" disabled={disabled} onClick={() => act('withdraw', rule({ card: null }))}>Withdraw</Button> : null}
+              ) : panel === 'bleep' ? (
+                <div className="cf-card-part__panel">
+                  <CueBleepLevel value={cueLevel} film={filmShown} onSet={saveCueLevel} onTest={(l) => playTestBleep(l)} />
                 </div>
-              </div>
-            )}
-          </Popover.Dropdown>
-        </Popover>
-        <Text className="cf-card-part__title" title={`${row.label} · ${timecode(row.in)}–${timecode(row.out)}`}>{row.label}</Text>
-        <span className="cf-card-part__facts" title={[row.group && groupLabel(row.group), row.modality, row.handFixed ? 'hand-fixed' : null].filter(Boolean).join(' · ')}>
-          <ChannelIcon row={row} size={16} />
-          {refining ? <span className="cf-card-part__chip is-refining">{refining}</span>
-            : timing ? <span className={`cf-card-part__chip is-${timing.key}${timing.unsure ? ' is-unsure' : ''}`} data-timing={timing.key}
-              title={timing.unsure ? 'Timing unsure: listen before approving' : timing.word}>
-              <span className={`cf-ico cf-ico--timing is-${timing.unsure ? 'unsure' : timing.key}`} aria-hidden="true"><timing.Icon size={13} stroke={1.8} aria-hidden="true" /></span>
-              <span className="cf-card-part__chiptext">{timing.word.startsWith('Timing unsure') ? 'Timing unsure' : timing.word}</span></span> : null}
-        </span>
-        <span className="cf-card-part__where" aria-label={position ? `Part ${position.index + 1} of ${position.total}` : 'Not in this list'}>
-          {position ? `${position.index + 1}/${position.total}` : '–'}
-        </span>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.prev} disabled={!position || position.index <= 0} aria-label="Previous part" title="Previous part (Page Up)"><IconChevronLeft size={18} /></UnstyledButton>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.next} disabled={Boolean(position) && position.index >= position.total - 1} aria-label="Next part" title="Next part (Page Down)"><IconChevronRight size={18} /></UnstyledButton>
+              ) : panel === 'word' ? (
+                <div className="cf-card-part__panel">
+                  <Text size="xs" c="dimmed">{`"${word}" in this film`}</Text>
+                  <SegmentedControl size="xs" fullWidth data={WORD_CHOICES} value={wordRulings[word] || 'profile'} disabled={disabled} aria-label="This word in this film"
+                    onChange={(v) => act('word', [[`${base}/words/${encodeURIComponent(word)}`, { value: v === 'profile' ? null : v }, 'PUT']])} />
+                  <Select size="xs" label={`All ${groupLabel(row.group).toLowerCase()} in this film`} placeholder="Use settings" data={GROUP_CHOICES} disabled={disabled} comboboxProps={{ withinPortal: false }}
+                    onChange={(v) => v && act('group', [[`${base}/settings`, { settings: { language: { [row.group]: v } } }, 'PUT']])} />
+                </div>
+              ) : (
+                <div className="cf-card-part__panel">
+                  <TextInput size="xs" data-autofocus label={row.card?.approved ? 'Card (approved)' : 'Card shown in place of the skip'} maxLength={90}
+                    value={cardText} onChange={(e) => setCardText(e.currentTarget.value)} disabled={disabled} />
+                  <div className="cf-card-part__cardbtns">
+                    <Button size="compact-xs" disabled={disabled || !cardText.trim()} onClick={() => act('card', rule({ card: { approve: true, text: cardText.trim() } }), 'Card approved.')}>Approve card</Button>
+                    <Button size="compact-xs" variant="subtle" disabled={disabled || !single}
+                      onClick={() => act('draft', [[isScene ? `${base}/scenes/${encodeURIComponent(row.peekId)}/card` : `${base}/cues/${encodeURIComponent(membersOf(row)[0])}/card`, {}, 'POST']], 'Card drafted.')}>Draft</Button>
+                    {row.card?.approved ? <Button size="compact-xs" variant="subtle" color="red" disabled={disabled} onClick={() => act('withdraw', rule({ card: null }))}>Withdraw</Button> : null}
+                  </div>
+                </div>
+              )}
+            </Popover.Dropdown>
+          </Popover>
+          <Text className="cf-card-part__title" title={`${row.label} · ${timecode(row.in)}–${timecode(row.out)}`}>{row.label}</Text>
+          <span className="cf-card-part__facts" title={[row.group && groupLabel(row.group), row.modality, row.handFixed ? 'hand-fixed' : null].filter(Boolean).join(' · ')}>
+            <ChannelIcon row={row} size={16} />
+            <PartState row={row} refining={refining} />
+          </span>
+        </div>
+
+        <div className="cf-card-part__why">
+          <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
+        </div>
       </div>
 
-      <div className="cf-card-part__why">
-        <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
-        {!isScene && !playing && !refining && !row.hand ? (
-          // Filled only where refine is the next step; a part it already tried gets a quiet "Refine again".
-          <KeyButton k="R" role="tool" size="compact-sm" variant={why.refine && row.timing === 'rough' && !why.tried ? 'light' : undefined} color={why.tried ? 'gray' : undefined} disabled={Boolean(pending)} onClick={handlers.refine}>
-            {row.timing === 'rough' && !why.tried ? 'Refine' : 'Refine again'}
-          </KeyButton>
-        ) : null}
-      </div>
+      <StripCaption left={<MarkMode part={{ id: row.id, in: span[0], out: span[1] }} adjustable={showStrip && !stripDisabled} offReason={stripDisabled ? 'run' : playing ? 'plays' : 'several'} index={position?.index ?? null} ratingKey={ratingKey} />}
+        saving={pending === 'nudge' ? 'saving' : unsaved ? (refusedError ? 'refused' : 'saving') : null} />
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
+          <TimingStrip span={span} saved={[row.in, row.out]} channel={channelOf(row)} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={(g) => { setGripped(g); if (g) setFixOpen(true); }} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} onPick={onPickPart} applying={pending === 'nudge'} />
         ) : (
@@ -449,40 +458,21 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
             {playing ? 'This part plays as it is.' : `${timecode(row.in)}–${timecode(row.out)}: several parts together; open one to fit its timing.`}
           </Text>
         )}
-        <div className="cf-card-part__save">
-          {unsaved || pending === 'nudge' ? (
-            <Text size="xs" c="dimmed" role="status" className="cf-card-part__autosave">{pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…'}</Text>
-          ) : (
-            <>
-              {history.current[row.id]?.length ? (
-                <ActionIcon variant="subtle" color="gray" size="md" disabled={disabled} aria-label="Undo the last timing change" title="Undo the last timing change"
-                  onClick={undoTiming}><IconArrowBackUp size={16} aria-hidden="true" /></ActionIcon>
-              ) : null}
-              {row.handFixed && !row.hand ? (
-                <ActionIcon variant="subtle" color="gray" size="md" disabled={disabled} aria-label="Drop the hand fix" title="Drop the hand fix (back to the measured timing)"
-                  onClick={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}><IconRestore size={16} aria-hidden="true" /></ActionIcon>
-              ) : null}
-            </>
-          )}
-        </div>
       </div>
 
+      <FixRow open={fixOpen} row={row} span={span} activeEdge={activeEdge} onActiveEdge={setActiveEdge}
+        onNudge={(edge, by) => { if (edgesOff) return; setActiveEdge(edge); stripApi.current?.nudge(edge, by); }}
+        edgesDisabled={edgesOff}
+        effects={effectOptions(row).filter(([, , v]) => v !== 'off')} onEffect={(letter) => handlers.effect?.(letter)} maxHideSec={maxHideSec}
+        canUndoTiming={!unsaved && pending !== 'nudge' && Boolean(history.current[row.id]?.length)} onUndoTiming={undoTiming}
+        canReset={!unsaved && pending !== 'nudge' && Boolean(row.handFixed && !row.hand)} onReset={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}
+        disabled={stripDisabled} />
+
       <div className="cf-card-part__actions">
-        <div className="cf-card-part__play">
-          <KeyButton k="Space" role="secondary" color="gray" className="is-icon" onClick={handlers.togglePlay} aria-label="Play or pause the film" title="Play or pause the film (Space)"><IconPlayerPlay size={16} aria-hidden="true" /></KeyButton>
-          <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title={unfiltered ? 'Put the filter back on, where the film is (Enter)' : 'Play this part with its effect, from 4 s before (Enter)'}>Filtered</KeyButton>
-          <KeyButton k="W" role="secondary" color={unfiltered ? 'orange' : 'gray'} aria-pressed={unfiltered}
-            onClick={handlers.playWithout} title={unfiltered ? 'Put the filter back on, where the film is (W)' : 'Lift the filter off this part where the film is, to see what it hides. No setting changes (W)'}><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
-        </div>
-        {playing ? null : stage === 'refine' ? null : (
-          <div className="cf-card-part__verdicts">
-            <KeyButton k="A" role={changedCount || verdict ? 'secondary' : 'primary'} color="green" className={`is-approve${verdict === 'approve' ? ' is-chosen' : ''}`} icon={verdict === 'approve'} aria-pressed={verdict === 'approve'} disabled={verdictLocked} onClick={() => handlers.verdict?.('approve')}>Approve</KeyButton>
-            <KeyButton k="X" role="secondary" color="gray" className={verdict === 'remove' ? 'is-chosen' : ''} icon={verdict === 'remove'} aria-pressed={verdict === 'remove'} disabled={verdictLocked || Boolean(busyText)}
-              title={busyText ? 'Let it play waits until the refine finishes' : undefined} onClick={() => handlers.verdict?.('remove')}>Let it play</KeyButton>
-            <KeyButton k="D" role="secondary" color="orange" className={verdict === 'redo' ? 'is-chosen' : ''} icon={verdict === 'redo'} aria-pressed={verdict === 'redo'} disabled={verdictLocked} onClick={() => (handlers.redo ? handlers.redo() : handlers.verdict?.('redo'))}>Redo</KeyButton>
-            {canUndo ? <KeyButton k="U" role="tool" className="is-icon" aria-label="Undo the last verdict" title="Undo the last verdict (U)" disabled={Boolean(busyText)} onClick={handlers.undo}><IconArrowBackUp size={16} aria-hidden="true" /></KeyButton> : null}
-          </div>
-        )}
+        <DecisionBar row={row} stage={stage} verdict={verdict} locked={verdictLocked} busy={Boolean(busyText)} original={original} canUndo={canUndo}
+          position={position} fixOpen={fixOpen} refine={refineOffer}
+          handlers={{ ...handlers, fix: handlers.fix ?? fixKey,
+            redo: handlers.redo ?? (() => handlers.verdict?.('redo')) }} />
       </div>
 
       <div className="cf-card-part__status">

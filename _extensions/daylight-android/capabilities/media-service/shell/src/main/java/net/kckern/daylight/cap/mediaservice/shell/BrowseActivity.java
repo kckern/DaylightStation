@@ -208,7 +208,18 @@ public final class BrowseActivity extends Activity {
         page.setBackgroundColor(t.background);
         // A rotation keeps what was typed (audit: the text was lost).
         String typed = saved != null && saved.containsKey("typed") ? nz(saved.getString("typed")) : nz(in.getStringExtra("query"));
-        if (MODE_SEARCH.equals(mode)) page.addView(searchBar(searchField(typed)));
+        if (MODE_SEARCH.equals(mode)) {
+            View header = searchHeader(searchField(typed));
+            if (getActionBar() != null) {
+                // The field is the bar itself, next to Back (Material 3's open search, 2026-12-01):
+                // no "Search" title over a second row with the field in it.
+                getActionBar().setDisplayShowTitleEnabled(false);
+                getActionBar().setDisplayShowCustomEnabled(true);
+                getActionBar().setCustomView(header, new android.app.ActionBar.LayoutParams(-1, -1));
+            } else {
+                page.addView(searchBar(header));
+            }
+        }
         scroller = new ScrollView(this);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -504,7 +515,7 @@ public final class BrowseActivity extends Activity {
     private EditText field;
     private final Runnable debounced = () -> runSearch(field == null ? "" : field.getText().toString());
 
-    private View searchField(String query) {
+    private EditText searchField(String query) {
         field = new EditText(this);
         field.setHint("Books, talks, albums, artists, playlists");
         field.setSingleLine(true);
@@ -513,11 +524,10 @@ public final class BrowseActivity extends Activity {
         field.setText(query);
         field.setTextColor(t.ink);
         field.setHintTextColor(t.inkMuted);
-        field.setBackground(t.round(t.surface, Radius.LARGE));
-        field.setPadding(dp(16), dp(12), dp(16), dp(12));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(52));
-        lp.setMargins(0, dp(Space.M), 0, dp(Space.XS));
-        field.setLayoutParams(lp);
+        t.style(field, Type.TITLE, t.ink, false);
+        field.setBackground(null);
+        field.setPadding(0, dp(8), 0, dp(8));
+        field.setGravity(Gravity.CENTER_VERTICAL);
         field.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -532,7 +542,31 @@ public final class BrowseActivity extends Activity {
         return field;
     }
 
-    /** The search field in the page's margins, as wide as the list under it at most. */
+    /** The field and, once something is typed, a clear button: one row, the width of the bar. */
+    private View searchHeader(EditText input) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(input, new LinearLayout.LayoutParams(0, -1, 1));
+        ImageButton clear = iconButton(net.kckern.daylight.shellkit.R.drawable.daylight_ic_close, "Clear search");
+        UiTelemetry.tag(clear, "search.clear");
+        clear.setOnClickListener(v -> {
+            input.setText("");
+            input.requestFocus();
+            android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (ime != null) ime.showSoftInput(input, 0);
+        });
+        clear.setVisibility(input.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { clear.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE); }
+        });
+        row.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return row;
+    }
+
+    /** The search field in the page's margins, as wide as the list under it at most (no action bar). */
     private View searchBar(View fieldView) {
         LinearLayout holder = new LinearLayout(this);
         holder.setOrientation(LinearLayout.VERTICAL);

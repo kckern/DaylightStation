@@ -20,7 +20,7 @@ import { configureLifelogArchive } from "../../__app_modules/personal/lifelog/se
 import { createLifelogWeightService } from "../../__app_modules/wellness/health/server/composition/lifelog-weight.mjs";
 import { registerFeedHeadlineHarvester } from "../../__app_modules/media/feed/server/composition/harvester.mjs";
 import { installAutomotiveRelay } from "../../__app_modules/household/auto/server/composition/ingress.mjs";
-import {createEconomyEarningsRuntime,startEconomyPayouts,startWeekClose} from "../../__app_modules/money/economy/server/composition/earnings.mjs";
+import {createEconomyEarningsRuntime,createEvidenceChangedHook,startEconomyPayouts,startWeekClose} from "../../__app_modules/money/economy/server/composition/earnings.mjs";
 import {studyDayFor,isInWindow,dayOffTier as schoolDayOffTier} from "../../__app_modules/learning/school/server/study-calendar.mjs";
 import {createChessRuntime} from "../../__app_modules/games/chess/server/composition/runtime.mjs";
 import {createEmulatorRuntime,emulatorSettingsReader} from "../../__app_modules/games/emulator/server/composition/runtime.mjs";
@@ -1505,7 +1505,13 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   });
 
   // Fitness domain
-  const { loadFitnessConfig, fitnessServices } = await createFitnessServicesRuntime({ configService, createFitnessServices, mediaBasePath, householdId, get householdAdapters() { return householdAdapters; }, scopedGateway, get sharedAiGateway() { return sharedAiGateway; }, rootLogger });
+  // Earnings evidence written without a bus fact (a race or glider run, a
+  // workout saved or deleted, a board game, rung, piece or Polish entry, a
+  // piano challenge attempt) drops the Gem Board's kept board at once. Built
+  // here, before those writers; bound to the earnings runtime once it exists.
+  const earningsEvidenceHook = createEvidenceChangedHook();
+  const onEarningsEvidenceChanged = (source) => earningsEvidenceHook.notify(source);
+  const { loadFitnessConfig, fitnessServices } = await createFitnessServicesRuntime({ configService, createFitnessServices, mediaBasePath, householdId, onEvidenceChanged: onEarningsEvidenceChanged, get householdAdapters() { return householdAdapters; }, scopedGateway, get sharedAiGateway() { return sharedAiGateway; }, rootLogger });
 
   // Media domain
   const mediaServices = createMediaServices({
@@ -1950,8 +1956,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   // One dated rung log for every ladder that can raise a rung (chess, checkers,
   // connect-four; match + addressing ladders): the gems' piano-rung milestones.
   const { createPianoRungLog } = await import("../../__app_modules/learning/piano/server/composition/rungLog.mjs");
-  const pianoRungLog = createPianoRungLog({ dataService, logger: rootLogger.child({ module: 'piano-games' }) });
-  const chessRuntime = createChessRuntime({configService,dataService,rootLogger,server,rungLog: pianoRungLog});
+  const pianoRungLog = createPianoRungLog({ dataService, logger: rootLogger.child({ module: 'piano-games' }), onEvidenceChanged: onEarningsEvidenceChanged });
+  const chessRuntime = createChessRuntime({configService,dataService,rootLogger,server,rungLog: pianoRungLog,onEvidenceChanged: onEarningsEvidenceChanged});
   const pianoBoardGameDayService = createPianoBoardGameDayRuntime({configService,householdId,rootLogger});
   // The native Chess router retains its compatibility endpoints, but their
   // dialogue and rivalry work is delegated to the shared board-game services
@@ -1989,6 +1995,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     boardGameDayService: pianoBoardGameDayService,
     aiGateway: scopedGateway(sharedAiGateway, { app: 'piano-games' }),
     rungLog: pianoRungLog,
+    onEvidenceChanged: onEarningsEvidenceChanged,
   });
   server?.once?.('close', () => pianoGamesModule.container.dispose());
   v1Routers['piano-games'] = pianoGamesModule.router;
@@ -2469,11 +2476,12 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   // PianoContainer (persistence + the two course algorithms), inject the
   // container into the thin router. fitnessPlayableService provides Plex
   // enrichment for the /courses/:id/playable + /courses/progress endpoints.
-  const { router: pianoRouter, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate } = await createPianoModule({
+  const { router: pianoRouter, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate, pianoAttemptStore, pianoPieceLog } = await createPianoModule({
     configService, userService, rootLogger, contentRegistry, householdId, contentPath, fitnessPlayableService, contentServices, eventBus, shortId, pianoBoardGameDayService, PianoConfigProjection,
     legitDecisionGateway: scopedGateway(decisionGateway, { app: 'piano', feature: 'lesson-legit-notes' }),
     segmentDecisionGateway: scopedGateway(decisionGateway, { app: 'piano', feature: 'sheetmusic-segments' }),
     schoolLearnerDirectory: { listLearners: () => schoolLearnerDirectory.listLearners() },
+    onEvidenceChanged: onEarningsEvidenceChanged,
   });
   v1Routers.piano = pianoRouter;
   registerPianoLessonExpectationHarvester({
@@ -2544,7 +2552,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
 
   // Strava webhook enrichment (provider-agnostic webhook, Strava adapter)
   let fitnessStateGatesProducer = null;
-  const { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention, identityRelay: fitnessIdentityRelay } = await createFitnessApiRuntime({ makePushSender: (options) => createPushSender({ notificationService: notificationStack.notificationService, ...options }), peopleDirectory, parentalSupervision:parentalSupervision.enabled?{service:parentalSupervision.service,garageDeviceId:parentalSupervision.configuration.garage_device_id,scopeId:parentalSupervision.configuration.scope_id,verifyScan:parentalSupervision.verifyScan}:null, createSchoolLearnerDirectory, get fitnessStateGatesProducer() { return fitnessStateGatesProducer; }, configService, rootLogger, axios, NodeApplicationScheduler, get householdAdapters() { return householdAdapters; }, userService, harvesterServices, v1Routers, eventBus, loadFitnessConfig, householdId, exerciseLibrary, fitnessServices, userDataService, contentRegistry, contentServices, get createFitnessReceiptCanvas() { return createFitnessReceiptCanvas; }, hardwareAdapters, fingerprintProfileWriter, fitnessPlayableModule });
+  const { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention, identityRelay: fitnessIdentityRelay } = await createFitnessApiRuntime({ onEvidenceChanged: onEarningsEvidenceChanged, makePushSender: (options) => createPushSender({ notificationService: notificationStack.notificationService, ...options }), peopleDirectory, parentalSupervision:parentalSupervision.enabled?{service:parentalSupervision.service,garageDeviceId:parentalSupervision.configuration.garage_device_id,scopeId:parentalSupervision.configuration.scope_id,verifyScan:parentalSupervision.verifyScan}:null, createSchoolLearnerDirectory, get fitnessStateGatesProducer() { return fitnessStateGatesProducer; }, configService, rootLogger, axios, NodeApplicationScheduler, get householdAdapters() { return householdAdapters; }, userService, harvesterServices, v1Routers, eventBus, loadFitnessConfig, householdId, exerciseLibrary, fitnessServices, userDataService, contentRegistry, contentServices, get createFitnessReceiptCanvas() { return createFitnessReceiptCanvas; }, hardwareAdapters, fingerprintProfileWriter, fitnessPlayableModule });
   // Household market (spending side): bind the ports composed after the
   // economy — state gates, printers, users, the garage fingerprint reader —
   // then start its sweeps and feed polling. Inert while `market.mode` is off.
@@ -2854,6 +2862,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     sessionControlService,
     commandHandlerLivenessService,
     deviceLivenessService,
+    // Media-app plays to a `speaker-*` device go to the hub's play command.
+    sendHubCommand: playbackHubContainer?.sendHubCommand ?? null,
     // "TV didn't turn on" — to the device's own HA target, through NotificationService.
     sendPush: createPushSender({
       notificationService: notificationStack.notificationService,
@@ -3363,6 +3373,11 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
       configService, dataService, rootLogger,
       rungLog: pianoGamesModule?.rungLog ?? pianoRungLog,
       gameHistory: pianoGamesModule?.repository ?? null,
+      // The piano module's own stores, so their parse caches (already warm
+      // from the kiosk) are shared: a second attempt store parsed a learner's
+      // whole history again, ~1.5 s on the first Gem Board read after a start.
+      attemptStore: pianoAttemptStore ?? null,
+      pieceLog: pianoPieceLog ?? null,
     });
   });
   await addAchievementProvider('school', async () => {
@@ -3379,12 +3394,15 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     });
   });
   try {
-    economyEarnings = await createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders,
+    economyEarnings = await createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders,eventBus,
       sessionParticipants: async (sessionId) => {
         const id = String(sessionId ?? '').replace(/^fs_/, '');
         const session = await fitnessServices.sessionService.getSession(id, householdId, { decodeTimeline: false });
         return Object.keys(session?.participants ?? {});
       }});
+    // Writers that announce nothing on the bus now drop the kept Gem Board at once.
+    earningsEvidenceHook.bind(economyEarnings.onEvidenceChanged);
+    server?.once?.('close', () => economyEarnings.evidenceWatch?.stop?.());
     // The economy Admin's corrections and what-if: what the earn rules say a
     // learner is owed for a week (0 for anyone off the school roster), and the
     // payout that backfill and reprice pay through.

@@ -25,7 +25,7 @@ const stubs = [
  // The ceremony curtain reads the game registry only for the game gate; its lazy games are not part of Learn.
  [/browser\/gameRegistry\.js$/, `export const getGameEntry=()=>null;`],
  [/lib\/logging\/Logger\.js$/, `const L={}; for(const level of ['info','warn','error','debug','sampled']) L[level]=(event,data)=>{ (window.__logs??=[]).push({level,event,data,at:Date.now()}); }; L.child=()=>L; export default ()=>L; export const getLogger=()=>L;`],
- [/PianoKiosk\/PianoConfig\.jsx$/, `const config={ timezone:'America/Los_Angeles', keyboard:{startNote:21,endNote:108}, sheetmusic:{ defaultMode:'learn', learn:{ skipping:{ default:'open' }, certification:{ testOutFirst:false } } } }; export const usePianoKioskConfig=()=>({config}); export const usePianoKioskConfigOptional=()=>({config});`],
+ [/PianoKiosk\/PianoConfig\.jsx$/, `const config={ timezone:'America/Los_Angeles', keyboard:{startNote:21,endNote:108}, sheetmusic:{ defaultMode:'learn', learn:{ skipping:{ default:'open' }, certification:{ testOutFirst:false, silver:{ passage:{ cleanliness:0.8, checkPasses:1, allowance:null }, pair:{ cleanliness:0.8, checkPasses:1, allowance:null }, wide:{ cleanliness:0.8, checkPasses:1, allowance:null } } } } } }; export const usePianoKioskConfig=()=>({config}); export const usePianoKioskConfigOptional=()=>({config});`],
  [/PianoKiosk\/PianoUserContext\.jsx$/, `import {useSyncExternalStore} from 'react'; let user='learner4'; const subs=new Set(); const sub=f=>{subs.add(f);return()=>subs.delete(f)}; window.__profile=id=>{user=id;for(const f of subs)f()}; export const usePianoUser=()=>({currentUser:useSyncExternalStore(sub,()=>user,()=>user)});`],
  [/PianoKiosk\/PianoMidiContext\.jsx$/, `import {useSyncExternalStore} from 'react'; import {flushSync} from 'react-dom'; let notes=new Map();const subs=new Set(),events=new Set();const sub=f=>{subs.add(f);return()=>subs.delete(f)}; const midi={connected:true,subscribe:f=>{events.add(f);return()=>events.delete(f)},subscribeRaw:()=>()=>{},pressNote:()=>{},releaseNote:()=>{},sendNoteAt:(note)=>{(window.__audio??=[]).push(note)},sendNoteOffAt:()=>{},sendPanic:()=>{}}; window.__hold=midis=>{const now=Date.now();const before=notes;flushSync(()=>{notes=new Map(midis.map(m=>[m,before.get(m)??{timestamp:now,velocity:80}]));for(const f of subs)f();});for(const midi of midis) if(!before.has(midi))for(const f of events)f({type:'note_on',note:midi,velocity:80,timeStamp:performance.now()});};export const usePianoMidi=()=>midi;export const usePianoMidiNotes=()=>({activeNotes:useSyncExternalStore(sub,()=>notes,()=>notes),noteHistory:[],sustainPedal:false});`],
  [/PianoKiosk\/PianoBreadcrumbContext\.jsx$/, `export const usePianoBreadcrumb=()=>{};`],
@@ -290,6 +290,47 @@ describe('real Learn journey',()=>{
    expect(await page.locator('.drill-cluster[data-done]').count()).toBe(shown);expect(errors).toEqual([]);
   }catch(error){fs.writeFileSync(path.join(ARTIFACTS,'failure.json'),JSON.stringify({errors,attempts:[...f.attempts.values()],text:await page.locator('body').innerText(),logs:await page.evaluate(()=>window.__logs)},null,2));await page.screenshot({path:path.join(ARTIFACTS,'failure.png'),fullPage:true});throw error;}finally{await page.close();}
  },90000);
+ // R1: a timed take that misses on notes steps back to free play of the same bars, then returns to the timed step.
+ it('steps a lost timed take back to "Without the beat", and two clean takes return to the timed step',async()=>{
+  const{page,f,errors}=await open();try{
+   await openGold(page,'100%');
+   // Three of the eight positions are played, on the beat: the rest are missing notes (completeness well under 0.6).
+   const playPartial=async()=>{
+    const before=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length);
+    await page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,60));window.__hold([]);});
+    await page.waitForFunction((n)=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length>n,before);
+    await page.evaluate(async()=>{const log=window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').at(-1);const downbeat=log.at+log.data.countdownRemainingMs;for(let i=0;i<3;i++){await new Promise(r=>setTimeout(r,Math.max(0,downbeat+i*250-Date.now())));window.__hold([[60,48],[62,50],[64,52],[65,53]][i%4]);await new Promise(r=>setTimeout(r,75));window.__hold([]);}
+    // A stray wrong key at the end: a timed take shows no trouble-spot badges and has no trouble hold.
+    window.__hold([70]);await new Promise(r=>setTimeout(r,75));window.__hold([]);});
+   };
+   const key=()=>page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,80));window.__hold([]);await new Promise(r=>setTimeout(r,80));});
+   const cardArmed=()=>page.locator('.piano-exercise-run__result[data-result-armed="true"]').waitFor({timeout:20000});
+   const takes=()=>page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.coach.take').length);
+   await playPartial();await page.locator('.piano-exercise-run__result').waitFor({timeout:20000});await cardArmed();
+   expect(await page.locator('.piano-score-passage__trouble').count()).toBe(0);
+   expect(await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.trouble-spots.hold').length)).toBe(0);
+   await key();await armed(page);
+   await playPartial();await expect.poll(takes,{timeout:20000}).toBe(2);await cardArmed();
+   // (b) The way on is the no-beat step, in a child's words.
+   await page.getByRole('button',{name:'Play it without the beat',exact:true}).waitFor({timeout:15000});
+   await page.screenshot({path:path.join(ARTIFACTS,'no-beat-offer.png')});
+   await key();await armed(page);
+   // (a) The drill is the step named "Without the beat": free play, no count-in.
+   await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Without the beat'}).waitFor({timeout:15000});
+   const countIns=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length);
+   // (c) Two clean free takes return to the timed step it came from.
+   await playFree(page,cleanTake);await expect.poll(takes,{timeout:20000}).toBe(3);
+   // A pass goes straight on to the next take of the step (no card to dismiss).
+   await armed(page);
+   await playFree(page,cleanTake);await expect.poll(takes,{timeout:20000}).toBe(4);
+   await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play at score tempo'}).waitFor({timeout:20000});
+   // No count-in ran during the no-beat takes (free play, no clock).
+   expect(await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length)).toBe(countIns);
+   const logs=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.coach.step').map(l=>l.data.skill));
+   expect(logs).toContain('no-beat');
+   expect(errors).toEqual([]);
+  }catch(error){fs.writeFileSync(path.join(ARTIFACTS,'failure.json'),JSON.stringify({errors,text:await page.locator('body').innerText(),logs:await page.evaluate(()=>window.__logs)},null,2));await page.screenshot({path:path.join(ARTIFACTS,'failure.png'),fullPage:true});throw error;}finally{await page.close();}
+ },150000);
  // The field take of 2026-11-20 (Jingle Bells bar 3 at 56 bpm), which used to be scored and named "one beat late"; it now goes back to the count.
  // Its notes:: steady, in order, every note one click late and then
  // +0.20/+0.11/+0.11/+0.08 s of it (1.07 s between notes). Replayed here at the same share of this passage's note

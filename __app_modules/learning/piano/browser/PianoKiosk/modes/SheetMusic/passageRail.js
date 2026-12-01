@@ -106,13 +106,13 @@ export function railModel({ segments = [], projection, selectedId = null, polish
   const earned = (join) => certified(join);
   const available = (join) => !earned(join) && halves(join).every(certified) && (lap === 'silver' || !join.final);
 
-  // The target: the selected unit, else the coach's next, else the next Gold, else the first passage again.
+  // The target: the selected unit, else the coach's next (in the Gold lap, the one walk that routes through held units),
+  // else the first passage again. `projection.recommended` is the only source.
   const picked = selectedId != null ? unitById.get(selectedId) ?? null : null;
   const recommended = unitById.get(projection?.recommended?.passageId) ?? null;
-  const nextGold = unitById.get(piece.nextGoldPassageId) ?? null;
-  const next = recommended ?? nextGold;
+  const next = recommended;
   const target = picked ? { unit: picked, kind: 'selected' } : recommended ? { unit: recommended, kind: 'next' }
-    : nextGold ? { unit: nextGold, kind: 'gold' } : passages[0] ? { unit: passages[0], kind: 'again' } : null;
+    : passages[0] ? { unit: passages[0], kind: 'again' } : null;
 
   // The coach's lap (2026-11-23 night): no join is offered while a passage is still short of Bronze.
   const coachLap = projection?.lap ?? (!allBronze ? 'bronze' : !pieceSilver && joinTotals.total > 0 ? 'silver' : !allGold ? 'gold' : 'diamond');

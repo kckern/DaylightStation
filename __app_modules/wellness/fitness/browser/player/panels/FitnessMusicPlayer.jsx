@@ -751,9 +751,13 @@ const FitnessMusicPlayer = forwardRef(({ selectedPlaylistId, videoPlayerRef, vid
         }}
       />
 
-      {/* Hidden Player Component - Player handles queue fetching and flattening */}
+      {/* Hidden Player Component - Player handles queue fetching and flattening.
+          Auxiliary: music behind the workout is not what was played (the workout
+          is), and a second reporting Player on this screen would make the play
+          ledger open a row on every heartbeat, alternating song and workout. */}
       <div style={{ position: 'absolute', left: '-9999px' }}>
         <Player
+          auxiliary
           ref={audioPlayerRef}
           key={`${selectedPlaylistId}-${recovery.attempt}`}
           queue={playerQueueProp}

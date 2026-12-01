@@ -22,7 +22,7 @@ export const effectFamily = (row) => (plays(row) ? null : EFFECT[row?.effect]?.f
 
 const CHANNEL = { said: { Icon: IconMessage, word: 'Said' }, heard: { Icon: IconEar, word: 'Heard' }, shown: { Icon: IconEye, word: 'Shown' } };
 const STATUS = {
-  Approved: IconCircleCheck, 'Let play': IconCircleCheck, Ignored: IconMinus, Redo: IconRefresh, Plays: IconPlayerPlay, 'Not reviewed': IconCircle,
+  'Kept filtered': IconCircleCheck, 'Lets play': IconCircleCheck, Ignored: IconMinus, Redo: IconRefresh, Plays: IconPlayerPlay, 'Not reviewed': IconCircle,
 };
 const REFINING = { 'Refining…': IconLoader2, Waiting: IconClock, Queued: IconClock };
 
@@ -73,6 +73,13 @@ export function StatusIcon({ status, size }) {
   const Icon = STATUS[status.word] || IconCircle;
   return <span className={`cf-ico cf-ico--status is-${status.tone}`} aria-hidden="true"><Icon size={size || 16} stroke={1.8} /></span>;
 }
+const STATE_ICON = { open: IconCircle, kept: IconCircleCheck, ignored: IconMinus, 'lets-play': IconCircleCheck, redo: IconRefresh, plays: IconPlayerPlay };
+/** The icon of a part's state (partState.js): a spinner while it is in a refine. It takes the chip's colour. */
+export function StateIcon({ state, size = 14 }) {
+  if (state.key === 'refining') return <RefiningIcon state={state.text} size={size} />;
+  const Icon = STATE_ICON[state.key] || IconCircle;
+  return <span className="cf-ico cf-ico--state" aria-hidden="true"><Icon size={size} stroke={1.8} /></span>;
+}
 /** A part in a refine: working, or waiting its turn. */
 export function RefiningIcon({ state, size = 14 }) {
   const Icon = REFINING[state] || IconClock;
@@ -90,7 +97,7 @@ const sample = (Icon, className) => <span className={`cf-ico ${className}`} aria
 export const LEGEND = [
   ['Where it stands', [
     [sample(IconCircle, 'cf-ico--status is-open'), 'Not reviewed'],
-    [sample(IconCircleCheck, 'cf-ico--status is-done'), 'Approved, or Let play: reviewed'],
+    [sample(IconCircleCheck, 'cf-ico--status is-done'), 'Kept filtered, or Lets play: reviewed'],
     [sample(IconRefresh, 'cf-ico--status is-redo'), 'Redo'],
     [sample(IconPlayerPlay, 'cf-ico--status is-quiet'), 'Plays under your settings'],
   ]],
@@ -115,3 +122,9 @@ export const LEGEND = [
     [sample(IconClock, 'cf-ico--refining'), 'Waiting for a refine'],
   ]],
 ];
+
+/** An effect's icon by its value (the fix row's buttons), in its family's colour. */
+export function EffectValueIcon({ value, size = 16 }) {
+  const e = EFFECT[value];
+  return e ? <e.Icon size={size} stroke={1.8} aria-hidden="true" className={`cf-ico--fx is-${e.family}`} /> : null;
+}

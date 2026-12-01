@@ -13,9 +13,9 @@ const LOG_INTERVAL_MS = 10000;
  * play-along; media shorter than that is never asked (default: the 10s
  * reporting floor, which is the reading Singalong relies on).
  */
-export default function usePianoWatchLog({ mediaEl, contentId, title, resumeSeconds, userId, engagedRef, askAfterSeconds = 10, practiceReport = null, onCredit = null }) {
-  const extrasRef = useRef({ practiceReport, onCredit });
-  extrasRef.current = { practiceReport, onCredit };
+export default function usePianoWatchLog({ mediaEl, contentId, title, resumeSeconds, userId, engagedRef, askAfterSeconds = 10, practiceReport = null, onCredit = null, course = null, collection = null }) {
+  const extrasRef = useRef({ practiceReport, onCredit, course, collection });
+  extrasRef.current = { practiceReport, onCredit, course, collection };
   const logger = useRef(null);
   if (!logger.current) logger.current = getLogger().child({ component: 'piano-video-player' });
 
@@ -77,6 +77,8 @@ export default function usePianoWatchLog({ mediaEl, contentId, title, resumeSeco
       userId,
       engaged: engagedRef?.current || tooShortToAsk,
       practice,
+      course: extrasRef.current.course,
+      collection: extrasRef.current.collection,
     });
     return DaylightAPI('api/v1/play/log', payload)
       .then((res) => {

@@ -1071,6 +1071,8 @@ quietly every 10 s.
   PUT  /{rk}/clips/{name}  video/mp4, X-Clip-Owner  -> { bytes, evicted }   409 not the claimer, 400 not an MP4, 413 over 200 MB
   POST /{rk}/clips/done { owner, cut, failed, error? } -> { ok }
   GET  /{rk}/clips/{name}                           -> the MP4 (ranges, cached 7 days, immutable)
+  PUT  /{rk}/clips/{name}/peaks  JSON, X-Clip-Owner -> { ok }   400 bad body / wrong clip window, 404 clip not stored, 409 not the claimer
+  GET  /{rk}/clips/{name}/peaks                     -> { v: 1, start, end, rate, peaks } (base64 bytes, cached 7 days, immutable), 404 without
   ```
 
 - **App** (`ContentFilterClips`, port `IReviewClipStore`, adapter `FilesystemReviewClipStore`): clips
@@ -1081,6 +1083,22 @@ quietly every 10 s.
   goes out again; a film asked for again while it is cut goes out again after `done`. All clips stay
   under `CONTENT_FILTER_CLIPS_MAX_GB` (app environment, default 4 GB), least recently served first
   (serving touches a clip), never the film just written.
+- **Peaks** (waveform for the review detail track): each clip may have `<clip>.mp4.peaks.json` beside
+  it, `{ v: 1, start, end, rate, peaks }` with `peaks` a base64 string of one byte per `1/rate` s
+  (200 per s; the loudest 8 kHz sample in the bin, square-rooted, 0-255; `domain/content-filter/clipPeaks.mjs`).
+  The claimer saves them after the clip (written through a partial file); `GET /{rk}/clips` gives a
+  clip a `peaksUrl` when it has them. A film whose clips all cover its list is still queued when a
+  clip lacks peaks, and the claim carries `peaks: [{ name, start, end }]` to make. Removing a clip
+  removes its peaks; peaks are not counted in the size cap, so eviction is unchanged.
+- **Peaks in the worker**: after each clip is put, and then for each `peaks` entry of the claim (not when
+  the film was replaced, its clips being cut afresh), the worker reads the same window of the film's own
+  sound track (the Plex-selected one, else the first) as mono 8 kHz PCM from ffmpeg's stdout (`-ss`
+  before `-i`, `nice 19`, 2 threads), bins it at 200 a second and `PUT`s it. Cost: one extra read of the
+  audio only, a second or so a clip. Logs: `content-filter.clips.worker.peaks` `{ ratingKey, name, bins, ms }`
+  and `content-filter.clips.worker.peaks-failed` `{ ratingKey, name, error }`. A failure never counts the
+  clip as failed; the worker names it in `done` (`peaksFailed: [names]`) and the app keeps those in memory
+  and leaves them out of `peaks` (so out of `want()`'s queueing) for `CLIP_RECHECK_MS` (6 h), so a film whose peaks cannot be cut (no sound) is skipped, not
+  retried on every visit. An app without the peaks route (404) is tolerated quietly.
 - **Worker**: the film's first part (the copy the list is timed on), read through
   `CONTENT_FILTER_PATH_MAP` when local, else from Plex. Picture: the cached 480p copy
   (`CONTENT_FILTER_PROXY_DIR`) when it fits the film (`proxyFit`) and is H.264 yuv420p, copied as it is

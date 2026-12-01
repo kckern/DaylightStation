@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, fireEvent, screen } from '@testing-library/react';
 import { useReviewKeys } from './useReviewKeys.js';
 
-const handlers = () => ({ seekBy: vi.fn(), markIn: vi.fn(), markOut: vi.fn(), next: vi.fn(), prev: vi.fn(), replay: vi.fn(), togglePlay: vi.fn(), playWithout: vi.fn(), refine: vi.fn(), refineAll: vi.fn(), rework: vi.fn(), bleepLevel: vi.fn(), verdict: vi.fn(), undo: vi.fn(), effect: vi.fn(), help: vi.fn(), escape: vi.fn(() => false) });
+const handlers = () => ({ fix: vi.fn(), nudge: vi.fn(), moved: vi.fn(), seekBy: vi.fn(), markIn: vi.fn(), markOut: vi.fn(), next: vi.fn(), prev: vi.fn(), replay: vi.fn(), togglePlay: vi.fn(), playWithout: vi.fn(), refine: vi.fn(), refineAll: vi.fn(), rework: vi.fn(), bleepLevel: vi.fn(), verdict: vi.fn(), undo: vi.fn(), effect: vi.fn(), help: vi.fn(), escape: vi.fn(() => false) });
 function Host({ h }) {
   const { redoOpen } = useReviewKeys(h);
   return (<div><input data-testid="text" /><input type="radio" data-testid="radio" /><video data-testid="video" tabIndex={0} />{redoOpen ? <span>redo-open</span> : null}</div>);
@@ -11,6 +11,46 @@ const press = (key, init = {}, target = document.body) => fireEvent.keyDown(targ
 afterEach(() => { document.body.innerHTML = ''; });
 
 describe('useReviewKeys', () => {
+  it('F keeps it filtered, L lets it play, E fixes it (spec decision 7)', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('f'); expect(h.verdict).toHaveBeenCalledWith('approve', undefined);
+    press('l'); expect(h.verdict).toHaveBeenCalledWith('remove', undefined);
+    press('e'); expect(h.fix).toHaveBeenCalledTimes(1);
+    expect(h.effect).not.toHaveBeenCalled();
+  });
+  it('letter keys fire by physical code under a non-Latin layout', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('ㄹ', { code: 'KeyF' }); expect(h.verdict).toHaveBeenLastCalledWith('approve', undefined);
+    press('ㅣ', { code: 'KeyL' }); expect(h.verdict).toHaveBeenLastCalledWith('remove', undefined);
+    press('ㄷ', { code: 'KeyE' }); expect(h.fix).toHaveBeenCalledTimes(1);
+    press('ㅡ', { code: 'KeyM' }); expect(h.effect).toHaveBeenLastCalledWith('m');
+    press('ㅐ', { code: 'KeyO' }); expect(h.markOut).toHaveBeenCalledTimes(1);
+  });
+  it('typing Korean into an input still triggers nothing', () => {
+    const h = handlers(); render(<Host h={h} />);
+    const t = screen.getByTestId('text'); t.focus();
+    press('ㄹ', { code: 'KeyF' }, t); press('ㅣ', { code: 'KeyL' }, t); press('ㄷ', { code: 'KeyE' }, t);
+    press('ㄹ', { code: 'KeyF', isComposing: true }, document.body);
+    expect(h.verdict).not.toHaveBeenCalled(); expect(h.fix).not.toHaveBeenCalled();
+  });
+  it('Shift+F does not approve', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('F', { code: 'KeyF', shiftKey: true }); press('L', { code: 'KeyL', shiftKey: true });
+    expect(h.verdict).not.toHaveBeenCalled();
+  });
+  it('A and X only say where the verb went', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('a'); press('x');
+    expect(h.verdict).not.toHaveBeenCalled();
+    expect(h.moved.mock.calls).toEqual([['A', 'F', 'Keep it filtered'], ['X', 'L', 'Let it play']]);
+  });
+  it(', and . nudge 50 ms; with Shift 250 ms, matched by code; they repeat', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press(',', { code: 'Comma' }); expect(h.nudge).toHaveBeenLastCalledWith(-0.05);
+    press('.', { code: 'Period' }); expect(h.nudge).toHaveBeenLastCalledWith(0.05);
+    press('<', { code: 'Comma', shiftKey: true }); expect(h.nudge).toHaveBeenLastCalledWith(-0.25);
+    press('>', { code: 'Period', shiftKey: true, repeat: true }); expect(h.nudge).toHaveBeenLastCalledWith(0.25);
+  });
   it('with the part keys off (the Approve tab) only Space, ? and Esc work', () => {
     const h = handlers();
     const Quiet = () => { useReviewKeys(h, { partKeys: false }); return null; };
@@ -65,14 +105,14 @@ describe('useReviewKeys', () => {
     press(' '); expect(h.togglePlay).toHaveBeenCalledTimes(1); expect(h.replay).not.toHaveBeenCalled();
     press('Enter'); expect(h.replay).toHaveBeenCalledTimes(1);
     press('w'); expect(h.playWithout).toHaveBeenCalledTimes(1);
-    press('a'); press('x');
+    press('f'); press('l');
     expect(h.verdict.mock.calls.map((c) => c[0])).toEqual(['approve', 'remove']);
     press('i'); expect(h.verdict).toHaveBeenCalledTimes(2); expect(h.markIn).toHaveBeenCalledTimes(1);
     press('r'); expect(h.refine).toHaveBeenCalledTimes(1);
     press('R', { shiftKey: true }); expect(h.refineAll).toHaveBeenCalledTimes(1); expect(h.refine).toHaveBeenCalledTimes(1);
     press('u'); expect(h.undo).toHaveBeenCalled();
-    press('m'); press('p'); press('b'); press('k'); press('f');
-    expect(h.effect.mock.calls.map((c) => c[0])).toEqual(['m', 'p', 'b', 'k', 'f']);
+    press('m'); press('p'); press('b'); press('k');
+    expect(h.effect.mock.calls.map((c) => c[0])).toEqual(['m', 'p', 'b', 'k']);
     press('['); press(']'); expect(h.bleepLevel.mock.calls.map((c) => c[0])).toEqual([-0.05, 0.05]);
     press('D', { shiftKey: true }); expect(h.rework).toHaveBeenCalledTimes(1);
     press('?', { shiftKey: true }); expect(h.help).toHaveBeenCalled();
@@ -108,21 +148,21 @@ describe('useReviewKeys', () => {
     const h = handlers(); render(<Host h={h} />);
     const video = screen.getByTestId('video'); video.focus();
     expect(document.activeElement).toBe(video);
-    const notPrevented = fireEvent.keyDown(video, { key: 'a' });
+    const notPrevented = fireEvent.keyDown(video, { key: 'f' });
     expect(h.verdict).toHaveBeenCalledWith('approve', undefined);
     expect(notPrevented).toBe(false); // default prevented: the video does not also react
     fireEvent.keyDown(video, { key: 'PageDown' }); expect(h.next).toHaveBeenCalled();
   });
   it('does not fire inside a text input, but does with a radio focused', () => {
     const h = handlers(); render(<Host h={h} />);
-    screen.getByTestId('text').focus(); press('a', {}, screen.getByTestId('text'));
+    screen.getByTestId('text').focus(); press('f', {}, screen.getByTestId('text'));
     expect(h.verdict).not.toHaveBeenCalled();
-    screen.getByTestId('radio').focus(); press('a', {}, screen.getByTestId('radio'));
+    screen.getByTestId('radio').focus(); press('f', {}, screen.getByTestId('radio'));
     expect(h.verdict).toHaveBeenCalledTimes(1);
   });
   it('ignores held-key repeats for verdicts and modified keys', () => {
     const h = handlers(); render(<Host h={h} />);
-    press('a', { repeat: true }); press('a', { ctrlKey: true }); press('a', { metaKey: true });
+    press('f', { repeat: true }); press('f', { ctrlKey: true }); press('f', { metaKey: true });
     expect(h.verdict).not.toHaveBeenCalled();
     press('PageDown', { repeat: true }); expect(h.next).toHaveBeenCalled();
     press('ArrowRight', { repeat: true }); expect(h.seekBy).toHaveBeenCalled(); // held ← → keep seeking
@@ -137,7 +177,7 @@ describe('useReviewKeys', () => {
   it('while the help sheet is open, verdict and action keys do nothing; ? still closes it', () => {
     const h = { ...handlers(), helpOpen: true };
     render(<Host h={h} />);
-    for (const k of ['a', 'x', 'r', 'w', 'm', 'ArrowRight', ' ', 'Enter']) press(k);
+    for (const k of ['f', 'l', 'r', 'w', 'm', 'ArrowRight', ' ', 'Enter']) press(k);
     expect(h.verdict).not.toHaveBeenCalled(); expect(h.refine).not.toHaveBeenCalled(); expect(h.playWithout).not.toHaveBeenCalled(); expect(h.effect).not.toHaveBeenCalled();
     expect(h.next).not.toHaveBeenCalled(); expect(h.replay).not.toHaveBeenCalled(); expect(h.togglePlay).not.toHaveBeenCalled();
     press('?', { shiftKey: true }); expect(h.escape).toHaveBeenCalled();

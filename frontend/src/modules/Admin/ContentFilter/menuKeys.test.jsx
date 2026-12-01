@@ -33,6 +33,17 @@ describe('EffectMenu keys', () => {
     expect(later).not.toHaveBeenCalled();
   });
 
+  it('F picks nothing and the off item shows no key; M still picks', () => {
+    const { onPick } = mount();
+    key('f');
+    expect(onPick).not.toHaveBeenCalled();
+    const off = [...document.querySelectorAll('[role="menuitem"]')].find((n) => /Let it play \(off\)/.test(n.textContent));
+    expect(off).toBeTruthy();
+    expect(off.querySelector('kbd')).toBeNull();
+    key('m');
+    expect(onPick).toHaveBeenCalledWith('m');
+  });
+
   it('repeat counts; ctrl, alt and unknown keys do not; a closed menu does nothing', () => {
     const { onPick } = mount();
     key(letter, { repeat: true });
@@ -52,14 +63,14 @@ describe('PartMenu keys', () => {
     return { onAction, onClose };
   };
 
-  it('Enter plays the part, W plays it unfiltered, and both are stopped', () => {
+  it('Enter plays the part, W plays the original, and both are stopped', () => {
     const { onAction, onClose } = mount();
     const e = key('Enter');
     expect(onAction).toHaveBeenCalledWith('play', undefined);
     expect(onClose).toHaveBeenCalled();
     expect(e.defaultPrevented).toBe(true);
     key('w');
-    expect(onAction).toHaveBeenCalledWith('unfiltered', undefined);
+    expect(onAction).toHaveBeenCalledWith('original', undefined);
   });
 
   it('leaves Enter alone when a menu item has focus, and ignores modified or unknown keys', () => {

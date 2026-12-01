@@ -178,7 +178,7 @@ describe('DetailView with a preview (Review Focus 4)', () => {
     fireEvent.click(screen.getByTestId('detail-more'));
     expect(log.stopped).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId(testId));
-    expect(dispatchLeafVerb).toHaveBeenCalledWith(verb, 'plex:55854', expect.anything());
+    expect(dispatchLeafVerb).toHaveBeenCalledWith(verb, 'plex:55854', expect.anything(), { entry: { point: 'details' } });
     expect(order).toEqual(['preview-stopped', 'dispatch']);
     expect(document.querySelector('video')).toBeNull();
   });

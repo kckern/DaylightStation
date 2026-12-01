@@ -54,9 +54,19 @@ export class YamlPianoAttemptStore {
   // attempts root -> the last listing (see #listAll).
   #listings = new Map();
 
-  constructor({ usersDir, clock = () => new Date() }) {
+  /**
+   * `onEvidenceChanged(source)` is told after a CHALLENGE attempt is saved or
+   * any attempt is voided: a passed challenge is a piano-practice day for the
+   * economy's Gem Board. Practice attempts (every few seconds) tell nothing.
+   */
+  constructor({ usersDir, clock = () => new Date(), onEvidenceChanged = null }) {
     this.usersDir = usersDir;
     this.clock = clock;
+    this.onEvidenceChanged = onEvidenceChanged;
+  }
+
+  #tell() {
+    try { this.onEvidenceChanged?.('piano.challenge-attempt'); } catch { /* never fails the write */ }
   }
 
   #read(file) {
@@ -112,6 +122,7 @@ export class YamlPianoAttemptStore {
       if (error?.code === 'EEXIST') return this.#resolveExisting(file, attempt);
       throw error;
     }
+    if ((record.purpose ?? (record.challenge_id ? 'challenge' : 'practice')) === 'challenge') this.#tell();
     return record;
   }
 
@@ -157,6 +168,7 @@ export class YamlPianoAttemptStore {
     const record = YAML.parse(readTextFromPath(file), { uniqueKeys: true });
     const voided = { ...record, voided: { at: this.clock().toISOString(), reason: reason.trim() } };
     writeFileAtomic(file, YAML.stringify(voided));
+    this.#tell();
     return voided;
   }
 

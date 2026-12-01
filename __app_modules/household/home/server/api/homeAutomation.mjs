@@ -22,6 +22,8 @@ import { asyncHandler } from '#system/http/middleware/index.mjs';
  * @param {Object} [config.callHomeAssistantService] - Use case wrapping
  *   `haGateway.callService` for the /ha/call and /ha/script/:scriptId
  *   endpoints. Required for those two endpoints; when absent they return 503.
+ * @param {Object} [config.readHomeAssistantEntity] - Use case wrapping
+ *   `haGateway.getState` for GET /ha/state/:entityId; when absent it returns 503.
  * @param {Object} [config.logger]
  * @returns {express.Router}
  */
@@ -33,6 +35,7 @@ export function createHomeAutomationRouter(config) {
     getEntropyReport,
     eventAggregationService,
     callHomeAssistantService,
+    readHomeAssistantEntity,
     logger = console
   } = config;
 
@@ -344,6 +347,28 @@ export function createHomeAutomationRouter(config) {
       data: useCaseResult.data,
       result: useCaseResult.result,
     });
+  }));
+
+  /**
+   * GET /home-automation/ha/state/:entityId — one entity's state. Used by the
+   * playback hub to learn whether a speaker's light was on before a cast.
+   * Answers { ok, entityId, state }; state is null for an unknown entity.
+   */
+  router.get('/ha/state/:entityId', asyncHandler(async (req, res) => {
+    if (!readHomeAssistantEntity) {
+      return res.status(503).json({ ok: false, error: 'Home Assistant not configured' });
+    }
+    let result;
+    try {
+      result = await readHomeAssistantEntity.execute({ entityId: req.params.entityId });
+    } catch (err) {
+      if (/entityId/.test(err?.message || '')) {
+        return res.status(400).json({ ok: false, error: err.message });
+      }
+      throw err;
+    }
+    logger.debug?.('homeAutomation.ha.state.read', result);
+    res.json({ ok: true, ...result });
   }));
 
   // ===========================================================================

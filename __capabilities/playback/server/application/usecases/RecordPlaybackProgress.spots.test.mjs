@@ -91,10 +91,11 @@ describe('RecordPlaybackProgress feeds the play ledger', () => {
     });
     await use.execute(heartbeat({ spotDeviceId: 'fleet:livingroom-tv', origin: 'routine:morning' }));
     expect(playLedger.observe).toHaveBeenCalledWith({
-      deviceId: 'fleet:livingroom-tv', contentId: 'plex:1', atEpoch: 1_790_000_000_000,
+      deviceId: 'fleet:livingroom-tv', sessionId: null, contentId: 'plex:1', atEpoch: 1_790_000_000_000,
       startedAt: '2026-10-02T15:00:00.000Z', localTime: '2026-10-02 08:00:00',
       metadata: expect.objectContaining({ title: 'S1E2', type: 'episode', parentId: '10', grandparentId: '100' }),
       origin: 'routine:morning',
+      context: null,
     });
   });
   it('passes a structured origin ({kind, id, name}) through to the ledger', async () => {
@@ -107,6 +108,26 @@ describe('RecordPlaybackProgress feeds the play ledger', () => {
     const origin = { kind: 'device', id: 'browser:abc', name: 'Kitchen tablet' };
     await use.execute(heartbeat({ spotDeviceId: 'fleet:livingroom-tv', origin }));
     expect(playLedger.observe.mock.calls[0][0].origin).toEqual(origin);
+  });
+  it('passes a context object through to the ledger; a non-object context is null', async () => {
+    const make = () => {
+      const playLedger = { observe: vi.fn().mockResolvedValue({ opened: true, written: true }) };
+      const use = new RecordPlaybackProgress({
+        contentCatalog: { resolveSource: () => null }, mediaProgressMemory: memoryWith(), playLedger,
+        createMediaProgress: (p) => new MediaProgress(p), nowTimestamp: () => 't', nowEpoch: () => 1, nowIso: () => 'i',
+        logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+      });
+      return { use, playLedger };
+    };
+    const context = { surface: 'piano', initiation: 'app', audience: ['test-learner'] };
+    const a = make();
+    await a.use.execute(heartbeat({ spotDeviceId: 'fleet:livingroom-tv', context }));
+    expect(a.playLedger.observe.mock.calls[0][0].context).toEqual(context);
+    for (const bad of ['x', []]) {
+      const b = make();
+      await b.use.execute(heartbeat({ spotDeviceId: 'fleet:livingroom-tv', context: bad }));
+      expect(b.playLedger.observe.mock.calls[0][0].context).toBeNull();
+    }
   });
   it('a heartbeat with no spot device never reaches the ledger', async () => {
     const playLedger = { observe: vi.fn() };
@@ -180,7 +201,7 @@ describe('terminal reports and the play ledger', () => {
       });
       await use.execute(heartbeat({ spotDeviceId: 'browser:kid', ...terminal }));
       expect(playLedger.observe).not.toHaveBeenCalled();
-      expect(playLedger.end).toHaveBeenCalledWith({ deviceId: 'browser:kid', at: 5 });
+      expect(playLedger.end).toHaveBeenCalledWith({ deviceId: 'browser:kid', sessionId: null, at: 5 });
     });
   }
 });

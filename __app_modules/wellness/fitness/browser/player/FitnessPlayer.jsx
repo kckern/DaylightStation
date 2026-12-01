@@ -50,6 +50,7 @@ import { computeAllowLoadingOverlayFullscreen } from "./loadingOverlayFullscreen
 import { useScreenDataRefetch } from "../../../../../__capabilities/screen-host/browser/data.mjs";
 import useLoopWindow from "./hooks/useLoopWindow.js";
 import { originTileImage, browseContainerIdOf } from "./episodeQueueItem.js";
+import { fitnessPlayContext, riderIdsOf } from "./fitnessPlayContext.js";
 import StudyControls from "./footer/StudyControls.jsx";
 
 // Helper function to generate Plex thumbnail URLs for specific timestamps
@@ -468,9 +469,12 @@ const FitnessPlayer = ({ playQueue, setPlayQueue, viewportRef, nogovern = false,
   // Use participantRoster from context, with session roster as fallback for immediate data
   // This eliminates brief "Waiting for participants" flash when roster exists but context hasn't updated
   const sessionRoster = fitnessSessionInstance?.roster;
-  Array.isArray(contextParticipantRoster) && contextParticipantRoster.length > 0
+  // Read at report time through a ref, so the riders on a play report are the
+  // ones riding now without the roster churning postEpisodeStatus' identity.
+  const playRosterRef = useRef(null);
+  playRosterRef.current = Array.isArray(contextParticipantRoster) && contextParticipantRoster.length > 0
     ? contextParticipantRoster
-    : (Array.isArray(sessionRoster) ? sessionRoster : []);
+    : sessionRoster;
 
   renderCountRef.current += 1;
 
@@ -1294,7 +1298,13 @@ const FitnessPlayer = ({ playQueue, setPlayQueue, viewportRef, nogovern = false,
         status: payload.status,
         naturalEnd: payload.naturalEnd,
         duration: payload.durationSeconds,
-        reason
+        reason,
+        // On every report: the ledger keeps the context of the report that
+        // opened its row, so the first one is not enough.
+        context: fitnessPlayContext({
+          launchContext: currentItem?.launchContext ?? null,
+          riderIds: riderIdsOf(playRosterRef.current),
+        })
       }, 'POST');
       statusUpdateRef.current.lastSent = now;
       if (payload.grandparentId && typeof window !== 'undefined') {
@@ -1305,7 +1315,7 @@ const FitnessPlayer = ({ playQueue, setPlayQueue, viewportRef, nogovern = false,
     } finally {
       statusUpdateRef.current.inflight = false;
     }
-  }, [computeEpisodeStatusPayload]);
+  }, [computeEpisodeStatusPayload, currentItem]);
 
   // Fix 2 (bugbash 4B): Removed stale useMemo - now computed fresh in handleClose
   // The 15-minute check needs current time, not cached time from useMemo
@@ -1624,9 +1634,17 @@ const FitnessPlayer = ({ playQueue, setPlayQueue, viewportRef, nogovern = false,
       playbackRate: currentItem?.playbackRate || 1.0,
       type: 'video',
       continuous: false,
-      autoplay: canAutoplay
+      autoplay: canAutoplay,
+      // The shared Player's own play/log reports forward this as `context`;
+      // they usually open the ledger row, so it must match what
+      // postEpisodeStatus sends. Riders are read through the same ref, current
+      // as of the item being handed over.
+      playContext: fitnessPlayContext({
+        launchContext: currentItem?.launchContext ?? null,
+        riderIds: riderIdsOf(playRosterRef.current),
+      })
     };
-  }, [enhancedCurrentItem, videoVolume.volume, videoVolume.volumeRef, currentItem?.playbackRate, videoHeld]);
+  }, [enhancedCurrentItem, currentItem?.launchContext, videoVolume.volume, videoVolume.volumeRef, currentItem?.playbackRate, videoHeld]);
 
   const autoplayEnabled = Boolean(playObject?.autoplay);
 

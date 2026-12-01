@@ -163,8 +163,9 @@ function NowOnRow({ entries, nameFor, run, favourites }) {
   if (!entries.length) return null;
   return (
     <TileRow rowId="now-on" title="Playing now">
-      {entries.map((entry) => {
+      {entries.map((entry, position) => {
         const screen = nameFor(entry.deviceId) ?? 'another screen';
+        const entryPoint = { point: 'home', section: 'now-on', position };
         const deviceId = bareScreenId(entry.deviceId);
         // Remote needs only a live session here (browser rows included);
         // Move here also needs the playback-owner identity createMoveRequest
@@ -189,7 +190,7 @@ function NowOnRow({ entries, nameFor, run, favourites }) {
               </div>
               {item && (
                 <div className="home-tile-more">
-                  <ItemMenu item={{ ...item, title: entry.title ?? item.title }} onVerb={kind => run(kind, item, { entry })}
+                  <ItemMenu item={{ ...item, title: entry.title ?? item.title }} onVerb={kind => run(kind, item, { entry, entryPoint })}
                     favourite={favourites.has(item.id)} testId={testId} />
                 </div>
               )}
@@ -297,9 +298,11 @@ export function HomeView() {
     }
   }, [suggestions.error, carryOn.error, recent.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const tileFor = (rowId, raw, group = null) => {
+  const tileFor = (rowId, raw, group = null, position = null) => {
     const item = toItem(raw);
     if (!item) return null;
+    // Where the tap was, for the play's context (media tech doc, "The item channel").
+    const entryPoint = { point: 'home', section: rowId, position };
     const title = presentTitle(raw) ?? item.title ?? 'Untitled';
     const entry = carryById.get(item.id) ?? null;
     const favourite = favourites.has(item.id);
@@ -322,10 +325,12 @@ export function HomeView() {
         // disc is the one deliberate play, aimed where it says.
         onPicture={() => run('open', item, { entry, via: 'tile' })}
         pictureLabel={`Open ${title}`}
-        onPlay={() => run('playNow', item, { entry })}
+        onPlay={() => run('playNow', item, { entry, entryPoint })}
+        onPlayOn={(targetIds) => run('playNow', item, { entry, entryPoint, targetIds })}
+        playAsks={destinationFor(item).source === 'ask'}
         playLabel={playLabelFor(item, title)}
         playElsewhere={destinationFor(item).targetIds.length > 0}
-        onVerb={kind => (kind === 'continue' && cont ? run('playNow', cont) : run(kind, item, { entry }))}
+        onVerb={kind => (kind === 'continue' && cont ? run('playNow', cont, { entryPoint }) : run(kind, item, { entry, entryPoint }))}
         favourite={favourite}
         watched={entry ? entry.finished === true : null}
         removable
@@ -357,7 +362,7 @@ export function HomeView() {
         {rows.map(row => (
           <TileRow key={row.id} rowId={row.id} title={row.title}>
             {collapseEditions(row.items, { idOf: raw => raw?.contentId ?? raw?.id, collapse: row.id !== 'carry-on' })
-              .map(group => tileFor(row.id, group.entry, group))}
+              .map((group, position) => tileFor(row.id, group.entry, group, position))}
           </TileRow>
         ))}
       </>
@@ -375,9 +380,10 @@ export function HomeView() {
       <>
         {recent.error ? <LoadErrorLine kind="recent" testId="home-recent-error" onRetry={retryRecent} /> : null}
         <TileRow rowId="recent" title="Recent">
-          {collapseEditions(recentItems, { idOf: entry => entry?.contentId ?? entry?.id }).map(({ entry, editions }) => {
+          {collapseEditions(recentItems, { idOf: entry => entry?.contentId ?? entry?.id }).map(({ entry, editions }, position) => {
             const item = toItem(entry);
             if (!item) return null;
+            const entryPoint = { point: 'home', section: 'recent', position };
             const title = presentTitle(entry) ?? item.title ?? 'Untitled';
             const screens = nowOnIds.get(item.id);
             const where = screens?.length ? `Now on ${nameFor(screens[0])}` : whereLine(entry, nameFor);
@@ -395,10 +401,12 @@ export function HomeView() {
                 progress={progressPercent(entry.percent ?? null, entry.finished === true)}
                 onPicture={() => run('open', item, { entry, via: 'tile' })}
                 pictureLabel={`Open ${title}`}
-                onPlay={() => run('playNow', item, { entry })}
+                onPlay={() => run('playNow', item, { entry, entryPoint })}
+                onPlayOn={(targetIds) => run('playNow', item, { entry, entryPoint, targetIds })}
+                playAsks={destinationFor(item).source === 'ask'}
                 playLabel={playLabelFor(item, title)}
                 playElsewhere={destinationFor(item).targetIds.length > 0}
-                onVerb={kind => run(kind, item, { entry })}
+                onVerb={kind => run(kind, item, { entry, entryPoint })}
                 favourite={favourites.has(item.id)}
                 watched={entry.finished === true}
                 removable

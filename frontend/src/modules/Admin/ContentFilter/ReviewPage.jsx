@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Anchor, Button, Stack, Text } from '@mantine/core';
-import { IconPlus } from '@tabler/icons-react';
+import { Anchor, Stack, Text } from '@mantine/core';
 import { useVisibleRefresh } from '../../../lib/hooks/useVisibleRefresh.js';
 import { useApiResource } from '../../../lib/hooks/useApiResource.js';
 import { previewStore, useFilterPreview } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
@@ -15,12 +14,15 @@ import { useEffectHolds } from './effectHolds.js';
 import { isOpen, plays } from './reviewScope.js';
 import { ReviewHeader } from './ReviewHeader.jsx';
 import { ReviewPlayer } from './ReviewPlayer.jsx';
+import { ReviewTransport } from './ReviewTransport.jsx';
 import { RowEditor, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
 import { PartMenu } from './PartMenu.jsx';
 import { ApprovePanel, PANEL_ID, ReviewRail, tabId } from './ReviewRail.jsx';
 import { useFilmApproval, useFilmReviewOwner } from './useFilmApproval.js';
 import { PartDraft } from './PartDraft.jsx';
-import { draftAt, withHandEdits } from './handPart.js';
+import { MIN_PART_SEC, channelOf, draftAt, draftSpan, overlapsOf, withHandEdits } from './handPart.js';
+import { markMode } from './markMode.js';
+import { markStore, usePendingMark } from './markStore.js';
 import './ContentFilterAdmin.scss';
 
 /**
@@ -43,6 +45,14 @@ const EMPTY = {
   'add-parts': 'No parts yet. Press / at a moment to add one.',
 };
 const DRAFT_OPEN = 'Save the new part (S) or cancel it (Esc) first.';
+// I / O away from the part in hand (markMode.js, Task 10): the station's words for a new part being marked.
+const MARK_OPEN = 'Finish the new part (O) or cancel it (Esc) first.';
+const MARK_I_FIRST = 'Press I first to start a new part.';
+const MARK_SAME = 'The out point is where the in point is: play on, then press O.';
+const MARK_SWAPPED = 'In and out were swapped.';
+// The keys that act on the part in hand wait while a new part is being marked.
+const MARK_WAITS = ['next', 'prev', 'verdict', 'effect', 'refine', 'refineAll', 'rework', 'undo', 'playWithout', 'fix', 'nudge', 'bleepLevel'];
+const r3 = (t) => Math.round(t * 1000) / 1000;
 
 export function ReviewPage() {
   const { ratingKey, rowId } = useParams();
@@ -77,9 +87,9 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const [draftNote, setDraftNote] = useState(null);
   const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState(null);
-  // Unfiltered is what the player reports (its peek set), never a guessed timer (review 2026-11-22).
-  const unfiltered = useFilterPreview().peeking != null;
-  // The part card's E (effect menu) and S (save timing), held while the card is mounted.
+  // Original is what the player reports (its peek set), never a guessed timer (review 2026-11-22).
+  const original = useFilterPreview().peeking != null;
+  // The part card's E (fix row) and S (save timing), held while the card is mounted.
   const cardPorts = useRef({});
   const activeView = useRef(true);
   const approval = useFilmApproval({ ratingKey, owner, data, error, reload, activeView });
@@ -99,6 +109,9 @@ function FilmReview({ ratingKey, rowId, owner }) {
       activeView.current = false;
       opened.current = null;
       previewStore.clearPending();
+      // A new part being marked belongs to this film: leaving it (or the page) drops the mark.
+      const at = markStore.get();
+      if (at != null) { markStore.set(null); logger.info('content_filter.review.mark.cancelled', { rk: ratingKey, at, via: 'leave' }); }
     };
   }, []);
   // Opening a permalink: select the row and seek to it once (the store holds the jump until the player binds).
@@ -120,15 +133,69 @@ function FilmReview({ ratingKey, rowId, owner }) {
   // On Approve the part card is not on screen, so the keys that act on a part are off; Space still
   // plays and pauses the film, and ? still lists the keys.
   const row0 = data?.rows?.find((r) => r.id === selected?.id) || null;
-  // Unfiltered (W): the part plays from 4 s before with its effect off; the button and the player
-  // say so while the player has it unfiltered (Fable design 2026-11-22: "a way to watch it unfiltered").
-  const playUnfiltered = () => {
-    if (!row0) return;
+  // Original (W): the filter is lifted where the film is; the pill and the player say so while
+  // the player has it off (Fable design 2026-11-22: a way to watch the original). Back to Filtered
+  // always works, even when the part in hand has left the list.
+  const toggleOriginal = () => {
+    if (!row0) {
+      if (!original) return;
+      previewStore.unpeek();
+      logger.info('content_filter.review.peek_off', { rk: ratingKey, rowId: null, via: 'no-part' });
+      return;
+    }
     station.handlers.playWithout();
+    // The event keeps its first name so saved log queries still find it.
     logger.info('content_filter.review.unfiltered', { rk: ratingKey, rowId: row0.id });
+  };
+  // A new part's in point marked away from the part in hand (markStore), waiting for O. Read here so
+  // the page re-renders with it; the handlers read the store itself, at the key.
+  usePendingMark();
+  const cancelMark = (via) => {
+    const at = markStore.get();
+    if (at == null) return false;
+    markStore.set(null);
+    logger.info('content_filter.review.mark.cancelled', { rk: ratingKey, at, via });
+    return true;
+  };
+  // What I / O mean now: the part in hand's edges near it, a new part away from it (markMode.js).
+  const markNow = () => {
+    const t = previewStore.currentTime();
+    const span = cardPorts.current.span?.() ?? (row0 ? [row0.in, row0.out] : null);
+    const part = row0 && span ? { in: span[0], out: span[1] } : null;
+    return { t: t == null ? null : r3(t), mode: markMode({ t, part, adjustable: Boolean(cardPorts.current.adjustable?.()), pending: markStore.get() }) };
+  };
+  const markIn = () => {
+    const { t, mode } = markNow();
+    if (mode === 'edges') { cardPorts.current.markIn?.(); return; }
+    if ((mode !== 'new' && mode !== 'pending') || t == null) return;
+    const was = markStore.get();
+    markStore.set(t);
+    logger.info('content_filter.review.mark.pending', { rk: ratingKey, at: t, moved: was != null });
+  };
+  const markOut = () => {
+    const { t, mode } = markNow();
+    if (mode === 'edges') { cardPorts.current.markOut?.(); return; }
+    if (mode === 'new') { station.handlers.say(MARK_I_FIRST); return; }
+    if (mode !== 'pending' || t == null) return;
+    const mark = markStore.get();
+    // O on the mark, or closer to it than the shortest part: no part to open.
+    if (Math.abs(t - mark) < MIN_PART_SEC - 1e-9) {
+      station.handlers.say(MARK_SAME);
+      logger.info('content_filter.review.mark_refused', { rk: ratingKey, rowId: null, edge: 'out', at: t, mark });
+      return;
+    }
+    const next = draftSpan(mark, t);
+    const swapped = t < mark;
+    markStore.set(null);
+    setDraft(next); setDraftNote(swapped ? MARK_SWAPPED : null);
+    previewStore.playSpan(next.span[0] - LOOP_LEAD_SEC, next.span[1] + LOOP_TAIL_SEC);
+    logger.info('content_filter.review.mark.created', { rk: ratingKey, in: next.span[0], out: next.span[1], swapped,
+      overlaps: overlapsOf(next.span, (data?.rows || []).filter((r) => !plays(r)), channelOf(next)).map((r) => r.id) });
   };
   const addPart = () => {
     if (draft) return;
+    // / with a new part being marked: that mark goes, and the usual part opens at the playhead.
+    cancelMark('slash');
     if (stage === 'approve') station.setStage('review', 'add-part', { keepCursor: true });
     const t = previewStore.currentTime() ?? 0;
     previewStore.pause();
@@ -156,9 +223,20 @@ function FilmReview({ ratingKey, rowId, owner }) {
     setSelected(next);
     previewStore.refresh().catch(() => false);
   };
-  const baseHandlers = { ...station.handlers, playWithout: playUnfiltered,
+  const baseHandlers = { ...station.handlers, playWithout: toggleOriginal,
+    // Esc: the help sheet first, then a new part being marked, then the station's own (a timing
+    // draft), then the fix row.
+    escape: () => {
+      if (station.helpOpen) return station.handlers.escape();
+      if (cancelMark('key')) return true;
+      return station.handlers.escape() || cardPorts.current.closeFix?.() || false;
+    },
     openEffect: () => cardPorts.current.openEffect?.(),
-    markIn: () => cardPorts.current.markIn?.(), markOut: () => cardPorts.current.markOut?.(),
+    // E: fix it. The card's fix port when it has one, else the effect menu. Stays live while a draft is open.
+    fix: () => (cardPorts.current.fix ?? cardPorts.current.openEffect)?.(),
+    nudge: (by) => cardPorts.current.nudge?.(by),
+    moved: (was, now, verb) => station.handlers.say(`${was} is now ${now} (${verb}).`),
+    markIn, markOut,
     // ← → seek the film; the part in hand stays (owner, 2026-11-30).
     seekBy: (by) => {
       const t = previewStore.currentTime();
@@ -167,11 +245,19 @@ function FilmReview({ ratingKey, rowId, owner }) {
       logger.debug('content_filter.review.seek', { rk: ratingKey, by, to: Math.max(0, t + by) });
     },
     addPart, partRemoved };
+  // While a new part is being marked, the keys that act on the part in hand wait (they say why).
+  for (const name of MARK_WAITS) {
+    const fn = baseHandlers[name];
+    baseHandlers[name] = (...args) => (markStore.get() != null ? station.handlers.say(MARK_OPEN) : fn?.(...args));
+  }
+  // Redo and the part menu's effect item are not keys, so they wait on a pending mark here.
+  const markWait = (fn) => (markStore.get() != null ? station.handlers.say(MARK_OPEN) : fn());
   // While a part is being added, the keys that act on the part in hand wait: S saves, Esc cancels,
-  // Enter plays the new part filtered, I / O / E reach its card.
+  // Enter plays the new part filtered, I / O / E reach its card (a draft keeps I / O for its own edges).
   const inert = () => setDraftNote(DRAFT_OPEN);
   const keyHandlers = draft ? { ...baseHandlers, next: inert, prev: inert, verdict: inert, effect: inert, refine: inert, refineAll: inert, rework: inert, undo: inert,
     playWithout: inert, bleepLevel: inert, addPart: () => {},
+    markIn: () => cardPorts.current.markIn?.(), markOut: () => cardPorts.current.markOut?.(),
     save: () => cardPorts.current.save?.(),
     replay: () => previewStore.playSpan(draft.span[0] - LOOP_LEAD_SEC, draft.span[1] + LOOP_TAIL_SEC),
     escape: () => (station.helpOpen ? station.handlers.escape() : (cancelDraft('key'), true)),
@@ -191,15 +277,16 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const openMenuId = useRef(null);
   const runPartAction = ({ row: r, action, value }) => {
     if (action === 'play') keyHandlers.replay?.();
-    else if (action === 'unfiltered') keyHandlers.playWithout();
+    else if (action === 'original') keyHandlers.playWithout();
     else if (action === 'jump') previewStore.jumpToCue({ in: r.in }, { play: false });
-    else if (action === 'effect') station.handlers.effect?.(value, r);
+    else if (action === 'effect') markWait(() => station.handlers.effect?.(value, r));
     else if (action === 'settings') station.handlers.settings?.(r);
     // Redo asks for its reason like the Redo button and D.
-    else if (action === 'verdict') { if (value === 'redo') openRedo(); else keyHandlers.verdict?.(value); }
+    else if (action === 'verdict') { if (value === 'redo') markWait(openRedo); else keyHandlers.verdict?.(value); }
     else if (action === 'refine') keyHandlers.refine?.();
-    else if (action === 'in') keyHandlers.markIn();
-    else if (action === 'out') keyHandlers.markOut();
+    // The menu's "Set in / out point here" is this part's edge wherever the playhead is.
+    else if (action === 'in') cardPorts.current.markIn?.();
+    else if (action === 'out') cardPorts.current.markOut?.();
     else if (action === 'bleep-level') cardPorts.current.openBleepLevel?.();
     else if (action === 'details') cardPorts.current.openDetails?.();
     else if (action === 'remove-part') cardPorts.current.removePart?.();
@@ -263,7 +350,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const keyBar = <ReviewKeyBar redoOpen={redoOpen} helpOpen={station.helpOpen} onCloseHelp={station.handlers.escape}
     message={station.message} previewRecovery={station.previewRecovery} onRedo={onRedo} />;
   // The Redo button asks for a reason like D does.
-  const cardHandlers = { ...keyHandlers, redo: openRedo };
+  const cardHandlers = { ...keyHandlers, redo: () => markWait(openRedo) };
   return (
     // A pointer never moves focus on this page (Space then pauses the film and outlines nothing);
     // text fields and menus keep theirs.
@@ -279,19 +366,17 @@ function FilmReview({ ratingKey, rowId, owner }) {
       {notice ? <Text size="sm" role="status">{notice}</Text> : null}
       <div className="cf-review" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(stage)}>
         <div className="cf-review__side">
-          <ReviewPlayer ratingKey={ratingKey} unfiltered={unfiltered} />
-          <div className="cf-review__add">
-            <Button size="compact-sm" variant="subtle" color="gray" leftSection={<IconPlus size={14} aria-hidden="true" />} disabled={Boolean(draft) || notMatched}
-              onClick={addPart} title="Add a part at the playhead (/)">Part <kbd className="cf-keybar__key">/</kbd></Button>
-            {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed">{EMPTY['add-parts']}</Text> : null}
-          </div>
+          <ReviewPlayer ratingKey={ratingKey} original={original} />
+          <ReviewTransport original={original} onToggle={keyHandlers.playWithout} onPlayPause={keyHandlers.togglePlay} onPlayPart={keyHandlers.replay}
+            onAddPart={addPart} addDisabled={Boolean(draft) || notMatched} modeDisabled={!row && !original} />
+          {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed" className="cf-review__empty">{EMPTY['add-parts']}</Text> : null}
           {data.rows.length ? <ReviewTimeline rows={station.scoped} selectedId={row?.id ?? null} onSelect={pickPart}
             onPartMenu={(r, at) => openPartMenu(r, at, 'timeline')} /> : null}
           {stage === 'approve' ? (
-            <>
+            <div className="cf-review__approve">
               <ApprovePanel data={data} approval={approval} tally={station.tally} running={running} onReview={() => station.setStage('review', 'approve-panel')} />
               {keyBar}
-            </>
+            </div>
           ) : draft ? (
             <PartDraft ratingKey={ratingKey} draft={draft} onChange={setDraft} onSaved={draftSaved} onCancel={() => cancelDraft('button')}
               ports={cardPorts} neighbours={data.rows} status={<>{keyBar}{draftNote ? <Text size="sm" role="status">{draftNote}</Text> : null}</>} />
@@ -300,7 +385,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
               maxHideSec={data.maxHideSec ?? null} wordRulings={data.wordRulings || {}} handlers={cardHandlers} canUndo={station.canUndo} stage={stage}
               position={index >= 0 ? { index, total: station.scoped.length } : null}
               refineState={refining[row.id] ? { state: refining[row.id] } : null}
-              status={keyBar} neighbours={data.rows} ports={cardPorts} unfiltered={unfiltered}
+              status={keyBar} neighbours={data.rows} ports={cardPorts} original={original}
               onPartMenu={(r, at) => openPartMenu(r, at, 'strip')} onPickPart={(r) => pickPart(r, { seek: false })} filmLevel={station.bleep?.effective ?? null} />
           ) : keyBar}
         </div>

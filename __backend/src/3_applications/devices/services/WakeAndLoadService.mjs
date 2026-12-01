@@ -123,6 +123,7 @@ export class WakeAndLoadService {
   #createDispatchId;
   #scheduler;
   #prewarmDeadlineMs;
+  #hubSpeakerLoad;
 
   /**
    * @param {Object} deps
@@ -135,6 +136,7 @@ export class WakeAndLoadService {
    * @param {Object} [deps.sessionControlService] - ISessionControl for adopt-snapshot (optional)
    * @param {Object} [deps.commandHandlerLivenessService] - CommandHandlerLivenessService for WS-first liveness gate (optional)
    * @param {number} [deps.prewarmDeadlineMs=10000] - Bound on the best-effort prewarm step; past it the load proceeds unprewarmed
+   * @param {Object} [deps.hubSpeakerLoad] - HubSpeakerLoad: loads for playback-hub speakers go to the hub's play command
    * @param {Object} [deps.logger]
    */
   /** @type {Map<string, Promise<Object>>} In-flight wake-and-load per device */
@@ -161,6 +163,7 @@ export class WakeAndLoadService {
     // NotificationService (the Android app, else HA), wired at composition.
     this.#sendPush = deps.sendPush || null;
     this.#commandHandlerLivenessService = deps.commandHandlerLivenessService || null;
+    this.#hubSpeakerLoad = deps.hubSpeakerLoad || null;
     this.#deviceLivenessService = deps.deviceLivenessService || null;
     this.#logger = deps.logger || console;
     this.#clock = deps.clock;
@@ -271,6 +274,16 @@ export class WakeAndLoadService {
 
     if (!device) {
       return { ok: false, error: 'Device not found', deviceId, dispatchId };
+    }
+
+    // A playback-hub speaker has no screen to wake or load: its load is the
+    // hub's play command (HubSpeakerLoad). Same progress stream, no retry.
+    if (this.#hubSpeakerLoad?.owns(deviceId, device)) {
+      return this.#hubSpeakerLoad.load(deviceId, query, {
+        device, dispatchId, startTime, adoptSnapshot,
+        isCancelled: options.isCancelled ?? null,
+        emit: (step, status, extra) => this.#emitProgress(deviceId, dispatchId, step, status, extra),
+      });
     }
 
     if (isAdopt && !this.#sessionControlService) {

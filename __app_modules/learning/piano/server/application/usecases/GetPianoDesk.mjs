@@ -80,7 +80,7 @@ export class GetPianoDesk {
       total: projection.piece.total, silver: projection.piece.silver, gold: projection.piece.gold,
       pieceSilver: projection.piece.pieceSilver, polishReady: projection.piece.polishReady, joins: projection.piece.joins,
       next: next ? { passageId: next.passageId, skill: next.skill, label: next.label, start: next.range.start, end: next.range.end } : null,
-      nextGoldPassageId: projection.piece.nextGoldPassageId,
+      nextPassageId: projection.piece.nextPassageId,
       passages,
     };
   }
@@ -153,7 +153,7 @@ export class GetPianoDesk {
       scoreId, scoreKey: practiceKeyOfScore(scoreId), practicedAt: null,
       cover: this.#datastore.sheetMusicCover?.(scoreId) ?? null,
       total: 0, silver: 0, gold: 0, pieceSilver: false, polishReady: false, joins: { total: 0, silver: 0, gold: 0 },
-      next: null, nextGoldPassageId: null, passages: [], fresh: true,
+      next: null, nextPassageId: null, passages: [], fresh: true,
       polish: this.#polish(userId, scoreId),
     };
   }

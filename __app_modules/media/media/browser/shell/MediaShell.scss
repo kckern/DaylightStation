@@ -325,8 +325,15 @@ $amber-ink: $on-accent;
     border-radius: var(--mantine-radius-sm);
     overflow: hidden;
 
-    .media-destination-group { --media-dest-slot: 10.5rem; }
-    .media-destination-chip { padding: 0 2px 0 8px; }
+    // The compact destination control at the launcher's right end: the
+    // launcher's own border frames it, so it keeps only a divider.
+    .media-destination-group { max-width: 10.5rem; }
+    .media-destination-control {
+      border: 0;
+      border-left: 1px solid var(--media-control-line);
+      border-radius: 0;
+      background: transparent;
+    }
   }
 
   // First row: the house indicator at the left, the gear at the right edge.
@@ -1093,16 +1100,30 @@ $amber-ink: $on-accent;
   .browse-header .detail-row-one {
     flex-wrap: wrap;
     > .mantine-Button-root { flex: 1 1 0; min-width: 0; padding-inline: var(--mantine-spacing-xs); }
-    > .detail-play-primary { flex: 1 0 100%; }
+    > .detail-play-split { flex: 1 0 100%; }
+  }
+}
+
+// The Play control: the main part plays where it says, the ▾ joined to it
+// opens the destination list. One amber control, so the ▾ is set off by a
+// hairline only.
+.detail-play-split {
+  display: inline-flex;
+  min-width: 0;
+
+  > .detail-play-primary:first-child { flex: 1 1 auto; min-width: 0; }
+  > .detail-play-choose {
+    flex: 0 0 auto;
+    min-width: 44px;
+    border-left: 1px solid var(--media-ink);
   }
 }
 
 .detail-view {
   max-width: 680px;
 
-  // Row 1 (owner ruling 2026-11-26): PLAY, Play here, Play on…, More ⋯. On a
-  // phone the four do not share one line, so PLAY takes its own line at its
-  // normal height and the other three follow.
+  // Row 1: the Play control (with its ▾) and More ⋯. On a phone the Play
+  // control takes its own line at its normal height and More follows.
   @media (max-width: 480px) {
     .detail-row-one {
       flex-wrap: wrap;
@@ -1113,7 +1134,7 @@ $amber-ink: $on-accent;
         padding-inline: var(--mantine-spacing-xs);
       }
 
-      > .detail-play-primary { flex: 1 0 100%; }
+      > .detail-play-split { flex: 1 0 100%; }
     }
   }
 

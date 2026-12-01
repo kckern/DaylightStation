@@ -633,7 +633,13 @@ class Keeper:
         return read_json(slot_dir(self.base, slot) / ".link.json", {}) or {}
 
     def _save(self, slot, link):
-        write_json(slot_dir(self.base, slot) / ".link.json", link)
+        """Write the keeper's state, keeping a hold someone else put on the slot
+        (Fix, or the hub's cast re-pair) since this keeper last read it."""
+        path = slot_dir(self.base, slot) / ".link.json"
+        hold = (read_json(path, {}) or {}).get("hold_until") or 0
+        if hold > self.clock() and "hold_until" not in link:
+            link = dict(link, hold_until=hold)
+        write_json(path, link)
 
     def tick(self):
         """One pass over every configured slot. Returns {slot: action} so tests
@@ -647,6 +653,10 @@ class Keeper:
             slot = device["slot"]
             ctx = slot_context(self.base, device, now)
             link = ctx["link"]
+            if now < (link.get("hold_until") or 0):
+                # Fix or a cast re-pair owns the link: never page, never rewrite.
+                actions[slot] = "held"
+                continue
             rec = slot_record(records, device["mac"])
             want, reason = wants_link(device, armed=ctx["armed"], released=ctx["released"],
                                       session=ctx["session"], now=now)
