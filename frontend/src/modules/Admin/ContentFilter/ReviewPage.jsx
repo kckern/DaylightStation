@@ -180,7 +180,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const roughFiltered = station.roughRefineCount;
   const index = row ? station.scoped.findIndex((r) => r.id === row.id) : -1;
   // Picking a part from the list or the timeline while on Approve goes back to the parts.
-  const pickPart = (r) => { if (stage === 'approve') station.setStage(plays(r) ? 'plays' : 'review', 'part', { keepCursor: true }); return station.pick(r); };
+  const pickPart = (r, opts) => { if (stage === 'approve') station.setStage(plays(r) ? 'plays' : 'review', 'part', { keepCursor: true }); return station.pick(r, opts); };
   const openPartMenu = (r, at, from) => {
     if (!r || !at) return;
     // The menu acts on the part in hand: when the pick is refused (unsaved timing) it stays shut.
@@ -235,7 +235,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
               position={index >= 0 ? { index, total: station.scoped.length } : null}
               refineState={refining[row.id] ? { state: refining[row.id] } : null}
               status={keyBar} neighbours={data.rows} ports={cardPorts} unfiltered={unfiltered}
-              onPartMenu={(r, at) => openPartMenu(r, at, 'strip')} filmLevel={station.bleep?.effective ?? null} />
+              onPartMenu={(r, at) => openPartMenu(r, at, 'strip')} onPickPart={(r) => pickPart(r, { seek: false })} filmLevel={station.bleep?.effective ?? null} />
           ) : keyBar}
         </div>
         <ReviewList rows={data.rows} reviewed={data.reviewed} total={data.total} audit={data.audit}

@@ -111,9 +111,12 @@ track seeks the film to that time and keeps the part in hand. Each mark has a 12
 lanes draw the film's playhead, and the Film lane runs to the film's real end
 (`previewStore.duration`), not to its last part.
 
-**Seeking on the lanes (owner, 2026-11-30).** A press on empty track seeks there and holding the
-button scrubs (a seek every 80 ms, the last where it is let go); hovering shows the time under the
-pointer. On the **Film** lane only a direct hit on a mark takes a part (a whole film's marks are too
+**Seeking and zooming from the lanes (owner, 2026-11-30).** A click on empty track (under 4 px of
+movement) seeks there when the button is let go. A drag selects a range: an amber band follows the
+pointer, and on release the timing strip zooms to that range (`stripView.request`, adopted by the
+open strip as a manual pan; 1 s to 10 minutes wide around its middle, never before 0; with no part in
+hand there is no strip and the range goes nowhere). This replaced press-and-hold scrubbing. Hovering
+shows the time under the pointer. On the **Film** lane only a direct hit on a mark takes a part (a whole film's marks are too
 dense for the 6 px reach, which made most clicks select instead of seek); **Near** keeps the 6 px
 reach. The zoomed views are outlined where they sit: Near on the Film lane, the timing strip's window
 (`stripView.js`, published by the strip) on both. When the film goes outside Near (a seek, or playing
@@ -121,6 +124,20 @@ on), Near follows the playhead until another part is taken. The timing strip doe
 outside its window centres it on the playhead at the same zoom, and playing past its end pages on,
 so a part can be added or edited anywhere. Shift + wheel pans the strip in every browser (Chrome
 sends it as a sideways scroll).
+
+**Gestures (owner, 2026-11-30, the confirmed table).** A click is a press that moves under 4 px.
+
+| Where | Click | Drag | Wheel |
+|---|---|---|---|
+| Film / Near lanes | seek (a mark, or Near within 6 px of one, takes that part) | select a range, the strip zooms to it | — |
+| Strip ruler (the tick rail, grab hand) | seek | pan the window (a manual pan) | zoom at the pointer |
+| Strip track, empty | seek | select a range, the strip zooms to it | zoom at the pointer |
+| Strip part band / edges | seek; a **neighbour's** band becomes the part in hand | move the part / the edge | zoom at the pointer |
+
+Double-click the ruler to fit the part in hand (its usual window, part ± 6 s). A press on a
+neighbour's band (not on its handle) picks that part through the page's own selection
+(`onPickPart` → `station.pick(r, { seek: false })`): the playhead stays where it is, and words in
+quick succession can be taken from the strip itself. An unsaved draft refuses the pick, as anywhere.
 
 **List** (`ReviewList.jsx`): one 32 px line per part (status, time, effect and channel icons,
 label, status word, timing icon; "Not reviewed" is the hollow circle alone, its word for screen
@@ -301,7 +318,7 @@ the cut is heard as it moves. When a change settles (a drag let go, I / O, a han
 dropped), it plays the whole part once from 1 s before the in point to 1 s past the out point, then
 pauses (`LOOP_LEAD_SEC`, `LOOP_TAIL_SEC`, `EDGE_TAIL_SEC` in `RowEditor.jsx`). Logged at debug:
 `content_filter.review.edge_loop`, `whole_pass`. A manual pan or zoom of the strip (wheel, Shift +
-wheel) stops it following the playhead until playback resumes after a pause or a seek jumps over 2 s.
+wheel, a ruler drag, a range zoom, a ruler double-click) stops it following the playhead until playback resumes after a pause or a seek jumps over 2 s.
 
 **A hand fix hides exactly what you mark (owner, 2026-11-30).** Once a part is hand-fixed it is never
 padded: the resolver skips `widenCue` for `handFixed` cues, the strip saves the span exactly as shown,
@@ -327,8 +344,11 @@ leaves a newer span on screen, and only the latest save's reload (or a mismatch,
 `timing_landed` warn) replaces it. A padded part cannot be dragged narrower than its pads plus 0.05 s
 (`minGap`): inside that the part itself would end before it starts.
 
-**The wheel zooms the strip** around the pointer (one notch ×1.25), from 1 s to 10 minutes wide, never
-before 0; a sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
+**The wheel zooms the strip** around the pointer at d3-zoom's rate (owner, 2026-11-30: the old ×1.25
+a notch was too sensitive): the window scales by `2 ** (dy × 0.002)`, ×10 with Ctrl (a trackpad pinch),
+with `deltaMode` normalised (lines ×16 px, pages × the track width), so a 100 px notch is ×1.15.
+Deltas add up and apply once per animation frame. From 1 s to 10 minutes wide, never before 0; a
+sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
 seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
 
 **Motion.** The playhead on the strip and both timeline lanes is `Playhead.jsx`: it reads the film's

@@ -65,7 +65,7 @@ export const plainError = (err) => (typeof err?.body?.error === 'string' && err.
 
 export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, run = null, wordRulings = {},
   position = null, handlers = {}, refineState = null, canUndo = false, status = null, stage = 'review',
-  neighbours = [], ports = null, unfiltered = false, onPartMenu = null, filmLevel = null, maxHideSec = null }) {
+  neighbours = [], ports = null, unfiltered = false, onPartMenu = null, onPickPart = null, filmLevel = null, maxHideSec = null }) {
   const [notice, setNotice] = useState(null);
   const [pending, setPending] = useState(null);
   const [span, setSpan] = useState([row.in, row.out]);
@@ -403,7 +403,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         {showStrip ? (
           <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
-            row={row} onPartMenu={onPartMenu} applying={pending === 'nudge'} />
+            row={row} onPartMenu={onPartMenu} onPick={onPickPart} applying={pending === 'nudge'} />
         ) : (
           <Text size="xs" c="dimmed" className="cf-card-part__nostrip">
             {playing ? 'This part plays as it is.' : `${timecode(row.in)}–${timecode(row.out)}: several parts together; open one to fit its timing.`}

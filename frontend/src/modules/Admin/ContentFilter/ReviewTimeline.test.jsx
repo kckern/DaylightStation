@@ -59,6 +59,7 @@ describe('ReviewTimeline', () => {
       const onSelect = vi.fn(); show({ onSelect });
       // The film lane spans 0–960 s over 960 px: x = 300 is 300 s, far from every mark.
       fireEvent.pointerDown(track('film'), { clientX: 300, button: 0 });
+      fireEvent.pointerUp(track('film'), { clientX: 300, button: 0 });
       expect(seek).toHaveBeenCalledWith(300);
       expect(onSelect).not.toHaveBeenCalled();
       vi.restoreAllMocks();
@@ -68,6 +69,7 @@ describe('ReviewTimeline', () => {
       const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
       const onSelect = vi.fn(); show({ onSelect });
       fireEvent.pointerDown(track('film'), { clientX: 504, button: 0 }); // 3.5 px past cue:b's end
+      fireEvent.pointerUp(track('film'), { clientX: 504, button: 0 });
       expect(onSelect).not.toHaveBeenCalled();
       expect(seek).toHaveBeenCalledWith(504);
       vi.restoreAllMocks();
@@ -81,17 +83,34 @@ describe('ReviewTimeline', () => {
       expect(onSelect).toHaveBeenCalledWith(rows[1]);
       vi.restoreAllMocks();
     });
-    it('holding the button scrubs: the film follows the pointer, and lands where it is let go', () => {
-      vi.useFakeTimers();
+    it('dragging selects a range: a band while dragging, and the timing strip zooms to it on release (2026-11-30)', () => {
       vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(BOX);
       const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+      const asked = vi.fn(); const off = stripView.onRequest(asked);
+      const onSelect = vi.fn(); show({ onSelect });
+      fireEvent.pointerDown(track('film'), { clientX: 300, button: 0 });
+      fireEvent.pointerMove(track('film'), { clientX: 400 });
+      const band = document.querySelector('[data-lane="film"] .cf-timeline__range');
+      expect(band).toBeTruthy();
+      expect(band.style.left).toBe('31.25%');
+      fireEvent.pointerUp(track('film'), { clientX: 410 });
+      expect(asked).toHaveBeenCalledWith([300, 410]);
+      expect(seek).not.toHaveBeenCalled();
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(document.querySelector('.cf-timeline__range')).toBeNull();
+      off(); vi.restoreAllMocks();
+    });
+    it('a press that moves under 4 px is still a click: it seeks', () => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(BOX);
+      const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+      const asked = vi.fn(); const off = stripView.onRequest(asked);
       show();
       fireEvent.pointerDown(track('film'), { clientX: 300, button: 0 });
-      act(() => { vi.advanceTimersByTime(100); });
-      fireEvent.pointerMove(track('film'), { clientX: 400 });
-      fireEvent.pointerUp(track('film'), { clientX: 410 });
-      expect(seek.mock.calls.map((c) => c[0])).toEqual([300, 400, 410]);
-      vi.useRealTimers(); vi.restoreAllMocks();
+      fireEvent.pointerMove(track('film'), { clientX: 303 });
+      fireEvent.pointerUp(track('film'), { clientX: 303 });
+      expect(seek).toHaveBeenCalledWith(303);
+      expect(asked).not.toHaveBeenCalled();
+      off(); vi.restoreAllMocks();
     });
     it('hovering a lane shows the time under the pointer', () => {
       vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(BOX);
