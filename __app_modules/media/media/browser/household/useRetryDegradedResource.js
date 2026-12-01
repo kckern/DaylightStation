@@ -1,8 +1,8 @@
 // One recovery read for a household read that came back `degraded: true`
 // (a catalog lookup ran out of time, so some rows lack their display fields).
 // While the page is visible, ten seconds later the resource is polled once
-// per resource key; it is never retried twice. The same rule as the start
-// page's (HomeView.jsx, which still holds its own copy of this hook).
+// per resource key; it is never retried twice. Used by the start page and
+// History.
 import { useEffect, useRef } from 'react';
 import { whileDocumentVisible } from "../../../../../frontend/src/lib/hooks/useVisibleRefresh.js";
 import mediaLog from "../logging/mediaLog.js";

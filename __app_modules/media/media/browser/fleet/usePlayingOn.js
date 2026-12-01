@@ -63,6 +63,24 @@ export function usePlayingOn() {
 
   /** Pause, or resume when that screen is paused. */
   const toggle = useCallback((on, contentId) => command(on, on.paused ? 'play' : 'pause', contentId), [command]);
+  /** Stop that screen (`opts` rides the command, e.g. `{ keepMusic }`). */
+  const stop = useCallback((on, contentId, opts) => {
+    const transport = peek?.getController?.(on.deviceId)?.transport;
+    mediaLog.playingOnCommand({ deviceId: on.deviceId, action: 'stop', contentId });
+    if (typeof transport?.stop !== 'function') {
+      mediaLog.playingOnFailed({ deviceId: on.deviceId, action: 'stop', error: 'unsupported' });
+      return Promise.resolve({ ok: false, code: 'UNSUPPORTED' });
+    }
+    try {
+      return Promise.resolve(transport.stop(opts)).catch((error) => {
+        mediaLog.playingOnFailed({ deviceId: on.deviceId, action: 'stop', error: error?.message ?? String(error) });
+        return { ok: false, error: error?.message };
+      });
+    } catch (error) {
+      mediaLog.playingOnFailed({ deviceId: on.deviceId, action: 'stop', error: error?.message ?? String(error) });
+      return Promise.resolve({ ok: false, error: error?.message });
+    }
+  }, [peek]);
   /** The explicit Start over on that screen: the item from 0, there. */
   const startOver = useCallback((on, contentId) => command(on, 'startOver', contentId), [command]);
   /** That screen's full controls. */
@@ -71,7 +89,7 @@ export function usePlayingOn() {
     nav?.push?.('peek', { deviceId: on.deviceId });
   }, [nav]);
 
-  return { playingOnFor, toggle, startOver, open };
+  return { playingOnFor, toggle, stop, startOver, open };
 }
 
 export default usePlayingOn;

@@ -629,7 +629,7 @@ export class HouseholdMediaMemoryService {
     if (!this.#mark) throw new Error('markContentWatched is not configured');
     const result = await this.#mark.execute({ contentId, watched: !!watched });
     // Marks are household-wide progress: every household's lists may change.
-    this.#emitListChanged({ householdId: null, reason: 'watched', id: contentId });
+    this.#emitListChanged({ householdId: null, reason: 'watched', id: contentId, watched: !!watched });
     return result;
   }
 

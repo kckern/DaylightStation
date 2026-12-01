@@ -137,11 +137,11 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(publishProgress.mock.calls.at(-1)[0].hubAck).toBe('timeout');
   });
 
-  it('unreachable from a network error: SendHubCommand does not say which, so it is answered as sent too', async () => {
+  it('unreachable from a network error: the hub never got it, so it is refused in plain words', async () => {
     const { svc } = makeService({ gateway: fakeGateway(() => {
-      throw new InfrastructureError('connect ECONNREFUSED', { code: 'HUB_NETWORK' });
+      throw new InfrastructureError('connect ECONNREFUSED', { code: 'HUB_NETWORK_ERROR' });
     }) });
-    expect(await play(svc)).toMatchObject({ ok: true, hubAck: 'timeout' });
+    expect(await play(svc)).toMatchObject({ ok: false, failedStep: 'load', refusal: 'unreachable', error: "Couldn't reach the playback hub" });
   });
 
   it('not found: a colour the hub config does not have is refused in plain words', async () => {

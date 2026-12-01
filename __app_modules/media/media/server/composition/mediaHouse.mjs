@@ -22,6 +22,40 @@ import { HomeAssistantRoutineFileSource } from "../../../../../__capabilities/ho
 import { currentRequestContext } from '#system/runtime/requestContext.mjs';
 import { ScreenPlaybackService } from "../application/ScreenPlaybackService.mjs";
 import { MediaSuggestionsService } from "../application/MediaSuggestionsService.mjs";
+import { MediaPicksService } from "../application/MediaPicksService.mjs";
+import { MediaSurfaceConfigService } from "../application/MediaSurfaceConfigService.mjs";
+import { YamlMediaPicksDayDatastore } from "../adapters/persistence/YamlMediaPicksDayDatastore.mjs";
+
+/**
+ * Audience ids are named only when they are members of THIS household (the
+ * same rule as History's `householdMember` in api-runtime.mjs): a profile that
+ * exists with a matching `household_id`, named by `display_name`, else `name`.
+ * No other fallback; an unknown person has no name (and is left out).
+ */
+export function householdPersonName(configService) {
+  return (id, householdId) => {
+    const profile = configService.getUserProfile?.(id);
+    const hid = householdId ?? configService.getDefaultHouseholdId?.() ?? null;
+    if (!profile || !hid || profile.household_id !== hid) return null;
+    return profile.display_name || profile.name || null;
+  };
+}
+
+/** The Plex library sections the household's search scopes name (`plex.libraryId=6,12`). */
+export function plexLibraryIdsFromScopes(scopes) {
+  const ids = new Set();
+  const walk = (list) => {
+    for (const scope of Array.isArray(list) ? list : []) {
+      const params = new URLSearchParams(typeof scope?.params === 'string' ? scope.params : '');
+      if (params.get('source') === 'plex') {
+        for (const id of String(params.get('plex.libraryId') ?? '').split(',')) if (/^\d+$/.test(id.trim())) ids.add(id.trim());
+      }
+      walk(scope?.children);
+    }
+  };
+  walk(scopes);
+  return [...ids];
+}
 
 /**
  * @param {Object} deps
@@ -32,8 +66,8 @@ import { MediaSuggestionsService } from "../application/MediaSuggestionsService.
  * @param {Object} [deps.progressMemory] - media progress (spot folds on merge/unmerge; needs updateSpots)
  * @param {LoadOriginHints} [deps.originHints] - shared with the PlayLedgerRecorder
  * @param {Object} [deps.householdMediaMemory] - HouseholdMediaMemoryService (display fields, now playing)
- * @param {{getRecentlyAdded: Function}|null} [deps.plexAdapter] - "New" suggestions
- * @param {Function} [deps.nowLocal] - local `YYYY-MM-DD HH:mm:ss` (time-of-day suggestions)
+ * @param {{getRecentlyAdded?: Function, getUnwatched?: Function}|null} [deps.plexAdapter] - the library picks draw from
+ * @param {Function} [deps.nowLocal] - local `YYYY-MM-DD HH:mm:ss` (the date seeds the day's picks)
  * @param {Object} deps.logger
  * @returns {{router, screenRegistry, routineCatalog, routineHistory, originHints,
  *   wrapWakeAndLoad: (wakeAndLoad: {execute: Function}) => {execute: Function}}}
@@ -108,19 +142,41 @@ export function createMediaHouseModule({
   const screenPlayback = playLedger
     ? new ScreenPlaybackService({
       playLedger, livenessService, memory: householdMediaMemory, screens: screenRegistry, browserPlayback, logger: log('media-screen-playback'),
+      personName: householdPersonName(configService),
     })
     : null;
 
-  const suggestions = householdMediaMemory && nowLocal
+  const suggestions = householdMediaMemory
     ? new MediaSuggestionsService({
       memory: householdMediaMemory,
       playLedger,
-      recentAdditions: typeof plexAdapter?.getRecentlyAdded === 'function'
-        ? { list: ({ since, limit }) => plexAdapter.getRecentlyAdded({ since, limit }) }
-        : null,
-      screens: screenRegistry,
-      nowLocal,
       logger: log('media-suggestions'),
+    })
+    : null;
+
+  // Something for now: the household's own library only. The libraries are
+  // the Plex sections its search scopes name (read per build, so a config
+  // reload applies the next day's picks).
+  const surfaceConfig = new MediaSurfaceConfigService({
+    loadAppConfig: (householdId, app) => configService.getHouseholdAppConfig?.(householdId, app) ?? null,
+  });
+  const picks = householdMediaMemory && nowLocal
+    ? new MediaPicksService({
+      memory: householdMediaMemory,
+      playLedger,
+      library: {
+        // strict: a Plex failure throws, so the day is not kept and the next read tries again.
+        recentlyAdded: typeof plexAdapter?.getRecentlyAdded === 'function'
+          ? ({ since, limit }) => plexAdapter.getRecentlyAdded({ since, limit, strict: true })
+          : null,
+        unwatched: typeof plexAdapter?.getUnwatched === 'function'
+          ? ({ limit }) => plexAdapter.getUnwatched({ libraryIds: plexLibraryIdsFromScopes(surfaceConfig.get().searchScopes), limit })
+          : null,
+      },
+      nowLocal,
+      // The day's picks survive a restart (household media/picks-today.yml).
+      dayStore: typeof configService.getHouseholdPath === 'function' ? new YamlMediaPicksDayDatastore({ configService }) : null,
+      logger: log('media-picks'),
     })
     : null;
 
@@ -135,14 +191,21 @@ export function createMediaHouseModule({
       else suggestions.invalidate(householdId);
     });
   }
+  // A watched mark filters the day's picks (never chooses them again);
+  // removals and what is playing apply on read.
+  if (picks && typeof householdMediaMemory?.onListChanged === 'function') {
+    householdMediaMemory.onListChanged(({ reason, id, watched }) => {
+      if (reason === 'watched') picks.noteWatched(id, watched !== false).catch(() => {});
+    });
+  }
 
   const router = createMediaHouseRouter({
-    screenRegistry, routineCatalog, routineHistory, screenPlayback, suggestions,
+    screenRegistry, routineCatalog, routineHistory, screenPlayback, suggestions, picks,
     householdExists: typeof configService.householdExists === 'function' ? (h) => configService.householdExists(h) : null,
     logger: log('media-house-api'),
   });
 
-  return { router, screenRegistry, routineCatalog, routineHistory, screenPlayback, suggestions, originHints, wrapWakeAndLoad };
+  return { router, screenRegistry, routineCatalog, routineHistory, screenPlayback, suggestions, picks, originHints, wrapWakeAndLoad };
 }
 
 export default createMediaHouseModule;

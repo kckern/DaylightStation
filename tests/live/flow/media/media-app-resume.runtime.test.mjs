@@ -24,12 +24,12 @@ test.describe('MediaApp — Resume and Recents on Home', () => {
     await page.getByTestId('mini-toggle').click();
     await expect(page.getByTestId('mini-toggle')).toHaveAccessibleName('Resume');
 
-    // Recent is the household's list, answered by the seeded household backend (Arrival is in the seed).
+    // Home comes back with this device's session left alone (no resume card; the handle keeps it).
     await page.getByTestId('app-nav-browse').click();
     await page.getByTestId('app-nav-home').click();
     await expect(page.getByTestId('resume-card')).toHaveCount(0);
     await expect(page.getByTestId('mini-toggle')).toHaveAccessibleName('Resume');
-    await expect(page.getByTestId('home-row-recent')).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId('home-history')).toBeVisible({ timeout: 8000 });
   });
 });
 

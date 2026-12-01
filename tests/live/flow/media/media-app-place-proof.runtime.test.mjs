@@ -10,6 +10,7 @@ import {
 } from './lib/receivers.mjs';
 import { isPhone, goArea, openSearch, closeSearch, resultRow, searchSurface, detailVerb, openDetailMore, openRowMenuAll, openTileMenuAll, showAllRows } from './lib/search.mjs';
 import { aimAt, aimHere, aimLabel, seedAim } from './lib/aim.mjs';
+import { revealTile } from './lib/home.mjs';
 
 // PLACE — where things go: the aim, Play on…, the receiver picker states, and
 // the stale-screen rule. Receivers are real mounted screen pages; the screens
@@ -159,13 +160,14 @@ test('[PLACE.3a/AC1][PLACE.3a/AC2][PLACE.3a/AC3] Play on… is offered on items 
   // asks the same question twice).
   await expect(page.getByTestId('detail-view').getByRole('button', { name: /^(Play|Resume) on…/ }).first()).toBeVisible();
   await gotoMedia(page);
-  await expect(page.getByTestId('home-row-recent')).toBeVisible({ timeout: 60000 });
-  await openTileMenuAll(page, `home-tile-recent-${ITEM.ARRIVAL}`); // Add on… is behind the tile menu's More (k)
-  await expect(page.getByTestId(`home-tile-recent-${ITEM.ARRIVAL}-verb-playOn`)).toBeVisible();
-  await expect(page.getByTestId(`home-tile-recent-${ITEM.ARRIVAL}-verb-addOn`)).toBeVisible();
+  await expect(page.getByTestId('home-row-carry-on')).toBeVisible({ timeout: 60000 });
+  await revealTile(page, 'carry-on', `home-tile-carry-on-${ITEM.ARRIVAL}`);
+  await openTileMenuAll(page, `home-tile-carry-on-${ITEM.ARRIVAL}`); // Add on… is behind the tile menu's More (k)
+  await expect(page.getByTestId(`home-tile-carry-on-${ITEM.ARRIVAL}-verb-playOn`)).toBeVisible();
+  await expect(page.getByTestId(`home-tile-carry-on-${ITEM.ARRIVAL}-verb-addOn`)).toBeVisible();
 
   // Choose a screen: only that item goes there; the confirmation names item and screen; the aim does not change.
-  await page.getByTestId(`home-tile-recent-${ITEM.ARRIVAL}-verb-playOn`).click();
+  await page.getByTestId(`home-tile-carry-on-${ITEM.ARRIVAL}-verb-playOn`).click();
   await page.getByTestId(`picker-device-${B}`).click();
   await expect.poll(async () => (await receiverState(request, B))?.currentItem?.contentId, { timeout: 120000 }).toBe(ITEM.ARRIVAL);
   // The start reads on the screen handle (or, once older, an outcome row), naming item and screen.
