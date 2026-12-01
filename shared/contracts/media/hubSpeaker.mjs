@@ -8,7 +8,7 @@
  *   hub (agreed 2026-12-01): unknown_target, session_ended, not_allowed,
  *     not_playing, released, failed; older hubs: contention, unreachable,
  *     not-found, invalid-target
- *   backend: not-set-up, unsupported-source, no-queue, no-handoff,
+ *   backend: not-set-up, unsupported-source, no-queue, no-handoff, handoff-unsupported,
  *     nothing-to-play, invalid-request, not-applied
  * A skip's own `message` (a sentence naming the speaker) wins over these.
  */
@@ -28,6 +28,7 @@ const REFUSAL_TEXT = Object.freeze({
   'unsupported-source': "This can't play on a speaker",
   'no-queue': 'A speaker plays one thing at a time: it has no queue to add to',
   'no-handoff': "A speaker can't take over a session: send it something to play",
+  'handoff-unsupported': "A speaker can only take over an album or playlist from Plex: send it something to play",
   'nothing-to-play': 'Nothing a speaker can play was sent',
   'invalid-request': "The play request couldn't be read",
   'not-applied': "The playback hub didn't take it",

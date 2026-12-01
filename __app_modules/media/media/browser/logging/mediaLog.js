@@ -204,6 +204,8 @@ export const mediaLog = {
   // Browse headers and navigation (2026-11-27).
   parentOpened:           info('browse.parent-opened'),
   browseHeaderShown:      info('browse.header-shown'),
+  // A container page's Shuffle switch (browse/containerShuffle.js).
+  browseShuffleToggled:   info('browse.shuffle-toggled'),
   browseSoleSeason:       info('browse.sole-season'),
   browseSummaryExpanded:  info('browse.summary-expanded'),
   browsePrefetched:       debug('browse.prefetched'),

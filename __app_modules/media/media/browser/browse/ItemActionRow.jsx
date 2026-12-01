@@ -7,7 +7,7 @@
 // (search/DestinationList.jsx) for this one play; the header's destination
 // stays. "Play here" and "Play on…" are rows of that list, not buttons.
 import React, { useState } from 'react';
-import { Text, Button, Group, Menu } from '@mantine/core';
+import { Text, Button, Group, Menu, Switch } from '@mantine/core';
 import { IconChevronDown, IconPlayerSkipBack, IconPlayerPlayFilled, IconPlayerTrackNext, IconRowInsertTop, IconPlaylistAdd, IconCast, IconRotate, IconDots, IconArrowsShuffle, IconPlaylist, IconPhoto, IconAdjustments, IconHeart, IconHeartFilled, IconEye, IconEyeOff } from '@tabler/icons-react';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useContentDispatch } from "../search/useContentDispatch.js";
@@ -27,6 +27,7 @@ import { usePlayingOn } from "../fleet/usePlayingOn.js";
 import { usePhoneKeeps } from "../cast/usePhoneKeeps.jsx";
 import { containerLaunch } from "../lib/mediaPlayContext.js";
 import { DestinationMenu, currentRowId } from "../search/DestinationList.jsx";
+import { useContainerShuffle } from "./containerShuffle.js";
 
 // More ⋯ entries keep the test ids their buttons had before the owner's
 // 2026-11-26 ruling moved them here.
@@ -107,7 +108,7 @@ function DetailMoreMenu({ contentId, entries, qualitySummary: summary, playNextH
 
 
 const DEFAULT_TEST_IDS = Object.freeze({
-  row: 'detail-row-one', play: 'detail-play-now', choose: 'detail-play-choose',
+  row: 'detail-row-one', play: 'detail-play-now', choose: 'detail-play-choose', shuffleSwitch: 'detail-shuffle-switch',
   more: 'detail-more', moreMenu: 'detail-more-menu', menu: MORE_TEST_ID,
 });
 
@@ -161,7 +162,12 @@ export function ItemActionRow({
   const resumeAt = plan.kind === 'continue' ? plan.spot.playhead : null;
   const resumable = !!cont || plan.kind !== 'start';
   const sentence = labelsFor(item).sentence;
+  // A container page's Shuffle switch (remembered per container): when on,
+  // the Play control's main part and its ▾ both play shuffled.
+  const [shuffleOn, setShuffleOn] = useContainerShuffle(collection ? contentId : null);
+  const shuffled = collection && shuffleOn && !on;
   const playLabel = on ? `Start over on ${on.name}`
+    : shuffled ? labelsFor(item, { verb: 'Shuffle' }).sentence
     : cont ? `${cont.label}${elsewhere ? ` on ${whereName}` : where.source === 'ask' ? ' on…' : ' here'}`
       : resumable ? resumeLabel(sentence, resumeAt) : sentence;
   // Play the next part; `targetIds` when one was picked from the list.
@@ -177,6 +183,11 @@ export function ItemActionRow({
   // One play on the screens picked from the ▾ list ([] = here).
   const playOn = (targetIds) => {
     stopPreview();
+    if (shuffled) {
+      if (playContainerAsQueue) playContainerAsQueue(contentId, item, { ...from, targetIds, shuffle: true });
+      else dispatchLeafVerb('shuffle', contentId, item, { ...from, targetIds });
+      return;
+    }
     if (cont) { playContinue(targetIds); return; }
     if (collection) { playContainerAsQueue(contentId, item, { ...from, targetIds }); return; }
     run('playNow', item, { entry, entryPoint: from.entry, targetIds });
@@ -198,6 +209,7 @@ export function ItemActionRow({
               stopPreview();
               if (asks) { setChooseOpen(true); return; }
               if (on) { startOverOn(on, contentId); return; }
+              if (shuffled) { if (playWhole(true) === 'ask') setChooseOpen(true); return; }
               if (cont) { playContinue(); return; }
               const route = collection ? playWhole() : run('playNow', item, { entry, entryPoint: from.entry });
               if (route === 'ask') setChooseOpen(true);
@@ -235,6 +247,16 @@ export function ItemActionRow({
             )}
           />
         </Button.Group>
+        {collection && (
+          <Switch
+            className="detail-shuffle-switch"
+            data-testid={ids.shuffleSwitch}
+            label="Shuffle"
+            size="md"
+            checked={shuffleOn}
+            onChange={(event) => setShuffleOn(event.currentTarget.checked)}
+          />
+        )}
         <DetailMoreMenu
           contentId={contentId}
           testIds={ids}

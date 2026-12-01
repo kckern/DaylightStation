@@ -223,11 +223,47 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(gateway.calls).toHaveLength(0);
   });
 
-  it('a hand-off (adopt snapshot) to a speaker is refused without calling the hub', async () => {
-    const { svc, gateway } = makeService();
-    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: { currentItem: { contentId: 'plex:1' } } });
-    expect(gateway.calls).toHaveLength(0);
-    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-handoff' });
+  it('a move onto a speaker plays the session\'s container from its current item, shuffled when the session was', async () => {
+    const execute = vi.fn(async () => ({ applied: ['grey'], skipped: [] }));
+    const { svc } = makeService({ sendHubCommand: { execute } });
+    const snapshot = {
+      state: 'playing',
+      currentItem: { contentId: 'plex:2002', containerContentId: 'plex:461309' },
+      queue: { items: [{ contentId: 'plex:2001', containerContentId: 'plex:461309' }, { contentId: 'plex:2002', containerContentId: 'plex:461309' }], currentIndex: 1 },
+      config: { shuffle: true },
+    };
+    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'play', target: 'grey', contentId: 'plex:461309', start: 'plex:2002', shuffle: true,
+    }));
+    expect(result).toMatchObject({ ok: true, hubAck: 'applied' });
+  });
+
+  it('a move onto a speaker of a session that is not a Plex container is refused in plain words, without calling the hub', async () => {
+    const execute = vi.fn();
+    const { svc } = makeService({ sendHubCommand: { execute } });
+    const result = await play(svc, {}, { dispatchId: 'd-4', adoptSnapshot: { currentItem: { contentId: 'files:song.mp3' }, queue: { items: [] } } });
+    expect(execute).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'handoff-unsupported' });
+    expect(result.error).toMatch(/album or playlist from Plex/);
+  });
+
+  it('a shuffle item action and a start reach the hub command; SendHubCommand takes them without complaint', async () => {
+    const execute = vi.fn(async () => ({ applied: ['grey'], skipped: [] }));
+    const { svc } = makeService({ sendHubCommand: { execute } });
+    const itemAction = JSON.stringify({ kind: 'shuffle', operationId: 'op-9', tappedAt: 1, item: { contentId: 'plex:461309' } });
+    await play(svc, { play: 'plex:461309', itemAction, start: 'plex:2002' });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ contentId: 'plex:461309', shuffle: true, start: 'plex:2002' }));
+    execute.mockClear();
+    await play(svc, { play: 'plex:461309', shuffle: '1' });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ shuffle: true }));
+    execute.mockClear();
+    await play(svc, { play: 'plex:461309' });
+    expect(execute.mock.calls[0][0]).not.toHaveProperty('shuffle');
+    // The real use case destructures its input: the extra fields do not break a play.
+    const { svc: real, gateway } = makeService();
+    expect(await play(real, { play: 'plex:461309', shuffle: '1', start: 'plex:2002' })).toMatchObject({ ok: true });
+    expect(gateway.calls).toHaveLength(1);
   });
 
   it('an undone tap is not sent to the hub', async () => {

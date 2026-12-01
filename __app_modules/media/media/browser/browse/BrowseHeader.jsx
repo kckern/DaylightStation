@@ -16,7 +16,7 @@ import mediaLog from "../logging/mediaLog.js";
 
 // Browse keeps the ids its header had before (live specs drive them).
 const BROWSE_TEST_IDS = Object.freeze({
-  row: 'browse-dispatch-actions', play: 'browse-dispatch-play', choose: 'browse-dispatch-play-choose',
+  row: 'browse-dispatch-actions', play: 'browse-dispatch-play', choose: 'browse-dispatch-play-choose', shuffleSwitch: 'browse-dispatch-shuffle-switch',
   more: 'browse-dispatch-more', moreMenu: 'browse-dispatch-more-menu',
   menu: { shuffle: 'browse-dispatch-shuffle', add: 'browse-dispatch-queue', fromStart: 'browse-dispatch-from-start' },
 });

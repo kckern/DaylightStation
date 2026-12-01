@@ -801,6 +801,14 @@ Pause / Open (item 5, status rather than an action), row 1 is exactly
   play <title>"; ↓ opens it too) opens the destination list for this one play,
   with This device and Choose several screens… in it. There are no separate
   Play here and Play on… buttons;
+- on a container (playlist, album, show, season, collection), a **Shuffle**
+  switch beside the Play control (`browse/containerShuffle.js`). It is
+  remembered per container in this browser (localStorage
+  `media-app.container-shuffle`), off by default. On, the Play control's main
+  part and its ▾ both play the container shuffled (the `shuffle` item action)
+  and the main part says so (**Shuffle on Office Screen**, **Shuffle here**);
+  a row ▶ inside the page is unaffected. Logged as `browse.shuffle-toggled
+  {contentId, on}`;
 - **More ⋯**, a menu holding everything else, grouped: the queue (**Shuffle**
   for a collection, **Play Next / Play First / Add to Queue**, each named "on
   <screen>" when they go to one, then **Add on…**) · **Show briefly on…** ·
@@ -838,6 +846,16 @@ the track it plays, not the playlist sent, so it is never read as "now playing
 something else". The tray, when the bar is not showing it, says the same
 (`cast/speakerStart.js`, log `outcome.speaker-resolved`). The 60 s count starts
 when the start entered "sent", stored once.
+
+**A move onto a speaker** (Move to… or Play on… from this device's own
+playback, an `adopt` dispatch to `speaker-<colour>`) plays the session's queue
+on the hub: the container it was launched from as the content, the current
+item as where to start, and shuffled when the session was. Only an album or
+playlist from Plex can move; any other session is refused with **A speaker can
+only take over an album or playlist from Plex: send it something to play**
+(`handoff-unsupported`). The hub honours the start and the shuffle once its own
+command carries them (see the technical doc, §2.3); until then the container
+plays from its beginning, in order.
 
 Known limits: a speaker already playing something when the play is sent
 confirms at once (any playing state counts, because the hub reports the track,

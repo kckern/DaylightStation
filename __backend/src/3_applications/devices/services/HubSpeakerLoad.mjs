@@ -37,6 +37,19 @@
  * initiation, entry, launchedFrom) is not carried: the hub command has no
  * field for it.
  *
+ * Shuffle and a start item ride the command as `shuffle: true` and
+ * `start: <content id>`: a `shuffle` item action or `shuffle=1` on the load
+ * query shuffles; `start=<id>` names the item to begin at. SendHubCommand
+ * destructures its input, so it ignores both until the hub path carries them
+ * (TODO(BULBCAST B9): optional shuffle/start through PlayCommand and the hub
+ * adapter; nothing here changes when that lands).
+ *
+ * A move onto a speaker (an adopt dispatch with the session's snapshot) is a
+ * hub play of that session's queue: the container it was launched from as the
+ * content, the current item as `start`, and `shuffle` when the session was
+ * shuffled. Only a Plex container can play on the hub; any other session is
+ * refused as `handoff-unsupported`, in plain words.
+ *
  * @module applications/devices/services
  */
 import { decodeItemAction } from '#shared-contracts/media/item-action.mjs';
@@ -86,7 +99,36 @@ export function speakerPlayRequest(query = {}) {
     if (raw === null) return { refusal: 'nothing-to-play' };
   }
   const contentId = hubPlayableContentId(raw);
-  return contentId ? { contentId, kind } : { refusal: 'unsupported-source' };
+  if (!contentId) return { refusal: 'unsupported-source' };
+  const shuffle = kind === 'shuffle' || query.shuffle === '1' || query.shuffle === 'true' || query.shuffle === true;
+  const start = hubPlayableContentId(query.start);
+  return { contentId, kind, ...(shuffle ? { shuffle: true } : {}), ...(start ? { start } : {}) };
+}
+
+/** The Plex container a session was launched from (its queue's own list), or null. */
+function sessionContainerId(snapshot) {
+  const items = [snapshot?.currentItem, ...(Array.isArray(snapshot?.queue?.items) ? snapshot.queue.items : [])];
+  for (const item of items) {
+    // `containerContentId`: the container that was played (the Media app's
+    // queue expansion stamps it on every child); else where it was launched from.
+    const id = item?.containerContentId ?? item?.playContext?.launchedFrom?.id ?? null;
+    if (typeof id === 'string' && id) return id;
+  }
+  return null;
+}
+
+/**
+ * A move onto a speaker: `{ contentId, kind, start?, shuffle? }` from the
+ * session snapshot, or `{ refusal }` when the session's queue is not a Plex
+ * container the hub can play.
+ */
+export function speakerHandoffRequest(snapshot) {
+  const container = sessionContainerId(snapshot);
+  const contentId = hubPlayableContentId(container);
+  if (!contentId) return { refusal: 'handoff-unsupported' };
+  const start = hubPlayableContentId(snapshot?.currentItem?.contentId);
+  const shuffle = snapshot?.config?.shuffle === true;
+  return { contentId, kind: 'handoff', ...(start ? { start } : {}), ...(shuffle ? { shuffle: true } : {}) };
 }
 
 /** The refusal code for an error the use case threw. */
@@ -101,7 +143,7 @@ export class HubSpeakerLoad {
 
   /**
    * @param {Object} deps
-   * @param {{ execute(input: {action: string, target: string, contentId?: string, volume?: number|null}):
+   * @param {{ execute(input: {action: string, target: string, contentId?: string, volume?: number|null, shuffle?: boolean, start?: string}):
    *   Promise<{applied: string[], skipped: Array<{color: string, reason: string, message?: string}>}> }|null} deps.sendHubCommand
    *   null when the household has no playback hub: every speaker load is refused.
    * @param {{ now(): number }} deps.clock
@@ -149,10 +191,11 @@ export class HubSpeakerLoad {
       return finish();
     };
 
-    const request = adoptSnapshot ? { refusal: 'no-handoff' } : speakerPlayRequest(query);
+    const request = adoptSnapshot ? speakerHandoffRequest(adoptSnapshot) : speakerPlayRequest(query);
     const volume = parseVolume(query?.volume);
     this.#logger.info?.('wake-and-load.hub-speaker.start', {
       deviceId, dispatchId, color, contentId: request.contentId ?? null, kind: request.kind ?? null, volume,
+      shuffle: request.shuffle === true, start: request.start ?? null,
       hubConfigured: this.#sendHubCommand !== null,
     });
 
@@ -180,7 +223,11 @@ export class HubSpeakerLoad {
 
     let commandResult;
     try {
-      commandResult = await this.#sendHubCommand.execute({ action: 'play', target: color, contentId: request.contentId, volume });
+      commandResult = await this.#sendHubCommand.execute({
+        action: 'play', target: color, contentId: request.contentId, volume,
+        ...(request.shuffle ? { shuffle: true } : {}),
+        ...(request.start ? { start: request.start } : {}),
+      });
     } catch (err) {
       return refuse(thrownRefusalCode(err), { detail: err?.message ?? String(err) });
     }

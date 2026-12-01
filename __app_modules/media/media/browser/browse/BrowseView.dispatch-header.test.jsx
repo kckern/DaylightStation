@@ -378,6 +378,20 @@ describe('BrowseView — a playable row: the tap looks, its ▶ plays', () => {
       expect.objectContaining({ entry: { point: 'browse' }, targetIds: [] }));
   });
 
+  it('the page\'s Shuffle switch shuffles PLAY only; a row ▶ inside the page still plays that row', () => {
+    localStorage.setItem('media-app.container-shuffle', JSON.stringify({ 'plex:663508': true }));
+    browseState = {
+      items: [{ id: 'plex:685088', title: 'Episode 3', type: 'episode', thumbnail: 'episode.jpg' }],
+      total: 1, loading: false, error: null,
+    };
+    renderBrowse({ containerItem: { id: 'plex:663508', title: 'Tuttle Twins', type: 'show' } });
+    expect(screen.getByTestId('browse-dispatch-shuffle-switch')).toBeChecked();
+    expect(screen.getByTestId('browse-dispatch-play')).toHaveTextContent('Shuffle here');
+    fireEvent.click(screen.getByTestId('result-play-all-plex:685088'));
+    expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.anything(), expect.anything());
+    localStorage.removeItem('media-app.container-shuffle');
+  });
+
   it('a row played inside a container page names that container as where it was launched from', () => {
     browseState = {
       items: [{ id: 'plex:685088', title: 'Episode 3', type: 'episode', thumbnail: 'episode.jpg' }],
