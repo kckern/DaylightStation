@@ -480,7 +480,9 @@ unreachable, retired or unknown, or whose last start failed.
 
 The start page (Home) is built from the household's shared media memory
 (technical §2.4–2.9), one list for the whole house with each item labelled with
-where it played. From the top:
+where it played. What each section is for, and the standard it is held to, is
+in [Jobs to be done](#jobs-to-be-done); this section describes the page as
+built. From the top:
 
 - **Resume** — this device's own session, when it has one.
 - **Playing now** — anything playing on another screen right now, as "Now on
@@ -1140,7 +1142,10 @@ this app with zero app changes.
   screen-framework player app. This app dispatches to them and observes them;
   it is never installed on them.
 - **Accounts, profiles, personalization.** No login, no watchlists, no
-  recommendation engine. (A per-browser display name exists purely so external
+  recommendation engine. The start page works from what the household holds and
+  has played (see [Jobs to be done](#jobs-to-be-done)): it offers picks from
+  the household's own library with a stated reason, and learns nothing about
+  one person. (A per-browser display name exists purely so external
   observers can label this client.)
 - **Catalog management.** Read-only against the content APIs.
 - **Livestream channel administration.** Programming a channel (DJ board,
@@ -1151,7 +1156,389 @@ this app with zero app changes.
 
 ---
 
+## Jobs to be done
+
+Every surface in this app is designed from the job a person is trying to get
+done, then from the stories that make the job concrete, and only then from the
+data that happens to exist. A section earns its place because a job needs it.
+A list the backend can produce is not a reason for a section.
+
+This section is the standard that the User Stories and the start page are held
+to. Where the built page differs, the difference is listed under
+[Where the start page stands](#where-the-start-page-stands).
+
+### The method
+
+Apply these steps, in order, to the whole view and then to each section on its
+own. A section is analysed independently: it does not inherit its neighbour's
+container, card size or count.
+
+1. **Name the job** in the person's words, as situation, want and outcome:
+   "When …, I want …, so I can …". If no situation can be named, there is no
+   job and no section.
+2. **Write the stories**: who is asking, on which device, at what time of day,
+   and what they do next. A story that never ends in an action is a report, and
+   belongs on a history or admin page.
+3. **Decide what qualifies.** State what the section includes and what it must
+   leave out. Exclusions are part of the design.
+4. **Decide the order.** Say which signals rank the items and why the first
+   item deserves to be first. A section sorted only by time is a log.
+5. **Choose the interface for that job**: how many items, what size, the one
+   fact each item shows, the one action it leads with, and where the rest go.
+6. **Say how it will be measured.** Every play and open started from the start
+   page logs the section and the position it came from. A section whose items
+   are never used is removed or redesigned.
+
+### The jobs of the app
+
+| # | Job | Situation |
+|---|-----|-----------|
+| 1 | **Control what is on** | Something is playing in another room; I want to see it and stop, pause or steer it without walking there. |
+| 2 | **Pick up where we left off** | I was partway through something; I want back in, at my spot, on the right screen. |
+| 3 | **Start an occasion** | We are about to do something we do regularly (the morning programme, family movie night); I want it going, on its screen, without assembling it. |
+| 4 | **Find a specific thing** | I know what I want; I want to reach it without knowing which system holds it. |
+| 5 | **Find something for now** | I have time and no plan; give me a few good options, or just pick. |
+| 6 | **Look back** | I want to know what played (that song, what the children watched) and maybe play it again. |
+
+Jobs 1 to 3 are answered by the start page without typing. Job 4 is search and
+Browse; the start page's part is to make both reachable at once. Job 5 is a
+few picks and a way to be surprised. Job 6 is occasional and belongs on its
+own page.
+
+Two things a media library can easily list are not jobs here, and have no
+section: **what was added lately** and **what usually plays at this hour**.
+Nobody in the household opens this app asking either question. Being new is
+at most one reason a pick is offered (job 5), and the time of day is at most a
+signal for which occasion comes first (job 3).
+
+### Two kinds of play
+
+A play means one of two things, and the household's memory has to keep them
+apart.
+
+- **A media play.** Someone chose to watch or listen to the item. The item is
+  the point. "Carry on with this" is a real job.
+- **An app play.** Another app played the item as part of its own activity: a
+  ride video behind a Fitness workout, a lesson video as a step in a Piano
+  course. The activity is the point. That app already decides what comes next,
+  under its own rules (workout governance, lesson credit, course order), and on
+  its own device.
+
+Offering to carry on an app play from the Media start page answers a question
+nobody asked. Nobody wants the last fifteen minutes of a ride video on the
+office TV; they want to ride again, in the Fitness app.
+
+The distinction is how the play was started, never which library the item is
+in. Someone who deliberately puts a piano lesson on the living-room TV from
+this app has made a media play, and it is treated as one.
+
+| Surface | Media plays | App plays |
+|---------|-------------|-----------|
+| Playing now | yes | yes, named as the activity ("Piano lesson on Piano Tablet") |
+| Carry on | yes | no |
+| History | yes | yes, named as the activity |
+| Search and Browse | always | the item is always findable and playable |
+
+Media play and app play are the two commonest readings of a play's context.
+The full set, and the facts behind them, are in
+[The context of a play](#the-context-of-a-play).
+
+### The context of a play
+
+The item's own metadata says what it is. It cannot say why it played: the same
+lesson video is a step in a course on the piano tablet and a deliberate choice
+on the living-room TV. That belongs to the play, so every play carries a
+context, and the start page and History read the context before they decide
+anything about the play.
+
+The household's plays come from many places, and each means something
+different:
+
+| Context | Example | What the play means |
+|---------|---------|---------------------|
+| Picked in Media | a film chosen from search and sent to a TV | a media play; the item was the point |
+| Fitness | a ride video behind a workout | part of a workout; Fitness owns what is next |
+| Piano | a lesson video in a course, a backing track | part of a lesson; Piano owns what is next |
+| A household list | a clip played from the Family Home Evening list | part of that occasion; the list was the point |
+| A routine | the office morning programme | scheduled; nobody chose the item |
+| Phone or car listening | songs and radio on the phone app or in the car | ambient; a sitting of many short items |
+| A queue running on | shuffle, "keep similar things playing", the next episode starting by itself | a consequence of an earlier choice |
+| Development and testing | a demo clip played while building or checking the app | not household use at all |
+
+**Recorded facts.** Written once, when the play happens, by the surface that
+started it. They are never guessed afterwards, and a play that predates them
+simply lacks them.
+
+| Fact | Answers | Values |
+|------|---------|--------|
+| Surface | Which app or system started it | Media, Fitness, Piano, School, a routine, a share, the phone app, the car, a development build or test harness |
+| Initiation | How it started | picked by a person, resumed, advanced by a queue, scheduled, sent from another device |
+| Entry point | Where the pick was made | search, Browse, the start page with its section and position, a details page |
+| Launched from | What it was playing as part of | a show, album, playlist, station, course, workout, or household list (named: "Family Home Evening") |
+| Who | Who started it, and who was there | the starting device or person; the audience when the screen knows it |
+| Outcome | How it ended | finished, stopped, skipped within seconds, replaced, screen went off, failed; and the time actually played |
+
+**Declared context.** Whoever starts a play may also state its context
+outright, as optional tags that ride with the play: "this is development",
+"this is Family Home Evening". A declared tag is a recorded fact and wins over
+anything worked out. This is how a test on a real screen through the real app
+is kept out of the household's memory: the person testing says so (a switch in
+the app, a parameter on a link or an API call), and every play made that way
+carries the tag. Development builds and test harnesses set it by themselves.
+
+**The car.** The phone app already knows when Android Auto is the one driving
+playback (`DrivingRadio.isCar`, by the controller's package), so the car is a
+surface the phone reports and not something to infer from the songs.
+
+"Launched from" is the distinction Fitness already draws between an item's own
+identity and its launch context
+(`__docs/reference/fitness/item-identity-vs-launch-context.md`); it is one
+idea across the apps, not a second one for Media. The ledger's `origin`
+(a routine or another device) becomes two of these facts, surface and
+initiation.
+
+**Readings.** Worked out from the facts, by rules that can change and be run
+again over the same facts. Nothing here is stored as if it were recorded.
+
+- *Kind of play*: a media play, an app play, an occasion, ambient listening,
+  scheduled, or not household use.
+- *A sitting*: plays that share a surface, a screen and a launched-from, close
+  together in time, read as one thing ("In the car · 8:28 to 9:08 · 7 songs").
+- *Resumable*: whether the item is something a person goes back to. This is
+  the one judgement the typed-decision gateway makes (see Ranking).
+
+**What each surface does with it.**
+
+| Kind of play | Playing now | Carry on | History |
+|--------------|-------------|------|---------|
+| Media play | yes | yes | yes |
+| App play (Fitness, Piano) | named as the activity | no | named as the activity |
+| Occasion (a household list) | named as the occasion | the list as a whole when it was left unfinished, never one clip from it | one entry for the occasion |
+| Ambient listening | yes | no; its station or album is reached through its occasion | one entry per sitting |
+| Scheduled | named as the routine | no | named as the routine |
+| A queue running on | yes | counts for its series or album | inside its sitting |
+| Not household use | marked as a test | no | no; a debug view only |
+
+History is where context matters most. Without it History is a list of titles
+and times; with it, it reads as what the household did: "Family Home Evening ·
+Living Room TV · Sunday evening", "Piano lesson · Piano Tablet", "Workout ·
+Garage", "In the car · 7 songs".
+
+### The start page, section by section
+
+**Whole page.** Job: "When I open Media, show me the one or two things I most
+likely came for, and get me to everything else in one step." The page is
+ordered by job, most urgent first: what is on now, what to carry on, what we
+are about to do, something for now, how to find something. A section with nothing to say is absent. A page with nothing
+to carry on is correct, and leads with search and Browse.
+
+**Playing now** (job 1)
+
+- *Stories.* "The TV downstairs is still on after bedtime; I want to stop it
+  from my phone." "I can hear music in the office; what is it and who put it
+  on?" "A film is on in the living room; I want it on my tablet instead."
+- *Qualifies.* Every screen with something on, app plays included, this device
+  excluded (it has its own bar).
+- *Shows.* What, where, who or what started it and when, how far in and how
+  long is left, who is in the room when the screen knows.
+- *Leads with.* Pause and stop, then Remote and Move here. An app play shows
+  only what its app allows to be steered from outside.
+- *Interface.* One dense line per screen, pinned to the top. It takes room
+  only when something is on.
+
+**Carry on** (job 2)
+
+- *Stories.* "We stopped the film last night with half an hour left; put it
+  back on the same TV." "We are three episodes into a series; next one."
+- *Qualifies.* Media plays only. Left out: finished items; anything too short
+  to resume (clips, idents, single songs); items barely started, which were
+  browsed and not watched; items within the credits; test and shared clips;
+  items gone stale for their kind; anything playing now.
+- *Order.* How recently, how much time was put in, how much is left, whether a
+  series has momentum (several parts this week), whether it played on this
+  screen or the one this device plays to, whether this is its usual time, and
+  who started it.
+- *Shows.* One card per series, course or album, never several parts of the
+  same thing. Each card says why it is here: "27 min left · Living Room TV ·
+  last night", "Next: episode 4".
+- *Interface.* A few items, the first one largest. Never a long row. Often
+  empty, which is correct.
+
+**Occasions** (job 3)
+
+An occasion is something the household does with media, by name: the morning
+programme, the evening programme, family movie night, Family Home Evening,
+cartoons, music while working. It is the same idea as "launched from" in
+[The context of a play](#the-context-of-a-play), seen from the front: the
+contexts plays come from are the things the start page offers to start.
+
+- *Stories.* "It is 7 am in the office; start the morning programme." "It is
+  Friday evening; movie night, help us pick." "Put the cartoons on for the
+  children while I cook."
+- *Qualifies.* Occasions are worked out, never asked for. The household's own
+  lists (programmes, menus, watchlists, queries) are the strongest statement
+  of what it means to do, so every one is a candidate; a pattern in the play
+  history that no list names is a candidate too. A candidate becomes a tile
+  only on evidence: how many days it was used, whether it keeps a rhythm of
+  weekday and hour, on which screen, and what its sittings are made of. The
+  typed-decision gateway then classes each candidate from that evidence:
+  a living occasion (a tile), automatic (it starts by itself or belongs to
+  another app: no tile), seasonal (a tile in season), dormant (a list nobody
+  uses: no tile), or a one-off or a test (no tile). A list is never shown
+  just because it exists, and the set is worked out again as habits change.
+- *Order.* By how likely it is now: its usual days and hours, and this
+  device's usual screen. This is all that remains of "usually at this time".
+- *Shows.* The occasion's name, its screen, and what starting it would do:
+  "Next: Genesis 12 · 3 items · 22 min" for one that knows its sequence;
+  "Pick a film" for one that needs a choice.
+- *Leads with.* **Start**, for an occasion with a sequence: one press, on its
+  usual screen. **Pick**, for one that needs a choice: it opens a short list
+  made for that occasion (for movie night, family films not yet watched, a
+  few suggested first, and **Surprise us**).
+- *Interface.* A small set of named tiles, the likeliest first and larger.
+
+**Something for now** (job 5)
+
+- *Stories.* "I have an hour and no plan." "Just put something good on."
+- *Qualifies.* Things in the household's own library, each with a reason it
+  can state: not watched yet, a favourite not seen for a long time, the next
+  thing by someone whose work was just finished, added this week. Nothing is
+  suggested that the household does not hold.
+- *Leads with.* Play, and **Surprise me**, which picks one and can be pressed
+  again.
+- *Interface.* A handful of picks, different each day and the same all day.
+
+**Favourites** (job 3)
+
+- *Stories.* "The things we always come back to, without searching."
+- *Interface.* Small fixed shortcuts beside the library entry points. A
+  favourite that is also in progress appears once, in Carry on.
+
+**Find** (job 4)
+
+- *Stories.* "I want a film but do not know which." "Take me to Music."
+- *Interface.* Search stays in the header. The library's main areas are tiles
+  on the page, in sight without scrolling to the end.
+
+**History** (job 6)
+
+- *Stories.* "What was that song an hour ago?" "What did the children watch
+  this afternoon?" "Play yesterday's story again."
+- *Shows.* Plays grouped into sittings ("Phone · radio · 8:28 to 9:08 · 7
+  tracks"), app plays named as their activity.
+- *Interface.* Its own page. The start page carries a link to it.
+
+### The header: what, and where
+
+The header holds two jobs, and each gets its own control.
+
+**What** (job 4): "What do I want to see, play or explore?" This is the search
+box. Everything inside its border is about the query: the text and its scope.
+
+**Where**: "Where will this play?" It has two parts, and the first is far more
+common than the second.
+
+- *Know before pressing.* "If I press ▶ now, which screen starts, and what
+  happens there?" A press late at night must never wake a TV in another room
+  by surprise.
+- *Change it.* "Put the next thing on the living-room TV."
+
+Where applies to every ▶ in the app (start-page tiles, Browse rows, details),
+so it is a setting of the whole app and not a part of a search.
+
+- *Stories.* "I am at my desk and want this on the office screen." "I picked
+  the living-room TV yesterday; today I want it here." "Is that screen in use?
+  I do not want to replace what someone is watching."
+- *Shows.* Always, in words: the screen ▶ plays on. In the list, each screen's
+  state and what a play would do there: ready, asleep and will wake, or busy
+  with a named item that would be replaced.
+- *Leads with.* One press opens the list of screens. A press never changes the
+  destination by itself: a choice is made from options the person can see.
+- *Interface.* Its own control in the header, beside the search box and
+  outside its border, reading as a statement ("Plays on Office Screen"). One
+  target, not a label and a separate arrow. **This device** is always in the
+  list and always one press away.
+- *One play somewhere else.* Any ▶ that plays on another screen can be asked
+  where instead: a right-click or a long press on it opens the screen list
+  for that one play, and the remembered destination stays as it was. Built on
+  the start-page tile's disc (`browse/HomeTile.jsx`, 500 ms hold; logged as
+  `home.tile-screen-picker-opened {contentId, via}`); not offered while the
+  item is already on a screen, where the disc is that screen's pause.
+- *Remembered per device.* The choice belongs to the browser it was made in
+  and is kept there (local storage), with no expiry. The laptop in the office
+  keeps pointing at the office screen; the phone keeps its own choice. One
+  device's choice never changes another's, and nothing about it is stored for
+  the household.
+- *Qualifies.* Screens that can play media for anyone. A screen that belongs
+  to another app's activity (a kiosk running Piano or Fitness) is offered under
+  More, and is never where a default or a remembered choice lands by accident.
+
+### Layout rules that follow
+
+- **No endless sideways rows.** A sideways list with no order and no end
+  serves no job. A section shows whole tiles on one line for the width it has,
+  then **See all (k)**, which opens a page of its own. This is the
+  [Long lists](#long-lists) rule applied to the start page.
+- **Size follows importance.** The most likely next thing is the largest thing
+  on the page. Equal tiles claim equal importance.
+- **Every card gives its reason** in one line, and leads with one action.
+- **Space is spent on jobs.** What sits above the fold on the common screens
+  (a laptop or desktop in landscape, then a phone in portrait) is decided by
+  job order, never by which list loaded first.
+
+### Ranking and typed decisions
+
+Qualification and order are rules and a score, computed on the server, the
+same on every visit until something changes. An order that moves between
+visits with no cause reads as broken.
+
+The typed-decision gateway (`IDecisionGateway`, Jev) is for judgements a rule
+cannot make from fields, asked once per item and kept: "Is this something a
+person resumes (a film, a lesson, an audiobook), or something played once (a
+song, a backing track, a clip, a demo)?" It never runs while a page loads.
+
+### Where the start page stands
+
+The page described in
+[The start page and the household's memory](#the-start-page-and-the-households-memory)
+was built before this standard. Measured on 2026-12-01:
+
+- Carry on is ordered by last play only and includes app plays, test clips,
+  items under a minute and items already finished.
+- Recent is a flat list in which most entries are single songs and station
+  idents.
+- New and "Usually at this time" are sections for questions the household
+  does not ask. The household's occasions exist as programmes and lists but
+  have no place on the page.
+- Every section is a sideways row; Browse is a link after the last row.
+- Playing now shows no progress, no pause or stop, and not who started it.
+- The destination sits inside the search box as a chip that changes the
+  destination on each click (and on Tab), with a separate ▾ for the list. In
+  the week to 2026-12-01 all 22 destination changes were chip clicks, mostly
+  runs through every screen in turn within seconds; none used Tab; the list
+  was opened 7 times. 21 of 25 plays went where the remembered destination
+  pointed.
+- A play records its device, item, start time and, for routines and casts
+  only, an `origin`. Surface, initiation, entry point, launched-from and
+  outcome are not recorded. Fitness, Piano, household-list, phone, car and
+  development plays are therefore indistinguishable from media plays, and
+  time actually played is unknown.
+- A play does not record the section it started from, so no section's use can
+  be measured.
+
+### Not yet decided
+
+- How often the set of occasions is worked out again, and whether a person
+  can pin or dismiss one by hand.
+- Which other apps make app plays (School media lessons, living-room reading
+  sessions) and whether Playing now may steer them.
+- Where audience ("who is in the room") comes from and which screens have it.
+
+---
+
 ## User Stories
+
+Each story below serves one of the [jobs to be done](#jobs-to-be-done).
 
 ### Discover
 - As a household member, I want to type a few characters and see live results
