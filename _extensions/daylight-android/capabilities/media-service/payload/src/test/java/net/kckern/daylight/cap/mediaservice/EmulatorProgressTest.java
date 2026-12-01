@@ -4,9 +4,9 @@ import static org.junit.Assert.*;
 
 import net.kckern.daylight.core.CoreRuntime;
 import net.kckern.daylight.core.backend.Backend;
-import net.kckern.daylight.core.backend.Http;
 import net.kckern.daylight.core.testing.TestCore;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -14,43 +14,144 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-import java.io.File;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Locale;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 /**
- * An emulator posts no progress unless a test opted in, and then never as the phone
- * (2026-12-01: an emulator's plays read as a second engine on the owner's phone).
+ * An emulator writes nothing of the household's unless a test opted in, and every request
+ * it makes names it, never the phone (2026-12-01: an emulator's plays read as a second
+ * engine on the owner's phone). These run the capability's own HTTP client against a local
+ * server, so the header wiring is what a build ships.
  */
 public class EmulatorProgressTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
-    private CoreRuntime core;
-    private MediaServiceCapability cap;
-    private final FakeMediaApi api = new FakeMediaApi();
+
+    /** One request the local home saw. */
+    static final class Seen {
+        final String method, path, device, body;
+        Seen(String method, String path, String device, String body) {
+            this.method = method; this.path = path; this.device = device; this.body = body;
+        }
+        boolean write() { return !"GET".equals(method) && !"HEAD".equals(method); }
+        @Override public String toString() { return method + " " + path + " [" + device + "]"; }
+    }
+
+    private ServerSocket home;
+    private Thread homeThread;
+    private final List<Seen> seen = Collections.synchronizedList(new ArrayList<>());
+    private final List<CoreRuntime> cores = new ArrayList<>();
+    private final List<MediaServiceCapability> caps = new ArrayList<>();
     private long now = 30_000;
     private boolean optedIn;
 
-    @Before public void setUp() throws Exception {
-        core = TestCore.create(tmp.newFolder());
-        cap = new MediaServiceCapability(api, () -> now, id -> { });
-        cap.emulator = true;
+    /** A minimal home: records each request, answers {"ok":true}, closes the connection. */
+    @Before public void startHome() throws Exception {
+        home = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        homeThread = new Thread(() -> {
+            while (!home.isClosed()) {
+                try (Socket s = home.accept()) { answer(s); } catch (Exception closed) { /* stopped */ }
+            }
+        }, "test-home");
+        homeThread.setDaemon(true);
+        homeThread.start();
+    }
+
+    private void answer(Socket s) throws Exception {
+        InputStream in = new BufferedInputStream(s.getInputStream());
+        String request = line(in);
+        String device = null;
+        int length = 0;
+        for (String h = line(in); !h.isEmpty(); h = line(in)) {
+            int colon = h.indexOf(':');
+            if (colon < 0) continue;
+            String name = h.substring(0, colon).trim().toLowerCase(Locale.ROOT), value = h.substring(colon + 1).trim();
+            if (name.equals("x-daylight-device")) device = value;
+            if (name.equals("content-length")) length = Integer.parseInt(value);
+        }
+        byte[] body = new byte[length];
+        for (int off = 0; off < length; ) { int n = in.read(body, off, length - off); if (n < 0) break; off += n; }
+        String[] parts = request.split(" ");
+        String path = parts.length > 1 ? parts[1].replaceFirst("\\?.*$", "") : "";
+        seen.add(new Seen(parts[0], path, device, new String(body, StandardCharsets.UTF_8)));
+        byte[] answer = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+        OutputStream out = s.getOutputStream();
+        out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + answer.length
+                + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.write(answer);
+        out.flush();
+    }
+
+    private static String line(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (int c = in.read(); c >= 0 && c != '\n'; c = in.read()) if (c != '\r') b.write(c);
+        return b.toString("US-ASCII");
+    }
+
+    @After public void tearDown() throws Exception {
+        for (MediaServiceCapability c : caps) c.stop();
+        TestCore.releaseMainThread();
+        home.close();
+    }
+
+    /** A capability with the real HTTP client (no api passed in), on an emulator or a device. */
+    private MediaServiceCapability capability(boolean emulator) throws Exception {
+        CoreRuntime core = TestCore.create(tmp.newFolder());
+        MediaServiceCapability cap = new MediaServiceCapability(null, () -> now, id -> { });
+        cap.emulator = emulator;              // before register: the header is wired from it
         cap.progressOptIn = () -> optedIn;
         core.add(cap);
         core.prepare(new JSONObject());
-        core.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        core.settings().set(Backend.BASE_URL, "http://127.0.0.1:" + home.getLocalPort());
+        cores.add(core);
+        caps.add(cap);
+        return cap;
     }
 
-    @After public void tearDown() { cap.stop(); TestCore.releaseMainThread(); }
+    private static String deviceId(MediaServiceCapability cap) {
+        // fleet:<device id>, as the device's own header says.
+        return cap.clientDevice.value().replaceFirst("^fleet:", "").replaceFirst("-emulator$", "");
+    }
 
-    private void play(String id, long positionMs) throws Exception {
+    private static void play(MediaServiceCapability cap, String id, long positionMs) throws Exception {
         cap.call(new JSONObject().put("op", "event").put("id", id).put("title", id)
                 .put("positionMs", positionMs).put("durationMs", 3_600_000).put("state", "playing"));
     }
 
+    /** Every household write the capability can make, as the phone's screens ask for them. */
+    private static List<Integer> everyWrite(MediaServiceCapability cap) throws Exception {
+        List<Integer> statuses = new ArrayList<>();
+        play(cap, "plex:11", 30_000);
+        statuses.add(cap.call(new JSONObject().put("op", "mark-finished").put("ids", new JSONArray().put("plex:11"))).status);
+        statuses.add(cap.call(new JSONObject().put("op", "book-finished").put("contentId", "plex:12").put("finished", false)
+                .put("restoreSeconds", 600).put("durationSeconds", 6000).put("title", "Part")).status);
+        statuses.add(cap.call(new JSONObject().put("op", "continue-hide").put("contentId", "plex:13").put("hidden", true)).status);
+        statuses.add(cap.call(new JSONObject().put("op", "continue-decide").put("contentId", "plex:14").put("decision", "clear")).status);
+        statuses.add(cap.call(new JSONObject().put("op", "save-playlist").put("title", "Test")
+                .put("items", new JSONArray().put(new JSONObject().put("id", "plex:15").put("title", "A")))).status);
+        statuses.add(cap.call(new JSONObject().put("op", "screen-command").put("device", "office-tv")
+                .put("command", "transport").put("params", new JSONObject().put("action", "pause"))).status);
+        return statuses;
+    }
+
+    private List<Seen> writes() {
+        List<Seen> w = new ArrayList<>();
+        synchronized (seen) { for (Seen s : seen) if (s.write()) w.add(s); }
+        return w;
+    }
+
     // ── the rules ──
 
-    @Test public void aDeviceAlwaysPostsAnEmulatorOnlyWhenOptedIn() {
+    @Test public void aDeviceAlwaysWritesAnEmulatorOnlyWhenOptedIn() {
         assertTrue(EmulatorProgress.posts(false, false));
         assertTrue(EmulatorProgress.posts(false, true));
         assertFalse(EmulatorProgress.posts(true, false));
@@ -65,67 +166,84 @@ public class EmulatorProgressTest {
         assertNull(EmulatorProgress.deviceHeader(true, ""));
     }
 
-    // ── the capability ──
+    // ── an emulator not opted in ──
 
-    @Test public void anEmulatorNotOptedInPostsNothingAndQueuesNothing() throws Exception {
-        play("plex:11", 30_000);
-        now = 60_000;
-        play("plex:11", 60_000);
-        assertTrue("no play/log", api.logged.isEmpty());
-        assertFalse(cap.postsProgress());
+    @Test public void anEmulatorNotOptedInWritesNothingOfTheHouseholds() throws Exception {
+        MediaServiceCapability cap = capability(true);
+        List<Integer> statuses = everyWrite(cap);
+        assertEquals("no POST, PUT or DELETE reached home", Collections.emptyList(), writes());
+        assertFalse(cap.writesHousehold());
+        assertEquals("continue-decide, save-playlist and screen-command are refused",
+                Integer.valueOf(403), statuses.get(3));
+        assertEquals(Integer.valueOf(403), statuses.get(4));
+        assertEquals(Integer.valueOf(403), statuses.get(5));
+    }
+
+    @Test public void anEmulatorNotOptedInKeepsThePlaceHereAndQueuesNothing() throws Exception {
+        MediaServiceCapability cap = capability(true);
+        play(cap, "plex:11", 30_000);
         assertTrue("nothing queued to go out later", cap.pending().waiting().isEmpty());
         assertNotNull("the place is kept on this install", cap.positions().get("plex:11"));
     }
 
-    @Test public void anEmulatorNotOptedInSendsNothingKeptFromBefore() throws Exception {
+    @Test public void anEmulatorNotOptedInDropsWhatAnOlderBuildQueued() throws Exception {
+        MediaServiceCapability cap = capability(true);
         cap.pending().keep(new JSONObject().put("assetId", "plex:5").put("seconds", 50).put("sessionId", "phone-0000aaaa"));
         cap.start();
         Thread.sleep(300);
-        assertTrue(api.logged.isEmpty());
-        assertEquals("left as it was", 1, cap.pending().waiting().size());
+        assertEquals(Collections.emptyList(), writes());
+        assertTrue("dropped, never sent under the phone's session id", cap.pending().waiting().isEmpty());
     }
 
-    @Test public void anEmulatorOptedInReportsUnderItsOwnSession() throws Exception {
+    // ── an emulator opted in ──
+
+    @Test public void anEmulatorOptedInWritesAndEveryRequestNamesTheEmulator() throws Exception {
         optedIn = true;
-        play("plex:11", 30_000);
-        assertEquals(1, api.logged.size());
-        String session = api.logged.get(0).getString("sessionId");
-        assertTrue(session, session.matches("phone-emulator-[0-9a-f]{8}"));
+        MediaServiceCapability cap = capability(true);
+        everyWrite(cap);
+        String expected = "fleet:" + deviceId(cap) + "-emulator";
+        assertTrue(cap.clientDevice.value().endsWith("-emulator"));
+        assertFalse("its writes reached home", writes().isEmpty());
+        boolean sawLog = false, sawWatched = false;
+        synchronized (seen) {
+            assertFalse(seen.isEmpty());
+            for (Seen s : seen) {
+                assertEquals("every request: " + s, expected, s.device);
+                // A progress report carries the run's session; the undo of Mark finished carries none.
+                String session = s.path.endsWith("/play/log") ? new JSONObject(s.body).optString("sessionId") : "";
+                if (!session.isEmpty()) {
+                    sawLog = true;
+                    assertTrue(session, session.matches("phone-emulator-[0-9a-f]{8}"));
+                }
+                if (s.path.endsWith("/media/household/watched")) sawWatched = true;
+            }
+        }
+        assertTrue(sawLog);
+        assertTrue(sawWatched);
     }
+
+    // ── a device ──
 
     @Test public void aDeviceIsUnchanged() throws Exception {
-        cap.emulator = false;
-        play("plex:11", 30_000);
-        assertEquals(1, api.logged.size());
-        assertTrue(api.logged.get(0).getString("sessionId").matches("phone-[0-9a-f]{8}"));
-        assertTrue(cap.postsProgress());
-    }
-
-    @Test public void undoOfMarkFinishedPostsNoPlaceFromAnEmulator() throws Exception {
-        api.responses.put("info plex:12", new JSONObject().put("metadata", new JSONObject().put("albumId", "10")).toString());
-        api.responses.put("list plex:10 200 0", new JSONObject().put("items", new org.json.JSONArray()
-                .put(new JSONObject().put("id", "plex:12").put("itemType", "leaf"))).toString());
-        cap.call(new JSONObject().put("op", "book-finished").put("contentId", "plex:12").put("finished", false)
-                .put("restoreSeconds", 600).put("durationSeconds", 6000).put("title", "Part"));
-        assertTrue(api.logged.isEmpty());
-    }
-
-    // ── the request ──
-
-    @Test public void playLogCarriesTheEmulatorsDeviceOnlyWhenGivenOne() throws Exception {
-        final List<Map<String, String>> headers = new ArrayList<>();
-        Http http = new Http() {
-            @Override public Reply get(String url) { throw new AssertionError("play/log is a POST"); }
-            @Override public Reply postJson(String url, String json) { headers.add(null); return new Reply(200, "{}"); }
-            @Override public Reply postJson(String url, String json, Map<String, String> h) { headers.add(h); return new Reply(200, "{}"); }
-            @Override public Reply postFile(String url, String contentType, File file, Map<String, String> h) {
-                throw new AssertionError("play/log is JSON");
+        MediaServiceCapability cap = capability(false);
+        everyWrite(cap);
+        assertTrue(cap.writesHousehold());
+        String device = cap.clientDevice.value();
+        assertTrue(device, device.startsWith("fleet:") && !device.endsWith("-emulator"));
+        boolean sawLog = false;
+        synchronized (seen) {
+            assertFalse(seen.isEmpty());
+            for (Seen s : seen) {
+                assertEquals("every request: " + s, device, s.device);
+                // A progress report carries the run's session; the undo of Mark finished carries none.
+                String session = s.path.endsWith("/play/log") ? new JSONObject(s.body).optString("sessionId") : "";
+                if (!session.isEmpty()) {
+                    sawLog = true;
+                    assertTrue(session, session.matches("phone-[0-9a-f]{8}"));
+                }
             }
-        };
-        Backend backend = Backend.from(core);
-        new BackendMediaApi(backend, http).log(new JSONObject());
-        new BackendMediaApi(backend, http, "fleet:phone-emulator").log(new JSONObject());
-        assertNull("a device: the ordinary X-Daylight-Device", headers.get(0));
-        assertEquals("fleet:phone-emulator", headers.get(1).get("X-Daylight-Device"));
+        }
+        assertTrue(sawLog);
+        assertFalse(writes().isEmpty());
     }
 }

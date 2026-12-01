@@ -129,6 +129,8 @@ public final class MediaServiceCapability implements Capability {
     boolean emulator = runningOnEmulator();
     /** Whether a test opted an emulator in to posting progress: the file EmulatorProgress.OPT_IN. Set in tests. */
     java.util.function.BooleanSupplier progressOptIn = this::progressOptInFileThere;
+    /** The X-Daylight-Device every request of this capability carries (set in register). */
+    BackendHttp.DeviceHeader clientDevice;
     private volatile long lastReportAtMs;
     private volatile String lastError = "";
     private volatile int reportsSent;
@@ -146,13 +148,15 @@ public final class MediaServiceCapability implements Capability {
     @Override public void register(final CoreContext core) {
         this.core = core;
         this.backend = Backend.from(core);
+        // Every request of this capability names the install: the device, or on an emulator its
+        // own id (EmulatorProgress), so an emulator is never taken for the phone.
+        final String emulatorDevice = EmulatorProgress.deviceHeader(emulator, core.deviceId());
+        clientDevice = emulatorDevice == null ? backend::deviceHeader : () -> emulatorDevice;
         // Media calls decide "is home there": a short connect timeout (captive Wi-Fi answers nothing).
-        BackendHttp http = BackendHttp.fastConnect(backend::deviceHeader, CONNECT_MS);
+        BackendHttp http = BackendHttp.fastConnect(clientDevice, CONNECT_MS);
         // Media calls (resolve, browse, progress) give up quickly both ways; the inbox's long poll
         // and the screen remote keep the ordinary read timeout.
-        // An emulator's progress reports, when it posts any, carry its own device id (EmulatorProgress).
-        if (api == null) api = new BackendMediaApi(backend, BackendHttp.fast(backend::deviceHeader, CONNECT_MS, READ_MS_MEDIA),
-                EmulatorProgress.deviceHeader(emulator, core.deviceId()));
+        if (api == null) api = new BackendMediaApi(backend, BackendHttp.fast(clientDevice, CONNECT_MS, READ_MS_MEDIA));
         if (screens == null) screens = new ScreenRemote(http, backend::url, () -> (String) core.settings().get(REMOTE_NAME));
         if (clock == null) clock = System::currentTimeMillis;
         // The tabs a car shows: "Label=target;Label=target", a target being recent,
@@ -277,7 +281,7 @@ public final class MediaServiceCapability implements Capability {
         core.router().route("POST", "/media/event", req -> respond(call(Requests.body(req).put("op", "event"))));
         core.router().route("GET", "/media/status", req -> Router.Response.json(200, Replies.ok()
                 .put("lastReportAtMs", lastReportAtMs).put("lastError", lastError).put("reports", reportsSent)
-                .put("postsProgress", postsProgress())
+                .put("writesHousehold", writesHousehold())
                 .put("problems", new JSONArray(problems()))));
     }
 
@@ -301,6 +305,11 @@ public final class MediaServiceCapability implements Capability {
             scheduleInboxJob();
             // Which inbox this install answers (an emulator never the phone's); never the token.
             core.shell().note("MEDIA", "inbox: polling as " + inbox.deviceId() + ", token " + (inboxToken().isEmpty() ? "absent" : "present"));
+        }
+        // An emulator not opted in drops the progress it kept to send: an older build queued it
+        // under the phone's session ids, and nothing it kept is ever sent (EmulatorProgress).
+        if (!writesHousehold()) {
+            for (JSONObject body : pending().waiting()) pending().sent(body.optString("assetId"));
         }
         // Progress kept while offline goes out as soon as the payload runs with a backend.
         ExecutorService w0 = worker;
@@ -572,6 +581,8 @@ public final class MediaServiceCapability implements Capability {
                 for (int i = 0; ids != null && i < ids.length() && i < 200; i++) {
                     String cid = ids.optString(i);
                     if (!ContentId.valid(cid)) continue;
+                    // An emulator not opted in marks nothing at home (EmulatorProgress).
+                    if (!writesHousehold()) continue;
                     api.markWatched(cid, finished);
                     done++;
                 }
@@ -692,6 +703,7 @@ public final class MediaServiceCapability implements Capability {
                 if (!("keep".equals(decision) || "clear".equals(decision)) || (all && !"clear".equals(decision))) return failure(400, "bad_request");
                 String id = Json.str(request, "contentId");
                 if (!all && !ContentId.valid(id)) return failure(400, "bad_request");
+                if (!writesHousehold()) return failure(403, EMULATOR_READ_ONLY);
                 JSONObject answer = api.decideContinueReview(id, all, decision);
                 health.answered();
                 JSONArray decided = answer.optJSONArray("decided");
@@ -708,7 +720,9 @@ public final class MediaServiceCapability implements Capability {
             if ("share-retry".equals(op)) return shareRetry(request);
             if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), runningOnEmulator())));
             if ("screen-session".equals(op)) return new Outcome(200, ScreenThumbs.absolutize(screens.session(Json.str(request, "device")), ref -> backend.absolute(ref)));
-            if ("screen-command".equals(op)) return new Outcome(200, screens.command(request));
+            // A screen is the household's: an emulator not opted in drives none (EmulatorProgress).
+            if ("screen-command".equals(op)) return writesHousehold() ? new Outcome(200, screens.command(request))
+                    : failure(403, EMULATOR_READ_ONLY);
             return failure(400, "bad_request");
         } catch (IllegalArgumentException refused) {
             return failure(400, "bad_request");
@@ -888,6 +902,7 @@ public final class MediaServiceCapability implements Capability {
             clean.put(new JSONObject().put("id", cid).put("title", it.optString("title", "")));
         }
         if (clean.length() == 0) return failure(400, "bad_request");
+        if (!writesHousehold()) return failure(403, EMULATOR_READ_ONLY);
         JSONObject made = api.savePlaylist(title, clean);
         return new Outcome(200, Replies.ok().put("id", made.optString("id")).put("title", made.optString("title", title))
                 .put("count", made.optInt("count", clean.length())));
@@ -1484,7 +1499,7 @@ public final class MediaServiceCapability implements Capability {
 
     private void flushPendingOnce() {
         // An emulator not opted in sends nothing it kept from before (EmulatorProgress).
-        if (!postsProgress()) return;
+        if (!writesHousehold()) return;
         for (JSONObject body : pending().waiting()) {
             try {
                 body.put("sentAt", clock.getAsLong());
@@ -2060,6 +2075,8 @@ public final class MediaServiceCapability implements Capability {
 
     /** Sends the hides home has not heard, oldest first; false when one is still waiting. */
     private boolean flushHides() {
+        // An emulator not opted in keeps its hides on the install (EmulatorProgress).
+        if (!writesHousehold()) return false;
         for (JSONObject w : hides().waiting()) {
             String id = w.optString("contentId"), op = w.optString("op");
             try {
@@ -2177,12 +2194,13 @@ public final class MediaServiceCapability implements Capability {
         }
         if (parts.isEmpty()) parts.add(id);
         int done = 0;
-        for (String part : parts) { api.markWatched(part, finished); done++; }
+        // An emulator not opted in marks nothing at home (EmulatorProgress); its own hide below still applies here.
+        if (writesHousehold()) for (String part : parts) { api.markWatched(part, finished); done++; }
         if (finished) hides().hide(id, clock.getAsLong()); else hides().unhide(id, clock.getAsLong());
         // Undo: home's "not finished" starts a part over; the card's place is put back.
         long place = request.optLong("restoreSeconds", -1), length = request.optLong("durationSeconds", 0);
         // An emulator not opted in posts no play/log, this one included (EmulatorProgress).
-        if (!finished && place > 0 && postsProgress()) {
+        if (!finished && place > 0 && writesHousehold()) {
             try {
                 // The place is the part's (a Continue row names the book and the part it is in).
                 String at = ContentId.valid(Json.str(request, "playContentId")) ? Json.str(request, "playContentId") : id;
@@ -2287,13 +2305,20 @@ public final class MediaServiceCapability implements Capability {
     }
 
     /** This payload's run: home measures listened time between reports of one session (§13). */
+    /** What a household write from an emulator not opted in is refused with (EmulatorProgress). */
+    static final String EMULATOR_READ_ONLY = "emulator_read_only";
+
     static final String RUN = java.util.UUID.randomUUID().toString().substring(0, 8);
 
     /** The run's session id: phone-<run>, or phone-emulator-<run> on an emulator (EmulatorProgress). */
     String session() { return EmulatorProgress.sessionId(emulator, RUN); }
 
-    /** Whether progress reports go home: a device always; an emulator only when a test opted in. */
-    boolean postsProgress() {
+    /**
+     * Whether this install writes the household's media state: progress reports, watched marks,
+     * Continue hides and review decisions, saved playlists. A device always; an emulator only
+     * when a test opted in (EmulatorProgress).
+     */
+    boolean writesHousehold() {
         boolean optedIn = false;
         if (emulator) {
             try { optedIn = progressOptIn.getAsBoolean(); } catch (RuntimeException unreadable) { optedIn = false; }
@@ -2340,7 +2365,7 @@ public final class MediaServiceCapability implements Capability {
             try {
                 JSONObject body = report.toBody();
                 positions().keep(body);
-                if (!postsProgress()) {
+                if (!writesHousehold()) {
                     // An emulator not opted in: the place stays here only, nothing is queued (EmulatorProgress).
                     lastError = "emulator: progress kept on this install only";
                     return;
