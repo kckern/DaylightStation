@@ -55,6 +55,7 @@ import useRunDemonstration from './useRunDemonstration.js';
 import { isRisingEdge } from '../SheetMusic/pedalEdge.js';
 import { exerciseCountInPlan, countdownPresentation, countUpPresentation, askPace, countInSentence } from '../SheetMusic/countIn.js';
 import { detectEntryShift, lateEntryWaitUntil, entryShiftSentence, entryShiftReason, missedCue, missedCueDueAt } from '../../../performance/entryShift.js';
+import { tallyWrongs, troubleSpots } from './scoreTroubleSpots.js';
 import Icon from '../../../ui/icons/Icon.jsx';
 import './Exercises.scss';
 
@@ -514,6 +515,9 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // arming key until the result shows, count-in onsets included and flagged by
   // `phase`. It is what a whole-beat shifted entry is named from.
   const onsetLogRef = useRef([]);
+  // Wrong keys of THIS take by the note that was owed (`scoreTroubleSpots.js`), reset when a take is installed.
+  const wrongTallyRef = useRef({});
+  const troubleLoggedRef = useRef(null);
   const onsetLogOpenRef = useRef(true);
   const [entryShift, setEntryShift] = useState(null);
   const [unrunnable, setUnrunnable] = useState(null);
@@ -737,6 +741,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
           setUnrunnable(event.reason);
         }
         setLastWrong((previous) => nextLastWrong(previous, event));
+        if (event.type === 'wrong') { const tally = tallyWrongs([event]); for (const [id, count] of Object.entries(tally)) wrongTallyRef.current[id] = (wrongTallyRef.current[id] ?? 0) + count; }
         // Fold this observation into the hunt BEFORE tracing it, so a rung and
         // the observation that earned it carry the same cursor.
         if (!hintsOffRef.current && huntingArmed(state?.matcher)) {
@@ -792,6 +797,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     setLastWrong(null);
     countdownHeldRef.current.clear();
     onsetLogRef.current = [];
+    wrongTallyRef.current = {};
+    troubleLoggedRef.current = null;
     onsetLogOpenRef.current = true;
     setEntryShift(null);
     setClockNow(Date.now());
@@ -1741,6 +1748,17 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
 
   // PianoEmpty's prop is `message` — `title`/`hint` are silently dropped, which
   // is why these states used to render a bare "Nothing here yet."
+  // The end of a Bronze or Silver run (free coached steps only): where the take took wrong keys, once per take.
+  const troubleStepFree = surface === 'learn-lab' && Boolean(score) && snapshot.mode === 'free';
+  const troubleJudged = resultReady && JUDGED_STATUSES.has(snapshot.result?.status);
+  useEffect(() => {
+    if (!troubleJudged || !troubleStepFree || troubleLoggedRef.current === assessmentIdRef.current) return;
+    troubleLoggedRef.current = assessmentIdRef.current;
+    const spots = troubleSpots(wrongTallyRef.current, askEvents.map((event) => event.id));
+    logger.info('piano.learn.trouble-spots', { ...traceFieldsRef.current, passageId: subject?.id ?? null, notes: askEvents.length, flagged: spots.flagged.length,
+      worst: spots.flagged.reduce((most, spot) => Math.max(most, spot.count), 0) });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once per judged free take
+  }, [troubleJudged, troubleStepFree]);
   if (!access.allowed) return <PianoEmpty message="Choose a player. Challenges need a saved piano profile so the result can be recorded." />;
   // Both degraded states must be checked BEFORE the skeleton. `runtime` stays
   // null whenever there is no attempt to build, so a `!runtime` test placed
