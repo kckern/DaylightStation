@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import os from 'os';
 import path from 'path';
 import yaml from 'js-yaml';
-import { PROGRESS_MIN_MS, runWorker, stageRun } from './workerCommand.mjs';
+import { PROGRESS_MIN_MS, STEP_TIMEOUT_MS, runWorker, stageRun, stepArgs } from './workerCommand.mjs';
 import { refinedEdlName } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
 
 const edl = { title: 'Film', sourceRef: { workId: 5, tagSetId: 6 }, cues: [] };
@@ -148,3 +148,55 @@ describe('runWorker (remote)', () => {
   });
 });
 
+describe('a subtitles run on the worker', () => {
+  const subClaimed = (inputs = {}) => ({
+    ratingKey: '77', run: { id: 'r2', kind: 'subtitles', subtitle: { streamIds: [5, 2] } }, steps: ['subtitles'],
+    inputs: { override: null, wordList: { words: [{ word: 'darn' }] }, subtitlePass: { linesPerBatch: 10 }, ...inputs },
+  });
+  const usageFile = (s) => path.join(s.mediaDir, 'content-filter', 'refine', '77', 'ai-usage.jsonl');
+
+  it('stepArgs reads the chosen streams, writes, and sends Jev usage to the stage', () => {
+    expect(stepArgs('subtitles', subClaimed())).toEqual(['77', '--streams', '5,2', '--write', '--usage-out', path.join('__STAGE_MEDIA__', 'content-filter', 'refine', '77', 'ai-usage.jsonl')]);
+    expect(STEP_TIMEOUT_MS.subtitles).toBe(30 * 60e3);
+  });
+
+  it('stageRun lays out the word list and the pass knobs where the command reads them', () => {
+    const s = stageRun(subClaimed(), { root: mkdtempSync(path.join(os.tmpdir(), 'cf-sub-')) });
+    const cf = path.join(s.dataDir, 'household', 'content-filter');
+    expect(yaml.load(readFileSync(path.join(cf, 'bad-words.yml'), 'utf8'))).toEqual({ words: [{ word: 'darn' }] });
+    expect(yaml.load(readFileSync(path.join(cf, 'subtitle-pass.yml'), 'utf8'))).toEqual({ linesPerBatch: 10 });
+  });
+
+  it('collect returns the household EDL and the Jev usage rows, and marks the results as subtitles', () => {
+    const s = stageRun(subClaimed(), { root: mkdtempSync(path.join(os.tmpdir(), 'cf-sub-')) });
+    const hh = { source: 'household', title: 'Film A', cues: [] };
+    mkdirSync(path.join(s.mediaDir, 'content-filter', 'edl'), { recursive: true });
+    writeFileSync(path.join(s.mediaDir, 'content-filter', 'edl', '77.edl.yml'), yaml.dump(hh));
+    mkdirSync(path.dirname(usageFile(s)), { recursive: true });
+    writeFileSync(usageFile(s), '{"ts":"t1","model":"jev","tokens":3}\n\n{"ts":"t2","model":"jev","tokens":4}\n');
+    let r;
+    expect(() => { r = s.collect({ exported: true }); }).not.toThrow();
+    expect(r.edl).toEqual(hh);
+    expect(r.refined).toBeUndefined();
+    expect(r.aiUsage).toEqual([{ ts: 't1', model: 'jev', tokens: 3 }, { ts: 't2', model: 'jev', tokens: 4 }]);
+    expect(r.subtitles).toBe(true);
+  });
+
+  it('runWorker sends the read phase as progress and hands back the EDL it wrote', async () => {
+    const api = fakeApi([subClaimed()]); const bodies = [];
+    const progress = api.progress; api.progress = async (rk, id, body) => { if (body.step?.progress) bodies.push(body.step.progress); return progress(rk, id, body); };
+    await runWorker({ api, owner: 'w1', ticks: 1, sleep: async () => {}, stageRoot: mkdtempSync(path.join(os.tmpdir(), 'cf-w-')), realDataDir: null,
+      runStep: async (name, ctx) => {
+        expect(name).toBe('subtitles');
+        ctx.onLine('Read 2/5 stretches');
+        mkdirSync(path.join(ctx.mediaDir, 'content-filter', 'edl'), { recursive: true });
+        writeFileSync(path.join(ctx.mediaDir, 'content-filter', 'edl', '77.edl.yml'), yaml.dump({ source: 'subtitles', sourceRef: { ratingKey: '77' }, cues: [] }));
+        return { code: 0 };
+      } });
+    expect(bodies[0]).toMatchObject({ phase: 'read', done: 2, total: 5 });
+    expect(api.result.status).toBe('done');
+    expect(api.result.results.edl).toMatchObject({ source: 'subtitles' });
+    expect(api.result.results.subtitles).toBe(true);
+    expect(api.result.results.aiUsage).toEqual([]);
+  });
+});

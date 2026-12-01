@@ -23,7 +23,7 @@ import yaml from 'js-yaml';
 import {
   pickSubtitleStreams, audioLanguageOf, subtitleLines, clockCheck, isEnglish, plexFlag,
 } from '../../server/domain/content-filter/subtitleSource.mjs';
-import { passConfig, subtitleEdl } from '../../server/domain/content-filter/subtitleCues.mjs';
+import { passConfig, subtitleEdl, GAINED_EDL_TEXT } from '../../server/domain/content-filter/subtitleCues.mjs';
 import { compileWordList } from '../../server/domain/content-filter/subtitleWords.mjs';
 import { SubtitleCuePass, NO_MODEL_TEXT } from '../../server/application/content-filter/SubtitleCuePass.mjs';
 
@@ -32,7 +32,7 @@ export const SUBTITLES_USAGE = 'Usage: contentfilter subtitles <ratingKey> [--st
 /** Fetch budgets: an external (sidecar) file is small; an embedded track is extracted from the film. */
 export const FETCH_TIMEOUT_MS = Object.freeze({ external: 30e3, embedded: 120e3 });
 
-export const GAINED_EDL_TEXT = 'This film got a cue list while its subtitles were read; nothing was saved.';
+export { GAINED_EDL_TEXT };
 const CLOCK_TEXT = Object.freeze({
   'runs-past': 'These subtitles run past the end of the film: they were timed for another copy.',
   'ends-early': 'These subtitles end before half the film: they were timed for another copy.',

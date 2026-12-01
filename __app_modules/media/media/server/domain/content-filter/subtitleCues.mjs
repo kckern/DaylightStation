@@ -11,6 +11,9 @@ import { SITUATION_GROUPS } from '../../../../../../shared/contracts/content-fil
 import { HAND_SOURCE } from './householdFilm.mjs';
 
 export const SUBTITLES_SOURCE = 'subtitles';
+
+/** A subtitles run refuses to save over a cue list the film gained meanwhile (the command, the jobs). */
+export const GAINED_EDL_TEXT = 'This film got a cue list while its subtitles were read; nothing was saved.';
 const PRECISION = 'srt-line';
 
 /** A cue list read from subtitles, rough (its source) or refined (its clock). */

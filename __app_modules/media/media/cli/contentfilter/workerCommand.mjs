@@ -10,7 +10,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
-import { refinedEdlName } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
+import { refinedEdlNameOf } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
 
 import { foldProgress, parseRefineLine } from '../../server/domain/content-filter/refine/refineProgress.mjs';
 
@@ -18,10 +18,22 @@ export const WORKER_POLL_MS = 5000;
 export const WORKER_HEARTBEAT_MS = 20000;
 /** Refine's measured-count reports go at most this often (plus the first and last cue, and each phase change). */
 export const PROGRESS_MIN_MS = 2000;
-export const STEP_TIMEOUT_MS = { preflight: 60e3, export: 5 * 60e3, refine: 6 * 3600e3, scenes: 2 * 3600e3 };
+export const STEP_TIMEOUT_MS = { preflight: 60e3, export: 5 * 60e3, refine: 6 * 3600e3, scenes: 2 * 3600e3, subtitles: 30 * 60e3 };
 const TAIL = 500;
 const writeYaml = (p, v) => { mkdirSync(path.dirname(p), { recursive: true }); writeFileSync(p, yaml.dump(v, { lineWidth: 140 })); };
 const readYaml = (p) => (existsSync(p) ? yaml.load(readFileSync(p, 'utf8')) : null);
+/** Where a subtitles run's Jev usage rows land in the stage (`contentfilter subtitles --usage-out`). */
+const usagePath = (mediaDir, rk) => path.join(mediaDir, 'content-filter', 'refine', String(rk), 'ai-usage.jsonl');
+/** One ledger row per JSON line; a blank or torn line is skipped. */
+function readJsonl(p) {
+  if (!existsSync(p)) return [];
+  const rows = [];
+  for (const line of readFileSync(p, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch { /* a torn last line (killed step) */ }
+  }
+  return rows;
+}
 
 /**
  * Lay a claimed run's inputs out the way the CLI reads them, in `root/<rk>-<runId>`.
@@ -51,14 +63,20 @@ export function stageRun(claimed, { root, realDataDir = null }) {
   for (const [name, profile] of Object.entries(inputs.profiles || {})) if (profile) writeYaml(path.join(cfData, 'profiles', `${name}.yml`), profile);
   if (inputs.refineReview) writeYaml(path.join(cfData, 'review', `${rk}.refine.yml`), inputs.refineReview);
   if (inputs.edl) writeYaml(path.join(cfMedia, 'edl', `${rk}.edl.yml`), inputs.edl);
-  if (inputs.edl && inputs.refined) writeYaml(path.join(cfMedia, 'refined', refinedEdlName(inputs.edl)), inputs.refined);
+  // A subtitles run reads the household's word list and pass knobs from the content-filter folder.
+  if (inputs.wordList) writeYaml(path.join(cfData, 'bad-words.yml'), inputs.wordList);
+  if (inputs.subtitlePass) writeYaml(path.join(cfData, 'subtitle-pass.yml'), inputs.subtitlePass);
+  const refinedOf = (edl) => { const name = refinedEdlNameOf(edl); return name ? path.join(cfMedia, 'refined', name) : null; };
+  if (inputs.edl && inputs.refined && refinedOf(inputs.edl)) writeYaml(refinedOf(inputs.edl), inputs.refined);
   for (const [part, words] of Object.entries(inputs.transcripts || {})) {
     mkdirSync(path.join(cfMedia, 'refine', rk), { recursive: true });
     writeFileSync(path.join(cfMedia, 'refine', rk, `words-${part}.json`), JSON.stringify(words));
   }
   const collect = ({ exported }) => {
     const edl = readYaml(path.join(cfMedia, 'edl', `${rk}.edl.yml`));
-    const refined = edl ? readYaml(path.join(cfMedia, 'refined', refinedEdlName(edl))) : null;
+    // A household EDL has no refined name: nothing refined to hand back.
+    const refinedPath = edl ? refinedOf(edl) : null;
+    const refined = refinedPath ? readYaml(refinedPath) : null;
     const transcripts = {};
     const wordsDir = path.join(cfMedia, 'refine', rk);
     for (const name of existsSync(wordsDir) ? readdirSync(wordsDir) : []) {
@@ -71,6 +89,7 @@ export function stageRun(claimed, { root, realDataDir = null }) {
       override: readYaml(overridePath),
       ...(readYaml(path.join(cfData, 'review', `${rk}.refine.yml`)) ? { refineReview: readYaml(path.join(cfData, 'review', `${rk}.refine.yml`)) } : {}),
       transcripts,
+      ...(run.kind === 'subtitles' ? { aiUsage: readJsonl(usagePath(mediaDir, rk)), subtitles: true } : {}),
     };
   };
   return { dir, dataDir, mediaDir, overridePath, collect };
@@ -83,6 +102,7 @@ export function stepArgs(name, claimed) {
   if (name === 'export') return claimed.exportArgs ? [...claimed.exportArgs.slice(0, -1), path.join('__STAGE_MEDIA__', 'content-filter', 'edl', `${rk}.edl.yml`)] : [rk];
   if (name === 'refine') return run.kind === 'send-back' ? [rk, '--cues', run.cues.join(','), '--write'] : [rk, '--write'];
   if (name === 'scenes') return [rk, '--write'];
+  if (name === 'subtitles') return [rk, '--streams', run.subtitle.streamIds.join(','), '--write', '--usage-out', usagePath('__STAGE_MEDIA__', rk)];
   throw new Error(`Unknown worker step: ${name}`);
 }
 
@@ -135,7 +155,7 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
           const phaseChanged = parsed.phase !== prog?.phase;
           prog = foldProgress(prog, parsed, new Date(now()).toISOString());
           // Transcribe lines come at most once a minute from the Python side: never held back by the throttle.
-          const edge = (parsed.phase === 'measure' && (parsed.done === 1 || parsed.done === parsed.total)) || (parsed.phase === 'transcribe' && parsed.total != null);
+          const edge = ((parsed.phase === 'measure' || parsed.phase === 'read') && (parsed.done === 1 || parsed.done === parsed.total)) || (parsed.phase === 'transcribe' && parsed.total != null);
           if (!phaseChanged && !edge && now() - sentAt < PROGRESS_MIN_MS) return;
           sentAt = now();
           api.progress(rk, run.id, { owner, step: { name, status: 'running', progress: prog } }).catch(refused);
@@ -145,7 +165,8 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
         const r = await runStep(name, { ...stage, claimed, onLine, signal: abort.signal, args: stepArgs(name, claimed).map((a) => a.replace('__STAGE_MEDIA__', stage.mediaDir)) });
         if (stopped) break;
         if (r.code !== 0) { failure = { step: name, error: String(r.stderrTail || `exit ${r.code}`).slice(-TAIL) }; break; }
-        if (name === 'export') exported = true;
+        // A subtitles run writes the film's (first) EDL: it goes back with the results like an export's.
+        if (name === 'export' || name === 'subtitles') exported = true;
         await api.progress(rk, run.id, { owner, step: { name, status: 'done' } });
       }
       beating = false;

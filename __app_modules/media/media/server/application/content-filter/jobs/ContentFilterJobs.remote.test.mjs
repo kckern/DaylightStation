@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ContentFilterJobs, JobConflict } from './ContentFilterJobs.mjs';
+import { GAINED_EDL_TEXT } from '../../../domain/content-filter/subtitleCues.mjs';
 
 const memStore = () => {
   const m = new Map(); const claims = new Set();
@@ -10,11 +11,11 @@ const memStore = () => {
 const cli = () => { const calls = []; return { calls, run: async (cmd, args) => { calls.push([cmd, ...args]); return { code: 0, stdout: '{"ok":true,"rows":[{"id":"cue:a"}]}', stderrTail: '' }; } }; };
 const make = (o = {}) => new ContentFilterJobs({
   store: o.store || memStore(), cli: o.cli || cli(), executor: 'worker', auditDebounceMs: 0, schedule: (fn, ms) => setTimeout(fn, ms),
-  film: async () => ({ hasEdl: true, hasScenes: false }), digestOf: async () => 'd',
+  film: o.film || (async () => ({ hasEdl: true, hasScenes: false })), digestOf: async () => 'd',
   draftCards: o.draftCards ?? (async () => ({ drafted: 1 })),
   inputsOf: async (rk) => ({ ratingKey: rk, override: { sync: {} } }),
   applyResults: o.applyResults || (async () => {}),
-  logPath: () => null, logger: { info() {}, warn() {}, debug() {} },
+  logPath: () => null, logger: o.logger || { info() {}, warn() {}, debug() {} },
 });
 
 describe('remote filter worker API', () => {
@@ -29,6 +30,24 @@ describe('remote filter worker API', () => {
     expect(run.steps).toContainEqual(expect.objectContaining({ name: 'export', status: 'skipped' }));
     expect(await jobs.busyWriting('1')).toBe(true);
     expect(await jobs.claimRemote({ owner: 'w2' })).toBeNull();
+  });
+  it('claim hands a subtitles run only the subtitles step', async () => {
+    const jobs = make({ film: async () => ({ hasEdl: false }) });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5, 2] } });
+    const c = await jobs.claimRemote({ owner: 'w1' });
+    expect(c.steps).toEqual(['subtitles']);
+    expect(c.run.subtitle).toEqual({ streamIds: [5, 2] });
+  });
+  it('claim refuses a subtitles run whose film gained an EDL', async () => {
+    const warns = [];
+    const jobs = make({ film: async () => ({ hasEdl: true }), logger: { info() {}, debug() {}, warn: (e, d) => warns.push([e, d]) } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    expect(await jobs.claimRemote({ owner: 'w1' })).toBeNull();
+    const run = (await jobs.record('1')).runs[0];
+    expect(run).toMatchObject({ status: 'failed', step: 'subtitles' });
+    expect(run.steps.find((s) => s.name === 'subtitles')).toMatchObject({ status: 'failed', error: GAINED_EDL_TEXT });
+    expect(warns.find(([e]) => e === 'content-filter.subtitles.save-refused')?.[1]).toMatchObject({ ratingKey: '1', reason: 'has-edl' });
+    expect((await jobs.state()).running).toEqual([]);
   });
   it('progress records the step and heartbeat; another worker is refused', async () => {
     const jobs = make(); await jobs.enqueue({ ratingKey: '1', kind: 'make' });
