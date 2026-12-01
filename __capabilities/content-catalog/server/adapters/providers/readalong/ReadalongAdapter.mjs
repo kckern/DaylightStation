@@ -27,14 +27,15 @@ function hasUnsafeSegment(itemPath) {
   return itemPath.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
 }
 
+/** Listed YAML file names (without extension) that are collection or conference files, not items. */
+const NON_ITEM_FILES = new Set(['manifest', 'index']);
+
 /**
- * The text fields (spec 4.1, B4) of a built readalong item. A readalong talk shows a
- * picture only when its YAML names a video; without one its stream is sound only.
+ * The text fields (spec 4.1, B4) of a built readalong item. Talks never get here: a
+ * readalong talk id answers the talk: item (spec B7), so no readalong item has a picture.
  */
 function readalongTextMetadata(id, metadata, title) {
-  const text = textMetadata(id, Array.isArray(metadata) ? {} : metadata, title);
-  if (text.picture && !metadata?.videoFile) delete text.picture;
-  return text;
+  return textMetadata(id, Array.isArray(metadata) ? {} : metadata, title);
 }
 
 /**
@@ -51,13 +52,17 @@ export class ReadalongAdapter {
    * @param {string} config.mediaPath - Default path to media files
    * @param {Object<string, string>} [config.mediaPathMap] - Optional per-collection media base paths
    * @param {Object} [config.mediaProgressMemory] - Media progress memory instance
+   * @param {(localId: string) => Promise<Object|null>} [config.resolveTalk] - A talk's one item
+   *   (`talk:<localId>`, its mp4 stream) for a `readalong:talks/<localId>` id (spec B7). Without
+   *   it a talk id answers no item, never a `/stream/readalong/talks/…` url that 404s.
    */
-  constructor({ dataPath, mediaPath, mediaPathMap, mediaProgressMemory, storagePaths }) {
+  constructor({ dataPath, mediaPath, mediaPathMap, mediaProgressMemory, storagePaths, resolveTalk }) {
     this.dataPath = dataPath;
     this.mediaPath = mediaPath;
     this.mediaPathMap = mediaPathMap || {};
     this.mediaProgressMemory = mediaProgressMemory || null;
     this.storagePaths = storagePaths || {};
+    this.resolveTalk = typeof resolveTalk === 'function' ? resolveTalk : null;
     this.resolvers = {};
   }
 
@@ -108,6 +113,10 @@ export class ReadalongAdapter {
     const [collection, ...rest] = localId.split('/');
     let itemPath = rest.join('/');
     if (itemPath && hasUnsafeSegment(itemPath)) return null;
+    // One talk id (spec B7): a readalong talk is the talk: item and its mp4 stream.
+    if (collection === 'talks' && itemPath) {
+      return this.resolveTalk ? ((await this.resolveTalk(itemPath)) ?? null) : null;
+    }
     const collectionPath = path.join(this.dataPath, collection);
     const mediaCollectionPath = path.join(this._getMediaBasePath(collection), collection);
 
@@ -542,6 +551,12 @@ export class ReadalongAdapter {
    * @returns {Promise<Object>}
    */
   async getList(localId) {
+    // The list router passes the compound id ("readalong:poetry", and "readalong:" for
+    // the root); without stripping it a collection named "readalong:poetry" listed nothing.
+    localId = (localId || '').replace(/^readalong:/, '').replace(/\/+$/, '');
+    if (localId && hasUnsafeSegment(localId)) {
+      return { id: `readalong:${localId}`, source: 'readalong', category: 'readalong', itemType: 'container', items: [] };
+    }
     if (!localId) {
       // List all collections
       const collections = listDirs(this.dataPath);
@@ -571,9 +586,9 @@ export class ReadalongAdapter {
 
       const items = [];
 
-      // Add subfolders as containers (skip manifest folder)
+      // Add subfolders as containers (skip manifest folder and tooling folders like _ingest)
       for (const dir of dirs) {
-        if (dir !== 'manifest') {
+        if (dir !== 'manifest' && !dir.startsWith('_')) {
           items.push({
             id: `readalong:${collection}/${dir}`,
             source: 'readalong',
@@ -584,10 +599,11 @@ export class ReadalongAdapter {
         }
       }
 
-      // Add files as items (skip manifest.yml)
+      // Add files as items (skip the manifest)
       for (const file of files) {
-        if (file !== 'manifest.yml') {
-          const item = await this.getItem(`${collection}/${file.replace('.yml', '')}`);
+        const name = file.replace(/\.ya?ml$/, '');
+        if (!NON_ITEM_FILES.has(name)) {
+          const item = await this.getItem(`${collection}/${name}`);
           if (item) items.push(item);
         }
       }
@@ -618,9 +634,11 @@ export class ReadalongAdapter {
       });
     }
 
-    // Add files as items
+    // Add files as items (a conference's index.yaml is not a talk)
     for (const file of files) {
-      const item = await this.getItem(`${collection}/${subPath}/${file.replace('.yml', '')}`);
+      const name = file.replace(/\.ya?ml$/, '');
+      if (NON_ITEM_FILES.has(name)) continue;
+      const item = await this.getItem(`${collection}/${subPath}/${name}`);
       if (item) items.push(item);
     }
 
@@ -694,6 +712,7 @@ export class ReadalongAdapter {
   async resolvePlayables(localId) {
     // Strip source prefix if present
     const cleanId = localId.replace(/^readalong:/, '');
+    if (cleanId && hasUnsafeSegment(cleanId)) return [];
     const [collection, ...rest] = cleanId.split('/');
     const itemPath = rest.join('/');
 

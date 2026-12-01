@@ -23,7 +23,7 @@ All items use compound IDs:
 - `singalong:hymn/2` - Hymn by number
 - `singalong:primary/5` - Primary song by number
 - `readalong:scripture/bom/sebom/31103` - Scripture chapter
-- `readalong:talks/general/1` - Talk
+- `talk:ldsgc/ldsgc202510/12` - Talk (the legacy `readalong:talks/…` id answers this same item)
 - `readalong:poetry/remedy/01` - Poetry item
 
 **Note:** Legacy IDs (e.g., `hymn:113`) are supported via prefix mapping in the unified query interface.

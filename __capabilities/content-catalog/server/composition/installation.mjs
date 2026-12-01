@@ -231,7 +231,10 @@ export function registerTextCatalogSources(registry, config, mediaProgressMemory
         mediaPath: config.readalong.mediaPath,
         mediaPathMap: config.readalong.mediaPathMap || null,
         mediaProgressMemory,
-        storagePaths: config.storagePaths
+        storagePaths: config.storagePaths,
+        // readalong:talks/<id> is the talk:<id> item (spec B7). Looked up per call, so the
+        // order local-content is registered in does not matter.
+        resolveTalk: (localId) => registry.get('local-content')?.getItem(`talk:${localId}`) ?? null
       }),
       { category: readalongManifest.capability, provider: readalongManifest.provider }
     );
