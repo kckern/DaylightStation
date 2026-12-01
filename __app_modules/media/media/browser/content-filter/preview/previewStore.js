@@ -43,6 +43,7 @@ let clipList = { ratingKey: null, clips: NO_CLIPS };
 const NOOP_BINDING = Object.freeze({
   position: () => null,
   duration: () => null,
+  streamEl: () => null,
   seek() {},
   play() {},
   hold() {},
@@ -152,6 +153,8 @@ export const previewStore = {
   currentTime() { const t = binding.position(); return Number.isFinite(t) ? t : null; },
   /** The bound film's length in seconds, or null (not loaded). */
   duration() { const d = binding.duration(); return Number.isFinite(d) ? d : null; },
+  /** The Player's stream element (progressive or MSE), never a review clip's; null when nothing is bound. Read-only. */
+  streamElement() { return binding.streamEl() ?? null; },
   /** Force the filter on for one title (rating key or content id); null clears. */
   forceFilter(id) { forced = id == null ? null : digits(id); },
   isForced(id) { return forced != null && forced !== '' && digits(id) === forced; },
