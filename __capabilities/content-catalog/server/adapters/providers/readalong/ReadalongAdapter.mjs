@@ -31,6 +31,14 @@ function hasUnsafeSegment(itemPath) {
 const NON_ITEM_FILES = new Set(['manifest', 'index']);
 
 /**
+ * A folder in the readalong tree that holds content. Hidden folders (`.claude`), tooling
+ * (`_ingest`, `_backups`, `_deleteme`), dependencies and a `manifest` folder are not listed.
+ */
+function isContentFolder(name) {
+  return !name.startsWith('.') && !name.startsWith('_') && name !== 'node_modules' && name !== 'manifest';
+}
+
+/**
  * The text fields (spec 4.1, B4) of a built readalong item. Talks never get here: a
  * readalong talk id answers the talk: item (spec B7), so no readalong item has a picture.
  */
@@ -110,9 +118,10 @@ export class ReadalongAdapter {
   async getItem(id) {
     // Strip source prefix if present (router passes compound ID)
     const localId = id.replace(/^readalong:/, '');
+    // The whole id, collection included: "readalong:../decoy/secret" read outside the tree.
+    if (!localId || hasUnsafeSegment(localId)) return null;
     const [collection, ...rest] = localId.split('/');
     let itemPath = rest.join('/');
-    if (itemPath && hasUnsafeSegment(itemPath)) return null;
     // One talk id (spec B7): a readalong talk is the talk: item and its mp4 stream.
     if (collection === 'talks' && itemPath) {
       return this.resolveTalk ? ((await this.resolveTalk(itemPath)) ?? null) : null;
@@ -559,7 +568,7 @@ export class ReadalongAdapter {
     }
     if (!localId) {
       // List all collections
-      const collections = listDirs(this.dataPath);
+      const collections = listDirs(this.dataPath).filter(isContentFolder);
       return {
         id: 'readalong:',
         source: 'readalong',
@@ -586,9 +595,9 @@ export class ReadalongAdapter {
 
       const items = [];
 
-      // Add subfolders as containers (skip manifest folder and tooling folders like _ingest)
+      // Add subfolders as containers
       for (const dir of dirs) {
-        if (dir !== 'manifest' && !dir.startsWith('_')) {
+        if (isContentFolder(dir)) {
           items.push({
             id: `readalong:${collection}/${dir}`,
             source: 'readalong',
@@ -620,7 +629,7 @@ export class ReadalongAdapter {
 
     // Subfolder listing
     const subfolderPath = path.join(collectionPath, subPath);
-    const subDirs = listDirs(subfolderPath);
+    const subDirs = listDirs(subfolderPath).filter(isContentFolder);
     const files = listYamlFiles(subfolderPath);
     const items = [];
 
@@ -997,9 +1006,9 @@ export class ReadalongAdapter {
    */
   async _loadFullItem(id, manifest) {
     const localId = id.replace(/^readalong:/, '');
+    if (!localId || hasUnsafeSegment(localId)) return null;
     const [collection, ...rest] = localId.split('/');
     const itemPath = rest.join('/');
-    if (itemPath && hasUnsafeSegment(itemPath)) return null;
     const collectionPath = path.join(this.dataPath, collection);
     const mediaCollectionPath = path.join(this._getMediaBasePath(collection), collection);
 

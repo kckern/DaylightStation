@@ -27,8 +27,13 @@ beforeAll(() => {
   write(path.join(data, 'talks/ldsgc/ldsgc202510/12.yaml'), 'title: T\nspeaker: By Elder A\ncontent: [p]\n');
   write(path.join(data, 'talks/ldsgc/ldsgc202510/index.yaml'), 'talks: []\n');
   write(path.join(data, 'talks/_ingest/download.sh'), '#!/bin/sh\n');
-  // Decoy beside the readalong tree: a `..` list id would list it.
-  write(path.join(root, 'content', 'decoy/secret.yml'), 'title: Decoy\n');
+  // Decoy beside the readalong tree: a `..` id would read or list it.
+  write(path.join(root, 'content', 'decoy/secret.yml'), 'title: Decoy\nverses: [[x]]\n');
+  // Folders that are not content: hidden, tooling, dependencies.
+  for (const dir of ['poetry/.claude', 'poetry/_backups', 'poetry/node_modules',
+    'poetry/remedy/.cache', 'poetry/remedy/_deleteme', 'poetry/remedy/node_modules', '.git', '_scratch', 'node_modules']) {
+    fs.mkdirSync(path.join(data, dir), { recursive: true });
+  }
   fs.mkdirSync(path.join(media, 'poetry/remedy'), { recursive: true });
 });
 
@@ -73,6 +78,24 @@ describe('ReadalongAdapter talk ids', () => {
   });
 });
 
+describe('ReadalongAdapter getItem containment', () => {
+  it.each([
+    'readalong:../decoy/secret',
+    'readalong:../decoy',
+    'readalong:..',
+    'readalong:.',
+    'readalong:/decoy/secret',
+    '../decoy/secret',
+  ])('an id whose collection segment is unsafe (%s) answers no item', async (id) => {
+    const a = new ReadalongAdapter({ dataPath: data, mediaPath: media });
+    expect(await a.getItem(id)).toBeNull();
+  });
+
+  it('the decoy is reachable by a plain read, so the refusals above are real', () => {
+    expect(fs.existsSync(path.join(data, '../decoy/secret.yml'))).toBe(true);
+  });
+});
+
 describe('ReadalongAdapter getList ids', () => {
   const adapter = () => new ReadalongAdapter({ dataPath: data, mediaPath: media });
 
@@ -99,6 +122,11 @@ describe('ReadalongAdapter getList ids', () => {
   it('never lists the collection manifest as an item', async () => {
     const ids = (await adapter().getList('readalong:talks')).items.map(i => i.id);
     expect(ids).toEqual(['readalong:talks/ldsgc']);
+  });
+
+  it('a subfolder listing leaves out hidden, tooling and dependency folders', async () => {
+    const list = await adapter().getList('readalong:poetry/remedy');
+    expect(list.items.map(i => i.id)).toEqual(['readalong:poetry/remedy/01']);
   });
 
   it.each([

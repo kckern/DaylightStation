@@ -34,16 +34,18 @@ export function createConfigRouter(config) {
    * This is used by the frontend queryParamResolver to map legacy query params
   * to canonical singalong: and readalong: format.
    *
-   * Response format:
+   * Response: the file as written (no `legacy` key; `{ legacy: {} }` only when the
+   * file is missing or unreadable):
    * {
-   *   "legacy": {
-  *     "hymn": "singalong:hymn",
-  *     "primary": "singalong:primary",
-  *     "scripture": "readalong:scripture",
-  *     "talk": "readalong:talks",
-  *     "poem": "readalong:poetry"
-   *   }
+   *   "aliases": {
+   *     "hymn": "singalong:hymn",
+   *     "primary": "singalong:primary",
+   *     "scripture": "readalong:scripture",
+   *     "poem": "readalong:poetry"
+   *   },
+   *   "storagePaths": { "hymn": "hymn", "scripture": "scriptures", "talks": "talk", ... }
    * }
+   * `talk:` is not an alias: it is the local-content adapter's own prefix.
    */
   router.get('/content-prefixes', asyncHandler(async (req, res) => {
     const result = configQueryService.getContentPrefixes();

@@ -234,8 +234,9 @@ export class ContentSourceRegistry {
    * @example
    * registry.registerPrefixAliases({
    *   hymn: 'singalong:hymn',      // hymn:123 → singalong adapter with localId hymn/123
-   *   talk: 'readalong:talks'     // talk:foo → readalong adapter with localId talks/foo
+   *   poem: 'readalong:poetry'     // poem:remedy/01 → readalong adapter with localId poetry/remedy/01
    * });
+   * (`talk:` is local-content's own prefix, never an alias; spec B7.)
    */
   registerPrefixAliases(aliasMap) {
     for (const [aliasPrefix, canonical] of Object.entries(aliasMap)) {
