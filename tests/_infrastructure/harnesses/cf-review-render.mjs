@@ -5,15 +5,19 @@
  * swallowed, non-GETs are acknowledged and discarded, and anything off the dev server's origin is
  * aborted, so a render never joins a live session or writes anything.
  *
- *   node tests/_infrastructure/harnesses/cf-review-render.mjs --base http://localhost:3150 --out /tmp/x.png \
+ *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
  *     [--state default|fix|original|refine|pending-mark|draft|no-peaks] [--size 1920x1080]
  *
- * The dev server is the caller's to start (from frontend/: npx vite --port 3150 --strictPort) and stop.
- * Exit 1 when `.cf-review-page` is not visible within 20 s.
+ * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
+ * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
+ * way out, failure included. Without it, `--base <url>` must already be reachable.
+ * Needs `__app_modules/node_modules` and `__capabilities/node_modules` links (checked up front, commands in the message).
+ * Exit 1 when `.cf-review-page` is not visible within 20 s (after one retry); 2 for bad usage or setup.
  */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import pkg from 'playwright';
 import { reviewRenderFixture } from '../../_fixtures/content-filter/reviewRender.fixture.mjs';
@@ -22,24 +26,73 @@ const { chromium } = pkg;
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 // The URL vite serves the page's own previewStore from, so the fake player binds the module the page uses.
 const STORE_URL = `/@fs${repo}/__app_modules/media/media/browser/content-filter/preview/previewStore.js`;
-const STATES = ['default', 'fix', 'original', 'refine', 'pending-mark', 'draft', 'no-peaks'];
+
+// One map: its keys are the valid --state values, its values drive the page. A state a later task adds goes here.
+const STATE_ACTIONS = {
+  default: async () => {},
+  fix: async ({ press }) => press('e'),
+  original: async ({ press }) => press('w'),
+  refine: async ({ page }) => page.getByRole('tab', { name: /Refine/ }).click(),
+  'pending-mark': async ({ press, setPosition }) => { await setPosition(3600); await press('i'); await setPosition(3604); },
+  draft: async ({ press }) => press('/'),
+  'no-peaks': async () => {}, // the peaks route answers 404 for this state
+};
+const STATES = Object.keys(STATE_ACTIONS);
 
 const { values } = parseArgs({ options: {
-  base: { type: 'string' }, out: { type: 'string' }, state: { type: 'string', default: 'default' }, size: { type: 'string', default: '1920x1080' },
+  serve: { type: 'boolean', default: false }, port: { type: 'string', default: '3150' }, base: { type: 'string' },
+  out: { type: 'string' }, state: { type: 'string', default: 'default' }, size: { type: 'string', default: '1920x1080' },
 } });
-if (!values.base || !values.out || !STATES.includes(values.state) || !/^\d+x\d+$/.test(values.size)) {
-  process.stderr.write(`usage: cf-review-render.mjs --base <url> --out <png> [--state ${STATES.join('|')}] [--size 1920x1080]\n`);
+const usage = (why) => {
+  process.stderr.write(`cf-review-render: ${why}\nusage: cf-review-render.mjs (--serve [--port 3150] | --base <url>) --out <png> [--state ${STATES.join('|')}] [--size 1920x1080]\n`);
   process.exit(2);
-}
+};
+if (!values.out) usage('--out is required');
+if (!values.serve && !values.base) usage('give --serve or --base');
+if (!STATES.includes(values.state)) usage(`unknown --state ${values.state}`);
+if (!/^\d+x\d+$/.test(values.size)) usage('--size must look like 1920x1080');
+if (values.serve && ['3111', '3112', '3113'].includes(values.port)) usage('port is reserved for the app');
+values.base = values.serve ? `http://localhost:${values.port}` : values.base;
 const [width, height] = values.size.split('x').map(Number);
 const origin = new URL(values.base).origin;
 const fixture = reviewRenderFixture();
 const API = `/api/v1/content-filter/${fixture.ratingKey}`;
 const peaksPath = new URL(fixture.clips.clips[0].peaksUrl, origin).pathname;
 
-const browser = await chromium.launch();
+const reachable = async (url) => { try { return (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+
+// The vite config resolves packages next to the shared sources; a fresh worktree has no such links.
+const modulesTarget = resolve(repo, 'frontend/node_modules');
+const missingLinks = ['__app_modules', '__capabilities'].filter((d) => !existsSync(resolve(repo, d, 'node_modules/react')));
+if (values.serve && (missingLinks.length || !existsSync(modulesTarget))) {
+  const target = existsSync(modulesTarget) ? realpathSync(modulesTarget) : '<a complete frontend/node_modules, e.g. the nightly-gate worktree\'s>';
+  usage(`node_modules links missing. Run from the worktree root (frontend/node_modules points at the nightly-gate install; the main checkout's is stale):\n${missingLinks.map((d) => `  ln -sfn ${target} ${d}/node_modules`).join('\n')}`);
+}
+
+let server = null;
+let group = null; // the server's process group: npx and the vite it starts
+const stopServer = () => { if (group) { try { process.kill(-group, 'SIGKILL'); } catch { /* already gone */ } } group = null; server = null; };
+process.on('SIGINT', () => { stopServer(); process.exit(130); });
+process.on('SIGTERM', () => { stopServer(); process.exit(143); });
+
+let browser = null;
 let code = 0;
 try {
+  if (values.serve) {
+    if (await reachable(values.base)) throw Object.assign(new Error(`port ${values.port} already serves something; stop it or pick --port`), { exitCode: 2 });
+    server = spawn('npx', ['vite', '--port', values.port, '--strictPort'], { cwd: resolve(repo, 'frontend'), detached: true, stdio: 'ignore' });
+    group = server.pid;
+    server.on('exit', () => { server = null; });
+    const until = Date.now() + 60000;
+    while (!(await reachable(values.base))) {
+      if (!server) throw new Error('vite exited before it was reachable');
+      if (Date.now() > until) throw new Error('vite not reachable within 60 s');
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  } else if (!(await reachable(values.base))) {
+    throw Object.assign(new Error(`${values.base} is not reachable; start vite or use --serve`), { exitCode: 2 });
+  }
+  browser = await chromium.launch();
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height } });
   await context.route('**/*', (route) => (new URL(route.request().url()).origin === origin ? route.fallback() : route.abort()));
   const page = await context.newPage();
@@ -47,10 +100,16 @@ try {
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('requestfailed', (r) => { if (new URL(r.url()).origin === origin) problems.push(`requestfailed: ${r.url()}`); });
   await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/api/**', (route) => {
+  // Vite proxies these prefixes to a live backend. Nothing may reach it: writes are acknowledged and dropped,
+  // reads answered from the fixture or `{}`. Only the backend's own prefix, never a source path that merely
+  // contains /api/ (vite serves `__capabilities/*/server/api/…` as modules), and never a module/page load.
+  const PROXIED = /^\/(api|vendor|harvest|home|print|data|ws)(\/|$)/;
+  const LOADS = new Set(['document', 'script', 'stylesheet', 'font']);
+  await page.route((url) => url.origin === origin && PROXIED.test(url.pathname), (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (request.method() !== 'GET') return route.fulfill({ json: {} });
+    if (LOADS.has(request.resourceType()) && !pathname.startsWith('/api/')) return route.fallback();
     if (pathname === `${API}/review`) return route.fulfill({ json: fixture.review });
     if (pathname === `${API}/clips`) return route.fulfill({ json: fixture.clips });
     if (pathname === peaksPath) return values.state === 'no-peaks' ? route.fulfill({ status: 404, json: { error: 'no peaks' } }) : route.fulfill({ json: fixture.peaks });
@@ -58,9 +117,13 @@ try {
     return route.fulfill({ json: {} });
   });
 
-  await page.goto(`${values.base}/admin/content/filter/${fixture.ratingKey}/cue:c17`);
-  try {
+  // vite's first load after a cold start reloads once for dependency optimisation: one retry.
+  const open = async () => {
+    await page.goto(`${values.base}/admin/content/filter/${fixture.ratingKey}/cue:c17`);
     await page.locator('.cf-review-page').waitFor({ state: 'visible', timeout: 20000 });
+  };
+  try {
+    try { await open(); } catch { await open(); }
   } catch {
     process.stderr.write(`cf-review-render: .cf-review-page not visible within 20 s\n${problems.slice(0, 10).join('\n')}\n`);
     await page.screenshot({ path: values.out }).catch(() => {});
@@ -78,14 +141,9 @@ try {
   }, STORE_URL);
   const setPosition = (at) => page.evaluate((t) => { window.__cfRender.at = t; }, at);
   const press = (key) => page.keyboard.press(key);
-  switch (values.state) {
-    case 'fix': await press('e'); break;
-    case 'original': await press('w'); break;
-    case 'refine': await page.getByRole('tab', { name: /Refine/ }).click(); break;
-    case 'pending-mark': await setPosition(3600); await press('i'); await setPosition(3604); break;
-    case 'draft': await press('/'); break;
-    default: break;
-  }
+  await STATE_ACTIONS[values.state]({ page, press, setPosition });
+  // No video exists here: hide the player's own config text and spinner so the picture reads as plain black.
+  await page.addStyleTag({ content: '.cf-review__player > :not(.cf-review__unfiltered) { visibility: hidden !important; }' });
   await page.waitForTimeout(800);
   mkdirSync(dirname(resolve(values.out)), { recursive: true });
   await page.screenshot({ path: values.out });
@@ -94,6 +152,7 @@ try {
   process.stderr.write(`cf-review-render: ${error.message}\n`);
   code = error.exitCode ?? 1;
 } finally {
-  await browser.close();
+  await browser?.close();
+  stopServer();
 }
 process.exit(code);
