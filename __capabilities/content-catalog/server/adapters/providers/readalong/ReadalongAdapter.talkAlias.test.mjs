@@ -26,6 +26,8 @@ beforeAll(() => {
   write(path.join(data, 'talks/manifest.yml'), 'contentType: paragraphs\n');
   write(path.join(data, 'talks/ldsgc/ldsgc202510/12.yaml'), 'title: T\nspeaker: By Elder A\ncontent: [p]\n');
   write(path.join(data, 'talks/ldsgc/ldsgc202510/index.yaml'), 'talks: []\n');
+  // A talk is listed only with its video (talks are video; no mediaPathMap here, so under media/talks).
+  write(path.join(media, 'talks/ldsgc/ldsgc202510/12.mp4'), 'x');
   write(path.join(data, 'talks/_ingest/download.sh'), '#!/bin/sh\n');
   // Decoy beside the readalong tree: a `..` id would read or list it.
   write(path.join(root, 'content', 'decoy/secret.yml'), 'title: Decoy\nverses: [[x]]\n');

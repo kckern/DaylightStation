@@ -16,6 +16,7 @@ import { ItemSelectionService } from "../../../domain/services/ItemSelectionServ
 import { PlayableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -25,6 +26,22 @@ import { generateReference } from 'scripture-guide';
  */
 function hasUnsafeSegment(itemPath) {
   return itemPath.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+}
+
+/** How long the scripture chapter index is reused before it is read again. */
+const SCRIPTURE_INDEX_TTL_MS = 10 * 60 * 1000;
+
+/** A dated conference folder (`ldsgc202510`). */
+const CONFERENCE_FOLDER = /^[a-z]+\d{6}$/;
+
+/** File-number order ("2" before "12"); names that are not numbers after them, by name. */
+function byFileNumber(a, b) {
+  const na = /^\d+$/.test(a) ? Number(a) : NaN;
+  const nb = /^\d+$/.test(b) ? Number(b) : NaN;
+  if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+  if (!Number.isNaN(na)) return -1;
+  if (!Number.isNaN(nb)) return 1;
+  return a.localeCompare(b);
 }
 
 /** Listed YAML file names (without extension) that are collection or conference files, not items. */
@@ -643,6 +660,24 @@ export class ReadalongAdapter {
       });
     }
 
+    // A conference: its talks only, in file-number order. Non-talks (a sustaining, a
+    // session introduction) and talks whose video is missing are left out: they would
+    // reach an audio-only queue as a picture with an mp4 that does not exist.
+    if (collection === 'talks') {
+      for (const entry of this.talkEntries(subPath)) {
+        const item = await this.getItem(`talks/${entry.localId}`);
+        if (item) items.push(item);
+      }
+      return {
+        id: `readalong:${localId}`,
+        source: 'readalong',
+        category: 'readalong',
+        collection,
+        itemType: 'container',
+        items
+      };
+    }
+
     // Add files as items (a conference's index.yaml is not a talk)
     for (const file of files) {
       const name = file.replace(/\.ya?ml$/, '');
@@ -659,6 +694,109 @@ export class ReadalongAdapter {
       itemType: 'container',
       items
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Text browsing (the text: source, TextCollectionAdapter; spec 8.2)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The scripture chapter index of every volume in its default text version
+   * (manifest `defaults[vol].text`), in verse-id order, and the volume titles.
+   * Built once and reused for SCRIPTURE_INDEX_TTL_MS.
+   * @returns {Promise<{chapters: Array<{volume, textVersion, verseId, book, chapter, localId}>, volumeTitles: Object}>}
+   */
+  async scriptureIndex() {
+    const cached = this._scriptureIndex;
+    if (cached && Date.now() - cached.builtAt < SCRIPTURE_INDEX_TTL_MS) return cached.index;
+    const manifest = this._loadManifest('scripture') || {};
+    const resolver = await this._loadResolver(manifest.resolver || 'scripture');
+    const chapters = typeof resolver?.buildChapterIndex === 'function'
+      ? resolver.buildChapterIndex(path.join(this.dataPath, 'scripture'), undefined, manifest.defaults || {})
+      : [];
+    const index = { chapters, volumeTitles: { ...(manifest.volumeTitles || {}) } };
+    this._scriptureIndex = { index, builtAt: Date.now() };
+    return index;
+  }
+
+  /**
+   * A conference's talks as browse entries, in file-number order, read from each talk's
+   * own YAML (the conference index.yaml is not read: its text is mojibake, and one
+   * conference's index is broken). Non-talks (isNonTalkTitle) and talks whose video is
+   * missing are left out. `session` only when the talk's YAML names one (plan P2).
+   * @param {string} folder - the conference under talks/, e.g. "ldsgc/ldsgc202510"
+   * @returns {Array<{localId: string, number: number|null, title: string, speaker?: string, session?: string}>}
+   */
+  talkEntries(folder) {
+    const clean = String(folder || '').replace(/^\/+|\/+$/g, '');
+    if (!clean || hasUnsafeSegment(clean)) return [];
+    const talksPath = path.join(this.dataPath, 'talks');
+    // hasUnsafeSegment refused `.`, `..` and empty segments, so the join stays inside.
+    const folderPath = path.join(talksPath, clean);
+    if (!dirExists(folderPath)) return [];
+    const videoBase = path.join(this._getMediaBasePath('talks'), 'talks');
+    const names = listYamlFiles(folderPath).map(f => f.replace(/\.ya?ml$/, ''))
+      .filter(name => !NON_ITEM_FILES.has(name))
+      .sort(byFileNumber);
+    const entries = [];
+    for (const name of names) {
+      const localId = `${clean}/${name}`;
+      if (!fileExists(path.join(videoBase, `${localId}.mp4`))) continue;
+      const meta = loadContainedYaml(talksPath, localId);
+      if (!meta || Array.isArray(meta)) continue;
+      const title = meta.title ? String(meta.title) : name;
+      if (isNonTalkTitle(title)) continue;
+      entries.push({
+        localId,
+        number: /^\d+$/.test(name) ? Number(name) : null,
+        title,
+        ...(meta.speaker ? { speaker: String(meta.speaker) } : {}),
+        ...(meta.session ? { session: String(meta.session) } : {}),
+      });
+    }
+    return entries;
+  }
+
+  /**
+   * The dated conference folders of a talk series, newest first.
+   * @param {string} series - e.g. "ldsgc"
+   * @returns {string[]}
+   */
+  talkConferences(series) {
+    const clean = String(series || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return [];
+    const seriesPath = path.join(this.dataPath, 'talks', clean);
+    if (!dirExists(seriesPath)) return [];
+    return listDirs(seriesPath)
+      .filter(name => CONFERENCE_FOLDER.test(name))
+      .sort((a, b) => b.slice(-6).localeCompare(a.slice(-6)) || a.localeCompare(b));
+  }
+
+  /**
+   * The poem collections and how many poems each holds.
+   * @returns {Array<{collection: string, count: number}>}
+   */
+  poemCollections() {
+    const poetryPath = path.join(this.dataPath, 'poetry');
+    if (!dirExists(poetryPath)) return [];
+    return listDirs(poetryPath).filter(isContentFolder).sort()
+      .map(collection => ({ collection, count: this.poemIds(collection).length }));
+  }
+
+  /**
+   * A poem collection's poem ids, in file order.
+   * @param {string} collection - e.g. "remedy"
+   * @returns {string[]}
+   */
+  poemIds(collection) {
+    const clean = String(collection || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return [];
+    const collectionPath = path.join(this.dataPath, 'poetry', clean);
+    if (!dirExists(collectionPath)) return [];
+    return listYamlFiles(collectionPath).map(f => f.replace(/\.ya?ml$/, ''))
+      .filter(name => !NON_ITEM_FILES.has(name))
+      .sort(byFileNumber)
+      .map(name => `readalong:poetry/${clean}/${name}`);
   }
 
   /**
@@ -748,6 +886,14 @@ export class ReadalongAdapter {
           }
         }
       }
+    }
+
+    // A talks folder (a conference) is its talks, in order: never one talk picked from
+    // it (getItem answers the talk: item, which for a folder picks one, perhaps a
+    // sustaining). getList leaves out non-talks and talks without their video.
+    if (collection === 'talks' && itemPath && dirExists(path.join(this.dataPath, 'talks', itemPath))) {
+      const list = await this.getList(cleanId);
+      return list?.items?.filter(i => i.mediaUrl) || [];
     }
 
     // Standard item resolution (use cleanId — getItem strips prefix but getList does not)

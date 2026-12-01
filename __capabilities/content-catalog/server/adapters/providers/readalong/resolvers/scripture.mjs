@@ -586,6 +586,7 @@ export const ScriptureResolver = {
 
   VOLUME_RANGES,
   WATCHED_THRESHOLD,
+  buildChapterIndex,
   getVolumeFromVerseId,
   selectVersion,
   buildVersionedStorageKey
