@@ -57,4 +57,20 @@ describe('YamlCurriculumDatastore.catalogSignature', () => {
     const store = new YamlCurriculumDatastore({ configService: { getDataDir: () => root, getMediaDir: () => root } });
     expect(await store.catalogSignature()).toMatch(/^[0-9a-f]{40}$/);
   });
+
+  it('an edit through a symlinked file changes the signature', async () => {
+    const { root, store } = seeded();
+    const target = path.join(root, 'elsewhere.yml');
+    fs.writeFileSync(target, 'a: 1\n');
+    fs.symlinkSync(target, path.join(root, 'content/school/math/fractions/linked.yml'));
+    const a = await store.catalogSignature();
+    fs.writeFileSync(target, 'a: 22222\n');
+    expect(await store.catalogSignature()).not.toBe(a);
+  });
+
+  it('never recurses into a symlinked directory, so a loop cannot hang the walk', async () => {
+    const { root, store } = seeded();
+    fs.symlinkSync(path.join(root, 'content/school/math'), path.join(root, 'content/school/math/fractions/loop'));
+    expect(await store.catalogSignature()).toMatch(/^[0-9a-f]{40}$/);
+  });
 });

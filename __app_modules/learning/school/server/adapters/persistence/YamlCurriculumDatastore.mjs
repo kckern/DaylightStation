@@ -115,8 +115,10 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
       }
       await Promise.all(dirents.map(async (d) => {
         const full = path.join(dir, d.name);
+        // A symlink is an entry (stat follows it, so an edit through it shows),
+        // but a symlinked directory is never entered: loops stay impossible.
         const isDir = d.isDirectory();
-        if (!isDir && !d.isFile()) return;
+        if (!isDir && !d.isFile() && !d.isSymbolicLink()) return;
         let st;
         try { st = await limited(() => fsp.stat(full)); } catch (err) {
           if (err?.code === 'ENOENT') return; // vanished mid-walk; the next walk sees the change

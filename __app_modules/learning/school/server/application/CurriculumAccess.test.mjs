@@ -240,4 +240,32 @@ describe('CurriculumAccess — snapshot reuse while the catalog is unchanged', (
     await curriculum.listUnits();
     expect(state.lists).toBe(2);
   });
+
+  it('an invalidate during a signature check forces a load', async () => {
+    const state = { lists: 0, gate: null, nowMs: 0 };
+    const catalog = {
+      listUnits: async () => { state.lists += 1; return { items: [{ id: 'u1', raw: unit('u1', 'approved') }], errors: [] }; },
+      listDocuments: async () => ({ items: [], errors: [] }),
+      listManifests: async () => ({ items: [], errors: [] }),
+      catalogSignature: async () => { if (state.gate) await state.gate; return 'same'; },
+    };
+    const curriculum = new CurriculumAccess({
+      catalog, ttlMs: 100, clock: () => state.nowMs,
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+    });
+    await curriculum.listUnits();
+    expect(state.lists).toBe(1);
+    state.nowMs = 500;
+    let release; state.gate = new Promise((r) => { release = r; });
+    const pending = curriculum.listUnits();
+    await new Promise((r) => setTimeout(r, 5));
+    curriculum.invalidate();
+    release();
+    await pending;
+    expect(state.lists).toBe(2);
+    expect(curriculum.stats().reused).toBe(0);
+    state.gate = null;
+    await curriculum.listUnits(); // fresh snapshot from the forced load, no further load
+    expect(state.lists).toBe(2);
+  });
 });
