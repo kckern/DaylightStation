@@ -13,7 +13,7 @@ import { useRhythmVoice } from './useRhythmVoice.js';
 import { toRhythmMusicXml } from '../Exercises/rhythmOnly.js';
 import { entryShiftBeats } from '../../../../../../../shared/music/learnCoach.mjs';
 import { useKeyboardOnly, useKeyStrip } from './office/KeyboardOnlyContext.js';
-import { keyboardHintPolicyFor } from './learnerAssist.js';
+import { keyboardHintPolicyFor, wrongNoteGhostsFor } from './learnerAssist.js';
 import ProfileAvatar from '../../../../../../../frontend/src/lib/identity/ProfileAvatar.jsx';
 import useLearnDrillFullscreen from './useLearnDrillFullscreen.js';
 
@@ -429,7 +429,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       startOnReady={startOnReady}
       persistInterrupted={false} persistAssessment={!coachingTask}
       scoreCursorPolicy="always" keyboardHintPolicy={keyboardHintPolicyFor(assist, { rhythm, check: coachingTask?.assist === 'none' })}
-      fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={assist?.wrongNoteGhosts === true && !rhythm}
+      fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={wrongNoteGhostsFor(assist, { mode: rung.mode, rhythm, check: coachingTask?.assist === 'none' })}
       incompleteAfterMs={coachingTask?.assist === 'none' && coachingTask.stallSeconds ? coachingTask.stallSeconds * 1000 : null}
       failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle} onHoldEnd={coachingTask ? onHoldEnd ?? undefined : undefined} holdCaption={holdCaption}
       onFailed={failTake} onPhase={setRunPhase} slots={runSlots} keyboard={Boolean(keyOnly) || (!rhythm && assist?.keyboardHints !== 'never')}

@@ -19,6 +19,9 @@ const PianoKey = React.memo(function PianoKey({
   isLoop,
   velocity,
   isTarget,
+  isCorrect,
+  hintName,
+  hintFinger,
   isWrong,
   isDestroyed,
   rebuildProgress,
@@ -31,7 +34,7 @@ const PianoKey = React.memo(function PianoKey({
 }) {
   const label = getNoteName(note);
   const className = `piano-key ${isWhite ? 'white' : 'black'} ${isActive ? 'active' : ''}`
-    + `${isLoop ? ' loop' : ''}${isTarget ? ' target' : ''}${isWrong ? ' wrong' : ''}${isDestroyed ? ' destroyed' : ''}`
+    + `${isLoop ? ' loop' : ''}${isTarget ? ' target' : ''}${isCorrect ? ' correct' : ''}${isWrong ? ' wrong' : ''}${isDestroyed ? ' destroyed' : ''}`
     + `${isPerc ? ' perc' : ''}${isSplitStart ? ' split-start' : ''}`;
 
   return (
@@ -52,6 +55,12 @@ const PianoKey = React.memo(function PianoKey({
       onPointerCancel={interactive ? () => onNoteOff(note) : undefined}
     >
       {showLabel && <span className="note-label">{label}</span>}
+      {hintName != null && (
+        <span className="piano-key__hint">
+          <span className="piano-key__hint-name">{hintName}</span>
+          {hintFinger != null && <span className="piano-key__hint-finger">{hintFinger}</span>}
+        </span>
+      )}
       {isDestroyed && <div className="rebuild-bar" />}
     </div>
   );
@@ -69,6 +78,10 @@ const PianoKey = React.memo(function PianoKey({
  *   (a hint rather than a full spoiler light) — used by Sheet Music Learn mode.
  * @param {boolean} [props.pulseTarget] - Pulse the target keys (the owed key(s) after a miss in Learn,
  *   beside the wrong key in red).
+ * @param {Set<number>} [props.correctNotes] - Held keys that are part of the owed answer (Learn's
+ *   after-wrong hint): drawn green, apart from the still-missing target keys.
+ * @param {Map<number, { name: string, finger?: number|null }>} [props.keyLabels] - Words on a key:
+ *   the note letter (and the finger, when the score has one) on a lit key a stuck child is told about.
  * @param {Map<number, { destroyedAt: number, cooldownMs: number }>} [props.destroyedKeys] - Destroyed keys with cooldown
  * @param {(note: number, velocity: number) => void} [props.onNoteOn] - When provided, keys become touch/clickable (press)
  * @param {(note: number) => void} [props.onNoteOff] - Release handler paired with onNoteOn
@@ -85,6 +98,8 @@ export function PianoKeyboard({
   dimTarget = false,
   pulseTarget = false,
   wrongNotes = null,
+  correctNotes = null,
+  keyLabels = null,
   destroyedKeys = null,
   onNoteOn = null,
   onNoteOff = null,
@@ -169,6 +184,9 @@ export function PianoKeyboard({
             isLoop={loopNotes?.has(d.note) ?? false}
             velocity={noteData?.velocity || 0}
             isTarget={targetNotes?.has(d.note) ?? false}
+            isCorrect={correctNotes?.has(d.note) ?? false}
+            hintName={keyLabels?.get(d.note)?.name ?? null}
+            hintFinger={keyLabels?.get(d.note)?.finger ?? null}
             isWrong={wrongNotes?.has(d.note) ?? false}
             isDestroyed={!!destroyed}
             rebuildProgress={rebuildProgress}

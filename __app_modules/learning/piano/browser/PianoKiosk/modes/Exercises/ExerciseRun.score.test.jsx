@@ -58,9 +58,13 @@ vi.mock('../../PianoMidiContext.jsx', () => ({
 }));
 vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUser: 'learner4' }) }));
 vi.mock('../../../components/PianoKeyboard.jsx', () => ({
-  PianoKeyboard: ({ startNote, endNote, targetNotes }) => <div data-testid="keyboard"
+  PianoKeyboard: ({ startNote, endNote, targetNotes, wrongNotes, correctNotes, dimTarget, keyLabels }) => <div data-testid="keyboard"
+    data-correct={[...(correctNotes ?? new Set())].join(',')}
     data-range={`${startNote}-${endNote}`}
-    data-target={[...(targetNotes ?? new Map()).keys()].join(',')} />,
+    data-labels={[...(keyLabels ?? new Map())].map(([midi, label]) => `${midi}:${label.name}${label.finger ?? ''}`).join(',')}
+    data-target={[...(targetNotes ?? new Map()).keys()].join(',')}
+    data-wrong={[...(wrongNotes ?? new Set())].join(',')}
+    data-dim={String(Boolean(dimTarget))} />,
 }));
 // NO `pianoLearningApi` DOUBLE: this surface no longer reaches the bank for
 // anything. `DaylightAPIText` is still doubled, and that one has teeth — the
@@ -358,6 +362,88 @@ describe('ExerciseRun — score material, handed down as props', () => {
 
     press(view, current, 65);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', ''));
+  });
+
+  it('keeps the after-wrong answer lit at full strength once the wrong key is lifted, until it is played', async () => {
+    const current = props({
+      intent: 'practice', practiceMode: 'free', requirement: null,
+      keyboardHintPolicy: 'after-wrong',
+    });
+    const view = render(<ExerciseRun {...current} />);
+    await screen.findByText('Play the first note to begin.');
+    press(view, current, 64);
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
+
+    // Wrong key down: red while held, the answer lit at full strength.
+    act(() => { h.activeNotes = new Map([[61, { velocity: 1 }]]); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65'));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-wrong', '61');
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-dim', 'false');
+
+    // Lifted: no red key, the answer stays lit.
+    act(() => { h.activeNotes = new Map(); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-wrong', ''));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65');
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-dim', 'false');
+
+    press(view, current, 65);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', ''));
+  });
+
+  it('names the lit key on the keyboard once the child is stuck on it, and not before', async () => {
+    const current = props({
+      intent: 'practice', practiceMode: 'free', requirement: null,
+      keyboardHintPolicy: 'after-wrong',
+    });
+    const view = render(<ExerciseRun {...current} />);
+    await screen.findByText('Play the first note to begin.');
+    press(view, current, 64);
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
+    // Owed F4 (65). Two wrong keys: lit, unlabelled.
+    for (const midi of [61, 62]) press(view, current, midi);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65'));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '');
+    // The third wrong key on the same note: the lit key says its letter (no fingering in this score).
+    press(view, current, 63);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '65:F'));
+    // The status line still names the note only at the reveal rung (six).
+    expect(screen.queryByText(/Look for F/)).toBeNull();
+    press(view, current, 65);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', ''));
+  });
+
+  it('a correct key is green while it is held, then the next note waits dark', async () => {
+    const current = props({
+      intent: 'practice', practiceMode: 'free', requirement: null,
+      keyboardHintPolicy: 'after-wrong',
+    });
+    const view = render(<ExerciseRun {...current} />);
+    await screen.findByText('Play the first note to begin.');
+    press(view, current, 64);
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
+    act(() => { h.activeNotes = new Map([[65, { velocity: 1 }]]); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-correct', '65'));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '');
+    act(() => { h.activeNotes = new Map(); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-correct', ''));
+  });
+
+  it('the Silver check (no hints) draws no green, no lit key and no label, however many wrong keys', async () => {
+    const current = props({
+      intent: 'practice', practiceMode: 'free', requirement: null,
+      keyboardHintPolicy: 'never',
+    });
+    const view = render(<ExerciseRun {...current} />);
+    await screen.findByText('Play the first note to begin.');
+    act(() => { h.activeNotes = new Map([[64, { velocity: 1 }]]); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-correct', '');
+    act(() => { h.activeNotes = new Map(); view.rerender(<ExerciseRun {...current} />); });
+    for (const midi of [61, 62, 63, 66, 67, 68, 69]) press(view, current, midi);
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run__status')?.textContent).toMatch(/not expected/));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '');
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '');
+    expect(document.querySelector('.piano-exercise-run')).not.toHaveAttribute('data-hunting');
   });
 
   it('keeps the legacy always-visible keyboard target as the default', async () => {
