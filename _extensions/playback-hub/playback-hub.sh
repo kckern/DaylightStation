@@ -1603,8 +1603,13 @@ stop_playback() {
 # the POST /play `stop` action. Unlike stop_playback (which only kills
 # mpv + cleans up files), this ALSO disarms the slot and fires the
 # optional HA turn_off, ending the logical "play session" entirely.
+#
+# `light` (4th arg, restore|keep, default restore): `keep` leaves a light the
+# cast switched on as it is. A hand-back (`cmd disconnect`) passes keep: the
+# bulb's light is the speaker's power, and a phone cannot take back a speaker
+# that has none.
 end_session() {
-    local slot="$1" name="$2" mode="${3:-graceful}"
+    local slot="$1" name="$2" mode="${3:-graceful}" light="${4:-restore}"
     # Read before disarming: whether this session's play switched the light on.
     local lit
     lit=$(armed_field "$slot" lit_by_play)
@@ -1627,9 +1632,14 @@ end_session() {
         # already on when the cast came in is left alone. Skipped when
         # ha_turn_off_on_stop has just turned it off.
         if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
-            log "$name" "cast lit $ha_eid; firing switch.turn_off"
-            ha_call_service switch turn_off "$ha_eid" || true
-            logev "$name" cast.light_restored entity="$ha_eid"
+            if [[ "$light" == "keep" ]]; then
+                log "$name" "cast lit $ha_eid; handing back, leaving it on"
+                logev "$name" cast.light_kept entity="$ha_eid" reason=handback
+            else
+                log "$name" "cast lit $ha_eid; firing switch.turn_off"
+                ha_call_service switch turn_off "$ha_eid" || true
+                logev "$name" cast.light_restored entity="$ha_eid"
+            fi
         fi
     fi
 }
@@ -3533,7 +3543,8 @@ handle_cmd() {
                 # itself drops. That is right for the single-purpose headbands
                 # and wrong for a speaker we share, so releasing is explicit.
                 log "cmd" "disconnect target=$color slot=$slot"
-                end_session "$slot" "$tag"
+                # Keep the light: it powers the speaker the phone is taking back.
+                end_session "$slot" "$tag" graceful keep
                 # Drop the override too: a released device is not "still owed"
                 # an override, and leaving one armed would re-grab the speaker
                 # the moment it reconnects.

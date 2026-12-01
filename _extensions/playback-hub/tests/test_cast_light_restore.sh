@@ -102,6 +102,22 @@ assert_eq "1" "$(count turn_off)" "6: ha_turn_off_on_stop + lit turns off once, 
 assert_true 'grep -q "\"evt\":\"cast.light\".*\"before\":\"off\".*\"lit_by_play\":\"true\"" "$(slot_dir 5)/events.jsonl"' \
     "7: cast.light is logged with before and lit_by_play"
 
+# 9. a hand-back (disconnect) leaves a lit cast's light on, and disarms
+timeout() { shift; "$@"; }
+reset; LIGHT=off; CONNECTED=false
+play grey
+rm -f "$CALLS"; handle_cmd disconnect grey >/dev/null 2>&1
+assert_eq "0" "$(count turn_off)" "9: disconnect does not turn the light off"
+assert_eq "" "$(armed_field 5 queue)" "9: disconnect disarms the slot"
+assert_true 'grep -q "\"evt\":\"cast.light_kept\".*\"reason\":\"handback\"" "$(slot_dir 5)/events.jsonl"' \
+    "9: cast.light_kept is logged"
+
+# 10. stop still restores the light
+reset; LIGHT=off; CONNECTED=false
+play grey
+rm -f "$CALLS"; handle_cmd stop grey >/dev/null 2>&1
+assert_eq "1" "$(count turn_off)" "10: stop turns a lit cast's light off once"
+
 # 8. arm_slot defaults lit_by_play to false (scheduled fires, older callers)
 arm_slot 5 461309 "" "" "scheduled:x"
 assert_eq "false" "$(lit_field 5)" "8: arm_slot without the 6th arg writes false"
