@@ -55,10 +55,10 @@ const STATES = Object.keys(STATE_ACTIONS);
 
 const { values } = parseArgs({ options: {
   serve: { type: 'boolean', default: false }, port: { type: 'string', default: '3150' }, base: { type: 'string' },
-  out: { type: 'string' }, at: { type: 'string' }, state: { type: 'string', default: 'default' }, size: { type: 'string', default: '1920x1080' },
+  out: { type: 'string' }, at: { type: 'string' }, zoom: { type: 'string' }, state: { type: 'string', default: 'default' }, size: { type: 'string', default: '1920x1080' },
 } });
 const usage = (why) => {
-  process.stderr.write(`cf-review-render: ${why}\nusage: cf-review-render.mjs (--serve [--port 3150] | --base <url>) --out <png> [--state ${STATES.join('|')}] [--size 1920x1080] [--at <seconds>]\n`);
+  process.stderr.write(`cf-review-render: ${why}\nusage: cf-review-render.mjs (--serve [--port 3150] | --base <url>) --out <png> [--state ${STATES.join('|')}] [--size 1920x1080] [--at <seconds>] [--zoom <seconds>]\n`);
   process.exit(2);
 };
 if (!values.out) usage('--out is required');
@@ -163,6 +163,22 @@ try {
   const press = (key) => page.keyboard.press(key);
   if (values.at != null) await setPosition(Number(values.at)); // the fake player's film time, before the state acts
   await STATE_ACTIONS[values.state]({ page, press, setPosition });
+  // --zoom <seconds>: wheel-zoom the strip (at its middle) until its window is about that wide. The wheel zooms by
+  // 2 ** (dy * 0.002), once a frame, so each step asks for the factor still needed.
+  if (values.zoom != null) {
+    const target = Number(values.zoom);
+    const box = await page.locator('.cf-strip__track').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    // The strip's window: the part in hand's Start handle carries its lower bound, its End handle the upper.
+    const windowWidth = () => page.evaluate(() => Number(document.querySelector('[data-part="__focus"][data-edge="1"]').getAttribute('aria-valuemax')) - Number(document.querySelector('[data-part="__focus"][data-edge="0"]').getAttribute('aria-valuemin')));
+    for (let i = 0; i < 12; i += 1) {
+      const width = await windowWidth();
+      if (Math.abs(Math.log2(width / target)) < 0.15) break;
+      await page.mouse.wheel(0, Math.max(-1500, Math.min(1500, Math.round(Math.log2(target / width) / 0.002))));
+      await page.waitForTimeout(150);
+    }
+    process.stdout.write(`zoom: window ${await windowWidth()} s\n`);
+  }
   // No video exists here: hide the player's own config text and spinner so the picture reads as plain black.
   await page.addStyleTag({ content: '.cf-review__player > :not(.cf-review__unfiltered) { visibility: hidden !important; }' });
   await page.waitForTimeout(800);

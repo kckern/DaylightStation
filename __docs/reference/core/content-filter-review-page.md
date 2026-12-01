@@ -379,6 +379,18 @@ seeks the film there. While a handle has keyboard focus the station's `←` `→
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
 
+**Waveform** (`Waveform.jsx`, `reviewPeaks.js`): the audio under the strip's window, drawn in the band body (below the
+ruler and the band label row) as a mirrored `<canvas class="cf-strip__wave" data-wave="on">` in `--ds-text-mid`, over the bands
+and under the playhead and handles, `pointer-events: none` and out of the accessibility tree. The data is the review clips'
+peaks (`peaksUrl` on a clip in `GET /:rk/clips`; one byte per 5 ms, see Review clips): `usePeaks(from, to)` fetches the peaks
+of the clips that overlap the window as it reaches them, keeps them for the visit, and never asks again for a URL that
+failed. Bars are 1.5 px every 2 px of width, so a 1 s window is still a waveform, not blocks. While the wave shows the
+track carries `has-wave` and its bands take their family colour mixed toward the page background (the wave reads through
+them). **Where it is missing:** a stretch with no clip, a clip without peaks (the worker has not cut them, or the clip has
+no sound) or a failed fetch draws nothing, and a window with none at all renders no canvas, no class and no message: the
+strip is exactly the strip without waveform. Logs: `content-filter.review-peaks.loaded` `{ ratingKey, name, bins }` and
+`content-filter.review-peaks.load-failed` (warn) `{ ratingKey, name, error }`.
+
 **The editing loop (owner, 2026-11-30).** While an edge of the part in hand is dragged, the film loops
 from 1 s before that edge to 0.5 s past it (`previewStore.playSpan`, restarted at most every 0.5 s), so
 the cut is heard as it moves. When a change settles (a drag let go, I / O, a handle nudge, a moved part
@@ -637,7 +649,8 @@ clip's window the review player plays the clip, everywhere else the stream as be
   `out + 2 s` end to end, so a hand fix that moves a part a little needs no new clip.
 - **Asking** (`useReviewClips.js`): opening a film sends `POST /:rk/clips/want`, then reads
   `GET /:rk/clips` every 5 s while the worker is still cutting (`pending`), else every minute, and
-  hands the clips to the player (`previewStore.setClips`). The app also asks when a run settles (so
+  hands the clips to the player (`previewStore.setClips`) and to the strip's waveform (`reviewPeaks.setClips`). `pending` is true
+  only while clips are still to be cut: a batch of only peaks, or a re-check, leaves it false, so "preparing clips" stays off and the poll stays at a minute. The app also asks when a run settles (so
   a freshly refined film has its clips before anyone opens it) and when an audit lands for a film
   that has clips (moved rows). Nothing waits on a clip: with none, or before they exist, the stream
   plays.

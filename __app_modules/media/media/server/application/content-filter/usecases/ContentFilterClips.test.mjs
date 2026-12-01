@@ -145,6 +145,18 @@ describe('ContentFilterClips', () => {
       expect(await clips.want('42')).toEqual({ queued: false, windows: [] });
     });
 
+    it('is not pending while only peaks are queued: every clip is there, so "preparing clips" stays off', async () => {
+      const clips = make();
+      rows = [{ in: 100, out: 101 }];
+      await stored(clips);
+      clips.done('42', { owner: 'w' });
+      expect(await clips.want('42')).toEqual({ queued: true, windows: [] });
+      expect((await clips.list('42')).pending).toBe(false);
+      rows = [{ in: 100, out: 101 }, { in: 900, out: 901 }];
+      await clips.want('42');
+      expect((await clips.list('42')).pending).toBe(true);
+    });
+
     it('does not ask again for peaks the worker could not cut, until the recheck passes', async () => {
       const clips = make();
       await clips.want('42'); clips.claim('w');

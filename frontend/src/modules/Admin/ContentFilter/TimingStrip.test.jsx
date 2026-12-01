@@ -629,3 +629,26 @@ describe('the part in hand off the window', () => {
     expect(document.querySelector('.cf-strip__band:not(.is-neighbour)')).toBeNull();
   });
 });
+
+describe('the waveform on the strip (Task 13)', () => {
+  it('with no peaks, the strip has no canvas and no wave class', () => {
+    show();
+    expect(document.querySelector('.cf-strip canvas')).toBeNull();
+    expect(document.querySelector('.cf-strip__track.has-wave')).toBeNull();
+  });
+  it('with peaks over the window, the wave sits in the track and the track says so', async () => {
+    const { reviewPeaks } = await import('./reviewPeaks.js');
+    reviewPeaks.setClips('42', [{ name: 'a', start: 90, end: 112, url: '/c/a.mp4', peaksUrl: '/p/a' }]);
+    const peaks = btoa(String.fromCharCode(...Array.from({ length: 22 * 200 }, (_, i) => i % 200)));
+    const api = async () => ({ v: 1, start: 90, end: 112, rate: 200, peaks });
+    const { usePeaks } = await import('./reviewPeaks.js');
+    // The strip uses the default api (mocked above to answer {}); seed the cache through the hook's own api instead.
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => usePeaks(94, 108, { api }));
+    await waitFor(() => expect(reviewPeaks.loaded('/p/a')).toBeTruthy());
+    show();
+    expect(document.querySelector('.cf-strip__track canvas.cf-strip__wave[data-wave="on"]')).not.toBeNull();
+    expect(document.querySelector('.cf-strip__track.has-wave')).not.toBeNull();
+    reviewPeaks.setClips(null, []);
+  });
+});

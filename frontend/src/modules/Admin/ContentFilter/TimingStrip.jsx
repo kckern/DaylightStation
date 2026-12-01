@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Playhead } from './Playhead.jsx';
+import { Waveform } from './Waveform.jsx';
+import { usePeaks, overlaps } from './reviewPeaks.js';
 import { PendingMark } from './PendingMark.jsx';
 import { stripView } from './stripView.js';
 import { NUDGE_SEC, NUDGE_BIG_SEC } from './useReviewKeys.js';
@@ -125,6 +127,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   row = null, onPartMenu = null, onPick = null, applying = false, onDragging = () => {},
   activeEdge = 0, onActiveEdge = () => {}, apiRef = null, channel = null }) {
   const [win, setWin] = useState(() => windowFor(saved));
+  const segments = usePeaks(win[0], win[1]);
+  const waved = segments.some((x) => overlaps(x, win[0], win[1]));
   const [dragging, setDragging] = useState(null);
   // A pan of the ruler or a range being drawn on empty track ('pan' | 'range'), and that range.
   const [gesture, setGesture] = useState(null);
@@ -473,7 +477,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   return (
     <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${disabled && lockedText ? ' is-run-locked' : ''}${dragging ? ' is-dragging' : ''}${gesture === 'pan' ? ' is-panning' : gesture === 'range' ? ' is-selecting' : ''}${onPick ? ' is-pickable' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
       {disabled && lockedText ? <span className="cf-strip__locked" role="note">{lockedText}</span> : null}
-      <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here; drag to zoom to a range"
+      <div className={`cf-strip__track${waved ? ' has-wave' : ''}`} ref={track} onClick={seek} title="Click to move the film here; drag to zoom to a range"
         onPointerDown={grab} onPointerMove={trackMove} onPointerUp={trackUp} onPointerCancel={trackUp} onContextMenu={partMenu}>
         <div className="cf-strip__ruler" onDoubleClick={fit} title="Click to move the film here; drag to pan; double-click to fit the part">
           {ticks.map((t) => (
@@ -498,6 +502,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
             {row?.label ? <span className="cf-strip__bandlabel">{row.label}</span> : null}
           </span>
         ) : null}
+        <Waveform from={win[0]} to={win[1]} segments={segments} />
         <PendingMark from={win[0]} span={win[1] - win[0]} className="cf-strip__pending" />
         <Playhead from={win[0]} span={win[1] - win[0]} className="cf-strip__playhead" testId="playhead" />
         {/* Handles in time order, so Tab walks the strip left to right. */}

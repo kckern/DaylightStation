@@ -396,6 +396,15 @@
 .cf-timeline__lane[data-lane="film"] .cf-timeline__pending::before { content: ''; position: absolute; top: 0; left: -1px; width: 15px; height: 14px; background: var(--ds-text-high); clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .cf-timeline__lane[data-lane="film"] .cf-timeline__pending::after { top: 2px; left: 0; width: 11px; height: 10px; }
 .cf-timeline__lane[data-lane="film"] .cf-timeline__pending[data-clipped="true"]::before { display: none; }
+// The waveform (Task 13): in the band body (below the ruler and the band label row, above the 8 px floor), over the bands and under the
+// playhead and handles. The bands in it take their family colour mixed toward the page background, so the wave reads through them.
+.cf-strip__wave { position: absolute; left: 0; right: 0; top: calc(var(--cf-ruler-h) + var(--cf-label-row-h)); width: 100%; height: calc(100% - var(--cf-ruler-h) - var(--cf-label-row-h) - 8px); color: var(--ds-text-mid); pointer-events: none; }
+.cf-strip__track.has-wave .cf-strip__band { --band: var(--ds-accent); background-color: color-mix(in srgb, var(--band) 45%, var(--ds-background)); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour { --band: var(--ds-text-low); opacity: 1; }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour.is-audio { --band: var(--cf-fx-audio); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour.is-picture { --band: var(--cf-fx-picture); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour.is-skip { --band: var(--cf-fx-skip); }
+.cf-strip.is-disabled .cf-strip__track.has-wave .cf-strip__band, .cf-strip.is-saving .cf-strip__track.has-wave .cf-strip__band { --band: var(--ds-text-low); }
 .cf-strip__playhead { position: absolute; top: var(--cf-ruler-h); bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
 // The cap sits at the very top of the ruler (tick labels start 11 px down), so the line itself never crosses the ruler's text.
 .cf-strip__playhead::before { content: ''; position: absolute; top: calc(-1 * var(--cf-ruler-h)); left: -2.5px; width: 7px; height: 6px; border-radius: 0 0 3px 3px; background: var(--ds-warning); }

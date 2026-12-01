@@ -30,3 +30,15 @@ describe('useReviewClips', () => {
     expect(previewStore.clipsFor('42')).toEqual([]);
   });
 });
+
+describe('useReviewClips and the peaks', () => {
+  it('hands the clips to the peaks store on every load, and clears it on leave', async () => {
+    const { reviewPeaks } = await import('./reviewPeaks.js');
+    const clip = { name: 'a', start: 85, end: 116, url: '/c/a.mp4', peaksUrl: '/p/a' };
+    const api = vi.fn(async (path, _d, method) => (method === 'POST' ? { queued: false } : { clips: [clip], pending: false }));
+    const { unmount } = renderHook(() => useReviewClips('42', { api, pendingMs: 10, idleMs: 100000 }));
+    await waitFor(() => expect(reviewPeaks.clips()).toEqual([clip]));
+    unmount();
+    expect(reviewPeaks.clips()).toEqual([]);
+  });
+});
