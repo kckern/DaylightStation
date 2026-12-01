@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { draftAt, withWhat, checkDraft, toPart, handlingFor, categoriesFor, whatOfRow, previewCue, withHandEdits } from './handPart.js';
+import { draftAt, withWhat, checkDraft, toPart, handlingFor, categoriesFor, whatOfRow, previewCue, withHandEdits, provisionalRow } from './handPart.js';
+
+describe('provisionalRow: the row the next audit will list for a saved part', () => {
+  it('is the marked span, hand, approved, built by the player resolver', () => {
+    const part = { id: 'hand-a', source: 'household', kind: 'speech', category: 'language/profanity', label: 'damn', in: 50, out: 50.6, precision: 'ms', effect: 'mute', by: 'admin' };
+    expect(provisionalRow(part)).toMatchObject({ id: 'cue:hand-a', peekId: 'hand-a', hand: true, handFixed: true, acts: true, timing: 'refined', in: 50, out: 50.6,
+      core: [50, 50.6], members: ['hand-a'], effect: 'mute', modality: 'said', verdict: { verdict: 'approve' } });
+    expect(provisionalRow(null)).toBeNull();
+  });
+});
 
 describe('withHandEdits: the page holds its own adds and removes until the audit lists them', () => {
   const data = { rows: [{ id: 'cue:a' }, { id: 'cue:hand-old' }], total: 2 };

@@ -12,9 +12,6 @@ import { filmStage } from '../../../domain/content-filter/filmStage.mjs';
 import { createTitleQueue } from '../titleQueue.mjs';
 import { REVIEW_ROWS_VERSION } from '../../../domain/content-filter/reviewRowsVersion.mjs';
 import { HAND_SOURCE, isHouseholdFilm, handPartsOf, householdCertification } from '../../../domain/content-filter/householdFilm.mjs';
-// The provisional row of a part just added is built by the same resolver and row builder the audit uses.
-import { resolveEffectiveCues } from '../../../../browser/content-filter/contentFilter.js';
-import { reviewRows } from '../../../../cli/contentfilter/reviewRows.mjs';
 
 export class ReviewError extends Error {
   constructor(message, status, extra = {}) { super(message); this.name = 'ReviewError'; this.status = status; Object.assign(this, extra); }
@@ -185,8 +182,7 @@ export class ContentFilterReview {
 
   /**
    * Add a part by hand: `{ kind, category, label, in, out, effect }` (local seconds). It is saved
-   * reviewed (approved by `by`), and its provisional row is returned for the page to hold until the
-   * re-audit lands.
+   * reviewed (approved by `by`).
    */
   async addPart({ ratingKey, part, by }) {
     const p = part || {};
@@ -209,17 +205,10 @@ export class ContentFilterReview {
       const next = { ...override, contentId: override.contentId || `plex:${ratingKey}`, addCues: [...addCues, saved], review: { ...(override.review || {}), [rowId]: mark } };
       await this.#repo.saveOverride(ratingKey, next);
       this.#logger.info?.('content-filter.part.added', { ratingKey, partId: saved.id, kind: saved.kind, category: saved.category, effect: saved.effect, in: a, out: b, by: who });
-      return { part: saved, row: ContentFilterReview.#rowOf(saved, mark) };
+      // The page builds the part's row with the player's resolver (browser code, never loaded here:
+      // plain Node refuses its extensionless imports, and the backend would not start).
+      return { part: saved };
     });
-  }
-
-  /** The row the next audit will list for a new hand part, built as the audit builds it (resolver + reviewRows). */
-  static #rowOf(part, mark) {
-    const ov = { addCues: [part] };
-    const cues = resolveEffectiveCues({ edl: { cues: [] }, profile: {}, override: ov });
-    const row = reviewRows({ cues, source: [part], refined: { cues: [] }, override: ov }).find((r) => r.id === `cue:${part.id}`) || null;
-    if (!row) return null;
-    return { ...row, reviewed: { by: mark.by, at: mark.at }, verdict: { verdict: 'approve', by: mark.by, at: mark.at }, bleepLevel: null };
   }
 
   /** What a hand part is, its category and label (`PUT /:rk/parts/:id`). */

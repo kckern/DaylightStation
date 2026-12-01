@@ -32,12 +32,12 @@ describe('ContentFilterReview: adding a hand part', () => {
   it('writes an addCues entry in local seconds and marks it approved by who added it', async () => {
     const { review, state } = setup();
     const { part, row } = await review.addPart({ ratingKey: '9', part: word, by: 'parent' });
+    expect(row).toBeUndefined(); // the page builds the row (browser resolver; never loaded on the server)
     expect(part.id).toMatch(/^hand-[a-z0-9]+$/);
     expect(part).toMatchObject({ source: 'household', kind: 'speech', category: 'language/profanity', label: 'damn', in: 50, out: 50.6, precision: 'ms', effect: 'mute', by: 'parent', at: '2026-11-30' });
     expect(state.override.addCues).toEqual([part]);
     expect(state.override.sync).toEqual({ scale: 1, offsetSec: 10 });
     expect(state.override.review[`cue:${part.id}`]).toMatchObject({ by: 'parent', verdict: 'approve', span: [50, 50.6] });
-    expect(row).toMatchObject({ id: `cue:${part.id}`, peekId: part.id, hand: true, handFixed: true, acts: true, timing: 'refined', in: 50, out: 50.6, core: [50, 50.6], members: [part.id], effect: 'mute', modality: 'said', verdict: { verdict: 'approve' } });
   });
 
   it('refuses a part with no category, no label, or under 0.05 s, in plain words', async () => {
@@ -118,8 +118,8 @@ describe('ContentFilterReview: a film started from scratch', () => {
   it('with a reviewed part: machine-certified, ready to approve, and sign-off lives in the override', async () => {
     const state = household();
     const { review } = setup({ state });
-    const { row } = await review.addPart({ ratingKey: '9', part: word, by: 'parent' });
-    const audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: [{ ...row, verdict: undefined, reviewed: undefined }] };
+    const { part } = await review.addPart({ ratingKey: '9', part: word, by: 'parent' });
+    const audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: [{ id: `cue:${part.id}`, in: 50, out: 50.6, acts: true, members: [part.id], label: 'damn' }] };
     const t = setup({ state, audit });
     const r = await t.review.get({ ratingKey: '9' });
     expect(r.certification.level).toBe('machine');

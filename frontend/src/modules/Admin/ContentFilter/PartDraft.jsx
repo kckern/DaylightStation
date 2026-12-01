@@ -7,7 +7,7 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
 import { TimingStrip, MIN_GAP, spanText } from './TimingStrip.jsx';
 import { effectFamily } from './partVisuals.jsx';
 import { plays } from './reviewScope.js';
-import { PART_KINDS, WHAT_ORDER, categoriesFor, checkDraft, handlingFor, previewCue, toPart, withWhat } from './handPart.js';
+import { PART_KINDS, WHAT_ORDER, categoriesFor, checkDraft, handlingFor, previewCue, provisionalRow, toPart, withWhat } from './handPart.js';
 import { plainError, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
 
 /**
@@ -57,7 +57,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
     try {
       const res = await DaylightAPI(`${API}/${encodeURIComponent(ratingKey)}/parts`, body, 'POST');
       logger.info('content_filter.review.part_saved', { rk: ratingKey, partId: res?.part?.id ?? null, kind: body.kind, category: body.category, effect: body.effect, in: body.in, out: body.out });
-      onSaved(res?.row ?? null, res?.part ?? null);
+      onSaved(provisionalRow(res?.part), res?.part ?? null);
     } catch (err) {
       const said = plainError(err);
       logger.warn('content_filter.review.part_save_failed', { rk: ratingKey, error: said });

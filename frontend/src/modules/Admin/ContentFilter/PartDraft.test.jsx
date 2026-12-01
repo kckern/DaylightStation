@@ -40,11 +40,13 @@ describe('PartDraft (a part added by hand)', () => {
   });
 
   it('Save posts the part and hands back the row', async () => {
-    reply = { part: { id: 'hand-a' }, row: { id: 'cue:hand-a' } };
+    reply = { part: { id: 'hand-a', source: 'household', kind: 'speech', category: 'language/profanity', label: 'damn', in: 99.9, out: 100.5, precision: 'ms', effect: 'mute' } };
     const { onSaved } = show({ ...draftAt(100, 'word'), category: 'language/profanity' });
     fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'damn' } });
     fireEvent.click(screen.getByRole('button', { name: /^Save/ }));
-    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: 'cue:hand-a' }, { id: 'hand-a' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(onSaved.mock.calls[0][0]).toMatchObject({ id: 'cue:hand-a', hand: true, in: 99.9, out: 100.5 });
+    expect(onSaved.mock.calls[0][1]).toMatchObject({ id: 'hand-a' });
     expect(calls[0]).toEqual({ path: 'api/v1/content-filter/77/parts', method: 'POST',
       body: { kind: 'speech', category: 'language/profanity', label: 'damn', in: 99.9, out: 100.5, effect: 'mute', by: 'parent' } });
   });

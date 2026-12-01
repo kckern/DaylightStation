@@ -4,6 +4,8 @@
  * stores it as an `override.addCues` entry (ContentFilterReview.addPart).
  */
 import { effectChoices } from './RowEditor.jsx';
+import { resolveEffectiveCues } from '../../../../../__app_modules/media/media/browser/content-filter/contentFilter.js';
+import { reviewRows } from '../../../../../__app_modules/media/media/cli/contentfilter/reviewRows.mjs';
 
 /** The smallest part (the server's MIN_PART_SEC). */
 export const MIN_PART_SEC = 0.05;
@@ -107,6 +109,20 @@ export function withHandEdits(data, held = [], gone = []) {
   const rows = data.rows.filter((r) => !gone.includes(r.id));
   for (const h of held) if (!gone.includes(h.id) && !rows.some((r) => r.id === h.id)) rows.push(h);
   return { ...data, rows };
+}
+
+/**
+ * The row the next audit will list for a part just saved, built as the audit builds it (the player's
+ * resolver and reviewRows), approved by who added it. The page holds it until the re-audit lands.
+ */
+export function provisionalRow(part) {
+  if (!part?.id) return null;
+  const override = { addCues: [part] };
+  const cues = resolveEffectiveCues({ edl: { cues: [] }, profile: {}, override });
+  const row = reviewRows({ cues, source: [part], refined: { cues: [] }, override }).find((r) => r.id === `cue:${part.id}`);
+  if (!row) return null;
+  const by = part.by ?? null;
+  return { ...row, reviewed: { by, at: null }, verdict: { verdict: 'approve', by }, bleepLevel: null };
 }
 
 /** What a saved hand row is (its Details), from its channel and handling. */

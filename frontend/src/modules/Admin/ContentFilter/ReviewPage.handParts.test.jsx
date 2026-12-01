@@ -45,7 +45,7 @@ describe('review page: adding a part by hand', () => {
   });
 
   it('S saves; the saved row is listed and in hand before the re-audit lands', async () => {
-    reply = { part: { id: 'hand-a' }, row: { id: 'cue:hand-a', peekId: 'hand-a', members: ['hand-a'], hand: true, handFixed: true, kind: 'words', group: 'profanity', label: 'damn', modality: 'said', in: 99.9, out: 100.5, core: [99.9, 100.5], effect: 'mute', acts: true, timing: 'refined', unsure: [], card: null, verdict: { verdict: 'approve' }, reviewed: { by: 'admin' } } };
+    reply = { part: { id: 'hand-a', source: 'household', kind: 'speech', category: 'language/profanity', label: 'damn', in: 99.9, out: 100.5, precision: 'ms', effect: 'mute' } };
     show();
     press('/');
     fireEvent.click(screen.getByRole('button', { name: /^Part/ })); // a second open while one is out does nothing

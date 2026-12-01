@@ -412,7 +412,7 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     }));
     // Hand-added parts (ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md).
     // Each write re-audits the film through the middleware above, like a ruling.
-    //   POST   /:rk/parts { kind, category, label, in, out, effect, by } -> { part, row }
+    //   POST   /:rk/parts { kind, category, label, in, out, effect, by } -> { part }
     //   PUT    /:rk/parts/:id { kind?, category?, label? }              -> { part }
     //   DELETE /:rk/parts/:id                                           -> { removed }
     const HAND = /^hand-[a-z0-9]+$/;
