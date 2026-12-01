@@ -167,6 +167,14 @@ describe('ScreenPlaybackService.startedBy', () => {
     });
   });
 
+  it('a snapshot origin of kind unknown does not hide the browser\'s device origin for the same item', async () => {
+    // Legacy free text is what readOrigin reads as kind 'unknown'.
+    const snapshot = { currentItem: { contentId: 'plex:7' }, meta: { origin: 'kitchen button', updatedAt: at(1) } };
+    const browserPlayback = { get: (id) => (id === 'fleet:livingroom-tv' ? { deviceId: id, contentId: 'plex:7', origin: { kind: 'device', id: 'browser:dad' }, at: NOW } : null), list: () => [] };
+    const { service } = build({ snapshot, browserPlayback });
+    expect((await service.startedBy({ deviceId: 'livingroom-tv' })).startedBy).toEqual({ kind: 'device', id: 'browser:dad', name: "Dad's laptop" });
+  });
+
   it('a browser tab a routine started: its own state frame names the routine, before any ledger row exists', async () => {
     const browserPlayback = { get: (id) => (id === 'browser:k' ? { deviceId: 'browser:k', contentId: 'plex:5', origin: routine, at: NOW } : null), list: () => [{ deviceId: 'browser:k', contentId: 'plex:5', origin: routine, at: NOW }] };
     const { service } = build({ browserPlayback });

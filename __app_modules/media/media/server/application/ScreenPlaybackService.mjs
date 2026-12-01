@@ -194,7 +194,9 @@ export class ScreenPlaybackService {
     // Either origin counts only for the item it describes: an idle snapshot can
     // still hold the origin of an earlier cast.
     const browserOrigin = browser && browser.contentId === currentId ? readOrigin(browser.origin) : null;
-    const snapshotOwn = currentId && snapshot?.currentItem?.contentId === currentId ? readOrigin(snapshot?.meta?.origin) : null;
+    // An `unknown` snapshot origin says nothing, so it must not hide the browser's.
+    const snapshotRead = currentId && snapshot?.currentItem?.contentId === currentId ? readOrigin(snapshot?.meta?.origin) : null;
+    const snapshotOwn = snapshotRead && snapshotRead.kind !== 'unknown' ? snapshotRead : null;
     const snapshotOrigin = snapshotOwn ?? browserOrigin;
     if (snapshotOrigin && snapshotOrigin.kind !== 'unknown') {
       startedBy = snapshotOrigin;

@@ -514,10 +514,18 @@ play"; shape in `domain/playContext.mjs`):
 - `launchedFrom`: `{kind, id, name}`
 - `tags`: up to 8 lowercase slugs; `audience`: up to 8 household user ids
 
-Unknown values are dropped, and a context with nothing left is null. Only the
-first report of a playback session is stored (on the ledger row's `context`);
-later heartbeats' contexts are ignored. Absent means unknown and is never
-guessed.
+Limits: `entry.section` ≤ 32 chars, `entry.position` 0..999,
+`launchedFrom.kind` ≤ 24, `id` ≤ 96, `name` ≤ 64; `tags` and `audience` at
+most 8 (only the first 64 entries sent are read).
+
+Unknown values are dropped, and a context with nothing left is null. Send
+`context` on every report of a playback session: a row is also opened for a
+different item, after 15 quiet minutes and after a backend restart, and the
+ledger keeps the context on the report that opens the row (later heartbeats'
+are ignored). A row opened by the same item resuming on the same screen after
+the gap stores `initiation: "resumed"`, other fields as sent; after a backend
+restart that cannot be told and the client's `initiation` is kept. Absent
+means unknown and is never guessed.
 
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have

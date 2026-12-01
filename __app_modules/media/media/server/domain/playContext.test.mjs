@@ -99,6 +99,16 @@ describe('normalizePlayContext', () => {
       expect(normalizePlayContext({ audience: [eight[0], ...eight] }).audience).toEqual(eight);
     });
 
+    it('a 10,000-entry tags array still yields 8 tags', () => {
+      const many = Array.from({ length: 10_000 }, (_, i) => `t${i}`);
+      expect(normalizePlayContext({ tags: many }).tags).toEqual(many.slice(0, 8));
+    });
+
+    it('only the first 64 entries of tags and audience are considered', () => {
+      const junk = Array.from({ length: 64 }, () => 'NOT A TAG');
+      expect(normalizePlayContext({ tags: [...junk, 'late'], audience: [...junk, 'late'] })).toBeNull();
+    });
+
     it('audience: a 32-character id kept, 33 rejected', () => {
       const u32 = 'u'.repeat(32);
       expect(normalizePlayContext({ audience: [u32, 'u'.repeat(33)] }).audience).toEqual([u32]);

@@ -49,8 +49,9 @@ export class PlayLedgerRecorder {
 
   /**
    * A progress report from a screen.
-   * The first report of a playback session is the one stored: its `context` (how the
-   * play started, see ../domain/playContext.mjs) is kept, later heartbeats' are not.
+   * Clients send `context` (how the play started, see ../domain/playContext.mjs) on
+   * every report; the one on the report that opens a row is kept. A row opened by
+   * the same item resuming after the gap stores `initiation: 'resumed'`.
    * @param {{deviceId:string, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null, context?:Object|null}} report
    * @returns {Promise<{opened:boolean, written:boolean}>}
    */
@@ -63,15 +64,22 @@ export class PlayLedgerRecorder {
       this.#registry.close({ surfaceId: deviceId, at: atEpoch });
       return { opened: false, written: false };
     }
+    // The same item coming back on this screen after the resume gap is a resume,
+    // whatever the client called it. Checked before the reap below, which would
+    // forget the quiet session. After a backend restart the registry is empty, so
+    // such a resume cannot be told from a fresh start and keeps the client's word.
+    const prior = this.#registry.get(deviceId);
+    const resumed = Boolean(prior && prior.contentId === contentId
+      && prior.isStale({ now: atEpoch, ttlMs: this.#resumeGapMs }));
+    if (resumed) this.#registry.close({ surfaceId: deviceId, at: atEpoch });
     // Keep the registry bounded: sessions quiet past the resume gap are gone
     // (and the next report for them is a new start anyway).
     this.#registry.reapStale({ now: atEpoch, ttlMs: this.#resumeGapMs });
-    const live = this.#registry.get(deviceId);
-    if (live && live.contentId === contentId && live.isStale({ now: atEpoch, ttlMs: this.#resumeGapMs })) {
-      this.#registry.close({ surfaceId: deviceId, at: atEpoch });
-    }
     const { opened } = this.#registry.record({ surfaceId: deviceId, contentId, at: atEpoch });
     if (!opened) return { opened: false, written: false };
+    if (resumed && context && typeof context === 'object' && !Array.isArray(context)) {
+      context = { ...context, initiation: 'resumed' };
+    }
     if (!origin && this.#originHints) origin = this.#originHints.take(deviceId, atEpoch);
     try {
       await this.#store.append(buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata, origin, context }));

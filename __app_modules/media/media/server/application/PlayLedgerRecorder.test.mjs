@@ -63,6 +63,22 @@ describe('PlayLedgerRecorder', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].context).toEqual({ surface: 'piano', initiation: 'app' });
   });
+  it('the same item resumed on the same screen after the gap is stored as resumed, other fields kept', async () => {
+    const { recorder, rows } = build();
+    const context = { surface: 'media', initiation: 'picked', entry: { point: 'home', section: 'continue', position: 2 } };
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', context, ...at(0) });
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', context, ...at(40) });
+    expect(rows).toHaveLength(2);
+    expect(rows[0].context.initiation).toBe('picked');
+    expect(rows[1].context).toEqual({ ...context, initiation: 'resumed' });
+  });
+  it('a different item on the screen keeps the client\'s initiation', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', context: { surface: 'media', initiation: 'picked' }, ...at(0) });
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:2', context: { surface: 'media', initiation: 'picked' }, ...at(40) });
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:3', context: { surface: 'media', initiation: 'queue' }, ...at(41) });
+    expect(rows.map((r) => r.context.initiation)).toEqual(['picked', 'picked', 'queue']);
+  });
   it('a store failure is logged, never thrown into play/log', async () => {
     const { recorder, store } = build();
     store.append.mockRejectedValueOnce(new Error('disk'));
