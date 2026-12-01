@@ -643,70 +643,7 @@ describe('ContentCombobox (hook wiring)', () => {
   });
 
   // ── Opt-in Tab handling (Media: Tab cycles the destination chip) ──
-  it('onTabKey returning true keeps the search open: no close, no focus move', () => {
-    currentHook = makeHook({
-      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
-    });
-    const onClose = vi.fn();
-    const onTabKey = vi.fn(() => true);
-    renderCombobox({ onClose, onTabKey });
-
-    const input = screen.getByRole('textbox');
-    const tab = fireEvent.keyDown(input, { key: 'Tab' });
-    expect(tab).toBe(false); // preventDefault: focus stays in the input
-    expect(onTabKey).toHaveBeenLastCalledWith(1);
-    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
-    expect(onTabKey).toHaveBeenLastCalledWith(-1);
-    expect(currentHook.commit).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('with onTabKey, Esc with the list already closed lets go of the box: the next Tab is not consumed', () => {
-    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.DISPLAY } });
-    const onTabKey = vi.fn(() => true);
-    renderCombobox({ onTabKey });
-    const input = screen.getByRole('textbox');
-    input.focus();
-    expect(document.activeElement).toBe(input);
-    expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
-    expect(document.activeElement).not.toBe(input);
-    fireEvent.keyDown(document.activeElement, { key: 'Tab' });
-    expect(onTabKey).not.toHaveBeenCalled();
-  });
-
-  it('with onTabKey, the first Esc (list open) only closes the list; the box keeps focus', () => {
-    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' } });
-    renderCombobox({ onTabKey: vi.fn(() => true) });
-    const input = screen.getByRole('textbox');
-    input.focus();
-    fireEvent.keyDown(input, { key: 'Escape' });
-    expect(currentHook.commit).toHaveBeenCalledWith('escape', expect.any(Array));
-    expect(document.activeElement).toBe(input);
-  });
-
-  it('without onTabKey, Esc with the list closed leaves focus alone (non-Media callers unchanged)', () => {
-    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.DISPLAY } });
-    renderCombobox();
-    const input = screen.getByRole('textbox');
-    input.focus();
-    fireEvent.keyDown(input, { key: 'Escape' });
-    expect(document.activeElement).toBe(input);
-  });
-
-  it('onTabKey returning false falls through to the ordinary Tab close', () => {
-    currentHook = makeHook({
-      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
-    });
-    const onClose = vi.fn();
-    renderCombobox({ onClose, onTabKey: () => false });
-
-    const tab = fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' });
-    expect(tab).toBe(true);
-    expect(currentHook.commit).toHaveBeenCalledWith('tab', expect.any(Array));
-    expect(onClose).toHaveBeenCalledWith('tab');
-  });
-
-  it('without onTabKey, Tab closes as before and nothing extra renders', () => {
+  it('Tab closes the search and is never captured (focus moves on)', () => {
     currentHook = makeHook({
       state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
     });
@@ -714,54 +651,6 @@ describe('ContentCombobox (hook wiring)', () => {
     const tab = fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' });
     expect(tab).toBe(true);
     expect(currentHook.commit).toHaveBeenCalledWith('tab', expect.any(Array));
-    expect(screen.queryByTestId('combobox-input-accessory')).toBeNull();
-  });
-
-  it('renders inputAccessory inside the input, before the clear control', () => {
-    currentHook = makeHook({
-      state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' },
-    });
-    renderCombobox({ retainQueryOnClose: true, inputAccessory: <span data-testid="chip">chip</span> });
-
-    const accessory = screen.getByTestId('combobox-input-accessory');
-    const clear = screen.getByTestId('combobox-clear-search');
-    expect(accessory).toContainElement(screen.getByTestId('chip'));
-    // The clear control sits in its own fixed slot after the accessory, so the
-    // accessory never shifts when the loader and the clear control trade places.
-    const slot = screen.getByTestId('combobox-right-control');
-    expect(slot).toContainElement(clear);
-    expect(accessory.parentElement).toBe(slot.parentElement);
-    expect(accessory.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it('keeps the control slot beside an accessory even when no control is showing', () => {
-    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: '' } });
-    renderCombobox({ inputAccessory: <span data-testid="chip">chip</span> });
-    expect(screen.queryByTestId('combobox-clear-search')).toBeNull();
-    expect(screen.getByTestId('combobox-right-control')).toBeEmptyDOMElement();
-  });
-
-  it('a press on the accessory is inside the search: the list stays open (no outside commit)', async () => {
-    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: 'abc' } });
-    renderCombobox({ retainQueryOnClose: true, inputAccessory: <button type="button" data-testid="chip">chip</button> });
-    fireEvent.mouseDown(screen.getByTestId('chip'));
-    fireEvent.touchStart(screen.getByTestId('chip'));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(currentHook.commit).not.toHaveBeenCalledWith('outside', expect.anything());
-    expect(currentHook.commit).not.toHaveBeenCalledWith('outside');
-    // Control: a press elsewhere on the page is still an outside close.
-    fireEvent.mouseDown(document.body);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(currentHook.commit.mock.calls.some(([kind]) => kind === 'outside')).toBe(true);
-  });
-
-  it('the accessory section lets a click on its empty part reach the input (only its controls take one)', () => {
-    currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: '' } });
-    renderCombobox({ retainQueryOnClose: true, inputAccessory: <span data-testid="chip">chip</span> });
-    // Mantine carries rightSectionPointerEvents as a CSS variable on the wrapper.
-    const wrapper = screen.getByRole('textbox').closest('.mantine-Input-wrapper, [class*="Input-wrapper"]');
-    expect(wrapper).not.toBeNull();
-    expect(wrapper.style.getPropertyValue('--input-right-section-pointer-events')).toBe('none');
   });
 
   it('Blur (outside close) routes through commit(\'outside\') — no junk-commit of typed text', () => {

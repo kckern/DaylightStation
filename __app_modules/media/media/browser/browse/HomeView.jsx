@@ -326,6 +326,8 @@ export function HomeView() {
         onPicture={() => run('open', item, { entry, via: 'tile' })}
         pictureLabel={`Open ${title}`}
         onPlay={() => run('playNow', item, { entry, entryPoint })}
+        onPlayOn={(targetIds) => run('playNow', item, { entry, entryPoint, targetIds })}
+        playAsks={destinationFor(item).source === 'ask'}
         playLabel={playLabelFor(item, title)}
         playElsewhere={destinationFor(item).targetIds.length > 0}
         onVerb={kind => (kind === 'continue' && cont ? run('playNow', cont, { entryPoint }) : run(kind, item, { entry, entryPoint }))}
@@ -400,6 +402,8 @@ export function HomeView() {
                 onPicture={() => run('open', item, { entry, via: 'tile' })}
                 pictureLabel={`Open ${title}`}
                 onPlay={() => run('playNow', item, { entry, entryPoint })}
+                onPlayOn={(targetIds) => run('playNow', item, { entry, entryPoint, targetIds })}
+                playAsks={destinationFor(item).source === 'ask'}
                 playLabel={playLabelFor(item, title)}
                 playElsewhere={destinationFor(item).targetIds.length > 0}
                 onVerb={kind => run(kind, item, { entry, entryPoint })}

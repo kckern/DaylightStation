@@ -1,8 +1,8 @@
 // frontend/src/modules/Media/browse/BrowseView.jsx
 // Hierarchical catalog browse over the List API. Containers drill (whole row
 // navigates); a playable row OPENS its detail page (a look) and plays only
-// from its own trailing ▶, which names where it plays ("▶ Office Screen" —
-// habits/playDestination.js). List-API
+// from its own trailing ▶ icon, named for where it plays ("Play <title> on
+// Office Screen" — habits/playDestination.js); the header says where once. List-API
 // containers are addressed by id, not accumulated path, so the breadcrumb is
 // Home / [Back] / current label — never a raw id.
 //
@@ -44,6 +44,7 @@ import { StateMessage } from '@/lib/ui/states.jsx';
 import { ResultRow } from "../../../../../__capabilities/content-catalog/browser/result-row.mjs";
 import { useRowExtras } from "../search/useRowLabels.js";
 import { ItemDestinationPicker } from "../actions/ItemDestinationPicker.jsx";
+import { PlayChoice } from "../search/PlayChoice.jsx";
 import { sourceIconFor, dedupeSourceRows } from "./sourceIcons.jsx";
 import { sourceRootPresentation } from "../search/resultPresentation.js";
 import { useDismissLayer } from "@/lib/ui/dismiss/useDismissLayer.js";
@@ -169,8 +170,16 @@ export function BrowseView({
   // Addendum items 5–7: the ⋯ entries (one table), "On <screen>" and the
   // pressed ▶'s own spinner come from the same row labels search uses.
   const { rowExtrasFor, screenFor } = useRowExtras();
-  // A row's ▶ and its ⋯ Play say where they play, the same words as search.
-  const rowLabelsFor = (row) => {
+  // A row's ▶ is an icon named for where it plays (the header states the
+  // destination once); a right-click or long press on it opens the
+  // destination list for that one play (search/PlayChoice.jsx).
+  const playRowOn = (row, from, targetIds) => {
+    const id = row.id;
+    const rowIsContainer = row.itemType === 'container';
+    if (rowIsContainer) playContainerAsQueue(id, row, { ...from, targetIds });
+    else dispatchLeafVerb('playNow', id, row, { ...from, targetIds });
+  };
+  const rowLabelsFor = (row, from) => {
     const shared = rowExtrasFor(row);
     const { short, sentence } = labelsFor(row);
     const where = destinationFor(row);
@@ -178,7 +187,15 @@ export function BrowseView({
     return {
       playElsewhere: elsewhere,
       play: short,
+      playIconOnly: true,
       playTitle: row.title ? sentence.replace(/^Play/, `Play ${row.title}`) : sentence,
+      wrapPlay: (button) => (
+        <PlayChoice item={row} asks={where.source === 'ask'} enabled={!shared?.playBusy}
+          onPlayOn={(targetIds) => playRowOn(row, from, targetIds)}
+          onChooseSeveral={() => setOneShot({ kind: 'playOn', item: row, ...from })}>
+          {button}
+        </PlayChoice>
+      ),
       playNow: where.source === 'ask' ? null : sentence,
       playHere: elsewhere ? 'Play here' : null,
       queueWhere: elsewhere ? short : null,
@@ -362,7 +379,7 @@ export function BrowseView({
                     const route = rowIsContainer ? playContainerAsQueue(id, row, from) : dispatchLeafVerb('playNow', id, row, from);
                     if (route === 'ask') setOneShot({ kind: 'playOn', item: { ...row, id }, ...from });
                   }}
-                  rowLabels={isSourceRow ? null : rowLabelsFor({ ...row, id })}
+                  rowLabels={isSourceRow ? null : rowLabelsFor({ ...row, id }, from)}
                   extraActions={extraActions}
                   onMenuOpenChange={setRowMenuOpen}
                   onAction={action => {

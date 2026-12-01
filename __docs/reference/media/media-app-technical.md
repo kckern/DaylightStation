@@ -57,7 +57,16 @@ never on a random part (`play.shuffle.ignored_ordered_work`).
 #### `GET /api/v1/queue/:source/*`
 Resolves a container ID to an ordered list of `PlayableItem`s.
 
-**Query:** `shuffle` (bool), `limit` (int), `skip` (int).
+**Query:** `shuffle` (bool), `limit` (int), `skip` (int), `start` (content id).
+
+`start=<contentId>` begins the queue at that item: in order, the order is kept
+and `startIndex` points at it (the same field an ordered work, a book, answers
+with); with `shuffle`, it is placed first and the rest follow shuffled
+(`startIndex` 0). A book is never reordered; only its start moves. An id not in
+the queue is ignored (log `queue.start.unknown`). Known limit: a station-sequence
+playlist (pinned head, station IDs between songs; `__docs/reference/player/surround/sequences.md`)
+is ordered before `start` is applied, so a shuffled `start` goes first, ahead
+of the pinned head, rather than after it.
 
 **Response (200):**
 ```json
@@ -407,9 +416,27 @@ with `type: speaker` has no screen, socket or power to wake: WakeAndLoad hands
 its load to `HubSpeakerLoad` (`__backend/src/3_applications/devices/services/`),
 which sends it as the hub's play command (`SendHubCommand`, the use case behind
 `POST /api/v1/playback-hub/command` `{action:'play', target:<colour>, contentId,
-volume?}`). It is built even when no hub is configured, so a speaker never
+volume?, shuffle?, start?}`). It is built even when no hub is configured, so a speaker never
 falls back to the screen path.
 
+- **Shuffle and start.** A `shuffle` item action, or `shuffle=1` on the load
+  query, adds `shuffle: true` to the command; `start=<content id>` adds
+  `start`. `SendHubCommand` destructures its input, so today it takes both
+  without complaint and does not pass them on: the hub path (PlayCommand, the
+  hub adapter) gains optional `shuffle` and `start` in a separate change
+  (BULBCAST task B9). Until then the container plays from its start, in order.
+- **A move onto a speaker** (an `adopt` dispatch with the session snapshot) is
+  a hub play of the session's queue: the current item's container
+  (its `containerContentId`, stamped when a whole container was played; never
+  `launchedFrom`, which songs added one by one from a page also carry) as
+  `contentId`, the current item as `start`, and
+  `shuffle` when `config.shuffle` is on. It is gated on the hub honouring
+  `start` (`sendHubCommand.supports?.start === true`, exposed with BULBCAST
+  B9); until then it is refused as `no-handoff`. With support, it is refused
+  as `handoff-unsupported` unless every queue item carries the current item's
+  container and there is more than one item (a search-built queue, a mixed
+  queue and a single song launched from an album page all refuse), or when
+  the container is not a Plex rating key.
 - **What it plays.** The item action's `item.contentId` (Play Now, Shuffle),
   else `play`, `queue`, `contentId` or `plex`. The hub resolves a queue under
   its Plex queue base, so only a Plex rating key (`plex:<n>` or `<n>`) can play
@@ -423,7 +450,7 @@ falls back to the screen path.
   Media app's 60 s rule on the speaker's own state decides.
 - **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
   <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
-  add, Play Next or Play First), `no-handoff`, `nothing-to-play`,
+  add, Play Next or Play First), `handoff-unsupported`, `nothing-to-play`,
   `invalid-request`, `unknown_target` (a colour the hub config lacks), and
   every hub skip reason other than `unreachable` (`unknown_target`,
   `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
@@ -3157,9 +3184,10 @@ dot-delimited namespaces. Every event SHOULD include `clientId`,
 | `media-app.mounted` | info | App mounts. | `clientId`, `displayName`, `viewport{width,height}`, `orientation`, `devicePixelRatio` |
 | `media-app.unmounted` | info | App unmounts. | — |
 | `item.opened` | info | A tap opened a playable item's detail page (a look — nothing played). | `contentId`, `via` (`tap`, `tile`, `open`, `played-earlier`) |
-| `search.destination-cycled` | info | Tab, Shift+Tab or a click moved the search box's destination chip. | `from`, `to`, `via` (`tab`\|`click`) |
-| `dest.list-opened` | info | The destination chip's ▾ list opened (▾, Alt+↓ or ↓ on the chip). Opening contacts nothing. | `current` (row id or null), `screens` |
-| `dest.list-picked` | info | A destination was picked from that list (sticky, like a cycle step). | `from`, `to` (`local` = This device), `rank` |
+| `dest.list-opened` | info | The destination list opened: the header's "Plays on" control (a press, ↓, or Alt+↓ in the search box), a Play control's ▾, or a right-click / long press on a ▶ or tile disc. Opening contacts nothing. | `current` (row id, `local`, or null when ▶ asks), `screens`, `via` (`header`\|`play-control`\|`row`\|`tile`), `oneOff` |
+| `dest.list-picked` | info | A destination was picked from that list, once per change: the header's sticky choice (`oneOff: false`) or one play somewhere else (`oneOff: true`). Replaced `search.destination-cycled` (2026-12-01). | `from`, `to` (`local` = This device), `via`, `rank`, `oneOff`, `contentId` |
+| `aim.app-screen-released` | info | A destination restored from storage named another app's screen (`play_reading.app_screens`) and was let go. | `targetIds`, `kept` |
+| `browse.shuffle-toggled` | info | A container page's Shuffle switch was turned on or off (remembered per container in this browser). | `contentId`, `on` |
 | `search.returned` | info | Back or Esc from a search-opened info view restored the search. | `contentId`, `surface` (`dock`\|`sheet`) |
 | `play.prepared` | info | The look-time prepare answered (never started anything). | `contentId`, `targetIds`, `ms` |
 | `play.prepare-unavailable` | warn | The server has no prepare route; logged once. | — |

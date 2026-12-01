@@ -223,11 +223,87 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(gateway.calls).toHaveLength(0);
   });
 
-  it('a hand-off (adopt snapshot) to a speaker is refused without calling the hub', async () => {
-    const { svc, gateway } = makeService();
-    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: { currentItem: { contentId: 'plex:1' } } });
-    expect(gateway.calls).toHaveLength(0);
+  // A stand-in use case that honours `start` (BULBCAST B9 exposes `supports`).
+  const startReady = (execute) => ({ execute, supports: { shuffle: true, start: true } });
+  const fromAlbum = (contentId, container = 'plex:461309') => ({ contentId, containerContentId: container });
+
+  it('a move of a whole-playlist session plays the container from its current item, shuffled when the session was', async () => {
+    const execute = vi.fn(async () => ({ applied: ['grey'], skipped: [] }));
+    const { svc } = makeService({ sendHubCommand: startReady(execute) });
+    const snapshot = {
+      state: 'playing',
+      currentItem: fromAlbum('plex:2002'),
+      queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:2002'), fromAlbum('plex:2003')], currentIndex: 1 },
+      config: { shuffle: true },
+    };
+    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'play', target: 'grey', contentId: 'plex:461309', start: 'plex:2002', shuffle: true,
+    }));
+    expect(result).toMatchObject({ ok: true, hubAck: 'applied' });
+  });
+
+  it('until the hub honours start, a move is refused as no-handoff (it would play from track 1)', async () => {
+    const execute = vi.fn();
+    const { svc } = makeService({ sendHubCommand: { execute } });
+    const snapshot = { currentItem: fromAlbum('plex:2002'), queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:2002')] } };
+    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
+    expect(execute).not.toHaveBeenCalled();
     expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-handoff' });
+    expect(result.error).toMatch(/can't take over a session/);
+  });
+
+  const refusedMove = async (snapshot) => {
+    const execute = vi.fn();
+    const { svc } = makeService({ sendHubCommand: startReady(execute) });
+    const result = await play(svc, {}, { dispatchId: 'd-4', adoptSnapshot: snapshot });
+    expect(execute).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'handoff-unsupported' });
+    expect(result.error).toMatch(/album or playlist from Plex/);
+  };
+
+  it('a session built from search (current item with no container, a later item from an album) is refused', async () => {
+    await refusedMove({ currentItem: { contentId: 'plex:9' }, queue: { items: [{ contentId: 'plex:9' }, fromAlbum('plex:2001')] } });
+  });
+
+  it('a mixed queue is refused', async () => {
+    await refusedMove({
+      currentItem: fromAlbum('plex:2001'),
+      queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:3001', 'plex:777')] },
+    });
+  });
+
+  it('a single song started from an album page is refused (moving it would play the whole album)', async () => {
+    const song = { contentId: 'plex:2002', playContext: { launchedFrom: { kind: 'album', id: 'plex:461309' } } };
+    await refusedMove({ currentItem: song, queue: { items: [song] } });
+  });
+
+  it('songs added one at a time from an album page are refused (they carry launchedFrom, not a played container)', async () => {
+    const song = (id) => ({ contentId: id, playContext: { launchedFrom: { kind: 'album', id: 'plex:461309' } } });
+    await refusedMove({ currentItem: song('plex:2002'), queue: { items: [song('plex:2002'), song('plex:2003')] } });
+  });
+
+  it('a session that is not from a Plex container is refused in plain words', async () => {
+    const file = { contentId: 'files:a.mp3', containerContentId: 'files:folder' };
+    await refusedMove({ currentItem: file, queue: { items: [file, { ...file, contentId: 'files:b.mp3' }] } });
+  });
+
+  it('a shuffle item action and a start reach the hub command; SendHubCommand takes them without complaint', async () => {
+    const execute = vi.fn(async () => ({ applied: ['grey'], skipped: [] }));
+    const { svc } = makeService({ sendHubCommand: { execute } });
+    const itemAction = JSON.stringify({ kind: 'shuffle', operationId: 'op-9', tappedAt: 1, item: { contentId: 'plex:461309' } });
+    await play(svc, { play: 'plex:461309', itemAction, start: 'plex:2002' });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ contentId: 'plex:461309', shuffle: true, start: 'plex:2002' }));
+    execute.mockClear();
+    await play(svc, { play: 'plex:461309', shuffle: '1' });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ shuffle: true }));
+    execute.mockClear();
+    await play(svc, { play: 'plex:461309' });
+    expect(execute.mock.calls[0][0]).not.toHaveProperty('shuffle');
+    // The real use case destructures its input: the extra fields do not break a play.
+    const { svc: real, gateway } = makeService();
+    expect(await play(real, { play: 'plex:461309', shuffle: '1', start: 'plex:2002' })).toMatchObject({ ok: true });
+    expect(gateway.calls).toHaveLength(1);
   });
 
   it('an undone tap is not sent to the hub', async () => {

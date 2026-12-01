@@ -186,11 +186,33 @@ export function createQueueRouter(config) {
 
     const finalId = outcome.finalId;
     const audioConfig = outcome.audio;
+    // `start=<contentId>`: begin at that item. In order, the queue keeps its
+    // order and `startIndex` points at it (as a book's does); shuffled, it is
+    // placed first and the rest follow shuffled. An ordered work (a book,
+    // which always names its own start) is never reordered: only its start
+    // moves. An id not in the queue is ignored. A move onto a speaker plays
+    // the session's queue this way.
+    // Known limit: a station sequence is ordered before this, so a shuffled
+    // start goes ahead of its pinned head.
+    const start = typeof req.query.start === 'string' && req.query.start.trim() ? req.query.start.trim() : null;
+    let startItems = outcome.items;
+    let startId = outcome.startId ?? null;
+    if (start) {
+      const at = startItems.findIndex((item) => item?.id === start || (item?.localId != null && `${item.source}:${item.localId}` === start));
+      if (at >= 0) {
+        const found = startItems[at];
+        const orderedWork = Boolean(outcome.startId);
+        if (shuffle && !orderedWork) startItems = [found, ...startItems.slice(0, at), ...startItems.slice(at + 1)];
+        startId = found.id;
+      } else {
+        logger.info?.('queue.start.unknown', { compoundId, start });
+      }
+    }
     const { items, totalDuration, startIndex } = queuePresentationService.prepare({
       containerId: finalId,
-      items: outcome.items,
+      items: startItems,
       limit,
-      ...(outcome.startId && { startId: outcome.startId }),
+      ...(startId && { startId }),
       ...(profile && { profile }),
     });
 

@@ -55,12 +55,12 @@ describe('StartFreshDialog', () => {
     expect(within(dialog).getByRole('checkbox', { name: /Aim: Office TV/ })).toBeChecked();
   });
 
-  it('a sticky This device is an aim too: listed, and cleared on confirm', () => {
+  it('already on This device (where a new browser starts): nothing to clear', () => {
     aim = { targetIds: [], here: true };
     renderDialog(controller());
-    expect(screen.getByRole('checkbox', { name: /Aim: This device/ })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: /Aim:/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Start fresh', exact: true }));
-    expect(clearTargets).toHaveBeenCalledTimes(1);
+    expect(clearTargets).not.toHaveBeenCalled();
   });
 
   it('nothing aimed and not here: no aim row, nothing to clear', () => {

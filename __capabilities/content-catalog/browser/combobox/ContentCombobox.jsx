@@ -145,33 +145,7 @@ class PickerScrollAnchor extends Component {
  *   nothing renders.
  * @param {boolean} [props.destinationInteractionActive] - keeps this editing
  *   session open for the desktop media destination picker's explicit lifetime
- * @param {React.ReactNode} [props.inputAccessory] - rendered inside the input's
- *   right side, before the loader/clear control (Media: the destination chip).
- *   Omit and the input is unchanged.
- * @param {(dir: 1|-1) => boolean} [props.onTabKey] - asked on Tab (1) /
- *   Shift+Tab (-1) while the INPUT itself has focus; return true when handled
- *   and the key is consumed (no focus move, the search stays open). Omit, or
- *   return false, and Tab closes the search as it always has.
  */
-// Room for the loader / clear control beside an input accessory.
-const RIGHT_CONTROL_WIDTH = 36;
-
-/** Width of the element given the returned ref, kept current while `active`. */
-function useMeasuredWidth(active) {
-  const [node, setNode] = useState(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    if (!active || !node) return undefined;
-    const measure = () => setWidth(Math.ceil(node.getBoundingClientRect().width));
-    measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [active, node]);
-  return [setNode, width];
-}
-
 // Media shows the source in sentence case ("Plex"), never shouting capitals.
 function sentenceCase(value) {
   const text = String(value ?? '').trim();
@@ -208,8 +182,6 @@ export function ContentCombobox({
   retainQueryOnEscape = false,
   retainPlayableSelection = false,
   retainQueryOnClose = false,
-  inputAccessory = null,
-  onTabKey = null,
   // Smart long lists (Media): show the first `collapseAt` results, then one
   // "Show all N" row; null shows every result (admin pickers).
   collapseAt = null,
@@ -296,9 +268,6 @@ export function ContentCombobox({
   };
   const normalizedValue = normalizeValue(value);
 
-  // An input accessory (Media's destination chip) sits inside the input's
-  // right side; the input's text stops short of it, so its width is measured.
-  const [accessoryRef, accessoryWidth] = useMeasuredWidth(!!inputAccessory);
   const localInputRef = useRef(null);
   const inputRef = suppliedInputRef || localInputRef;
   // More-actions menus have their own portal. Mark their pointer boundary
@@ -557,23 +526,7 @@ export function ContentCombobox({
       commitClose('escape');
       return;
     }
-    if (e.key === 'Escape' && onTabKey && e.target === e.currentTarget) {
-      // Opt-in Tab (Media) keeps Tab in the box, so leaving it is Esc: the
-      // first closes the list (above), a second with the list already closed
-      // lets go of the box so the next Tab moves focus on as usual.
-      e.preventDefault();
-      log.debug('key.escape.leave_box', {});
-      e.currentTarget.blur();
-      return;
-    }
     if (e.key === 'Tab') {
-      // Opt-in (Media): Tab in the box cycles the destination instead of
-      // leaving. Only keys aimed at the input itself, never a bubbled one.
-      if (onTabKey && e.target === e.currentTarget && !e.altKey && !e.ctrlKey && !e.metaKey
-        && onTabKey(e.shiftKey ? -1 : 1) === true) {
-        e.preventDefault();
-        return;
-      }
       commitClose('tab'); // no preventDefault — focus moves naturally
     }
   };
@@ -833,6 +786,8 @@ export function ContentCombobox({
               playLabel={resultRowLabels?.(item)?.play ?? null}
               playTitle={resultRowLabels?.(item)?.playTitle ?? null}
               playElsewhere={!!resultRowLabels?.(item)?.playElsewhere}
+              playIconOnly={!!resultRowLabels?.(item)?.playIconOnly}
+              wrapPlay={resultRowLabels?.(item)?.wrapPlay ?? null}
               playOnLabel={resultRowLabels?.(item)?.playOn ?? null}
               playNowLabel={resultRowLabels?.(item)?.playNow ?? null}
               playHereLabel={resultRowLabels?.(item)?.playHere ?? null}
@@ -945,31 +900,7 @@ export function ContentCombobox({
           aria-label={placeholder}
           autoFocus={!!renderValue}
           leftSection={<IconSearch size={16} />}
-          {...(inputAccessory ? {
-            rightSectionWidth: accessoryWidth + RIGHT_CONTROL_WIDTH,
-            // The section is wider than what is in it (room is kept for the
-            // loader / clear control): only its controls take a click, the
-            // rest of it falls through to the input (ContentCombobox.scss).
-            rightSectionPointerEvents: 'none',
-          } : {})}
-          rightSection={inputAccessory ? (
-            <span className="content-combobox-right-section">
-              {/* The accessory sits beside the input, not in it, so Mantine's
-                  document-level click-outside would read a press on it as
-                  leaving the box and close the list. A press here is inside
-                  the search: keep the words, the list and the focus. */}
-              <span
-                ref={accessoryRef}
-                className="content-combobox-input-accessory"
-                data-testid="combobox-input-accessory"
-                onMouseDown={(e) => e.stopPropagation()}
-                onTouchStart={(e) => e.stopPropagation()}
-              >{inputAccessory}</span>
-              {/* One fixed slot for the loader / clear control, so the
-                  accessory never shifts when one replaces the other. */}
-              <span className="content-combobox-right-control" data-testid="combobox-right-control">{rightControl}</span>
-            </span>
-          ) : rightControl}
+          rightSection={rightControl}
         />
       </Combobox.Target>
       {search === null && !renderValue && resolvedTitle && (

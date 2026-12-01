@@ -1,9 +1,12 @@
 // frontend/src/modules/Media/search/useRowLabels.js
 // What a result row calls its inline verbs (FIND.8b) — shared by both search
 // surfaces and Browse:
-//   - every playable row has ONE ▶ that names where it plays: "Office Screen"
-//     (aimed or learned), or "Play" when it plays here (habits/playDestination.js);
-//   - a collection under way says "Continue S2E7" instead;
+//   - every playable row has ONE ▶, an icon (the cast mark when it plays on a
+//     screen) named for screen readers "Play <title> on Office Screen" /
+//     "Play <title> here" (habits/playDestination.js). The destination is
+//     stated once, by the header; rows do not repeat it (owner 2026-12-01);
+//   - a collection under way says "Continue S2E7" instead (in words: what,
+//     not where);
 //   - a camera or single photo's destination verb is "Show on…";
 //   - the ⋯ menu's Play Now says the same place, and offers "Play here" when
 //     the ▶ goes elsewhere.
@@ -88,6 +91,11 @@ export function useRowLabels() {
       playNow: where.source === 'ask' ? null : sentence,
       playHere: elsewhere ? 'Play here' : null,
       playElsewhere: elsewhere,
+      playIconOnly: true,
+      // The ▶ offers the destination list on a right-click or hold (the
+      // surface wraps it, search/PlayChoice.jsx), Continue rows included.
+      playChoice: true,
+      playAsks: where.source === 'ask',
       queueWhere: elsewhere ? short : null,
       subtitle,
       ...extras,
@@ -97,7 +105,7 @@ export function useRowLabels() {
       // "Continue S2E7 on Office Screen", "Play Bluey here".
       const cont = continueFor(item)?.label ?? null;
       const where = elsewhere ? ` on ${short}` : ' here';
-      return { ...named, play: cont ?? short, playTitle: cont ? `${cont}${where}` : title };
+      return { ...named, play: cont ?? short, playIconOnly: !cont, playTitle: cont ? `${cont}${where}` : title };
     }
     return { ...named, play: short };
   }, [continueFor, startingOnFor, rowExtrasFor, destinationFor, labelsFor]);
