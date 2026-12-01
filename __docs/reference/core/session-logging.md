@@ -75,6 +75,16 @@ POST /api/v1/client-log
 Reading them: `context.source:android AND _msg:"ui.tap"`, or
 `context.source:android | stats by ("data.control") count()` for the most-pressed controls.
 
+**The playback hub ships here too**, as `source: "playback-hub"` with
+`X-Daylight-Device: playback-hub`. Every hub event (`logev`, alerts, `web.py` remote
+commands) is spooled on the hub and sent by `telemetry_ship.py` every 5 s as
+`playback-hub.<evt>` with `context.app: playback-hub` and `context.component:
+slot-<N>` (plus `context.slot`, `color`, `label`); `playback-hub.window` summarizes
+every slot once a minute. `playback-hub` is one of the client kinds ingestion keeps
+as `context.source` (`CLIENT_SOURCES` in `FrontendLogIngestion.mjs`). Spool, cap and
+event names: `_extensions/playback-hub/README.md` (Observability). Reading them:
+`context.source:playback-hub AND _time:1h | stats by (_msg) count()`.
+
 ### 3. Backend: Ingestion
 
 `__backend/src/1_adapters/logging/FrontendLogIngestion.mjs` processes incoming events:

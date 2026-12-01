@@ -509,7 +509,7 @@ If the hostname is unreachable (off-network), go in over SSH instead:
 
 | Key | Meaning |
 |-----|---------|
-| `context.source` | `backend` \| `frontend` \| `cron` \| `webhook` |
+| `context.source` | `backend` \| `frontend` \| `cron` \| `webhook`; HTTP clients: `android` \| `piano-bridge` \| `satellite` \| `playback-hub` |
 | `context.app` | Subsystem — `piano`, `fitness`, `api`, … |
 | `context.module` / `context.component` | Finer unit within the app |
 | `context.deviceId` | Frontend only: which screen (`?device=` on the kiosk URL) |
@@ -532,6 +532,7 @@ it is `ops:docs/_wip/audits/2026-11-28-log-quality-audit.md`):
 | A backend restart or deploy | `server.stopping {signal, uptimeSec}` then `server.started {bootMs}`. The gap between them is how long the house had no backend. A `server.started` with no `server.stopping` before it was a crash or a kill. |
 | Browser events that arrived late, after the page's socket died | `context.redelivered:true`, behind one `logging.transport.redelivered {count}` per resend. The backend drops repeats by `eid`. |
 | A kiosk that stopped answering | `fullykiosk.device.stillUnreachable` / `fullykiosk.device.reachable`, `adb.device.stillUnreachable` / `adb.device.reachable` — not one line per poll. |
+| Playback hub (speakers) | `context.source:playback-hub`; events `playback-hub.*` (casts, light decisions, reconnect steps, remote commands); `playback-hub.window` once a minute per slot; a gap means the hub or its link home was down (events spooled during a link outage arrive late with their own timestamps). See `_extensions/playback-hub/README.md` (Observability). |
 
 Useful LogsQL: `_time:5m`, `AND`/`OR`/`NOT`, `field:value`, `"exact phrase"`,
 `| stats by ("context.app") count()` for aggregation, `| limit N`.

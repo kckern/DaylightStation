@@ -162,6 +162,7 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
 | `web.py` | HTTP server (stdlib only) — dashboard + REST API on port 8080 |
 | `avrcp_dispatch.py` | Per-slot evdev → mpv IPC bridge; translates AVRCP button events to mpv commands with volume clamping |
 | `slot_link.py` | Status words, the link keeper (`keep`, auto-reconnect), Fix + bounded pairing — see "Just works" above |
+| `telemetry_ship.py` | Sends the telemetry spool to the household log store every 5 s (run by the daemon) — see "Observability" |
 | `peak_meter.py` | `/api/verify/<color>` peak-meter helper — samples pipewire sink monitor port via `pw-cat` |
 | `validate_config.py` | Pre-flight validation of `devices.yml` (schema, MAC format, queue URLs) — called from `playback-hub.sh` on every load |
 | `sync_config.sh` | Cron-driven rsync of `devices.yml` from DaylightStation SSOT in Dropbox |
@@ -175,6 +176,11 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
 ├── devices.yml             # synced from Dropbox SSOT
 ├── .devices.runtime.json   # jq-friendly cache of devices.yml
 ├── .scheduled-state.json   # last-fired timestamps per schedule entry
+├── telemetry/
+│   ├── spool.jsonl         # events waiting to go to the log store (capped at 2 MB)
+│   ├── spool.sending.*     # a batch being sent (a leftover = a run that crashed; sent first next time)
+│   ├── dropped.count       # events dropped by the cap or refused, reported as playback-hub.telemetry.dropped
+│   └── ship.state.json     # journal throttle while sending fails
 └── slots/<N>/
     ├── cache/<plex_id>.mp3
     ├── playlist.m3u        # current playback list, paths point at cache/
@@ -374,6 +380,94 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 **`/api/play` timing and volume.** A `play` returns once the slot is armed (about 2 s); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
 
 **`/api/bt/paired` covers every controller.** It lists each device BlueZ knows as paired, bonded, trusted or connected on ANY adapter (BlueZ ObjectManager via `busctl`, one call), with per-device `paired`/`bonded`/`trusted`/`connected`/`adapter`/`probe`/`source`. While a scan has discovered devices, `busctl --json` GetManagedObjects exits 1 with no output (systemd 255), so it then reads each `/org/bluez/hciN/dev_*` path with `busctl get-property` (`source: "dbus-tree"`). If D-Bus is unavailable it falls back to `bluetoothctl` (default controller only), probing `info` concurrently under an overall budget; a probe that times out keeps its device with `probe: "timeout"` and `null` flags — never read a missing answer as "unpaired". `/api/bt/scan`'s `paired` flag comes from the same inventory. Tests: `tests/test_bt_inventory.py`.
+
+---
+
+## Observability
+
+Every hub event reaches the household log store, so what the hub and its speakers
+did can be read without logging in to the hub.
+
+| Where | What | Kept |
+|-------|------|------|
+| journal (`journalctl --user -u playback-hub`) | one human line per event, plus `log` lines and the shipper's own status | journald |
+| `slots/<N>/events.jsonl` | slot events as `{ts, evt, slot, k: v}` | rotated at 5 MB |
+| log store, `context.source:playback-hub` | every `logev` event (slot or not), every alert, every `web.py` remote action, and a once-a-minute summary | the store's retention |
+
+**How events get there.** `logev` and `dispatch_alert` in `playback-hub.sh`, and
+`spool_event` in `web.py`, append one line per event to `telemetry/spool.jsonl`,
+already in the client-log shape. The append is a single short write, so the daemon's
+loops, its subshells and `web.py` never interleave, and it never fails or blocks the
+caller (an unwritable spool just loses the line). The daemon's `telemetry_ship_loop`
+runs `telemetry_ship.py --once` every 5 s: it renames the spool away and POSTs it to
+`{daylight_station.base_url}/api/v1/client-log` with `source: "playback-hub"` and
+`X-Daylight-Device: playback-hub`, in batches of at most 200 events and 120 KB. When
+the base does not answer, it tries the LAN fallback (`PLAYBACK_HUB_API_FALLBACK`) once
+and keeps using it for that run.
+
+**Event shape.**
+
+```json
+{"event": "playback-hub.cast.reconnect", "level": "info", "ts": "2026-12-01T09:30:00-07:00",
+ "data": {"step": "page", "result": "ok", "took_sec": "6", "slot": "3"},
+ "context": {"app": "playback-hub", "component": "slot-3", "slot": "3",
+             "color": "blue", "label": "Kitchen"}}
+```
+
+- `event` is `playback-hub.<evt>`: the `logev` name (`cast.light`, `cast.reconnect`,
+  `bt.connect`, `track.start`, `playback.heartbeat`, …), `alert.<event>` for an alert
+  (`data.severity`, `data.message`), `web.seek|jump|volume|stop|play|fix` for `web.py`
+  (`data.status`, `ok`, `ms`, `error`, and for `/api/play` `action`, `target`,
+  `content_id`, `applied`, `skipped`).
+- `data` values are strings; a value over 500 characters is cut and ends in `...`.
+- `level`: an alert's severity (`critical` → `error`, `warning` → `warn`); a `logev`
+  event whose name holds `fail`, `error` or `unpaired`, or with `result=fail` (a failed
+  `cast.reconnect` step) → `warn`; a `web.py` answer
+  4xx → `warn`, 5xx → `error`; everything else `info`.
+- `context.component` is `slot-<N>` for a slot event, else the tag (`alert`, `web`,
+  `window`, `sweep`, …). `color` and `label` (the device's `label`, else its `name`)
+  are read from the config once per slot per process.
+
+**The window.** Once a minute the daemon logs `playback-hub.window`: `uptime_sec`,
+`slots`, and per configured slot `s<N>_color`, `s<N>_label`, `s<N>_bt`, `s<N>_playing`
+(mpv alive), `s<N>_paused`, `s<N>_armed`, `s<N>_volume` (one mpv IPC round trip per
+live slot). Events are stamped when they happen, so an outage of the link home fills
+in late once it is back; a gap in the windows that never fills means the daemon was
+down, or the spool cap dropped them (see below).
+
+**Highest-rate events.** `playback.heartbeat` (one per live slot every 3 min),
+`track.start` (one per track per playing slot), `playback-hub.window` (one a minute),
+the `bt.*` events during a flapping link, and `cast.reconnect` steps during a ladder.
+In steady state with every slot playing that is a few events a minute per slot.
+
+**Cap and drops.** While the log store cannot be reached the events wait in the
+spool. Past 2 MB the oldest are dropped; the count goes to `telemetry/dropped.count`,
+and the next successful send begins with one `playback-hub.telemetry.dropped`
+`{count}` (warn), after which the count resets. A request the backend refuses as too
+large (413) is split; a single event still refused is dropped and counted the same
+way. Events that were not sent go back ahead of anything written meanwhile, so order
+is kept. The backend's ingest rate limiter (per client, component and event name)
+applies as for any client; a long backlog of one event name sent at once can lose
+part of it there.
+
+**Reading them** (`{env.log_store_url}` as in the repo's CLAUDE.md):
+
+```bash
+# What the hub did in the last hour, by event
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query=context.source:playback-hub AND _time:1h | stats by (_msg) count()'
+
+# Every cast reconnect step (page, power-cycle, re-pair) and its result
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query=context.source:playback-hub AND "playback-hub.cast.reconnect"'
+
+# Per-slot state, once a minute
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query="playback-hub.window" AND _time:15m'
+```
+
+Tests: `tests/test_telemetry_spool.sh`, `tests/test_telemetry_ship.py`,
+`tests/test_web_remote.py`.
 
 ---
 
@@ -896,7 +990,7 @@ on boot via linger — `loginctl enable-linger kckern`):
 
 | Unit | Role | Restart after changing |
 |------|------|------------------------|
-| `playback-hub.service` | the `playback-hub.sh monitor` daemon (+ its `slot_link.py keep` child) | `playback-hub.sh`, `slot_link.py` |
+| `playback-hub.service` | the `playback-hub.sh monitor` daemon (+ its `slot_link.py keep` child and the `telemetry_ship.py` runs) | `playback-hub.sh`, `slot_link.py` (`telemetry_ship.py` is read fresh every run) |
 | `playback-hub-web.service` | `web.py` REST API on :8080 | `web.py`, `peak_meter.py`, `slot_link.py` |
 
 Restarting `playback-hub.service` stops every slot's mpv — deploy it only when
@@ -904,7 +998,7 @@ Restarting `playback-hub.service` stops every slot's mpv — deploy it only when
 
 ```bash
 # deploy + reload (run the systemctl as kckern with the user bus)
-scp peak_meter.py playback-hub.sh web.py slot_link.py {user}@{env.playback_hub_host}:~/playback-hub/
+scp peak_meter.py playback-hub.sh web.py slot_link.py telemetry_ship.py {user}@{env.playback_hub_host}:~/playback-hub/
 ssh {env.playback_hub_host} 'sudo -u kckern XDG_RUNTIME_DIR=/run/user/1000 \
   systemctl --user restart playback-hub-web.service playback-hub.service'
 ```
