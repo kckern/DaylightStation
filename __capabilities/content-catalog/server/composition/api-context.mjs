@@ -1,4 +1,8 @@
 import { createContentRouter } from "../api/content.mjs";
+import { createTextRouter } from "../api/text.mjs";
+import { TextService } from "../application/text/TextService.mjs";
+import { YamlTextAnchorStore } from "../adapters/persistence/YamlTextAnchorStore.mjs";
+import { createManifestTiming } from "../adapters/text/manifestTiming.mjs";
 import { ContentAliasCatalogService } from "../application/services/ContentAliasCatalogService.mjs";
 import { RegistryContentCatalogGateway } from "../adapters/RegistryContentCatalogGateway.mjs";
 import { ListNameCatalog } from "../adapters/providers/list/ListNameCatalog.mjs";
@@ -116,4 +120,28 @@ export function createContentQueryRouter({ cacheBasePath, composePresentationUse
         logger,
         contentAliasCatalog: new ContentAliasCatalogService({ aliases: aliasResolver, discovery: contentDiscovery }),
       });
+}
+
+/**
+ * The readalong text route (`/api/v1/text`, spec 4.2): TextService over the content
+ * catalog, anchors in the household tree (`history/text-anchors/...`), lead-in and
+ * tail from the collection manifests under `<dataPath>/content`.
+ *
+ * @param {object} deps
+ * @param {object} deps.contentCatalog the content catalog gateway (createContentQueryContext)
+ * @param {{getHouseholdPath:(rel:string)=>string}} deps.configService household paths for anchors
+ * @param {string} deps.dataPath the data root (the content dir is `<dataPath>/content`)
+ * @param {object} [deps.logger]
+ */
+export function createTextApi({ contentCatalog, configService, dataPath, logger }) {
+  const textLogger = logger?.child?.({ module: 'text' }) ?? logger;
+  const textService = new TextService({
+    contentCatalog,
+    // Resolved per read/write, so a configService without households fails one anchor
+    // read (logged, answered as estimated timing), never the boot.
+    anchorStore: new YamlTextAnchorStore({ resolvePath: (rel) => `${configService.getHouseholdPath(rel)}.yml` }),
+    manifestTiming: dataPath ? createManifestTiming(path.join(dataPath, 'content'), { logger: textLogger }) : null,
+    logger: textLogger,
+  });
+  return { textService, textRouter: createTextRouter({ textService, logger: textLogger }) };
 }
