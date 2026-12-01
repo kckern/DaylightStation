@@ -2,6 +2,7 @@
 import path from 'path';
 import { parseFile } from 'music-metadata';
 import {
+  buildContainedPath,
   loadYamlByPrefix,
   loadContainedYaml,
   findMediaFileByPrefix,
@@ -151,7 +152,12 @@ export class ReadalongAdapter {
     // content (poetry, talks), use exact path matching.
     let metadata;
     if (resolvedMeta?.verseId) {
-      const parentDir = path.join(collectionPath, path.dirname(textPath));
+      // The resolver copies id segments into textPath, so `.` / `..` there would move
+      // the folder read (to the volume, or the collection root): no item for those.
+      const textDir = path.dirname(textPath);
+      const climbs = textDir.split('/').some(seg => seg === '.' || seg === '..');
+      const parentDir = climbs ? null : buildContainedPath(path.resolve(collectionPath), textDir);
+      if (!parentDir) return null;
       metadata = loadYamlByPrefix(parentDir, resolvedMeta.verseId);
     } else {
       metadata = loadContainedYaml(collectionPath, textPath);
@@ -991,7 +997,12 @@ export class ReadalongAdapter {
     // Load item metadata (prefix-based for scripture, exact for others)
     let metadata;
     if (resolvedMeta?.verseId) {
-      const parentDir = path.join(collectionPath, path.dirname(textPath));
+      // The resolver copies id segments into textPath, so `.` / `..` there would move
+      // the folder read (to the volume, or the collection root): no item for those.
+      const textDir = path.dirname(textPath);
+      const climbs = textDir.split('/').some(seg => seg === '.' || seg === '..');
+      const parentDir = climbs ? null : buildContainedPath(path.resolve(collectionPath), textDir);
+      if (!parentDir) return null;
       metadata = loadYamlByPrefix(parentDir, resolvedMeta.verseId);
     } else {
       metadata = loadContainedYaml(collectionPath, textPath);
