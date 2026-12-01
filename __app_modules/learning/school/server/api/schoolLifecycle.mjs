@@ -298,13 +298,19 @@ export function createSchoolLifecycleRouter({
   // half-configured deployment, which answers 501 rather than 404 or a crash.
   if (lifecycleAgendaResource?.previewAvailability?.() === 'ready') {
     router.get('/learners/:learnerId/agenda/preview', asyncHandler(async (req, res) => {
-      const result = await lifecycleAgendaResource.preview({
+      const command = {
         learnerId: req.params.learnerId,
         learnerName: learnerName(req),
         studyDay: req.query.studyDay ?? null,
         // The JSON answer carries no document, so it skips the bank line.
         economy: req.query.format !== 'json',
-      });
+      };
+      // The JSON answer is the plan as data only, which the day-read index
+      // keeps until new evidence for the learner (`previewData`). The PNG is
+      // rendered from a fresh document every time.
+      const result = req.query.format === 'json' && lifecycleAgendaResource.previewData
+        ? await lifecycleAgendaResource.previewData(command)
+        : await lifecycleAgendaResource.preview(command);
       // The teacher console's morning drill-in (advocacy A3): the same
       // dry-run plan as DATA — subject sections with next/served — instead
       // of the printed PNG. No side effects either way (preview never

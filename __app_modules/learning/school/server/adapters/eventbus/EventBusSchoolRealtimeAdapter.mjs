@@ -96,6 +96,63 @@ export class EventBusSchoolRealtimeAdapter extends ISchoolRealtimeGateway {
   }
   onCompletionStateObserved(handler) { return this.#on('school.completion.state-observed', handler); }
   /**
+   * Every fact that can change what a learner's day reads like — the status
+   * board's own refresh triggers plus every completion input — as
+   * `{learnerId}`, or `{learnerId: null}` meaning the whole household. Feeds
+   * the day-read index (`SchoolDayReadIndex`), so it errs wide: a fact about a
+   * learner that names nobody reads as household-wide. Internal subscribers
+   * run before the WebSocket broadcast, so a board re-reading on the same
+   * event always finds the learner's answers already dropped.
+   */
+  onDayReadInputChanged(handler) {
+    const learnersOf = (wire) => {
+      const ids = [wire?.learnerId, wire?.userId, ...(Array.isArray(wire?.learnerIds) ? wire.learnerIds : [])]
+        .filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim());
+      return [...new Set(ids)];
+    };
+    const emit = (ids) => {
+      if (!ids.length) return handler({ learnerId: null });
+      ids.forEach((learnerId) => handler({ learnerId }));
+      return undefined;
+    };
+    // A learner's own evidence: one learner, or everyone when it names none.
+    const evidence = (wire) => emit(learnersOf(wire));
+    const evidenceTopics = [
+      'school.session.outcome-recorded', 'school.card-ladder.day-complete', 'school.language.day-complete',
+      'piano.lesson.completed', 'piano.school-challenge.completed', 'school.assignments.changed',
+      'fitness.school-attempt.accepted', 'fitness.school-attempt.assessed',
+    ];
+    const unsubscribers = evidenceTopics.map((topic) => this.#bus.subscribe(topic, evidence));
+    // Coins move only the printed economy line, so only answers that carry it
+    // (`scope: 'economy'`) are dropped. The Portal's `school` coins-changed
+    // relay of the same fact is skipped below for that reason.
+    unsubscribers.push(this.#bus.subscribe('economy.coins-changed', (wire) => {
+      learnersOf(wire).forEach((learnerId) => handler({ learnerId, scope: 'economy' }));
+    }));
+    // The board's `school` events all name their learner; the one that names
+    // nobody on purpose is a household-wide record change (calendar, pass mark).
+    unsubscribers.push(this.#bus.subscribe('school', (wire) => {
+      if (wire?.event === 'coins-changed') return undefined;
+      const ids = learnersOf(wire);
+      if (ids.length) return emit(ids);
+      if (wire?.event === 'record-changed') return emit([]);
+      return undefined;
+    }));
+    // A scan's outcome (the board re-reads on every `scan-*`).
+    unsubscribers.push(this.#bus.subscribe(DEFAULT_PRINT_TOPIC, (wire) => (
+      typeof wire?.event === 'string' && wire.event.startsWith('scan-') ? evidence(wire) : undefined
+    )));
+    // A learner's day turned complete or reopened.
+    unsubscribers.push(this.#bus.subscribe('state-gates', (wire) => {
+      const payload = wire?.payload ?? {};
+      const gateId = payload.current?.gateId ?? payload.gateId ?? null;
+      if (gateId !== 'school.day-complete') return undefined;
+      const learnerId = payload.current?.subject?.id ?? payload.subject?.id ?? null;
+      return emit(typeof learnerId === 'string' && learnerId ? [learnerId] : []);
+    }));
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.());
+  }
+  /**
    * The economy's `economy.coins-changed {userId}`, as a School fact. The
    * topic is a string on the bus: School imports nothing from the economy.
    */

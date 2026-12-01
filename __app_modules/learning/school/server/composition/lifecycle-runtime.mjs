@@ -485,6 +485,8 @@ try {
         timezone: configService.getTimezone?.() || null,
         planProjection: dependencies.schoolLifecycle.planProjection ?? null,
         getLearnerDayCompletion: dependencies.schoolLifecycle.getLearnerDayCompletion ?? null,
+        // Each learner's evidence row is kept until new evidence arrives.
+        dayReadIndex: dependencies.schoolLifecycle.dayReadIndex ?? null,
         logger: rootLogger.child({ module: 'school-teacher-today' })
       });
     } catch (err) {
@@ -755,7 +757,14 @@ try {
       logger: rootLogger.child({ module: 'school-presence' }),
     })
     : null;
+  const dayReadIndex = dependencies.schoolLifecycle?.dayReadIndex ?? null;
+  let dayReadWriteObserver = null;
+  if (dayReadIndex) {
+    const { createDayReadWriteObserver } = await import("../api/dayReadWriteObserver.mjs");
+    dayReadWriteObserver = createDayReadWriteObserver({ index: dayReadIndex });
+  }
   v1Routers.school = createSchoolRouter(createSchoolApiServices({
+    writeObserver: dayReadWriteObserver,
     resolveSupervisionLearner:async req=>{
       const sessionId=req.params.sessionId,quizLearner=schoolService.sessionLearner?.(sessionId);if(quizLearner)return quizLearner;
       const events=await dependencies.schoolLifecycle.stores?.sessions?.readEvents?.(sessionId);

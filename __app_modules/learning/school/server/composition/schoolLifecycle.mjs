@@ -178,6 +178,7 @@ import { IssueDirectLaunch } from "../application/usecases/IssueDirectLaunch.mjs
 import { IssueSubjectCode } from "../application/usecases/IssueSubjectCode.mjs";
 import { validateSchedule } from "../domain/schoolCalendar.mjs";
 import { LiveHouseholdCalendar } from "../application/LiveHouseholdCalendar.mjs";
+import { SchoolDayReadIndex } from "../application/SchoolDayReadIndex.mjs";
 import { checkDayOffCalendar, readDayOffPolicy } from "../domain/dayOffPolicy.mjs";
 import { readMakeupPolicy } from "../domain/makeup.mjs";
 import { YamlTermVerdictCache } from "../adapters/persistence/YamlTermVerdictCache.mjs";
@@ -1745,8 +1746,22 @@ export async function createSchoolLifecycle({
     ...bookShelfUseCases,
   };
 
+  // The day-read index (SchoolDayReadIndex): the status board's and teacher
+  // console's per-learner day answers (the agenda preview here, the teacher
+  // day in lifecycle-runtime), kept until new evidence for the learner. Fed by
+  // every School fact on the bus; the School router also drops answers on
+  // every successful write (`lifecycle-runtime.mjs`). Display reads only:
+  // gates, scans and the printed agenda compute their own answers.
+  const dayReadIndex = new SchoolDayReadIndex({ logger });
+  if (realtimeSubscriptionsAvailable && typeof schoolRealtime?.onDayReadInputChanged === 'function') {
+    schoolRealtime.onDayReadInputChanged(({ learnerId = null, scope = null } = {}) => (
+      learnerId ? dayReadIndex.invalidate(learnerId, { scope }) : dayReadIndex.invalidateAll()
+    ));
+  }
   const lifecycleAgendaResource = new SchoolLifecycleAgendaResource({
     buildAgenda, previewAgenda, pngRenderer: receiptPngRenderer, roster: schoolRoster,
+    previewIndex: dayReadIndex,
+    liveStudyDay: () => studyDayForInstant(clock().getTime(), { timezone }),
   });
   const lifecycleReadService = new SchoolLifecycleReadService({
     sessions: stores.sessions,
@@ -1828,6 +1843,9 @@ export async function createSchoolLifecycle({
     // the teacher day digest (`lifecycle-runtime.mjs`) reads teacher holds off
     // the same plan the agenda prints from.
     planProjection,
+    // The day-read index, for the teacher day digest and the School router's
+    // write hook (`lifecycle-runtime.mjs`).
+    dayReadIndex,
     // The thermal notice printer, for the scan consumer's per-feed slips
     // (`app.mjs` wires that consumer against this module's own stores).
     receipts,

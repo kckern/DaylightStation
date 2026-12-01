@@ -166,3 +166,73 @@ it('a card tap that printed is announced on the scanner topic', () => {
   new EventBusSchoolRealtimeAdapter({ eventBus: bus }).cardPrinted({ learnerId: 'kid', what: 'agenda', timestamp: 1 });
   expect(bus.sent).toContainEqual({ topic: 'omr', payload: { event: 'card-printed', learnerId: 'kid', what: 'agenda', timestamp: 1 } });
 });
+
+describe('day-read inputs (the day-read index feed)', () => {
+  // Every fact the status board re-reads on, plus every completion input,
+  // drops that learner's kept answers; a fact naming nobody drops everyone's.
+  function feed() {
+    const bus = busDouble();
+    const seen = [];
+    const unsubscribe = new EventBusSchoolRealtimeAdapter({ eventBus: bus }).onDayReadInputChanged((fact) => seen.push(fact));
+    return { bus, seen, unsubscribe };
+  }
+
+  it('maps the completion inputs to their learner', () => {
+    const { bus, seen } = feed();
+    bus.handlers.get('school.session.outcome-recorded')({ learnerId: 'kid1', sessionId: 's1' });
+    bus.handlers.get('school.card-ladder.day-complete')({ learnerId: 'kid2' });
+    bus.handlers.get('school.language.day-complete')({ userId: 'kid3' });
+    bus.handlers.get('piano.lesson.completed')({ userId: 'kid1' });
+    bus.handlers.get('piano.school-challenge.completed')({ learnerId: 'kid2' });
+    bus.handlers.get('school.assignments.changed')({ learnerId: 'kid4' });
+    bus.handlers.get('fitness.school-attempt.accepted')({ learnerId: 'kid1' });
+    expect(seen).toEqual(['kid1', 'kid2', 'kid3', 'kid1', 'kid2', 'kid4', 'kid1'].map((learnerId) => ({ learnerId })));
+  });
+
+  it('a learner fact that names nobody reads as household-wide', () => {
+    const { bus, seen } = feed();
+    bus.handlers.get('school.assignments.changed')({});
+    expect(seen).toEqual([{ learnerId: null }]);
+  });
+
+  it('follows the board on the school topic: named learners, or a household record change', () => {
+    const { bus, seen } = feed();
+    const school = bus.handlers.get('school');
+    school({ event: 'story-read', learnerId: 'kid1', studyDay: '2026-11-30' });
+    school({ event: 'record-changed', learnerId: 'kid2', kind: 'assignments' });
+    school({ event: 'record-changed', learnerId: null, kind: 'calendar' });
+    school({ type: 'school.book-scan', screenId: 'portal', intentId: 'i1' }); // not evidence
+    school({ event: 'coins-changed', learnerId: 'kid3' }); // handled by the economy topic
+    expect(seen).toEqual([{ learnerId: 'kid1' }, { learnerId: 'kid2' }, { learnerId: null }]);
+  });
+
+  it('coins move only the economy line', () => {
+    const { bus, seen } = feed();
+    bus.handlers.get('economy.coins-changed')({ userId: 'kid1' });
+    expect(seen).toEqual([{ learnerId: 'kid1', scope: 'economy' }]);
+  });
+
+  it('a scan outcome drops its learner (everyone when unnamed); other omr traffic does not', () => {
+    const { bus, seen } = feed();
+    const omr = bus.handlers.get('omr');
+    omr({ event: 'scan-graded', learnerId: 'kid1' });
+    omr({ event: 'scan-unreadable' });
+    omr({ event: 'sheet', marks: [] });
+    expect(seen).toEqual([{ learnerId: 'kid1' }, { learnerId: null }]);
+  });
+
+  it('the day-complete gate turning drops that learner', () => {
+    const { bus, seen } = feed();
+    const gates = bus.handlers.get('state-gates');
+    gates({ kind: 'GateStateChanged', payload: { gateId: 'school.day-complete', subject: { id: 'kid1' } } });
+    gates({ kind: 'GateStateChanged', payload: { gateId: 'fitness.weekly-rings', subject: { id: 'kid1' } } });
+    expect(seen).toEqual([{ learnerId: 'kid1' }]);
+  });
+
+  it('unsubscribes from everything', () => {
+    const { bus, unsubscribe } = feed();
+    expect(bus.handlers.size).toBeGreaterThan(0);
+    unsubscribe();
+    expect(bus.handlers.size).toBe(0);
+  });
+});

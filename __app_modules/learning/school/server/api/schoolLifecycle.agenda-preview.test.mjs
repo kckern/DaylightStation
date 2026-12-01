@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createSchoolLifecycleTestRouter as createSchoolLifecycleRouter } from "../../../../../tests/_lib/school/schoolLifecycleRouterTestSupport.mjs";
+import { SchoolLifecycleAgendaResource } from "../application/services/SchoolLifecycleAgendaResource.mjs";
+import { SchoolDayReadIndex } from "../application/SchoolDayReadIndex.mjs";
 
 function appWith(previewAgenda) {
   const app = express();
@@ -42,5 +44,50 @@ describe('agenda preview study-day contract', () => {
     const response = await request(appWith(previewAgenda))
       .get('/api/v1/school/lifecycle/learners/learner3/agenda/preview?format=json&studyDay=2026-11-11');
     expect(response.body.dayOff).toEqual({ tier: 'stay-home', label: 'Veterans Day' });
+  });
+});
+
+describe('agenda preview and the day-read index', () => {
+  // 2026-11-30 perf: the JSON preview (the status board's read) is kept until
+  // new evidence for the learner; the PNG is rendered from a fresh document.
+  function indexedApp(previewAgenda, index) {
+    const createCanvas = vi.fn(async () => ({ canvas: { toBuffer: () => Buffer.from('png') } }));
+    const app = express();
+    app.use('/api/v1/school/lifecycle', createSchoolLifecycleRouter({
+      buildAgenda: { execute: vi.fn() },
+      lifecycleAgendaResource: new SchoolLifecycleAgendaResource({
+        buildAgenda: { execute: vi.fn() }, previewAgenda, pngRenderer: { createCanvas },
+        previewIndex: index, liveStudyDay: () => '2026-11-30',
+      }),
+      logger: { warn() {}, error() {} },
+    }));
+    return { app, createCanvas };
+  }
+
+  it('answers a repeated JSON read from the index, and reads again after new evidence', async () => {
+    const previewAgenda = { execute: vi.fn(async () => ({
+      document: { id: 'agenda-learner3' }, sections: [{ subject: 'math' }], plan: { entries: [], errors: [] },
+    })) };
+    const index = new SchoolDayReadIndex();
+    const { app } = indexedApp(previewAgenda, index);
+    const url = '/api/v1/school/lifecycle/learners/learner3/agenda/preview?format=json';
+    const first = await request(app).get(url);
+    const second = await request(app).get(url);
+    expect(second.body).toEqual(first.body);
+    expect(first.body.sections).toEqual([{ subject: 'math' }]);
+    expect(previewAgenda.execute).toHaveBeenCalledTimes(1);
+    index.invalidate('learner3');
+    await request(app).get(url);
+    expect(previewAgenda.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders every PNG preview from a new document', async () => {
+    const previewAgenda = { execute: vi.fn(async () => ({ document: { id: 'agenda-learner3' }, sections: [] })) };
+    const { app, createCanvas } = indexedApp(previewAgenda, new SchoolDayReadIndex());
+    const url = '/api/v1/school/lifecycle/learners/learner3/agenda/preview';
+    expect((await request(app).get(url)).status).toBe(200);
+    expect((await request(app).get(url)).status).toBe(200);
+    expect(previewAgenda.execute).toHaveBeenCalledTimes(2);
+    expect(createCanvas).toHaveBeenCalledWith({ id: 'agenda-learner3' }, { tokens: {} });
   });
 });

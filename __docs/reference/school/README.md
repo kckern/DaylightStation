@@ -307,6 +307,50 @@ evidence for the learner (the term grid's `invalidate`, driven by
 `onCompletionInputChanged` and calendar edits) stops a later read from joining
 one that started before the evidence landed.
 
+#### The day-read index (status board and teacher console)
+
+`SchoolDayReadIndex` keeps the per-learner day answers the Portal status board
+and the teacher console read, until new evidence for that learner arrives:
+
+| Read | What is kept | Key |
+|------|--------------|-----|
+| `GET /teacher/day` (v2) | Each learner's evidence row: sessions, scans processed today, holds (`attention`), reflections, score totals, pending-review count and the day verdict (`dayCompletion`). The three activity reads (`readingActivity`, `pianoActivity`, `fitnessActivity`) stay live: game minutes and workouts announce nothing. | study day, and whether it was named (read as of that day) or live |
+| `GET /lifecycle/learners/:id/agenda/preview?format=json` | The dry-run agenda as data (`previewData`: sections, day off, plan entries and errors, makeup). The PNG preview renders a fresh document every time: the document holds loaded images. | study day (a dayless read is kept under the live study day), named or live |
+
+**What drops an answer.** Everything is driven by the learner's evidence:
+
+- every School fact on the bus, through `onDayReadInputChanged`
+  (`EventBusSchoolRealtimeAdapter`): the board's own `school` refresh events
+  (all name their learner; a `record-changed` naming nobody drops everyone),
+  `omr` `scan-*` outcomes, the `school.day-complete` gate turning, and every
+  completion input (session outcomes, card-ladder and sentence-ladder days,
+  piano lessons and challenges, assignment changes, fitness school attempts).
+  `economy.coins-changed` drops only answers keyed with the economy line. The
+  bus runs internal subscribers before the WebSocket broadcast, so a board that
+  re-reads on an event always finds that learner's answers already gone;
+- every successful non-GET request through the School router
+  (`api/dayReadWriteObserver.mjs`), once the response finishes: the learner its
+  path names (`/learners/:learnerId/...`), or everyone. Teacher writes that
+  announce nothing (a note, an attestation, a reassignment) are covered this
+  way. Story playback heartbeats (`/reading/progress`, `/reading/playing`,
+  `/reading/session/ack`) are skipped; the read they lead to announces itself;
+- age: 30 minutes, the backstop for what nothing announces (a file edited on
+  disk by another process, an episode added to a Plex course).
+
+A computation that was running when its learner's evidence arrived reaches the
+readers that joined it but is never kept. Failures are not kept. Readers get
+copies. The index serves display reads only: the day-complete and piano lesson
+gates, the printed agenda, scans and the term grid compute their own answers,
+so no credit or gate answer can come from it.
+
+Measured 2026-11-30 on a copy of the household's files (all four learners,
+every launcher wired, Plex structure served from memory): a learner's teacher
+day went from 30-160 ms to 6-26 ms and an agenda preview from 110-470 ms to
+1-11 ms once kept; a board refresh (4 learners x both reads, run together)
+from 0.8-1.0 s to about 90 ms. A board re-read after one learner's event recomputes that
+learner only. The answers were identical, field for field, cold, kept and
+recomputed, for the live day and five named days.
+
 Quiz and flashcard tallies are **never merged**: one is server-graded evidence,
 the other a self-report.
 
