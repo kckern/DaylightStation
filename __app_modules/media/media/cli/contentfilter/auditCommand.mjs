@@ -23,6 +23,7 @@ import { refinedEdlNameOf } from '../../server/domain/content-filter/refine/refi
 import { isRefinedEdl } from '../../../../../shared/contracts/content-filter/refinedTimebase.mjs';
 import { reviewRows, REVIEW_ROWS_VERSION } from './reviewRows.mjs';
 import { certify } from '../../server/domain/content-filter/refine/certification.mjs';
+import { isHouseholdFilm, householdCertification } from '../../server/domain/content-filter/householdFilm.mjs';
 
 export const AUDIT_USAGE = 'Usage: contentfilter audit <ratingKey> [--profile <name>] [--part <id>] [--json]\n\n'
   + 'Resolve the title as the player does and report: tone cap, channel match, region-track share,\n'
@@ -137,7 +138,9 @@ export function computeAudit({ edl, profile, override, part = null, refineReview
 
   // Household nudges count (certification.mjs): a nudge that uncovers a word blocks.
   const nudged = Object.values(overrides).some((ov) => Number.isFinite(ov?.startMs) || Number.isFinite(ov?.endMs));
-  const cert = isRefinedEdl(edl) && nudged
+  // A film started from scratch: certified from its hand parts (householdFilm.mjs).
+  const cert = isHouseholdFilm(edl) ? householdCertification(override, { at: null })
+    : isRefinedEdl(edl) && nudged
     ? certify(edl, { at: edl.certification?.machine?.at ?? null, cueOverrides: overrides })
     : (edl?.certification || {});
   // hard: picture overlap - the player never composes stacked picture effects; one entry per group

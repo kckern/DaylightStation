@@ -30,10 +30,10 @@ const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSI
 };
 
 describe('ContentFilterReview row version', () => {
-  it('an audit stored before rows carried `core` (version 4) is out of date', async () => {
-    const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 4, rows: rowsOf() } }).review.get({ ratingKey: '9' });
+  it('an audit stored before rows carried `hand` (version 5) is out of date', async () => {
+    const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 5, rows: rowsOf() } }).review.get({ ratingKey: '9' });
     expect(r.audit.fresh).toBe(false);
-    expect(REVIEW_ROWS_VERSION).toBe(5);
+    expect(REVIEW_ROWS_VERSION).toBe(6);
   });
 });
 
@@ -378,12 +378,13 @@ describe('ContentFilterReview: a mark survives the padding of the re-audit', () 
     expect(audit.rows[0].in).not.toBe(row.in);
     expect((await review.get({ ratingKey: '9' })).reviewed).toBe(1);
   });
-  it('widen +0.5 s each edge (a hand nudge is padded again)', async () => {
+  // A hand fix is never padded (2026-11-30): the re-audited row sits exactly where the change put it.
+  it('widen +0.5 s each edge (a hand nudge lands unpadded)', async () => {
     const { audit, review, row } = start();
     const to = { in: row.in - 0.5, out: row.out + 0.5 };
     await record(review, row, { from: { in: row.in, out: row.out }, to });
     audit.rows = rowsFor({ va1: { startMs: Math.round(to.in * 1000), endMs: Math.round(to.out * 1000) } });
-    expect(Math.abs(audit.rows[0].in - to.in)).toBeGreaterThan(0.001);
+    expect(Math.abs(audit.rows[0].in - to.in)).toBeLessThan(0.002);
     expect((await review.get({ ratingKey: '9' })).reviewed).toBe(1);
   });
   it('a row re-timed by more than the tolerance, or to another effect, reopens', async () => {
