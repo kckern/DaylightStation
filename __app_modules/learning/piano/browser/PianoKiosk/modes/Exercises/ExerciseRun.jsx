@@ -308,6 +308,39 @@ export function nextLastWrong(previous, event) {
   return previous;
 }
 
+/**
+ * What the footer keyboard lights for the owed event. Drawing only.
+ *
+ * - `target`: the owed notes still missing (not held, not already hit this onset),
+ *   revealed under `always`, or under `after-wrong` once a wrong key was played.
+ * - `correct`: held keys that are part of the owed answer (green), while revealed.
+ * - `wrong`: the wrong key, red only while it is still held. Not "every held key that
+ *   is not owed": a note carried over from the last event is held and not owed, and
+ *   is not a mistake.
+ * - `dim`: the half shade, kept only before any wrong key for a learner without full hints.
+ */
+export function keyboardHintSets({ notes = [], policy = 'always', lastWrong = null, held = [], hitMidis = [], fullHints = false }) {
+  const reveal = policy === 'always' || (policy === 'after-wrong' && lastWrong !== null);
+  const heldSet = new Set(held);
+  const hitSet = new Set(hitMidis);
+  const owed = [...new Set(notes.map((note) => note.midi))].sort((a, b) => a - b);
+  return {
+    target: reveal ? owed.filter((midi) => !heldSet.has(midi) && !hitSet.has(midi)) : [],
+    correct: reveal ? owed.filter((midi) => heldSet.has(midi)) : [],
+    wrong: lastWrong !== null && heldSet.has(lastWrong.midi) && !owed.includes(lastWrong.midi) ? [lastWrong.midi] : [],
+    dim: !fullHints && lastWrong === null,
+    pulse: policy === 'after-wrong' && lastWrong !== null,
+  };
+}
+
+/** The pitches of `event` the attempt has already credited in this onset. */
+function hitMidisOf(attempt, event) {
+  if (!event || !attempt?.hits) return [];
+  const expectationEvent = (attempt.expectation?.events ?? []).find((candidate) => candidate.id === event.id);
+  const notes = expectationEvent?.notes ?? event.notes ?? [];
+  return notes.filter((note) => attempt.hits[note.id]).map((note) => note.midi);
+}
+
 /** Identifies the held keys and each key's latest strike, so a re-strike is observed. */
 export function heldSignatureOf(activeNotes) {
   return [...activeNotes].map(([midi, note]) => `${midi}:${note?.timestamp ?? ''}`).sort().join(',');
@@ -1907,7 +1940,6 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // the object would "work" by truthiness and rot the moment either side
   // changes. The keyboard footer wants the pitch itself.
   const isWrong = !countingDown && lastWrong !== null;
-  const wrongNotes = countingDown || lastWrong === null ? null : new Set([lastWrong.midi]);
   const passed = runPassed(result, { challenge, passScore: runRequirement?.passScore });
   // A timed run that failed on TIMING says so, in the child's terms. Anything
   // else (a missing or wrong note) keeps the copy below.
@@ -1920,8 +1952,21 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // host explicitly keeps this panel and the run's piano-driven retry.
   const hostOwnsFailure = Boolean(onFailed) && failurePresentation !== 'local' && !passed;
   const currentEvent = askEvents[Math.min(visualCursor.index, askEvents.length - 1)] || askEvents[0];
-  const revealKeyboardTarget = keyboardHintPolicy === 'always' || (keyboardHintPolicy === 'after-wrong' && lastWrong !== null);
-  const targetNotes = new Map(((revealKeyboardTarget ? currentEvent?.notes : []) ?? []).map((note) => [note.midi, { velocity: 1 }]));
+  // The keyboard's hint (keyboardHintSets): the still-missing owed keys lit, the held
+  // owed keys green, and the wrong key red only while it is held. The staff's red
+  // (ScorePassage below) stays on `lastWrong`: "find this one" until it is played.
+  const keyboardHint = keyboardHintSets({
+    notes: currentEvent?.notes ?? [],
+    policy: keyboardHintPolicy,
+    lastWrong: countingDown ? null : lastWrong,
+    held: [...feedbackNotes.keys()],
+    hitMidis: hitMidisOf(snapshot, currentEvent),
+    fullHints: fullKeyboardHints,
+  });
+  const targetNotes = new Map(keyboardHint.target.map((midi) => [midi, { velocity: 1 }]));
+  const correctNotes = keyboardHint.correct.length ? new Set(keyboardHint.correct) : null;
+  const wrongNotes = keyboardHint.wrong.length ? new Set(keyboardHint.wrong) : null;
+  const heldWrongMidi = keyboardHint.wrong[0] ?? null;
 
   /**
    * The rung decides what the screen is. A `tier` prop is the host's own
@@ -2249,7 +2294,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             cursorIndex={keysWindow.cursorIndex}
             completed={Boolean(repHold)}
             activeNotes={repHold ? new Map() : feedbackNotes}
-            wrongMidi={repHold || countingDown ? null : lastWrong?.midi ?? null}
+            wrongMidi={repHold || countingDown ? null : heldWrongMidi}
             {...(verdicts ? {
               verdicts: windowOfVerdicts(verdicts, repHold ? repHold.repOffset : visualCursor.index - keysWindow.cursorIndex, keysWindow.events.length),
               windowOpen,
@@ -2279,7 +2324,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             <p>Play it from memory.</p>
             {hintVisible && (
               <div className="piano-exercise-run__recall-hint" data-testid="piano-recall-hint">
-                <KeysAsk events={instance.events} cursorIndex={visualCursor.index} activeNotes={feedbackNotes} wrongMidi={countingDown ? null : lastWrong?.midi ?? null} keyboard={keyboardConfig} />
+                <KeysAsk events={instance.events} cursorIndex={visualCursor.index} activeNotes={feedbackNotes} wrongMidi={countingDown ? null : heldWrongMidi} keyboard={keyboardConfig} />
               </div>
             )}
           </div>
@@ -2410,8 +2455,9 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
            what this board physically is. */
         <footer className="piano-exercise-run__keys">
           <PianoKeyboard
-            activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={!fullKeyboardHints}
-            pulseTarget={!demo.active && keyboardHintPolicy === 'after-wrong' && lastWrong !== null}
+            activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={keyboardHint.dim}
+            correctNotes={demo.active ? null : correctNotes}
+            pulseTarget={!demo.active && keyboardHint.pulse}
             {...resolveBoardRange(keyboardConfig)}
           />
         </footer>

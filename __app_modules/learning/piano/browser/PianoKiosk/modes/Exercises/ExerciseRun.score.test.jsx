@@ -58,9 +58,11 @@ vi.mock('../../PianoMidiContext.jsx', () => ({
 }));
 vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUser: 'learner4' }) }));
 vi.mock('../../../components/PianoKeyboard.jsx', () => ({
-  PianoKeyboard: ({ startNote, endNote, targetNotes }) => <div data-testid="keyboard"
+  PianoKeyboard: ({ startNote, endNote, targetNotes, wrongNotes, dimTarget }) => <div data-testid="keyboard"
     data-range={`${startNote}-${endNote}`}
-    data-target={[...(targetNotes ?? new Map()).keys()].join(',')} />,
+    data-target={[...(targetNotes ?? new Map()).keys()].join(',')}
+    data-wrong={[...(wrongNotes ?? new Set())].join(',')}
+    data-dim={String(Boolean(dimTarget))} />,
 }));
 // NO `pianoLearningApi` DOUBLE: this surface no longer reaches the bank for
 // anything. `DaylightAPIText` is still doubled, and that one has teeth — the
@@ -355,6 +357,32 @@ describe('ExerciseRun — score material, handed down as props', () => {
 
     press(view, current, 61);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65'));
+
+    press(view, current, 65);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', ''));
+  });
+
+  it('keeps the after-wrong answer lit at full strength once the wrong key is lifted, until it is played', async () => {
+    const current = props({
+      intent: 'practice', practiceMode: 'free', requirement: null,
+      keyboardHintPolicy: 'after-wrong',
+    });
+    const view = render(<ExerciseRun {...current} />);
+    await screen.findByText('Play the first note to begin.');
+    press(view, current, 64);
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
+
+    // Wrong key down: red while held, the answer lit at full strength.
+    act(() => { h.activeNotes = new Map([[61, { velocity: 1 }]]); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65'));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-wrong', '61');
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-dim', 'false');
+
+    // Lifted: no red key, the answer stays lit.
+    act(() => { h.activeNotes = new Map(); view.rerender(<ExerciseRun {...current} />); });
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-wrong', ''));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65');
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-dim', 'false');
 
     press(view, current, 65);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', ''));

@@ -82,4 +82,14 @@ describe('PianoKeyboard: a miss in Learn', () => {
     expect(container.querySelectorAll('.piano-key.wrong')).toHaveLength(1);
     expect(container.querySelectorAll('.piano-key.target')).toHaveLength(1);
   });
+
+  it('draws held owed keys as correct (green), apart from the still-missing target', () => {
+    const { container } = render(
+      <PianoKeyboard startNote={60} endNote={72} activeNotes={new Map([[60, { velocity: 90 }]])}
+        targetNotes={new Map([[67, { velocity: 1 }]])} correctNotes={new Set([60])} />,
+    );
+    expect(container.querySelector('[data-note="60"]').classList.contains('correct')).toBe(true);
+    expect(container.querySelector('[data-note="67"]').classList.contains('correct')).toBe(false);
+    expect(container.querySelector('[data-note="67"]').classList.contains('target')).toBe(true);
+  });
 });

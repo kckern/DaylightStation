@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveExerciseRunAccess } from './authorization.js';
-import { runPassed, wrongEventState } from './ExerciseRun.jsx';
+import { keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
 
 describe('ExerciseRun authorization', () => {
   it('allows guest practice but never downgrades a guest challenge into practice', () => {
@@ -120,5 +120,40 @@ describe('hands-together input helpers', () => {
     const observed = armingHeldObservation(new Map([[60, {}], [48, {}], [72, {}]]), new Set([60, 48]), 5);
     expect([...observed.held.keys()].sort()).toEqual([48, 60]);
     expect(observed).toMatchObject({ baseline: [72], time: 5, clock: 'date-now' });
+  });
+});
+
+describe('keyboard hint drawing', () => {
+  const chord = [{ midi: 57 }, { midi: 66 }, { midi: 69 }];
+  const base = { notes: chord, policy: 'after-wrong', lastWrong: null, held: [], hitMidis: [], fullHints: false };
+
+  it('shows nothing before a wrong key under after-wrong', () => {
+    expect(keyboardHintSets(base)).toMatchObject({ target: [], correct: [], wrong: [], dim: true, pulse: false });
+  });
+
+  it('a wrong key then release: the answer stays lit at full strength, no red key', () => {
+    const hint = keyboardHintSets({ ...base, lastWrong: { midi: 50, eventId: 'e' }, held: [] });
+    expect(hint).toMatchObject({ target: [57, 66, 69], correct: [], wrong: [], dim: false, pulse: true });
+  });
+
+  it('the wrong key is red only while it is held', () => {
+    expect(keyboardHintSets({ ...base, lastWrong: { midi: 50, eventId: 'e' }, held: [50, 69] }))
+      .toMatchObject({ target: [57, 66], correct: [69], wrong: [50] });
+  });
+
+  it('a partial chord shows the held owed keys green and the missing ones lit', () => {
+    expect(keyboardHintSets({ ...base, lastWrong: { midi: 50, eventId: 'e' }, held: [69], hitMidis: [57] }))
+      .toMatchObject({ target: [66], correct: [69], wrong: [] });
+  });
+
+  it('always keeps the half shade until a wrong key, and full strength for a full-hint learner', () => {
+    expect(keyboardHintSets({ ...base, policy: 'always' })).toMatchObject({ target: [57, 66, 69], dim: true, pulse: false });
+    expect(keyboardHintSets({ ...base, policy: 'always', fullHints: true }).dim).toBe(false);
+    expect(keyboardHintSets({ ...base, policy: 'always', lastWrong: { midi: 50, eventId: 'e' } }).dim).toBe(false);
+  });
+
+  it('never (the Silver check) lights no target and no correct key', () => {
+    expect(keyboardHintSets({ ...base, policy: 'never', lastWrong: { midi: 50, eventId: 'e' }, held: [69] }))
+      .toMatchObject({ target: [], correct: [], pulse: false });
   });
 });
