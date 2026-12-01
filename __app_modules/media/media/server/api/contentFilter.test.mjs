@@ -173,3 +173,81 @@ describe('review clip routes', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('start a filter from its subtitles', () => {
+  const build = ({ library = {}, review = {}, jobs = {} } = {}) => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    const app = express();
+    app.use(express.json());
+    const contentFilterLibrary = {
+      matchOf: async (rk) => ({ ratingKey: rk, title: 'Film A', year: 1990, match: 'verified', unmatched: null }),
+      invalidate: vi.fn(),
+      startFilm: vi.fn(async () => ({})),
+      startFromSubtitles: vi.fn(async ({ ratingKey }) => ({ ratingKey, title: 'Film A', year: 1990, run: { id: 'r1', kind: 'subtitles', status: 'queued' } })),
+      ...library,
+    };
+    const contentFilterReview = {
+      get: async () => { throw Object.assign(new Error('no filter'), { status: 404 }); },
+      pendingSubtitles: vi.fn(async () => null),
+      ...review,
+    };
+    const j = { ...jobsStub(), enqueue: vi.fn(async () => ({ id: 'r1' })), ...jobs };
+    app.use('/cf', createContentFilterRouter({ getContentFilter: { execute: async () => null }, contentFilterReview, contentFilterLibrary, jobs: j, logger }));
+    return { app, contentFilterLibrary, contentFilterReview, jobs: j };
+  };
+
+  it('POST /:rk/start {from:subtitles} gives 202 with the run', async () => {
+    const { app, contentFilterLibrary } = build();
+    const res = await request(app).post('/cf/5/start').send({ from: 'subtitles', by: 'parent' });
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ ratingKey: '5', title: 'Film A', year: 1990, run: { id: 'r1', kind: 'subtitles', status: 'queued' } });
+    expect(contentFilterLibrary.startFromSubtitles).toHaveBeenCalledWith({ ratingKey: '5', by: 'parent' });
+    expect(contentFilterLibrary.startFilm).not.toHaveBeenCalled();
+  });
+
+  it('a refusal passes through with its message', async () => {
+    const { app } = build({ library: { startFromSubtitles: async () => { throw Object.assign(new Error('This film has only picture subtitles; add its parts by hand.'), { status: 409 }); } } });
+    const res = await request(app).post('/cf/5/start').send({ from: 'subtitles' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'This film has only picture subtitles; add its parts by hand.' });
+  });
+
+  it('POST /:rk/start with no `from` still starts an empty filter (200)', async () => {
+    const { app, contentFilterLibrary } = build();
+    const res = await request(app).post('/cf/5/start').send({});
+    expect(res.status).toBe(200);
+    expect(contentFilterLibrary.startFilm).toHaveBeenCalled();
+  });
+
+  it('POST /:rk/start while the subtitles are read answers with the library\'s own copy', async () => {
+    const { app } = build({
+      library: { startFilm: async () => { throw Object.assign(new Error('Its subtitles are being read. Wait for that, or stop it.'), { status: 409 }); } },
+      jobs: { busyWriting: async () => true },
+    });
+    const res = await request(app).post('/cf/5/start').send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'Its subtitles are being read. Wait for that, or stop it.' });
+  });
+
+  it('GET /:rk/review for a pending film gives 200 with pending: subtitles', async () => {
+    const job = { id: 'r1', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [], error: null };
+    const { app, jobs } = build({ review: { pendingSubtitles: async () => ({ job }) } });
+    const res = await request(app).get('/cf/5/review');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ title: 'Film A', year: 1990, pending: 'subtitles', job, rows: [] });
+    expect(jobs.audit).not.toHaveBeenCalled();
+  });
+
+  it('GET /:rk/review for a film with nothing pending is still a 404', async () => {
+    const { app } = build();
+    expect((await request(app).get('/cf/5/review')).status).toBe(404);
+  });
+
+  it('POST /:rk/jobs {kind:subtitles} gives 400', async () => {
+    const { app, jobs } = build();
+    const res = await request(app).post('/cf/5/jobs').send({ kind: 'subtitles' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Start a film from its subtitles with Start a filter.' });
+    expect(jobs.enqueue).not.toHaveBeenCalled();
+  });
+});

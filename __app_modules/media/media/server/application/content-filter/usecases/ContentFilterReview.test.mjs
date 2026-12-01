@@ -482,3 +482,24 @@ describe('railCounts (the library card says the film page rail\'s next step)', (
     expect(railCounts()).toEqual({ toRefine: 0, toCheck: 0, redo: 0 });
   });
 });
+
+describe('ContentFilterReview.pendingSubtitles', () => {
+  const make = ({ edl = null, runs = [] } = {}) => new ContentFilterReview({
+    contentFilterRepository: { getEdl: async () => edl },
+    jobs: { record: async () => ({ runs }) },
+    digestOf: async () => 'D', logger: { info() {}, warn() {} },
+  });
+  const failed = { id: 'r2', kind: 'subtitles', status: 'failed', step: 'subtitles', steps: [{ name: 'subtitles', status: 'failed', error: 'No word list' }] };
+  it('pendingSubtitles returns the latest subtitles run for a film with no EDL', async () => {
+    expect(await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [] }] }).pendingSubtitles('5'))
+      .toEqual({ job: { id: 'r1', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [], error: null } });
+    expect((await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'cancelled' }, failed] }).pendingSubtitles('5')).job)
+      .toMatchObject({ id: 'r2', status: 'failed', error: 'No word list' });
+  });
+  it('is null once an EDL exists, for a cancelled run, or for another kind', async () => {
+    expect(await make({ edl: { source: 'subtitles', cues: [] }, runs: [failed] }).pendingSubtitles('5')).toBeNull();
+    expect(await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'cancelled' }] }).pendingSubtitles('5')).toBeNull();
+    expect(await make({ runs: [{ id: 'r1', kind: 'make', status: 'running' }] }).pendingSubtitles('5')).toBeNull();
+    expect(await make().pendingSubtitles('5')).toBeNull();
+  });
+});

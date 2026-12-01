@@ -181,6 +181,19 @@ export class ContentFilterReview {
   async isHouseholdFilm(ratingKey) { return isHouseholdFilm(await this.#repo.getEdl(ratingKey)); }
 
   /**
+   * A film with no cue list whose subtitles are being read, or whose read ended without one
+   * (failed, interrupted): `{ job }` for the pending page, else null.
+   */
+  async pendingSubtitles(ratingKey) {
+    if (await this.#repo.getEdl(ratingKey)) return null;
+    const run = ((await this.#jobs.record(ratingKey))?.runs || []).at(-1);
+    if (run?.kind !== 'subtitles' || !['queued', 'running', 'failed', 'interrupted'].includes(run.status)) return null;
+    const failedStep = run.status === 'failed' || run.status === 'interrupted' ? (run.steps || []).find((st) => st.name === run.step) : null;
+    return { job: { id: run.id, kind: run.kind, status: run.status, step: run.step ?? null, steps: run.steps || [],
+      error: failedStep?.error ?? null, ...(run.worker ? { remote: true } : {}) } };
+  }
+
+  /**
    * Add a part by hand: `{ kind, category, label, in, out, effect }` (local seconds). It is saved
    * reviewed (approved by `by`).
    */
