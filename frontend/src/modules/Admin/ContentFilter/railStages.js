@@ -58,7 +58,9 @@ export function railStages({ data, tally = { done: 0, total: 0 }, roughRefine = 
 
 /** Why a subtitles read ended without a list, in words (a failed run's own error; an interrupted one has none). */
 export function subtitlesError(job) {
-  if (job?.error) return job.error;
+  // The step's stderr tail may hold its "Read n/N stretches" progress lines: only the reason is shown.
+  const reason = String(job?.error || '').split('\n').map((l) => l.trim()).filter((l) => l && !/^Read \d+\/\d+ stretches$/.test(l)).join(' ');
+  if (reason) return reason;
   return job?.status === 'interrupted' ? 'The read stopped before it finished.' : 'The read failed.';
 }
 

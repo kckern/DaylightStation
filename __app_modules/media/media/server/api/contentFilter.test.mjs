@@ -119,6 +119,21 @@ describe('PUT /:rk/cues/:id { bleepLevel }: a bleep level for one cue', () => {
 });
 
 // The worker's build lands in the log store and the run state: it is kept to a version-like charset.
+describe('POST /:rk/jobs/:runId/usage: a stopped run hands back its spend', () => {
+  it('passes the owner and rows to the jobs; a refusal is 409', async () => {
+    const jobs = { ...jobsStub(), reportUsage: vi.fn(async () => ({ recorded: 2 })) };
+    const { app } = appWith({ review: null, jobs });
+    const rows = [{ provider: 'jev' }, { provider: 'jev' }];
+    const res = await request(app).post('/cf/5/jobs/r1/usage').send({ owner: 'w1', aiUsage: rows });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ recorded: 2 });
+    expect(jobs.reportUsage).toHaveBeenCalledWith({ ratingKey: '5', runId: 'r1', owner: 'w1', aiUsage: rows });
+    jobs.reportUsage.mockRejectedValueOnce(Object.assign(new Error('This run is no longer yours.'), { status: 409 }));
+    expect((await request(app).post('/cf/5/jobs/r1/usage').send({ owner: 'w2', aiUsage: rows })).status).toBe(409);
+    expect((await request(app).post('/cf/5/jobs/r1/usage').send({ aiUsage: rows })).status).toBe(400);
+  });
+});
+
 describe('POST /jobs/claim keeps the worker build to a safe charset', () => {
   const claim = async (build) => {
     const jobs = { ...jobsStub(), claimRemote: vi.fn(async () => null) };

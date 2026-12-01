@@ -8,7 +8,11 @@ import { parseSrt } from './subtitleWords.mjs';
 
 const streamsOf = (part, type) => (Array.isArray(part?.Stream) ? part.Stream : []).filter((s) => Number(s?.streamType) === type);
 const lang = (s) => String(s?.languageCode ?? s?.language ?? '').toLowerCase();
-export const isEnglish = (l) => l === 'en' || l === 'eng';
+/** English by code (`en`, `eng`, `en-US`, `en_GB`) or by name (`English`). */
+export const isEnglish = (l) => {
+  const v = String(l ?? '').toLowerCase();
+  return v === 'english' || /^(en|eng)([-_].*)?$/.test(v);
+};
 /**
  * A Plex stream flag. The JSON API sends real booleans (what PlexAdapter and playerFeatures read);
  * an XML-shaped payload sends "1"/"0", and "0" must not count as set.
@@ -57,6 +61,8 @@ export function subtitleLines(bytes, codecHint, { keepCase = false } = {}) {
 /** Does the stream's clock fit this copy of the film? An unknown runtime fits. */
 export function clockCheck(lines, runtimeSec) {
   const lastEnd = (lines || []).reduce((m, l) => Math.max(m, Number(l.end) || 0), 0);
+  // A stream with no lines has nothing to read, whatever the film's length.
+  if (!(lines || []).length) return { fits: false, reason: 'no-lines', lastEnd };
   const rt = Number(runtimeSec);
   if (!(rt > 0)) return { fits: true, reason: null, lastEnd };
   if (lastEnd > rt + 60) return { fits: false, reason: 'runs-past', lastEnd };

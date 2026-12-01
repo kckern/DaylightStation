@@ -5,7 +5,9 @@
  * `unitKey`), so Admin and the preview count the same things.
  *
  * Row = { id, peekId, kind: 'words'|'picture'|'scenes', group, label, category, modality, in, out, core?,
- *         effect, acts, timing, card: { text, approved }|null, handFixed, hand, unsure: string[], members: string[] }
+ *         effect, acts, timing, card: { text, approved }|null, handFixed, hand, unsure: string[], members: string[],
+ *         evidence?, jevGroup? }
+ * jevGroup: the group Jev reads a listed word as, when it differs from the list's (reason subtitles-differs).
  * hand: a part the parent added by hand (`override.addCues`, source household).
  * members: the cue ids a ruling or a send-back applies to (one for a cue, all for a subject, none for a scene).
  * acts: false for a part that plays (effect 'off'; why: 'settings', or 'removed' by a verdict). Every tag in the EDL is a
@@ -57,10 +59,11 @@ function cardOf(m, override) {
 /**
  * @param {{ cues: object[], source?: object[], refined?: object, override?: object, refineReview?: { items?: object[], subjectsUnsure?: string[][] } }} p
  *   cues: `resolveEffectiveCues` output; source: every cue in the EDL (and addCues), so parts the
- *   filter lets play are rows too (`acts: false`)
+ *   filter lets play are rows too (`acts: false`); minConfidence: the household's subtitle-pass threshold
+ *   under which a subtitle part is unsure (`passConfig`)
  * @returns {object[]} rows, unsure first, then by `in`
  */
-export function reviewRows({ cues, source = [], refined = null, override = null, refineReview = null }) {
+export function reviewRows({ cues, source = [], refined = null, override = null, refineReview = null, minConfidence = SUBTITLE_PASS_DEFAULTS.minConfidence }) {
   // `tracked` is the SOURCE cue's track (the EDL's or one stored in the override), the same sighting
   // rule the player uses. The resolved pieces drop regions when the profile withholds the track or
   // the effect draws none (skip, blackout), yet a Blur on that part would follow the track.
@@ -92,7 +95,10 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
     const subCues = isScene ? [] : [...all, ...members.map((id) => sourceById.get(id))].filter((c) => c?.source === 'subtitles');
     if (subCues.some((c) => c.subtitles?.judged === 'innocent')) unsure.push('subtitles-innocent');
     if (subCues.some((c) => c.subtitles?.judged === 'unjudged')) unsure.push('subtitles-unjudged');
-    if (subCues.some((c) => c.confidence != null && c.confidence < SUBTITLE_PASS_DEFAULTS.minConfidence)) unsure.push('subtitles-unsure');
+    // Jev reads the word as another group: the list's group still decides the effect (wordCue), the parent sees why.
+    const regrouped = subCues.find((c) => c.subtitles?.judged === 'differs' && c.subtitles?.jevGroup);
+    if (regrouped) unsure.push('subtitles-differs');
+    if (subCues.some((c) => c.confidence != null && c.confidence < minConfidence)) unsure.push('subtitles-unsure');
     const evidence = [];
     for (const c of subCues) for (const e of c.evidence || []) if (!evidence.some((x) => x.at === e.at)) evidence.push(e);
     return {
@@ -118,6 +124,7 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
       unsure: [...new Set(unsure)],
       members,
       ...(subCues.length ? { evidence: evidence.slice(0, 6) } : {}),
+      ...(regrouped ? { jevGroup: regrouped.subtitles.jevGroup } : {}),
     };
   });
   // Parts the household lets play: every source cue that resolved to nothing. On this file's clock

@@ -61,6 +61,30 @@ describe('remote filter worker API', () => {
     expect(recorded).toEqual([['1', rows]]);
     expect((await jobs.record('1')).runs[0]).toMatchObject({ status: 'failed', step: 'subtitles' });
   });
+  it('usage from a stopped or interrupted run is recorded once, only from its own worker', async () => {
+    const recorded = [];
+    const jobs = make({ film: async () => ({ hasEdl: false }), recordUsage: async (rk, rows) => { recorded.push([rk, rows]); } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    const { run } = await jobs.claimRemote({ owner: 'w1' });
+    const rows = [{ provider: 'jev', costUsd: 0.01 }];
+    // Still running: a usage-only report is refused (its spend comes with complete).
+    await expect(jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: rows })).rejects.toMatchObject({ status: 409 });
+    await jobs.cancel({ ratingKey: '1', runId: run.id, by: 'admin' });
+    await expect(jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w2', aiUsage: rows })).rejects.toMatchObject({ status: 409 });
+    expect(await jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: rows })).toEqual({ recorded: 1 });
+    await expect(jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: rows })).rejects.toMatchObject({ status: 409 });
+    expect(recorded).toEqual([['1', rows]]);
+  });
+  it('usage from an interrupted run is recorded', async () => {
+    const recorded = [];
+    const store = memStore();
+    const jobs = make({ store, film: async () => ({ hasEdl: false }), recordUsage: async (rk, rows) => { recorded.push([rk, rows]); } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    const { run } = await jobs.claimRemote({ owner: 'w1' });
+    const rec = await store.load('1'); rec.runs[0].status = 'interrupted'; await store.save('1', rec);
+    expect(await jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: [{ provider: 'jev' }] })).toEqual({ recorded: 1 });
+    expect(recorded).toHaveLength(1);
+  });
   it('progress records the step and heartbeat; another worker is refused', async () => {
     const jobs = make(); await jobs.enqueue({ ratingKey: '1', kind: 'make' });
     const { run } = await jobs.claimRemote({ owner: 'w1' });

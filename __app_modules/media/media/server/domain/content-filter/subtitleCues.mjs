@@ -32,6 +32,9 @@ export const SUBTITLE_PASS_DEFAULTS = Object.freeze({
   timeoutMs: 20000, retries: 1, maxUnreadShare: 0.5, mergeGapSec: 5,
 });
 
+/** Knobs that are shares (0..1) or a time budget: a household value out of range keeps the default. */
+const RANGE_KNOBS = Object.freeze({ minPresent: [0, 1], minConfidence: [0, 1], maxUnreadShare: [0, 1], timeoutMs: [1000, 120000] });
+
 /** Knobs that count things: floored; under their minimum (1, or 0 for these) they are dropped. */
 const COUNT_KNOBS = Object.freeze({ linesPerBatch: 1, overlap: 0, maxBatches: 1, maxLinesPerBatch: 1, maxWordChecks: 0, retries: 0 });
 
@@ -41,7 +44,7 @@ const SPEND_CEILINGS = Object.freeze({ retries: 3, maxBatches: 300, maxWordCheck
 /**
  * The defaults with any finite number from the household file laid over them (known keys only).
  * Count knobs are floored to integers; one below its minimum keeps the default; spend knobs
- * are clamped to their ceilings.
+ * are clamped to their ceilings; a share outside 0..1 or a timeout outside 1-120 s keeps the default.
  */
 export function passConfig(doc) {
   const out = { ...SUBTITLE_PASS_DEFAULTS };
@@ -49,6 +52,7 @@ export function passConfig(doc) {
     let v = doc?.[k];
     if (typeof v !== 'number' || !Number.isFinite(v)) continue;
     if (k in COUNT_KNOBS) { v = Math.floor(v); if (v < COUNT_KNOBS[k]) continue; }
+    if (k in RANGE_KNOBS && (v < RANGE_KNOBS[k][0] || v > RANGE_KNOBS[k][1])) continue;
     if (k in SPEND_CEILINGS) v = Math.min(v, SPEND_CEILINGS[k]);
     out[k] = v;
   }
@@ -86,23 +90,27 @@ const evidenceOf = (line) => ({ at: line.start, text: line.text ?? '' });
 
 /**
  * The mute cue for one word-list hit (`findWordHits`), with Jev's judgement of its use
- * (`SubtitleCueReview` item.jev) or null when Jev could not judge it.
+ * (`SubtitleCueReview` item.jev) or null when Jev could not judge it. The cue always keeps the
+ * list's category: the household's word list decides the effect, so Jev regrouping a word (say to
+ * a group the profile lets play) can never unmute it. Jev's other group is kept as
+ * `subtitles.jevGroup` for the parent to see.
  */
 export function wordCue(hit, line, judgement, { minConfidence = SUBTITLE_PASS_DEFAULTS.minConfidence } = {}) {
-  let judged = 'agree'; let category = hit.category;
+  let judged = 'agree'; let jevGroup = null;
   if (!judgement) judged = 'unjudged';
   else if (judgement.category === 'none') judged = 'innocent';
   else if (judgement.category && judgement.category !== hit.group && (judgement.categoryConfidence ?? 0) >= minConfidence) {
     judged = 'differs';
-    category = `language/${judgement.category}/${hit.leaf}`;
+    jevGroup = judgement.category;
   }
+  const category = hit.category;
   return {
     id: hit.cueId, source: SUBTITLES_SOURCE, type: 'mute', channel: 'audio', category, label: hit.leaf,
     severity: judgement?.severity || hit.severity,
     in: hit.in, out: hit.out, precision: PRECISION,
     confidence: judgement ? (judgement.categoryConfidence ?? null) : null,
     evidence: line ? [evidenceOf(line)] : [],
-    subtitles: { pass: 'words', judged },
+    subtitles: { pass: 'words', judged, ...(jevGroup ? { jevGroup } : {}) },
   };
 }
 
@@ -190,7 +198,7 @@ function mergeTwo(a, b) {
  *   with why (`timeout`, `failed`, `malformed`) when the pass knows it
  */
 export function subtitleEdl({ ratingKey, title = null, year = null, runtimeSec = null, stream = {}, lines = [], cues = [],
-  stretches = { total: 0, read: 0, failed: 0 }, unread = [], linesPerBatch = SUBTITLE_PASS_DEFAULTS.linesPerBatch, model = null, at = null }) {
+  stretches = { total: 0, read: 0, failed: 0 }, unread = [], words = null, linesPerBatch = SUBTITLE_PASS_DEFAULTS.linesPerBatch, model = null, at = null }) {
   const rk = String(ratingKey);
   const subtitles = {
     streamId: stream?.id ?? null, language: stream?.language ?? null, codec: stream?.codec ?? null, label: stream?.label ?? null,
@@ -198,6 +206,8 @@ export function subtitleEdl({ ratingKey, title = null, year = null, runtimeSec =
     lines: lines?.length || 0,
     stretches: { total: stretches?.total ?? 0, read: stretches?.read ?? 0, failed: stretches?.failed ?? 0 },
     unread: (unread || []).map((u) => ({ in: u.in, out: u.out, ...(u.reason ? { reason: u.reason } : {}) })),
+    // Whether the listed words were read (an English stream with English audio), and why not.
+    words: words?.read === false ? { read: false, why: words.why ?? null } : { read: true, why: null },
     linesPerBatch, model, at,
   };
   const head = { contentId: `plex:${rk}`, title, year };

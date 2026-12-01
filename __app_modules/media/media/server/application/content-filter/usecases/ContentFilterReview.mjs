@@ -510,7 +510,13 @@ export class ContentFilterReview {
     // Review on rough timing is allowed, but approval needs measured timing (review 2026-11-21: a
     // parent who reviewed every part first met a sign-off card that named nothing).
     // Same words the page shows in its empty state (ReviewPage SUBTITLES_EMPTY) for a film read from its subtitles.
-    if (household && !handParts) missing.push(raw?.subtitles ? 'Its subtitles had nothing to flag. Press / at a moment to add a part.' : 'No parts yet: press / at a moment to add one');
+    // A read whose listed words were skipped (another language) never says "nothing to flag".
+    const wordsSkipped = raw?.subtitles?.words?.read === false;
+    if (household && !handParts) {
+      missing.push(!raw?.subtitles ? 'No parts yet: press / at a moment to add one'
+        : wordsSkipped ? `Its subtitles were read for situations only (${raw.subtitles.words.why || 'words not read'}). Press / at a moment to add a part.`
+          : 'Its subtitles had nothing to flag. Press / at a moment to add a part.');
+    }
     else if (!refined && !household) missing.push('Refine the filtered parts first: approval needs their measured timing');
     if (audit && audit.ok === false) missing.push('The final check found a problem');
     if (!fresh) missing.push(auditing ? 'The check is still running' : 'The check is out of date. It runs again when this page is open.');

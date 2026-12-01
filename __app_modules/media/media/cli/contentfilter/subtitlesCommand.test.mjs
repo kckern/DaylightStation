@@ -128,6 +128,18 @@ describe('runSubtitles', () => {
     expect(tried[0]).toMatchObject({ id: 1, why: 'timeout' });
   });
 
+  it('a stream with no lines is refused and the next one is read', async () => {
+    const out = await run({ metadata: meta([textStream(1), textStream(2)]), streams: { 1: Buffer.from(''), 2: FITS } });
+    expect(out.edl.subtitles.streamId).toBe(2);
+    const tried = log.mock.calls.filter(([e]) => e === 'content-filter.subtitles.stream').map(([, d]) => d);
+    expect(tried[0]).toMatchObject({ id: 1, why: 'no-lines' });
+  });
+
+  it('fails with the no-lines copy when no stream has a line', async () => {
+    await expect(run({ metadata: meta([textStream(1)]), streams: { 1: Buffer.from('') } }))
+      .rejects.toThrow('These subtitles have no lines: there is nothing to read.');
+  });
+
   it('fails with the clock copy when no stream fits', async () => {
     await expect(run({ metadata: meta([textStream(1), textStream(2)]), streams: { 1: RUNS_PAST, 2: RUNS_PAST } }))
       .rejects.toThrow('These subtitles run past the end of the film: they were timed for another copy.');
@@ -163,6 +175,7 @@ describe('runSubtitles', () => {
     expect(edl.subtitles).toMatchObject({ streamId: 1, lines: 3 });
     expect(yaml.load(fs.readFileSync(overridePath(), 'utf8'))).toEqual({ contentId: 'plex:123' });
     expect(out.note).toBe('0 words, 0 situations from English 1');
+    expect(edl.subtitles.words).toEqual({ read: true, why: null });
   });
 
   it('keeps an existing override untouched', async () => {
@@ -206,6 +219,7 @@ describe('runSubtitles', () => {
   it('says the words were not read when the film speaks another language', async () => {
     const out = await run({ metadata: meta([textStream(1)], 'jpn'), streams: { 1: FITS } });
     expect(out.edl.cues.filter((c) => c.subtitles?.pass === 'words')).toEqual([]);
+    expect(out.edl.subtitles.words).toEqual({ read: false, why: 'jpn audio' });
     expect(out.note).toBe('words not read: jpn audio, 0 situations from English 1');
   });
 

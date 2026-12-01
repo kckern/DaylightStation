@@ -584,22 +584,29 @@ Jev's reasons and the subtitle lines.
   to the films list (`content_filter.review.subtitles_stopped`). The page polls until the list lands.
 - **Failed** (run `failed` or `interrupted`). "Its subtitles were not read", then the run's own error in
   words (clock mismatch, no decision model, Jev unavailable, "Jev did not answer for n of m stretches;
-  nothing was saved."; an interrupted run: "The read stopped before it finished.") with **Try again**
+  nothing was saved."; an interrupted run: "The read stopped before it finished."; "Read n/N stretches"
+  progress lines in the step's error are left out) with **Try again**
   (`POST start { from: 'subtitles' }`) and **Start empty instead** (`POST start`). A refusal shows under
   them in the server's words (`subtitles_start_refused`). The library says "Subtitles not read" for the
   film and its card step reads "Subtitles: <why>".
 - **Empty** (read finished, nothing flagged: the film is `household` with a `subtitles` header and no
   parts). The list and the sign-off card say "Its subtitles had nothing to flag. Press / at a moment to
-  add a part." (not "No parts yet"). A stretch Jev did not read shows as one line, "Its subtitles were not
-  read between 12:10-15:00", on any subtitles film.
+  add a part." (not "No parts yet"); when the listed words were not read (`subtitles.words.read: false`)
+  it says "Its subtitles were read for situations only (<why>). Press / at a moment to add a part."
+  instead. A stretch Jev did not read shows as one line, "Its subtitles were not read between
+  12:10-15:00", on any subtitles film, and a skipped word pass shows beside it as "Listed words not
+  checked: <why>" (e.g. "fra subtitles").
 - **The evidence list.** A part read from subtitles (`row.evidence`, up to six `{ at, text }`, merged
   parts de-duplicated by time) shows **From the subtitles** under its why line in the part card: each
   line with its time (`clock`), text only, in the film's own case. A word shows its line; a situation
   shows the anchor line and its neighbours.
-- **The why lines** (`whyLine.js`; reasons from `reviewRows`, `REVIEW_ROWS_VERSION` 7). Jev's doubt comes
+- **The why lines** (`whyLine.js`; reasons from `reviewRows`, `REVIEW_ROWS_VERSION` 8). Jev's doubt comes
   first, then whatever refine found (a word not found, a safe window, a long rough part):
   `subtitles-innocent` "Jev thinks this word is innocent here", `subtitles-unjudged` "Jev did not judge
-  this word", `subtitles-unsure` "Jev was not sure about this" (confidence under 0.75). These parts stay
+  this word", `subtitles-differs` "Jev reads it as <group>; your word list keeps its own group" (the
+  word keeps the list's group, so the household setting for that group decides its effect),
+  `subtitles-unsure` "Jev was not sure about this" (confidence under the household `minConfidence`,
+  0.75 by default). These parts stay
   filtered until the grown-up decides; they are unsure, never removed.
 
 ## Review station

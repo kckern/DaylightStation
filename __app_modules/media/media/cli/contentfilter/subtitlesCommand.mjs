@@ -36,6 +36,7 @@ export { GAINED_EDL_TEXT };
 const CLOCK_TEXT = Object.freeze({
   'runs-past': 'These subtitles run past the end of the film: they were timed for another copy.',
   'ends-early': 'These subtitles end before half the film: they were timed for another copy.',
+  'no-lines': 'These subtitles have no lines: there is nothing to read.',
 });
 const PICK_TEXT = Object.freeze({
   'picture-only': 'This film has only picture subtitles; add its parts by hand.',
@@ -181,6 +182,7 @@ export async function runSubtitles({
   const edl = subtitleEdl({
     ratingKey: key, title: meta.title ?? null, year: meta.year ?? null, runtimeSec, stream: chosen, lines,
     cues: result.cues, stretches: result.stretches, unread: result.unread, linesPerBatch: config.linesPerBatch,
+    words: wordsSkipped ? { read: false, why: wordsSkipped } : { read: true, why: null },
     model: result.model, at: now().toISOString(),
   });
   const words = result.cues.filter((c) => c.subtitles?.pass === 'words').length;

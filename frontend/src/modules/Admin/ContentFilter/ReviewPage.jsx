@@ -49,6 +49,12 @@ const EMPTY = {
 };
 // A film started from its subtitles whose read flagged nothing (ops:docs/superpowers/specs/2026-12-01-content-filter-subtitle-to-cue-pipeline-design.md).
 const SUBTITLES_EMPTY = 'Its subtitles had nothing to flag. Press / at a moment to add a part.';
+/** A subtitles film whose listed words were not read (another language): its empty line never says "nothing to flag". */
+const situationsOnly = (why) => `Its subtitles were read for situations only (${why || 'words not read'}). Press / at a moment to add a part.`;
+/** The listed words a subtitles film's read skipped, as one line; null when they were read. */
+export function wordsLine(subtitles) {
+  return subtitles?.words?.read === false ? `Listed words not checked: ${subtitles.words.why || 'unknown reason'}` : null;
+}
 /** The stretches of a subtitles film Jev did not read, as one line; null when every stretch was read. */
 export function unreadLine(subtitles) {
   const spans = (subtitles?.unread || []).filter((u) => Number.isFinite(u?.in) && Number.isFinite(u?.out));
@@ -334,8 +340,10 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const row = data.rows.find((r) => r.id === selected?.id) || null;
   const busyText = running ? RUN_BUSY_TEXT : null;
   // A household film whose list came from its subtitles: its empty line says the read found nothing.
-  const addPartsText = data.subtitles ? SUBTITLES_EMPTY : EMPTY['add-parts'];
+  const addPartsText = !data.subtitles ? EMPTY['add-parts']
+    : data.subtitles.words?.read === false ? situationsOnly(data.subtitles.words.why) : SUBTITLES_EMPTY;
   const unread = unreadLine(data.subtitles);
+  const wordsNotRead = wordsLine(data.subtitles);
   const roughFiltered = station.roughRefineCount;
   const index = row ? station.scoped.findIndex((r) => r.id === row.id) : -1;
   // Picking a part from the list or the timeline while on Approve goes back to the parts.
@@ -379,6 +387,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
       {notMatched ? <Text size="sm" c="orange">{`Not matched to Plex: ${data.unmatched?.text || 'no Plex film'}. The review and override here are kept; runs are blocked.`}</Text> : null}
       {notice ? <Text size="sm" role="status">{notice}</Text> : null}
       {unread ? <Text size="sm" className="cf-review__unread">{unread}</Text> : null}
+      {wordsNotRead ? <Text size="sm" className="cf-review__unread">{wordsNotRead}</Text> : null}
       <div className="cf-review" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(stage)}>
         <div className="cf-review__side">
           <ReviewPlayer ratingKey={ratingKey} original={original} />

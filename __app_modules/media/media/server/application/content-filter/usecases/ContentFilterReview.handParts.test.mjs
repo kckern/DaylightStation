@@ -167,6 +167,13 @@ describe('ContentFilterReview: a film started from its subtitles', () => {
     expect(signOff.missing).toContain('Its subtitles had nothing to flag. Press / at a moment to add a part.');
     expect(signOff.missing.join('|')).not.toContain('No parts yet');
   });
+  it('a subtitles film whose listed words were not read says it was read for situations only', async () => {
+    const subtitles = { streamId: 3, language: 'fra', lines: 900, stretches: { total: 9, read: 9, failed: 0 }, unread: [], words: { read: false, why: 'fra subtitles' } };
+    const { review } = setup({ state: { ...household(), raw: { ...household().raw, subtitles } } });
+    const { signOff } = await review.get({ ratingKey: '9' });
+    expect(signOff.missing).toContain('Its subtitles were read for situations only (fra subtitles). Press / at a moment to add a part.');
+    expect(signOff.missing.join('|')).not.toContain('nothing to flag');
+  });
   it('a scratch film with no parts keeps the "No parts yet" line', async () => {
     const { review } = setup({ state: household() });
     const { signOff } = await review.get({ ratingKey: '9' });

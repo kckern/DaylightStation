@@ -83,6 +83,21 @@ describe('review page: a film started from its subtitles', () => {
     expect(screen.getByText('Its subtitles were not read between 10:00–15:00, 1:00:00–1:02:00')).toBeTruthy();
   });
 
+  it('listed words not read: named beside the unread line, and the empty line says situations only', () => {
+    payload = { ...household, subtitles: { ...household.subtitles, language: 'fra', words: { read: false, why: 'fra subtitles' } } };
+    show();
+    expect(screen.getByText('Listed words not checked: fra subtitles')).toBeTruthy();
+    expect(screen.getAllByText('Its subtitles were read for situations only (fra subtitles). Press / at a moment to add a part.').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/nothing to flag/)).toBeNull();
+  });
+
+  it('a failed read shows its error without the Read n/N progress lines', () => {
+    payload = { ...failed, job: { ...failed.job, error: 'Read 3/12 stretches\nRead 4/12 stretches\nJev did not answer for 8 of 12 stretches; nothing was saved.' } };
+    show();
+    expect(screen.getByText('Jev did not answer for 8 of 12 stretches; nothing was saved.')).toBeTruthy();
+    expect(screen.queryByText(/Read 3\/12/)).toBeNull();
+  });
+
   it('a film started empty keeps its own words', () => {
     payload = { ...household, subtitles: undefined };
     show();

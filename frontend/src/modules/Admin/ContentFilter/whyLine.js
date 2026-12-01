@@ -20,6 +20,8 @@ const EFFECT_WORDS = {
 const SUBTITLE_DOUBTS = [
   ['subtitles-innocent', 'Jev thinks this word is innocent here'],
   ['subtitles-unjudged', 'Jev did not judge this word'],
+  // The list's group decides the effect (rows version 8): Jev's other reading is only shown.
+  ['subtitles-differs', (row) => `Jev reads it as ${row.jevGroup || 'another group'}; your word list keeps its own group`],
   ['subtitles-unsure', 'Jev was not sure about this'],
 ];
 
@@ -53,7 +55,8 @@ export function whyLine(row) {
   }
   // A part from the film's subtitles (Task 7 reasons): what Jev made of it comes first; what refine found
   // (a word not found, a safe window, a long rough part) follows it, so its guidance is not lost.
-  const jev = SUBTITLE_DOUBTS.find(([reason]) => unsure.has(reason))?.[1] || null;
+  const doubt = SUBTITLE_DOUBTS.find(([reason]) => unsure.has(reason))?.[1] || null;
+  const jev = typeof doubt === 'function' ? doubt(row) : doubt;
   if (jev) {
     const rest = refineOutcome(row, { rough, tried, unsure, behindCard, out });
     return rest ? { ...rest, text: `${jev}. ${rest.text}` } : out(jev, rough);

@@ -189,5 +189,25 @@ describe('reviewRows: subtitle cues', () => {
     const plain = reviewRows({ cues, refined, override, refineReview }).find((r) => r.id === 'cue:w1');
     expect('evidence' in plain).toBe(false);
   });
-  it('REVIEW_ROWS_VERSION is 7', () => { expect(REVIEW_ROWS_VERSION).toBe(7); });
+  it('REVIEW_ROWS_VERSION is 8', () => { expect(REVIEW_ROWS_VERSION).toBe(8); });
+  it('a listed word Jev calls childish still resolves to the list\'s group, stays muted, and its row is unsure', async () => {
+    const { resolveEffectiveCues } = await import('../../browser/content-filter/contentFilter.js');
+    const { wordCue } = await import('../../server/domain/content-filter/subtitleCues.mjs');
+    const hit = { cueId: 'srt10000_0', token: 'damn', leaf: 'damn', group: 'profanity', category: 'language/profanity/damn', severity: 'medium', in: 10, out: 10.4 };
+    const cue = wordCue(hit, { start: 10, end: 12, text: 'Well, damn.' }, { category: 'childish', categoryConfidence: 0.95, severity: 'low' }, { minConfidence: 0.75 });
+    const edl = { source: 'subtitles', cues: [cue] };
+    // The family profile lets childish words play and mutes profanity.
+    const profile = { categories: { 'language/profanity': { effect: 'mute' }, 'language/childish': { effect: 'off' } } };
+    const resolved = resolveEffectiveCues({ edl, profile, override: {} });
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]).toMatchObject({ category: 'language/profanity/damn', effect: 'mute' });
+    const [row] = reviewRows({ cues: resolved, source: edl.cues });
+    expect(row).toMatchObject({ group: 'profanity', acts: true, jevGroup: 'childish' });
+    expect(row.unsure).toContain('subtitles-differs');
+  });
+  it('the unsure line follows the household minConfidence', () => {
+    const c = sub({ id: 's7', confidence: 0.8, subtitles: { pass: 'situations' } });
+    expect(rowOf(c).unsure).toEqual([]);
+    expect(reviewRows({ cues: [c], source: [c], minConfidence: 0.85 }).find((r) => r.id === 'cue:s7').unsure).toContain('subtitles-unsure');
+  });
 });

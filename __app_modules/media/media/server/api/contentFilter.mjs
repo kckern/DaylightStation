@@ -172,6 +172,12 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const { status, step = null, error = null, results = null } = req.body || {};
       res.json(await jobs.complete({ ratingKey: String(req.params.ratingKey).replace(/[^0-9]/g, ''), runId: req.params.runId, owner: owner(req), status, step, error, results }));
     }));
+    // POST /:rk/jobs/:runId/usage { owner, aiUsage } -> { recorded }: a stopped or interrupted run's
+    // Jev spend (it never completes); 409 unless the run is that worker's and has ended so.
+    router.post('/:ratingKey/jobs/:runId/usage', remote(async (req, res) => {
+      const aiUsage = Array.isArray(req.body?.aiUsage) ? req.body.aiUsage.slice(0, 5000) : [];
+      res.json(await jobs.reportUsage({ ratingKey: String(req.params.ratingKey).replace(/[^0-9]/g, ''), runId: req.params.runId, owner: owner(req), aiUsage }));
+    }));
     // POST /:ratingKey/jobs/:runId/cancel { by? } -> { run } (Admin "Stop"; 404 unknown, 409 already settled)
     router.post('/:ratingKey/jobs/:runId/cancel', asyncHandler(async (req, res) => {
       const ratingKey = String(req.params.ratingKey).replace(/[^0-9]/g, '');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pickSubtitleStreams, audioLanguageOf, subtitleLines, clockCheck } from './subtitleSource.mjs';
+import { pickSubtitleStreams, audioLanguageOf, subtitleLines, clockCheck, isEnglish } from './subtitleSource.mjs';
 
 describe('subtitleSource', () => {
   it('prefers the film language, then full over SDH, never forced, and says picture-only', () => {
@@ -61,5 +61,21 @@ describe('subtitleSource', () => {
     expect(clockCheck(at(6261), 6000)).toMatchObject({ fits: false, reason: 'runs-past' });
     expect(clockCheck(at(2900), 6000)).toMatchObject({ fits: false, reason: 'ends-early' });
     expect(clockCheck(at(9999), null)).toMatchObject({ fits: true });
+  });
+});
+
+describe('subtitleSource: English and empty streams', () => {
+  it('reads en-US style tags and the English name as English', () => {
+    for (const l of ['en', 'eng', 'en-us', 'en_gb', 'english']) expect(isEnglish(l)).toBe(true);
+    for (const l of ['fra', 'enm', 'eno', '', null]) expect(isEnglish(l)).toBe(false);
+    const part = { Stream: [
+      { id: 1, streamType: 3, codec: 'srt', languageCode: 'fra' },
+      { id: 2, streamType: 3, codec: 'srt', language: 'English' },
+    ] };
+    expect(pickSubtitleStreams(part, {}).streams.map((s) => s.id)).toEqual([2, 1]);
+  });
+  it('clockCheck refuses a stream with no lines, whatever the runtime', () => {
+    expect(clockCheck([], 6000)).toMatchObject({ fits: false, reason: 'no-lines' });
+    expect(clockCheck([], null)).toMatchObject({ fits: false, reason: 'no-lines' });
   });
 });

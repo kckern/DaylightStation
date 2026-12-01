@@ -108,10 +108,11 @@ describe('wordCue', () => {
     expect(c.category).toBe('language/profanity/hell');
     expect(c.severity).toBe('low');
   });
-  it("Jev's group replaces the list's only at minConfidence or above", () => {
+  it("Jev's other group is noted at minConfidence or above, and never replaces the list's", () => {
     const sure = wordCue(hit, line, { category: 'blasphemy', categoryConfidence: 0.8, severity: 'low' }, opts);
-    expect(sure.subtitles.judged).toBe('differs');
-    expect(sure.category).toBe('language/blasphemy/hell');
+    expect(sure.subtitles).toEqual({ pass: 'words', judged: 'differs', jevGroup: 'blasphemy' });
+    // The household list decides the effect: a regrouped word can never be let play by Jev.
+    expect(sure.category).toBe('language/profanity/hell');
     const unsure = wordCue(hit, line, { category: 'blasphemy', categoryConfidence: 0.5, severity: 'low' }, opts);
     expect(unsure.subtitles.judged).toBe('agree');
     expect(unsure.category).toBe('language/profanity/hell');
@@ -193,12 +194,30 @@ describe('subtitleEdl', () => {
     expect(edl).toMatchObject({ contentId: 'plex:123', source: 'subtitles', precision: 'srt-line', sourceRef: { ratingKey: '123' },
       runtimeUnalteredSec: 5400 });
     expect(edl.subtitles).toEqual({ streamId: 77, language: 'en', codec: 'srt', label: 'English', forced: false, hearingImpaired: false,
-      lines: 3, stretches: { total: 4, read: 3, failed: 1 }, unread: [{ in: 20, out: 30 }], linesPerBatch: 12, model: 'jev-test', at: '2026-12-01' });
+      lines: 3, stretches: { total: 4, read: 3, failed: 1 }, unread: [{ in: 20, out: 30 }], words: { read: true, why: null }, linesPerBatch: 12, model: 'jev-test', at: '2026-12-01' });
     expect(edl.cues.map((c) => c.id)).toEqual([early.id, late.id]);
     expect(isSubtitlesFilm(edl)).toBe(true);
   });
   it('an unread span keeps the reason the pass gave for it', () => {
     const edl = subtitleEdl({ ...base, cues: [wordCue(hit, line, null, opts)], unread: [{ in: 20, out: 30, reason: 'timeout' }, { in: 50, out: 60 }] });
     expect(edl.subtitles.unread).toEqual([{ in: 20, out: 30, reason: 'timeout' }, { in: 50, out: 60 }]);
+  });
+});
+
+describe('subtitleEdl: the word pass in the header', () => {
+  it('records whether the listed words were read, and why not', () => {
+    expect(subtitleEdl({ ratingKey: '5', cues: [] }).subtitles.words).toEqual({ read: true, why: null });
+    expect(subtitleEdl({ ratingKey: '5', cues: [], words: { read: false, why: 'fra subtitles' } }).subtitles.words).toEqual({ read: false, why: 'fra subtitles' });
+  });
+});
+
+describe('passConfig: shares and times are range-checked', () => {
+  it('keeps the default for a share outside 0..1 or a timeout outside 1-120 s', () => {
+    const d = SUBTITLE_PASS_DEFAULTS;
+    expect(passConfig({ minPresent: 1.5, minConfidence: -0.1, maxUnreadShare: 2, timeoutMs: 0 })).toMatchObject({
+      minPresent: d.minPresent, minConfidence: d.minConfidence, maxUnreadShare: d.maxUnreadShare, timeoutMs: d.timeoutMs });
+    expect(passConfig({ timeoutMs: 600000 }).timeoutMs).toBe(d.timeoutMs);
+    expect(passConfig({ minPresent: 0.5, minConfidence: 0.9, maxUnreadShare: 0, timeoutMs: 30000 })).toMatchObject({
+      minPresent: 0.5, minConfidence: 0.9, maxUnreadShare: 0, timeoutMs: 30000 });
   });
 });

@@ -119,7 +119,7 @@ function clearStagedNudges(overridePath, ids) {
 }
 
 /**
- * @param {{ api: { claim, progress, complete }, owner: string, runStep: (name, ctx) => Promise<{ code, stderrTail? }>,
+ * @param {{ api: { claim, progress, complete, usage? }, owner: string, runStep: (name, ctx) => Promise<{ code, stderrTail? }>,
  *   stageRoot: string, realDataDir?: string|null, pollMs?: number, sleep?: Function, schedule?: Function,
  *   log?: (event: string, data?: object) => void, ticks?: number }} p
  */
@@ -177,6 +177,12 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
       keepWords();
       if (stopped) {
         log('content-filter.worker.cancelled', { owner, ratingKey: rk, runId: run.id });
+        // The Jev calls made before the stop were billed: hand them to the app before the stage goes.
+        const rows = spent()?.aiUsage || [];
+        if (rows.length && typeof api.usage === 'function') {
+          await api.usage(rk, run.id, { owner, aiUsage: rows })
+            .catch((e) => log('content-filter.worker.usage-unsent', { owner, ratingKey: rk, runId: run.id, rows: rows.length, error: e.message }));
+        }
         rmSync(stage.dir, { recursive: true, force: true });
         continue;
       }
@@ -210,6 +216,7 @@ export function httpWorkerApi(appUrl, { fetchImpl = fetch } = {}) {
     claim: (owner, build = null) => post(`${base}/jobs/claim`, { owner, ...(build ? { build } : {}) }),
     progress: (rk, runId, body) => post(`${base}/${rk}/jobs/${encodeURIComponent(runId)}/progress`, body),
     complete: (rk, runId, body) => post(`${base}/${rk}/jobs/${encodeURIComponent(runId)}/complete`, body),
+    usage: (rk, runId, body) => post(`${base}/${rk}/jobs/${encodeURIComponent(runId)}/usage`, body),
   };
 }
 

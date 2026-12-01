@@ -211,4 +211,29 @@ describe('a subtitles run on the worker', () => {
       } });
     expect(api.result).toMatchObject({ status: 'failed', step: 'subtitles', results: { aiUsage: [{ provider: 'jev', costUsd: 0.02 }], subtitles: true } });
   });
+
+  it('a stopped subtitles run sends the Jev usage it spent before the stage goes', async () => {
+    const api = fakeApi([subClaimed()]); const sent = [];
+    api.usage = async (rk, id, body) => { sent.push([rk, id, body]); };
+    api.progress = async (rk, id, body) => { if (!body.step?.progress) return; throw new Error('This run is no longer yours.'); };
+    await runWorker({ api, owner: 'w1', ticks: 1, sleep: async () => {}, stageRoot: mkdtempSync(path.join(os.tmpdir(), 'cf-w-')), realDataDir: null,
+      runStep: async (_name, ctx) => {
+        const f = path.join(ctx.mediaDir, 'content-filter', 'refine', '77', 'ai-usage.jsonl');
+        mkdirSync(path.dirname(f), { recursive: true });
+        writeFileSync(f, '{"provider":"jev","costUsd":0.03}\n');
+        ctx.onLine('Read 1/5 stretches');
+        await new Promise((r) => setTimeout(r, 20));
+        return { code: 1 };
+      } });
+    expect(api.calls.find((c) => c[0] === 'complete')).toBeUndefined();
+    expect(sent).toEqual([['77', 'r2', { owner: 'w1', aiUsage: [{ provider: 'jev', costUsd: 0.03 }] }]]);
+  });
+  it('a stopped run with no usage sends nothing', async () => {
+    const api = fakeApi([subClaimed()]); const sent = [];
+    api.usage = async (...a) => { sent.push(a); };
+    api.progress = async (rk, id, body) => { if (!body.step?.progress) return; throw new Error('This run is no longer yours.'); };
+    await runWorker({ api, owner: 'w1', ticks: 1, sleep: async () => {}, stageRoot: mkdtempSync(path.join(os.tmpdir(), 'cf-w-')), realDataDir: null,
+      runStep: async (_name, ctx) => { ctx.onLine('Read 1/5 stretches'); await new Promise((r) => setTimeout(r, 20)); return { code: 1 }; } });
+    expect(sent).toEqual([]);
+  });
 });

@@ -428,6 +428,28 @@ export class ContentFilterJobs {
     return { status: failed ? 'failed' : 'done' };
   }
 
+  /**
+   * A stopped (cancelled) or interrupted run's AI spend, from the worker that held it: the run never
+   * completes, but its Jev calls were billed. Recorded once per run (`usageReported`), only from the
+   * run's own worker, and never for a run still open (its spend comes with `complete`).
+   */
+  async reportUsage({ ratingKey, runId, owner, aiUsage = [] }) {
+    const rk = String(ratingKey);
+    await this.#withRecord(rk, (rec) => {
+      const r = rec.runs.find((x) => x.id === runId);
+      if (!r || r.worker !== owner) throw new JobConflict('This run is no longer yours.');
+      if (r.status !== 'cancelled' && r.status !== 'interrupted') throw new JobConflict('This run is still open: its usage comes with its results.');
+      if (r.usageReported) throw new JobConflict('This run\'s usage is already recorded.');
+      r.usageReported = true;
+    });
+    const rows = Array.isArray(aiUsage) ? aiUsage : [];
+    try { await this.#recordUsage(rk, rows); } catch (e) {
+      this.#logger.warn?.('content-filter.job.usage-record-failed', { ratingKey: rk, runId, error: e.message });
+    }
+    this.#logger.info?.('content-filter.job.usage', { ratingKey: rk, runId, worker: owner, rows: rows.length });
+    return { recorded: rows.length };
+  }
+
   /** Worker: claim the oldest queued run (atomic across workers via store.claim). Returns its film or null. */
   async claimNext(owner, build = null) {
     const { running, queued } = await this.state();

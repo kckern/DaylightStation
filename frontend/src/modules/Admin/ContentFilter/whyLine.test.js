@@ -59,6 +59,10 @@ describe('whyLine', () => {
     expect(sub('subtitles-unjudged')).toBe('Jev did not judge this word');
     expect(sub('subtitles-unsure')).toBe('Jev was not sure about this');
   });
+  it('a word Jev reads as another group names that group; the list still decides the effect', () => {
+    expect(whyLine(row({ timing: 'rough', unsure: ['subtitles-differs'], jevGroup: 'childish' })).text)
+      .toBe('Jev reads it as childish; your word list keeps its own group');
+  });
   it('a subtitles doubt keeps what refine found, joined', () => {
     expect(whyLine(row({ unsure: ['subtitles-unsure', 'refine-giveup'] })).text)
       .toBe('Jev was not sure about this. Refine could not find this word in the audio, so the rough time is kept. Check it by ear and drag the handles.');
