@@ -9,6 +9,7 @@ import { browserPreference } from "@/lib/browserPreference.js";
 import { STORAGE_KEYS } from "../constants.js";
 import { PLAYBACK_PARAM_KEYS, NAV_PARAM_KEYS, readPlaybackParams } from "../lib/urlParams.js";
 import mediaLog from "../logging/mediaLog.js";
+import { mediaPlayContext } from "../lib/mediaPlayContext.js";
 
 export const URL_TOKEN_KEY = STORAGE_KEYS.URL_COMMAND_TOKEN;
 const lastCommand = browserPreference(URL_TOKEN_KEY, null);
@@ -89,13 +90,16 @@ export function useUrlCommand(controller, searchString = typeof window !== 'unde
     if (cmd.shader != null) controller.config.setShader(cmd.shader);
     if (cmd.volume != null) controller.config.setVolume(cmd.volume);
 
+    // A deep link is a play picked by following it (media tech doc, "The
+    // item channel"); what it queues is marked `queue` by the queue itself.
+    const playContext = mediaPlayContext({ entry: { point: 'link' } });
     // Precedence (§8): play wins; queue appends after the played item.
     if (cmd.play) {
-      controller.queue.playNow({ contentId: cmd.play, ...cmd.quality }, { clearRest: true });
+      controller.queue.playNow({ contentId: cmd.play, ...cmd.quality, playContext }, { clearRest: true });
       mediaLog.urlCommandProcessed({ param: 'play', value: cmd.play });
     }
     if (cmd.queue) {
-      controller.queue.add({ contentId: cmd.queue, ...cmd.quality });
+      controller.queue.add({ contentId: cmd.queue, ...cmd.quality, playContext });
       mediaLog.urlCommandProcessed({ param: 'queue', value: cmd.queue });
     }
 
