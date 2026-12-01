@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {createAdminInterventionRuntime} from './adminIntervention.mjs';
+import {createSessionsChangedFanout} from "./sessionsChangedFanout.mjs";
 /** Existing fitness api runtime assembly; preserves construction order. */
 import path from "path";
 import { YamlFitnessHistoryRepository as YamlFitnessHistoryRepository } from "../adapters/YamlFitnessHistoryRepository.mjs";
@@ -270,7 +271,10 @@ let providerWebhookAdapters = {};
     saveWorkout,
     exerciseLibrary,
     fitnessPlayableModule,
-    onSessionsChanged: (change) => dependencies.fitnessStateGatesProducer?.requestReconcile(change),
+    // A getter: the State Gates producer is wired after this runtime.
+    onSessionsChanged: (change) => createSessionsChangedFanout({
+      stateGatesProducer: dependencies.fitnessStateGatesProducer, onEvidenceChanged: dependencies.onEvidenceChanged ?? null,
+    })(change),
     logger: rootLogger.child({ module: 'fitness-api' })
   });
   return { stravaEnrichmentService, stravaReconciliationService, stravaSyncHealth, adminIntervention: parentalIntervention?.authority, identityRelay };
