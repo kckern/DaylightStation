@@ -505,6 +505,8 @@ try {
     const { WarmSchoolDayReads } = await import("../application/usecases/WarmSchoolDayReads.mjs");
     const liveDay = () => agendaResource?.liveStudyDay?.() ?? null;
     const warm = new WarmSchoolDayReads({
+      // Let requests run between reads: one event-loop turn each.
+      yieldTurn: () => new Promise((resolve) => setImmediate(resolve)),
       listLearners: () => schoolLearnerDirectory.listLearners(),
       reads: [
         getTeacherToday && { name: 'teacher-day', read: (learnerId) => getTeacherToday.execute({ version: 'v2', learnerId }) },

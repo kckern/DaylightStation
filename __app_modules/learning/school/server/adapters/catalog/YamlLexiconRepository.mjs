@@ -47,7 +47,7 @@ export class YamlLexiconRepository {
       throw new Error(`lexicon '${ref}': ${error?.code === 'ENOENT' ? 'not found' : error.message}`);
     }
     // The adapter owns the on-disk document name; the domain only sees the package directory.
-    if (path.posix.basename(parsed.path) !== LEXICON_FILE) throw new Error(`lexicon '${ref}': a lexicon document must be named ${LEXICON_FILE}`);
+    if (path.basename(file) !== LEXICON_FILE) throw new Error(`lexicon '${ref}': a lexicon document must be named ${LEXICON_FILE}`);
     const { errors, lexicon } = validateLexicon(raw);
     if (errors.length) throw new Error(`lexicon '${ref}': ${errors.join('; ')}`);
     // The package id keys learner status and recordings. Pinning it to the

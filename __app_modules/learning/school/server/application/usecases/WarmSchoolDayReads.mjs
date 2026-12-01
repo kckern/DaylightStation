@@ -19,7 +19,8 @@ export class WarmSchoolDayReads {
    */
   constructor({
     listLearners, reads = [], logger = console,
-    yieldTurn = () => new Promise((resolve) => setImmediate(resolve)),
+    // Composition injects a real event-loop turn; without one the warm-up does not yield.
+    yieldTurn = async () => {},
     now = () => Date.now(),
   } = {}) {
     if (typeof listLearners !== 'function') throw new Error('WarmSchoolDayReads requires listLearners');

@@ -13,7 +13,7 @@
  * Reference: __docs/reference/core/content-filter-review-page.md (Review clips).
  */
 import { execFile } from 'child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
+import { fileExists, ensureDir, readBinaryFromPath, deleteFile } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import { promisify } from 'util';
 import { clipFileName } from '../../server/domain/content-filter/reviewClips.mjs';
@@ -76,7 +76,7 @@ const defaultRun = (args, { timeout = CLIP_CUT_TIMEOUT_MS } = {}) => execFileP('
  *   scratch: string, run?: Function, log?: Function, sleep?: Function, pollMs?: number, ticks?: number, readFile?: Function }} p
  */
 export async function runClipWorker({ api, owner, resolveFilm, scratch, run = defaultRun, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  pollMs = CLIP_POLL_MS, ticks = Infinity, readFile = readFileSync }) {
+  pollMs = CLIP_POLL_MS, ticks = Infinity, readFile = readBinaryFromPath }) {
   log('content-filter.clips.worker.started', { owner });
   for (let i = 0; i < ticks; i++) {
     let claimed = null;
@@ -91,7 +91,7 @@ export async function runClipWorker({ api, owner, resolveFilm, scratch, run = de
       const film = await resolveFilm(rk);
       const { cuts, replaced } = planCuts(claimed, film.source);
       log('content-filter.clips.worker.claimed', { owner, ratingKey: rk, cuts: cuts.length, replaced, picture: film.proxy ? (film.copyVideo ? 'copy' : 'copy-encoded') : 'film', kind: film.kind ?? null });
-      mkdirSync(scratch, { recursive: true });
+      ensureDir(scratch);
       for (const w of cuts) {
         const name = clipFileName({ source: film.source, start: w.start, end: w.end });
         const out = path.join(scratch, `${rk}-${name}`);
@@ -108,7 +108,7 @@ export async function runClipWorker({ api, owner, resolveFilm, scratch, run = de
           // The batch was handed to another worker, or the app went away: stop here.
           if (/no longer yours|HTTP 409/i.test(String(e.message))) break;
         } finally {
-          rmSync(out, { force: true });
+          deleteFile(out);
         }
       }
     } catch (e) {
@@ -152,7 +152,7 @@ export async function resolveClipFilm(rk, { metadata, chooseSource, proxyDir = n
   const source = `${part.id}-${part.size ?? 'x'}`;
   let proxy = null; let copyVideo = false;
   const candidate = proxyDir ? path.join(proxyDir, proxyName({ partId: String(part.id), size: part.size ?? null })) : null;
-  if (candidate && existsSync(candidate)) {
+  if (candidate && fileExists(candidate)) {
     try {
       const ok = fit({ original: await probe(chosen.src), proxy: await probe(candidate) }).ok;
       if (ok) proxy = candidate;

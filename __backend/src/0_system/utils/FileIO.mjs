@@ -1273,3 +1273,15 @@ export function makeTempDirSync(prefix) {
 export function resolveRealPathStrict(filePath) {
   return fs.realpathSync(filePath);
 }
+
+/** Read the first `maxBytes` bytes of a file as a Buffer (byte-exact; errors preserved). */
+export async function readBytesPrefixAsync(filePath, maxBytes) {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(Math.max(0, maxBytes));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}

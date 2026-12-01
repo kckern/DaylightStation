@@ -5,7 +5,7 @@ export const CLIP_CLAIM_TTL_MS = 10 * 60e3;
 /** A film whose clips all cover its list is still re-checked this often (the film copy may have been replaced). */
 export const CLIP_RECHECK_MS = 6 * 3600e3;
 /** All review clips together stay under this; least recently used go first. */
-export const CLIP_STORE_MAX_BYTES = (Number(process.env.CONTENT_FILTER_CLIPS_MAX_GB) || 4) * 1024 ** 3;
+export const CLIP_STORE_MAX_BYTES = 4 * 1024 ** 3;
 /** One clip is never larger than this (a 5-minute 480p clip is ~40 MB). */
 export const CLIP_MAX_BYTES = 200 * 1024 ** 2;
 

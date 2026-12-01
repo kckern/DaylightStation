@@ -40,6 +40,8 @@ export async function createContentFilterRuntime({ configService, rootLogger, ai
     store: new FilesystemReviewClipStore({ mediaDir: configService.getMediaDir() }),
     rowsOf: async (rk) => (await contentFilterReview.get({ ratingKey: rk }))?.rows || [],
     logger,
+    // CONTENT_FILTER_CLIPS_MAX_GB overrides the default cap; read here so the use case holds no process access.
+    ...(Number(process.env.CONTENT_FILTER_CLIPS_MAX_GB) > 0 ? { maxBytes: Number(process.env.CONTENT_FILTER_CLIPS_MAX_GB) * 1024 ** 3 } : {}),
   });
   const wantClips = (rk, reason) => contentFilterClips.want(rk, { reason })
     .catch((err) => logger.debug?.('content-filter.clips.want-skipped', { ratingKey: rk, reason, error: err?.message }));
