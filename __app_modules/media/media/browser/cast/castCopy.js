@@ -3,6 +3,11 @@
 // and raw ids stop here — everything this module returns is meant to be
 // read by a person on a couch, not a developer in a log.
 
+import { isHubSpeaker } from "./speakerStart.js";
+import { speakerRefusalText } from "../../../../../shared/contracts/media/hubSpeaker.mjs";
+
+export { speakerRefusalText };
+
 // Wake-and-load steps (WakeAndLoadService.mjs STEPS) → what the user sees.
 // Order: power → verify → volume → prepare → prewarm → load (→ playback).
 // Wording fits the kind of screen (RELY.2a/AC3): a speaker is never a "TV".
@@ -195,7 +200,23 @@ export function notSentReason(d, kind) {
  * not-sent → what kept it from reaching the screen; failed → the step it
  * stopped at; unconfirmed → the screen never reported it playing.
  */
+/**
+ * Why a play to a playback-hub speaker was refused, in words: the backend's
+ * (the hub's own message, or the plain text for its code), and never a bare
+ * reason code. Null for anything that is not a hub speaker.
+ */
+export function speakerRefusal(d) {
+  if (!isHubSpeaker(d?.targetId ?? d?.deviceId)) return null;
+  const error = typeof d?.error === 'string' && d.error && d.error !== 'unknown' ? d.error : null;
+  if (error && !speakerRefusalText(error)) return error;
+  return speakerRefusalText(error ?? d?.refusal) ?? speakerRefusalText(d?.refusal) ?? null;
+}
+
 export function failureReason(d, phase, kind) {
+  if (phase === 'failed' || phase === 'not-sent') {
+    const refusal = speakerRefusal(d);
+    if (refusal) return refusal;
+  }
   if (phase === 'not-sent') return notSentReason(d, kind);
   if (phase === 'unconfirmed') return 'it never reported playing';
   const phrase = friendlyStepPhrase(d?.failedStep, kind);

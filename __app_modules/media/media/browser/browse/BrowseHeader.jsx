@@ -3,7 +3,8 @@
 // study rec 1–3, owner-approved 2026-11-27). Picture, name, the parent as a
 // link, one muted facts line, the summary clamped with More (3 lines on the
 // Mac, 2 on a phone, where it sits below the buttons), and the info view's own
-// row of play controls (ItemActionRow) — never a row of long text buttons.
+// row of play controls (ItemActionRow: one Play control with its ▾ list, and
+// More ⋯) — never a row of long text buttons.
 // Its words come from browseHeaderModel.js.
 import React, { useEffect } from 'react';
 import { Image, Text, Title } from '@mantine/core';
@@ -15,8 +16,8 @@ import mediaLog from "../logging/mediaLog.js";
 
 // Browse keeps the ids its header had before (live specs drive them).
 const BROWSE_TEST_IDS = Object.freeze({
-  row: 'browse-dispatch-actions', play: 'browse-dispatch-play', playHere: 'browse-dispatch-play-here',
-  playOn: 'browse-dispatch-play-on', more: 'browse-dispatch-more', moreMenu: 'browse-dispatch-more-menu',
+  row: 'browse-dispatch-actions', play: 'browse-dispatch-play', choose: 'browse-dispatch-play-choose', shuffleSwitch: 'browse-dispatch-shuffle-switch',
+  more: 'browse-dispatch-more', moreMenu: 'browse-dispatch-more-menu',
   menu: { shuffle: 'browse-dispatch-shuffle', add: 'browse-dispatch-queue', fromStart: 'browse-dispatch-from-start' },
 });
 

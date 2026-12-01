@@ -12,7 +12,9 @@ import java.util.regex.Pattern;
  *
  *   backend.baseUrl   the backend's origin. Empty: the origin of webview.startUrl.
  *   identity.user     the household user this install acts for. Empty: not configured.
- *   identity.device   sent as X-Daylight-Device. Empty: "fleet:<device id>".
+ *   identity.device   sent as X-Daylight-Device. Empty: "fleet:<device id>". On an Android
+ *                     emulator either one becomes "<id>-emulator" (Emulator): an emulator
+ *                     never speaks as the device whose build it runs.
  *
  * None is a secret, and none is written in a device file: an address or a name is a
  * {placeholder} resolved from the private file when the payload is built.
@@ -30,22 +32,29 @@ public final class Backend {
 
     private final SettingsRegistry settings;
     private final String deviceId;
+    private final boolean emulator;
 
-    private Backend(SettingsRegistry settings, String deviceId) {
+    private Backend(SettingsRegistry settings, String deviceId, boolean emulator) {
         this.settings = settings;
         this.deviceId = deviceId;
+        this.emulator = emulator;
     }
 
     public static Backend from(CoreContext core) { return from(core.settings(), core.deviceId()); }
 
     public static Backend from(SettingsRegistry s, String deviceId) {
+        return from(s, deviceId, net.kckern.daylight.core.Emulator.running());
+    }
+
+    /** {@code emulator}: whether this install runs on an Android emulator (Emulator.running()). */
+    public static Backend from(SettingsRegistry s, String deviceId, boolean emulator) {
         declareOnce(s, BASE_URL, value -> ((String) value).isEmpty() || Origins.of((String) value) != null
                 ? null : "is not an http(s) URL");
         declareOnce(s, USER, value -> ((String) value).isEmpty() || USER_NAME.matcher((String) value).matches()
                 ? null : "must be 1 to 64 letters, digits, '.', '_' or '-'");
         declareOnce(s, DEVICE, value -> ((String) value).isEmpty() || DEVICE_ID.matcher((String) value).matches()
                 ? null : "must be fleet:<id> or browser:<id>");
-        return new Backend(s, deviceId);
+        return new Backend(s, deviceId, emulator);
     }
 
     private static void declareOnce(SettingsRegistry s, String key, SettingsRegistry.Rule rule) {
@@ -170,6 +179,12 @@ public final class Backend {
     /** Sent as X-Daylight-Device. A fleet id must be a key in the household devices.yml. */
     public String deviceHeader() {
         String d = (String) settings.get(DEVICE);
-        return d.isEmpty() ? "fleet:" + deviceId : d;
+        String header = d.isEmpty() ? "fleet:" + deviceId : d;
+        if (!emulator) return header;
+        int colon = header.indexOf(':');
+        return header.substring(0, colon + 1) + net.kckern.daylight.core.Emulator.twin(header.substring(colon + 1));
     }
+
+    /** Whether this install runs on an Android emulator: its header is then its own (Emulator). */
+    public boolean onEmulator() { return emulator; }
 }

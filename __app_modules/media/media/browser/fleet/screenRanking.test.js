@@ -38,3 +38,13 @@ describe('screen ranking (smart long lists)', () => {
     expect(ids(top)).toEqual(['office-tv', 'browser:abc', 'kitchen']);
   });
 });
+
+describe('screenCanTop: another app\'s screen', () => {
+  it('stays under More unless chosen, whatever the habit weight', async () => {
+    const { screenCanTop: canTop } = await import('./screenRanking.js');
+    const piano = { id: 'piano-tablet', type: 'android-tablet', appScreen: 'piano' };
+    expect(canTop({ weights: new Map([['piano-tablet', 9]]) })(piano)).toBe(false);
+    expect(canTop({ preferredIds: ['piano-tablet'] })(piano)).toBe(true);
+    expect(canTop({})({ id: 'office-tv', type: 'linux-pc' })).toBe(true);
+  });
+});

@@ -41,15 +41,16 @@ import { ItemDestinationPicker } from "../actions/ItemDestinationPicker.jsx";
 import { useHouseholdResultActions } from "../household/useHouseholdResultActions.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { rankByHabits } from "../habits/mediaHabits.js";
-import { DestinationChip, useDestinationCycle } from "./DestinationChip.jsx";
+import { PlayChoice } from "./PlayChoice.jsx";
 import { useReturnFromSearchDetail } from "./useReturnFromSearchDetail.js";
 import { useSearchRecents } from "./useSearchRecents.js";
 import { useLinkResult, isLinkItem } from "./link/useLinkResult.js";
 import "./Search.scss";
 
-// `destinationWrapper`: a component the chip is wrapped in — the desktop dock
-// passes FirstUseCard so the first-use naming prompt points at the chip.
-export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrapper: DestinationWrapper = null, destinationControlRef = null }) {
+// Where ▶ plays is not part of the box: the dock shows it beside the box
+// (search/DestinationControl.jsx). Tab moves focus as anywhere else; Alt+↓ in
+// the box opens the dock's destination list.
+export function MediaContentSearch({ inputRef: suppliedInputRef }) {
   const ownInputRef = useRef(null);
   const inputRef = suppliedInputRef ?? ownInputRef;
   // How the last pick was made, for the log: Enter in the box, else a tap.
@@ -107,7 +108,6 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
   const [boxText, setBoxText] = useState('');
   const link = useLinkResult(boxText);
   const linkItem = link.item;
-  const rowLabels = useCallback((item) => (isLinkItem(item) ? link.rowLabels : rowLabelsFor(item)), [link.rowLabels, rowLabelsFor]);
   const transformResults = useCallback((results, { query = '', searching = false } = {}) => {
     queryRef.current = query;
     const collapsed = collapseResultEditions(results);
@@ -124,24 +124,8 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
     shownRef.current = shown;
     return shown;
   }, [scoresFor, rememberedFor, wholeCatalog, linkItem, boxText]);
-  // The destination lives in the box: Tab / Shift+Tab (input focused only)
-  // and a click on the chip step through where ▶ plays. Outside an aim
-  // provider nothing is handled and Tab closes the search as before.
-  const { cycle: cycleDestination } = useDestinationCycle();
-  const handleTabKey = useCallback((dir) => cycleDestination(dir, 'tab'), [cycleDestination]);
-  // The careful choice: the chip's ▾ list, also opened by Alt+↓ in the box.
-  const [destListOpen, setDestListOpen] = useState(false);
-  const chip = (
-    <DestinationChip
-      controlRef={destinationControlRef}
-      listOpen={destListOpen}
-      onListOpenChange={setDestListOpen}
-      returnFocusRef={inputRef}
-    />
-  );
-  const destinationChip = DestinationWrapper ? <DestinationWrapper>{chip}</DestinationWrapper> : chip;
   // The header's destination control is in use: keep this search open (FIND.1b).
-  const { active: destinationInteractionActive } = useDestinationInteraction();
+  const { active: destinationInteractionActive, openList: openDestinationList } = useDestinationInteraction();
 
   // Transient: ContentCombobox reverts to value="" on close, so a selection is
   // a one-shot dispatch, never a committed/persisted value.
@@ -179,7 +163,8 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
   // Trailing ▶ on a container row: send the whole thing to the current
   // destination. Its outcome is reported by useContentDispatch through the
   // one outcome system, the same as every other entry point.
-  const handlePlayAll = useCallback((item) => {
+  // `targetIds`: one play somewhere else, picked from the row ▶'s list.
+  const handlePlayAll = useCallback((item, targetIds = null) => {
     const id = item?.id;
     if (!id) return;
     if (isLinkItem(item)) { link.playPrimary(); return; }
@@ -188,7 +173,7 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
     rememberWords();
     // A playable row's own ▶: play it where the ▶ says.
     // A film nobody has chosen a screen for asks where (its ▶ read "Play on…").
-    const from = searchFrom(id);
+    const from = { ...searchFrom(id), ...(Array.isArray(targetIds) ? { targetIds } : {}) };
     const ask = (route, what = item) => { if (route === 'ask') setOneShotAction({ kind: 'playOn', item: what, ...from }); };
     if (!isContainer(item)) {
       const route = dispatchLeafVerb('playNow', id, item, from);
@@ -210,6 +195,24 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
     ask(route);
     log.info('dispatch', { contentId: id, route, verb: 'playAll' });
   }, [playContainerAsQueue, dispatchLeafVerb, continueFor, log, recordPick, rememberWords, link, searchFrom]);
+
+  // A row's ▶ is an icon named for where it plays; a right-click or long
+  // press on it opens the destination list for that one play.
+  const rowLabels = useCallback((item) => {
+    if (isLinkItem(item)) return link.rowLabels;
+    const labels = rowLabelsFor(item);
+    if (!labels || !labels.playChoice) return labels;
+    return {
+      ...labels,
+      wrapPlay: (button) => (
+        <PlayChoice item={item} asks={!!labels.playAsks} enabled={!labels.playBusy}
+          onPlayOn={(targetIds) => handlePlayAll(item, targetIds)}
+          onChooseSeveral={() => setOneShotAction({ kind: 'playOn', item, ...searchFrom(item.id) })}>
+          {button}
+        </PlayChoice>
+      ),
+    };
+  }, [link.rowLabels, rowLabelsFor, handlePlayAll, searchFrom]);
 
   // Trailing ⋯ on a leaf row: Play Now / Play Next / Up Next / Add to Queue
   // / Open detail.
@@ -253,7 +256,7 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
             if (e.key === 'ArrowDown' && e.altKey && e.target?.tagName === 'INPUT') {
               e.preventDefault();
               e.stopPropagation();
-              setDestListOpen(true);
+              openDestinationList?.();
               return;
             }
             viaRef.current = e.key === 'Enter' ? 'enter' : 'tap';
@@ -274,8 +277,6 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
             onPlayAll={handlePlayAll}
             onMore={handleMore}
             onAction={({ kind, item }) => handleMore(kind, item)}
-            inputAccessory={destinationChip}
-            onTabKey={handleTabKey}
             transformResults={transformResults}
             // Smart long lists: the first eight (habit-ranked), then Show all N.
             collapseAt={SEARCH_RESULTS_SHOWN}
@@ -312,7 +313,7 @@ export function MediaContentSearch({ inputRef: suppliedInputRef, destinationWrap
             // results shown on reopen are the ones it found.
             // A one-shot Play on… / Add on… picker is a destination choice made FOR this search: its
             // modal takes focus, which must not read as leaving the search (FIND.1a/AC5).
-            destinationInteractionActive={destinationInteractionActive || oneShotAction !== null || destListOpen}
+            destinationInteractionActive={destinationInteractionActive || oneShotAction !== null}
           />
         </div>
       </div>

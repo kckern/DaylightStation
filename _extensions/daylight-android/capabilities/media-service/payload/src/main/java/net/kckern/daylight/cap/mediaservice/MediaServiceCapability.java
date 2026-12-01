@@ -125,6 +125,14 @@ public final class MediaServiceCapability implements Capability {
         catch (Exception notJson) { return failure(400, "bad_request").body.toString(); }
         return call(parsed).body.toString();
     };
+    /** Whether this install runs on an Android emulator (Backend.onEmulator, set in register; EmulatorProgress). */
+    boolean emulator;
+    /** Whether a test opted an emulator in to posting progress: the file EmulatorProgress.OPT_IN. Set in tests. */
+    java.util.function.BooleanSupplier progressOptIn = this::progressOptInFileThere;
+    /** The X-Daylight-Device every request of this capability carries (set in register). */
+    BackendHttp.DeviceHeader clientDevice;
+    /** Where the start's identity line goes: home's client-log, through the telemetry relay's path. Set in tests. */
+    java.util.function.Consumer<JSONObject> identitySink;
     private volatile long lastReportAtMs;
     private volatile String lastError = "";
     private volatile int reportsSent;
@@ -142,11 +150,16 @@ public final class MediaServiceCapability implements Capability {
     @Override public void register(final CoreContext core) {
         this.core = core;
         this.backend = Backend.from(core);
+        this.emulator = backend.onEmulator();
+        // Every request names the install: on an emulator, its own id (Backend.deviceHeader).
+        clientDevice = backend::deviceHeader;
         // Media calls decide "is home there": a short connect timeout (captive Wi-Fi answers nothing).
-        BackendHttp http = BackendHttp.fastConnect(backend::deviceHeader, CONNECT_MS);
+        BackendHttp http = BackendHttp.fastConnect(clientDevice, CONNECT_MS);
+        // Sent only from the running app, as core's telemetry relay is attached only there (a JVM test sets its own).
+        if (identitySink == null && core.shell().context() != null) identitySink = event -> sendIdentity(http, event);
         // Media calls (resolve, browse, progress) give up quickly both ways; the inbox's long poll
         // and the screen remote keep the ordinary read timeout.
-        if (api == null) api = new BackendMediaApi(backend, BackendHttp.fast(backend::deviceHeader, CONNECT_MS, READ_MS_MEDIA));
+        if (api == null) api = new BackendMediaApi(backend, BackendHttp.fast(clientDevice, CONNECT_MS, READ_MS_MEDIA));
         if (screens == null) screens = new ScreenRemote(http, backend::url, () -> (String) core.settings().get(REMOTE_NAME));
         if (clock == null) clock = System::currentTimeMillis;
         // The tabs a car shows: "Label=target;Label=target", a target being recent,
@@ -175,7 +188,6 @@ public final class MediaServiceCapability implements Capability {
         core.settings().declare(DOWNLOAD_LOCATION, SettingsRegistry.Type.STRING, "internal",
                 value -> "internal".equals(value) || "sd".equals(value) ? null : "media.downloadLocation: internal or sd");
         if (inbox == null) {
-            boolean emulator = runningOnEmulator();
             inbox = new PlayInbox(http, backend::url, InboxIdentity.inboxDeviceId(core.deviceId(), emulator),
                     InboxIdentity.installId(stateDir()), InboxIdentity.model(buildModel()), this::inboxToken, mediaId -> {
                 Launcher l = launcher();
@@ -272,6 +284,7 @@ public final class MediaServiceCapability implements Capability {
         core.router().route("POST", "/media/event", req -> respond(call(Requests.body(req).put("op", "event"))));
         core.router().route("GET", "/media/status", req -> Router.Response.json(200, Replies.ok()
                 .put("lastReportAtMs", lastReportAtMs).put("lastError", lastError).put("reports", reportsSent)
+                .put("writesHousehold", writesHousehold())
                 .put("problems", new JSONArray(problems()))));
     }
 
@@ -296,9 +309,65 @@ public final class MediaServiceCapability implements Capability {
             // Which inbox this install answers (an emulator never the phone's); never the token.
             core.shell().note("MEDIA", "inbox: polling as " + inbox.deviceId() + ", token " + (inboxToken().isEmpty() ? "absent" : "present"));
         }
+        // An emulator not opted in drops the progress it kept to send: an older build queued it
+        // under the phone's session ids, and nothing it kept is ever sent (EmulatorProgress).
+        if (!writesHousehold()) {
+            for (JSONObject body : pending().waiting()) pending().sent(body.optString("assetId"));
+        }
+        announceIdentity();
         // Progress kept while offline goes out as soon as the payload runs with a backend.
         ExecutorService w0 = worker;
         if (w0 != null) w0.execute(this::flushPending);
+    }
+
+    /** The event the start says which identity this install speaks as with. */
+    static final String IDENTITY_EVENT = "app.identity";
+    /** Process-wide (a system property survives a payload reload): the identity is said once per process. */
+    static final String IDENTITY_SAID = "daylight.media.identitySaid";
+
+    /** {device, emulator, writesHousehold}: who this install is to home, and whether it writes there. */
+    JSONObject identity() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("device", clientDevice == null ? JSONObject.NULL : clientDevice.value())
+                    .put("emulator", emulator).put("writesHousehold", writesHousehold());
+        } catch (Exception never) { /* put of a string and two booleans */ }
+        return o;
+    }
+
+    /**
+     * Once per process start, one line in the log store naming the identity in use: a real
+     * device taken for an emulator would otherwise stop writing household data with nothing
+     * said. A warning on an emulator, info on a device. Also noted locally.
+     */
+    private void announceIdentity() {
+        synchronized (System.class) {
+            if (System.getProperty(IDENTITY_SAID) != null) return;
+            System.setProperty(IDENTITY_SAID, "1");
+        }
+        JSONObject id = identity();
+        core.shell().note("MEDIA", "identity " + id);
+        try {
+            JSONObject event = net.kckern.daylight.core.backend.TelemetryRelay.event(IDENTITY_EVENT,
+                    emulator ? "warn" : "info", "media-service", id, clock.getAsLong());
+            java.util.function.Consumer<JSONObject> sink = identitySink;
+            if (sink != null) sink.accept(event);
+        } catch (Exception notSaid) {
+            core.shell().note("MEDIA", "identity line not made: " + notSaid.getClass().getSimpleName());
+        }
+    }
+
+    /** Off the start's thread; tried again while home is not reached (about 10 minutes), then given up. */
+    private void sendIdentity(net.kckern.daylight.core.backend.Http http, JSONObject event) {
+        Thread t = new Thread(() -> {
+            JSONArray one = new JSONArray().put(event);
+            for (int attempt = 0; attempt < 20; attempt++) {
+                if (net.kckern.daylight.core.backend.TelemetryRelay.send(backend, http, one)) return;
+                try { Thread.sleep(30_000); } catch (InterruptedException stopped) { return; }
+            }
+        }, "daylight-identity");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The installed service reads the pins from the surface cache: it may run with no payload loaded. */
@@ -566,6 +635,8 @@ public final class MediaServiceCapability implements Capability {
                 for (int i = 0; ids != null && i < ids.length() && i < 200; i++) {
                     String cid = ids.optString(i);
                     if (!ContentId.valid(cid)) continue;
+                    // An emulator not opted in marks nothing at home (EmulatorProgress).
+                    if (!writesHousehold()) continue;
                     api.markWatched(cid, finished);
                     done++;
                 }
@@ -686,6 +757,7 @@ public final class MediaServiceCapability implements Capability {
                 if (!("keep".equals(decision) || "clear".equals(decision)) || (all && !"clear".equals(decision))) return failure(400, "bad_request");
                 String id = Json.str(request, "contentId");
                 if (!all && !ContentId.valid(id)) return failure(400, "bad_request");
+                if (!writesHousehold()) return failure(403, EMULATOR_READ_ONLY);
                 JSONObject answer = api.decideContinueReview(id, all, decision);
                 health.answered();
                 JSONArray decided = answer.optJSONArray("decided");
@@ -700,9 +772,11 @@ public final class MediaServiceCapability implements Capability {
             if ("share-status".equals(op)) return shareStatus(request);
             if ("share-item-play".equals(op)) return shareItemPlay(request);
             if ("share-retry".equals(op)) return shareRetry(request);
-            if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), runningOnEmulator())));
+            if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), emulator)));
             if ("screen-session".equals(op)) return new Outcome(200, ScreenThumbs.absolutize(screens.session(Json.str(request, "device")), ref -> backend.absolute(ref)));
-            if ("screen-command".equals(op)) return new Outcome(200, screens.command(request));
+            // A screen is the household's: an emulator not opted in drives none (EmulatorProgress).
+            if ("screen-command".equals(op)) return writesHousehold() ? new Outcome(200, screens.command(request))
+                    : failure(403, EMULATOR_READ_ONLY);
             return failure(400, "bad_request");
         } catch (IllegalArgumentException refused) {
             return failure(400, "bad_request");
@@ -882,6 +956,7 @@ public final class MediaServiceCapability implements Capability {
             clean.put(new JSONObject().put("id", cid).put("title", it.optString("title", "")));
         }
         if (clean.length() == 0) return failure(400, "bad_request");
+        if (!writesHousehold()) return failure(403, EMULATOR_READ_ONLY);
         JSONObject made = api.savePlaylist(title, clean);
         return new Outcome(200, Replies.ok().put("id", made.optString("id")).put("title", made.optString("title", title))
                 .put("count", made.optInt("count", clean.length())));
@@ -1477,6 +1552,8 @@ public final class MediaServiceCapability implements Capability {
     }
 
     private void flushPendingOnce() {
+        // An emulator not opted in sends nothing it kept from before (EmulatorProgress).
+        if (!writesHousehold()) return;
         for (JSONObject body : pending().waiting()) {
             try {
                 body.put("sentAt", clock.getAsLong());
@@ -1642,14 +1719,6 @@ public final class MediaServiceCapability implements Capability {
         }
     }
 
-    private static boolean runningOnEmulator() {
-        try {
-            return InboxIdentity.emulator(android.os.Build.FINGERPRINT, android.os.Build.HARDWARE,
-                    android.os.Build.PRODUCT, android.os.Build.MODEL);
-        } catch (Throwable noAndroid) {
-            return false;   // a JVM test
-        }
-    }
 
     private static String buildModel() {
         try { return android.os.Build.MODEL; } catch (Throwable noAndroid) { return ""; }
@@ -2052,6 +2121,8 @@ public final class MediaServiceCapability implements Capability {
 
     /** Sends the hides home has not heard, oldest first; false when one is still waiting. */
     private boolean flushHides() {
+        // An emulator not opted in keeps its hides on the install (EmulatorProgress).
+        if (!writesHousehold()) return false;
         for (JSONObject w : hides().waiting()) {
             String id = w.optString("contentId"), op = w.optString("op");
             try {
@@ -2169,11 +2240,13 @@ public final class MediaServiceCapability implements Capability {
         }
         if (parts.isEmpty()) parts.add(id);
         int done = 0;
-        for (String part : parts) { api.markWatched(part, finished); done++; }
+        // An emulator not opted in marks nothing at home (EmulatorProgress); its own hide below still applies here.
+        if (writesHousehold()) for (String part : parts) { api.markWatched(part, finished); done++; }
         if (finished) hides().hide(id, clock.getAsLong()); else hides().unhide(id, clock.getAsLong());
         // Undo: home's "not finished" starts a part over; the card's place is put back.
         long place = request.optLong("restoreSeconds", -1), length = request.optLong("durationSeconds", 0);
-        if (!finished && place > 0) {
+        // An emulator not opted in posts no play/log, this one included (EmulatorProgress).
+        if (!finished && place > 0 && writesHousehold()) {
             try {
                 // The place is the part's (a Continue row names the book and the part it is in).
                 String at = ContentId.valid(Json.str(request, "playContentId")) ? Json.str(request, "playContentId") : id;
@@ -2278,7 +2351,37 @@ public final class MediaServiceCapability implements Capability {
     }
 
     /** This payload's run: home measures listened time between reports of one session (§13). */
-    static final String SESSION = "phone-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    /** What a household write from an emulator not opted in is refused with (EmulatorProgress). */
+    static final String EMULATOR_READ_ONLY = "emulator_read_only";
+
+    static final String RUN = java.util.UUID.randomUUID().toString().substring(0, 8);
+
+    /** The run's session id: phone-<run>, or phone-emulator-<run> on an emulator (EmulatorProgress). */
+    String session() { return EmulatorProgress.sessionId(emulator, RUN); }
+
+    /**
+     * Whether this install writes the household's media state: progress reports, watched marks,
+     * Continue hides and review decisions, saved playlists. A device always; an emulator only
+     * when a test opted in (EmulatorProgress).
+     */
+    boolean writesHousehold() {
+        boolean optedIn = false;
+        if (emulator) {
+            try { optedIn = progressOptIn.getAsBoolean(); } catch (RuntimeException unreadable) { optedIn = false; }
+        }
+        return EmulatorProgress.posts(emulator, optedIn);
+    }
+
+    /** The opt-in file in the app's files dir (the parent of the shell's payloads dir). */
+    private boolean progressOptInFileThere() {
+        try {
+            Object payloadDir = core == null ? null : core.shell().payloadDir();
+            java.io.File files = payloadDir instanceof java.io.File ? ((java.io.File) payloadDir).getParentFile() : null;
+            return files != null && new java.io.File(files, EmulatorProgress.OPT_IN).isFile();
+        } catch (RuntimeException none) {
+            return false;
+        }
+    }
 
     private Outcome event(JSONObject e) throws Exception {
         String id = Json.str(e, "id");
@@ -2292,7 +2395,7 @@ public final class MediaServiceCapability implements Capability {
         for (ProgressReporter.Report report : reports) {
             report.observedAt = heard;
             report.rate = Double.isNaN(rate) || rate <= 0 ? 1.0 : rate;
-            report.sessionId = SESSION;
+            report.sessionId = session();
             heardHere.heard(report.contentId, report.seconds, report.naturalEnd, heard);
             send(report);
         }
@@ -2308,6 +2411,11 @@ public final class MediaServiceCapability implements Capability {
             try {
                 JSONObject body = report.toBody();
                 positions().keep(body);
+                if (!writesHousehold()) {
+                    // An emulator not opted in: the place stays here only, nothing is queued (EmulatorProgress).
+                    lastError = "emulator: progress kept on this install only";
+                    return;
+                }
                 try {
                     body.put("sentAt", clock.getAsLong());
                     answered(body, api.log(body));

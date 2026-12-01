@@ -85,6 +85,9 @@ export const mediaLog = {
   outcomeRecorded:        info('outcome.recorded'),
   outcomeResolved:        info('outcome.resolved'),
   outcomeCleared:         info('outcome.cleared'),
+  // A start on a playback-hub speaker resolved from its fleet snapshot:
+  // { attemptId, targetId, outcome: 'confirmed'|'timeout', waitedMs }.
+  speakerStartResolved:   info('outcome.speaker-resolved'),
   outcomeRetried:         info('outcome.retried'),
   outcomeSentElsewhere:   info('outcome.sent-elsewhere'),
   outcomeDismissed:       debug('outcome.dismissed'),
@@ -95,16 +98,16 @@ export const mediaLog = {
   outcomeUndoFailed:      warn('outcome.undo-failed'),
   outcomeUndone:          info('outcome.undone'),
   destinationChanged:     info('dispatch.destination_changed'),
-  // The search box's destination chip: one step of its cycle (Tab, Shift+Tab
-  // or a click), and an aimed screen that left the fleet being let go.
-  searchDestinationCycled: info('search.destination-cycled'),
+  // The destination list (header "Plays on", a Play control's ▾, a row ▶'s
+  // right-click or long press): opened, and every change of destination
+  // picked from it, once, as `{from, to, via, oneOff}`. An aimed screen that
+  // left the fleet being let go; a restored aim at another app's screen let go.
   searchDestinationStale: info('search.destination-stale'),
   destListOpened:         info('dest.list-opened'),
   destListPicked:         info('dest.list-picked'),
   aimRestored:            info('aim.restored'),
+  aimAppScreenReleased:   info('aim.app-screen-released'),
   aimActivity:            sampled('aim.activity', { maxPerMinute: 30, aggregate: true }),
-  aimExpired:             info('aim.expired'),
-  aimExemption:           info('aim.exemption'),
   castSheetOpened:        info('cast.sheet_opened'),
   peekEntered:            info('peek.entered'),
   peekExited:             info('peek.exited'),
@@ -201,6 +204,8 @@ export const mediaLog = {
   // Browse headers and navigation (2026-11-27).
   parentOpened:           info('browse.parent-opened'),
   browseHeaderShown:      info('browse.header-shown'),
+  // A container page's Shuffle switch (browse/containerShuffle.js).
+  browseShuffleToggled:   info('browse.shuffle-toggled'),
   browseSoleSeason:       info('browse.sole-season'),
   browseSummaryExpanded:  info('browse.summary-expanded'),
   browsePrefetched:       debug('browse.prefetched'),

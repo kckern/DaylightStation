@@ -1,9 +1,9 @@
-// Destination chip: cycle or pick from a list (owner ruling 2026-11-27).
-// The chip in the search box still cycles on click / Tab; the ▾ joined to it
-// opens every destination as a list (Alt+↓ in the box does too). A pick sets
-// the same sticky destination a cycle step sets; Esc keeps the choice; focus
-// returns to the box; opening the list never contacts a screen. And the box
-// keeps one width whatever the chip names or which scope is chosen.
+// The destination control and its list (owner ruling 2026-12-01): "Plays on
+// <screen>" beside the search box (compact beside the phone's search box); a
+// press or Alt+↓ in the box opens every destination as a list. A pick sets the
+// sticky destination; Esc keeps the choice; opening the list never contacts a
+// screen. And the box keeps one width whatever the control names or which
+// scope is chosen.
 import { test, expect } from '@playwright/test';
 import { markFirstUseDone } from './lib/firstUse.mjs';
 import { gotoMedia, A, A_NAME, B, B_NAME, VIEWPORTS } from './lib/receivers.mjs';
@@ -33,9 +33,12 @@ async function recordDeviceCommands(page) {
   return sent;
 }
 
-const surfaceChip = (page, vp) => searchSurface(page, vp).getByTestId('search-destination-chip');
-const surfaceToggle = (page, vp) => searchSurface(page, vp).getByTestId('search-destination-list-toggle');
-const chipText = async (page, vp) => (await surfaceChip(page, vp).innerText()).replace(/\s+/g, ' ').trim();
+// Desktop: beside the box in the dock; phone: beside the full-screen search's box.
+const surfaceChip = (page, vp) => (isPhone(vp)
+  ? searchSurface(page, vp).getByTestId('search-destination-chip')
+  : page.getByTestId('media-dock').getByTestId('search-destination-chip'));
+const surfaceToggle = surfaceChip;
+const chipText = async (page, vp) => (await surfaceChip(page, vp).innerText()).replace(/\s+/g, ' ').replace(/^Plays on /, '').trim();
 
 /** Show every row: the list keeps its top few, the rest under More. */
 async function showAllRows(page) {
@@ -61,22 +64,23 @@ for (const [label, vp] of [['laptop', VIEWPORTS.laptop], ['tablet', VIEWPORTS.ta
     await expect(page.getByTestId('dest-list-row-local')).toBeVisible();
     await expect(page.getByTestId(`dest-list-row-${SPEAKER}`)).toHaveCount(0);
     // Its live state: a screen that never connects reads Asleep.
-    await expect(page.getByTestId(`dest-list-status-${OFFLINE}`)).toHaveText('Asleep');
+    await expect(page.getByTestId(`dest-list-status-${OFFLINE}`)).toHaveText('Asleep · will wake');
 
     await page.getByTestId(`dest-list-row-${B}`).click();
     await expect(list).toBeHidden();
-    await expect.poll(() => chipText(page, vp)).toBe(`▶ ${B_NAME}`);
+    await expect.poll(() => chipText(page, vp)).toBe(B_NAME);
     await expect(input).toBeFocused();
 
-    // Careful look, no change: the ▾ opens it on the current row; Esc closes and keeps it.
+    // A look, no change: a press opens it on the current row; Esc closes and keeps it.
     await surfaceToggle(page, vp).click();
     await expect(list).toBeVisible();
     await expect(page.getByTestId(`dest-list-row-${B}`)).toHaveAttribute('aria-current', 'true');
     await expect(page.getByTestId(`dest-list-row-${B}`)).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(list).toBeHidden();
-    await expect.poll(() => chipText(page, vp)).toBe(`▶ ${B_NAME}`);
-    await expect(input).toBeFocused();
+    await expect.poll(() => chipText(page, vp)).toBe(B_NAME);
+    // Opened from the control, focus goes back to it (the phone's search: to its box).
+    await expect(isPhone(vp) ? input : surfaceChip(page, vp)).toBeFocused();
     // …and the search is still open (Esc closed the list, not the search).
     await expect(searchSurface(page, vp)).toBeVisible();
 
@@ -87,12 +91,12 @@ for (const [label, vp] of [['laptop', VIEWPORTS.laptop], ['tablet', VIEWPORTS.ta
     await page.getByTestId(`dest-list-row-${A}`).focus();
     await page.keyboard.press('Enter');
     await expect(list).toBeHidden();
-    await expect.poll(() => chipText(page, vp)).toBe(`▶ ${A_NAME}`);
+    await expect.poll(() => chipText(page, vp)).toBe(A_NAME);
 
     // Sticky across a reload, like a cycle step.
     await gotoMedia(page);
     await openSearch(page, vp);
-    await expect.poll(() => chipText(page, vp)).toBe(`▶ ${A_NAME}`);
+    await expect.poll(() => chipText(page, vp)).toBe(A_NAME);
 
     expect(sent, 'opening and picking from the list must never contact a screen').toEqual([]);
   });
@@ -104,7 +108,7 @@ for (const [label, vp] of [['laptop', VIEWPORTS.laptop], ['tablet', VIEWPORTS.ta
     const input = await openSearch(page, vp);
     const box = isPhone(vp) ? input : page.locator('.media-search-input-wrap');
     const width = async () => (await box.boundingBox()).width;
-    // The text field itself (desktop: the input minus the chip's slot).
+    // The text field itself.
     const field = async () => input.evaluate((el) => el.clientWidth - parseFloat(getComputedStyle(el).paddingRight));
 
     const pickRow = async (id) => {
@@ -115,12 +119,12 @@ for (const [label, vp] of [['laptop', VIEWPORTS.laptop], ['tablet', VIEWPORTS.ta
     };
 
     await pickRow(OFFLINE);
-    await expect.poll(() => chipText(page, vp)).toBe(`▶ ${LONG_NAME}`);
+    await expect.poll(() => chipText(page, vp)).toBe(LONG_NAME);
     const longWidth = await width();
     const longField = await field();
 
     await pickRow('local');
-    await expect.poll(() => chipText(page, vp)).toBe('▶ This device');
+    await expect.poll(() => chipText(page, vp)).toBe('This device');
     expect(Math.abs(await width() - longWidth), 'box width, long name vs This device').toBeLessThanOrEqual(1);
     expect(Math.abs(await field() - longField), 'text field width, long name vs This device').toBeLessThanOrEqual(1);
 
@@ -133,7 +137,7 @@ for (const [label, vp] of [['laptop', VIEWPORTS.laptop], ['tablet', VIEWPORTS.ta
     expect(Math.abs(await width() - longWidth), 'box width with a scope chosen').toBeLessThanOrEqual(1);
     expect(Math.abs(await field() - longField), 'text field width with a scope chosen').toBeLessThanOrEqual(1);
 
-    // The box's middle is the text field, never the chip: a click there types.
+    // A click in the box types; it never changes where ▶ plays.
     if (!isPhone(vp)) {
       const before = await chipText(page, vp);
       await input.click();
