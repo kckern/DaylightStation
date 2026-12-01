@@ -2522,6 +2522,13 @@ passes return to the timed step it came from. Timing-only misses (every note fou
 slower-beat path. A rhythm take, a no-beat take itself and a take already at the deepest drill never step back
 this way, so the old floor (`find-notes`) is still reachable.
 
+**Hint fade.** The child just lost the notes, so the first take of a no-beat step today lights the next key before
+any mistake (`keyboardHintPolicyFor(assist, { regression: 'first' })` answers `always`); once a take of that step is in
+today's evidence, later takes ease back to the default `after-wrong` (`regression: 'later'`). `LearnCoach` works it out
+from the coach state (evidence of the task's key on the household day, `useLearnCoach`'s `dayKey`) and passes it to
+`LearnLab` on the assist (`assist.regression`). A learner's own `keyboardHints` in `sheetmusic.learners` still wins, and
+the Silver check stays dark. Tests: `learnerAssist.test.js`, `LearnCoach.test.jsx` (hint fade).
+
 **Ordering.** A join whose misses sit in one half keeps its smaller-join step first (`smallerStep` is asked
 first and wins when it names a half); R1 then applies to that half's own take. Otherwise `noBeat` comes before
 the smaller steps and `findTheNotes`.
@@ -2742,7 +2749,8 @@ children's tries out of their cards: see [Which piece](home-desk.md#which-piece)
   (`ExerciseRun fullKeyboardHints`, so the keyboard drops its readers' `target-dim` half shade);
   **`after-wrong`** (the default) lights it after a wrong note, at full strength and pulsing, and
   keeps it lit until it is played ([Wrong-note hint](#wrong-note-hint)), nothing on the check; **`never`**
-  keeps the keyboard off. The pitch-free rhythm step stays dark.
+  keeps the keyboard off. The pitch-free rhythm step stays dark. Without a setting, the first take of a no-beat
+  step-back today lights the key before any mistake, and later takes ease back to `after-wrong` (Hint fade, under R1).
 - **`wrongNoteGhosts`** (the played-note ghost) draws a wrong key on the staff as a see-through red copy of the
   owed notehead at the pitch played (`Exercises/scoreWrongGhost.js`, painted by
   `ScorePassage`): moved by letter steps from the owed note, beside it when a second or a

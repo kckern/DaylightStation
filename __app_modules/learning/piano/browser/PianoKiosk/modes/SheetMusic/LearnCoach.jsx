@@ -267,6 +267,11 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
   const task = run ?? selected ?? next;
   const taskRef = useRef(task); taskRef.current = task;
+  // HINT FADE (Stage 5): the first take of a no-beat step-back today lights the key before any mistake; later takes of it
+  // ease back to after-wrong. Today's takes of its key are in the coach's evidence (the household day when the coach knows it).
+  const regression = task?.reason !== 'no-beat' ? null
+    : (coach.state?.evidence ?? EMPTY_LIST).some((item) => item.task?.key === task.key && (!coach.dayKey || item.dayKey === coach.dayKey)) ? 'later' : 'first';
+  const takeAssist = useMemo(() => (regression ? { ...assist, regression } : assist), [assist, regression]);
   const piece = coach.projection.piece;
   const loaded = coach.loaded !== false;
 
@@ -659,7 +664,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   if (!task) return <section className="piano-learn-coach"><h2>No playable notes in this passage</h2>{!keyOnly && <button type="button" onClick={onBack}>Back to score</button>}{map}{menuMap}</section>;
   return <div className="piano-learn-coach piano-learn-coach--running" data-save={coach.saveStatus} data-level={certification.gold ? 'gold' : certification.silver ? 'silver' : undefined} data-input={keyOnly ? 'keyboard-only' : undefined}>
     {loaded && material ? <LearnLab key={`${runNumber}:${task.key}`} score={score} revision={plan.fingerprint} segment={material.segment} rung={material.rung}
-      coachingTask={task} assist={assist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
+      coachingTask={task} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
       extraControls={keyOnly || result ? null : <>{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}

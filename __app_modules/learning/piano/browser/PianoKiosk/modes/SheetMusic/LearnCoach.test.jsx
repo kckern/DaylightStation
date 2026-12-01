@@ -610,4 +610,22 @@ describe('due reviews', () => {
   await outcome({ ...missed, assessmentId: 'silent', diagnostics: { expected_notes: 8, matched_notes: 0 }, verdict: { passed: false } });
   expect(screen.queryByRole('button', { name: 'Skip the quick check' })).toBeNull();
  });
+ it('the first take of a no-beat step-back lights the keys; the takes after it ease back (Stage 5, hint fade)', async () => {
+  const coach = reviewCoach(); coach.dayKey = DAY;
+  const view = render(at('a', coach, { assist: { keyboardHints: null } }));
+  // Before any step-back there is no regression to tell LearnLab about.
+  expect(h.lab.assist?.regression ?? null).toBeNull();
+  act(() => h.lab.onPickStep({ id: task('a', 'mastery').key }));
+  const lostTimed = { ...passed, verdict: { passed: false }, criteria: { completeness: .4, cleanliness: .7, placement: .3 } };
+  await outcome({ ...lostTimed, assessmentId: 'hf1' });
+  await outcome({ ...lostTimed, assessmentId: 'hf2' });
+  fireEvent.click(screen.getByRole('button', { name: 'Play it without the beat' }));
+  expect(h.lab.coachingTask.reason).toBe('no-beat');
+  expect(h.lab.assist).toMatchObject({ keyboardHints: null, regression: 'first' });
+  await outcome({ ...lostTimed, assessmentId: 'hf3' });
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.lab.coachingTask.reason).toBe('no-beat');
+  expect(h.lab.assist.regression).toBe('later');
+  view.unmount();
+ });
 });

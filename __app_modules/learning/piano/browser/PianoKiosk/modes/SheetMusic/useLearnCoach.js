@@ -84,5 +84,5 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   const skipReview = useCallback((task) => send({ id: freshId(), type: 'review-skip', task }), [send]);
   const retry = useCallback(() => client.retry(scope), [client, scope]);
   const recoveryData = useCallback(() => client.recoveryData(scope), [client, scope]);
-  return { ...active, state: active.state ?? projection.state, projection, record, selectTask, setAside, skipRhythm, skipReview, retry, recoveryData, profileId: scope.profileId };
+  return { ...active, state: active.state ?? projection.state, projection, dayKey: today || null, record, selectTask, setAside, skipRhythm, skipReview, retry, recoveryData, profileId: scope.profileId };
 }

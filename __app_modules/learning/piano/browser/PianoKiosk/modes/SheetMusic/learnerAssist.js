@@ -50,12 +50,16 @@ export function resolveLearnerAssist(learners, userId) {
 /**
  * The drill keyboard's hint policy for one take.
  * @param {{keyboardHints?: string|null}|null} assist resolveLearnerAssist's answer.
- * @param {{rhythm?: boolean, check?: boolean}} take `check` is the Silver check (assist: 'none').
+ * @param {{rhythm?: boolean, check?: boolean, regression?: 'first'|'later'|null}} take `check` is the Silver check
+ *   (assist: 'none'). `regression` is a no-beat step-back's take (R1): 'first' for its first take today, which lights
+ *   the key before any mistake (the child just lost the notes); 'later' eases back to the default. A learner's own
+ *   `keyboardHints` still wins, and the Silver check stays dark.
  */
-export function keyboardHintPolicyFor(assist, { rhythm = false, check = false } = {}) {
+export function keyboardHintPolicyFor(assist, { rhythm = false, check = false, regression = null } = {}) {
   if (rhythm) return 'never';
   if (assist?.keyboardHints) return assist.keyboardHints;
-  return check ? 'never' : 'after-wrong';
+  if (check) return 'never';
+  return regression === 'first' ? 'always' : 'after-wrong';
 }
 
 /**

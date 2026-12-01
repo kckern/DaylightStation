@@ -428,7 +428,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       paused={paused} resumeDelayMs={effectiveBpm ? Math.round(120000 / effectiveBpm) : 1000} controlKey={take}
       startOnReady={startOnReady}
       persistInterrupted={false} persistAssessment={!coachingTask}
-      scoreCursorPolicy="always" keyboardHintPolicy={keyboardHintPolicyFor(assist, { rhythm, check: coachingTask?.assist === 'none' })}
+      scoreCursorPolicy="always" keyboardHintPolicy={keyboardHintPolicyFor(assist, { rhythm, check: coachingTask?.assist === 'none', regression: assist?.regression ?? null })}
       fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={wrongNoteGhostsFor(assist, { mode: rung.mode, rhythm, check: coachingTask?.assist === 'none' })}
       incompleteAfterMs={coachingTask?.assist === 'none' && coachingTask.stallSeconds ? coachingTask.stallSeconds * 1000 : null}
       failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle} onHoldEnd={coachingTask ? onHoldEnd ?? undefined : undefined} holdCaption={holdCaption}

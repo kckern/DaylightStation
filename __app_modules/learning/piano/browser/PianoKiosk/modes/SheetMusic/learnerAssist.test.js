@@ -29,6 +29,16 @@ describe('keyboardHintPolicyFor', () => {
     expect(keyboardHintPolicyFor(always)).toBe('always');
     expect(keyboardHintPolicyFor(always, { check: true })).toBe('always');
   });
+  it('the first take after a no-beat step-back lights the key before any mistake, then eases to after-wrong', () => {
+    expect(keyboardHintPolicyFor(null, { rhythm: false, check: false, regression: 'first' })).toBe('always');
+    expect(keyboardHintPolicyFor(null, { rhythm: false, check: false, regression: 'later' })).toBe('after-wrong');
+  });
+  it('a learner\'s own setting still wins over the step-back, and the Silver check stays dark', () => {
+    expect(keyboardHintPolicyFor({ keyboardHints: 'never' }, { regression: 'first' })).toBe('never');
+    expect(keyboardHintPolicyFor({ keyboardHints: 'after-wrong' }, { regression: 'first' })).toBe('after-wrong');
+    expect(keyboardHintPolicyFor(null, { check: true, regression: 'first' })).toBe('never');
+    expect(keyboardHintPolicyFor(null, { rhythm: true, regression: 'first' })).toBe('never');
+  });
   it('never lights the pitch-free rhythm step', () => {
     expect(keyboardHintPolicyFor(always, { rhythm: true })).toBe('never');
   });
