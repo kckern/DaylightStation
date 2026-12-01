@@ -621,7 +621,11 @@ id'd sessions as an old run: they leave "now playing" at once and the
 carry-over no longer matches them, so replaying their item later is a new
 start. An old run that reports again (it was still playing alongside) carries
 on in its own session with no new row. Sessions without an id are never
-retired. The media-server session reporter (`ReportPlaybackSession`) keys by
+retired. (One phone install never has two ids live at once: one process,
+one player. The two seen on 2026-11-28 were the owner's phone and an Android
+emulator that also sent `fleet:phone`; from phone shell 298 an emulator posts
+no progress unless a test opts in, and then as `fleet:phone-emulator` with
+`phone-emulator-` session ids. See `__docs/reference/android/phone.md`.) The media-server session reporter (`ReportPlaybackSession`) keys by
 the same player session, so two playbacks on one phone each keep their own
 Plex client session instead of closing and reopening each other. "Now
 playing" lists every live session, the most recently started first on each

@@ -15,9 +15,15 @@ final class BackendMediaApi implements MediaApi {
     private final Backend backend;
     private final Http http;
 
-    BackendMediaApi(Backend backend, Http http) {
+    /** The X-Daylight-Device play/log carries instead of the ordinary one (an emulator's, EmulatorProgress); null: the ordinary one. */
+    private final String logDevice;
+
+    BackendMediaApi(Backend backend, Http http) { this(backend, http, null); }
+
+    BackendMediaApi(Backend backend, Http http, String logDevice) {
         this.backend = backend;
         this.http = http;
+        this.logDevice = logDevice;
     }
 
     @Override public JSONObject rootList() throws Exception { return get("audio browse", "/api/v1/queue/catalog/audio-browse?profile=audio-only"); }
@@ -76,7 +82,10 @@ final class BackendMediaApi implements MediaApi {
     }
 
     @Override public JSONObject log(JSONObject body) throws Exception {
-        Http.Reply r = http.postJson(backend.url("/api/v1/play/log"), body.toString());
+        Http.Reply r = logDevice == null
+                ? http.postJson(backend.url("/api/v1/play/log"), body.toString())
+                : http.postJson(backend.url("/api/v1/play/log"), body.toString(),
+                        java.util.Collections.singletonMap("X-Daylight-Device", logDevice));
         if (!r.ok()) throw new Refused("play/log", r.status);
         try { return r.body.isEmpty() ? new JSONObject() : new JSONObject(r.body); }
         catch (org.json.JSONException notJson) { return new JSONObject(); }

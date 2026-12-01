@@ -698,11 +698,27 @@ queue-add event's `kind` follows the same rule. What it changes:
   id (`VideoStage.onPlaying`, `onReady`, `onTransition`). Every sheet header built from an item (the
   more sheet, queue row, mini player, browse row, Continue row) takes its glyph from `CoverFace`
   (`isVideo(flag, kind)`), as does `CoverGlyph.of` for a video kind.
-- **Testing without touching the household (debug builds only).** An emulator reaches the real
-  backend, and playback progress posts `/api/v1/play/log` for any id after 10 s. In a debuggable
-  build only, `ProgressGuard` makes the phone post none: set `noProgress` true in the
-  `daylight.player` prefs, or create the file `files/noprogress` in the app's data dir
-  (`adb shell run-as <package> touch files/noprogress`). A release build ignores both.
+- **Testing without touching the household.** An emulator reaches the real backend, and
+  playback progress posts `/api/v1/play/log` for any id after 10 s. So an install on an Android
+  emulator (`InboxIdentity.emulator`, from `Build`) posts no progress by default
+  (`EmulatorProgress`, in the payload): the place is kept on the emulator only, as when home is
+  not reached, nothing is queued to go out later, and progress it kept before is not sent.
+  `GET /media/status` says so (`postsProgress: false`). The undo of Mark finished, which puts a
+  place back through `play/log`, is held back the same way. A test that needs the reports opts in
+  by creating `files/emulatorprogress` in the app's data dir
+  (`adb shell run-as <package> touch files/emulatorprogress`; read on every report, no restart
+  needed). An opted-in emulator reports under its own identity, never the phone's: session ids
+  `phone-emulator-<8 hex>` and `X-Daylight-Device: fleet:<device id>-emulator` on `play/log`
+  (the id its inbox polls as; every other request keeps the device's header). Home knows no
+  device of that id, so the report keeps no per-screen spot and no play-ledger row
+  (`play.log.spot_device_unknown`) and its Plex session is the shared "DaylightStation Web" one
+  under its own surface id; the household's place for the item does move, which is what the
+  test opted in to. A real device is unchanged.
+  Why: from 2026-11-27 an emulator on a laptop sent `fleet:phone` and `phone-` session ids, so its
+  plays (the owner's book among them) read as a second engine playing beside the owner's phone.
+  `ProgressGuard` is the other switch, and stops more: in a debuggable build only it keeps the
+  player from handing the payload any position at all (`noProgress` true in the `daylight.player`
+  prefs, or the file `files/noprogress`); a release build ignores both.
 - **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
   in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
@@ -1523,7 +1539,7 @@ Read from the backend's code; the app has never called them.
 | `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress). A container answers with its first playable item; the id in the answer then differs and the container is queued |
 | `GET /api/v1/media/household/recent?limit=` | The `recent` tab | `items[]`: `contentId`, `title`, `thumbnail`, `parentTitle`, `grandparentTitle`; an entry with no title is left out |
 | `GET /api/v1/content/query/search?text=&take=` | Voice search from a car | `items[]`: `id` (a content id, `<source>:<localId>`), `title`, `itemType` (`container` on a listable item), `mediaType`, `mediaUrl` (on a playable item), `metadata.type`, `subtitle`, `thumbnail`; `metadata.artist` is read when present (unverified that a source sets it). A 400 (validation), 501 (no query service) or 500 is a failure |
-| `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields. Sent with `X-Daylight-Device` |
+| `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields, plus `sessionId` (`phone-<8 hex>`, one per payload run) and `rate`. Sent with `X-Daylight-Device`. An emulator sends none unless opted in, and then as `fleet:<id>-emulator` with `phone-emulator-<8 hex>` (see **Testing without touching the household**) |
 
 Not confirmed from code, and handled so that being wrong plays nothing or reports
 nothing more than intended: that `resumePosition` on a queue item is seconds;
@@ -4232,8 +4248,13 @@ From screenshot review of build 150 and the design sweep
   car's title read the installed app's label. Code identifiers, `X-Daylight-*` headers, log
   tags and theme names keep the name.
 - **Listened time.** Each progress report carries the speed played (`rate`, when not 1) and
-  this payload run's `sessionId`, so home measures listened time between consecutive
-  reports of one session at the real speed (lookup spec §13; the backend side is in
+  this payload run's `sessionId` (`phone-<8 hex>`, `phone-emulator-<8 hex>` from an emulator), so
+  home measures listened time between consecutive reports of one session at the real speed. A new
+  id is a new payload run, not a second player: the phone starts its service on demand, so
+  Android ends the process between listens and the next play loads the payload again and
+  restores the queue. One process has one player and one payload serving it (`PayloadPort`
+  holds one handler; a stopped payload detaches its own), so two ids from one install never
+  report at once. Two at once means two installs (lookup spec §13; the backend side is in
   `__docs/reference/media/media-app-technical.md`).
 
 ## Continue offline, one-track queue adds, and a contained Media3 failure (shell 213)
