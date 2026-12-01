@@ -228,4 +228,70 @@ describe('SubtitleCuePass', () => {
       contentId: 'plex:1', words: 0, situations: 0, read: 1, failed: 0, model: 'jev-test-1', ms: expect.any(Number),
     }));
   });
+
+  it('an outage stops once the share is exceeded', async () => {
+    const lines = makeLines(36);
+    const g = gateway(async () => { throw new Error('boom'); });
+    const config = { ...NO_OVERLAP, maxUnreadShare: 0.5 };
+    const out = await new SubtitleCuePass({ decisionGateway: g, config, logger: quietLogger(), sleep: noSleep() })
+      .run({ lines, wordPass: false });
+    // Stretches 1 and 2 each take 2 calls; after 2 of 3 failed the outcome is decided.
+    expect(g.evaluate).toHaveBeenCalledTimes(4);
+    expect(g.evaluate.mock.calls.some(([state]) => state.lines[0].text === lines[24].text)).toBe(false);
+    expect(out.failed).toEqual({ reason: 'unanswered', text: 'Jev did not answer for 2 of 3 stretches; nothing was saved.' });
+    expect(out.cues).toEqual([]);
+  });
+
+  it('waits out a rate limit as Jev asks, at most 30 s', async () => {
+    const rateLimited = (retryAfter) => Object.assign(new Error('Rate limit exceeded'), { status: 429, retryAfter });
+    let calls = 0;
+    const g = gateway(async () => {
+      calls++;
+      if (calls === 1) throw rateLimited(7);
+      if (calls === 3) throw rateLimited(600);
+      return situationAnswers();
+    });
+    const sleep = noSleep();
+    await new SubtitleCuePass({ decisionGateway: g, config: NO_OVERLAP, logger: quietLogger(), sleep })
+      .run({ lines: makeLines(24), wordPass: false });
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([7000, 30000]);
+  });
+
+  it('unread spans cover only lines no answered stretch read, merged when they touch', async () => {
+    const lines = makeLines(42); // default overlap 2: [0,12) [10,22) [20,32) [30,42)
+    const g = gateway(async (state) => {
+      const first = state.lines[0].text;
+      if (first === lines[10].text || first === lines[20].text) throw new Error('boom');
+      return situationAnswers();
+    });
+    const out = await new SubtitleCuePass({ decisionGateway: g, config: { ...SUBTITLE_PASS_DEFAULTS, maxUnreadShare: 0.75 }, logger: quietLogger(), sleep: noSleep() })
+      .run({ lines, wordPass: false });
+    expect(out.stretches).toEqual({ total: 4, read: 2, failed: 2 });
+    // Lines 0-11 and 30-41 were read; 12-29 were not.
+    expect(out.unread).toEqual([{ in: lines[12].start, out: lines[29].end, reason: 'failed' }]);
+  });
+
+  it('an unconfigured model is no-model even for a film too long to stretch', async () => {
+    const g = { isConfigured: () => false, evaluate: vi.fn() };
+    const out = await new SubtitleCuePass({ decisionGateway: g, logger: quietLogger(), sleep: noSleep() })
+      .run({ lines: makeLines(20000), wordPass: false });
+    expect(out.failed.reason).toBe('no-model');
+    expect(g.evaluate).not.toHaveBeenCalled();
+  });
+
+  it("a word judged into a group the list does not have stays unjudged", async () => {
+    const wordList = compileWordList({ words: { hell: { group: 'profanity', tier: 'strict' } } });
+    const lines = makeLines(12, (i) => (i === 2 ? 'go to hell' : `Line ${i}`));
+    const g = gateway(async (state, questions) => {
+      if (!isWordCall(questions)) return situationAnswers();
+      return { model: 'jev-test-1', answers: {
+        use: { type: 'choice', choice: '../../evil', confidence: 0.99, probabilities: {} },
+        severity: { type: 'score', score: 2, confidence: 0.8, probabilities: [0, 0, 1] },
+      } };
+    });
+    const out = await new SubtitleCuePass({ decisionGateway: g, logger: quietLogger(), sleep: noSleep() })
+      .run({ lines, wordList, wordPass: true });
+    expect(out.cues).toHaveLength(1);
+    expect(out.cues[0]).toMatchObject({ category: 'language/profanity/hell', subtitles: { judged: 'unjudged' } });
+  });
 });

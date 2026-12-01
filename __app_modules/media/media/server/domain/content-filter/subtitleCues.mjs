@@ -26,9 +26,13 @@ export const SUBTITLE_PASS_DEFAULTS = Object.freeze({
 /** Knobs that count things: floored; under their minimum (1, or 0 for these) they are dropped. */
 const COUNT_KNOBS = Object.freeze({ linesPerBatch: 1, overlap: 0, maxBatches: 1, maxLinesPerBatch: 1, maxWordChecks: 0, retries: 0 });
 
+/** Ceilings on the knobs that set a film's Jev spend; a household value above one is clamped to it. */
+const SPEND_CEILINGS = Object.freeze({ retries: 3, maxBatches: 300, maxWordChecks: 500, maxLinesPerBatch: 60 });
+
 /**
  * The defaults with any finite number from the household file laid over them (known keys only).
- * Count knobs are floored to integers; one below its minimum keeps the default.
+ * Count knobs are floored to integers; one below its minimum keeps the default; spend knobs
+ * are clamped to their ceilings.
  */
 export function passConfig(doc) {
   const out = { ...SUBTITLE_PASS_DEFAULTS };
@@ -36,6 +40,7 @@ export function passConfig(doc) {
     let v = doc?.[k];
     if (typeof v !== 'number' || !Number.isFinite(v)) continue;
     if (k in COUNT_KNOBS) { v = Math.floor(v); if (v < COUNT_KNOBS[k]) continue; }
+    if (k in SPEND_CEILINGS) v = Math.min(v, SPEND_CEILINGS[k]);
     out[k] = v;
   }
   return out;

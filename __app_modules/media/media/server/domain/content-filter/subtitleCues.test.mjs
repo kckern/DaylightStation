@@ -33,6 +33,12 @@ describe('passConfig', () => {
     expect(c).toEqual({ ...SUBTITLE_PASS_DEFAULTS, linesPerBatch: 8 });
     expect(passConfig(null)).toEqual(SUBTITLE_PASS_DEFAULTS);
   });
+  it('clamps the spend knobs to their ceilings', () => {
+    expect(passConfig({ retries: 9, maxBatches: 5000, maxWordChecks: 99999, maxLinesPerBatch: 400 }))
+      .toMatchObject({ retries: 3, maxBatches: 300, maxWordChecks: 500, maxLinesPerBatch: 60 });
+    expect(passConfig({ retries: 3, maxBatches: 300, maxWordChecks: 500, maxLinesPerBatch: 60 }))
+      .toMatchObject({ retries: 3, maxBatches: 300, maxWordChecks: 500, maxLinesPerBatch: 60 });
+  });
 });
 
 describe('stretchesOf', () => {
