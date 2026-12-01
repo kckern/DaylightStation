@@ -14,9 +14,40 @@
  * Playback heartbeats are skipped: a story's progress pings arrive every few
  * seconds while it plays, and the read they lead to announces itself
  * (`story-read`).
+ *
+ * So are PER-ANSWER and heartbeat writes (2026-12-01): a card answered, a
+ * quiz answer, a flashcard review, a lesson's position. They arrive every few
+ * seconds while a child works, and with no learner in their path each one
+ * dropped every learner's answers, so the index was empty for the whole
+ * household during study time. The write that finishes the work (a sitting's
+ * close, a session's outcome) still drops, and announces itself on the bus.
+ *
+ * A learner is named by `/learners/:id`, `/users/:id`, or
+ * `/gratitude|debrief/:id/day/...`.
  */
-const LEARNER_PATH_RE = /\/learners\/([^/?#]+)/;
+const LEARNER_PATH_RES = [
+  /\/learners\/([^/?#]+)/,
+  /\/users\/([^/?#]+)/,
+  /^\/(?:gratitude|debrief)\/([^/?#]+)\/day\//,
+];
 const HEARTBEAT_PATHS = new Set(['/reading/progress', '/reading/playing', '/reading/session/ack']);
+const PROGRESS_PATH_RES = [
+  /^\/card-ladder\/sittings\/[^/]+\/items\//,
+  /^\/flashcards\/[^/]+\/(?:heartbeat|review|preview)$/,
+  /^\/sessions\/[^/]+\/answer$/,
+  /\/position$/,
+  /^\/learning-probes\/interactions$/,
+  /^\/mount-ack$/,
+];
+
+function learnerOf(path) {
+  for (const re of LEARNER_PATH_RES) {
+    const match = re.exec(path);
+    if (!match) continue;
+    try { return decodeURIComponent(match[1]); } catch { return null; }
+  }
+  return null;
+}
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export function createDayReadWriteObserver({ index } = {}) {
@@ -24,15 +55,12 @@ export function createDayReadWriteObserver({ index } = {}) {
     throw new Error('createDayReadWriteObserver requires a day-read index');
   }
   return function dayReadWriteObserver(req, res, next) {
-    if (READ_METHODS.has(req.method) || HEARTBEAT_PATHS.has(req.path)) return next();
+    if (READ_METHODS.has(req.method) || HEARTBEAT_PATHS.has(req.path)
+      || PROGRESS_PATH_RES.some((re) => re.test(req.path))) return next();
     const path = req.path;
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
-      const match = LEARNER_PATH_RE.exec(path);
-      let learnerId = null;
-      if (match) {
-        try { learnerId = decodeURIComponent(match[1]); } catch { learnerId = null; }
-      }
+      const learnerId = learnerOf(path);
       if (learnerId) index.invalidate(learnerId);
       else index.invalidateAll();
     });

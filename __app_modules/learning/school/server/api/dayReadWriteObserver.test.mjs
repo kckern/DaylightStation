@@ -39,6 +39,28 @@ describe('dayReadWriteObserver', () => {
     expect(index.invalidateAll).not.toHaveBeenCalled();
   });
 
+  it('a learner named as /users/:id or /gratitude|debrief/:id drops only that learner (2026-12-01)', () => {
+    const { index, observe } = observer();
+    run(observe, { method: 'POST', path: '/sentence-ladder/users/kid1/log' });
+    run(observe, { method: 'POST', path: '/gratitude/kid2/day/2026-11-30/submit' });
+    run(observe, { method: 'POST', path: '/debrief/kid1/day/2026-11-30/entry' });
+    expect(index.invalidate.mock.calls.map(([id]) => id)).toEqual(['kid1', 'kid2', 'kid1']);
+    expect(index.invalidateAll).not.toHaveBeenCalled();
+  });
+
+  it('per-answer and heartbeat writes drop nothing; the write that finishes the work still does (2026-12-01)', () => {
+    const { index, observe } = observer();
+    for (const path of [
+      '/card-ladder/sittings/hangul-keys.live.mx45zvtr2/items/r1%3Aq%3A1',
+      '/flashcards/s1/heartbeat', '/flashcards/s1/review', '/flashcards/s1/preview',
+      '/sessions/s1/answer', '/lesson/s1/position', '/learning-probes/interactions', '/mount-ack',
+    ]) run(observe, { method: 'POST', path });
+    expect(index.invalidate).not.toHaveBeenCalled();
+    expect(index.invalidateAll).not.toHaveBeenCalled();
+    run(observe, { method: 'POST', path: '/card-ladder/sittings/hangul-keys.live.mx45zvtr2/close' });
+    expect(index.invalidateAll).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses to be built without an index', () => {
     expect(() => createDayReadWriteObserver({})).toThrow('day-read index');
   });

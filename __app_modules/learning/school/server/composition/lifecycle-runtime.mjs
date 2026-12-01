@@ -832,7 +832,14 @@ try {
   let dayReadWriteObserver = null;
   if (dayReadIndex) {
     const { createDayReadWriteObserver } = await import("../api/dayReadWriteObserver.mjs");
-    dayReadWriteObserver = createDayReadWriteObserver({ index: dayReadIndex });
+    // The term grid's live rows are out of date after the same writes.
+    const termVerdicts = dependencies.schoolLifecycle?.termVerdicts ?? null;
+    dayReadWriteObserver = createDayReadWriteObserver({
+      index: {
+        invalidate: (learnerId) => { dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId); },
+        invalidateAll: () => { dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); },
+      },
+    });
   }
   v1Routers.school = createSchoolRouter(createSchoolApiServices({
     writeObserver: dayReadWriteObserver,
