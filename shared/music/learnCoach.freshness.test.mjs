@@ -151,3 +151,101 @@ describe('Stage 3: what refreshes a unit', () => {
     expect(play(state, plan, review, good, '2026-12-05').retention.tail).toMatchObject({ level: 2, dueDay: '2026-12-12' });
   });
 });
+
+// Stage 4: the in-piece review queue (owner, 2026-12-01): due units recommended first, at most two a household day.
+describe('Stage 4: the review queue', () => {
+  const four = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, inMeasure: i * 4, outMeasure: i * 4 + 3, playableParts: ['rh', 'lh'] }));
+  // Each passage certified a day apart, so their first reviews fall due a day apart (a on 11-21 ... d on 11-24).
+  const staggered = (plan) => ['a', 'b', 'c', 'd'].reduce((s, id, i) => silverOf(s, plan, id, `2026-11-${20 + i}`), undefined);
+  const queue = (plan, state, dayKey = DAY) => view(plan, state, dayKey).dueReviews;
+
+  it('is the due units, oldest due day first, at most two, each its hints-off check flagged as a freshness review', () => {
+    const plan = planOf(four);
+    const due = queue(plan, staggered(plan));
+    expect(due.map((t) => t.passageId)).toEqual(['a', 'b']);
+    expect(due[0]).toMatchObject({ assist: 'none', review: true, reason: 'freshness', key: check(plan, 'a').key });
+  });
+
+  it('counts the reviews already played today against the two', () => {
+    const plan = planOf(four);
+    const state = play(staggered(plan), plan, queue(plan, staggered(plan))[0], good, DAY);
+    expect(state.retention.a).toMatchObject({ lastDay: DAY });
+    expect(queue(plan, state).map((t) => t.passageId)).toEqual(['b']);
+    const both = play(state, plan, queue(plan, state)[0], good, DAY);
+    expect(queue(plan, both)).toEqual([]);
+    // A missed review counts too: it lapsed the unit, which is due again tomorrow.
+    const missed = play(staggered(plan), plan, queue(plan, staggered(plan))[0], lost, DAY);
+    expect(queue(plan, missed).map((t) => t.passageId)).toEqual(['b']);
+    // The next day the cap is fresh.
+    expect(queue(plan, both, '2026-12-02').map((t) => t.passageId)).toEqual(['c', 'd']);
+  });
+
+  it('a unit skipped today leaves the queue for the day, and comes back the next', () => {
+    const plan = planOf(four);
+    const state = { ...staggered(plan), reviewSkipped: { a: DAY } };
+    expect(queue(plan, state).map((t) => t.passageId)).toEqual(['b', 'c']);
+    expect(queue(plan, state, '2026-12-02').map((t) => t.passageId)).toEqual(['a', 'b']);
+  });
+
+  it('a Gold unit is reviewed at score tempo, never on its Silver check', () => {
+    const plan = planOf();
+    let state = silverOf(undefined, plan, 'tail', '2026-11-20');
+    state = play(play(state, plan, mastery(plan, 'tail'), good, '2026-11-21'), plan, mastery(plan, 'tail'), good, '2026-11-22');
+    const [review] = queue(plan, state);
+    expect(review).toMatchObject({ passageId: 'tail', mastery: true, mode: 'cued', tempoPercent: 100, review: true, reason: 'freshness', key: mastery(plan, 'tail').key });
+  });
+
+  it('the final join is reviewed on its check; it has no Gold', () => {
+    const plan = planOf(two);
+    let state = silverOf(silverOf(undefined, plan, 'a', '2026-11-20'), plan, 'b', '2026-11-20');
+    state = play(state, plan, check(plan, 'join:a:b'), good, '2026-11-25');
+    const due = queue(plan, { ...state, reviewSkipped: { a: DAY, b: DAY } });
+    expect(due.map((t) => t.passageId)).toEqual(['join:a:b']);
+    expect(due[0]).toMatchObject({ assist: 'none', key: check(plan, 'join:a:b').key });
+  });
+
+  it('a unit held on its Silver bar is not reviewed: its clean check is already what is recommended', () => {
+    const certified = silverOf(undefined, planOf(), 'tail', '2026-11-20');
+    const current = planOf(one, {}); // the current per-unit bars: the old check does not meet them
+    expect(view(current, certified).segments.find((s) => s.id === 'tail').silverGated).toBe(true);
+    expect(queue(current, certified)).toEqual([]);
+  });
+
+  it('on the rollout week no sitting gets more than two, however many old certificates there are', () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, inMeasure: i * 2, outMeasure: i * 2 + 1, playableParts: ['rh'] }));
+    const plan = planOf(twelve, OLD_SILVER_POLICY, { rolloutDay: '2026-12-08' });
+    const state = twelve.reduce((s, seg) => play(play(s, plan, step(plan, seg.id, 'notes'), good, '2026-10-01'), plan, check(plan, seg.id), good, '2026-10-01'), undefined);
+    const days = ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15'];
+    const sizes = days.map((d) => queue(plan, state, d).length);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(2);
+    expect(Object.values(view(plan, state, '2026-12-15').freshness).filter((f) => f?.due).length).toBeGreaterThan(2);
+  });
+
+  it('the first due review is recommended ahead of new work, and is the board\'s review', () => {
+    const plan = planOf(two);
+    const state = silverOf(undefined, plan, 'a', '2026-11-30');
+    const projected = view(plan, state);
+    expect(projected.recommended).toMatchObject({ passageId: 'a', review: true, reason: 'freshness' });
+    expect(projected.review).toMatchObject({ passageId: 'a', review: true, reason: 'freshness' });
+    // The lap's own next unit is unchanged.
+    expect(projected.piece.nextPassageId).toBe('b');
+  });
+
+  it('a live recovery drill continues before a due review', () => {
+    const plan = planOf(two);
+    let state = silverOf(undefined, plan, 'a', '2026-11-30');
+    state = play(play(state, plan, step(plan, 'b', 'right'), lost), plan, step(plan, 'b', 'right'), lost);
+    const projected = view(plan, state);
+    expect(projected.recommended).toMatchObject({ passageId: 'b', depth: 1 });
+    expect(projected.dueReviews.map((t) => t.passageId)).toEqual(['a']);
+  });
+
+  it('a due review comes ahead of the Gold lap\'s stop', () => {
+    const plan = planOf(two);
+    let state = silverOf(silverOf(undefined, plan, 'a', '2026-11-20'), plan, 'b', '2026-11-20');
+    state = play(state, plan, check(plan, 'join:a:b'), good, '2026-11-20');
+    const projected = view(plan, { ...state, reviewSkipped: { a: DAY } });
+    expect(projected.lap).toBe('gold');
+    expect(projected.recommended).toMatchObject({ passageId: 'b', review: true, reason: 'freshness' });
+  });
+});

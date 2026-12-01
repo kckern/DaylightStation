@@ -21,8 +21,11 @@ export const CERTIFICATION_DEFAULTS = Object.freeze({
 });
 export const FLOWER_AFTER = Object.freeze(['both-hands', 'together', 'first-step']);
 const LEGACY_STEP_PASSES = 6;
-/** Days after a piece is played through before its retention run is offered (and again after each run). */
-export const RETENTION_DAYS = 3;
+/**
+ * Due reviews recommended in one sitting (a household day), the reviews already played that day counted (owner,
+ * 2026-12-01). The queue is `projection.dueReviews`; it replaced the whole-piece retention run (`RETENTION_DAYS`).
+ */
+export const REVIEWS_PER_SITTING = 2;
 /** A cued take under this completeness is a notes problem, not a timing one: step back to free play, not a slower beat. */
 export const NO_BEAT_COMPLETENESS = 0.6;
 /**
@@ -617,17 +620,6 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     && (current.reviews[segment.id]?.dayKey ?? segment.masteredAt.slice(0, 10)) < dayKey)
     .sort((a, b) => (current.reviews[a.id]?.at ?? a.masteredAt).localeCompare(current.reviews[b.id]?.at ?? b.masteredAt));
   const reviewTask = due[0]?.demonstration;
-  // RETENTION: a few days after the piece was played through, one whole-piece run of its check comes ahead of
-  // new work, so a piece that was learned can still be played. It is the final join's own check (or the one
-  // passage's) offered as a review; a mastery review that is due goes first.
-  const wholePiece = segments.find((segment) => segment.final) ?? (segments.filter((segment) => segment.kind !== 'join').length === 1 ? segments[0] : null);
-  const wholeAt = wholePiece?.certification.silver?.at ?? null;
-  const dayNumber = (day) => Date.parse(`${String(day).slice(0, 10)}T00:00:00Z`);
-  const retentionDue = Boolean(dayKey && wholeAt && Number.isFinite(dayNumber(wholeAt))
-    && dayNumber(dayKey) - dayNumber(current.reviews[wholePiece.id]?.dayKey ?? wholeAt) >= RETENTION_DAYS * 86400000);
-  const retentionTask = retentionDue ? wholePiece.tasks.find((task) => task.assist === 'none') : null;
-  // Retention replaces the mastery review (the spec): a mastery review is due daily for every Gold unit and would starve it.
-  const review = retentionTask ? { ...retentionTask, review: true, reason: 'retention' } : reviewTask ? { ...reviewTask, review: true } : null;
   const setAsideToday = (id) => Boolean(dayKey) && current.setAside?.[id] === dayKey;
   // R3: a unit that has stepped back to the no-beat step twice today keeps struggling, certified or not.
   const regressedTwiceToday = (segment) => Boolean(dayKey) && current.regressions?.[segment.id]?.dayKey === dayKey && current.regressions[segment.id].count >= 2;
@@ -713,14 +705,37 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     : isJoin(segment) && !segment.certification.silver ? nextStep(segment) ?? null : goldMap[segment.id]);
   const goldStops = pieceSilver ? goldLap.filter((segment) => !segment.certification.gold && halvesGold(segment) && stopTask(segment)) : [];
   const nextGold = [...goldStops.filter((segment) => !setAsideToday(segment.id)), ...goldStops.filter((segment) => setAsideToday(segment.id))][0] ?? null;
-  const recommended = drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(nextStep).find(Boolean) ?? null);
+  // THE REVIEW QUEUE (Stage 4, owner 2026-12-01): certified units whose freshness is due, oldest due day first, each played as
+  // its proof (a Gold unit at score tempo, else its hints-off check) flagged `review`. Not units held on their Silver bar (their
+  // clean check is already the recommendation), skipped today (`reviewSkipped`) or set aside today. At most REVIEWS_PER_SITTING a
+  // household day, counting the reviews already played (a refresh or a lapse writes `retention[unit].lastDay`). Recommended
+  // ahead of new work and the Gold lap's stop; a live recovery drill still continues first. Reviews pay nothing.
+  const freshness = by((segment) => unitFreshness(plan, current, segment, dayKey));
+  const reviewOf = (segment) => {
+    if (!segment.certification.gold) return segment.tasks.find((task) => task.assist === 'none') ?? segment.tasks.find((task) => task.completes) ?? null;
+    const timed = segment.tasks.filter((task) => task.track === 'gold' && task.mode === 'cued' && !task.rhythm && sameParts(task.parts, segment.playableParts));
+    return timed.find((task) => task.mastery) ?? [...timed].sort((a, b) => b.tempoPercent - a.tempoPercent)[0] ?? null;
+  };
+  const reviewedToday = dayKey ? Object.values(current.retention ?? {}).filter((entry) => entry?.lastDay === dayKey).length : 0;
+  const dueReviews = !dayKey ? [] : segments
+    .filter((segment) => freshness[segment.id]?.due && !segment.silverGated && current.reviewSkipped?.[segment.id] !== dayKey && !setAsideToday(segment.id))
+    .map((segment) => ({ segment, task: reviewOf(segment) })).filter((item) => item.task)
+    .sort((a, b) => freshness[a.segment.id].dueDay.localeCompare(freshness[b.segment.id].dueDay))
+    .slice(0, Math.max(0, REVIEWS_PER_SITTING - reviewedToday))
+    .map(({ task }) => ({ ...task, review: true, reason: 'freshness' }));
+  // The unit the lap walks to next, without the reviews (the home strip's next unit).
+  const lapNext = drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(nextStep).find(Boolean) ?? null);
+  const recommended = drill ?? dueReviews[0] ?? lapNext;
+  // The board's Review button: the first queued review, else a mastery review of a Gold unit (offered, never recommended).
+  const review = dueReviews[0] ?? (reviewTask ? { ...reviewTask, review: true } : null);
   const baseBpm = Number.isFinite(plan.tempoMap?.[0]?.bpm) && plan.tempoMap[0].bpm > 0 ? plan.tempoMap[0].bpm : null;
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
-    // FRESHNESS (Stage 3, drawn only): per certified unit `{ level, lapses, dueDay, due }`, else null. A due unit's coin is
-    // drawn dull; nothing is recommended or gated by it yet.
-    freshness: by((segment) => unitFreshness(plan, current, segment, dayKey)),
+    // FRESHNESS: per certified unit `{ level, lapses, dueDay, due }`, else null. A due unit's coin is drawn dull.
+    freshness,
+    // The review queue (Stage 4): at most REVIEWS_PER_SITTING review tasks for today, the first one recommended.
+    dueReviews,
     // The day the Gold lap's Gold steps are recommended again, when the piece got Silver today (else null).
     goldOpensOn: lap === 'gold' ? goldOpensOn : null,
     // The Gold lap's units in walk order (the final join and units without Gold excluded).
@@ -740,8 +755,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
       // Polish (the final join played in time) opens when every passage and every join below the top is Gold.
       polishReady: passages.length > 0 && segments.filter((segment) => !segment.final).every((segment) => Boolean(segment.certification.gold)),
       pieceSilver,
-      // In the Gold lap this is the walk's target (the unit `recommended` names); before it, the next passage to Bronze.
-      nextPassageId: lap === 'gold' ? recommended?.passageId ?? null : open.find((segment) => !isJoin(segment))?.id ?? null },
+      // In the Gold lap this is the walk's target (the unit `recommended` names when no review is due); before it, the next passage to Bronze.
+      nextPassageId: lap === 'gold' ? lapNext?.passageId ?? null : open.find((segment) => !isJoin(segment))?.id ?? null },
     retainedLegacy: { passages: legacy.learn?.passages ?? {}, compatible: compatibleLegacy === legacy } };
 }
 
