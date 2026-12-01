@@ -5,12 +5,11 @@
  * All I/O is done here - ConfigService receives the result and does no I/O.
  */
 
-import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
 import { deepMerge } from '../utils/deepMerge.mjs';
 import { listHouseholdDirs, parseHouseholdId, toFolderName } from '../utils/householdDirs.mjs';
-import { resolveYamlPath } from '../utils/FileIO.mjs';
+import { resolveYamlPath, fileExists, readTextFromPath, listEntries, getStats } from '../utils/FileIO.mjs';
 import { HOUSEHOLD_APP_CONFIGS, COLOCATED_ONLY_HOUSEHOLD_APPS } from '#shared/contracts/householdConfig.mjs';
 
 /**
@@ -312,10 +311,10 @@ function buildIdentityMappings(users) {
 // ─── File Helpers ────────────────────────────────────────────
 
 function readYaml(filePath) {
-  if (!fs.existsSync(filePath)) return null;
+  if (!fileExists(filePath)) return null;
 
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = readTextFromPath(filePath);
     return yaml.load(content) ?? null;
   } catch (err) {
     console.error(`Failed to parse ${filePath}: ${err.message}`);
@@ -324,20 +323,16 @@ function readYaml(filePath) {
 }
 
 function listDirs(dir) {
-  if (!fs.existsSync(dir)) return [];
-
-  return fs.readdirSync(dir).filter(name => {
+  return listEntries(dir).filter(name => {
     if (name.startsWith('.') || name.startsWith('_') || name === 'example') {
       return false;
     }
-    return fs.statSync(path.join(dir, name)).isDirectory();
+    return getStats(path.join(dir, name))?.isDirectory() === true;
   });
 }
 
 function listYamlFiles(dir) {
-  if (!fs.existsSync(dir)) return [];
-
-  return fs.readdirSync(dir)
+  return listEntries(dir)
     .filter(f => (f.endsWith('.yml') || f.endsWith('.yaml')) && !f.startsWith('.'))
     .map(f => path.join(dir, f));
 }

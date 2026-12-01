@@ -4,11 +4,11 @@
  * Loads logging configuration from YAML files and environment variables.
  */
 
-import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import yaml from 'js-yaml';
+import { fileExists, readTextFromPath } from '../utils/FileIO.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,8 +25,8 @@ let cachedConfig = null;
  */
 function safeReadYaml(filePath) {
   try {
-    if (!fs.existsSync(filePath)) return {};
-    const content = fs.readFileSync(filePath, 'utf8');
+    if (!fileExists(filePath)) return {};
+    const content = readTextFromPath(filePath);
     return yaml.load(content) || {};
   } catch (err) {
     console.error(`[config] Failed to read ${filePath}:`, err.message);
@@ -68,7 +68,7 @@ export function loadLoggingConfig(baseDir = null) {
   const configDir = baseDir || path.resolve(__dirname, '../../../..');
 
   // Auto-detect environment
-  const isProduction = fs.existsSync('/.dockerenv') || process.env.NODE_ENV === 'production';
+  const isProduction = fileExists('/.dockerenv') || process.env.NODE_ENV === 'production';
 
   const loggingPath = path.join(configDir, 'config', 'logging.yml');
   const fileConfig = safeReadYaml(loggingPath);
@@ -106,7 +106,7 @@ export function resetLoggingConfig() {
  */
 export function hydrateProcessEnvFromConfigs(baseDir = null) {
   const configDir = baseDir || path.resolve(__dirname, '../../../..');
-  const isDocker = fs.existsSync('/.dockerenv');
+  const isDocker = fileExists('/.dockerenv');
 
   // Load from config structure
   const systemConfig = safeReadYaml(path.join(configDir, 'system.yml'));
@@ -116,24 +116,24 @@ export function hydrateProcessEnvFromConfigs(baseDir = null) {
   let localConfigFile = null;
   if (process.env.DAYLIGHT_ENV) {
     const envFile = `system-local.${process.env.DAYLIGHT_ENV}.yml`;
-    if (fs.existsSync(path.join(configDir, envFile))) {
+    if (fileExists(path.join(configDir, envFile))) {
       localConfigFile = envFile;
     }
   }
   if (!localConfigFile && isDocker) {
     const dockerFile = 'system-local.docker.yml';
-    if (fs.existsSync(path.join(configDir, dockerFile))) {
+    if (fileExists(path.join(configDir, dockerFile))) {
       localConfigFile = dockerFile;
     }
   }
   if (!localConfigFile) {
     const hostname = os.hostname();
     const hostFile = `system-local.${hostname}.yml`;
-    if (fs.existsSync(path.join(configDir, hostFile))) {
+    if (fileExists(path.join(configDir, hostFile))) {
       localConfigFile = hostFile;
     }
   }
-  if (!localConfigFile && fs.existsSync(path.join(configDir, 'system-local.yml'))) {
+  if (!localConfigFile && fileExists(path.join(configDir, 'system-local.yml'))) {
     localConfigFile = 'system-local.yml';
   }
 

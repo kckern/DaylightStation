@@ -25,7 +25,7 @@
  * @module cli/lib/fitness/heal
  */
 
-import fs from 'fs/promises';
+import { readDirectoryAsync, readTextFromPathAsync, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 
@@ -217,7 +217,7 @@ export async function listDateDirs(baseDir) {
   const root = historyRoot(baseDir);
   let entries;
   try {
-    entries = await fs.readdir(root, { withFileTypes: true });
+    entries = await readDirectoryAsync(root, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -288,7 +288,7 @@ export async function sweep({ baseDir, sinceDays, apply = false, now = new Date(
     const dir = path.join(root, date);
     let files;
     try {
-      files = await fs.readdir(dir);
+      files = await readDirectoryAsync(dir);
     } catch {
       continue;
     }
@@ -300,7 +300,7 @@ export async function sweep({ baseDir, sinceDays, apply = false, now = new Date(
 
       let raw;
       try {
-        raw = await fs.readFile(path.join(dir, fileName), 'utf8');
+        raw = await readTextFromPathAsync(path.join(dir, fileName));
       } catch {
         continue;
       }
@@ -363,7 +363,7 @@ export async function loadParticipantDirectory(baseDir) {
     path.join(dataDir, 'household', 'config', 'fitness.yml')
   ]) {
     try {
-      cfg = yaml.load(await fs.readFile(file, 'utf8'));
+      cfg = yaml.load(await readTextFromPathAsync(file));
       break;
     } catch { /* try the next location */ }
   }
@@ -377,7 +377,7 @@ export async function loadParticipantDirectory(baseDir) {
     if (!id) continue;
     if (typeof u === 'object' && u.name) { names[id] = u.name; continue; }
     try {
-      const profile = yaml.load(await fs.readFile(path.join(dataDir, 'users', id, 'profile.yml'), 'utf8'));
+      const profile = yaml.load(await readTextFromPathAsync(path.join(dataDir, 'users', id, 'profile.yml')));
       if (profile?.display_name) names[id] = profile.display_name;
     } catch { /* no profile — keep the saved display_name */ }
   }
@@ -446,13 +446,13 @@ export async function invalidateIndexDay(date, baseDir) {
   const shardFile = path.join(historyRoot(baseDir), '_index', `${date.slice(0, 7)}.json`);
   let shard;
   try {
-    shard = JSON.parse(await fs.readFile(shardFile, 'utf8'));
+    shard = JSON.parse(await readTextFromPathAsync(shardFile));
   } catch {
     return;
   }
   if (!shard?.days || !Object.prototype.hasOwnProperty.call(shard.days, date)) return;
   delete shard.days[date];
-  await fs.writeFile(shardFile, JSON.stringify(shard), 'utf8');
+  writeFileAtomic(shardFile, JSON.stringify(shard), { preserveMode: true });
 }
 
 /**
@@ -531,7 +531,7 @@ export async function heal(date, sessionId, { apply = false, baseDir, reassign =
 
   let raw;
   try {
-    raw = await fs.readFile(file, 'utf8');
+    raw = await readTextFromPathAsync(file);
   } catch (e) {
     throw new Error(`Cannot read ${file}: ${e.message}`);
   }
@@ -630,7 +630,7 @@ export async function heal(date, sessionId, { apply = false, baseDir, reassign =
   };
 
   const yamlText = yaml.dump(out, { lineWidth: -1, noRefs: true });
-  await fs.writeFile(file, yamlText, 'utf8');
+  writeFileAtomic(file, yamlText, { preserveMode: true });
 
   // The session-list index caches each day's summaries and only notices new or
   // removed files (day-folder mtime). An in-place rewrite must drop the day

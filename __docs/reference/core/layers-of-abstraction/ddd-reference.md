@@ -55,9 +55,21 @@ are authoritative where older examples in this reference use broader imports.
 
 ### Filesystem Access
 
-**`0_system/utils/FileIO.mjs` is the only module authorized to import `node:fs`.**
-Every other layer — adapters included — reaches the filesystem exclusively
-through its exported helpers. There is no exception for "just one read."
+**`0_system/utils/FileIO.mjs` is the only module authorized to import `node:fs`,
+with five named exceptions that hold a file handle or stream a request/response
+helper cannot express:** `utils/exclusiveFileLock.mjs`, `http/streamFile.mjs` and
+the three log transports (`logging/transports/file.mjs`, `sessionFile.mjs`,
+`sessionEventsFile.mjs`). The list is `ALLOWED_FS_MODULES` in
+`scripts/audit-direct-fs-imports.mjs`; the rest of `0_system` is scanned like any
+other layer. Every other layer — adapters included — reaches the filesystem
+exclusively through FileIO's exported helpers. There is no exception for "just one read."
+
+Owner CLIs (`__app_modules/*/*/cli/`, `__capabilities/*/cli/`) operate on the live
+data tree and are held to the same rule. CLIs that predate the gate are frozen in
+`scripts/audit-direct-fs-cli-baseline.json`: a listed file may keep its import,
+nothing new may join the list, and a listed file that no longer imports `fs` must
+be removed from it. `satellites/` and `scripts/` are standalone programs and are
+not scanned.
 
 The gateway exists so that path containment, `EACCES` diagnostics, atomic
 staging-and-rename, and the distinction between *missing* and *unreadable* are
@@ -113,12 +125,15 @@ failure is reaching for a forgiving reader in a place that needs a strict one:
 |------|-----|-----|
 | Read text where unreadable must not be mistaken for absent | `readTextFromPath` | `readFile` (returns `null`, masks every error) |
 | Read text where absent and unreadable both mean "nothing" | `readFile` | — |
-| Replace a file so readers never observe a partial write | `writeFileAtomic`, `saveYamlToPathAtomic`, `writeBinaryAtomic` | `writeFile` (briefly exposes a truncated file) |
+| Replace a file so readers never observe a partial write | `saveYaml`, `saveYamlToPath`, `writeFile`, `writeFileAtomic`, `saveYamlToPathAtomic`, `writeBinaryAtomic` (all stage beside the target and rename; the first three keep an existing file's mode) | — |
+| Read YAML where a missing file means "empty" but unreadable or corrupt must not | `loadYaml` (throws on `EACCES` and on malformed YAML) | `loadYamlSafe` for ledgers, wallets, anything that is later rewritten |
+| Read YAML where malformed content may be treated as absent (caches, optional config) | `loadYamlSafe` (null for missing or malformed; still throws when unreadable) | — |
 | Create only if absent, preserving `EEXIST` | `writeFileExclusive` | `writeFile` |
 
-A credential or ledger rewritten with `writeFile` is a torn read waiting to
-happen; one read with `readFile` turns a permissions failure into silent data
-loss.
+A ledger read with `readFile` turns a permissions failure into silent data loss, and
+a ledger read with `loadYamlSafe` turns a corrupt file into an empty one that the
+next append then overwrites. `resolveYamlPath` and `loadYaml` treat only
+`ENOENT`/`ENOTDIR` as absent; anything else throws.
 
 ---
 

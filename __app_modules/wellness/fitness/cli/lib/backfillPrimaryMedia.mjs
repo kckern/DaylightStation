@@ -15,7 +15,7 @@
  * @module cli/lib/fitness/backfillPrimaryMedia
  */
 
-import fs from 'node:fs';
+import { fileExists, readDirectory, readTextFromPath, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { selectPrimaryMediaSummary, buildSelectionConfig } from "../../server/domain/services/selectPrimaryMedia.mjs";
@@ -58,10 +58,10 @@ export async function run(argv, ctx) {
   // misses.
   const COLOCATED_CONFIG_PATH = path.join(ctx.dataDir, 'household', 'fitness', 'config.yml');
   const LEGACY_CONFIG_PATH = path.join(ctx.dataDir, 'household', 'config', 'fitness.yml');
-  const CONFIG_PATH = fs.existsSync(COLOCATED_CONFIG_PATH) ? COLOCATED_CONFIG_PATH : LEGACY_CONFIG_PATH;
+  const CONFIG_PATH = fileExists(COLOCATED_CONFIG_PATH) ? COLOCATED_CONFIG_PATH : LEGACY_CONFIG_PATH;
   let selectionConfig;
   try {
-    const cfg = yaml.load(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    const cfg = yaml.load(readTextFromPath(CONFIG_PATH));
     selectionConfig = buildSelectionConfig(cfg?.content || cfg?.plex);
   } catch (err) {
     // Loud, not silent: a swallowed failure here is exactly what let this
@@ -70,11 +70,11 @@ export async function run(argv, ctx) {
     selectionConfig = buildSelectionConfig(null);
   }
 
-  if (!fs.existsSync(HISTORY)) {
+  if (!fileExists(HISTORY)) {
     throw new CliError(`No history dir at ${HISTORY} — set DAYLIGHT_BASE_PATH`);
   }
 
-  const dateDirs = fs.readdirSync(HISTORY)
+  const dateDirs = readDirectory(HISTORY)
     .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     .filter((d) => !SINCE || d >= SINCE)
     .sort();
@@ -85,11 +85,11 @@ export async function run(argv, ctx) {
 
   for (const date of dateDirs) {
     const dir = path.join(HISTORY, date);
-    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.yml'))) {
+    for (const file of readDirectory(dir).filter((f) => f.endsWith('.yml'))) {
       const full = path.join(dir, file);
       let doc;
       try {
-        doc = yaml.load(fs.readFileSync(full, 'utf8'));
+        doc = yaml.load(readTextFromPath(full));
       } catch {
         continue; // unparseable — not this tool's job
       }
@@ -116,7 +116,7 @@ export async function run(argv, ctx) {
       if (APPLY) {
         for (const m of items) delete m.primary;
         correct.primary = true;
-        fs.writeFileSync(full, yaml.dump(doc, { lineWidth: -1, noRefs: true }), 'utf8');
+        writeFileAtomic(full, yaml.dump(doc, { lineWidth: -1, noRefs: true }), { preserveMode: true });
       }
     }
   }

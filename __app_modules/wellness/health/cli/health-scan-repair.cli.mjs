@@ -28,7 +28,7 @@
 //     --icon-table REASSIGNMENT.yml --food-names FOOD_NAMES.yml [--delete-ids ID,ID] --report NEW.json
 //   node cli/health-scan-repair.cli.mjs --apply REPORT.json --backup NEW_DIR --offline
 
-import fs from 'node:fs';
+import { readTextFromPath, readBinaryFromPath, fileExists, readDirectory, makeDirStrict, getFileStats, renameFile, copyFileExclusive, writeFileExclusive, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -42,7 +42,6 @@ import { isPlaceholderImage, PLACEHOLDER_IMAGE_SHA256 } from "../server/adapters
 import { FoodCatalogEntry, usableQuantity } from "../server/domain/health/entities/FoodCatalogEntry.mjs";
 import { normalizeIconFoodName } from "../server/domain/nutrition/services/icons.mjs";
 import { NUTRIENT_KEYS } from "../portable/contracts/health/foodQuantity.mjs";
-import { saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 
 /**
  * Label grams per serving, from the OFF `serving_size` strings in the audit.
@@ -63,7 +62,7 @@ const OWNER = 'repair-owner';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const values = data => Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data) : [];
-const readYaml = file => yaml.load(fs.readFileSync(file, 'utf8'));
+const readYaml = file => yaml.load(readTextFromPath(file));
 const identity = row => row.uuid || row.id;
 
 /** Hot file first, then archive months in order — the order mutateEntries reads. */
@@ -75,9 +74,9 @@ function ledgerRows(root, files) {
 
 function placeholderPhotoRefs(root, digests) {
   const dir = path.join(root, 'photos');
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(name => name.endsWith('.jpg') && !name.endsWith('.thumb.jpg'))
-    .filter(name => isPlaceholderImage(fs.readFileSync(path.join(dir, name)), digests)).map(name => name.slice(0, -'.jpg'.length)).sort();
+  if (!fileExists(dir)) return [];
+  return readDirectory(dir).filter(name => name.endsWith('.jpg') && !name.endsWith('.thumb.jpg'))
+    .filter(name => isPlaceholderImage(readBinaryFromPath(path.join(dir, name)), digests)).map(name => name.slice(0, -'.jpg'.length)).sort();
 }
 
 
@@ -107,9 +106,9 @@ function survivingNutrientDigest(rows, deleteIds) {
 
 function staleTempFiles(root) {
   const live = path.join(root, 'food_catalog.yml');
-  const liveMtime = fs.existsSync(live) ? fs.statSync(live).mtimeMs : Infinity;
-  return fs.readdirSync(root).filter(name => name.startsWith('food_catalog.yml.tmp-')).sort().map(name => {
-    const stat = fs.statSync(path.join(root, name));
+  const liveMtime = fileExists(live) ? getFileStats(live).mtimeMs : Infinity;
+  return readDirectory(root).filter(name => name.startsWith('food_catalog.yml.tmp-')).sort().map(name => {
+    const stat = getFileStats(path.join(root, name));
     return { name, bytes: stat.size, mtime: new Date(stat.mtimeMs).toISOString(), olderThanLive: stat.mtimeMs < liveMtime };
   });
 }
@@ -128,7 +127,7 @@ function ledgerStore(root, logger) {
  */
 function bufferedCatalogStore(root) {
   const file = path.join(root, 'food_catalog.yml');
-  let data = fs.existsSync(file) ? readYaml(file) : null;
+  let data = fileExists(file) ? readYaml(file) : null;
   let dirty = false;
   const store = new YamlFoodCatalogDatastore({
     dataService: { user: {
@@ -165,7 +164,7 @@ export function inspectScanRepair(directory, inputs) {
   const ledger = planScanDataRepair(rows, { placeholderPhotoRefs: placeholders, labelGrams, iconByName: table,
     offered, aliases, deleteIds, renames });
   const catalogFile = path.join(root, 'food_catalog.yml');
-  const catalogEntries = fs.existsSync(catalogFile) ? values(readYaml(catalogFile)) : [];
+  const catalogEntries = fileExists(catalogFile) ? values(readYaml(catalogFile)) : [];
   const catalog = planCatalogIconRepair(catalogEntries, { iconByName: table, offered, aliases, renames,
     labelGrams, labelServingMl: ledger.report.labelServingMl });
   const fileOf = new Map();
@@ -182,9 +181,9 @@ export function inspectScanRepair(directory, inputs) {
     root,
     files: inventory.files,
     inputs: {
-      manifestPath: path.resolve(manifestPath), manifestSha256: hash(fs.readFileSync(manifestPath)),
-      iconTablePath: path.resolve(iconTablePath), iconTableSha256: hash(fs.readFileSync(iconTablePath)),
-      foodNamesPath: foodNamesPath && path.resolve(foodNamesPath), foodNamesSha256: foodNamesPath ? hash(fs.readFileSync(foodNamesPath)) : null,
+      manifestPath: path.resolve(manifestPath), manifestSha256: hash(readBinaryFromPath(manifestPath)),
+      iconTablePath: path.resolve(iconTablePath), iconTableSha256: hash(readBinaryFromPath(iconTablePath)),
+      foodNamesPath: foodNamesPath && path.resolve(foodNamesPath), foodNamesSha256: foodNamesPath ? hash(readBinaryFromPath(foodNamesPath)) : null,
       deleteIds: [...deleteIds], labelGrams, renames, placeholderDigests,
     },
     offeredCount: offered.length,
@@ -286,19 +285,19 @@ export async function applyScanRepair(manifest, backupDirectory, { offline = fal
   if (JSON.stringify(fresh) !== JSON.stringify(manifest)) throw new Error('Data, inputs or plan changed after review; generate a fresh report');
   const backup = path.resolve(backupDirectory);
   if (backup === fresh.root || backup.startsWith(fresh.root + path.sep)) throw new Error('Backup must be outside the nutrition directory');
-  fs.mkdirSync(backup, { recursive: false, mode: 0o700 }); // never overwrite an earlier backup
+  makeDirStrict(backup, { recursive: false, mode: 0o700 }); // never overwrite an earlier backup
   for (const file of fresh.files) {
     const destination = path.join(backup, file.relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(path.join(fresh.root, file.relative), destination, fs.constants.COPYFILE_EXCL);
-    if (hash(fs.readFileSync(destination)) !== file.sha256) throw new Error('Backup verification failed; no repair was applied');
+    makeDirStrict(path.dirname(destination), { recursive: true });
+    copyFileExclusive(path.join(fresh.root, file.relative), destination);
+    if (hash(readBinaryFromPath(destination)) !== file.sha256) throw new Error('Backup verification failed; no repair was applied');
   }
-  fs.writeFileSync(path.join(backup, 'scan-repair.json'), JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(path.join(backup, 'scan-repair.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
 
   // 1. Build and validate EVERY catalog change in memory before anything is
   //    written, so a catalog refusal leaves both files untouched.
   const catalogFile = path.join(fresh.root, 'food_catalog.yml');
-  const catalogRaw = fs.existsSync(catalogFile) ? readYaml(catalogFile) : [];
+  const catalogRaw = fileExists(catalogFile) ? readYaml(catalogFile) : [];
   const { store: catalog, flush, snapshot } = bufferedCatalogStore(fresh.root);
   // Any save rewrites every entry through the store's hydrate/dehydrate. Take
   // the baseline AFTER one unchanged save, so verification compares like with
@@ -338,7 +337,7 @@ export async function applyScanRepair(manifest, backupDirectory, { offline = fal
   // 2. Ledger: one validated, journaled mutation across the hot file and
   //    every archive month. It recomputes nutriday for the affected dates only.
   const nutridayFile = path.join(fresh.root, 'nutriday.yml');
-  const nutridayBefore = fs.existsSync(nutridayFile) ? readYaml(nutridayFile) : {};
+  const nutridayBefore = fileExists(nutridayFile) ? readYaml(nutridayFile) : {};
   const events = [];
   const logger = { info: (event, data) => events.push({ event, data }), warn: (event, data) => events.push({ event, data }) };
   const result = (fresh.updates.length || fresh.deleteIds.length) ? await ledgerStore(fresh.root, logger).mutateEntries(OWNER, {
@@ -349,7 +348,7 @@ export async function applyScanRepair(manifest, backupDirectory, { offline = fal
   // delete changes a day's totals; an icon, photo, name or unit fix does not,
   // and recomputing old summaries rewrites them with today's rounding. Every
   // other date keeps the summary it had.
-  const nutridayRecomputed = fs.existsSync(nutridayFile) ? readYaml(nutridayFile) || {} : {};
+  const nutridayRecomputed = fileExists(nutridayFile) ? readYaml(nutridayFile) || {} : {};
   const keep = new Set(fresh.deleteDates);
   const nutridayKept = {};
   for (const date of new Set([...Object.keys(nutridayBefore || {}), ...Object.keys(nutridayRecomputed)])) {
@@ -360,22 +359,22 @@ export async function applyScanRepair(manifest, backupDirectory, { offline = fal
 
   // 3. Catalog, written once, then verified field by field.
   flush();
-  verifyCatalog(catalogBefore, fs.existsSync(catalogFile) ? readYaml(catalogFile) : [], backup);
+  verifyCatalog(catalogBefore, fileExists(catalogFile) ? readYaml(catalogFile) : [], backup);
 
   // 4. Ledger verification: no nutrition changed on surviving rows, and a
   //    re-plan (without the already-applied person-chosen deletes) is empty.
   verifyLedger(fresh, inspectScanRepair(fresh.root, { ...fresh.inputs, deleteIds: [] }), backup);
-  const nutriday = nutridayChanges(nutridayBefore, fs.existsSync(nutridayFile) ? readYaml(nutridayFile) : {});
+  const nutriday = nutridayChanges(nutridayBefore, fileExists(nutridayFile) ? readYaml(nutridayFile) : {});
 
   // 5. The abandoned catalog temp file(s), now that writers are stopped.
   const moved = [];
   for (const temp of fresh.staleTempFiles) {
     const source = path.join(fresh.root, temp.name);
-    if (!temp.olderThanLive || !fs.existsSync(source) || isFileOpen(source)) continue;
+    if (!temp.olderThanLive || !fileExists(source) || isFileOpen(source)) continue;
     const destination = path.join(fresh.root, '_backups', temp.name);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    if (fs.existsSync(destination)) continue;
-    fs.renameSync(source, destination);
+    makeDirStrict(path.dirname(destination), { recursive: true });
+    if (fileExists(destination)) continue;
+    renameFile(source, destination);
     moved.push(temp.name);
   }
   const outcome = { deleted: fresh.deleteIds.length, changedRows: result.affectedIds.length, affectedDates: result.affectedDates,
@@ -383,7 +382,7 @@ export async function applyScanRepair(manifest, backupDirectory, { offline = fal
     catalogIcons: fresh.catalog.iconUpdates.length, catalogRenames: fresh.catalog.renames.length,
     catalogQuantities: fresh.catalog.quantityUpdates.length, catalogRoundTripChanged: roundTripChanged,
     movedTempFiles: moved, backup };
-  fs.writeFileSync(path.join(backup, 'scan-repair-result.json'), JSON.stringify(outcome, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(path.join(backup, 'scan-repair-result.json'), JSON.stringify(outcome, null, 2), { mode: 0o600 });
   return outcome;
 }
 
@@ -397,7 +396,7 @@ export async function main(args) {
   }
   if (options.apply) {
     if (!options.backup) throw new Error('--backup is required');
-    const { nutriday, ...result } = await applyScanRepair(JSON.parse(fs.readFileSync(options.apply, 'utf8')), options.backup, options);
+    const { nutriday, ...result } = await applyScanRepair(JSON.parse(readTextFromPath(options.apply)), options.backup, options);
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
   }
@@ -410,7 +409,7 @@ export async function main(args) {
     foodNamesPath: options['food-names'] || null,
     deleteIds: options['delete-ids'] ? options['delete-ids'].split(',').map(s => s.trim()).filter(Boolean) : [],
   });
-  fs.writeFileSync(options.report, JSON.stringify(report, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(options.report, JSON.stringify(report, null, 2), { mode: 0o600 });
   process.stdout.write(JSON.stringify(summarize(report), null, 2) + '\n');
 }
 

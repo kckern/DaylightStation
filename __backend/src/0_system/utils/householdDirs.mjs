@@ -6,8 +6,8 @@
  * without depending on the config singleton.
  */
 
-import fs from 'fs';
 import path from 'path';
+import { listEntries, getStats } from './FileIO.mjs';
 
 /**
  * List household directories in the data directory.
@@ -16,14 +16,12 @@ import path from 'path';
  * @returns {string[]} Matching folder names
  */
 export function listHouseholdDirs(dataDir) {
-  if (!fs.existsSync(dataDir)) return [];
-
-  return fs.readdirSync(dataDir)
+  return listEntries(dataDir)
     .filter(name => {
       if (name.startsWith('.') || name.startsWith('_')) return false;
       // Only match 'household' exactly or 'household-*' pattern
       if (name !== 'household' && !name.startsWith('household-')) return false;
-      return fs.statSync(path.join(dataDir, name)).isDirectory();
+      return getStats(path.join(dataDir, name))?.isDirectory() === true;
     });
 }
 

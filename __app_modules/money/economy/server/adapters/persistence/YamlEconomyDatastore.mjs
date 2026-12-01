@@ -108,7 +108,7 @@ export class YamlEconomyDatastore {
   readLedgerDay(userId, day) {
     const dir = this.#economyDir(userId);
     if (!dir) return [];
-    return loadYamlSafe(path.join(dir, 'ledger', day)) || [];
+    return loadYaml(path.join(dir, 'ledger', day)) || [];
   }
 
   /**
@@ -134,7 +134,7 @@ export class YamlEconomyDatastore {
   readWallet(userId) {
     const dir = this.#economyDir(userId);
     if (!dir) return null;
-    return loadYamlSafe(path.join(dir, 'wallet'));
+    return loadYaml(path.join(dir, 'wallet'));
   }
 
   writeWallet(userId, wallet) {

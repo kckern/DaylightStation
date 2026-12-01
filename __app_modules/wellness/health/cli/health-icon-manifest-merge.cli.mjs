@@ -16,11 +16,10 @@
 // atomically, and re-reads it. The backend caches the manifest; restart it (or
 // reload the store) for the change to take effect.
 
-import fs from 'node:fs';
+import { readTextFromPath, readBinaryFromPath, copyFileExclusive, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
-import { saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 
 const countOf = section => Object.keys(section && typeof section === 'object' ? section : {}).length;
 
@@ -48,12 +47,12 @@ export function mergeFoodNames(installed, foodNames) {
 }
 
 export function applyFoodNamesMerge(manifestPath, foodNames, backupPath) {
-  const installed = yaml.load(fs.readFileSync(manifestPath, 'utf8'));
+  const installed = yaml.load(readTextFromPath(manifestPath));
   const { manifest, additions, changes } = mergeFoodNames(installed, foodNames);
-  fs.copyFileSync(manifestPath, backupPath, fs.constants.COPYFILE_EXCL);
-  if (!fs.readFileSync(backupPath).equals(fs.readFileSync(manifestPath))) throw new Error('Backup verification failed; nothing was written');
+  copyFileExclusive(manifestPath, backupPath);
+  if (!readBinaryFromPath(backupPath).equals(readBinaryFromPath(manifestPath))) throw new Error('Backup verification failed; nothing was written');
   saveYamlToPathAtomic(manifestPath, manifest);
-  const after = yaml.load(fs.readFileSync(manifestPath, 'utf8'));
+  const after = yaml.load(readTextFromPath(manifestPath));
   if (countOf(after.icons) !== countOf(installed.icons) || countOf(after.aliases) !== countOf(installed.aliases)) {
     throw new Error(`Icon or alias count changed; restore ${backupPath}`);
   }
@@ -72,13 +71,13 @@ export function main(args) {
     else throw new Error('Usage: --manifest PATH --food-names PATH [--apply --backup NEW_PATH]');
   }
   if (!options.manifest || !options['food-names']) throw new Error('--manifest and --food-names are required');
-  const foodNames = yaml.load(fs.readFileSync(options['food-names'], 'utf8')) || {};
+  const foodNames = yaml.load(readTextFromPath(options['food-names'])) || {};
   if (options.apply) {
     if (!options.backup) throw new Error('--backup is required with --apply');
     process.stdout.write(JSON.stringify(applyFoodNamesMerge(path.resolve(options.manifest), foodNames, path.resolve(options.backup))) + '\n');
     return;
   }
-  const installed = yaml.load(fs.readFileSync(options.manifest, 'utf8'));
+  const installed = yaml.load(readTextFromPath(options.manifest));
   const { additions, changes } = mergeFoodNames(installed, foodNames);
   process.stdout.write(JSON.stringify({ icons: countOf(installed.icons), aliases: countOf(installed.aliases),
     foodNamesBefore: countOf(installed.foodNames), additions, changes }, null, 2) + '\n');

@@ -17,7 +17,7 @@
  *     --dry-run
  */
 
-import fs from 'fs';
+import { readDirectory, readTextFromPath, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 
@@ -37,14 +37,14 @@ const BARE_MEDIA_RE = /^\s+- (plex:\d+)\s*$/;
 const sessionFiles = [];
 const allPlexIds = new Set();
 
-const dateDirs = fs.readdirSync(SESSIONS_DIR).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+const dateDirs = readDirectory(SESSIONS_DIR).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
 
 for (const dateDir of dateDirs) {
   const datePath = path.join(SESSIONS_DIR, dateDir);
-  const files = fs.readdirSync(datePath).filter(f => f.endsWith('.yml'));
+  const files = readDirectory(datePath).filter(f => f.endsWith('.yml'));
   for (const file of files) {
     const filePath = path.join(datePath, file);
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = readTextFromPath(filePath);
 
     // Check if this file has bare plex IDs in media section
     const lines = content.split('\n');
@@ -126,7 +126,7 @@ console.log(`Fetched metadata: ${fetched} OK, ${failed} failed\n`);
 let enriched = 0;
 
 for (const { filePath, dateDir, file, bareIds } of sessionFiles) {
-  let content = fs.readFileSync(filePath, 'utf8');
+  let content = readTextFromPath(filePath);
   let session;
   try {
     session = yaml.load(content);
@@ -278,7 +278,7 @@ for (const { filePath, dateDir, file, bareIds } of sessionFiles) {
   }
 
   if (!DRY_RUN) {
-    fs.writeFileSync(filePath, content);
+    writeFileAtomic(filePath, content, { preserveMode: true });
   }
   enriched++;
 

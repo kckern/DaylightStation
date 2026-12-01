@@ -18,7 +18,7 @@
 
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { existsSync, unlinkSync, mkdirSync, writeFileSync } from 'fs';
+import { fileExists as existsSync, deleteFileStrict as unlinkSync, ensureDir, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import dotenv from 'dotenv';
 import moment from 'moment-timezone';
 import yaml from 'js-yaml';
@@ -178,8 +178,8 @@ const sessionData = {
 
 const sessionDir = path.join(fitnessHistoryDir(path.join(baseDir, 'data')), date);
 const filePath = path.join(sessionDir, `${sessionId}.yml`);
-mkdirSync(sessionDir, { recursive: true });
-writeFileSync(filePath, yaml.dump(sessionData));
+ensureDir(sessionDir);
+writeFileAtomic(filePath, yaml.dump(sessionData), { preserveMode: true });
 console.log(`  Written: ${filePath}`);
 console.log(`    sessionId: ${sessionId}`);
 console.log(`    duration: ${Math.round(durationSeconds / 60)} min`);
@@ -207,7 +207,7 @@ const jobData = {
   completedAt: new Date().toISOString(),
   note: 'manual-recreate-as-strava-only',
 };
-writeFileSync(jobPath, yaml.dump(jobData));
+writeFileAtomic(jobPath, yaml.dump(jobData), { preserveMode: true });
 console.log(`  Updated: ${jobPath}`);
 console.log(`    status: completed | matchedSessionId: ${sessionId}`);
 

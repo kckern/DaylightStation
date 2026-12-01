@@ -5,7 +5,7 @@
  * A live-model turn is billed, so it is recorded in the real AI usage ledger
  * (writer `cli`) as health/reconciliation-preview, origin
  * cli:health-reconciliation-preview; that needs DAYLIGHT_BASE_PATH. */
-import fs from 'node:fs';
+import { makeTempDirSync } from '#system/utils/FileIO.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ process.on('uncaughtException', error => {
   logger.error('nutrition.preview.failed', { error: error.message });
   process.exitCode = 1;
 });
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'health-reconciliation-preview-'));
+const root = makeTempDirSync(path.join(os.tmpdir(), 'health-reconciliation-preview-'));
 const dataService = { user: { resolveDir: (relative, userId) => path.join(root, userId, relative) } };
 const clock = { now: () => Date.parse('2026-09-05T22:00:00Z') };
 const timezoneFor = () => 'America/Los_Angeles';

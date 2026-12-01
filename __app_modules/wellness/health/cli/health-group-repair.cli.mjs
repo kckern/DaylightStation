@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import fs from 'node:fs';
+import { readTextFromPath, readBinaryFromPath, makeDirStrict, copyFileExclusive, writeFileExclusive, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 import { inspectNutritionDirectory } from "./health-ledger-repair.cli.mjs";
 import { planGroupCaptureRepair } from "../server/application/health/GroupCaptureRepair.mjs";
 import { YamlNutriListDatastore } from "../server/adapters/persistence/yaml/YamlNutriListDatastore.mjs";
-import { saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 
 const values = data => Array.isArray(data) ? data : Object.values(data || {});
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -16,7 +15,7 @@ export function inspectGroupRepair(directory, selection) {
   const rows = [], matches = [];
   for (const file of inventory.files) {
     if (!/^(nutrilog|nutrilist)\.ya?ml$|^archives\/(nutrilog|nutrilist)\/[^/]+\.ya?ml$/.test(file.relative)) continue;
-    const data = yaml.load(fs.readFileSync(path.join(inventory.root, file.relative), 'utf8'));
+    const data = yaml.load(readTextFromPath(path.join(inventory.root, file.relative)));
     if (file.relative.includes('nutrilist')) rows.push(...values(data));
     else for (const log of values(data)) if (log.id === selection.logId) matches.push({ log, file: file.relative });
   }
@@ -30,16 +29,16 @@ export async function applyGroupRepair(manifest, backupDirectory, { offline = fa
   if (JSON.stringify(fresh) !== JSON.stringify(manifest)) throw new Error('Source changed; regenerate and review the manifest');
   const backup = path.resolve(backupDirectory);
   if (backup === manifest.root || backup.startsWith(manifest.root + path.sep)) throw new Error('Backup must be outside the nutrition directory');
-  fs.mkdirSync(backup, { mode: 0o700 }); // Never replace a prior backup.
+  makeDirStrict(backup, { mode: 0o700 }); // Never replace a prior backup.
   for (const file of manifest.files) {
     const destination = path.join(backup, file.relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(path.join(manifest.root, file.relative), destination, fs.constants.COPYFILE_EXCL);
-    if (hash(fs.readFileSync(destination)) !== file.sha256) throw new Error('Backup verification failed; no repair was applied');
+    makeDirStrict(path.dirname(destination), { recursive: true });
+    copyFileExclusive(path.join(manifest.root, file.relative), destination);
+    if (hash(readBinaryFromPath(destination)) !== file.sha256) throw new Error('Backup verification failed; no repair was applied');
   }
-  fs.writeFileSync(path.join(backup, 'group-repair.json'), JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(path.join(backup, 'group-repair.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
   const sourcePath = path.join(manifest.root, manifest.captureFile);
-  const source = yaml.load(fs.readFileSync(sourcePath, 'utf8'));
+  const source = yaml.load(readTextFromPath(sourcePath));
   for (const key of Object.keys(source)) if (source[key]?.id === manifest.selection.logId) source[key] = manifest.capture;
   saveYamlToPathAtomic(sourcePath, source);
   const store = new YamlNutriListDatastore({ dataService: { user: { resolveDir: relative =>
@@ -60,7 +59,7 @@ async function main(args) {
   }
   if (options.apply) {
     if (!options.backup) throw new Error('--backup is required');
-    process.stdout.write(JSON.stringify(await applyGroupRepair(JSON.parse(fs.readFileSync(options.apply, 'utf8')), options.backup, options)) + '\n');
+    process.stdout.write(JSON.stringify(await applyGroupRepair(JSON.parse(readTextFromPath(options.apply)), options.backup, options)) + '\n');
     return;
   }
   if (!options['nutrition-dir'] || !options['log-id'] || !options.label || !options.children || !options.report || !Number.isFinite(Number(options.calories))) {
@@ -68,7 +67,7 @@ async function main(args) {
   }
   const report = inspectGroupRepair(options['nutrition-dir'], { logId: options['log-id'], label: options.label,
     children: options.children.split(',').map(value => value.trim()), expectedCalories: Number(options.calories) });
-  fs.writeFileSync(options.report, JSON.stringify(report, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(options.report, JSON.stringify(report, null, 2), { mode: 0o600 });
   process.stdout.write(JSON.stringify({ proposedChanges: report.updates.length, calories: report.expectedCalories }) + '\n');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) { runCliEntry(); }

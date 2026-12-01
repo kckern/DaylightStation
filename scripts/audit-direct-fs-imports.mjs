@@ -12,7 +12,31 @@ const traverse = typeof traverseModule === 'function' ? traverseModule : travers
 const FS_MODULES = new Set(['fs', 'fs/promises', 'node:fs', 'node:fs/promises']);
 const SOURCE_ROOTS = ['__backend/src/', '__backend/config/', ...DESTINATION_ROOTS];
 const RUNTIME_ENTRYPOINTS = new Set(['__backend/index.js']);
-const ALLOWED_RUNTIME_ROOTS = ['__backend/src/0_system/'];
+
+// The only modules that may import node:fs. FileIO.mjs is the gateway; the rest
+// hold a file handle or stream that a request/response helper cannot express.
+// Adding to this list needs the same review as adding a new gateway method.
+const ALLOWED_FS_MODULES = new Map([
+  ['__backend/src/0_system/utils/FileIO.mjs', 'the filesystem gateway'],
+  ['__backend/src/0_system/utils/exclusiveFileLock.mjs', 'O_NONBLOCK lock-file handle'],
+  ['__backend/src/0_system/http/streamFile.mjs', 'ranged read streams for HTTP responses'],
+  ['__backend/src/0_system/logging/transports/file.mjs', 'log transport: append stream + rotation'],
+  ['__backend/src/0_system/logging/transports/sessionFile.mjs', 'log transport: per-session descriptors'],
+  ['__backend/src/0_system/logging/transports/sessionEventsFile.mjs', 'log transport: per-session descriptors'],
+]);
+
+// CLIs that operate on the live data tree are held to the same rule as the
+// server. The ones that predate the gate are frozen in a baseline: a file listed
+// there may keep its import, nothing new may join it, and a listed file that no
+// longer imports fs must be removed from the list (the ratchet only tightens).
+const CLI_BASELINE_FILE = 'scripts/audit-direct-fs-cli-baseline.json';
+const CLI_FILE = /^(__app_modules|__capabilities)\/(?:[^/]+\/)?[^/]+\/cli\//;
+export function loadCliBaseline() {
+  try { return new Set(JSON.parse(readFileSync(CLI_BASELINE_FILE, 'utf8')).files); }
+  catch (error) { if (error?.code === 'ENOENT') return new Set(); throw error; }
+}
+const cliBaseline = loadCliBaseline();
+export function isCliFile(file) { return CLI_FILE.test(file); }
 
 function isTestFile(file) {
   return /(^|\/)(__tests__|test|tests|fixtures)(\/|$)/.test(file) ||
@@ -22,13 +46,15 @@ function isTestFile(file) {
 function isScannedRuntimeFile(file) {
   const isRuntimeSource = ['__backend/src/', '__backend/config/'].some((root) => file.startsWith(root)) ||
     isDestinationServerFile(file) ||
+    isCliFile(file) ||
     RUNTIME_ENTRYPOINTS.has(file);
   return isRuntimeSource && /\.(mjs|js|cjs)$/.test(file) &&
-    !isTestFile(file) && !ALLOWED_RUNTIME_ROOTS.some((root) => file.startsWith(root));
+    !isTestFile(file) && !ALLOWED_FS_MODULES.has(file);
 }
 
-export function scanDirectFsImports(file, source) {
+export function scanDirectFsImports(file, source, { baseline = cliBaseline } = {}) {
   if (!isScannedRuntimeFile(file)) return [];
+  if (isCliFile(file) && baseline.has(file)) return [];
   // Preserve the AST-based verdict for candidate files, while avoiding a
   // costly parse of every unrelated staged module in a large remediation.
   // Every forbidden static specifier contains this literal fragment.
@@ -157,12 +183,24 @@ function run({ staged = false, files: suppliedFiles = null, quiet = false } = {}
     findings.push(...scanDirectFsImports(file, source));
   }
 
+  // Ratchet: a baseline entry that no longer imports fs (or no longer exists)
+  // must be deleted so the freed slot cannot be reused. Full runs only.
+  const stale = [];
+  if (!staged && !suppliedFiles) {
+    for (const file of cliBaseline) {
+      const source = ignoreMissing(() => readFileSync(file, 'utf8'), null);
+      if (source === null || scanDirectFsImports(file, source, { baseline: new Set() }).length === 0) stale.push(file);
+    }
+    for (const file of stale) console.error(`${file}: listed in ${CLI_BASELINE_FILE} but no longer imports fs; remove it from the baseline`);
+  }
+
   for (const finding of findings) {
     console.error(`${finding.file}:${finding.line} direct ${finding.specifier} import`);
   }
+  if (stale.length > 0) process.exitCode = 1;
 
   if (findings.length > 0) {
-    console.error(`\nDirect filesystem imports are forbidden outside 0_system (${findings.length} found).`);
+    console.error(`\nDirect filesystem imports are forbidden outside FileIO and the allowlisted 0_system handle modules (${findings.length} found).`);
     console.error('Use an application-owned port implemented by an adapter; the adapter must delegate raw filesystem work to 0_system. Composition must wire those abstractions, not node:fs.');
     process.exitCode = 1;
   } else if (!quiet) {

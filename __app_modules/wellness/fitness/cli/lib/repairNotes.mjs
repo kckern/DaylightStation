@@ -24,7 +24,7 @@
  */
 
 import path from 'path';
-import { readdirSync, existsSync, utimesSync } from 'fs';
+import { readDirectory as readdirSync, fileExists as existsSync, setFileTimes as utimesSync } from '#system/utils/FileIO.mjs';
 import moment from 'moment-timezone';
 import { parseArgs, bool, num } from "./argv.mjs";
 import { stravaApi } from "./stravaAuth.mjs";

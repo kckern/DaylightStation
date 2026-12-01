@@ -1,5 +1,5 @@
-import fs from 'fs';
 import path from 'path';
+import { fileExists, writeFile, deleteFileStrict, getStats } from '../utils/FileIO.mjs';
 
 const CRITICAL_DIRS = [
   'system/state',
@@ -22,12 +22,12 @@ export function validateDataPermissions({ dataDir, logger }) {
 
   for (const rel of CRITICAL_DIRS) {
     const dir = path.join(dataDir, rel);
-    if (!fs.existsSync(dir)) continue;
+    if (!fileExists(dir)) continue;
 
     const testFile = path.join(dir, '.write-test');
     try {
-      fs.writeFileSync(testFile, '', 'utf8');
-      fs.unlinkSync(testFile);
+      writeFile(testFile, '');
+      deleteFileStrict(testFile);
     } catch (err) {
       const stat = safeStat(dir);
       failures.push({
@@ -64,9 +64,5 @@ export function validateDataPermissions({ dataDir, logger }) {
 }
 
 function safeStat(filePath) {
-  try {
-    return fs.statSync(filePath);
-  } catch {
-    return null;
-  }
+  return getStats(filePath);
 }

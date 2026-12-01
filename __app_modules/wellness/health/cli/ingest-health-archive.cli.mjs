@@ -32,7 +32,7 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs/promises';
+import { readTextFromPathAsync, readDirectoryAsync, getFileStatsAsync, readBinaryFromPathAsync, ensureDirAsync, writeBinaryAsync, writeTextFileAsync } from '#system/utils/FileIO.mjs';
 import yaml from 'js-yaml';
 
 import { HealthArchiveIngestion } from "../server/application/health/archive/HealthArchiveIngestion.mjs";
@@ -155,7 +155,7 @@ function defaultConfigPath(userId) {
 async function loadConfig(configPath) {
   let raw;
   try {
-    raw = await fs.readFile(configPath, 'utf-8');
+    raw = await readTextFromPathAsync(configPath);
   } catch (err) {
     if (err.code === 'ENOENT') {
       throw new Error(`config not found: ${configPath}`);
@@ -321,7 +321,7 @@ async function loadAdditionalPrivacyExclusions(playbookPath) {
 async function loadPlaybookSafely(playbookPath) {
   let raw;
   try {
-    raw = await fs.readFile(playbookPath, 'utf-8');
+    raw = await readTextFromPathAsync(playbookPath);
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     throw err;
@@ -360,9 +360,9 @@ async function writeManifest({ destPath, userId, category, sourcePath, report, d
     },
     validCategories,
   });
-  await fs.mkdir(destPath, { recursive: true });
+  await ensureDirAsync(destPath);
   const manifestPath = path.join(destPath, 'manifest.yml');
-  await fs.writeFile(manifestPath, yaml.dump(encodeHealthArchiveManifest(manifest)));
+  await writeTextFileAsync(manifestPath, yaml.dump(encodeHealthArchiveManifest(manifest)));
   return manifestPath;
 }
 
@@ -522,7 +522,7 @@ async function main() {
   }
 
   const ingestion = new HealthArchiveIngestion({
-    archiveMirror: new FilesystemHealthArchiveMirror({ io: fs }),
+    archiveMirror: new FilesystemHealthArchiveMirror({ io: { readdir: readDirectoryAsync, stat: getFileStatsAsync, readFile: readBinaryFromPathAsync, mkdir: ensureDirAsync, writeFile: writeBinaryAsync } }),
     logger: console,
   });
   const results = [];

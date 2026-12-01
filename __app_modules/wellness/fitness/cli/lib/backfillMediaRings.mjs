@@ -30,7 +30,7 @@
  */
 
 import path from 'path';
-import { existsSync, readdirSync } from 'fs';
+import { fileExists as existsSync, readDirectory as readdirSync } from '#system/utils/FileIO.mjs';
 import { ringsForSpan } from "../../browser/hooks/fitness/buildSessionSummary.js";
 import { decodeStoredSeries } from "./seriesWire.mjs";
 import { parseArgs, bool, str } from "./argv.mjs";

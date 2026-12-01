@@ -10,7 +10,7 @@
 
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { fileExists as existsSync, readTextFromPath, writeFileAtomic, ensureDir } from '#system/utils/FileIO.mjs';
 import dotenv from 'dotenv';
 import YAML from 'yaml';
 
@@ -109,7 +109,7 @@ const YAML_OUT = { lineWidth: 0, version: '1.1' };
  */
 export function loadYamlSafe(p) {
   try {
-    return YAML.parse(readFileSync(withYamlExt(p), 'utf-8'));
+    return YAML.parse(readTextFromPath(withYamlExt(p)));
   } catch {
     return null;
   }
@@ -124,8 +124,8 @@ export function loadYamlSafe(p) {
  */
 export function saveYaml(p, data) {
   const full = withYamlExt(p);
-  mkdirSync(path.dirname(full), { recursive: true });
-  writeFileSync(full, YAML.stringify(data, YAML_OUT));
+  ensureDir(path.dirname(full));
+  writeFileAtomic(full, YAML.stringify(data, YAML_OUT), { preserveMode: true });
 }
 
 function withYamlExt(p) {

@@ -14,7 +14,7 @@
  * @module cli/lib/fitness/backfillMediaMemory
  */
 
-import fs from 'fs';
+import { fileExists, readDirectory, readTextFromPath, appendTextFile } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import YAML from 'yaml';
 import { parseArgs, bool } from "./argv.mjs";
@@ -45,11 +45,11 @@ export async function run(argv, ctx) {
   // ------------------------------------------------------------------
   console.log('Scanning fitness sessions...');
 
-  if (!fs.existsSync(fitnessHistoryDir)) {
+  if (!fileExists(fitnessHistoryDir)) {
     throw new CliError(`Fitness history directory not found: ${fitnessHistoryDir}`);
   }
 
-  const dateDirs = fs.readdirSync(fitnessHistoryDir).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const dateDirs = readDirectory(fitnessHistoryDir).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
   console.log(`Found ${dateDirs.length} session date directories`);
 
   // Map: plexId -> { playCount, lastPlayed }
@@ -59,12 +59,12 @@ export async function run(argv, ctx) {
 
   for (const dateDir of dateDirs) {
     const dirPath = path.join(fitnessHistoryDir, dateDir);
-    const files = fs.readdirSync(dirPath).filter(f => f.endsWith('.yml'));
+    const files = readDirectory(dirPath).filter(f => f.endsWith('.yml'));
 
     for (const file of files) {
       sessionsScanned++;
       const filePath = path.join(dirPath, file);
-      const raw = fs.readFileSync(filePath, 'utf8');
+      const raw = readTextFromPath(filePath);
       let session;
       try {
         session = YAML.parse(raw);
@@ -98,10 +98,10 @@ export async function run(argv, ctx) {
   // ------------------------------------------------------------------
   // 2. Load existing 14_fitness.yml keys
   // ------------------------------------------------------------------
-  if (!fs.existsSync(mediaMemoryPath)) {
+  if (!fileExists(mediaMemoryPath)) {
     throw new CliError(`Media memory file not found: ${mediaMemoryPath}`);
   }
-  const mediaMemoryRaw = fs.readFileSync(mediaMemoryPath, 'utf8');
+  const mediaMemoryRaw = readTextFromPath(mediaMemoryPath);
   const mediaMemory = YAML.parse(mediaMemoryRaw) || {};
   const existingKeys = new Set(Object.keys(mediaMemory));
 
@@ -167,7 +167,7 @@ export async function run(argv, ctx) {
   // The compactItem function in the API layer drops Date objects (they have no enumerable keys).
   const quotedYaml = appendYaml.replace(/^(\s+lastPlayed:\s+)(\d{4}-\d{2}-\d{2}\s.+)$/gm, "$1'$2'");
 
-  fs.appendFileSync(mediaMemoryPath, quotedYaml);
+  appendTextFile(mediaMemoryPath, quotedYaml);
 
   console.log(`\nWrote ${missing.length} new entries to ${mediaMemoryPath}`);
 

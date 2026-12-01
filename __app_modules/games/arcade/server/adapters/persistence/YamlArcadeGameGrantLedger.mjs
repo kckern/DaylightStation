@@ -10,7 +10,7 @@
  * history shows the grant AND the revocation rather than neither.
  */
 import path from 'path';
-import { loadYamlSafe, saveYaml, ensureDir } from '#system/utils/FileIO.mjs';
+import { loadYaml, saveYaml, ensureDir } from '#system/utils/FileIO.mjs';
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { IArcadeGameGrantLedger } from "../../application/ports/IArcadeGameGrantLedger.mjs";
 
@@ -38,7 +38,7 @@ export class YamlArcadeGameGrantLedger extends IArcadeGameGrantLedger {
     if (!userId) return { grantedMs: 0, entries: [] };
     let entries = [];
     try {
-      entries = loadYamlSafe(this.#path(userId, isoDate)) || [];
+      entries = loadYaml(this.#path(userId, isoDate)) || [];
     } catch (error) {
       // An unreadable ledger must read as NO time, never as unlimited.
       this.#logger.warn?.('arcade.grant.ledger_unreadable', { userId, isoDate, error: error.message });
@@ -52,7 +52,7 @@ export class YamlArcadeGameGrantLedger extends IArcadeGameGrantLedger {
   async append(userId, isoDate, entry) {
     const file = this.#path(userId, isoDate);
     ensureDir(path.dirname(file));
-    const entries = loadYamlSafe(file) || [];
+    const entries = loadYaml(file) || [];
     const row = {
       at: entry.at || new Date().toISOString(),
       deltaMs: Number(entry.deltaMs) || 0,

@@ -8,22 +8,19 @@ import { isAgentMemoryFactory } from "../ports/IAgentMemoryFactory.mjs";
  *
  * @param {object|null} memoryConfig — what AgentClass.getMemoryConfig(deps)
  *   returned. Shape: { lastMessages, workingMemory? }.
- * @param {object} sharedDeps — { dataPath, logger, agentId?, memoryFactory }
+ * @param {object} sharedDeps — { logger, agentId?, memoryFactory }. The factory owns where memory
+ *   lives; this module never addresses storage.
  * @returns {object|null}
  */
 export function buildAgentMemory(memoryConfig, sharedDeps = {}) {
   if (!memoryConfig) return null;
-  const { dataPath, logger = console, agentId, memoryFactory } = sharedDeps;
-  if (dataPath == null) {
-    logger.warn?.('agent.memory.init_failed', { agentId, error: 'dataPath required' });
-    return null;
-  }
+  const { logger = console, agentId, memoryFactory } = sharedDeps;
   if (!isAgentMemoryFactory(memoryFactory)) {
     logger.warn?.('agent.memory.init_failed', { agentId, error: 'memoryFactory required' });
     return null;
   }
   try {
-    return memoryFactory.createMemory({ dataPath, ...memoryConfig });
+    return memoryFactory.createMemory({ ...memoryConfig });
   } catch (err) {
     logger.warn?.('agent.memory.init_failed', { agentId, error: err?.message });
     return null;

@@ -22,7 +22,7 @@
 // --user resolves $DAYLIGHT_BASE_PATH/data/users/ID/lifelog/nutrition; the
 // manifest defaults to $DAYLIGHT_BASE_PATH/data/household/apps/health/icon-manifest.yml.
 
-import fs from 'node:fs';
+import { readTextFromPath, readBinaryFromPath, fileExists, readDirectory, resolveRealPathStrict, makeDirStrict, copyFileExclusive, writeFileExclusive, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -32,24 +32,23 @@ import { manifestVocabulary } from "../server/application/health/ScanDataRepair.
 import { YamlNutriListDatastore } from "../server/adapters/persistence/yaml/YamlNutriListDatastore.mjs";
 import { YamlFoodCatalogDatastore } from "../server/adapters/persistence/yaml/YamlFoodCatalogDatastore.mjs";
 import { iconVocabulary } from "../server/domain/nutrition/services/icons.mjs";
-import { saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 
 const OWNER = 'repair-owner';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const values = data => Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data) : [];
-const readYaml = file => (fs.existsSync(file) ? yaml.load(fs.readFileSync(file, 'utf8')) : null);
+const readYaml = file => (fileExists(file) ? yaml.load(readTextFromPath(file)) : null);
 
 /** The files this repair reads or writes, hot ledger first then archive months. */
 function trackedFiles(root) {
   const archives = path.join(root, 'archives/nutrilist');
-  const months = fs.existsSync(archives) ? fs.readdirSync(archives).filter(name => /\.ya?ml$/.test(name)).sort().map(name => `archives/nutrilist/${name}`) : [];
+  const months = fileExists(archives) ? readDirectory(archives).filter(name => /\.ya?ml$/.test(name)).sort().map(name => `archives/nutrilist/${name}`) : [];
   return ['food_catalog.yml', 'nutrilist.yml', ...months, 'nutriday.yml', 'cleanup-audit.yml', 'ledger-revision.yml', 'ledger-transaction.yml']
-    .filter(relative => fs.existsSync(path.join(root, relative)));
+    .filter(relative => fileExists(path.join(root, relative)));
 }
 
 export function inspectCatalogServingRepair(directory, { manifestPath = null } = {}) {
-  const root = fs.realpathSync(directory);
-  const files = trackedFiles(root).map(relative => ({ relative, sha256: hash(fs.readFileSync(path.join(root, relative))) }));
+  const root = resolveRealPathStrict(directory);
+  const files = trackedFiles(root).map(relative => ({ relative, sha256: hash(readBinaryFromPath(path.join(root, relative))) }));
   const rows = files.filter(f => /^(nutrilist\.ya?ml|archives\/nutrilist\/.+)$/.test(f.relative))
     .flatMap(f => values(readYaml(path.join(root, f.relative))));
   const entries = values(readYaml(path.join(root, 'food_catalog.yml')));
@@ -60,10 +59,10 @@ export function inspectCatalogServingRepair(directory, { manifestPath = null } =
     const foodNames = Object.fromEntries(Object.entries(manifest.foodNames || {}).filter(([, slug]) => slug === null || offered.includes(slug)));
     vocabulary = iconVocabulary(offered.join(' '), foodNames);
   }
-  const photoExists = ref => /^ph_[A-Za-z0-9_-]+$/.test(ref) && fs.existsSync(path.join(root, 'photos', `${ref}.jpg`));
+  const photoExists = ref => /^ph_[A-Za-z0-9_-]+$/.test(ref) && fileExists(path.join(root, 'photos', `${ref}.jpg`));
   const plan = planCatalogServingRepair({ entries, rows, photoExists, vocabulary });
   return { root, files, manifestPath: manifestPath && path.resolve(manifestPath),
-    manifestSha256: manifestPath ? hash(fs.readFileSync(manifestPath)) : null, rowCount: rows.length, ...plan };
+    manifestSha256: manifestPath ? hash(readBinaryFromPath(manifestPath)) : null, rowCount: rows.length, ...plan };
 }
 
 export function summarize(report) {
@@ -92,14 +91,14 @@ export async function applyCatalogServingRepair(directory, backupDirectory, { of
   const backup = path.resolve(backupDirectory);
   if (backup === fresh.root || backup.startsWith(fresh.root + path.sep)) throw new Error('Backup must be outside the nutrition directory');
   if (readYaml(path.join(fresh.root, 'ledger-transaction.yml'))?.pending) throw new Error('Recover the pending ledger transaction before repairing');
-  fs.mkdirSync(backup, { recursive: false, mode: 0o700 }); // never overwrite an earlier backup
+  makeDirStrict(backup, { recursive: false, mode: 0o700 }); // never overwrite an earlier backup
   for (const file of fresh.files) {
     const destination = path.join(backup, file.relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(path.join(fresh.root, file.relative), destination, fs.constants.COPYFILE_EXCL);
-    if (hash(fs.readFileSync(destination)) !== file.sha256) throw new Error('Backup verification failed; no repair was applied');
+    makeDirStrict(path.dirname(destination), { recursive: true });
+    copyFileExclusive(path.join(fresh.root, file.relative), destination);
+    if (hash(readBinaryFromPath(destination)) !== file.sha256) throw new Error('Backup verification failed; no repair was applied');
   }
-  fs.writeFileSync(path.join(backup, 'catalog-serving-repair.json'), JSON.stringify(fresh, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(path.join(backup, 'catalog-serving-repair.json'), JSON.stringify(fresh, null, 2), { mode: 0o600 });
 
   // 1. Catalog, built in memory. Saving through the store also drops every
   //    stored {grams: 0, amount: 0} portion (hydration reads it as absent).
@@ -141,7 +140,7 @@ export async function applyCatalogServingRepair(directory, backupDirectory, { of
     throw new Error(`Repair did not converge; keep writers stopped and restore by copying ${backup} back over the nutrition directory`);
   }
   const outcome = { catalogUpdates: fresh.catalogUpdates.length, rowsChanged: result.affectedIds.length, affectedDates: result.affectedDates, backup };
-  fs.writeFileSync(path.join(backup, 'catalog-serving-repair-result.json'), JSON.stringify(outcome, null, 2), { flag: 'wx', mode: 0o600 });
+  writeFileExclusive(path.join(backup, 'catalog-serving-repair-result.json'), JSON.stringify(outcome, null, 2), { mode: 0o600 });
   return outcome;
 }
 
@@ -157,7 +156,7 @@ export async function main(args, { env = process.env, out = process.stdout } = {
   const directory = options['nutrition-dir'] || (options.user && base ? path.join(base, 'users', options.user, 'lifelog/nutrition') : null);
   if (!directory) throw new Error('--nutrition-dir, or --user with DAYLIGHT_BASE_PATH set, is required');
   const defaultManifest = base ? path.join(base, 'household/apps/health/icon-manifest.yml') : null;
-  const manifestPath = options.manifest || (defaultManifest && fs.existsSync(defaultManifest) ? defaultManifest : null);
+  const manifestPath = options.manifest || (defaultManifest && fileExists(defaultManifest) ? defaultManifest : null);
   if (options.apply) {
     if (!options.backup) throw new Error('--backup is required with --apply');
     out.write(JSON.stringify(await applyCatalogServingRepair(directory, options.backup, { offline: options.offline, manifestPath }), null, 2) + '\n');
