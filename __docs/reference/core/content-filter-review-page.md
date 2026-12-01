@@ -123,7 +123,10 @@ refreshes the filter in place and never seeks. Logged: `content_filter.review.pe
 **Seek and step keys (owner, 2026-11-30).** `←` `→` seek the film 1 s (Shift: 5 s) and keep the part
 in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
 `Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
-timing handle or rail tab keeps `←` `→` for itself, as before.
+timing handle or rail tab keeps `←` `→` for itself, as before. What I / O mean depends on where the
+playhead is: within 3 s of the part in hand they move its edges, farther away they mark a new part
+(see [Marking with I and O](#marking-with-i-and-o-2026-12-01)). Arriving on a part, the film waits 4 s
+before it, so there I / O start a new part until the film plays (or is sought) to within 3 s.
 
 **Timeline** (`ReviewTimeline.jsx`): two lanes, **Film** (the whole film) and **Near** (90 s around
 the part in hand; its range is the label's tooltip, so the label never changes width). Everything
@@ -512,6 +515,38 @@ added on the film's own review page, in the part card's place (`PartDraft.jsx`).
 - **A film started from scratch** (library **Start a filter**) opens with "No parts yet. Press / at a
   moment to add one." in the list and the status card. Its card counts "Parts added by hand".
 
+### Marking with I and O (2026-12-01)
+
+Owner: "whenever it's playing on a space that is sufficiently distant from the segment in question,
+the I and the O buttons should basically create new segments … the trouble is not to confuse it with
+adjusting existing in and out points." So I / O have two modes, decided at the key by the playhead
+(`markMode.js`, `NEAR_PART_SEC = 3`), and the strip caption's left slot always says which
+(`MarkMode.jsx`, `.cf-markmode[data-mode]`, not a live region):
+
+- **This part's edges** (`I/O → Part 17 edges`, blue like the part in hand's band): the playhead is
+  inside the part in hand or within 3 s of either edge. I / O set its in / out point, as before.
+- **A new part** (`I/O → new part`, a dashed green outline): the playhead is farther away, or no
+  part is in hand. `I` marks the new part's in point there (`markStore`); the part in hand is not
+  touched. `O` alone says "Press I first to start a new part."
+- **Marking** (`marking new part from 1:00:00.0 — O to finish, Esc to cancel`, solid green): an in
+  point is marked. A green band runs from it to the playhead on the Film and Near lanes and on the
+  strip (`PendingMark.jsx`), open at the playhead's end; before the playhead passes it, it is a
+  flag. `I` again moves the mark. `O` opens the usual new-part card (Adding a part by hand) with that
+  span and plays it once from 1 s before; O before the mark swaps them ("In and out were swapped."),
+  O exactly at the mark is refused ("The out point is where the in point is: play on, then press
+  O."). `Esc` cancels the mark (after the `?` sheet, before everything else Esc does); `/` cancels it
+  and opens a part at the playhead as usual; leaving the film drops it. Meanwhile the keys that act
+  on the part in hand (verdicts, Page Up / Down, effect letters, `E`, `,` `.`, `U`, `R`, `Shift+R`,
+  `Shift+D`, `W`, `[` `]`) only say "Finish the new part (O) or cancel it (Esc) first."
+- **Off** (`I/O off: several parts together`): near a part with no single edge (several parts
+  together, or one that plays). I / O do nothing.
+
+While a new part is open, I / O always set its own edges (`I/O → this part's edges`). A new part that
+crosses a saved one says so on its card (`Overlaps "bravo"`, `+ n more`), its band on the strip is
+hatched (`is-overlap`), and the parts it crosses do not limit its handles (only the ones wholly
+before or after it do). The part menu's **Set in / out point here** always moves the part in hand's
+edge, wherever the playhead is.
+
 ## Review station
 
 One capture-phase listener owns the keys (they work while the video has focus; never inside text
@@ -522,11 +557,11 @@ last message, the preview retry and the `?` keymap sheet.
   `Enter` play the part with its effect from 4 s before (a focused button or link keeps Enter);
   `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `F` keep it filtered (approve; refused while Original plays); `L` let it play
   (remove); `E` fix it (opens the effect menu, or Handling while a part is being added); `,` / `.` nudge the active timing handle 50 ms (Shift 250 ms, held keys repeat); `A` and `X` are retired and only say "A is now F (Keep it filtered)." / "X is now L (Let it play)."; `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
-  `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (the
-  timing saves itself a moment later); `Shift+R` refine every rough filtered part; effect keys as above;
+  `U` undo; `R` refine this part; `I` / `O` near the part in hand set its single cue's in / out point at the playhead (the
+  timing saves itself a moment later), away from it mark a new part ([Marking with I and O](#marking-with-i-and-o-2026-12-01)); `Shift+R` refine every rough filtered part; effect keys as above;
   `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `/` add a part at the playhead
   and, while one is being added, `S` save it / `Esc` cancel it ([Adding a part by hand](#adding-a-part-by-hand-2026-11-30)); `?` keymap (it lists the timing
-  handles' keys too); `Esc` drops an unsaved timing change, else closes. An effect
+  handles' keys too); `Esc` closes the `?` sheet, else cancels a new part being marked, else drops an unsaved timing change, else closes the fix row. An effect
   key or button applies the effect through `PUT /:rk/cues/:id` / `/scenes/:id`
   (`content_filter.review.effect`), refreshes the player's filter and replays the part with the new
   effect (`previewStore.refresh()` then `jumpToCue`; if the refresh is refused the message says so
@@ -652,6 +687,11 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `refine`, `refine_queued`, `refine_failed` (warn), `rework` | `rk, cues, what` (`rework`: `rows, cues, kind, reasons`; failed: `error`) |
 | `bleep_level`, `bleep_level_failed`, `cue_bleep_level`, `cue_bleep_level_failed` | `rk, level?, scope?, value, rowId?, error?` |
 | `toggle_play` (debug) | `rk, to` |
+| `mark.mode-changed` (debug) | `rk, from, to, at, rowId`: what I / O mean changed (`edges`, `new`, `pending`, `none`) |
+| `mark.pending` | `rk, at, moved`: a new part's in point marked (`moved`: I again moved it) |
+| `mark.created` | `rk, in, out, swapped, overlaps` (row ids the new span crosses): O opened the new part |
+| `mark.cancelled` | `rk, at, via` (`key` Esc, `slash` /, `leave` the film unmounted) |
+| `mark_refused` | `rk, rowId, edge, at` (+ `span`, or `mark` for an O at the pending mark) |
 | `action_failed` (warn) | `rk, rowId, key, to?, error` |
 | `audit_requested` (server) | `ratingKey, reason` |
 

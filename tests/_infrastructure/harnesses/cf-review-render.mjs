@@ -42,6 +42,7 @@ const STATE_ACTIONS = {
   approve: async ({ page }) => page.getByRole('tab', { name: /Approve/ }).click(),
   // A verdict given (F), so the decision bar carries Undo: the widest it gets.
   verdict: async ({ press, page }) => { await press('f'); await page.waitForTimeout(1500); },
+  // A new part being marked away from the part in hand (Task 10): I at 1:00:00, the playhead 4 s on.
   'pending-mark': async ({ press, setPosition }) => { await setPosition(3600); await press('i'); await setPosition(3604); },
   'nudge-out': async ({ press, setPosition }) => { await setPosition(3508.2); await press('o'); await press('.'); }, // Out becomes the active handle, then moves 50 ms
   // A timing save that never lands: the nudge POST is held open, so the strip caption reads Saving…
@@ -181,6 +182,12 @@ try {
       pageScrolls: doc.scrollHeight > doc.clientHeight, reviewBottom: Math.round(document.querySelector('.cf-review-page')?.getBoundingClientRect().bottom ?? 0), viewport: window.innerHeight,
       // Rows that must never clip: px their content needs beyond their box (0 = whole).
       clipped: Object.fromEntries(['.cf-decide', '.cf-fix__controls', '.cf-transport'].map((q) => { const e = document.querySelector(q); return [q, e ? Math.max(0, e.scrollWidth - e.clientWidth) : null]; })),
+      // What I / O will do (Task 10): the caption's label, its mode, its box and the caption row's height,
+      // and where the pending band shows.
+      markMode: (() => { const e = document.querySelector('.cf-markmode'); if (!e) return null; const r = e.getBoundingClientRect();
+        return { text: e.textContent, mode: e.dataset.mode, w: Math.round(r.width), h: Math.round(r.height), clipped: e.scrollWidth > e.clientWidth }; })(),
+      caption: box('.cf-strip-caption'),
+      pending: [...document.querySelectorAll('[data-pending-mark]')].map((e) => ({ cls: e.className, shape: e.style.display === 'none' ? 'hidden' : e.dataset.shape, w: Math.round(e.getBoundingClientRect().width) })),
       sideOverflows: (() => { const s = document.querySelector('.cf-review__side'); return s ? s.scrollHeight > s.clientHeight + 1 : null; })() };
   });
   process.stdout.write(`${JSON.stringify(measures)}\n`);

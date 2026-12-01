@@ -131,3 +131,13 @@ export function whatOfRow(row) {
   if (row.modality === 'heard') return 'sound';
   return row.effect === 'skip' || row.effect === 'skip-card' ? 'scene' : 'screen';
 }
+
+/** A new part marked with I and O (either order): a draft from `a` to `b`, the span as marked. */
+export function draftSpan(a, b, what = 'word') {
+  const lo = r3(Math.min(a, b));
+  const hi = r3(Math.max(a, b));
+  return { ...draftAt(lo, what), span: [lo, hi], touched: true };
+}
+
+/** The rows whose `[in, out]` crosses `span` (touching end to end is not crossing). */
+export const overlapsOf = (span, rows = []) => rows.filter((r) => Number.isFinite(r.in) && Number.isFinite(r.out) && r.in < span[1] && span[0] < r.out);

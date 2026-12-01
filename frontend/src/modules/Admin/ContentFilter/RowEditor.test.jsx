@@ -39,7 +39,9 @@ describe('RowEditor (the part card)', () => {
     expect(head.querySelector('.cf-card-part__why')).toBeTruthy();
     // Direct children, in grid order: the head, the empty caption, the strip, the fix row, the decision bar, the status line.
     expect([...card.children].map((n) => n.className.split(' ')[0])).toEqual(['cf-card-part__head', 'cf-strip-caption', 'cf-card-part__timing', 'cf-fix', 'cf-card-part__actions', 'cf-card-part__status']);
-    expect(card.querySelector('.cf-strip-caption').textContent).toBe('');
+    // The caption's left says what I / O will do (Task 10); with nothing saving there is no status.
+    expect(card.querySelector('.cf-strip-caption__left .cf-markmode')).toBeTruthy();
+    expect(card.querySelector('.cf-strip-caption [role="status"]')).toBeNull();
   });
   it('the part state is said once: one state chip, no timing chip, no "Refined" pill', () => {
     const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, timing: 'refined', unsure: [] }} onChanged={vi.fn()} /></MantineProvider>);

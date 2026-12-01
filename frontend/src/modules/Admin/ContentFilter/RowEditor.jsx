@@ -17,6 +17,7 @@ import { PartState } from './PartState.jsx';
 import { EffectMenu, effectOptions } from './EffectMenu.jsx';
 import { FixRow } from './FixRow.jsx';
 import { StripCaption } from './StripCaption.jsx';
+import { MarkMode } from './MarkMode.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
 import { DecisionBar, Key, KeyButton } from './DecisionBar.jsx';
@@ -330,6 +331,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       closeFix: () => { if (!fixOpen) return false; setFixOpen(false); return true; },
       openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
       nudge: (by) => { if (stripDisabled || !single || playing) return false; return stripApi.current?.nudge(activeEdge, by) ?? false; }, activeEdge: () => activeEdge,
+      // What I / O mean at the playhead (markMode.js): this part's span as shown, and whether it has edges to move.
+      adjustable: () => single && !playing, span: () => span,
       openBleepLevel: () => { if (!disabled && bleepCue) setPanel('bleep'); }, openDetails, removePart };
     return () => { ports.current = {}; };
   });
@@ -442,7 +445,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         </div>
       </div>
 
-      <StripCaption saving={pending === 'nudge' ? 'saving' : unsaved ? (refusedError ? 'refused' : 'saving') : null} />
+      <StripCaption left={<MarkMode part={{ id: row.id, in: span[0], out: span[1] }} adjustable={showStrip} index={position?.index ?? null} ratingKey={ratingKey} />}
+        saving={pending === 'nudge' ? 'saving' : unsaved ? (refusedError ? 'refused' : 'saving') : null} />
 
       <div className="cf-card-part__timing">
         {showStrip ? (

@@ -211,6 +211,17 @@
 .cf-strip-caption { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-sm); min-width: 0; font-size: 12px; line-height: 20px; color: var(--ds-text-mid); }
 .cf-strip-caption__left { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-strip-caption__saving { flex: none; margin-left: auto; white-space: nowrap; }
+// What I / O will do (MarkMode.jsx, Task 10). Two colours carry the two meanings everywhere on the page:
+// the part in hand's blue (its band is --ds-accent) for "this part's edges", green for a new part (the
+// pending band on the lanes and the strip is the same green). Neither is an effect family's colour.
+.cf-review-page { --cf-mark-new: var(--ds-success); }
+.cf-markmode { display: inline-block; max-width: 100%; box-sizing: border-box; height: 20px; padding: 0 8px; vertical-align: top;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 18px;
+  border: 1px solid var(--ds-border); border-radius: 10px; color: var(--ds-text-mid); }
+.cf-markmode[data-mode="edges"] { border-color: var(--ds-accent); color: var(--ds-text-high); background: color-mix(in srgb, var(--ds-accent) 22%, transparent); }
+.cf-markmode[data-mode="new"] { border-color: var(--cf-mark-new); border-style: dashed; color: var(--cf-mark-new); }
+.cf-markmode[data-mode="pending"] { border-color: var(--cf-mark-new); background: var(--cf-mark-new); color: var(--ds-background); }
+.cf-markmode[data-mode="none"] { color: var(--ds-text-low); }
 .cf-card-part--spread > .cf-card-part__timing { grid-area: strip; min-height: 0; }
 .cf-card-part--spread > .cf-fix { grid-area: fix; }
 .cf-card-part--spread > .cf-card-part__actions { grid-area: decide; flex-wrap: nowrap; overflow: hidden; }
@@ -324,7 +335,8 @@
 .cf-card-part__panel { display: flex; flex-direction: column; gap: 8px; }
 /* A part being added by hand (PartDraft.jsx): a boxed panel over the part's rows, its fields on one line. */
 .cf-review__side > .cf-part-draft { grid-column: 1 / -1; grid-row: caption / status; overflow: hidden; }
-.cf-part-draft { grid-template-rows: 32px 56px minmax(72px, 1fr) 44px 40px; }
+.cf-part-draft { grid-template-rows: 32px 56px 20px minmax(72px, 1fr) 44px 40px; }
+.cf-part-draft__overlap { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--ds-warning); }
 .cf-part-draft .cf-card-part__identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cf-part-draft__fields { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: end; min-width: 0; }
 .cf-part-draft__fields .mantine-SegmentedControl-root { align-self: end; }
@@ -361,10 +373,23 @@
 .cf-strip__band.is-neighbour.is-audio { background: var(--cf-fx-audio); }
 .cf-strip__band.is-neighbour.is-picture { background: var(--cf-fx-picture); }
 .cf-strip__band.is-neighbour.is-skip { background: var(--cf-fx-skip); }
+.cf-strip__band.is-overlap { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--ds-warning) 75%, transparent) 5px 8px); box-shadow: inset 0 0 0 1px var(--ds-warning); }
 .cf-strip__band.is-locked { background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(0, 0, 0, 0.35) 4px 8px); /* data-color: neutral hatch for a locked band */ }
 .cf-strip__saved { position: absolute; bottom: 2px; height: 3px; background: var(--ds-text-mid); pointer-events: none; }
 .cf-strip__saved.is-pending { background: var(--ds-warning); animation: ds-pending-pulse calc(var(--ds-motion-sweep) / 2) ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) { .cf-strip__saved.is-pending { animation: none; } }
+// A new part being marked (PendingMark.jsx): from its in point to the playhead, open at the live end
+// (no right edge; it fades into the playhead), with a flag at the in point. Alone (playhead not past
+// it yet) it is just the flag.
+.cf-strip__pending, .cf-timeline__pending { position: absolute; bottom: 0; pointer-events: none; z-index: 1; box-sizing: border-box;
+  border-left: 2px solid var(--cf-mark-new);
+  background: linear-gradient(to right, color-mix(in srgb, var(--cf-mark-new) 55%, transparent), color-mix(in srgb, var(--cf-mark-new) 8%, transparent)); }
+.cf-strip__pending { top: var(--cf-ruler-h); }
+.cf-timeline__pending { top: 0; }
+.cf-strip__pending::after, .cf-timeline__pending::after { content: ''; position: absolute; top: 0; left: 0; width: 9px; height: 8px; background: var(--cf-mark-new); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.cf-strip__pending[data-shape="flag"], .cf-timeline__pending[data-shape="flag"] { width: 0; margin-left: -1px; background: none; }
+.cf-strip__pending[data-clipped="true"], .cf-timeline__pending[data-clipped="true"] { border-left: 0; }
+.cf-strip__pending[data-clipped="true"]::after, .cf-timeline__pending[data-clipped="true"]::after { display: none; }
 .cf-strip__playhead { position: absolute; top: var(--cf-ruler-h); bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
 // The cap sits at the very top of the ruler (tick labels start 11 px down), so the line itself never crosses the ruler's text.
 .cf-strip__playhead::before { content: ''; position: absolute; top: calc(-1 * var(--cf-ruler-h)); left: -2.5px; width: 7px; height: 6px; border-radius: 0 0 3px 3px; background: var(--ds-warning); }

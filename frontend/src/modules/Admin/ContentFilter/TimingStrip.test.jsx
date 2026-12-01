@@ -587,3 +587,37 @@ describe('the strip in the part card picks a neighbour', () => {
     expect(onPickPart).toHaveBeenCalledWith(next);
   });
 });
+
+describe('a part in hand that overlaps a neighbour (Task 10: a new part marked across one)', () => {
+  function Over({ other = [101.5, 103] }) {
+    const [span, setSpan] = useState([100, 102]);
+    return <><TimingStrip span={span} saved={[100, 102]} onChange={setSpan}
+      neighbours={[{ id: 'cue:n', span: other, saved: other, editable: false, family: 'audio', label: 'heck' }]} /><output>{spanText(span)}</output></>;
+  }
+  it('hatches its band, and the neighbour it crosses does not limit its handles', () => {
+    render(<Over />);
+    const own = document.querySelector('.cf-strip__band:not(.is-neighbour)');
+    expect(own.classList.contains('is-overlap')).toBe(true);
+    const e = end();
+    e.focus();
+    fireEvent.keyDown(e, { key: 'ArrowRight' });
+    expect(shown()).toMatch(/^1:40\.00–1:42\.05/);
+  });
+  it('a neighbour that only touches it is not an overlap, and still stops the edge', () => {
+    render(<Over other={[102, 103]} />);
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(false);
+    const e = end();
+    e.focus();
+    fireEvent.keyDown(e, { key: 'ArrowRight' });
+    expect(shown()).toMatch(/^1:40\.00–1:42\.00/);
+  });
+});
+
+describe('the part in hand off the window', () => {
+  it('draws no band when the strip shows another stretch of the film (it left a sliver at the edge)', () => {
+    render(<Harness initial={[100, 104]} />);
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)')).toBeTruthy();
+    act(() => { stripView.request([200, 212]); });
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)')).toBeNull();
+  });
+});

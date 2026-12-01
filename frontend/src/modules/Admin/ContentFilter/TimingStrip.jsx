@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Playhead } from './Playhead.jsx';
+import { PendingMark } from './PendingMark.jsx';
 import { stripView } from './stripView.js';
 import { NUDGE_SEC, NUDGE_BIG_SEC } from './useReviewKeys.js';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
@@ -216,6 +217,11 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const parts = [{ id: FOCUS, span, saved, editable: true, focus: true, minGap },
     ...neighbours.filter((n) => n.span[1] >= win[0] && n.span[0] <= win[1])];
   const spanOf = (id) => parts.find((x) => x.id === id)?.span;
+  // A part that crosses another (a new part marked across a saved one, Task 10) is hatched, and the
+  // parts it crosses do not limit its handles: only the ones wholly before or after it do.
+  const crosses = (p, q) => p[0] < q[1] && q[0] < p[1];
+  const overlap = neighbours.some((n) => crosses(span, n.span));
+  const limitsFor = (id, cur) => parts.filter((x) => x.id !== id && !crosses(cur, x.span));
   const report = (id, next) => (id === FOCUS ? onChange(next) : onNeighbourChange(id, next));
 
   const width = win[1] - win[0];
@@ -229,7 +235,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const cur = spanOf(id);
     if (!cur) return false;
     // A part never crosses another one in the window (review 2026-11-22: neighbours overlapped).
-    const others = parts.filter((x) => x.id !== id);
+    const others = limitsFor(id, cur);
     const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
     const ceil = Math.min(Infinity, ...others.filter((x) => x.span[0] >= cur[1] - 1e-6).map((x) => x.span[0]));
     const gap = parts.find((x) => x.id === id)?.minGap ?? MIN_GAP;
@@ -398,7 +404,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const cur = spanOf(id);
     if (!cur) return null;
     const len = cur[1] - cur[0];
-    const others = parts.filter((x) => x.id !== id);
+    const others = limitsFor(id, cur);
     const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
     const ceil = Math.min(Infinity, ...others.filter((x) => x.span[0] >= cur[1] - 1e-6).map((x) => x.span[0]));
     const s = round3(Math.min(Math.max(start, floor), ceil - len));
@@ -483,9 +489,14 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
             {x.label ? <span className="cf-strip__bandlabel">{x.label}</span> : null}
           </span>
         ))}
-        <span className="cf-strip__band" style={band(span[0], span[1])} title={row?.label}>
-          {row?.label ? <span className="cf-strip__bandlabel">{row.label}</span> : null}
-        </span>
+        {/* Off the window (the strip followed the film away from it) the band is not drawn: its padding
+            left a 12 px sliver at the edge that read as a part there (Task 10 render). */}
+        {span[1] >= win[0] && span[0] <= win[1] ? (
+          <span className={`cf-strip__band${overlap ? ' is-overlap' : ''}`} style={band(span[0], span[1])} title={overlap ? `${row?.label ?? 'This part'}: overlaps another part` : row?.label}>
+            {row?.label ? <span className="cf-strip__bandlabel">{row.label}</span> : null}
+          </span>
+        ) : null}
+        <PendingMark from={win[0]} span={win[1] - win[0]} className="cf-strip__pending" />
         <Playhead from={win[0]} span={win[1] - win[0]} className="cf-strip__playhead" testId="playhead" />
         {/* Handles in time order, so Tab walks the strip left to right. */}
         {parts.filter((x) => x.editable).flatMap((x) => [[x, 0], [x, 1]])
