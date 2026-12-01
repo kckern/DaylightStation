@@ -2,6 +2,7 @@ import { createContentRouter } from "../api/content.mjs";
 import { createTextRouter } from "../api/text.mjs";
 import { TextService } from "../application/text/TextService.mjs";
 import { YamlTextAnchorStore } from "../adapters/persistence/YamlTextAnchorStore.mjs";
+import { NullTextAnchorStore } from "../adapters/persistence/NullTextAnchorStore.mjs";
 import { createManifestTiming } from "../adapters/text/manifestTiming.mjs";
 import { ContentAliasCatalogService } from "../application/services/ContentAliasCatalogService.mjs";
 import { RegistryContentCatalogGateway } from "../adapters/RegistryContentCatalogGateway.mjs";
@@ -135,11 +136,15 @@ export function createContentQueryRouter({ cacheBasePath, composePresentationUse
  */
 export function createTextApi({ contentCatalog, configService, dataPath, logger }) {
   const textLogger = logger?.child?.({ module: 'text' }) ?? logger;
+  // With no household path there is nowhere to keep anchors: a null store answers no
+  // anchors (no warning on every read) and refuses saves (an anchor post answers failed).
+  const anchorStore = typeof configService?.getHouseholdPath === 'function'
+    ? new YamlTextAnchorStore({ resolvePath: (rel) => `${configService.getHouseholdPath(rel)}.yml` })
+    : new NullTextAnchorStore();
+  if (anchorStore instanceof NullTextAnchorStore) textLogger?.warn?.('text.anchor.store-unavailable', { reason: 'no household path' });
   const textService = new TextService({
     contentCatalog,
-    // Resolved per read/write, so a configService without households fails one anchor
-    // read (logged, answered as estimated timing), never the boot.
-    anchorStore: new YamlTextAnchorStore({ resolvePath: (rel) => `${configService.getHouseholdPath(rel)}.yml` }),
+    anchorStore,
     manifestTiming: dataPath ? createManifestTiming(path.join(dataPath, 'content'), { logger: textLogger }) : null,
     logger: textLogger,
   });
