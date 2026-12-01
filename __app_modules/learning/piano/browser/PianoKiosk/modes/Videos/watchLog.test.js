@@ -39,4 +39,9 @@ describe('buildWatchLogPayload practice', () => {
     const practice = { sittingId: 'a', humanNotes: 3, practiceNotes: 2, playedSec: 40, drillsPassed: 0 };
     expect(build({ ...base, practice }).practice).toEqual(practice);
   });
+  it('marks the play as a Piano app play, with its course and pupil when known', () => {
+    const p = buildWatchLogPayload({ contentId: 'plex:1', title: 'L', seconds: 10, duration: 100, userId: 'test-learner', course: { id: 'plex:675689', title: 'Test Course' } });
+    expect(p.context).toEqual({ surface: 'piano', initiation: 'app', audience: ['test-learner'], launchedFrom: { kind: 'course', id: 'plex:675689', name: 'Test Course' } });
+    expect(buildWatchLogPayload({ contentId: 'plex:1', seconds: 1, duration: 10 }).context).toEqual({ surface: 'piano', initiation: 'app' });
+  });
 });

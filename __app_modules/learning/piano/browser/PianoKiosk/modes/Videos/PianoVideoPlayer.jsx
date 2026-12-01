@@ -43,7 +43,7 @@ const EMPTY_NOTES = new Map();
 export const END_POST_DEADLINE_MS = 10000;
 
 /** Custom student video player for a single piano lecture, with MIDI play-along. */
-export default function PianoVideoPlayer({ lecture, source, onBack, isSequential = false, speedEnabled = false, engagementTimeoutSeconds = 90, engagementGateEnabled = true, onAutoAdvance = null, completionThresholdPercent = 90, presenceLadder = null }) {
+export default function PianoVideoPlayer({ lecture, source, course = null, onBack, isSequential = false, speedEnabled = false, engagementTimeoutSeconds = 90, engagementGateEnabled = true, onAutoAdvance = null, completionThresholdPercent = 90, presenceLadder = null }) {
   const playerRef = useRef(null);
   const ctrl = usePlayerController(playerRef);
   const { el: mediaEl, timedOut } = useResolvedMediaEl(playerRef);
@@ -216,6 +216,7 @@ export default function PianoVideoPlayer({ lecture, source, onBack, isSequential
   const { postNow } = usePianoWatchLog({
     mediaEl, contentId, title, resumeSeconds, userId: currentUser, engagedRef,
     practiceReport: practice.report,
+    course,
     // The gate's own timeout: a lecture shorter than this is never asked.
     askAfterSeconds: isSequential && engagementGateEnabled ? engagementTimeoutSeconds : undefined,
   });

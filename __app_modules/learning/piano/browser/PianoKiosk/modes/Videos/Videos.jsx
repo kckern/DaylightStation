@@ -234,6 +234,9 @@ export function LecturePlayerRoute({ PlayerComponent = PianoVideoPlayer }) {
   const { items, info, isSequential } = usePianoCoursePlayable(idOf(courseId), currentUser);
   const lectures = items;
   const source = info?.title || '';
+  // The course this lesson belongs to, carried on every play report as its
+  // launch context (the Media app's start page leaves app plays out).
+  const course = useMemo(() => ({ id: courseId ? `plex:${idOf(courseId)}` : null, title: source || null }), [courseId, source]);
   const lecture = useMemo(
     () => (lectures || []).find((l) => String(lectureContentId(l)) === String(lectureId)) || null,
     [lectures, lectureId],
@@ -359,6 +362,7 @@ export function LecturePlayerRoute({ PlayerComponent = PianoVideoPlayer }) {
       reason: 'drill',
       userId: currentUser,
       engaged: true,
+      course,
       practice: {
         sittingId: warmSittingRef.current, humanNotes: 0, practiceNotes: 0, playedSec: 0,
         drillsPassed: n, checkIns: 0, scaleCheckIns: 0, penalties: {},
@@ -370,7 +374,7 @@ export function LecturePlayerRoute({ PlayerComponent = PianoVideoPlayer }) {
         getLogger().child({ component: 'piano-videos' }).warn('piano.lesson-drill.post-failed', { lectureId, error: err?.message });
         return null;
       });
-  }, [currentUser, lecture, lectureId]);
+  }, [course, currentUser, lecture, lectureId]);
   const confirmWarmUp = useCallback((n) => Promise.resolve(postWarmUpRep(n))
     .then((credit) => credit?.outcome === 'credited-after-drills' || credit?.outcome === 'credited'), [postWarmUpRep]);
 
@@ -406,6 +410,7 @@ export function LecturePlayerRoute({ PlayerComponent = PianoVideoPlayer }) {
       key={lectureId}
       lecture={owedDrill && reopen === 'rewatch' ? { ...lecture, userPlayhead: 0 } : lecture}
       source={source}
+      course={course}
       onBack={goBack}
       isSequential={isSequential}
       speedEnabled={policy.allowSpeed}

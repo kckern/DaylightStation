@@ -1,6 +1,12 @@
 // watchLog.js
-/** Build the POST api/v1/play/log payload (mirrors the fitness convention). */
-export function buildWatchLogPayload({ contentId, title, seconds, duration, reason, userId, engaged, practice }) {
+/**
+ * Build the POST api/v1/play/log payload (mirrors the fitness convention).
+ * `context` goes on every report: the Piano app played this as part of its
+ * own activity (a lesson in a course), so the Media app's start page does not
+ * file it as someone choosing to watch it. `course` is `{ id, title }` of the
+ * course the lesson belongs to, when the caller knows it.
+ */
+export function buildWatchLogPayload({ contentId, title, seconds, duration, reason, userId, engaged, practice, course }) {
   const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   const d = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const percent = d ? Math.round((s / d) * 100) : 0;
@@ -18,5 +24,11 @@ export function buildWatchLogPayload({ contentId, title, seconds, duration, reas
     ...(userId ? { userId } : {}),
     ...(engaged !== undefined ? { engaged } : {}),
     ...(practice ? { practice } : {}),
+    context: {
+      surface: 'piano',
+      initiation: 'app',
+      ...(userId ? { audience: [userId] } : {}),
+      ...(course?.id || course?.title ? { launchedFrom: { kind: 'course', id: course.id ?? null, name: course.title ?? null } } : {}),
+    },
   };
 }
