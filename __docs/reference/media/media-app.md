@@ -482,36 +482,67 @@ unreachable, retired or unknown, or whose last start failed.
 
 ## The start page and the household's memory
 
-The start page (Home) is built from the household's shared media memory
-(technical §2.4–2.9), one list for the whole house with each item labelled with
-where it played. What each section is for, and the standard it is held to, is
-in [Jobs to be done](#jobs-to-be-done); this section describes the page as
-built. From the top:
+The start page (Home) is laid out by job, most urgent first. What each section
+is for, and the standard it is held to, is in
+[Jobs to be done](#jobs-to-be-done); this section describes the page as built
+(2026-12-01, `browse/HomeView.jsx`). Nothing on it scrolls sideways: a section
+is **one line of whole tiles**, as many as fit the width
+(`browse/TileLine.jsx` measures the line and its tiles and hides the rest;
+never a partial tile), then **See all (k)** at the heading's right, k being the
+tiles left out, which opens that section as a wrapping grid (the
+`home-section` view). A section with nothing to say is absent. From the top:
 
-- **Resume** — this device's own session, when it has one.
-- **Playing now** — anything playing on another screen right now, as "Now on
-  <screen>" with **Remote** (opens that screen's remote) and **Move here** when
-  this device can steer that screen (otherwise just "Now on <screen>" and the ⋯
-  verbs). Such an item is never offered as Carry on. Move here adopts that screen's session
-  on this device and stops the screen only after this device is actually
-  playing the item, and only if the screen is still on the same playback; if
-  either is not true the other screen keeps playing and the notice says so.
-- **Suggestions for this screen**, in the server's order (`GET
-  /media/suggestions?deviceId=<this device>`): **Favourites** first as large
-  pictures (the picture opens it; its **Play** / **Continue <part>** plays it),
-  **Carry on** (how much is left and on which screen; a series' next episode;
-  when screens hold different spots, both — "12 m on Kid's tablet · 1 h 20 m on
-  Living Room TV"), **Usually (here) at this time**, and **New**. Nothing playing
-  on any screen is ever suggested. With nothing to suggest the page says so and
-  leads into Browse.
-- **Recent** — everything played on any screen, newest first, marked with where
-  it played and when.
+1. **Playing now** (job 1), only when something is on another screen
+   (`browse/PlayingNow.jsx`). One dense row per screen: a small picture, the
+   title, "<screen> · started by <name or routine>, <time>" (`GET
+   /started-by`), who is in the room as faces from
+   `/static/img/users/<id>` with their names (the screen's own audience, else
+   the play's recorded `audience`), and a progress bar with the time left from
+   the screen's live snapshot. Then **Pause** / **Resume** and **Stop** (on
+   that screen, through its session controls; Stop asks "Keep the music?" for
+   a slideshow with music behind), **Remote** (that screen's remote), **Move
+   here** (when this device can adopt it) and the ⋯ verbs. An **app play**
+   (the screen is another app's, `play_reading.app_screens`, or the play's
+   recorded surface is Piano, Fitness or School) is named as its activity
+   ("Piano lesson", "Workout", "School lesson") with the screen and the item
+   under it, and has no controls: that app owns what happens next. A screen a
+   start is still on its way to reads "Starting on <screen>…", the words the
+   item itself reads elsewhere, until it reports. Move here adopts that
+   screen's session on this device and stops the screen only after this
+   device is actually playing the item, and only if the screen is still on
+   the same playback; if either is not true the other screen keeps playing and
+   the notice says so. Nothing on here is ever offered as Carry on.
+2. **Carry on** (job 2), absent when empty (`GET
+   /suggestions?deviceId=<this device>`, its `carry-on` row, already
+   qualified and ranked by the server; see Carry on below). The first card is
+   larger; each says how much is left and on which screen, a series' next
+   episode, or, when screens hold different spots, both ("12 m on Kid's
+   tablet · 1 h 20 m on Living Room TV").
+3. *(Occasions, job 3: not built yet. Their section goes here, between Carry
+   on and Something for now: `SECTION_ORDER` in `HomeView.jsx`.)*
+4. **Something for now** (job 5): today's picks from the household's own
+   library (`GET /picks`, technical §2.9a), at most five, the same all day,
+   each with its reason as the tile's line ("Not watched yet", "A favourite,
+   last played 64 days ago", "Added this week", "Next in Bluey"). **Surprise
+   me** plays one of them where ▶ plays, and pressed again plays another.
+5. **Find** (job 4): the library's main areas as tiles, one per search scope
+   in the media config (Movies, TV Shows, Music, Audiobooks, …), and **Browse
+   everything**. An area that is one Plex library opens Browse at that
+   library; any other opens the search narrowed to that scope (search itself
+   stays in the header). The areas are a short fixed set and wrap. The
+   household's **Favourites** follow as one line of tiles (the picture opens
+   it; its ⋯ **Continue <part>** plays the next part).
+6. **History** (job 6): a link to the History page.
+
+With nothing playing, nothing to carry on and no picks, the page leads with
+Find. New and "Usually at this time" are gone (no job asks either question),
+and so is the Recent row: what played lately is the History page's.
 
 Every item, wherever it appears (start page, Played earlier, search, browse,
 details), has the same verbs: Play now, Play next, Play first, Add to queue,
 Play on…, Add on…, Details, Add to / Remove from favourites, Mark watched /
-unwatched (playable items), and — in Recent, Carry on and suggestions — **Remove
-from household list**. A removal disappears from every list on every screen and
+unwatched (playable items), and — in Carry on, Favourites and the picks —
+**Remove from household list**. A removal disappears from every list on every screen and
 is undone from its notice for 10 seconds. Favourites are shared by the household;
 anyone can remove one. Each of these changes reports through the one outcome
 system, never a separate toast.
@@ -898,6 +929,7 @@ on More opens it and moves focus to the first new row. One shared component
 | Played earlier | the 10 most recent | **Show more**, 20 at a time |
 | Routine runs | the 10 most recent | older runs |
 | Devices page | screens that are on | **Off or not heard from (k)** |
+| Start page sections (Carry on, Something for now, Favourites) | the whole tiles that fit on one line at this width, never a partial tile | **See all (k)**, which opens the section as a wrapping grid of its own (`home-section` view); nothing scrolls sideways |
 
 Screens rank (`fleet/screenRanking.js`): the screen ▶ would use (aim or
 learned), then habit weight (`habits/mediaHabits.js` `screensFor(kind)`, every
@@ -911,13 +943,14 @@ written only when a track is chosen). The combobox's "Show all N" is a row of
 its keyboard model: Arrow onto it and Enter opens the rest with the highlight
 on the first new result.
 
-Not collapsed: browse rows (natural order, paged), home rows (capped by the
-server), scope chips, rooms, short fixed menus.
+Not collapsed: browse rows (natural order, paged), scope chips, rooms, short
+fixed menus, and the start page's Find areas (a short fixed set that wraps).
 
 Logs: `list.more-expanded` `{ surface, shown, hidden }` (surface `play-on`,
 `fling`, `move-to`, `send-elsewhere`, `aim`, `peek-switch`, `search`,
 `search-mode`, `devices-play-search`, `queue`, `subtitles`, `audio-tracks`,
-`played-earlier`, `routine-runs`, `devices`, `row-menu`, `item-menu`).
+`played-earlier`, `routine-runs`, `devices`, `row-menu`, `item-menu`); the
+start page's See all logs `home.see-all` `{ section, shown, hidden }`.
 
 Logs: `item.opened` (a tap that looked),
 `search.returned` (Back to the search), `dest.list-opened`, `dest.list-picked`,
@@ -1143,8 +1176,8 @@ playing, the controls fade after 3 s without a pointer move (held while a bar
 menu is open) and come back on any move, touch or key. Add only appears as
 **Queue what others send** in More ⋯, with its one-line explanation; on this
 device it is unavailable ("This device only plays what you start on it").
-Played earlier is not on this device's Now Playing (Home's Recent lists plays
-per screen); a screen's Remote keeps its own. Browse rows without artwork lead with a real icon per
+Played earlier is not on this device's Now Playing (the History page lists
+plays per screen); a screen's Remote keeps its own. Browse rows without artwork lead with a real icon per
 source (`browse/sourceIcons.jsx`), never a letter tile, and two source roots that
 read the same are one row.
 
@@ -1605,21 +1638,25 @@ song, a backing track, a clip, a demo)?" It never runs while a page loads.
 
 ### Where the start page stands
 
-The page described in
-[The start page and the household's memory](#the-start-page-and-the-households-memory)
-was built before this standard. Measured on 2026-12-01:
+Since 2026-12-01 the start page is laid out by job as described in
+[The start page and the household's memory](#the-start-page-and-the-households-memory):
+Playing now, Carry on, Something for now, Find, then History, with no
+sideways rows. What still differs from the standard above:
 
-- Carry on was ordered by last play only and included app plays, test clips,
-  items under a minute and items already finished. Since 2026-12-01 it keeps
-  only media plays someone would resume, one per series, ranked (see Carry on
-  above); usual time and who started it are not yet part of the order.
-- Recent is a flat list in which most entries are single songs and station
-  idents.
-- New and "Usually at this time" are sections for questions the household
-  does not ask. The household's occasions exist as programmes and lists but
-  have no place on the page.
-- Every section is a sideways row; Browse is a link after the last row.
-- Playing now shows no progress, no pause or stop, and not who started it.
+- **Occasions** (job 3) are not built. The section has its slot (after Carry
+  on), and the household's programmes and lists still have no place on the
+  page.
+- Carry on keeps only media plays someone would resume, one per series,
+  ranked (see Carry on above); its usual time and who started it are not yet
+  part of the order.
+- **Something for now** draws its "next" reason from carry on's next-episode
+  candidates that carry on does not show (often a series left for a few
+  weeks), not yet from "the next thing by someone whose work was just
+  finished" (a director's or author's next work); "not watched yet" reads
+  only Plex films and shows from the libraries the search scopes name.
+- **Playing now** steers an app play not at all; which apps may be steered
+  from outside is still open (see below). Audience names come from the play's
+  recorded `audience`, so a screen whose app sends none shows no faces.
 - The destination used to sit inside the search box as a chip that changed
   on each click (and on Tab). In the week to 2026-12-01 all 22 destination
   changes were chip clicks, mostly runs through every screen in turn within
@@ -1640,12 +1677,13 @@ was built before this standard. Measured on 2026-12-01:
   where known. The Media app sends one on every play it starts, here or on
   another screen: `surface: media`; `initiation` `picked`, `resumed` (a saved
   spot), `sent` (another screen) or `queue` (reached by the queue, not the
-  tap); the entry point (home with its row and place in it, search with the
-  result's place, browse, details, history, link); and the show, album or
-  playlist as launched-from when it was played as a whole or from inside its
-  page. No other surface sends one yet, so household-list, phone, car and
-  development plays are still indistinguishable from untagged plays; outcome
-  is not recorded, and time actually played is unknown.
+  tap); the entry point (home with its section and place in it: `now-on`,
+  `carry-on`, `picks`, `favourites`; search with the result's place, browse,
+  details, history, link); and the show, album or playlist as launched-from
+  when it was played as a whole or from inside its page. No other surface
+  sends one yet, so household-list, phone, car and development plays are
+  still indistinguishable from untagged plays; outcome is not recorded, and
+  time actually played is unknown.
 - A Media app play records the section it started from (`context.entry`, and
   `entry` on the `play.sent` log line), so a section's use can be counted from
   here on. Plays before this, and plays from other surfaces, have none.
@@ -2045,7 +2083,7 @@ informational and need no input. Journeys: `screen-tv-input.runtime.test.mjs`.
 
 | View | Purpose | Reached from |
 |---|---|---|
-| **Home** | The start page: Resume, Playing now on other screens, this screen's suggestions (Favourites, Carry on, Usually (here) at this time, New) and the household's Recent — see [The start page](#the-start-page-and-the-households-memory). | Default; nav; breadcrumb. |
+| **Home** | The start page by job: Playing now on other screens, Carry on, Something for now (picks with Surprise me), Find (library areas and Favourites), and the link to History; one line of whole tiles per section, See all for the rest — see [The start page](#the-start-page-and-the-households-memory). A section's See all opens it whole (`home-section`). | Default; nav; breadcrumb. |
 | **Browse** | Hierarchical catalog listing with artwork or a recognisable placeholder, kind labels, natural part ordering, and a breadcrumb containing every parent. Long collections page automatically as the end approaches; there is no separate load-more hunt. Pages are 50 titles: `GET /api/v1/list/...?take=50&skip=N` returns `{ items, total }`, and for Plex path containers (e.g. `library/sections/6/all`) the page is fetched from Plex itself (`X-Plex-Container-Start/Size`), so a 2,800-title library opens in ~0.3 s instead of sending every title. Each history entry owns `{ path, scrollTop, focusedId, loadedCount }`, captured before drilling into a container or opening Detail through either Details or More → Open detail. Back re-fetches `loadedCount` rows in one request (capped at 1,000) so a row the person had scrolled to exists again, then restores the exact prior collection viewport and triggering row focus. `loadedCount` is a viewport snapshot like `scrollTop`: re-selecting the Browse area ignores it when matching the original root entry. A specific container adds Play / Shuffle / Add at the top and names the current destination. | Nav; container rows; container taps in search. |
 | **Detail** | One item: artwork, what it is and how long ("Movie · 1 hr 56 min", "TV Show · 12 episodes"), description (the source's summary when it has no description), how far each screen has got, one primary Play that names where it plays ("Play on Office Screen" / "Play here"), Play here (when it goes elsewhere) and Play on…, then **More ⋯** with the queue verbs named for their screen, Add on…, Show briefly on…, Quality…, favourite and watched marks. Opening it never plays. | A tap on any row or tile; ⋯ Open detail. |
 | **Now Playing** | Full local transport: seek bar, prev/play-pause/next/stop, volume, the queue panel, the tappable aim line, and the same session controls as a screen's Remote. Hosts the visual output of the player. | The handle; Escape/Back returns (the Back button names where it goes, e.g. "Home" with a back chevron). |
