@@ -244,6 +244,18 @@ Stream local content media.
 
 **Type values:** `scripture`, `hymn`, `primary`, `talk`, `poem`
 
+**`?stream=audio` (talks only):** the talk's sound alone, as `audio/mp4`. The mp4's
+first audio track is stream-copied (no re-encode) into an `.m4a`, so it shares the
+mp4's timeline (resume positions, text anchors and timings carry over). It is made
+once, on the first request, into
+`<mediaBasePath>/_derived/talk-audio/<series>/<conference>/<n>.m4a` (temp file then
+rename; concurrent first requests share one ffmpeg run) and made again when the mp4
+is newer. Served with ranges. Answers: `422 {error:'no_audio_rendition'}` for any
+other type, `400` for an id that is not plain `[A-Za-z0-9_-]` segments, `404` when the
+talk has no video, `503 {error:'rendition_failed'}` (with `Retry-After`) when ffmpeg
+fails. Logs `text.rendition.made {id, ms, bytes}` / `text.rendition.failed {id, ms, error}`.
+Code: `__capabilities/content-catalog/server/adapters/text/TalkAudioRendition.mjs`.
+
 ---
 
 ## Error Responses

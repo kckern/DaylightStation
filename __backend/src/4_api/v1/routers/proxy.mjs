@@ -1,6 +1,6 @@
 import express from 'express';
 import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/index.mjs';
-import { streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
+import { createLocalFileResource, streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
 import { sendPlaceholderSvg } from '#system/proxy/placeholders.mjs';
 import { splatPath } from '#api/utils/wildcard.mjs';
 import { parseStreamParams } from '#shared-contracts/media/playerFeatures.mjs';
@@ -299,6 +299,7 @@ export function createProxyRouter(config = {}) {
   router.get('/local-content/stream/:type/*splat', asyncHandler(async (req, res) => {
     const type = req.params.type;
     const relativePath = splatPath(req);
+    if (req.query.stream === 'audio') return sendLocalContentAudio(req, res, type, relativePath);
     const result = await proxyMediaService.getLocalContentMedia({ type, mediaRef: relativePath });
     if (result.kind === 'unconfigured') {
       return res.status(503).json({ error: 'LocalContent adapter not configured' });
@@ -319,6 +320,28 @@ export function createProxyRouter(config = {}) {
       'Access-Control-Allow-Origin': '*',
     });
   }));
+
+  // A talk's sound alone (spec 7.6): the mp4's audio track stream-copied into a
+  // cached .m4a, same timeline as the mp4, served with ranges (Keep downloads it,
+  // Read plays it). Only talks have one.
+  async function sendLocalContentAudio(req, res, type, relativePath) {
+    if (type !== 'talk') return res.status(422).json({ error: 'no_audio_rendition' });
+    let file;
+    try {
+      file = await proxyMediaService.getLocalContentAudio({ type, mediaRef: relativePath });
+    } catch (error) {
+      if (error instanceof TypeError) return res.status(400).json({ error: 'invalid_talk_id' });
+      res.set('Retry-After', '30');
+      return res.status(503).json({ error: 'rendition_failed' });
+    }
+    if (!file) return res.status(404).json({ error: 'Media file not found', type, path: relativePath });
+    return streamMediaResourceWithRanges(req, res, createLocalFileResource(file, { mimeType: 'audio/mp4' }), {
+      'Cache-Control': LONG_CACHE,
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Access-Control-Allow-Origin': '*',
+    });
+  }
 
   router.use('/plex', resizePlexThumbnail, requiredPassthrough(
     passthroughHandlers.plex,

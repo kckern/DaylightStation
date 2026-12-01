@@ -6,6 +6,7 @@ import { MintPlaybackStream } from "../application/proxy/MintPlaybackStream.mjs"
 import { GetSubtitleSidecar } from "../application/proxy/GetSubtitleSidecar.mjs";
 import { openFileAudioStream, openProviderAudioStream } from "#adapters/content/media/files/FileAudioRendition.mjs";
 import { FilesystemProxyMediaRepository } from "#adapters/proxy/FilesystemProxyMediaRepository.mjs";
+import { TalkAudioRendition } from "../adapters/text/TalkAudioRendition.mjs";
 import { FilesystemProxyAssetCache } from "#adapters/proxy/FilesystemProxyAssetCache.mjs";
 import { KomgaCompositeImageSource } from "#adapters/proxy/KomgaCompositeImageSource.mjs";
 import { XploreThumbnailSource } from "#adapters/proxy/XploreThumbnailSource.mjs";
@@ -23,6 +24,7 @@ export function createCatalogProxyServices({ logger, mediaBasePath, registry, pr
       audioStreams: { file: openFileAudioStream, provider: openProviderAudioStream },
       providerAccess: source => proxyService?.getAdapter?.(source)?.checkShutoffValve?.(),
     }),
+    talkAudio: mediaBasePath ? new TalkAudioRendition({ mediaBasePath, logger: proxyLogger }) : null,
   });
   const mintPlaybackStream = new MintPlaybackStream({
     gateway: new RegistryPlaybackStreamGateway({ registry, logger: proxyLogger }),
