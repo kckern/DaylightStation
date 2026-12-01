@@ -174,6 +174,28 @@ describe('TextService.anchor', () => {
     expect(saved['singalong:hymn/5|default']).toHaveLength(1);
     expect(lines.some(l => l.event === 'text.timing.manifest-failed')).toBe(true);
   });
+  it('two concurrent posts for one item and recording both keep their anchor', async () => {
+    const hymn = { id: 'singalong:hymn/5', title: 'H', mediaUrl: '/h', metadata: { number: 5 }, content: { data: [['a'], ['b'], ['c']] } };
+    const saved = {};
+    const s = svc({ contentCatalog: { resolve: id => ({ id }), getItem: async () => hymn }, anchorStore: anchors(saved) });
+    const { text } = await s.item('hymn', '5');
+    const [a, b] = await Promise.all([
+      s.anchor('hymn', '5', { block: 0, positionMs: 1000, rev: text.rev }),
+      s.anchor('hymn', '5', { block: 2, positionMs: 9000, rev: text.rev }),
+    ]);
+    expect([a.kind, b.kind]).toEqual(['ok', 'ok']);
+    expect(saved['singalong:hymn/5|default']).toEqual([{ block: 0, positionMs: 1000, rev: text.rev }, { block: 2, positionMs: 9000, rev: text.rev }]);
+    expect(b.timing.starts).toEqual([1000, null, 9000]);
+  });
+  it('a store that fails on the re-read before saving fails the post without saving', async () => {
+    const { lines, logger } = recorder();
+    let loads = 0; let saves = 0;
+    const store = { load: () => { loads += 1; if (loads > 1) throw new Error('EIO'); return []; }, save: () => { saves += 1; } };
+    const s = svc({ logger, anchorStore: store });
+    expect(await s.anchor('hymn', '5', { block: 0, positionMs: 1000, rev: (await svc().item('hymn', '5')).text.rev })).toEqual({ kind: 'failed' });
+    expect(saves).toBe(0);
+    expect(lines.filter(l => l.event === 'text.anchor.load-failed')).toHaveLength(1);
+  });
   it('failed (logged) when the store cannot write', async () => {
     const { lines, logger } = recorder();
     const store = { load: () => [], save: () => { throw new Error('EACCES'); } };

@@ -88,7 +88,12 @@ export class TextService {
     if (got.anchorsUnreadable) return { kind: 'failed' };
     const { id, kind, blocks } = got.text;
     const recording = got.recording;
-    const merged = mergeAnchor(got.savedAnchors, { block, positionMs, rev }, { blocks, rev: got.text.rev });
+    // Re-read, merge and save with no await in between: #build awaited the catalog, so
+    // its copy may be older than another post's save (two concurrent presses would
+    // otherwise keep only the last). #build's copy stays the GET timing and deltaMs baseline.
+    const current = this.#loadAnchors(id, recording);
+    if (current.unreadable) return { kind: 'failed' };
+    const merged = mergeAnchor(current.anchors, { block, positionMs, rev }, { blocks, rev: got.text.rev });
     if (!merged.ok) {
       this.#logger.warn?.('text.anchor.refused', { source, id, block, why: merged.why });
       return { kind: 'refused', why: merged.why };
@@ -138,7 +143,6 @@ export class TextService {
       text: { id, kind, ...this.#heading(kind, item, recording), blocks, timing, rev },
       etag: textEtag(rev, timing),
       recording,
-      savedAnchors,
       anchorsUnreadable: unreadable,
     };
   }
