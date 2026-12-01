@@ -858,10 +858,14 @@ try {
     const { createDayReadWriteObserver } = await import("../api/dayReadWriteObserver.mjs");
     // The term grid's live rows are out of date after the same writes.
     const termVerdicts = dependencies.schoolLifecycle?.termVerdicts ?? null;
+    // And so are a learner's remembered past-day program statuses.
+    const pastDayStatuses = dependencies.schoolLifecycle?.pastDayStatuses ?? null;
     dayReadWriteObserver = createDayReadWriteObserver({
       index: {
-        invalidate: (learnerId) => { dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId); },
-        invalidateAll: () => { dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); },
+        invalidate: (learnerId) => {
+          dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId); pastDayStatuses?.invalidate?.(learnerId);
+        },
+        invalidateAll: () => { dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); pastDayStatuses?.invalidateAll?.(); },
       },
     });
   }

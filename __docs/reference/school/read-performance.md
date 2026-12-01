@@ -79,6 +79,26 @@ a read that arrives **after** new evidence from joining work that started
 (one board refresh asks the same question five times) without holding
 anything.*
 
+Replayed **past-day** program statuses are the one thing at this layer that is
+kept after it settles. A weekly program re-asks each earlier weekday on every
+projection, and a Saturday build re-asks Monday to Friday for every catch-up
+program; one cold board card runs several projections. `PastDayStatusMemo`
+(`application/PastDayStatusMemo.mjs`, one instance shared by the live and
+preview `PlanProjection`) answers a launcher `status({ day })` once per learner
+evidence generation when `day` is strictly before the live study day, keyed by
+learner, launcher, program instance and day. **The live day is never kept:** a
+day-less call, today and any later day always reach the launcher, because
+`GetLearnerDayCompletion` gates the piano games on today's statuses. What drops
+an entry: `invalidate(learnerId)` on every completion input and day-read input
+fact (subscribed before the completion bridge, so its recompute never reads a
+stale past day) and on every successful School write (the router's write hook),
+`invalidateAll()` on a fact that names no learner, a 30-minute age, and
+least-recently-used past 2,048 entries. A replay that started before an
+invalidation still answers its waiters but is not kept; a throw or an
+`{ error: true }` is never kept. Grown-up day bypasses are applied outside the
+memo, so a bypass is read fresh every time. `stats()` reports
+`{ hits, misses, joins }`.
+
 ### 3. Keep display answers until the evidence changes
 
 `SchoolDayReadIndex` keeps each learner's finished display answers (the teacher

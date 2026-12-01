@@ -12,6 +12,8 @@
 import { LiveHouseholdCalendar } from "./LiveHouseholdCalendar.mjs";
 import { describe, it, expect, vi } from 'vitest';
 import { PlanProjection } from "./PlanProjection.mjs";
+import { PastDayStatusMemo } from "./PastDayStatusMemo.mjs";
+import { studyDayForInstant } from "../domain/studyDay.mjs";
 import { CurriculumAccess } from "./CurriculumAccess.mjs";
 import {
   FakeCatalog, FakeSessionRepository, FakeAssignmentStore,
@@ -436,5 +438,40 @@ describe('PlanProjection — read stages', () => {
     expect(new Set(names)).toEqual(new Set([
       'projection.reads', 'projection.plan', 'projection.statuses', 'projection.sections', 'status.piano',
     ]));
+  });
+});
+
+describe('PlanProjection — past-day status memo', () => {
+  it('with a memo, a Saturday projection run twice asks each earlier weekday once', async () => {
+    const seen = [];
+    const launcher = {
+      id: 'school-debrief', entryAction: null, surface: null, replayable: true, saturdayCatchUp: true,
+      async status({ day = null }) {
+        seen.push(day);
+        return { doneToday: false, progressLabel: 'Not started', score: null, servedWork: [] };
+      },
+      async launch() {},
+    };
+    const { curriculum, sessions, clock } = build();
+    clock.set('2026-08-01T15:00:00.000Z'); // a Saturday
+    const assignments = new FakeAssignmentStore([{
+      learnerId: LEARNER, courses: ['math-fractions'],
+      programs: [{ programId: 'school-debrief', corpusId: null, subject: 'writing',
+        schedule: { daysOfWeek: [1, 2, 3, 4, 5, 6, 7] } }],
+    }]);
+    const pastDayStatuses = new PastDayStatusMemo({
+      liveStudyDay: () => studyDayForInstant(clock.now().getTime(), { timezone: null }),
+    });
+    const projection = new PlanProjection({
+      curriculum, assignments, sessions, launchers: new Map([['school-debrief', launcher]]),
+      clock: clock.now, logger: silentLogger, pastDayStatuses,
+    });
+    const weekdays = ['2026-07-27', '2026-07-28', '2026-07-29', '2026-07-30', '2026-07-31'];
+    await projection.project({ learnerId: LEARNER });
+    expect([...seen].sort((a, b) => String(a).localeCompare(String(b)))).toEqual([...weekdays, null]);
+    seen.length = 0;
+    await projection.project({ learnerId: LEARNER });
+    // Today's day-less status is asked again; no earlier weekday is.
+    expect(seen).toEqual([null]);
   });
 });

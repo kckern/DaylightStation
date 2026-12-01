@@ -108,7 +108,7 @@ export class PlanProjection {
   #curriculum; #assignments; #sessions; #attestations; #curriculumExceptions;
   #launchers; #timezone; #clock; #logger; #stages; #planErrorEvent; #launcherFailedEvent;
   #declaredEntryActions; #householdSchedule; #dayOffPolicy; #dayBypasses; #remediationMaxRounds;
-  #remediationHoldAfterStudyDays; #logHolds;
+  #remediationHoldAfterStudyDays; #logHolds; #pastDayStatuses;
   /** `${studyDay}|${sessionId}` of every stale hold already logged today. */
   #loggedHolds = { day: null, keys: new Set() };
   #inflight = new Map();
@@ -139,6 +139,7 @@ export class PlanProjection {
    * @param {boolean} [deps.logHolds=true] - log `school.remediation.held` when a
    *   stale hold is first seen. Off for the dry-run preview projection, so one
    *   hold is not reported twice by two instances.
+   * @param {import("./PastDayStatusMemo.mjs").PastDayStatusMemo|null} [deps.pastDayStatuses]
    * @param {object} [deps.logger]
    */
   constructor({
@@ -167,6 +168,11 @@ export class PlanProjection {
     remediationMaxRounds = null, remediationHoldAfterStudyDays = null, logHolds = true,
     logger = console,
     stages = NO_READ_STAGES,
+    // A `PastDayStatusMemo`, shared across projections: a replayed PAST day's
+    // status (weekly fold, Saturday catch-up, a replayed `day`) is asked once
+    // per learner evidence generation. Today and day-less statuses are never
+    // memoized. Null: every replay asks the launcher, as before.
+    pastDayStatuses = null,
   } = {}) {
     if (!curriculum || !assignments || !sessions) {
       throw new Error('PlanProjection requires curriculum, assignments and sessions');
@@ -191,6 +197,7 @@ export class PlanProjection {
     this.#logHolds = logHolds;
     this.#logger = logger;
     this.#stages = stages;
+    this.#pastDayStatuses = pastDayStatuses;
   }
 
   /**
@@ -435,7 +442,9 @@ export class PlanProjection {
     const liveDay = studyDayForInstant(this.#clock().getTime(), { timezone: this.#timezone });
     const statuses = programStatuses ?? await this.#stages.stage('projection.statuses', () => collectProgramStatuses({
       stages: this.#stages,
-      plan: agendaPlan, learnerId, launchers: this.#launchers, logger: this.#logger,
+      plan: agendaPlan, learnerId,
+      launchers: this.#pastDayStatuses ? this.#pastDayStatuses.view(this.#launchers) : this.#launchers,
+      logger: this.#logger,
       logEvent: launcherFailedEvent,
       declaredEntryActions: this.#resolveDeclaredEntryActions(),
       day,

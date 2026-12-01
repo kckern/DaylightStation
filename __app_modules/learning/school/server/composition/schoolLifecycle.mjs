@@ -75,6 +75,7 @@ import { ReviewHeldCardScan } from "../application/documents/ReviewHeldCardScan.
 import { createYamlBankReader } from "../adapters/documents/YamlBankReader.mjs";
 import { CurriculumAccess } from "../application/CurriculumAccess.mjs";
 import { PlanProjection } from "../application/PlanProjection.mjs";
+import { PastDayStatusMemo } from "../application/PastDayStatusMemo.mjs";
 import { FitnessCourseCurriculumCatalog } from "../application/FitnessCourseCurriculumCatalog.mjs";
 import { FitnessSchoolAssessmentBridge } from "../application/FitnessSchoolAssessmentBridge.mjs";
 import { EventBusSchoolRealtimeAdapter } from "../adapters/eventbus/EventBusSchoolRealtimeAdapter.mjs";
@@ -981,8 +982,29 @@ export async function createSchoolLifecycle({
   if (practiceAssessments) cardLadderStudyService.configureCourseAccess?.({
     getAssessment: (args) => practiceAssessments.forDeck(args),
   });
+  // A replayed PAST day's program status (weekly fold, Saturday catch-up,
+  // term-grid replays), shared by both projections below and asked once per
+  // learner evidence generation. Today's and day-less statuses never go
+  // through it. Invalidated HERE, before any other subscriber is wired, so
+  // the completion bridge's recompute on the same fact never reads a stale
+  // past day; the School router's write hook drops it too
+  // (`lifecycle-runtime.mjs`).
+  const pastDayStatuses = new PastDayStatusMemo({
+    liveStudyDay: () => studyDayForInstant(clock().getTime(), { timezone }),
+    logger,
+  });
+  if (realtimeSubscriptionsAvailable && typeof schoolRealtime?.onCompletionInputChanged === 'function') {
+    schoolRealtime.onCompletionInputChanged((fact) => (
+      fact?.learnerId ? pastDayStatuses.invalidate(fact.learnerId) : pastDayStatuses.invalidateAll()
+    ));
+  }
+  if (realtimeSubscriptionsAvailable && typeof schoolRealtime?.onDayReadInputChanged === 'function') {
+    schoolRealtime.onDayReadInputChanged(({ learnerId = null } = {}) => (
+      learnerId ? pastDayStatuses.invalidate(learnerId) : pastDayStatuses.invalidateAll()
+    ));
+  }
   const planProjection = new PlanProjection({
-    stages: readStages,
+    stages: readStages, pastDayStatuses,
     curriculum, assignments: stores.assignments, sessions: stores.sessions,
     attestations, curriculumExceptions: curriculumExceptionStore,
     launchers, timezone, clock, logger,
@@ -1077,7 +1099,7 @@ export async function createSchoolLifecycle({
   // one for a preview to be accurate.
   const previewSessions = new PreviewSchoolSessionStore({ sessions: stores.sessions });
   const previewPlanProjection = new PlanProjection({
-    stages: readStages,
+    stages: readStages, pastDayStatuses,
     curriculum, assignments: stores.assignments, sessions: previewSessions,
     attestations, curriculumExceptions: curriculumExceptionStore,
     launchers, timezone, clock, householdSchedule: liveCalendar.schedule, dayOffPolicy: liveCalendar.policy,
@@ -1872,6 +1894,8 @@ export async function createSchoolLifecycle({
     // The day-read index, for the teacher day digest and the School router's
     // write hook (`lifecycle-runtime.mjs`).
     dayReadIndex,
+    // The past-day program status memo, for the same write hook.
+    pastDayStatuses,
     // The agenda resource, for the post-start warm-up of the board's previews.
     agendaResource: lifecycleAgendaResource,
     // The thermal notice printer, for the scan consumer's per-feed slips
