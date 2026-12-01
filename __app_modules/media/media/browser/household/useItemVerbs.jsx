@@ -40,25 +40,33 @@ export function useItemVerbs() {
   const [oneShot, setOneShot] = useState(null);
   const [choice, setChoice] = useState(null);
 
-  const playLeaf = useCallback((item, entry) => {
+  const playLeaf = useCallback((item, entry, from) => {
     const plan = resumePlan(entry === undefined ? householdEntryFor(item.id) : entry);
     if (plan.kind === 'choose') {
       mediaLog.spotChoiceShown({ contentId: item.id, spots: plan.spots.length });
-      setChoice({ item, spots: plan.spots });
+      setChoice({ item, spots: plan.spots, from });
       return 'choose';
     }
     // Continue from the named spot itself: the server's resume is the
     // record's last-written playhead, which may be another screen's.
     return plan.kind === 'continue'
-      ? dispatchLeafVerb('playNow', item.id, item, { startAt: plan.spot.playhead })
-      : dispatchLeafVerb('playNow', item.id, item);
+      ? dispatchLeafVerb('playNow', item.id, item, { ...from, startAt: plan.spot.playhead })
+      : dispatchLeafVerb('playNow', item.id, item, from);
   }, [dispatchLeafVerb]);
 
+  // `ctx.entry` is the item's household entry (its saved spots).
+  // `ctx.entryPoint` is where the tap was, `{point, section, position}`, and
+  // `ctx.launchedFrom` the container page it was on: both ride the play's
+  // context to the ledger (media tech doc, "The item channel").
   const run = useCallback((kind, item, ctx = {}) => {
     if (!item?.id) return undefined;
     // Keep on Phone / Remove / Cancel (lifecycle spec §3.2).
     if (phoneKeeps.run(kind, item)) return 'keep';
     const collection = isCollection(item);
+    const from = {
+      ...(ctx.entryPoint ? { entry: ctx.entryPoint } : {}),
+      ...(ctx.launchedFrom ? { launchedFrom: ctx.launchedFrom } : {}),
+    };
     switch (kind) {
       // A tap is a look: a collection opens its list, an item opens its
       // detail page. Playing is the tile's ▶ (`playNow`), never the tap.
@@ -69,27 +77,27 @@ export function useItemVerbs() {
         push('detail', { contentId: item.id });
         return 'detail';
       case 'playNow': {
-        const route = collection ? playContainerAsQueue(item.id, item) : playLeaf(item, ctx.entry);
+        const route = collection ? playContainerAsQueue(item.id, item, from) : playLeaf(item, ctx.entry, from);
         // A film nobody has chosen a screen for: ask where (Play on…).
-        if (route === 'ask') { setOneShot({ kind: 'playOn', item }); return 'picker'; }
+        if (route === 'ask') { setOneShot({ kind: 'playOn', item, ...from }); return 'picker'; }
         return route;
       }
       case 'playHere':
         return dispatchLeafVerb('playNow', item.id, collection ? { ...item, itemType: 'container' } : item,
-          collection ? { targetIds: [], collection: true } : { targetIds: [] });
+          collection ? { ...from, targetIds: [], collection: true } : { ...from, targetIds: [] });
       case 'shuffle': {
-        const route = playContainerAsQueue(item.id, item, { shuffle: true });
-        if (route === 'ask') { setOneShot({ kind: 'playOn', item }); return 'picker'; }
+        const route = playContainerAsQueue(item.id, item, { ...from, shuffle: true });
+        if (route === 'ask') { setOneShot({ kind: 'playOn', item, ...from }); return 'picker'; }
         return route;
       }
       case 'add':
-        return collection ? addContainerToQueue(item.id, item) : dispatchLeafVerb('add', item.id, item);
+        return collection ? addContainerToQueue(item.id, item, from) : dispatchLeafVerb('add', item.id, item, from);
       case 'playNext':
       case 'playFirst':
-        return dispatchLeafVerb(kind, item.id, collection ? { ...item, itemType: 'container' } : item);
+        return dispatchLeafVerb(kind, item.id, collection ? { ...item, itemType: 'container' } : item, from);
       case 'playOn':
       case 'addOn':
-        setOneShot({ kind, item });
+        setOneShot({ kind, item, ...from });
         return 'picker';
       case 'favourite':
       case 'unfavourite':
@@ -109,7 +117,7 @@ export function useItemVerbs() {
     setChoice(null);
     if (!current) return;
     mediaLog.spotChosen({ contentId: current.item.id, startAt, deviceId: spot?.deviceId ?? null });
-    if (dispatchLeafVerb('playNow', current.item.id, current.item, { startAt }) === 'ask') setOneShot({ kind: 'playOn', item: current.item });
+    if (dispatchLeafVerb('playNow', current.item.id, current.item, { ...current.from, startAt }) === 'ask') setOneShot({ kind: 'playOn', item: current.item, ...current.from });
   }, [choice, dispatchLeafVerb]);
 
   const overlays = (

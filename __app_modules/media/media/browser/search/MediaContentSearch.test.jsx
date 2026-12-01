@@ -264,7 +264,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('play-all-container'));
 
-      expect(playContainerAsQueue).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }));
+      expect(playContainerAsQueue).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(notificationsShow).not.toHaveBeenCalled();
     });
 
@@ -280,7 +280,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('more-play-next'));
 
-      expect(dispatchLeafVerb).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerb).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
     });
 
     it('⋯ Play Now routes the leaf through the current aim instead of a local applier', () => {
@@ -289,7 +289,7 @@ describe('MediaContentSearch', () => {
       fireEvent.click(screen.getByTestId('more-play-now'));
 
       expect(dispatchLeafVerb).toHaveBeenCalledWith(
-        'playNow', 'plex:685088', { id: 'plex:685088', title: 'Episode 3', type: 'episode' }
+        'playNow', 'plex:685088', { id: 'plex:685088', title: 'Episode 3', type: 'episode' }, expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) })
       );
       expect(queuePlayNow).not.toHaveBeenCalled();
     });
@@ -301,7 +301,7 @@ describe('MediaContentSearch', () => {
 
       expect(dispatchLeafVerb).toHaveBeenCalledWith(
         'add', 'plex:685088',
-        { id: 'plex:685088', title: 'Episode 3', type: 'episode' }
+        { id: 'plex:685088', title: 'Episode 3', type: 'episode' }, expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) })
       );
       expect(queueAdd).not.toHaveBeenCalled();
     });
@@ -311,7 +311,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('more-add'));
 
-      expect(dispatchLeafVerb).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerb).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(queueAdd).not.toHaveBeenCalled();
       expect(queuePlayNow).not.toHaveBeenCalled();
     });

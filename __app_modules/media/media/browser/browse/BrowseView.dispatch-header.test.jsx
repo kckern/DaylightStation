@@ -274,7 +274,7 @@ describe('BrowseView — container dispatch header (Task 15)', () => {
   it('Play invokes container-as-queue dispatch with the container id and item', () => {
     renderBrowse({ containerItem });
     fireEvent.click(screen.getByTestId('browse-dispatch-play'));
-    expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', containerItem);
+    expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', containerItem, { entry: { point: 'browse' } });
     expect(addContainerToQueueMock).not.toHaveBeenCalled();
   });
 
@@ -282,14 +282,14 @@ describe('BrowseView — container dispatch header (Task 15)', () => {
     renderBrowse({ containerItem });
     fireEvent.click(screen.getByTestId('browse-dispatch-more'));
     fireEvent.click(screen.getByTestId('browse-dispatch-shuffle'));
-    expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', containerItem, { shuffle: true });
+    expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', containerItem, { entry: { point: 'browse' }, shuffle: true });
   });
 
   it('Queue invokes the append (+) dispatch, never the replacing Play dispatch', () => {
     renderBrowse({ containerItem });
     fireEvent.click(screen.getByTestId('browse-dispatch-more'));
     fireEvent.click(screen.getByTestId('browse-dispatch-queue'));
-    expect(addContainerToQueueMock).toHaveBeenCalledWith('plex:663508', containerItem);
+    expect(addContainerToQueueMock).toHaveBeenCalledWith('plex:663508', containerItem, { entry: { point: 'browse' } });
     expect(playContainerAsQueueMock).not.toHaveBeenCalled();
   });
 
@@ -356,8 +356,21 @@ describe('BrowseView — a playable row: the tap looks, its ▶ plays', () => {
 
     expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({
       id: 'plex:685088', title: 'Episode 3', thumbnail: 'episode.jpg',
-    }));
+    }), expect.objectContaining({ entry: { point: 'browse' } }));
     expect(queuePlayNow).not.toHaveBeenCalled();
     expect(navPush).not.toHaveBeenCalled();
+  });
+
+  it('a row played inside a container page names that container as where it was launched from', () => {
+    browseState = {
+      items: [{ id: 'plex:685088', title: 'Episode 3', type: 'episode', thumbnail: 'episode.jpg' }],
+      total: 1, loading: false, error: null,
+    };
+    renderBrowse({ containerItem: { id: 'plex:663508', title: 'Tuttle Twins', type: 'show' } });
+    fireEvent.click(screen.getByTestId('result-play-all-plex:685088'));
+    expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.anything(), {
+      entry: { point: 'browse' },
+      launchedFrom: { kind: 'show', id: 'plex:663508', name: 'Tuttle Twins' },
+    });
   });
 });

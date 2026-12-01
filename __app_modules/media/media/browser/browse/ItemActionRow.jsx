@@ -20,6 +20,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { usePlayingOn } from "../fleet/usePlayingOn.js";
 import { usePhoneKeeps } from "../cast/usePhoneKeeps.jsx";
+import { containerLaunch } from "../lib/mediaPlayContext.js";
 
 // More ⋯ entries keep the test ids their buttons had before the owner's
 // 2026-11-26 ruling moved them here.
@@ -122,9 +123,11 @@ export function ItemActionRow({
   const { dispatchLeafVerb, playContainerAsQueue, addContainerToQueue } = useContentDispatch();
   // A collection plays as a whole, replacing the queue (Browse's ▶ before
   // 2026-11-27 did the same); a leaf plays through the household verbs.
+  // Where the tap was, for the play's context (media tech doc, "The item channel").
+  const from = { entry: { point: surface === 'browse' ? 'browse' : 'details' } };
   const playWhole = (shuffle = false) => {
-    if (!playContainerAsQueue) return dispatchLeafVerb(shuffle ? 'shuffle' : 'playNow', contentId, item);
-    return shuffle ? playContainerAsQueue(contentId, item, { shuffle: true }) : playContainerAsQueue(contentId, item);
+    if (!playContainerAsQueue) return dispatchLeafVerb(shuffle ? 'shuffle' : 'playNow', contentId, item, from);
+    return shuffle ? playContainerAsQueue(contentId, item, { ...from, shuffle: true }) : playContainerAsQueue(contentId, item, from);
   };
   const { run, overlays } = useItemVerbs();
   const phoneKeeps = usePhoneKeeps();
@@ -157,7 +160,9 @@ export function ItemActionRow({
   const playContinue = () => {
     const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
     mediaLog.collectionContinued({ collectionId: contentId, contentId: cont.contentId, label: cont.label });
-    if (dispatchLeafVerb('playNow', cont.contentId, episode) === 'ask') setOneShot({ kind: 'playOn', item: episode });
+    // The next episode is started from inside its show's page.
+    const inside = { ...from, launchedFrom: containerLaunch(contentId, item) };
+    if (dispatchLeafVerb('playNow', cont.contentId, episode, inside) === 'ask') setOneShot({ kind: 'playOn', item: episode, ...inside });
   };
   return (
     <>
@@ -174,8 +179,8 @@ export function ItemActionRow({
             stopPreview();
             if (on) { startOverOn(on, contentId); return; }
             if (cont) { playContinue(); return; }
-            const route = collection ? playWhole() : run('playNow', item, { entry });
-            if (route === 'ask') setOneShot({ kind: 'playOn', item });
+            const route = collection ? playWhole() : run('playNow', item, { entry, entryPoint: from.entry });
+            if (route === 'ask') setOneShot({ kind: 'playOn', item, ...from });
           }}
         >
           {playLabel}
@@ -186,14 +191,14 @@ export function ItemActionRow({
           <Button
             data-testid={ids.playHere}
             variant="default"
-            onClick={() => { stopPreview(); dispatchLeafVerb('playNow', contentId, item, { targetIds: [] }); }}
+            onClick={() => { stopPreview(); dispatchLeafVerb('playNow', contentId, item, { ...from, targetIds: [] }); }}
           >
             {MENU_LABELS.playHere}
           </Button>
         )}
         {/* When ▶ itself asks where ("Play on…"), a second Play on… says the same thing twice. */}
         {!(where.source === 'ask' && !on) && (
-          <Button variant="default" data-testid={ids.playOn} onClick={() => { stopPreview(); setOneShot({ kind: 'playOn', item }); }}>{MENU_LABELS.playOn}</Button>
+          <Button variant="default" data-testid={ids.playOn} onClick={() => { stopPreview(); setOneShot({ kind: 'playOn', item, ...from }); }}>{MENU_LABELS.playOn}</Button>
         )}
         <DetailMoreMenu
           contentId={contentId}
@@ -214,17 +219,17 @@ export function ItemActionRow({
             if (phoneKeeps.run(kind, item)) return;
             if (kind === 'favourite' || kind === 'unfavourite' || kind === 'watched' || kind === 'unwatched') { run(kind, item); return; }
             stopPreview();
-            if (kind === 'addOn' || kind === 'showBrieflyOn') { setOneShot({ kind, item }); return; }
+            if (kind === 'addOn' || kind === 'showBrieflyOn') { setOneShot({ kind, item, ...from }); return; }
             if (kind === 'fromStart') {
               mediaLog.playFromStart({ contentId, surface });
-              const route = collection ? playWhole() : dispatchLeafVerb('playNow', contentId, item, { startAt: 0 });
-              if (route === 'ask') setOneShot({ kind: 'playOn', item });
+              const route = collection ? playWhole() : dispatchLeafVerb('playNow', contentId, item, { ...from, startAt: 0 });
+              if (route === 'ask') setOneShot({ kind: 'playOn', item, ...from });
               return;
             }
-            if (kind === 'playNextFront') { mediaLog.playNextFrontChosen({ surface }); dispatchLeafVerb('playFirst', contentId, item); return; }
-            if (collection && kind === 'shuffle') { if (playWhole(true) === 'ask') setOneShot({ kind: 'playOn', item }); return; }
-            if (collection && kind === 'add' && addContainerToQueue) { addContainerToQueue(contentId, item); return; }
-            if (dispatchLeafVerb(kind, contentId, item) === 'ask') setOneShot({ kind: 'playOn', item });
+            if (kind === 'playNextFront') { mediaLog.playNextFrontChosen({ surface }); dispatchLeafVerb('playFirst', contentId, item, from); return; }
+            if (collection && kind === 'shuffle') { if (playWhole(true) === 'ask') setOneShot({ kind: 'playOn', item, ...from }); return; }
+            if (collection && kind === 'add' && addContainerToQueue) { addContainerToQueue(contentId, item, from); return; }
+            if (dispatchLeafVerb(kind, contentId, item, from) === 'ask') setOneShot({ kind: 'playOn', item, ...from });
           }}
         />
       </Group>

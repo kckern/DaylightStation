@@ -32,6 +32,7 @@ import { IconChevronRight } from '@tabler/icons-react';
 import { useListBrowse } from "./useListBrowse.js";
 import { useNav } from "../shell/NavProvider.jsx";
 import { useContentDispatch } from "../search/useContentDispatch.js";
+import { containerLaunch } from "../lib/mediaPlayContext.js";
 import { isContainer } from "../../../../../__capabilities/content-catalog/browser/combobox-state.mjs";
 import { LoadErrorLine } from "../shared/LoadErrorLine.jsx";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
@@ -335,6 +336,9 @@ export function BrowseView({
   const renderRow = (row) => {
             const id = row.id ?? row.itemId;
             if (!id) return null;
+            // Where the tap was, and the container page it was on, for the
+            // play's context (media tech doc, "The item channel").
+            const from = { entry: { point: 'browse' }, ...(isContainerView ? { launchedFrom: containerLaunch(containerId, headerItem) } : {}) };
             const rowIsContainer = row.itemType === 'container';
             // A source ("Movies & TV") is entered, not played: › opens it, Play lives in ⋮.
             const isSourceRow = rowIsContainer && /^[\w-]+:$/.test(String(id));
@@ -355,8 +359,8 @@ export function BrowseView({
                   focusId={id}
                   onTap={() => rowIsContainer ? openContainer(row, id) : openDetail(id)}
                   onPlayAll={isSourceRow ? null : () => {
-                    const route = rowIsContainer ? playContainerAsQueue(id, row) : dispatchLeafVerb('playNow', id, row);
-                    if (route === 'ask') setOneShot({ kind: 'playOn', item: { ...row, id } });
+                    const route = rowIsContainer ? playContainerAsQueue(id, row, from) : dispatchLeafVerb('playNow', id, row, from);
+                    if (route === 'ask') setOneShot({ kind: 'playOn', item: { ...row, id }, ...from });
                   }}
                   rowLabels={isSourceRow ? null : rowLabelsFor({ ...row, id })}
                   extraActions={extraActions}
@@ -364,10 +368,10 @@ export function BrowseView({
                   onAction={action => {
                   if (runHousehold(action.kind, { ...row, id })) return;
                   if (action.kind === 'openScreen') { const deviceId = screenFor({ ...row, id }); if (deviceId) push('peek', { deviceId }); return; }
-                  if (action.kind === 'playHere') dispatchLeafVerb('playNow', id, row, { targetIds: [] });
-                  else if (['playOn', 'addOn'].includes(action.kind)) setOneShot(action);
+                  if (action.kind === 'playHere') dispatchLeafVerb('playNow', id, row, { ...from, targetIds: [] });
+                  else if (['playOn', 'addOn'].includes(action.kind)) setOneShot({ ...action, ...from });
                   else if (action.kind === 'details') openDetail(id);
-                  else if (dispatchLeafVerb(action.kind, id, row) === 'ask') setOneShot({ kind: 'playOn', item: { ...row, id } });
+                  else if (dispatchLeafVerb(action.kind, id, row, from) === 'ask') setOneShot({ kind: 'playOn', item: { ...row, id }, ...from });
                   }}
                 />
                 {rowIsContainer && <IconChevronRight size={18} aria-hidden />}
