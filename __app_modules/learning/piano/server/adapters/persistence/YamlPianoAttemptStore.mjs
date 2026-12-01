@@ -44,6 +44,11 @@ export class YamlPianoAttemptStore {
   // and void() both rewrite the file. Listings hand out clones, so a caller
   // that mutates a record cannot corrupt the cache.
   #parsed = new Map();
+  // attempts root (one user's) -> the files of it held in #parsed, so pruning
+  // one user's missing files walks that user's entries only (it walked every
+  // cached file of every user on each listing: ~0.3 s per status-board
+  // refresh, CPU profile 2026-11-30).
+  #cachedByRoot = new Map();
 
   constructor({ usersDir, clock = () => new Date() }) {
     this.usersDir = usersDir;
@@ -64,7 +69,12 @@ export class YamlPianoAttemptStore {
     const cached = this.#parsed.get(file);
     if (signature && cached?.signature === signature) return cached.record;
     const record = deepFreeze(YAML.parse(readTextFromPath(file), { uniqueKeys: true }));
-    if (signature) this.#parsed.set(file, { signature, record });
+    if (signature) {
+      this.#parsed.set(file, { signature, record });
+      const root = path.dirname(path.dirname(file));
+      if (!this.#cachedByRoot.has(root)) this.#cachedByRoot.set(root, new Set());
+      this.#cachedByRoot.get(root).add(file);
+    }
     return record;
   }
 
@@ -72,10 +82,11 @@ export class YamlPianoAttemptStore {
   // cache cannot outgrow what is on disk.
   #forgetMissing(files) {
     if (!files.length) return;
-    const userRoot = path.dirname(path.dirname(files[0]));
+    const cached = this.#cachedByRoot.get(path.dirname(path.dirname(files[0])));
+    if (!cached || cached.size <= 0) return;
     const listed = new Set(files);
-    for (const file of this.#parsed.keys()) {
-      if (file.startsWith(userRoot + path.sep) && !listed.has(file)) this.#parsed.delete(file);
+    for (const file of cached) {
+      if (!listed.has(file)) { this.#parsed.delete(file); cached.delete(file); }
     }
   }
 

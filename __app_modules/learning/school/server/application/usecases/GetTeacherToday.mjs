@@ -128,6 +128,7 @@ function remediationHoldItems(entries, { learnerId, statesById }) {
 export class GetTeacherToday {
   #learnerDirectory; #datastore; #sessions; #reviewQueue; #evidence; #curriculum; #bookLog;
   #fitnessSessions; #pianoDayActivity; #timezone; #boundaryHour; #clock; #logger; #planProjection; #dayCompletion;
+  #dayReadIndex;
 
   constructor({
     learnerDirectory, datastore, sessions, reviewQueue = null, evidenceRepository = null,
@@ -140,6 +141,9 @@ export class GetTeacherToday {
     // the same one the day-complete gate, term grid and agenda use. Surfaces
     // that show done-ness read `dayCompletion` here instead of recounting.
     getLearnerDayCompletion = null,
+    // SchoolDayReadIndex: keeps each learner's evidence row for the day until
+    // new evidence for that learner arrives. Null computes every read.
+    dayReadIndex = null,
     clock = () => new Date(), logger = console,
   } = {}) {
     if (!learnerDirectory) throw new Error('GetTeacherToday requires learnerDirectory');
@@ -158,6 +162,7 @@ export class GetTeacherToday {
     this.#boundaryHour = boundaryHour;
     this.#planProjection = planProjection;
     this.#dayCompletion = getLearnerDayCompletion;
+    this.#dayReadIndex = typeof dayReadIndex?.read === 'function' ? dayReadIndex : null;
     this.#clock = clock;
     this.#logger = logger;
   }
@@ -174,6 +179,136 @@ export class GetTeacherToday {
     }
   }
 
+  /**
+   * One learner's evidence row for the day: sessions, scans processed today,
+   * holds, reflections, score totals and the server's day verdict. All of it
+   * changes only with the learner's own evidence.
+   */
+  async #learnerCore(learner, { days, window, pending, unitsById, worksById, selectedStudyDay, studyDay, isV2 }) {
+    const indexRows = await this.#sessions.listForLearner(learner.id);
+    const attempts = uniqueAttempts(days.flatMap((day) => this.#datastore.readAttemptDay(learner.id, day) ?? [])
+      .filter((attempt) => withinStudyWindow(attempt.processedAt ?? attempt.at, window)));
+    const sessions = [];
+    const processedToday = [];
+    const reduced = [];
+
+    for (const row of indexRows) {
+      // eslint-disable-next-line no-await-in-loop
+      const events = await this.#sessions.readEvents(row.sessionId);
+      if (!events.length) continue;
+      const state = reduceSession(events);
+      reduced.push(state);
+      const createdAt = events.find((event) => event.type === 'created')?.at ?? null;
+      const originalAt = state.firstIssuedAt ?? createdAt ?? row.updatedAt ?? null;
+      const originalStudyDay = state.studyDay ?? studyDayForInstant(Date.parse(originalAt), {
+        timezone: this.#timezone, boundaryHour: this.#boundaryHour,
+      });
+      const unit = unitsById.get(state.unitId) ?? null;
+      const courseId = unit?.courseId ?? null;
+      const work = worksById.get(courseId) ?? null;
+      const module = work?.modules?.find((entry) => entry.module === unit?.module) ?? null;
+      const summary = {
+        sessionId: row.sessionId,
+        learnerId: state.learnerId,
+        unitId: state.unitId,
+        lessonId: state.unitId,
+        // A session outside the curriculum catalog (a program's own session)
+        // names no unit: null, never a placeholder sentence — the console
+        // falls back to the day plan's own words for it.
+        lessonTitle: unit?.title ?? state.title ?? null,
+        subject: unit?.subject ?? work?.subject ?? null,
+        subjectIcon: unit?.subject ?? work?.subject ?? 'school',
+        courseId,
+        courseTitle: work?.title ?? null,
+        moduleId: unit?.module ?? null,
+        moduleTitle: module?.title ?? null,
+        posterUrl: courseId ? curriculumPosterRef('teacher', courseId) : null,
+        studyDay: originalStudyDay,
+        createdAt,
+        issuedAt: state.firstIssuedAt,
+        updatedAt: latestAt(events) || row.updatedAt,
+        processedAt: latestAt(events.filter((event) => PROCESSED_TYPES.has(event.type))) || null,
+        state: state.state,
+        machineScore: state.machineGrade,
+        effectiveScore: state.gradedPercent == null ? null : {
+          percent: state.gradedPercent, correctCount: state.gradedCorrectCount,
+          totalCount: state.gradedTotalCount,
+        },
+        // 'pending' | 'complete' | null. The field answers "is this session
+        // in the review queue", so the old two-way form called a session
+        // that had never been worked 'complete' — a REVIEW verdict on work
+        // nobody had done, which is what made a reader treat "complete" as
+        // meaningful and led a card to ask for a grade on an untouched
+        // lesson. Null until there is something reviewable.
+        reviewStatus: reviewStatusFor(state.state, pending, row.sessionId),
+        outcome: state.outcome,
+        remediation: {
+          ofSessionId: state.remediationOf ?? null,
+          activeSessionId: state.remediation?.newSessionId ?? null,
+          variant: Number.isInteger(state.variant) ? state.variant : null,
+        },
+        artifacts: artifactRefs(state),
+      };
+      if (originalStudyDay === selectedStudyDay) sessions.push(summary);
+      const processedEvents = events.filter((event) => PROCESSED_TYPES.has(event.type) && withinStudyWindow(event.at, window));
+      if (processedEvents.length && originalStudyDay !== selectedStudyDay) {
+        processedToday.push({ ...summary, processedAt: latestAt(processedEvents), processedEventTypes: [...new Set(processedEvents.map((event) => event.type))] });
+      }
+    }
+
+    let reflections = [];
+    if (this.#evidence) {
+      try {
+        const entries = await this.#evidence.listEvidence({ learnerIds: [learner.id] });
+        reflections = entries.filter((entry) => entry.kind === 'reflection' && withinStudyWindow(entry.occurredAt, window))
+          .map((entry) => ({
+            selfAssessment: entry.selfRegulation?.selfAssessment ?? null,
+            confidence: entry.selfRegulation?.confidence ?? null,
+            note: entry.selfRegulation?.note ?? null,
+            at: entry.occurredAt,
+          }));
+      } catch (error) {
+        this.#logger.warn?.('school.teacher-day.reflections-failed', { learnerId: learner.id, error: error?.message });
+      }
+    }
+    let attention = [];
+    if (this.#planProjection) {
+      try {
+        // Curriculum only, no launchers: holds live on curriculum units, and
+        // a teacher screen must not fan out to every program's status.
+        // A named study day is read AS OF that day — evidence before its
+        // window closes, idle days counted to its midpoint — so a past
+        // board never shows a hold that only formed later.
+        const { plan } = await this.#planProjection.project({
+          learnerId: learner.id, assignedPrograms: false, programStatuses: {},
+          ...(studyDay ? {
+            now: new Date((window.startAtMs + window.endAtMs) / 2).toISOString(),
+            historyUntil: new Date(window.endAtMs).toISOString(),
+          } : {}),
+        });
+        attention = remediationHoldItems(plan?.entries, {
+          learnerId: learner.id, statesById: new Map(reduced.map((state) => [state.sessionId, state])),
+        });
+      } catch (error) {
+        this.#logger.warn?.('school.teacher-day.holds-failed', { learnerId: learner.id, error: error?.message });
+      }
+    }
+    const scoreSessions = sessions.filter((session) => session.effectiveScore?.totalCount > 0);
+    const correct = scoreSessions.reduce((sum, session) => sum + session.effectiveScore.correctCount, 0);
+    const total = scoreSessions.reduce((sum, session) => sum + session.effectiveScore.totalCount, 0);
+    return {
+      sessions,
+      processedToday,
+      attention,
+      effectiveScoreTotals: { correct, total, percent: total ? Math.round((correct / total) * 10000) / 100 : null },
+      pendingReview: pending.filter((item) => item.learnerId === learner.id).length,
+      reflections,
+      dayCompletion: isV2 ? await this.#completionFor(learner.id, selectedStudyDay) : null,
+      attemptsToday: attempts.length,
+      correctToday: attempts.filter((attempt) => attempt.correct === true).length,
+    };
+  }
+
   async execute({ studyDay = null, version = 'v1', learnerId = null } = {}) {
     const isV2 = version === 'v2' || studyDay !== null;
     const nowMs = this.#clock().getTime();
@@ -185,18 +320,24 @@ export class GetTeacherToday {
       : studyDayWindow(nowMs, { timezone: this.#timezone, boundaryHour: this.#boundaryHour });
     if (!window) throw new ValidationError('studyDay must be a real date in YYYY-MM-DD form');
 
-    const [learners, pending, units, works] = await Promise.all([
-      this.#learnerDirectory.listLearners(),
+    // The review queue and the catalog feed only the evidence rows, so they
+    // are read once, and only when a row has to be built (not on a read the
+    // day-read index answers).
+    let shared = null;
+    const sharedReads = () => (shared ??= Promise.all([
       this.#reviewQueue ? this.#reviewQueue.listPending() : [],
       this.#curriculum?.listUnits?.() ?? [],
       this.#curriculum?.listWorks?.() ?? [],
-    ]);
-    const unitsById = new Map(units.map((unit) => [unit.unitId, unit]));
-    const worksById = new Map();
-    works.forEach((work) => {
-      worksById.set(work.work, work);
-      worksById.set(`${work.subject}/${work.work}`, work);
-    });
+    ]).then(([pending, units, works]) => {
+      const unitsById = new Map(units.map((unit) => [unit.unitId, unit]));
+      const worksById = new Map();
+      works.forEach((work) => {
+        worksById.set(work.work, work);
+        worksById.set(`${work.subject}/${work.work}`, work);
+      });
+      return { pending, unitsById, worksById };
+    }));
+    const learners = await this.#learnerDirectory.listLearners();
     const days = daysTouchedBy(window);
 
     // ONE roster-wide fitness read, before the per-learner loop. Fitness
@@ -222,97 +363,18 @@ export class GetTeacherToday {
     // only that learner: the rest of the household is the bulk of the cost.
     const scoped = learnerId ? learners.filter((learner) => learner.id === learnerId) : learners;
     for (const learner of scoped) {
+      // The learner's evidence row (everything but the three activity reads
+      // below) is kept in the day-read index until new evidence for the
+      // learner arrives (v2 only; see SchoolDayReadIndex). The activity reads
+      // stay live: game minutes and workouts announce nothing.
+      const buildCore = async () => this.#learnerCore(learner, {
+        ...(await sharedReads()), days, window, selectedStudyDay, studyDay, isV2,
+      });
       // eslint-disable-next-line no-await-in-loop
-      const indexRows = await this.#sessions.listForLearner(learner.id);
-      const attempts = uniqueAttempts(days.flatMap((day) => this.#datastore.readAttemptDay(learner.id, day) ?? [])
-        .filter((attempt) => withinStudyWindow(attempt.processedAt ?? attempt.at, window)));
-      const sessions = [];
-      const processedToday = [];
-      const reduced = [];
-
-      for (const row of indexRows) {
-        // eslint-disable-next-line no-await-in-loop
-        const events = await this.#sessions.readEvents(row.sessionId);
-        if (!events.length) continue;
-        const state = reduceSession(events);
-        reduced.push(state);
-        const createdAt = events.find((event) => event.type === 'created')?.at ?? null;
-        const originalAt = state.firstIssuedAt ?? createdAt ?? row.updatedAt ?? null;
-        const originalStudyDay = state.studyDay ?? studyDayForInstant(Date.parse(originalAt), {
-          timezone: this.#timezone, boundaryHour: this.#boundaryHour,
-        });
-        const unit = unitsById.get(state.unitId) ?? null;
-        const courseId = unit?.courseId ?? null;
-        const work = worksById.get(courseId) ?? null;
-        const module = work?.modules?.find((entry) => entry.module === unit?.module) ?? null;
-        const summary = {
-          sessionId: row.sessionId,
-          learnerId: state.learnerId,
-          unitId: state.unitId,
-          lessonId: state.unitId,
-          // A session outside the curriculum catalog (a program's own session)
-          // names no unit: null, never a placeholder sentence — the console
-          // falls back to the day plan's own words for it.
-          lessonTitle: unit?.title ?? state.title ?? null,
-          subject: unit?.subject ?? work?.subject ?? null,
-          subjectIcon: unit?.subject ?? work?.subject ?? 'school',
-          courseId,
-          courseTitle: work?.title ?? null,
-          moduleId: unit?.module ?? null,
-          moduleTitle: module?.title ?? null,
-          posterUrl: courseId ? curriculumPosterRef('teacher', courseId) : null,
-          studyDay: originalStudyDay,
-          createdAt,
-          issuedAt: state.firstIssuedAt,
-          updatedAt: latestAt(events) || row.updatedAt,
-          processedAt: latestAt(events.filter((event) => PROCESSED_TYPES.has(event.type))) || null,
-          state: state.state,
-          machineScore: state.machineGrade,
-          effectiveScore: state.gradedPercent == null ? null : {
-            percent: state.gradedPercent, correctCount: state.gradedCorrectCount,
-            totalCount: state.gradedTotalCount,
-          },
-          // 'pending' | 'complete' | null. The field answers "is this session
-          // in the review queue", so the old two-way form called a session
-          // that had never been worked 'complete' — a REVIEW verdict on work
-          // nobody had done, which is what made a reader treat "complete" as
-          // meaningful and led a card to ask for a grade on an untouched
-          // lesson. Null until there is something reviewable.
-          reviewStatus: reviewStatusFor(state.state, pending, row.sessionId),
-          outcome: state.outcome,
-          remediation: {
-            ofSessionId: state.remediationOf ?? null,
-            activeSessionId: state.remediation?.newSessionId ?? null,
-            variant: Number.isInteger(state.variant) ? state.variant : null,
-          },
-          artifacts: artifactRefs(state),
-        };
-        if (originalStudyDay === selectedStudyDay) sessions.push(summary);
-        const processedEvents = events.filter((event) => PROCESSED_TYPES.has(event.type) && withinStudyWindow(event.at, window));
-        if (processedEvents.length && originalStudyDay !== selectedStudyDay) {
-          processedToday.push({ ...summary, processedAt: latestAt(processedEvents), processedEventTypes: [...new Set(processedEvents.map((event) => event.type))] });
-        }
-      }
-
-      let reflections = [];
-      if (this.#evidence) {
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          const entries = await this.#evidence.listEvidence({ learnerIds: [learner.id] });
-          reflections = entries.filter((entry) => entry.kind === 'reflection' && withinStudyWindow(entry.occurredAt, window))
-            .map((entry) => ({
-              selfAssessment: entry.selfRegulation?.selfAssessment ?? null,
-              confidence: entry.selfRegulation?.confidence ?? null,
-              note: entry.selfRegulation?.note ?? null,
-              at: entry.occurredAt,
-            }));
-        } catch (error) {
-          this.#logger.warn?.('school.teacher-day.reflections-failed', { learnerId: learner.id, error: error?.message });
-        }
-      }
-      const scoreSessions = sessions.filter((session) => session.effectiveScore?.totalCount > 0);
-      const correct = scoreSessions.reduce((sum, session) => sum + session.effectiveScore.correctCount, 0);
-      const total = scoreSessions.reduce((sum, session) => sum + session.effectiveScore.totalCount, 0);
+      const core = isV2 && this.#dayReadIndex
+        ? await this.#dayReadIndex.read(learner.id, `teacher-day|${selectedStudyDay}|${studyDay ? 'as-of' : 'live'}`, buildCore)
+        : await buildCore();
+      const { sessions, processedToday, attention, reflections, dayCompletion } = core;
       let readingActivity = { status: 'unavailable', studyDay: selectedStudyDay, hasActivity: null };
       if (isV2 && this.#bookLog) {
         try {
@@ -367,29 +429,6 @@ export class GetTeacherToday {
           }),
         };
       }
-      let attention = [];
-      if (this.#planProjection) {
-        try {
-          // Curriculum only, no launchers: holds live on curriculum units, and
-          // a teacher screen must not fan out to every program's status.
-          // A named study day is read AS OF that day — evidence before its
-          // window closes, idle days counted to its midpoint — so a past
-          // board never shows a hold that only formed later.
-          // eslint-disable-next-line no-await-in-loop
-          const { plan } = await this.#planProjection.project({
-            learnerId: learner.id, assignedPrograms: false, programStatuses: {},
-            ...(studyDay ? {
-              now: new Date((window.startAtMs + window.endAtMs) / 2).toISOString(),
-              historyUntil: new Date(window.endAtMs).toISOString(),
-            } : {}),
-          });
-          attention = remediationHoldItems(plan?.entries, {
-            learnerId: learner.id, statesById: new Map(reduced.map((state) => [state.sessionId, state])),
-          });
-        } catch (error) {
-          this.#logger.warn?.('school.teacher-day.holds-failed', { learnerId: learner.id, error: error?.message });
-        }
-      }
       rows.push({
         learnerId: learner.id,
         learnerName: learner.name ?? learner.id,
@@ -399,14 +438,14 @@ export class GetTeacherToday {
         // named): a hold stays listed until a grown-up opens another round or
         // the work is settled some other way.
         attention,
-        effectiveScoreTotals: { correct, total, percent: total ? Math.round((correct / total) * 10000) / 100 : null },
-        pendingReview: pending.filter((item) => item.learnerId === learner.id).length,
+        effectiveScoreTotals: core.effectiveScoreTotals,
+        pendingReview: core.pendingReview,
         reflections,
-        ...(isV2 ? { readingActivity, fitnessActivity, pianoActivity, dayCompletion: await this.#completionFor(learner.id, selectedStudyDay) } : {}),
+        ...(isV2 ? { readingActivity, fitnessActivity, pianoActivity, dayCompletion } : {}),
         // v1 compatibility fields. Attempt rows stay as the old count until all
         // historical attempts have a reliable work-session identity.
-        attemptsToday: attempts.length,
-        correctToday: attempts.filter((attempt) => attempt.correct === true).length,
+        attemptsToday: core.attemptsToday,
+        correctToday: core.correctToday,
         sessionsToday: sessions.map((session) => ({
           sessionId: session.sessionId, unitId: session.unitId, state: session.state,
           title: session.lessonTitle, studyDay: session.studyDay,

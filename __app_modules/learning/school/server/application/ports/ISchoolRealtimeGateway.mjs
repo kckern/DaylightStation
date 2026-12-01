@@ -16,6 +16,12 @@ export class ISchoolRealtimeGateway {
   onSessionOutcomeRecorded(_handler) { throw new Error('onSessionOutcomeRecorded must be implemented'); }
   onCompletionInputChanged(_handler) { throw new Error('onCompletionInputChanged must be implemented'); }
   onCompletionStateObserved(_handler) { throw new Error('onCompletionStateObserved must be implemented'); }
+  /**
+   * Anything that can change what a learner's day reads like on the status
+   * board: `{learnerId}`, or `{learnerId: null}` for the whole household.
+   * Optional; returns the unsubscribe.
+   */
+  onDayReadInputChanged(_handler) { return () => {}; }
   /** A learner's coins changed (the economy's fact). Optional. */
   onCoinsChanged(_handler) { return () => {}; }
   onPrintSheet(_readerConfig, _handler) { throw new Error('onPrintSheet must be implemented'); }

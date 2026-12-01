@@ -5,7 +5,8 @@
  * `unitKey`), so Admin and the preview count the same things.
  *
  * Row = { id, peekId, kind: 'words'|'picture'|'scenes', group, label, category, modality, in, out, core?,
- *         effect, acts, timing, card: { text, approved }|null, handFixed, unsure: string[], members: string[] }
+ *         effect, acts, timing, card: { text, approved }|null, handFixed, hand, unsure: string[], members: string[] }
+ * hand: a part the parent added by hand (`override.addCues`, source household).
  * members: the cue ids a ruling or a send-back applies to (one for a cue, all for a subject, none for a scene).
  * acts: false for a part that plays (effect 'off'; why: 'settings', or 'removed' by a verdict). Every tag in the EDL is a
  *   row, so the owner sees all of them, not only the ones the filter acts on (owner, 2026-11-21).
@@ -103,6 +104,8 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
       timing: timingOf(all),
       card: cardOf(m, override),
       handFixed: all.some((c) => c.handFixed === true),
+      // A part the parent added by hand (override.addCues, source household): its card edits and removes it.
+      hand: all.some((c) => c.hand === true),
       unsure: [...new Set(unsure)],
       members,
     };
@@ -134,7 +137,7 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
       group: languageGroupOf(c.category) ?? (String(c.category || '').split('/')[0] || null),
       label: c.label, category: c.category, modality, tracked: hasSighting(c.regions) || trackOf(id), in: ms(local.in), out: ms(local.out),
       effect: 'off', acts: false, why: disabled.has(id) ? 'removed' : 'settings', timing: timingOf([c]), card: null,
-      handFixed: false, unsure: [], members: [id],
+      handFixed: false, hand: c.source === 'household', unsure: [], members: [id],
     });
   }
   // VidAngel sometimes tags one moment twice (same label, same span): one row, both cues as members,

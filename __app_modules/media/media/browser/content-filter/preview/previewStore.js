@@ -31,7 +31,14 @@ const INITIAL = Object.freeze({
   drafts: null,
   filterActive: false,
   open: false,
+  // Admin review is playing a review clip (useClipStage), not the film's stream.
+  clipActive: false,
 });
+
+const NO_CLIPS = Object.freeze([]);
+// Review clips a host (Admin review) found for one title: [{ start, end, url }] by start. Host-owned
+// like `forced`: they outlive a player reset.
+let clipList = { ratingKey: null, clips: NO_CLIPS };
 
 const NOOP_BINDING = Object.freeze({
   position: () => null,
@@ -148,6 +155,21 @@ export const previewStore = {
   /** Force the filter on for one title (rating key or content id); null clears. */
   forceFilter(id) { forced = id == null ? null : digits(id); },
   isForced(id) { return forced != null && forced !== '' && digits(id) === forced; },
+  /**
+   * Review clips for one title (Admin review): `[{ start, end, url }]`, film seconds. Only clips the
+   * player can play are kept; null or [] clears. A new list with the same clips keeps its reference.
+   */
+  setClips(id, clips) {
+    const ratingKey = id == null ? null : digits(id) || null;
+    const list = (clips || []).filter((c) => c && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && typeof c.url === 'string')
+      .map(({ start, end, url }) => ({ start, end, url })).sort((a, b) => a.start - b.start);
+    const next = ratingKey && list.length ? list : NO_CLIPS;
+    if (ratingKey === clipList.ratingKey && JSON.stringify(next) === JSON.stringify(clipList.clips)) return;
+    clipList = { ratingKey: next === NO_CLIPS ? null : ratingKey, clips: next };
+    notify();
+  },
+  /** The review clips set for this title (rating key or content id), else an empty list. */
+  clipsFor(id) { return id != null && clipList.ratingKey && digits(id) === clipList.ratingKey ? clipList.clips : NO_CLIPS; },
   async refresh() {
     const renderer = binding;
     const accepted = await renderer.refresh();
@@ -160,6 +182,12 @@ export const previewStore = {
 const getDrafts = () => snapshot.drafts;
 export function useTimingDrafts() {
   return useSyncExternalStore(previewStore.subscribe, getDrafts, getDrafts);
+}
+
+/** The review clips for one title (a stable reference until they change). */
+export function useReviewClipList(id) {
+  const get = () => previewStore.clipsFor(id);
+  return useSyncExternalStore(previewStore.subscribe, get, get);
 }
 
 /** The live preview snapshot, for surround modules. */

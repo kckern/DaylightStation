@@ -1,10 +1,19 @@
 import path from 'node:path';
 import { ILearningContentRepository } from "../../application/ports/ILearningContentRepository.mjs";
-import { listYamlFiles, loadYaml } from '#system/utils/FileIO.mjs';
+import { fileSignature, listYamlFiles, loadYaml, resolveYamlPath } from '#system/utils/FileIO.mjs';
 
-/** Resolve learning documents and ordinary School banks from configured data mounts. */
+/**
+ * Resolve learning documents and ordinary School banks from configured data mounts.
+ *
+ * Every lookup scans its directories and reads each file to find the id, so a
+ * file is parsed again only when its signature (mtime, size, inode) changes:
+ * card-ladder decks are looked up several times per agenda projection, and each
+ * lookup used to parse every deck on the shelf (CPU profile, 2026-11-30). The
+ * parsed documents are never handed out: callers get copies, as before.
+ */
 export class YamlLearningContentRepository extends ILearningContentRepository {
   #documentDirectories; #bankDirectories; #deckDirectories; #actionDirectories; #io;
+  #parsed = new Map(); // file -> { signature, document }
 
   constructor({ documentDirectories, bankDirectories, deckDirectories = [], actionDirectories = [], io = {} } = {}) {
     super();
@@ -21,7 +30,28 @@ export class YamlLearningContentRepository extends ILearningContentRepository {
       typeof entry === 'string' && entry.trim().length > 0
     ))) throw new Error('YamlLearningContentRepository actionDirectories must contain paths');
     this.#actionDirectories = [...actionDirectories];
-    this.#io = { list: io.list ?? listYamlFiles, load: io.load ?? loadYaml };
+    this.#io = {
+      list: io.list ?? listYamlFiles,
+      load: io.load ?? loadYaml,
+      // An injected loader reads something other than the file: nothing to key on.
+      // Listings name files without their extension; the signature is the
+      // file's that `loadYaml` would read.
+      signature: io.signature ?? (io.load ? () => null : (file) => {
+        const resolved = resolveYamlPath(file);
+        return resolved ? fileSignature(resolved) : null;
+      }),
+    };
+  }
+
+  /** The parsed file, shared: never returned to a caller without a copy. */
+  #load(filePath) {
+    const signature = this.#io.signature(filePath);
+    const cached = signature ? this.#parsed.get(filePath) : null;
+    if (cached && cached.signature === signature) return cached.document;
+    const document = this.#io.load(filePath);
+    if (signature) this.#parsed.set(filePath, { signature, document });
+    else this.#parsed.delete(filePath);
+    return document;
   }
 
   async getDocument(documentId) {
@@ -42,7 +72,7 @@ export class YamlLearningContentRepository extends ILearningContentRepository {
       const files = [...this.#io.list(directory, { recursive: true })].sort();
       for (const relative of files) {
         const filePath = path.join(directory, relative);
-        const deck = this.#io.load(filePath);
+        const deck = this.#load(filePath);
         if (!deck?.id) continue;
         if (decks.has(deck.id)) throw new Error(`Duplicate School flashcard deck '${deck.id}' in '${decks.get(deck.id).__path}' and '${filePath}'`);
         decks.set(deck.id, { ...deck, __path: filePath });
@@ -62,7 +92,7 @@ export class YamlLearningContentRepository extends ILearningContentRepository {
       const files = [...this.#io.list(directory, { recursive: true })].sort();
       for (const relative of files) {
         const filePath = path.join(directory, relative);
-        const document = this.#io.load(filePath);
+        const document = this.#load(filePath);
         if (!document || document[idField] !== wantedId) continue;
         if (match) throw new Error(`Duplicate School ${kind} '${wantedId}' in '${matchPath}' and '${filePath}'`);
         match = document;

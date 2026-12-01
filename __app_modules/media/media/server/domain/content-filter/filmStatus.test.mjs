@@ -41,7 +41,7 @@ describe('filmStatus', () => {
     expect(filmStatus({ rawCueCount: 5, refined: refined(3, 5), audit: fresh, certificationLevel: 'machine', rowsOpen: 0, signOffReady: true }).next).toBe('approve');
   });
   it('NEXT_ACTIONS lists every value', () => {
-    expect(NEXT_ACTIONS).toEqual(['none', 'refine', 'running', 'checking', 'check-failed', 'review', 'approve', 'done']);
+    expect(NEXT_ACTIONS).toEqual(['none', 'add-parts', 'refine', 'running', 'checking', 'check-failed', 'review', 'approve', 'done']);
     expect(Object.isFrozen(NEXT_ACTIONS)).toBe(true);
   });
 

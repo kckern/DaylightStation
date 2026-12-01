@@ -4,4 +4,4 @@
  * out of date, so opening the film rebuilds its list. 2: every EDL part is a row (`acts`) and each
  * row carries its `timing` (owner, 2026-11-21).
  */
-export const REVIEW_ROWS_VERSION = 5; // 3: identical duplicate parts are one row; 4: rows carry `tracked`; 5: rows carry `core` (edges inside the pads)
+export const REVIEW_ROWS_VERSION = 6; // 3: identical duplicate parts are one row; 4: rows carry `tracked`; 5: rows carry `core` (edges inside the pads); 6: rows carry `hand` (hand-added parts)

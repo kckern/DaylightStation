@@ -16,7 +16,8 @@ function stable(v) {
 
 /** @returns {string} sha1 hex */
 export function filterDigest({ refined, override }) {
-  const { review: _review, ...rest } = override || {};
+  // A household film's sign-off (override.certification) is left out like the refined list's.
+  const { review: _review, certification: _signOff, ...rest } = override || {};
   // Loudness of the bleep tone is a playback setting: it changes nothing the audit checked.
   if (rest.profilePatch && typeof rest.profilePatch === 'object') {
     const { bleepLevel: _level, ...patch } = rest.profilePatch;

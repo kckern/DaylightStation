@@ -67,6 +67,8 @@ export function cardStep(film, { runText = null } = {}) {
   const reviewed = f.reviewed || null;
   if (f.stage === 'parent') return { text: 'Approved', tone: 'done' };
   if (f.job && (f.job.status === 'queued' || f.job.status === 'running')) return { text: runText || 'Refining…', tone: 'busy' };
+  // A film started here (hand-added parts): its next step is its first part.
+  if (f.household && !f.parts) return { text: 'No parts yet', tone: 'todo' };
   if (rail.toRefine) return { text: `${rail.toRefine} to refine`, tone: 'todo' };
   if (!reviewed) return { text: f.stage === 'rough' ? 'Not refined yet' : 'Not checked yet', tone: 'quiet' };
   if (reviewed.n < reviewed.m) return { text: `${reviewed.n} of ${reviewed.m} reviewed`, tone: 'todo', ...(rail.toCheck ? { note: `${rail.toCheck} timing unsure` } : {}) };

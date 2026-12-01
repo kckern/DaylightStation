@@ -230,6 +230,13 @@
   .cf-card-part__btn { padding: 0 8px; }
 }
 .cf-card-part__panel { display: flex; flex-direction: column; gap: 8px; }
+/* A part being added by hand (PartDraft.jsx): the part card's size, its fields on one line. */
+.cf-part-draft { grid-template-rows: 32px 56px 72px 44px 40px; }
+.cf-part-draft .cf-card-part__identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cf-part-draft__fields { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: end; min-width: 0; }
+.cf-part-draft__fields .mantine-SegmentedControl-root { align-self: end; }
+/* + Part under the film (not a slab): a small button with its key. */
+.cf-review__add { display: flex; align-items: center; gap: var(--ds-space-sm); min-height: 26px; }
 .cf-card-part__status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 6px; }
 .cf-card-part__status .cf-keybar { flex-direction: row; align-items: center; min-width: 0; }
 .cf-card-part__status .cf-keybar__message { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -275,6 +282,14 @@
 // A part's band can be dragged whole to move it (2026-11-30).
 .cf-strip:not(.is-disabled) .cf-strip__band:not(.is-locked) { cursor: grab; }
 .cf-strip.is-dragging .cf-strip__band { cursor: grabbing; }
+// Gestures (owner, 2026-11-30): the ruler (tick rail) pans, so it shows a grab hand; a neighbour's
+// band is a click target (it becomes the part in hand); a range drawn on empty track is outlined in
+// the playhead's colour, as the strip's window is outlined on the lanes.
+.cf-strip__ruler { position: absolute; top: 0; left: 0; right: 0; height: 26px; cursor: grab; }
+.cf-strip.is-panning .cf-strip__track, .cf-strip.is-panning .cf-strip__ruler { cursor: grabbing; }
+.cf-strip.is-selecting .cf-strip__track { cursor: col-resize; }
+.cf-strip.is-pickable:not(.is-dragging) .cf-strip__band.is-neighbour { cursor: pointer; }
+.cf-strip__range { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border: 1px solid var(--ds-warning); border-width: 1px 2px; border-radius: 2px; background: color-mix(in srgb, var(--ds-warning) 14%, transparent); pointer-events: none; z-index: 3; }
 // Locked by a filter run (owner, 2026-11-30: grey alone read as broken): hatched, with the reason on it.
 .cf-strip.is-run-locked { position: relative; }
 .cf-strip.is-run-locked .cf-strip__track { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--ds-border) 6px 8px); }
@@ -296,9 +311,9 @@
 // glide; a handle in the pointer's grip never trails it; the playhead draws itself every frame
 // (Playhead.jsx) and is never transitioned.
 @media (prefers-reduced-motion: no-preference) {
-  .cf-strip:not(.is-dragging) .cf-strip__handle,
-  .cf-strip:not(.is-dragging) .cf-strip__band,
-  .cf-strip:not(.is-dragging) .cf-strip__tick { transition: left var(--ds-motion-fast) var(--ds-motion-easing), right var(--ds-motion-fast) var(--ds-motion-easing); }
+  .cf-strip:not(.is-dragging):not(.is-panning) .cf-strip__handle,
+  .cf-strip:not(.is-dragging):not(.is-panning) .cf-strip__band,
+  .cf-strip:not(.is-dragging):not(.is-panning) .cf-strip__tick { transition: left var(--ds-motion-fast) var(--ds-motion-easing), right var(--ds-motion-fast) var(--ds-motion-easing); }
   .cf-timeline__mark { transition: left var(--ds-motion-fast) var(--ds-motion-easing), width var(--ds-motion-fast) var(--ds-motion-easing); }
 }
 .cf-keybar__pick { appearance: none; border: 0; padding: 2px 4px; background: none; font: inherit; cursor: pointer; border-radius: var(--admin-radius-sm); }
@@ -318,6 +333,8 @@
 // The zoomed views, outlined where they sit (owner, 2026-11-30): Near on the Film lane, the strip on both.
 .cf-timeline__view { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 0; border: 1px solid var(--ds-text-mid); border-radius: 2px; background: var(--ds-surface); }
 .cf-timeline__view.is-strip { border-color: var(--ds-warning); border-width: 1px 2px; }
+// A range being dragged on a lane: the strip zooms to it on release (owner, 2026-11-30).
+.cf-timeline__range { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border: 1px solid var(--ds-warning); border-width: 1px 2px; border-radius: 2px; background: color-mix(in srgb, var(--ds-warning) 14%, transparent); pointer-events: none; z-index: 3; }
 .cf-timeline__mark { z-index: 1; }
 // Film lane: only a direct hit takes a part, so its marks keep their own width as the hit area.
 .cf-timeline__lane[data-lane="film"] .cf-timeline__mark::after { width: 100%; }

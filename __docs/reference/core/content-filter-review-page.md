@@ -111,9 +111,12 @@ track seeks the film to that time and keeps the part in hand. Each mark has a 12
 lanes draw the film's playhead, and the Film lane runs to the film's real end
 (`previewStore.duration`), not to its last part.
 
-**Seeking on the lanes (owner, 2026-11-30).** A press on empty track seeks there and holding the
-button scrubs (a seek every 80 ms, the last where it is let go); hovering shows the time under the
-pointer. On the **Film** lane only a direct hit on a mark takes a part (a whole film's marks are too
+**Seeking and zooming from the lanes (owner, 2026-11-30).** A click on empty track (under 4 px of
+movement) seeks there when the button is let go. A drag selects a range: an amber band follows the
+pointer, and on release the timing strip zooms to that range (`stripView.request`, adopted by the
+open strip as a manual pan; 1 s to 10 minutes wide around its middle, never before 0; with no part in
+hand there is no strip and the range goes nowhere). This replaced press-and-hold scrubbing. Hovering
+shows the time under the pointer. On the **Film** lane only a direct hit on a mark takes a part (a whole film's marks are too
 dense for the 6 px reach, which made most clicks select instead of seek); **Near** keeps the 6 px
 reach. The zoomed views are outlined where they sit: Near on the Film lane, the timing strip's window
 (`stripView.js`, published by the strip) on both. When the film goes outside Near (a seek, or playing
@@ -121,6 +124,20 @@ on), Near follows the playhead until another part is taken. The timing strip doe
 outside its window centres it on the playhead at the same zoom, and playing past its end pages on,
 so a part can be added or edited anywhere. Shift + wheel pans the strip in every browser (Chrome
 sends it as a sideways scroll).
+
+**Gestures (owner, 2026-11-30, the confirmed table).** A click is a press that moves under 4 px.
+
+| Where | Click | Drag | Wheel |
+|---|---|---|---|
+| Film / Near lanes | seek (a mark, or Near within 6 px of one, takes that part) | select a range, the strip zooms to it | — |
+| Strip ruler (the tick rail, grab hand) | seek | pan the window (a manual pan) | zoom at the pointer |
+| Strip track, empty | seek | select a range, the strip zooms to it | zoom at the pointer |
+| Strip part band / edges | seek; a **neighbour's** band becomes the part in hand | move the part / the edge | zoom at the pointer |
+
+Double-click the ruler to fit the part in hand (its usual window, part ± 6 s). A press on a
+neighbour's band (not on its handle) picks that part through the page's own selection
+(`onPickPart` → `station.pick(r, { seek: false })`): the playhead stays where it is, and words in
+quick succession can be taken from the strip itself. An unsaved draft refuses the pick, as anywhere.
 
 **List** (`ReviewList.jsx`): one 32 px line per part (status, time, effect and channel icons,
 label, status word, timing icon; "Not reviewed" is the hollow circle alone, its word for screen
@@ -301,7 +318,7 @@ the cut is heard as it moves. When a change settles (a drag let go, I / O, a han
 dropped), it plays the whole part once from 1 s before the in point to 1 s past the out point, then
 pauses (`LOOP_LEAD_SEC`, `LOOP_TAIL_SEC`, `EDGE_TAIL_SEC` in `RowEditor.jsx`). Logged at debug:
 `content_filter.review.edge_loop`, `whole_pass`. A manual pan or zoom of the strip (wheel, Shift +
-wheel) stops it following the playhead until playback resumes after a pause or a seek jumps over 2 s.
+wheel, a ruler drag, a range zoom, a ruler double-click) stops it following the playhead until playback resumes after a pause or a seek jumps over 2 s.
 
 **A hand fix hides exactly what you mark (owner, 2026-11-30).** Once a part is hand-fixed it is never
 padded: the resolver skips `widenCue` for `handFixed` cues, the strip saves the span exactly as shown,
@@ -327,8 +344,11 @@ leaves a newer span on screen, and only the latest save's reload (or a mismatch,
 `timing_landed` warn) replaces it. A padded part cannot be dragged narrower than its pads plus 0.05 s
 (`minGap`): inside that the part itself would end before it starts.
 
-**The wheel zooms the strip** around the pointer (one notch ×1.25), from 1 s to 10 minutes wide, never
-before 0; a sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
+**The wheel zooms the strip** around the pointer at d3-zoom's rate (owner, 2026-11-30: the old ×1.25
+a notch was too sensitive): the window scales by `2 ** (dy × 0.002)`, ×10 with Ctrl (a trackpad pinch),
+with `deltaMode` normalised (lines ×16 px, pages × the track width), so a 100 px notch is ×1.15.
+Deltas add up and apply once per animation frame. From 1 s to 10 minutes wide, never before 0; a
+sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
 seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
 
 **Motion.** The playhead on the strip and both timeline lanes is `Playhead.jsx`: it reads the film's
@@ -381,6 +401,45 @@ timeline's and strip's marks: audio (mute, bleep), picture (blur, hide), skip. *
 with `is-unsure` for amber), so a row of chips never competes with the verdict colours. Grey plays
 or has nothing to say; the accent blue is the stage in hand and the selection.
 
+## Adding a part by hand (2026-11-30)
+
+A moment no cue list covers (a word nobody tagged, something on screen, a sound, a whole scene) is
+added on the film's own review page, in the part card's place (`PartDraft.jsx`). Design:
+`ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md`.
+
+- **Open.** `/`, or the small **+ Part /** button under the film, opens a new part at the playhead
+  and pauses the film (`content_filter.review.part_draft`). On the Approve tab the button goes back
+  to Review first.
+- **What is it** sets the channel, a default length from the playhead and the handling (owner
+  ruling 3): **Word** (`kind: speech`) 0.6 s from 0.1 s before, Mute; **On screen** (`visual`) 3 s,
+  Blur; **Sound** (`sound`) 1 s, Mute; **Whole scene** (`visual`) 10 s, Skip. Changing it resizes the
+  span until the span has been moved, and keeps a handling that still fits.
+- **Category** is grouped: the language groups for a word (`language/profanity`,
+  `language/blasphemy`, `language/language_sexual`, `language/language_racial`,
+  `language/language_childish`; the **Label** says the word), the sources' other category paths for
+  the rest (`handPart.js`). **Handling** lists the channel's effects (`E` opens it).
+- **Timing.** The timing strip (drag, wheel zoom, Shift+wheel pan) and `I` / `O` at the playhead
+  (`←` / `→` seek 1 s, Shift 5 s). After I / O, a dragged edge or a change of kind the film plays the
+  part from 1 s before to 1 s after. The part plays filtered in the preview while it is a draft
+  (`previewStore` drafts `$add`); `Enter` plays it from 1 s before.
+- **Save** (`S` or the button) posts it (`POST /:rk/parts`); a draft is never saved on its own.
+  Refused in words when the category or label is empty or the span is under 0.05 s. **Cancel**
+  (`Esc`, also from the label field, or the button) drops it (`part_cancelled`). While a draft is
+  open the keys that act on the part in hand (verdicts, Page Up / Down, effect letters, U, R, W)
+  only say "Save the new part (S) or cancel it (Esc) first."
+- **After Save** the part is in hand and marked approved by the admin who added it. Until the
+  re-audit lists it, the page shows the row built from the saved part (`provisionalRow`, `withHandEdits`); a part removed
+  before then stays gone.
+- **What you mark is what is hidden** (owner ruling 2): a hand part is never padded, snapped,
+  refined, turned into a line skip or into a hidden picture.
+- **A part added by hand** (`row.hand`) has, in its card's effect menu and in its part menu,
+  **Details** (what it is, category, label: `PUT /:rk/parts/:id`, `part_edited`) and **Remove part**
+  (`DELETE /:rk/parts/:id`, drops its rulings and mark; `part_removed`). It has no Refine and no
+  "Drop the hand fix"; its timing saves through the usual autosave as its own in/out, and Undo puts
+  the previous span back. `R` on it says it is not refined; Refine all and rework skip it.
+- **A film started from scratch** (library **Start a filter**) opens with "No parts yet. Press / at a
+  moment to add one." in the list and the status card. Its card counts "Parts added by hand".
+
 ## Review station
 
 One capture-phase listener owns the keys (they work while the video has focus; never inside text
@@ -389,12 +448,12 @@ last message, the preview retry and the `?` keymap sheet.
 
 - **Keys.** `Space` play/pause the film, always (a focused button is blurred, never pressed);
   `Enter` play the part with its effect from 4 s before (a focused button or link keeps Enter);
-  `W` play it without the effect; `→` / `←` next / previous part; `A` approve; `X` let it play
+  `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `A` approve; `X` let it play
   (remove); `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
-  `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (as
-  drafts: nothing is written until `S` saves, and `F` is the filter-off effect key, not an out
-  point); `S` save the timing; `Shift+R` refine every rough filtered part; effect keys as above;
-  `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `?` keymap (it lists the timing
+  `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (the
+  timing saves itself a moment later; `F` is the filter-off effect key, not an out point); `Shift+R` refine every rough filtered part; effect keys as above;
+  `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `/` add a part at the playhead
+  and, while one is being added, `S` save it / `Esc` cancel it ([Adding a part by hand](#adding-a-part-by-hand-2026-11-30)); `?` keymap (it lists the timing
   handles' keys too); `Esc` drops an unsaved timing change, else closes. An effect
   key or button applies the effect through `PUT /:rk/cues/:id` / `/scenes/:id`
   (`content_filter.review.effect`), refreshes the player's filter and replays the part with the new
@@ -449,6 +508,46 @@ last message, the preview retry and the `?` keymap sheet.
 
 **Review video quality.** The review player requests the film at 360p / 1000 kbps (`REVIEW_QUALITY` in `ReviewPlayer.jsx`; the standard `maxResolution` / `maxVideoBitrate` playback-quality caps, see `__docs/reference/player/playback-quality.md`), so seeks and jumps land fast. Raise it for a closer look at a picture effect.
 
+### Review clips (2026-11-30)
+
+Stepping to a part never waits on a live Plex transcode (owner: "optimistically gather chunks around
+the cues in question … 480p or lower is acceptable … not wasteful of time, compute, or memory";
+before this, far seeks on the 360p transcode stalled 57–67 s under host load). The filter worker
+cuts a short 480p H.264/AAC MP4 around each part of the film's review list ahead of time; inside a
+clip's window the review player plays the clip, everywhere else the stream as before.
+
+- **Windows** (`server/domain/content-filter/reviewClips.mjs`): each row's `in − 15 s` to
+  `out + 15 s` in whole seconds, windows within 10 s merged, a longer one cut in consecutive clips of
+  at most 5 min, at most 40 min of film per title (parts still to judge first, then acting ones,
+  then parts that play). A row counts as covered when clips hold `in − 4 s` (the jump lead) to
+  `out + 2 s` end to end, so a hand fix that moves a part a little needs no new clip.
+- **Asking** (`useReviewClips.js`): opening a film sends `POST /:rk/clips/want`, then reads
+  `GET /:rk/clips` every 5 s while the worker is still cutting (`pending`), else every minute, and
+  hands the clips to the player (`previewStore.setClips`). The app also asks when a run settles (so
+  a freshly refined film has its clips before anyone opens it) and when an audit lands for a film
+  that has clips (moved rows). Nothing waits on a clip: with none, or before they exist, the stream
+  plays.
+- **Playing** (`preview/useClipStage.jsx`, `preview/clipStage.js`, wired in `videoPresentation.jsx`):
+  a seek (`jumpToCue`, ← →, a lane click, the editing loop, a skip-card's own seek) that lands inside
+  a clip shows a clip `<video>` over the stream (under the filter's overlay) and pauses the stream;
+  one outside every clip goes back to the stream at that time, carrying play or pause across. A clip
+  that ends hands on to the next clip that carries on from its end, else back to the stream. The
+  filter and the review transport see the clip through a facade on the film's timeline (clip time +
+  `start`), so mutes, bleeps, blurs, cards and peeks act on the clip exactly as on the stream; the
+  film's length still comes from the stream. While a clip plays the stream stays paused (a Player
+  start-up or recovery play is paused again), the Player's loading spinner and pause overlay stay
+  away (`setClipCovering`, `suppressPauseOverlay`), and a click on the picture plays or pauses the
+  clip. A clip that fails to load goes back to the stream and is not tried again on this visit.
+  Other screens never set clips, so they never get the clip element.
+- **Making** (worker): see content-filter.md, Pipeline runs → Review clips.
+
+**Verify** (Home Alone, rk 655107; Sonic, rk 775444): open the film's review page; the log store shows
+`content-filter.clips.wanted` (server), then `content-filter.clips.worker.cut` lines (worker journal:
+`journalctl --user -u daylight-cf-worker`) and `content-filter.clips.saved`; `GET /api/v1/content-filter/655107/clips`
+lists them. Step through parts: each lands at once, `content-filter.clip.entered` (frontend) per clip,
+the card's mutes and bleeps act on it, and the player container carries `data-clip`. A seek far from
+every part logs `content-filter.clip.left` and streams as before.
+
 ## Observability
 
 Every event is `content_filter.review.<name>`, logged by the review station (frontend, `context.app`
@@ -483,6 +582,19 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `toggle_play` (debug) | `rk, to` |
 | `action_failed` (warn) | `rk, rowId, key, to?, error` |
 | `audit_requested` (server) | `ratingKey, reason` |
+
+Review clips log under `content-filter.clip.*` (player, frontend), `content-filter.review-clips.*`
+(the page), `content-filter.clips.*` (app) and `content-filter.clips.worker.*` (worker journal):
+
+| Event | Fields |
+|-------|--------|
+| `content-filter.review-clips.wanted` / `.loaded` / `.want-failed` / `.load-failed` (warn) | `ratingKey, windows` / `clips, pending` / `error` |
+| `content-filter.clip.entered` | `ratingKey, start, end, at, reason` (`seek`, `end`: run on from the previous clip), `from` (`stream`, `clip`) |
+| `content-filter.clip.left` | `ratingKey, start, end, at, reason` (`seek`, `end`, `error`, `clips-changed`) |
+| `content-filter.clip.failed` (warn) | `ratingKey, start, end, code` (the media error code) |
+| `content-filter.clips.wanted` (server) | `ratingKey, reason` (`page`, `run-settled`, `audit`), `windows, seconds, have` |
+| `content-filter.clips.claimed` / `.claim-expired` (warn) / `.saved` / `.replaced` / `.evicted` / `.done` (server) | `ratingKey, owner, windows` / `owner` / `name, bytes, evicted?` / `source, removed` / `removed, films, bytes` / `cut, failed, error?` |
+| `content-filter.clips.worker.claimed` / `.cut` / `.cut-failed` / `.done` / `.error` / `.disabled` (worker) | `ratingKey, cuts, replaced, picture` (`copy`, `copy-encoded`, `film`), `kind` / `name, bytes, ms` / `error` / `cut, failed` |
 
 `refused` in `session.end` counts `effect_refused` plus `verdict_refused`; `blocked` counts
 `unsaved_timing_blocked`.

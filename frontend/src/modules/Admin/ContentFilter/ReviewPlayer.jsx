@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { LoadingState } from '../../../lib/ui/index.js';
-import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
+import { previewStore, useFilterPreview } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
+import { useReviewClips } from './useReviewClips.js';
 
 // The Media Player is heavy: load it with the review page only.
 const Player = lazy(() => import('../../../../../__app_modules/media/media/browser/playback.mjs'));
@@ -18,6 +19,11 @@ export const REVIEW_QUALITY = Object.freeze({ maxResolution: 360, maxVideoBitrat
  * grown-up sees each effect as the household will. Driven only through previewStore
  * (jumpToCue, peek, currentTime). No resume and no progress logging: a review must not move
  * anyone's place.
+ *
+ * Review clips (useReviewClips): short 480p cuts around each part, made ahead by the filter worker.
+ * Inside a clip's window the clip plays instead of the stream, so a jump to a part never waits on a
+ * live transcode; outside every window the stream plays. A paused stream under a clip is not the
+ * viewer's pause, so the Player's pause overlay stays away while a clip plays.
  */
 export function ReviewPlayer({ ratingKey, unfiltered = false }) {
   // Before the Player's first render: its filter hook reads the force while it decides.
@@ -27,13 +33,15 @@ export function ReviewPlayer({ ratingKey, unfiltered = false }) {
     return () => { previewStore.forceFilter(null); previewStore.clearPending(); };
   }, [ratingKey]);
   const play = useMemo(() => ({ contentId: `plex:${ratingKey}`, resume: false }), [ratingKey]);
+  useReviewClips(ratingKey);
+  const { clipActive } = useFilterPreview();
   return (
-    <div className="cf-review__player" data-unfiltered={unfiltered || undefined}>
+    <div className="cf-review__player" data-unfiltered={unfiltered || undefined} data-clip={clipActive || undefined}>
       {unfiltered ? <span className="cf-review__unfiltered" role="status">Unfiltered</span> : null}
       <Suspense fallback={<LoadingState label="player" rows={1} />}>
         {/* The auxiliary preview leaves viewing progress and queue commands alone.
             Review owns shortcuts and native controls keep their activation keys. */}
-        <Player play={play} clear={() => {}} playerType="preview" auxiliary ignoreKeys
+        <Player play={play} clear={() => {}} playerType="preview" auxiliary ignoreKeys suppressPauseOverlay={clipActive}
           maxResolution={REVIEW_QUALITY.maxResolution} maxVideoBitrate={REVIEW_QUALITY.maxVideoBitrate} />
       </Suspense>
     </div>

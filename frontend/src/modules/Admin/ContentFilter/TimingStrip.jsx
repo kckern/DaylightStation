@@ -15,6 +15,13 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
  * `applying`: a save is in flight; the marker under the band jumps to the new span at once, in a
  * pending colour, and returns to grey once the film's timing is refreshed.
  * A click on the strip seeks the film there. It only edits `span`; RowEditor saves it.
+ *
+ * Gestures (owner, 2026-11-30, the confirmed table): a click (under DRAG_PX of movement) seeks
+ * everywhere. On the ruler (the tick rail at the top) a drag pans the window, as a manual pan; a
+ * double-click fits the part in hand. On empty track a drag selects a range and the strip zooms to
+ * it. A press on a neighbour's band makes that part the part in hand (`onPick`), the playhead stays.
+ * Edges and the part in hand's band drag as before. The wheel zooms at the pointer (d3-zoom's rate,
+ * applied once a frame); Shift + wheel or a sideways scroll pans.
  */
 export const MIN_GAP = 0.05;
 const MIN_WINDOW = 12;
@@ -47,8 +54,10 @@ export function windowFor([a, b]) {
   return [Math.floor(from), Math.ceil(to)];
 }
 
-// Wheel zoom (owner, 2026-11-30): one notch scales the window by ZOOM_STEP around the pointer.
-const ZOOM_STEP = 1.25;
+// Wheel zoom (owner, 2026-11-30: the old 1.25 a notch was too sensitive): d3-zoom's rate, the window
+// scales by 2 ** (dy * WHEEL_RATE) with dy in pixels, ×10 with Ctrl (a trackpad pinch sends Ctrl).
+const WHEEL_RATE = 0.002;
+const LINE_PX = 16;
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 600;
 /**
@@ -63,6 +72,23 @@ export function zoomWindow([from, to], at, factor) {
   if (a < 0) a = 0;
   return [round3(a), round3(a + next)];
 }
+/** A wheel event's vertical delta in pixels: lines × 16, pages × the track width, Ctrl × 10. */
+export function wheelPx(e, trackWidth) {
+  const unit = e.deltaMode === 1 ? LINE_PX : e.deltaMode === 2 ? trackWidth : 1;
+  return (e.deltaY || 0) * unit * (e.ctrlKey ? 10 : 1);
+}
+/** The factor one wheel event scales the window's width by (> 1 out, < 1 in). */
+export const wheelFactor = (e, trackWidth) => 2 ** (wheelPx(e, trackWidth) * WHEEL_RATE);
+/** A requested range as a window: ordered, 1 s to 10 min wide around its middle, never before 0. */
+export function fitWindow([a, b]) {
+  let from = Math.min(a, b);
+  let to = Math.max(a, b);
+  const w = to - from;
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, w));
+  if (next !== w) { const mid = (from + to) / 2; from = mid - next / 2; to = mid + next / 2; }
+  if (from < 0) { to -= from; from = 0; }
+  return [round3(from), round3(to)];
+}
 /** The window moved by `by` seconds, never before 0. */
 export function panWindow([from, to], by) {
   const a = Math.max(0, from + by);
@@ -70,6 +96,14 @@ export function panWindow([from, to], by) {
 }
 
 const SCRUB_MS = 100;
+// Movement under this is a click (seek); more is a drag.
+const DRAG_PX = 4;
+// After a double-click fits the part, the seeks of its two clicks do not count as a jump that
+// resumes following the playhead.
+const FIT_HOLD_MS = 1000;
+// jsdom (and a hidden tab) may lack requestAnimationFrame: a 16 ms timer stands in (as Playhead.jsx).
+const nextFrame = (cb) => (typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(cb) : setTimeout(cb, 16));
+const cancelFrame = (id) => (typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame(id) : clearTimeout(id));
 const FOLLOW_MS = 250;
 const FOLLOW_STILL_TICKS = 2;
 const FOLLOW_SEEK_SEC = 2;
@@ -86,52 +120,72 @@ const GRAB_PX = 16;
  * part in hand's band passes `row`, a neighbour's its own `row`.
  */
 export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, onEdgeMove = null, neighbours = [], onNeighbourChange = () => {},
-  row = null, onPartMenu = null, applying = false, onDragging = () => {} }) {
+  row = null, onPartMenu = null, onPick = null, applying = false, onDragging = () => {} }) {
   const [win, setWin] = useState(() => windowFor(saved));
   const [dragging, setDragging] = useState(null);
+  // A pan of the ruler or a range being drawn on empty track ('pan' | 'range'), and that range.
+  const [gesture, setGesture] = useState(null);
+  const [range, setRange] = useState(null);
   const track = useRef(null);
   const drag = useRef(null);
   const scrubAt = useRef(0);
   const suppressClick = useRef(false);
   // A new saved span re-frames the strip only when it is off screen, so a save keeps the zoom.
   useEffect(() => { setWin((w) => (saved[0] >= w[0] && saved[1] <= w[1] ? w : windowFor(saved))); }, [saved[0], saved[1]]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The wheel zooms around the pointer; a sideways scroll (or Shift + wheel) pans. Non-passive, so the
-  // page does not scroll under the strip.
+  // The wheel zooms around the pointer; a sideways scroll (or Shift + wheel) pans. Deltas add up and
+  // apply once an animation frame (a trackpad sends dozens a second). Non-passive, so the page does
+  // not scroll under the strip.
   useEffect(() => {
     const el = track.current;
     if (!el) return undefined;
+    let pending = null;
+    let frame = null;
+    const flush = () => {
+      frame = null;
+      const acc = pending;
+      pending = null;
+      if (!acc) return;
+      setWin((w) => {
+        let next = w;
+        if (acc.panPx) next = panWindow(next, (acc.panPx / acc.boxWidth) * (next[1] - next[0]));
+        if (acc.zoomPx) next = zoomWindow(next, next[0] + acc.share * (next[1] - next[0]), 2 ** (acc.zoomPx * WHEEL_RATE));
+        return next;
+      });
+    };
     const onWheel = (e) => {
       const box = el.getBoundingClientRect();
       if (!box.width) return;
       e.preventDefault();
       follow.current.manual = true; // a manual pan or zoom beats following the playhead (2026-11-30)
-      setWin((w) => {
-        const width = w[1] - w[0];
-        // Shift + wheel pans. Chrome turns it into a sideways scroll (deltaX, deltaY 0), others keep
-        // deltaY: take whichever moved. A trackpad's own sideways swipe pans too.
-        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-          const by = e.shiftKey ? (e.deltaY || e.deltaX) : e.deltaX;
-          return by ? panWindow(w, (by / box.width) * width) : w;
-        }
-        if (!e.deltaY) return w;
-        const at = w[0] + (Math.min(Math.max(e.clientX - box.left, 0), box.width) / box.width) * width;
-        return zoomWindow(w, at, e.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-      });
+      pending = pending || { panPx: 0, zoomPx: 0, share: 0.5, boxWidth: box.width };
+      pending.boxWidth = box.width;
+      // Shift + wheel pans. Chrome turns it into a sideways scroll (deltaX, deltaY 0), others keep
+      // deltaY: take whichever moved. A trackpad's own sideways swipe pans too.
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const unit = e.deltaMode === 1 ? LINE_PX : e.deltaMode === 2 ? box.width : 1;
+        pending.panPx += (e.shiftKey ? (e.deltaY || e.deltaX) : e.deltaX) * unit;
+      } else if (e.deltaY) {
+        pending.zoomPx += wheelPx(e, box.width);
+        pending.share = Math.min(Math.max(e.clientX - box.left, 0), box.width) / box.width;
+      }
+      if (frame == null) frame = nextFrame(flush);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => { el.removeEventListener('wheel', onWheel); if (frame != null) cancelFrame(frame); };
   }, []);
+  // A range dragged on the timeline lanes zooms the strip to it (stripView.request, 2026-11-30).
+  useEffect(() => stripView.onRequest((w) => { follow.current.manual = true; setWin(fitWindow(w)); }), []);
   // The timeline outlines this window (stripView.js).
   useEffect(() => { stripView.set(win); }, [win[0], win[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stripView.set(null), []);
   // The strip goes where the film goes (owner, 2026-11-30: add or edit off the visible strip): a seek
   // outside the window centres it on the playhead at the same zoom; playing past the end pages on.
   const draggingNow = useRef(false);
-  draggingNow.current = Boolean(dragging);
+  draggingNow.current = Boolean(dragging) || gesture === 'pan';
   // A manual pan or zoom takes precedence over following (owner, 2026-11-30: Shift+wheel while the
   // film played fought the follow). It lasts until playback resumes after a pause (the playhead held
   // still for FOLLOW_STILL_TICKS, then moves) or a seek jumps more than FOLLOW_SEEK_SEC.
-  const follow = useRef({ manual: false, lastT: null, still: 0 });
+  const follow = useRef({ manual: false, lastT: null, still: 0, holdUntil: 0 });
   useEffect(() => {
     const timer = setInterval(() => {
       const t = previewStore.currentTime();
@@ -139,7 +193,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
       if (t != null) {
         if (f.lastT != null) {
           const step = Math.abs(t - f.lastT);
-          if (step > FOLLOW_SEEK_SEC) { f.manual = false; f.still = 0; }
+          if (step > FOLLOW_SEEK_SEC) { if (Date.now() >= f.holdUntil) f.manual = false; f.still = 0; }
           else if (step < 0.01) f.still += 1;
           else { if (f.still >= FOLLOW_STILL_TICKS) f.manual = false; f.still = 0; }
         }
@@ -187,19 +241,42 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   // The track decides which handle a press means: the nearest edge bar within GRAB_PX, so two close
   // parts' handles never steal each other (review 2026-11-22). A press farther away is a click (seek).
   const grab = (e) => {
-    // Only the main button drags: a right-click is the part menu, never a nudge.
-    if (disabled || (e.button != null && e.button !== 0)) return;
+    // Only the main button: a right-click is the part menu, never a nudge.
+    if (e.button != null && e.button !== 0) return;
+    suppressClick.current = false;
     const box = track.current?.getBoundingClientRect();
     if (!box?.width) return;
     const x = e.clientX - box.left;
+    const t0 = timeAt(e.clientX);
+    const capture = () => { e.preventDefault?.(); e.currentTarget.setPointerCapture?.(e.pointerId); };
+    // The ruler pans: a press that moves drags the window, one that does not is a click (seek).
+    if (e.target?.closest?.('.cf-strip__ruler')) {
+      capture();
+      drag.current = { mode: 'pan', x: e.clientX, win, boxWidth: box.width, moved: false };
+      return;
+    }
     let best = null;
     // A press on a handle grabs that handle wherever in its box it lands (2026-11-30: the out
     // handle's box reaches 16 px past its edge, the reach was 12 px, so a press there seeked).
     const hit = e.target?.closest?.('[data-edge]');
     if (hit && parts.some((q) => q.editable && q.id === hit.getAttribute('data-part'))) {
+      if (disabled) return;
       best = { id: hit.getAttribute('data-part'), edge: Number(hit.getAttribute('data-edge')), d: 0 };
     }
-    for (const part of best ? [] : parts.filter((q) => q.editable)) {
+    // A press on a neighbour's band makes it the part in hand, the playhead where it is (owner,
+    // 2026-11-30: words in quick succession share the strip and must be focusable there).
+    if (!best && onPick && t0 != null && !(t0 >= span[0] && t0 <= span[1])) {
+      const other = parts.find((q) => !q.focus && q.row && t0 >= q.span[0] && t0 <= q.span[1]);
+      if (other) {
+        e.preventDefault?.();
+        suppressClick.current = true;
+        onPick(other.row);
+        return;
+      }
+    }
+    // The nearest edge bar within GRAB_PX, so two close parts' handles never steal each other
+    // (review 2026-11-22).
+    for (const part of best || disabled ? [] : parts.filter((q) => q.editable)) {
       for (const edge of [0, 1]) {
         const d = Math.abs(((part.span[edge] - win[0]) / width) * box.width - x);
         if (d <= GRAB_PX && (!best || d < best.d)) best = { id: part.id, edge, d };
@@ -209,29 +286,72 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     // length kept (owner, 2026-11-30: "the duration is probably right, but the position needs
     // adjustment"). A press that does not move stays a click (seek).
     if (!best) {
-      const t0 = timeAt(e.clientX);
       const inside = t0 == null ? null : parts.find((q) => q.editable && t0 >= q.span[0] && t0 <= q.span[1]);
-      if (!inside) return;
-      best = { id: inside.id, edge: 'both', d: 0 };
+      if (inside && disabled) return;
+      if (inside) best = { id: inside.id, edge: 'both', d: 0 };
     }
-    e.preventDefault?.();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    // Empty track: a drag selects a range and the strip zooms to it; a click seeks.
+    if (!best) {
+      if (t0 == null) return;
+      capture();
+      drag.current = { mode: 'range', x: e.clientX, t: t0, moved: false };
+      return;
+    }
+    capture();
     const t = timeAt(e.clientX);
     const from = spanOf(best.id);
     drag.current = { id: best.id, edge: best.edge, offset: t == null ? 0 : t - (best.edge === 'both' ? from[0] : from[best.edge]), x: e.clientX, moved: false };
     setDragging({ id: best.id, edge: best.edge });
     onDragging(true);
   };
-  const trackMove = (e) => { const d = drag.current; if (d) onMove(d.id, d.edge)(e); };
+  const trackMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    if (d.mode === 'pan' || d.mode === 'range') {
+      if (!d.moved && Math.abs(e.clientX - d.x) < DRAG_PX) return;
+      if (!d.moved) { d.moved = true; setGesture(d.mode); }
+      if (d.mode === 'pan') {
+        follow.current.manual = true; // a manual pan, as Shift + wheel
+        setWin(panWindow(d.win, -((e.clientX - d.x) / d.boxWidth) * (d.win[1] - d.win[0])));
+      } else {
+        const t = timeAt(e.clientX);
+        if (t != null) setRange([Math.min(d.t, t), Math.max(d.t, t)]);
+      }
+      return;
+    }
+    onMove(d.id, d.edge)(e);
+  };
+  const endGesture = (e, d) => {
+    drag.current = null;
+    setGesture(null);
+    setRange(null);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    const moved = d.moved || Math.abs(e.clientX - d.x) >= DRAG_PX;
+    suppressClick.current = moved;
+    // A cancelled press (the browser took the pointer) zooms nowhere.
+    if (!moved || d.mode !== 'range' || e.type === 'pointercancel') return;
+    const t = timeAt(e.clientX);
+    if (t == null) return;
+    follow.current.manual = true;
+    setWin(fitWindow([round3(d.t), round3(t)]));
+  };
   const trackUp = (e) => {
     const d = drag.current;
     if (!d) return;
+    if (d.mode) { endGesture(e, d); return; }
     onUp(d.id, d.edge)(e);
     // A whole-part press that never moved is a click: it seeks, as a press on the strip always has.
     suppressClick.current = d.edge !== 'both' || d.moved;
     // A pointer drag never keeps the keyboard: ← → go on stepping through the parts.
     const focused = document.activeElement;
     if (focused?.getAttribute?.('role') === 'slider' && track.current?.contains(focused)) focused.blur();
+  };
+  // Double-click on the ruler: fit the part in hand (its usual window), held against the follow.
+  const fit = () => {
+    const f = follow.current;
+    f.manual = true;
+    f.holdUntil = Date.now() + FIT_HOLD_MS;
+    setWin(windowFor(span));
   };
   const onMove = (id, edge) => (e) => {
     const d = drag.current;
@@ -335,15 +455,18 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const changed = span[0] !== saved[0] || span[1] !== saved[1];
   const band = (a, b) => ({ left: pct(Math.max(a, win[0])), right: `${100 - parseFloat(pct(Math.min(b, win[1])))}%` });
   return (
-    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${disabled && lockedText ? ' is-run-locked' : ''}${dragging ? ' is-dragging' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
+    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${disabled && lockedText ? ' is-run-locked' : ''}${dragging ? ' is-dragging' : ''}${gesture === 'pan' ? ' is-panning' : gesture === 'range' ? ' is-selecting' : ''}${onPick ? ' is-pickable' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
       {disabled && lockedText ? <span className="cf-strip__locked" role="note">{lockedText}</span> : null}
-      <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here"
+      <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here; drag to zoom to a range"
         onPointerDown={grab} onPointerMove={trackMove} onPointerUp={trackUp} onPointerCancel={trackUp} onContextMenu={partMenu}>
-        {ticks.map((t) => (
-          <span key={t} className={`cf-strip__tick${t % labelStep === 0 ? ' is-major' : ''}`} style={{ left: pct(t) }}>
-            {t % labelStep === 0 && (t - win[0]) / width <= LABEL_UNTIL ? <span className="cf-strip__label">{clock(t)}</span> : null}
-          </span>
-        ))}
+        <div className="cf-strip__ruler" onDoubleClick={fit} title="Click to move the film here; drag to pan; double-click to fit the part">
+          {ticks.map((t) => (
+            <span key={t} className={`cf-strip__tick${t % labelStep === 0 ? ' is-major' : ''}`} style={{ left: pct(t) }}>
+              {t % labelStep === 0 && (t - win[0]) / width <= LABEL_UNTIL ? <span className="cf-strip__label">{clock(t)}</span> : null}
+            </span>
+          ))}
+        </div>
+        {range ? <span className="cf-strip__range" aria-hidden="true" style={band(range[0], range[1])} /> : null}
         {applying
           ? <span className="cf-strip__saved is-pending" title="Saving: not applied yet" style={band(span[0], span[1])} />
           : changed ? <span className="cf-strip__saved" style={band(saved[0], saved[1])} /> : null}

@@ -11,11 +11,63 @@ import { asyncHandler } from '#system/http/middleware/index.mjs';
  * ratingKey is the Plex rating key (contentId `plex:<ratingKey>`); it is
  * digit-sanitized to prevent path traversal.
  */
-export function createContentFilterRouter({ getContentFilter, contentFilterScenes = null, contentFilterArt = null, contentFilterReview = null, contentFilterLibrary = null, jobs = null, logger = console } = {}) {
+export function createContentFilterRouter({ getContentFilter, contentFilterScenes = null, contentFilterArt = null, contentFilterReview = null, contentFilterLibrary = null, contentFilterClips = null, jobs = null, logger = console } = {}) {
   if (!getContentFilter || typeof getContentFilter.execute !== 'function') {
     throw new Error('createContentFilterRouter requires getContentFilter');
   }
   const router = express.Router();
+
+  // Review clips (ContentFilterClips): low-res cuts around each part of a film's review list, made by
+  // the filter worker, so Admin review never waits on a live transcode. Before the write guard below:
+  // a clip changes nothing the filter does, so it neither waits for a run nor re-audits.
+  if (contentFilterClips) {
+    const rkOf = (req) => String(req.params.ratingKey).replace(/[^0-9]/g, '');
+    const clipOwner = (req) => String(req.body?.owner || req.get('x-clip-owner') || '').slice(0, 120);
+    const clipError = (res, error) => {
+      if ([400, 404, 409, 413].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      throw error;
+    };
+    // POST /clips/claim { owner } -> 204 | { ratingKey, windows, full, sources } (the worker)
+    router.post('/clips/claim', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      const claimed = contentFilterClips.claim(clipOwner(req));
+      if (!claimed) return res.status(204).end();
+      res.json(claimed);
+    }));
+    // GET /:rk/clips -> { clips: [{ name, start, end, bytes, url }], pending } (the review player)
+    router.get('/:ratingKey/clips', asyncHandler(async (req, res) => {
+      const rk = rkOf(req);
+      if (!rk) return res.status(400).json({ error: 'invalid ratingKey' });
+      const { clips, pending } = await contentFilterClips.list(rk);
+      res.json({ clips: clips.map((c) => ({ ...c, url: `${req.baseUrl}/${rk}/clips/${c.name}` })), pending });
+    }));
+    // POST /:rk/clips/want -> { queued, windows } (the review page opening a film)
+    router.post('/:ratingKey/clips/want', asyncHandler(async (req, res) => {
+      const rk = rkOf(req);
+      if (!rk) return res.status(400).json({ error: 'invalid ratingKey' });
+      try { res.json(await contentFilterClips.want(rk, { reason: 'page' })); } catch (error) {
+        if (error.status === 404) return res.json({ queued: false, windows: [] });
+        throw error;
+      }
+    }));
+    // POST /:rk/clips/done { owner, cut, failed, error? } -> { ok } (the worker, after its batch)
+    router.post('/:ratingKey/clips/done', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      const b = req.body || {};
+      try { res.json(contentFilterClips.done(rkOf(req), { owner: clipOwner(req), cut: Number(b.cut) || 0, failed: Number(b.failed) || 0, error: b.error || null })); } catch (error) { clipError(res, error); }
+    }));
+    // PUT /:rk/clips/:name (video/mp4 body, X-Clip-Owner) -> { bytes } (the worker, one clip)
+    router.put('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      try { res.json(await contentFilterClips.save(rkOf(req), { owner: clipOwner(req), name: req.params.name }, req)); } catch (error) { clipError(res, error); }
+    }));
+    // GET /:rk/clips/:name -> the MP4 (ranges; a clip's name never changes content)
+    router.get('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {
+      const file = await contentFilterClips.fileOf(rkOf(req), req.params.name);
+      if (!file) return res.status(404).json({ error: 'no such clip' });
+      res.sendFile(file, { maxAge: '7d', immutable: true, headers: { 'Content-Type': 'video/mp4' } });
+    }));
+  }
 
   // Every write to a film is refused while a run is writing its files (the child writes the same
   // override and refined EDL). A write that changes what the household gets re-audits the film;
@@ -37,7 +89,8 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
           const verdictPath = /^\/review\//.test(req.path);
           return res.status(409).json({ error: verdictPath
             ? 'A refine is running on this film. Approve and Redo work now; Let it play and Undo wait until it finishes.'
-            : 'A refine is running on this film. Effects, timing and cards can change when it finishes.' });
+            : /^\/parts(\/|$)/.test(req.path) ? 'A refine is running on this film. Add the part when it finishes: your draft is kept.'
+              : 'A refine is running on this film. Effects, timing and cards can change when it finishes.' });
         }
       }
       // The bleep tone's loudness is a playback setting: it changes nothing the audit checked.
@@ -70,6 +123,13 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const view = req.query.view === 'active' ? 'active' : null;
       res.json(await contentFilterLibrary.list({ stage, q, view }));
     }));
+    // GET /library/plex-movies?q= -> { movies: [{ ratingKey, title, year, hasFilter }] }: "Start a filter"
+    // searches the library's own Plex movie snapshot (no Plex call per keystroke).
+    if (typeof contentFilterLibrary.plexMovies === 'function') {
+      router.get('/library/plex-movies', asyncHandler(async (req, res) => {
+        res.json(await contentFilterLibrary.plexMovies({ q: String(req.query.q || '').slice(0, 100) }));
+      }));
+    }
   }
 
   // Pipeline runs (Admin "Make filter"; ContentFilterJobs). Registered before /:ratingKey.
@@ -122,6 +182,14 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const { kind = 'make', cues = null, stage = null, reasons = null } = req.body || {};
       if (cues != null && !(Array.isArray(cues) && cues.every((c) => /^[A-Za-z0-9_-]+$/.test(String(c))))) {
         return res.status(400).json({ error: 'cues must be cue ids' });
+      }
+      // A part added by hand keeps the parent's timing: refine never measures it (owner ruling 2, 2026-11-30).
+      if (cues != null && cues.some((c) => /^hand-/.test(String(c)))) {
+        return res.status(400).json({ error: 'A part added by hand keeps your timing; it is not refined.' });
+      }
+      // A film started from scratch has no cue list for a run to refine: its parts are all hand-timed.
+      if (await contentFilterReview?.isHouseholdFilm?.(ratingKey)) {
+        return res.status(409).json({ error: 'This film was started here: its parts are added by hand, so there is nothing to refine.' });
       }
       if (reasons != null && !(typeof reasons === 'object' && !Array.isArray(reasons)
         && Object.keys(reasons).length <= 500
@@ -343,6 +411,26 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
         res.json({ ok: true });
       } catch (e) { send(res, e); }
     }));
+    // Hand-added parts (ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md).
+    // Each write re-audits the film through the middleware above, like a ruling.
+    //   POST   /:rk/parts { kind, category, label, in, out, effect, by } -> { part }
+    //   PUT    /:rk/parts/:id { kind?, category?, label? }              -> { part }
+    //   DELETE /:rk/parts/:id                                           -> { removed }
+    const HAND = /^hand-[a-z0-9]+$/;
+    router.post('/:ratingKey/parts', asyncHandler(async (req, res) => {
+      const b = req.body || {};
+      const part = { kind: b.kind, category: b.category, label: b.label, in: b.in, out: b.out, effect: b.effect };
+      try { res.json(await contentFilterReview.addPart({ ratingKey: key(req), part, by: b.by })); } catch (e) { send(res, e); }
+    }));
+    router.put('/:ratingKey/parts/:id', asyncHandler(async (req, res) => {
+      if (!HAND.test(req.params.id)) return res.status(400).json({ error: 'Not a part added by hand.' });
+      const { kind, category, label } = req.body || {};
+      try { res.json({ part: await contentFilterReview.editPart({ ratingKey: key(req), id: req.params.id, kind, category, label }) }); } catch (e) { send(res, e); }
+    }));
+    router.delete('/:ratingKey/parts/:id', asyncHandler(async (req, res) => {
+      if (!HAND.test(req.params.id)) return res.status(400).json({ error: 'Not a part added by hand.' });
+      try { res.json(await contentFilterReview.removePart({ ratingKey: key(req), id: req.params.id })); } catch (e) { send(res, e); }
+    }));
     // PUT /:rk/words/:word { value: off|mute|bleep|null } -> this film's ruling for one word
     router.put('/:ratingKey/words/:word', asyncHandler(async (req, res) => {
       try { res.json(await contentFilterReview.setTitleWord({ ratingKey: key(req), word: req.params.word, value: req.body?.value ?? null })); } catch (e) { send(res, e); }
@@ -353,6 +441,21 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     }));
     router.delete('/:ratingKey/signoff', asyncHandler(async (req, res) => {
       try { res.json({ certification: await contentFilterReview.withdraw({ ratingKey: key(req), by: req.body?.by }) }); } catch (e) { send(res, e); }
+    }));
+  }
+
+  // POST /:rk/start { by } -> { ratingKey, title, year }: start a filter for a Plex film with no cue
+  // list (an empty household cue list); 404 not a Plex movie, 409 it already has one.
+  if (contentFilterLibrary && typeof contentFilterLibrary.startFilm === 'function') {
+    router.post('/:ratingKey/start', asyncHandler(async (req, res) => {
+      const ratingKey = String(req.params.ratingKey).replace(/[^0-9]/g, '');
+      if (!ratingKey) return res.status(400).json({ error: 'invalid ratingKey' });
+      try {
+        res.json(await contentFilterLibrary.startFilm({ ratingKey, by: req.body?.by ? String(req.body.by).slice(0, 80) : null }));
+      } catch (error) {
+        if (error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
+        throw error;
+      }
     }));
   }
 

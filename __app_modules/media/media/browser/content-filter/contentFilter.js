@@ -26,6 +26,8 @@ let _logger;
 const logger = () => (_logger ||= getChildLogger({ component: 'content-filter' }));
 
 export const PRECISE = new Set(['ms', 'frame']);
+/** The source of a hand-added part (`override.addCues`, server/domain/content-filter/householdFilm.mjs). */
+const HAND_SOURCE = 'household';
 
 // `content-filter.effect.adjusted` once per (cue, from, to) per page load: the player and the review
 // re-resolve on every refresh and draft, and the same fit is not news the second time (2026-11-23:
@@ -142,6 +144,7 @@ const WIDEN_DEFAULTS = {
 function widenCue(eff, treatments) {
   // A hand fix hides exactly what the parent marked: never padded (owner, 2026-11-30, as for hand
   // parts: "what you mark is what is hidden"; the pads had put a 0.4 s floor under a mute's span).
+  // A hand-added part (`hand`) is hand-fixed from the start: never padded either (ruling 2).
   if (eff.handFixed) { eff.coreIn = eff.in; eff.coreOut = eff.out; return eff; }
   const base = WIDEN_DEFAULTS[eff.effect];
   if (!base) return eff;
@@ -246,6 +249,8 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
   const base = [
     ...(edl?.cues || []).map((cue) => ({ cue, synced: true })),
     ...(override?.addCues || []).map((cue) => ({ cue, synced: false })),
+    // A hand part being drafted in Admin review (not saved yet) plays as it will once saved.
+    ...(Array.isArray(drafts?.$add) ? drafts.$add : []).map((cue) => ({ cue, synced: false })),
   ];
 
   const out = [];
@@ -284,6 +289,11 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
     // The parent chose this part's effect (a ruling, not the household settings): longHide.js never
     // turns a ruled whole-frame blur into a hidden picture (owner, 2026-11-30).
     if (ov.effect) eff.ruled = true;
+    // A hand-added part (household source, ops:docs/superpowers/specs/2026-11-30-content-filter-hand-
+    // added-parts-design.md): its span and handling are the parent's, so it is hand-fixed (never
+    // padded), ruled (never turned into a hidden picture) and never re-read as a line (R4 below).
+    const handPart = !synced && cue.source === HAND_SOURCE;
+    if (handPart) { eff.hand = true; eff.ruled = true; }
     let measured = ov;
     const coarseEdges = (cue.refine?.edges ?? ov.refine?.edges) === 'coarse';
     const handNudge = synced && refinedEdl && Number.isFinite(ov.startMs) && Number.isFinite(ov.endMs);
@@ -335,6 +345,7 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
       // optional per-cue manual nudge (ms), applied after the global sync
       if (typeof ov.nudgeMs === 'number') { eff.in += ov.nudgeMs / 1000; eff.out += ov.nudgeMs / 1000; }
     }
+    if (handPart) eff.handFixed = true;
     // The effect must fit the cue's channel (said/shown/heard). R2: a shown cue with a usable
     // region track (one sighting at least) gets the regional blur whether it asked for blur or
     // full-blur — a full-blur keeps its radius (`heavy`); an untracked one gets full-blur.
@@ -378,7 +389,7 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
     // LINE_MAX_SEC it is muted (never a tone); longer, the scene is skipped behind a card.
     // A word label does not save a cue whose OWN tag span is longer than LINE_MAX_SEC: that is an
     // exchange. The span is the tag's (tagIn/tagOut), else the pre-widening cue span - never a safe window.
-    const audioSaid = modality === 'said' && (cue.type || kind) && AUDIO_EFFECTS.has(eff.effect);
+    const audioSaid = !handPart && modality === 'said' && (cue.type || kind) && AUDIO_EFFECTS.has(eff.effect);
     const lineSpan = cue.tagIn != null && cue.tagOut != null ? cue.tagOut - cue.tagIn : eff.out - eff.in;
     const isWord = !!(cue.label && isWordLabel(cue.label));
     const wordAsExchange = audioSaid && isWord && lineSpan > LINE_MAX_SEC;
@@ -505,9 +516,15 @@ function stacked(a, b) {
  * are never touched. Mutates `out`.
  */
 function resolvePictureStacking(out) {
-  const picture = out.filter((c) => PICTURE.has(c.effect));
-  if (picture.length < 2) return;
+  // A hand-added part (`hand`) is the parent's own span: it is never merged into, or trimmed by,
+  // another piece (ruling 2, 2026-11-30: what you mark is what is hidden). A piece from a cue list is
+  // trimmed around a hand piece of the same area or a stronger one; under a stronger cue-list piece a
+  // hand piece is simply drawn beneath it.
+  const hands = out.filter((c) => PICTURE.has(c.effect) && c.hand);
+  const picture = out.filter((c) => PICTURE.has(c.effect) && !c.hand);
+  if (picture.length + hands.length < 2 || !picture.length) return;
   const rest = out.filter((c) => !PICTURE.has(c.effect));
+  const handCovers = (h, c) => timeOverlap(h, c) && (sameArea(h, c) || (stacked(h, c) && comparePicture(h, c) > 0));
   // 1. same effect, same area: union.
   const merged = [];
   const open = [];
@@ -523,7 +540,7 @@ function resolvePictureStacking(out) {
   // 2. weaker trimmed to outside every stronger piece it is stacked under.
   const kept = [];
   for (const c of merged) {
-    const over = merged.filter((s) => s !== c && stacked(s, c) && comparePicture(s, c) > 0);
+    const over = [...merged.filter((s) => s !== c && stacked(s, c) && comparePicture(s, c) > 0), ...hands.filter((h) => handCovers(h, c))];
     if (!over.length) { kept.push(c); continue; }
     const parts = outsideSpans(c, over);
     if (!parts.length) {
@@ -533,7 +550,7 @@ function resolvePictureStacking(out) {
     logger().sampled('content-filter.picture.stack.trimmed', { id: c.id, effect: c.effect, under: over.map((s) => s.id), parts: parts.length }, { maxPerMinute: 20, aggregate: true, level: 'debug' });
     kept.push(...parts.map((r, k) => ({ ...c, id: parts.length > 1 || r.in !== c.in || r.out !== c.out ? `${c.id}#s${k}` : c.id, in: r.in, out: r.out, ...(c.firstPiece !== undefined ? { firstPiece: c.firstPiece && k === 0 } : {}) })));
   }
-  out.splice(0, out.length, ...rest, ...kept);
+  out.splice(0, out.length, ...rest, ...kept, ...hands);
 }
 
 /**
@@ -549,6 +566,8 @@ export function pictureOverlaps(cues) {
   for (let i = 0; i < pieces.length; i++) {
     for (let j = i + 1; j < pieces.length; j++) {
       if (!stacked(pieces[i], pieces[j])) continue;
+      // A hand part under a stronger cue-list piece, or over another hand part, is the parent's choice.
+      if (pieces[i].hand || pieces[j].hand) continue;
       parent[find(i)] = find(j); linked.add(i); linked.add(j);
     }
   }

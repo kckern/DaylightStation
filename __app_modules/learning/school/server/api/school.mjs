@@ -121,6 +121,11 @@ export function createSchoolRouter({
   recordEnrichment = null,
   // Express middleware mounted first: human use of the Portal reports presence.
   presenceMiddleware = null,
+  // Express middleware mounted before everything else: a successful write
+  // drops the day-read index's answers it could have changed
+  // (`dayReadWriteObserver.mjs`). It must see the requests of the routers
+  // mounted onto this one later (`/lifecycle`, `/self-service`, ...) too.
+  writeObserver = null,
   logger = console,
 }) {
   // School error CLASSES arrive via the factory. A router may not import
@@ -132,6 +137,7 @@ export function createSchoolRouter({
   const { GuestForbiddenError, SessionGoneError } = schoolErrors;
   const { ValidationError, EntityNotFoundError, DomainInvariantError } = coreErrors;
   const router = express.Router();
+  if (writeObserver) router.use(writeObserver);
   if (authorizeKioskAction) router.use(asyncHandler(async (req,_res,next)=>{await authorizeKioskAction(req);next();}));
   if(authorizeKioskAction)router.param('sessionId',(req,_res,next,sessionId)=>{
     Promise.resolve().then(async()=>{

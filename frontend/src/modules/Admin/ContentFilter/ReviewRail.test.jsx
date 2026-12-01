@@ -10,7 +10,8 @@ const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), samp
 let payload;
 vi.mock('../../../lib/logging/Logger.js', () => ({ default: () => log }));
 vi.mock('../../../lib/hooks/useApiResource.js', () => ({ useApiResource: () => ({ data: payload, loading: false, error: null, reload: () => {}, refresh: async () => {} }), invalidateApiResources: vi.fn() }));
-vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); return {}; } }));
+// The review clips (useReviewClips: GET clips, POST clips/want) are not writes these tests are about.
+vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { if (!/\/clips(\/|$|\?)/.test(path)) calls.push({ path, body, method }); return {}; } }));
 vi.mock('../../../../../__app_modules/media/media/browser/playback.mjs', () => ({ default: () => <div /> }));
 const { railStages, defaultStage } = await import('./railStages.js');
 const { ReviewRail } = await import('./ReviewRail.jsx');

@@ -286,7 +286,10 @@ the cache.
 | `YamlWorkSessionDatastore` (`records/sessions/`) | A learner's listing has no index (the learner is inside each file), so every `listForLearner` / `listOpenForLearner` read and reduced **every** session in the household. Now a listing is one stat per file plus the cached reduced row. |
 | `YamlCurriculumDatastore` (`content/school/`) | `CurriculumAccess` rebuilds its snapshot every 15 s; each rebuild parsed all ~430 curriculum files twice (one pass synchronous). Edits are still seen on the next rebuild. |
 | `YamlReviewQueue` (`runtime/review/`) | `listPending` (teacher day) read every live queue file synchronously on each call. |
-| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. |
+| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. Pruning entries for deleted files walks only that user's cached files (it walked every user's on each listing). |
+| `YamlLexiconRepository` (card-ladder word lexicons, media mount) | Every card-ladder deck read expands its lexicon, several times per agenda projection, and each expansion re-parsed and re-validated the whole word list (about 11% of a board refresh). The validated lexicon is kept; callers get copies. |
+| `YamlLearningContentRepository` (decks, banks, documents, actions) | A lookup by id parses every file on its shelf to find the id. Each file's parse is kept; matches are still handed out as copies. |
+| `YamlTokenRegistry` (`runtime/tokens/`, walk only) | `liveAccessCodes` walks every token record on each agenda build and preview (several hundred files). The walk keeps each record's parse; `get()` still reads the file. |
 
 Measured 2026-11-30 against a copy of the household's own files (warm reads):
 a learner's session listing went from 0.5 to 1.8 s down to about 20 ms, the
@@ -306,6 +309,59 @@ computation that was already running when the read arrived. New completion
 evidence for the learner (the term grid's `invalidate`, driven by
 `onCompletionInputChanged` and calendar edits) stops a later read from joining
 one that started before the evidence landed.
+
+#### The day-read index (status board and teacher console)
+
+`SchoolDayReadIndex` keeps the per-learner day answers the Portal status board
+and the teacher console read, until new evidence for that learner arrives:
+
+| Read | What is kept | Key |
+|------|--------------|-----|
+| `GET /teacher/day` (v2) | Each learner's evidence row: sessions, scans processed today, holds (`attention`), reflections, score totals, pending-review count and the day verdict (`dayCompletion`). The three activity reads (`readingActivity`, `pianoActivity`, `fitnessActivity`) stay live: game minutes and workouts announce nothing. | study day, and whether it was named (read as of that day) or live |
+| `GET /lifecycle/learners/:id/agenda/preview?format=json` | The dry-run agenda as data (`previewData`: sections, day off, plan entries and errors, makeup) | study day (a dayless read is kept under the live study day), named or live |
+| `GET /lifecycle/learners/:id/agenda/preview` (PNG) and the dry-run `GET .../agenda` | The rendered PNG bytes and filename (`previewPng`), never the document (it holds loaded images) | as above, plus the economy line and the printed name |
+
+**What drops an answer.** Everything is driven by the learner's evidence:
+
+- every School fact on the bus, through `onDayReadInputChanged`
+  (`EventBusSchoolRealtimeAdapter`): the board's own `school` refresh events
+  (all name their learner; a `record-changed` naming nobody drops everyone),
+  `omr` `scan-*` outcomes, the `school.day-complete` gate turning, and every
+  completion input (session outcomes, card-ladder and sentence-ladder days,
+  piano lessons and challenges, assignment changes, fitness school attempts).
+  `economy.coins-changed` drops only answers keyed with the economy line. The
+  bus runs internal subscribers before the WebSocket broadcast, so a board that
+  re-reads on an event always finds that learner's answers already gone;
+- every successful non-GET request through the School router
+  (`api/dayReadWriteObserver.mjs`), once the response finishes: the learner its
+  path names (`/learners/:learnerId/...`), or everyone. Teacher writes that
+  announce nothing (a note, an attestation, a reassignment) are covered this
+  way. Story playback heartbeats (`/reading/progress`, `/reading/playing`,
+  `/reading/session/ack`) are skipped; the read they lead to announces itself;
+- age: 30 minutes, the backstop for what nothing announces (a file edited on
+  disk by another process, an episode added to a Plex course).
+
+**Warm after a start.** A minute after boot, `WarmSchoolDayReads` reads each
+learner's teacher day, JSON preview (the live study day, as the board names
+it) and PNG preview once, one read at a time with an event-loop turn between
+reads, so the first board refresh after a deploy reads kept answers instead of
+every learner's cold projection at once (5-9 s on 2026-11-30). A failed read is
+logged (`school.day-read.warm-failed`) and skipped; the run ends with
+`school.day-read.warmed`. `DAYLIGHT_SCHOOL_WARM_READS=off` turns it off.
+
+A computation that was running when its learner's evidence arrived reaches the
+readers that joined it but is never kept. Failures are not kept. Readers get
+copies. The index serves display reads only: the day-complete and piano lesson
+gates, the printed agenda, scans and the term grid compute their own answers,
+so no credit or gate answer can come from it.
+
+Measured 2026-11-30 on a copy of the household's files (all four learners,
+every launcher wired, Plex structure served from memory): a learner's teacher
+day went from 30-160 ms to 6-26 ms and an agenda preview from 110-470 ms to
+1-11 ms once kept; a board refresh (4 learners x both reads, run together)
+from 0.8-1.0 s to about 90 ms. A board re-read after one learner's event recomputes that
+learner only. The answers were identical, field for field, cold, kept and
+recomputed, for the live day and five named days.
 
 Quiz and flashcard tallies are **never merged**: one is server-graded evidence,
 the other a self-report.

@@ -95,6 +95,13 @@ describe('pruneProxies (review 2026-11-12: the copies grew without bound)', () =
     expect(removed.sort()).toEqual(['1-1-480p.mkv', '2-2-480p.mkv']);
     expect(readdirSync(d).sort()).toEqual(['3-3-480p.mkv', '4-4-480p.mkv', '5-5-480p.mkv.99.partial', '6-6-480p.mkv.lock']);
   });
+  it('removes a crashed build\'s partial (its builder gone, untouched for an hour), never a live one', () => {
+    const d = mkdtempSync(path.join(os.tmpdir(), 'cf-prune-'));
+    const mk = (name, ageS) => { const f = path.join(d, name); writeFileSync(f, Buffer.alloc(10)); const t = new Date(Date.now() - ageS * 1000); utimesSync(f, t, t); };
+    mk('1-1-480p.mkv.111.partial', 7200); mk('2-2-480p.mkv.222.partial', 7200); mk('3-3-480p.mkv.111.partial', 60);
+    pruneProxies({ dir: d, maxBytes: 1e9, alive: (pid) => pid === 222 });
+    expect(readdirSync(d).sort()).toEqual(['2-2-480p.mkv.222.partial', '3-3-480p.mkv.111.partial']);
+  });
 });
 
 

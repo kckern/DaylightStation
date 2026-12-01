@@ -14,6 +14,7 @@ export async function createFilterJobs({ householdDir, dataDir, mediaDir, logger
   const { ChildProcessContentFilterCli } = await import('../adapters/content-filter/ChildProcessContentFilterCli.mjs');
   const { ContentFilterJobs } = await import('../application/content-filter/jobs/ContentFilterJobs.mjs');
   const { filterDigest } = await import('../domain/content-filter/filterDigest.mjs');
+  const { mergeRunOverride } = await import('../domain/content-filter/runOverride.mjs');
   const contentFilterRepository = new FilesystemContentFilterRepository({ householdDir, mediaDir });
   const refinedFor = async (rk) => {
     const edl = await contentFilterRepository.getEdl(rk);
@@ -29,12 +30,12 @@ export async function createFilterJobs({ householdDir, dataDir, mediaDir, logger
       if (!rough) throw new Error('This film has no cue list to keep a refined EDL for');
       await contentFilterRepository.saveRefinedEdl(rough, refined);
     }
-    // The worker's override is the one it was handed at claim time; review marks recorded while it
-    // ran (plain verdicts are allowed then) live only in the current file, so they are kept.
+    // The worker's override is the one it was handed at claim time; review marks, hand-added parts
+    // with their rulings and a household sign-off made while it ran live only in the current file,
+    // so they are kept (mergeRunOverride).
     if (override) {
       const current = await contentFilterRepository.getOverride(rk);
-      const { review: _stale, ...rest } = override;
-      await contentFilterRepository.saveOverride(rk, current?.review ? { ...rest, review: current.review } : rest);
+      await contentFilterRepository.saveOverride(rk, mergeRunOverride(override, current));
     }
     if (refineReview) await contentFilterRepository.saveRefineReview(rk, refineReview);
     for (const [part, words] of Object.entries(transcripts || {})) await contentFilterRepository.saveTranscriptFile(rk, part, words);

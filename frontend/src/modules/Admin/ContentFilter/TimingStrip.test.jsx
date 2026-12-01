@@ -7,7 +7,8 @@ import { MantineProvider } from '@mantine/core';
 const calls = [];
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); return {}; } }));
 const { previewStore } = await import('../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs');
-const { TimingStrip, fineTimecode, spanText, windowFor, zoomWindow, panWindow } = await import('./TimingStrip.jsx');
+const { TimingStrip, fineTimecode, spanText, windowFor, zoomWindow, panWindow, fitWindow, wheelFactor } = await import('./TimingStrip.jsx');
+const { stripView } = await import('./stripView.js');
 const { RowEditor } = await import('./RowEditor.jsx');
 const { useReviewKeys } = await import('./useReviewKeys.js');
 
@@ -312,29 +313,36 @@ describe('wheel zoom (owner, 2026-11-30: scroll wheel zooms the cue timeline)', 
     expect(panWindow([94, 110], -100)).toEqual([0, 16]);
   });
   it('the wheel over the strip zooms in around the pointer and keeps the page from scrolling', () => {
+    vi.useFakeTimers();
     show({ initial: [100, 104] }); // window 94–110 over a 400 px track at x 100
     const trackEl = document.querySelector('.cf-strip__track');
     const ev = new WheelEvent('wheel', { deltaY: -100, clientX: 300, bubbles: true, cancelable: true }); // pointer at 102 s
     act(() => { trackEl.dispatchEvent(ev); });
     expect(ev.defaultPrevented).toBe(true);
-    // 16 s / 1.25 = 12.8 s around 102: the start handle (100 s) moves right on the track
-    expect(parseFloat(start().style.left)).toBeCloseTo(((100 - 95.6) / 12.8) * 100, 6);
+    act(() => { vi.advanceTimersByTime(20); }); // applied on the next frame
+    // d3-zoom: 2 ** (100 * 0.002) zooms in by 1.149: 16 s → 13.93 s around 102
+    const w = 16 * 2 ** -0.2;
+    expect(parseFloat(start().style.left)).toBeCloseTo(((100 - (102 - w / 2)) / w) * 100, 1);
   });
   it('a save keeps the zoom when the saved span is still on screen', () => {
+    vi.useFakeTimers();
     const { rerender } = render(<TimingStrip span={[100, 104]} saved={[100, 104]} />);
     const trackEl = document.querySelector('.cf-strip__track');
     act(() => { trackEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 300, bubbles: true, cancelable: true })); });
+    act(() => { vi.advanceTimersByTime(20); });
     const zoomed = start().style.left;
     rerender(<TimingStrip span={[100.2, 104]} saved={[100.2, 104]} />);
     expect(start().style.left).not.toBe(zoomed); // the handle moved within the same window …
-    expect(parseFloat(start().style.left)).toBeCloseTo(((100.2 - 95.6) / 12.8) * 100, 3); // … not a re-framed one
+    const w = 16 * 2 ** -0.2;
+    expect(parseFloat(start().style.left)).toBeCloseTo(((100.2 - (102 - w / 2)) / w) * 100, 1); // … not a re-framed one
   });
 });
 
 describe('panning and following the film (owner, 2026-11-30)', () => {
-  const wheel = (init) => { const el = document.querySelector('.cf-strip__track'); const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 300, ...init }); act(() => { el.dispatchEvent(ev); }); return ev; };
+  const wheel = (init) => { const el = document.querySelector('.cf-strip__track'); const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 300, ...init }); act(() => { el.dispatchEvent(ev); }); act(() => { vi.advanceTimersByTime(20); }); return ev; };
   const left = () => parseFloat(start().style.left);
   it('Shift + wheel pans, whether the browser sends deltaY (Firefox) or turns it into deltaX (Chrome)', () => {
+    vi.useFakeTimers();
     show({ initial: [100, 104] }); // window 94–110 over 400 px
     const before = left();
     wheel({ shiftKey: true, deltaX: 100, deltaY: 0 }); // Chrome: 100 px of a 400 px track = 4 s right
@@ -408,6 +416,7 @@ describe('a manual pan beats following the playhead (owner, 2026-11-30)', () => 
     show({ initial: [100, 104] }); // window 94–110
     const trk = document.querySelector('.cf-strip__track');
     act(() => { trk.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, shiftKey: true, deltaY: -200, clientX: 300 })); }); // pan 8 s left: 86–102
+    act(() => { vi.advanceTimersByTime(20); }); // the pan lands on the next frame
     const left = () => parseFloat(start().style.left);
     const panned = left();
     for (const x of [100.5, 101, 101.5, 102, 102.5, 103, 103.5]) { t = x; act(() => { vi.advanceTimersByTime(260); }); } // plays past 102
@@ -420,3 +429,126 @@ describe('a manual pan beats following the playhead (owner, 2026-11-30)', () => 
   });
 });
 
+
+// The gesture table (owner, 2026-11-30, confirmed): ruler click seeks and drag pans; empty track
+// drag selects a range and zooms to it; a neighbour's band takes focus; the wheel zooms d3-style.
+describe('strip gestures (owner, 2026-11-30)', () => {
+  // Window 94–110 s over 400 px from x = 100: 25 px a second. The part is 100–104 s (x 250–350).
+  const trk = () => document.querySelector('.cf-strip__track');
+  const ruler = () => document.querySelector('.cf-strip__ruler');
+  const left = () => parseFloat(start().style.left);
+  const frame = () => act(() => { vi.advanceTimersByTime(20); });
+  const wheelAt = (init) => act(() => { trk().dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 300, ...init })); });
+  const press = (el, x0, x1 = x0) => {
+    fireEvent.pointerDown(el, { clientX: x0, button: 0, pointerId: 1 });
+    if (x1 !== x0) fireEvent.pointerMove(el, { clientX: x1, pointerId: 1 });
+    fireEvent.pointerUp(el, { clientX: x1, pointerId: 1 });
+    fireEvent.click(el, { clientX: x1 });
+  };
+  afterEach(() => { act(() => stripView.set(null)); });
+
+  it('the wheel factor is d3-zoom\'s: 2 ** (dy * 0.002), lines × 16, pages × the track width, Ctrl × 10', () => {
+    expect(wheelFactor({ deltaY: -100 }, 400)).toBeCloseTo(2 ** -0.2, 9);
+    expect(wheelFactor({ deltaY: 3, deltaMode: 1 }, 400)).toBeCloseTo(2 ** (48 * 0.002), 9);
+    expect(wheelFactor({ deltaY: 1, deltaMode: 2 }, 400)).toBeCloseTo(2 ** (400 * 0.002), 9);
+    expect(wheelFactor({ deltaY: -10, ctrlKey: true }, 400)).toBeCloseTo(2 ** -0.2, 9);
+    expect(1 / wheelFactor({ deltaY: -100 }, 400)).toBeLessThan(1.25); // gentler than the old notch
+  });
+  it('wheel deltas within one frame add up and apply once, on the frame', () => {
+    vi.useFakeTimers();
+    show({ initial: [100, 104] });
+    const before = left();
+    wheelAt({ deltaY: -50 }); wheelAt({ deltaY: -50 });
+    expect(left()).toBe(before); // nothing until the frame
+    frame();
+    const w = 16 * 2 ** -0.2; // the same as one -100 step
+    expect(left()).toBeCloseTo(((100 - (102 - w / 2)) / w) * 100, 1);
+  });
+  it('the ruler is grabbable; a click on it seeks', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    show({ initial: [100, 104] });
+    expect(ruler()).toBeTruthy();
+    press(ruler(), 200);
+    expect(seek).toHaveBeenCalledWith(98);
+  });
+  it('dragging the ruler pans the window, never seeks, and holds against the playhead follow', () => {
+    vi.useFakeTimers();
+    let t = 100; vi.spyOn(previewStore, 'currentTime').mockImplementation(() => t);
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    show({ initial: [100, 104] });
+    press(ruler(), 150, 450); // 300 px right = the window 12 s earlier: 82–98
+    expect(left()).toBeCloseTo(((100 - 82) / 16) * 100, 3);
+    expect(seek).not.toHaveBeenCalled();
+    for (const x of [100.2, 100.4, 100.6]) { t = x; act(() => { vi.advanceTimersByTime(260); }); } // playing, outside the window
+    expect(left()).toBeCloseTo(((100 - 82) / 16) * 100, 3); // the manual pan holds
+  });
+  it('double-click on the ruler fits the part in hand again', () => {
+    show({ initial: [100, 104] });
+    press(ruler(), 150, 450);
+    fireEvent.doubleClick(ruler(), { clientX: 300 });
+    expect(stripView.get()).toEqual(windowFor([100, 104]));
+  });
+  it('dragging on empty track draws a range, and letting go zooms the strip to it without seeking', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    show({ initial: [100, 104] });
+    fireEvent.pointerDown(trk(), { clientX: 125, button: 0, pointerId: 1 }); // 95 s
+    fireEvent.pointerMove(trk(), { clientX: 225, pointerId: 1 }); // 99 s
+    const band = document.querySelector('.cf-strip__range');
+    expect(band).toBeTruthy();
+    expect(parseFloat(band.style.left)).toBeCloseTo(6.25, 3);
+    fireEvent.pointerUp(trk(), { clientX: 225, pointerId: 1 });
+    fireEvent.click(trk(), { clientX: 225 });
+    expect(stripView.get()).toEqual([95, 99]);
+    expect(document.querySelector('.cf-strip__range')).toBeNull();
+    expect(seek).not.toHaveBeenCalled();
+    expect(shown()).toBe('1:40.00–1:44.00, 4 s'); // the part is untouched
+  });
+  it('a press on empty track that moves under 4 px is a click: it seeks', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    show({ initial: [100, 104] });
+    press(trk(), 125, 127);
+    expect(seek).toHaveBeenCalledWith(95.08);
+    expect(stripView.get()).toEqual([94, 110]);
+  });
+  it('a press on a neighbour\'s band makes it the part in hand; the playhead stays', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    const onPick = vi.fn();
+    const other = { id: 'cue:n', label: 'heck' };
+    render(<TimingStrip span={[100, 101]} saved={[100, 101]} row={{ id: 'cue:own', label: 'darn' }} onPick={onPick}
+      neighbours={[{ id: 'cue:n', span: [102, 103], saved: [102, 103], editable: true, family: 'audio', label: 'heck', row: other }]} />);
+    // Window 94–107 over 400 px: 30.77 px a second; the neighbour's band is x 346–377.
+    press(trk(), 362, 380);
+    expect(onPick).toHaveBeenCalledWith(other);
+    expect(seek).not.toHaveBeenCalled();
+    expect(screen.getByRole('slider', { name: 'heck: Start' }).getAttribute('aria-valuenow')).toBe('102'); // not moved
+  });
+  it('a press on the part in hand\'s band still moves it (unchanged)', () => {
+    show({ initial: [100, 104] });
+    press(trk(), 300, 340);
+    expect(shown()).toBe('1:41.60–1:45.60, 4 s');
+  });
+  it('a window requested from the lanes is the one the strip shows', () => {
+    show({ initial: [100, 104] });
+    act(() => stripView.request([200, 230]));
+    expect(stripView.get()).toEqual([200, 230]);
+  });
+  it('a requested range keeps within 1 s to 10 min and never starts before 0', () => {
+    expect(fitWindow([5, 5.2])).toEqual([4.6, 5.6]);
+    expect(fitWindow([0, 1800])).toEqual([600, 1200]);
+    expect(fitWindow([-3, 4])).toEqual([0, 7]);
+    expect(fitWindow([9, 2])).toEqual([2, 9]);
+  });
+});
+
+describe('the strip in the part card picks a neighbour', () => {
+  it('passes a neighbour press to the page as a pick that keeps the playhead', () => {
+    const word = { id: 'cue:w1', peekId: 'w1', members: ['w1'], kind: 'words', group: 'profanity', label: 'damn', modality: 'said', in: 100, out: 101, effect: 'mute', card: null, handFixed: false, unsure: [], reviewed: null, timing: 'refined' };
+    const next = { ...word, id: 'cue:w2', peekId: 'w2', members: ['w2'], label: 'heck', in: 102, out: 103 };
+    const onPickPart = vi.fn();
+    render(<MantineProvider><RowEditor ratingKey="77" row={word} neighbours={[word, next]} onPickPart={onPickPart} /></MantineProvider>);
+    const trk = document.querySelector('.cf-strip__track');
+    fireEvent.pointerDown(trk, { clientX: 362, button: 0, pointerId: 1 });
+    fireEvent.pointerUp(trk, { clientX: 362, pointerId: 1 });
+    expect(onPickPart).toHaveBeenCalledWith(next);
+  });
+});

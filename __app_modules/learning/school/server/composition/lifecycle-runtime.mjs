@@ -485,11 +485,39 @@ try {
         timezone: configService.getTimezone?.() || null,
         planProjection: dependencies.schoolLifecycle.planProjection ?? null,
         getLearnerDayCompletion: dependencies.schoolLifecycle.getLearnerDayCompletion ?? null,
+        // Each learner's evidence row is kept until new evidence arrives.
+        dayReadIndex: dependencies.schoolLifecycle.dayReadIndex ?? null,
         logger: rootLogger.child({ module: 'school-teacher-today' })
       });
     } catch (err) {
       schoolLifecycleLogger.error('school.report-card.wiring-failed', { error: err.message });
     }
+  }
+
+  // Warm the status board's answers once after a start (WarmSchoolDayReads):
+  // each learner's teacher day and agenda preview (data and PNG), one read at
+  // a time, a minute after boot, so the first board refresh after a deploy
+  // reads kept answers instead of four cold projections at once. Off with
+  // DAYLIGHT_SCHOOL_WARM_READS=off; the timer never holds the process open.
+  const agendaResource = dependencies.schoolLifecycle?.agendaResource ?? null;
+  if (dependencies.schoolLifecycle?.dayReadIndex && (getTeacherToday || agendaResource)
+    && process.env.DAYLIGHT_SCHOOL_WARM_READS !== 'off') {
+    const { WarmSchoolDayReads } = await import("../application/usecases/WarmSchoolDayReads.mjs");
+    const liveDay = () => agendaResource?.liveStudyDay?.() ?? null;
+    const warm = new WarmSchoolDayReads({
+      listLearners: () => schoolLearnerDirectory.listLearners(),
+      reads: [
+        getTeacherToday && { name: 'teacher-day', read: (learnerId) => getTeacherToday.execute({ version: 'v2', learnerId }) },
+        agendaResource?.previewData && { name: 'agenda-preview', read: (learnerId) => agendaResource.previewData({
+          learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: liveDay(), economy: false,
+        }) },
+        agendaResource?.previewPng && agendaResource.canRender() && { name: 'agenda-png', read: (learnerId) => agendaResource.previewPng({
+          learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: null, economy: true,
+        }) },
+      ].filter(Boolean),
+      logger: schoolLifecycleLogger,
+    });
+    setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
   }
 
   // Printable report card (Task 7, spec R5b adequacy MUST 2) — a bespoke
@@ -755,7 +783,14 @@ try {
       logger: rootLogger.child({ module: 'school-presence' }),
     })
     : null;
+  const dayReadIndex = dependencies.schoolLifecycle?.dayReadIndex ?? null;
+  let dayReadWriteObserver = null;
+  if (dayReadIndex) {
+    const { createDayReadWriteObserver } = await import("../api/dayReadWriteObserver.mjs");
+    dayReadWriteObserver = createDayReadWriteObserver({ index: dayReadIndex });
+  }
   v1Routers.school = createSchoolRouter(createSchoolApiServices({
+    writeObserver: dayReadWriteObserver,
     resolveSupervisionLearner:async req=>{
       const sessionId=req.params.sessionId,quizLearner=schoolService.sessionLearner?.(sessionId);if(quizLearner)return quizLearner;
       const events=await dependencies.schoolLifecycle.stores?.sessions?.readEvents?.(sessionId);

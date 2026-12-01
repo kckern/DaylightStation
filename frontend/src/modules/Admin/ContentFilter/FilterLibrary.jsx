@@ -8,6 +8,7 @@ import { LoadingState, ErrorState, EmptyState, SectionCard, createAppLogger, use
 import { STAGE_LABELS } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { cardStep } from './railStages.js';
 import { elapsedText, runPhases } from './runProgress.js';
+import { StartFilter } from './StartFilter.jsx';
 import './ContentFilterAdmin.scss';
 
 /**
@@ -146,6 +147,7 @@ export function FilterLibrary() {
             data={Object.entries(STAGE_LABELS).map(([value, label]) => ({ value, label }))} />
           {hasResult && Array.isArray(data?.films) && !deferred ? <Text size="xs" c="dimmed">{shown.length} of {films.length} films</Text> : null}
         </Group>
+        <StartFilter />
         {loading && !hasResult ? <LoadingState label="content filter library" rows={6} data-testid="content-filter-library-loading" /> : null}
         {readBusy && hasResult && !films.length ? <LoadingState label="content filter library" rows={2} /> : null}
         {readError ? <ErrorState error={readError} onRetry={retry} label="Content filter library" /> : null}

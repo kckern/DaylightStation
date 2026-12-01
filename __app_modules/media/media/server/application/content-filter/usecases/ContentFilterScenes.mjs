@@ -9,7 +9,7 @@
  */
 import { trustedAxes, sceneEffect } from '../../../../../../../shared/contracts/content-filter/sceneEffect.mjs';
 import { mergeProfilePatch, applySettingsToProfile, settingsFromProfile, profilePatchFromSettings, mergeSettings, clampBleepLevel, LEVELS, LANGUAGE_VALUES, LANGUAGE_GROUPS } from '../../../../../../../shared/contracts/content-filter/filterSettings.mjs';
-import { mapTime } from '../../../../../../../shared/contracts/content-filter/syncMap.mjs';
+import { mapTime, unmapTime } from '../../../../../../../shared/contracts/content-filter/syncMap.mjs';
 import { createTitleQueue } from '../titleQueue.mjs';
 
 export const CARD_MAX_CHARS = 90;
@@ -256,13 +256,24 @@ export class ContentFilterScenes {
     if (!this.#ai) throw new Error('No AI gateway configured for title cards');
     return this.#serial(args.ratingKey, async () => {
       const { ratingKey, cueId, profileName = 'family' } = args;
-      const t = await this.#load(ratingKey, profileName);
-      const cue = t?.refined.cues?.find((c) => c.id === cueId);
-      if (!cue) return null;
+      let t = await this.#load(ratingKey, profileName);
+      let cue = t?.refined.cues?.find((c) => c.id === cueId);
+      // A part added by hand (override.addCues, this copy's clock; a film started from scratch has no refined list).
+      let hand = null;
+      if (!cue) {
+        const raw = t?.raw ?? await this.#repo.getEdl(ratingKey);
+        const override = t?.override ?? (await this.#repo.getOverride(ratingKey)) ?? {};
+        hand = (override.addCues || []).find((c) => c.id === cueId && c.source === 'household') || null;
+        if (!hand || !raw) return null;
+        t = t ?? { raw, refined: raw, override, profile: null };
+        cue = hand;
+      }
       this.#logger.info?.('content-filter.cue-card.requested', { ratingKey, cue: cueId });
       try {
         const lines = await this.#lineReader(ratingKey, t);
-        const from = cue.tagIn ?? cue.in; const to = cue.tagOut ?? cue.out ?? from;
+        // The line reader reads the source's clock: a hand part's local times go back through the sync.
+        const back = (v) => (hand && t.override.sync ? (unmapTime(v, t.override.sync) ?? v) : v);
+        const from = back(cue.tagIn ?? cue.in); const to = back(cue.tagOut ?? cue.out ?? cue.in);
         const clean = cleanCard(await this.#ask(ContentFilterScenes.#prompt(t, lines, [cue.label], from, to)));
         if (!clean) throw new Error('the model returned an unusable card');
         const cardDraft = { text: clean, at: this.#clock().toISOString().slice(0, 10) };
@@ -293,8 +304,10 @@ export class ContentFilterScenes {
       const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
       // A film with no refined EDL yet (not refined, or a source with none) plays its rough cues,
       // and the player applies cueOverrides to those by id, so rule them there.
-      if (!(refined || raw)?.cues?.some((c) => c.id === cueId)) return null;
+      // A part added by hand (override.addCues) is ruled the same way: the player applies cueOverrides to it by id.
       const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
+      const known = (refined || raw)?.cues?.some((c) => c.id === cueId) || (override.addCues || []).some((c) => c.id === cueId);
+      if (!known) return null;
       const all = { ...(override.cueOverrides || {}) };
       const next = { ...(all[cueId] || {}) };
       if (effect !== undefined) {

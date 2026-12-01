@@ -10,17 +10,29 @@
  * live in different subtrees with no shared props path.
  */
 let paused = false;
+// A review clip covers the stream (Admin review, useClipStage): the stream is paused or still
+// loading underneath on purpose, which is not a stall either.
+let covering = false;
 const listeners = new Set();
+const notify = () => listeners.forEach((cb) => { try { cb(); } catch (_) { /* ignore */ } });
 
 export function setSkipCardPaused(next) {
   const v = !!next;
   if (v === paused) return;
   paused = v;
-  listeners.forEach((cb) => { try { cb(); } catch (_) { /* ignore */ } });
+  notify();
 }
 
+export function setClipCovering(next) {
+  const v = !!next;
+  if (v === covering) return;
+  covering = v;
+  notify();
+}
+
+/** Loading suppression: a skip-card's pause, or a review clip over the stream. */
 export function isSkipCardPaused() {
-  return paused;
+  return paused || covering;
 }
 
 /** Subscribe to changes (for useSyncExternalStore). Returns an unsubscribe fn. */

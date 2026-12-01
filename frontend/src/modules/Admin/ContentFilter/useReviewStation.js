@@ -70,7 +70,8 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   const notMatched = data?.match === 'unmatched';
   const job = data?.job || null;
   const running = Boolean(job && (job.status === 'queued' || job.status === 'running'));
-  const refineTargets = useMemo(() => (rows || []).filter((r) => !plays(r) && !isSceneRow(r)), [rows]);
+  // A part added by hand keeps its timing: never a refine target (owner ruling 2, 2026-11-30).
+  const refineTargets = useMemo(() => (rows || []).filter((r) => !plays(r) && !isSceneRow(r) && !r.hand), [rows]);
   // Rough parts refine has already tried (it left a refine-* reason: not found, coarse edges, …) stay
   // rough when refined again; they are checked by eye, and never hold back Refine all or approval
   // (review 2026-11-22: Sonic's picture parts kept coarse edges, so "Refine all 5" looped).
@@ -404,8 +405,11 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   const rework = () => {
     if (!flagged.length) { setMessage('Nothing is flagged for redo.'); return; }
     if (runBusy) { setMessage('A run is already open for this film.'); return; }
+    // Parts added by hand are fixed in their own card: never sent to the pipeline.
+    if (flagged.every((r) => r.hand)) { setMessage('A part you added is fixed in its own card (its timing, Details or effect), not sent back.'); return; }
     guarded('rework', async () => {
-      const cues = [...new Set(flagged.flatMap((r) => (isSceneRow(r) ? [] : (r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : [])))))];
+      // A hand part flagged redo is fixed in its own card: never sent to the pipeline.
+      const cues = [...new Set(flagged.flatMap((r) => (isSceneRow(r) || r.hand ? [] : (r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : [])))))];
       const reasons = Object.fromEntries(flagged.filter((r) => r.verdict.reason).map((r) => [r.id, r.verdict.reason]));
       const body = cues.length ? { kind: 'send-back', cues, reasons } : { kind: 'stage', stage: 'scenes', reasons };
       await DaylightAPI(`${API}/${encodeURIComponent(rk)}/jobs`, body, 'POST');
@@ -498,6 +502,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
       return;
     }
     if (isSceneRow(row)) { setMessage('A scene is rebuilt with its parts; refine the parts in it.'); return; }
+    if (row.hand) { setMessage('A part you added keeps your timing; it is not refined.'); return; }
     if (row.handFixed && handFixArmed.current !== row.id) {
       handFixArmed.current = row.id;
       setMessage('Refining drops your hand-fixed timing on this part. Press R again to refine it.');

@@ -26,7 +26,8 @@
  *   tags <slug|workId>      Summarize a title's filter categories + tag counts
  *   export <slug|workId>    Emit a normalized FilterEDL (YAML) to stdout
  *   preflight <ratingKey>   Can a pipeline run happen here? (refine deps, Plex part)
- *   worker [--app <url>] [--data-dir <dir>]  The filter worker: claim Admin runs over HTTP, run them, hand back results
+ *   worker [--app <url>] [--data-dir <dir>]  The filter worker: claim Admin runs over HTTP, run them, hand back results;
+ *                                             beside them, cut review clips the app asks for (clipWorker.mjs)
  *   review-stats [--since 30d] [--rk <id>]  Human review verdicts as machine-certification feedback (read-only)
  *   stack-scan [--profile <name>] [--json]  Films whose refined EDL stacks picture effects (read-only)
  *   match [--section <id>]  Cross-reference your Plex movie library vs VidAngel
@@ -58,6 +59,7 @@ import {
 import { SubtitleCueReview, carryForwardDecisions } from '../server/application/content-filter/SubtitleCueReview.mjs';
 import { createLogger } from '#system/logging/logger.mjs';
 import { readDotEnv } from './_env.mjs';
+import { snapTargets } from './contentfilter/snapTargets.mjs';
 
 const VA_BASE = 'https://api.vidangel.com';
 
@@ -119,6 +121,13 @@ function loadVidAngelAuth() {
 }
 
 function loadPlexConfig() {
+  const found = findPlexConfig();
+  if (found) return found;
+  process.exit(1);
+}
+
+/** Plex token and host from the environment or the data dir, or null (said on stderr). */
+function findPlexConfig() {
   const envToken = process.env.PLEX_TOKEN;
   const envHost = process.env.PLEX_HOST;
   // An empty PLEX_TOKEN with PLEX_HOST reads through a proxy that adds its own token (the app's /api/v1/proxy/plex).
@@ -142,7 +151,7 @@ function loadPlexConfig() {
       console.error(`Tried DAYLIGHT_ENV=${env}, hostname=${hostname()}, docker (only inside a container).`);
       console.error('Set DAYLIGHT_ENV in .env to a services.yml plex key, or set PLEX_HOST.');
     }
-    process.exit(1);
+    return null;
   }
   return { token, host: host.replace(/\/$/, '') };
 }
@@ -903,22 +912,12 @@ async function main() {
     const edl = yaml.load(readFileSync(edlPath, 'utf8'));
     const overridePath = path.join(filterCacheDir(), 'overrides', `${rk}.yml`);
     const override = existsSync(overridePath) ? (yaml.load(readFileSync(overridePath, 'utf8')) || {}) : {};
-    const off = override?.sync?.offsetSec || 0;
-    const scale = override?.sync?.scale ?? 1;
     const window = Number(flags.window) || 6;
 
     // Every matchable mute cue -> its EXPECTED local time (EDL cues via sync;
     // srt addCues are already local). Whisper finds the true word boundary there.
-    const targets = [];
-    for (const c of edl.cues || []) {
-      if ((c.type !== 'mute' && c.effect !== 'mute') || !stemsFor(c.category)) continue;
-      targets.push({ kind: 'edl', id: c.id, sec: c.in * scale + off, stems: stemsFor(c.category) });
-    }
-    for (const c of override.addCues || []) {
-      if (c.effect !== 'mute' && c.type !== 'mute') continue;
-      const stems = stemsFor(c.category) || (c.label ? [c.label.toLowerCase()] : null);
-      if (stems) targets.push({ kind: 'add', id: c.id, sec: c.in, stems });
-    }
+    // Hand-added parts (source household) are never snapped (snapTargets.mjs).
+    const targets = snapTargets({ edl, override, stemsFor });
     const picked = args.includes('--limit') ? targets.slice(0, Number(flags.limit) || 10) : targets;
     console.error(`Snapping ${picked.length}/${targets.length} mute cues via Whisper (model ${flags.model}, ±${window}s)…`);
 
@@ -1076,6 +1075,35 @@ async function main() {
     // The build this worker runs: the short SHA of its own checkout, read once (null if git cannot say).
     let build = null;
     try { build = (await import('child_process')).execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: path.dirname(cliPath), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { build = null; }
+    const proxyDir = process.env.CONTENT_FILTER_PROXY_DIR || path.join(os.tmpdir(), 'daylight-cf-proxy');
+    // Review clips run beside the run loop (clipWorker.mjs): a refine that takes hours does not hold them back.
+    // loadPlexConfig reads the data dir the worker was lent.
+    if (realDataDir && !process.env.DAYLIGHT_DATA_DIR) process.env.DAYLIGHT_DATA_DIR = realDataDir;
+    const { runClipWorker, httpClipApi, resolveClipFilm } = await import('./contentfilter/clipWorker.mjs');
+    const { chooseVideoSource, parsePathMap } = await import('./contentfilter/videoSource.mjs');
+    const { proxyFileName, proxyFit } = await import('./contentfilter/videoProxy.mjs');
+    const { FfmpegRefineMedia } = await import('../server/adapters/content-filter/FfmpegRefineMedia.mjs');
+    const { existsSync: exists } = await import('fs');
+    const probeMedia = new FfmpegRefineMedia();
+    // Without Plex access there is nothing to cut from: the run loop carries on without clips.
+    const plex = realDataDir || process.env.PLEX_HOST ? findPlexConfig() : null;
+    if (!plex) say('content-filter.clips.worker.disabled', { owner, reason: 'no-plex-config' });
+    else runClipWorker({
+      api: httpClipApi(appUrl), owner, log: say, scratch: path.join(stageRoot, 'clips'),
+      resolveFilm: (rk) => {
+        const { token, host } = plex;
+        return resolveClipFilm(rk, {
+          metadata: async (key) => (await axios.get(`${host}/library/metadata/${key}?X-Plex-Token=${token}`, { headers: { Accept: 'application/json' }, timeout: 15000 })).data?.MediaContainer?.Metadata?.[0],
+          chooseSource: (part) => chooseVideoSource({ rk, part, host, token, exists, pathMap: parsePathMap(process.env.CONTENT_FILTER_PATH_MAP) }),
+          proxyDir, proxyName: proxyFileName, probe: (src) => probeMedia.probe(src), fit: proxyFit,
+          picture: async (file) => {
+            const out = (await import('child_process')).execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt', '-of', 'json', file], { encoding: 'utf8' });
+            const s = JSON.parse(out).streams?.[0] || {};
+            return { codec: s.codec_name || null, pixFmt: s.pix_fmt || null };
+          },
+        });
+      },
+    }).catch((e) => say('content-filter.clips.worker.error', { owner, error: e.message }));
     await runWorker({
       build, api: httpWorkerApi(appUrl), owner, stageRoot, realDataDir, log: say,
       // Beside the 480p copies: transcripts survive a failed run (runWorker keeps and restores them).
