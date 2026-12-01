@@ -10,6 +10,16 @@ import {
   StateConflictError,
 } from "#apps/common/errors/SemanticErrors.mjs";
 
+/**
+ * The whole history is scanned as the store's shared, frozen records (no clone
+ * per record — School's plan projection asks this several times per board
+ * refresh); only the attempts that satisfied the requirement are copied out,
+ * so a caller still owns what it is handed.
+ */
+function ownedEvidence(evidence) {
+  return evidence?.attempts ? { ...evidence, attempts: structuredClone(evidence.attempts) } : evidence;
+}
+
 export class PianoLearningService {
   constructor({ exerciseBank, attemptStore, learningStore, studioDatastore = null, teacherGate = null, logger = console } = {}) {
     if (!exerciseBank || !attemptStore || !learningStore) throw new Error('PianoLearningService requires bank, attempts, and learning store');
@@ -84,9 +94,9 @@ export class PianoLearningService {
   requirementStatus(userId, requirementInput) {
     const requirement = normalizeRequirement(requirementInput);
     if (!requirement || userId === 'guest') return { passed: false, passes: 0, required_passes: requirement?.required_passes ?? 1 };
-    return requirementEvidence(this.attemptStore.list(userId, {
-      limit: 5000, exerciseId: requirement.exercise_id,
-    }), requirement);
+    return ownedEvidence(requirementEvidence(this.attemptStore.list(userId, {
+      limit: 5000, exerciseId: requirement.exercise_id, shared: true,
+    }), requirement));
   }
 
   requirementStatuses(userId, requirementInputs = []) {
@@ -94,9 +104,9 @@ export class PianoLearningService {
     if (userId === 'guest') return requirements.map((requirement) => ({
       passed: false, passes: 0, required_passes: requirement?.required_passes ?? 1,
     }));
-    const attempts = this.attemptStore.list(userId, { limit: 5000 });
+    const attempts = this.attemptStore.list(userId, { limit: 5000, shared: true });
     return requirements.map((requirement) => (
-      requirement ? requirementEvidence(attempts, requirement) : { passed: false, passes: 0, required_passes: 1 }
+      requirement ? ownedEvidence(requirementEvidence(attempts, requirement)) : { passed: false, passes: 0, required_passes: 1 }
     ));
   }
 

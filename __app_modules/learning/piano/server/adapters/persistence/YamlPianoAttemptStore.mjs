@@ -27,6 +27,14 @@ function idempotencyConflict(attemptId) {
   });
 }
 
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value)) deepFreeze(value[key]);
+  }
+  return value;
+}
+
 export class YamlPianoAttemptStore {
   // file path -> { signature, record }. Every listing reads a user's WHOLE
   // attempt history (hundreds of files) and the kiosk asks for it on every
@@ -43,11 +51,20 @@ export class YamlPianoAttemptStore {
   }
 
   #read(file) {
+    return structuredClone(this.#readShared(file));
+  }
+
+  // The cached record itself, deep-frozen. For the `shared` listings only:
+  // cloning a learner's whole history (2,000 records, ~17 MB of YAML) on every
+  // School plan projection held the event loop ~0.3 s per call, several calls
+  // per status-board refresh (CPU profile, 2026-11-30). Frozen, so a reader
+  // that tries to edit one throws instead of corrupting the cache.
+  #readShared(file) {
     const signature = fileSignature(file);
     const cached = this.#parsed.get(file);
-    if (signature && cached?.signature === signature) return structuredClone(cached.record);
-    const record = YAML.parse(readTextFromPath(file), { uniqueKeys: true });
-    if (signature) this.#parsed.set(file, { signature, record: structuredClone(record) });
+    if (signature && cached?.signature === signature) return cached.record;
+    const record = deepFreeze(YAML.parse(readTextFromPath(file), { uniqueKeys: true }));
+    if (signature) this.#parsed.set(file, { signature, record });
     return record;
   }
 
@@ -128,7 +145,12 @@ export class YamlPianoAttemptStore {
     return voided;
   }
 
-  listRecent(userId, { limit = 100, includeVoided = false } = {}) {
+  /**
+   * Newest first. `shared: true` hands out the cached records themselves,
+   * deep-frozen (no per-record clone) — for read-only callers that scan the
+   * whole history; everyone else gets clones they may edit.
+   */
+  listRecent(userId, { limit = 100, includeVoided = false, shared = false } = {}) {
     if (!SEGMENT_RE.test(String(userId))) return [];
     const root = path.join(this.usersDir, String(userId), 'apps', 'piano', 'attempts');
     if (!fileExists(root)) return [];
@@ -140,7 +162,7 @@ export class YamlPianoAttemptStore {
         .map((name) => path.join(root, day.name, name)));
     this.#forgetMissing(files);
     return files
-      .map((file) => this.#read(file))
+      .map((file) => (shared ? this.#readShared(file) : this.#read(file)))
       .filter((attempt) => includeVoided || !attempt?.voided)
       .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
       .slice(0, Math.max(0, limit));
@@ -172,8 +194,8 @@ export class YamlPianoAttemptStore {
       });
   }
 
-  list(userId, { limit = 1000, exerciseId = null, purpose = null, context = null } = {}) {
-    return this.listRecent(userId, { limit: Math.max(limit, 1000) })
+  list(userId, { limit = 1000, exerciseId = null, purpose = null, context = null, shared = false } = {}) {
+    return this.listRecent(userId, { limit: Math.max(limit, 1000), shared })
       .filter((attempt) => !exerciseId || (attempt.prompt?.exercise_id ?? attempt.exercise_id) === exerciseId)
       .filter((attempt) => !purpose || (attempt.purpose ?? (attempt.challenge_id ? 'challenge' : 'practice')) === purpose)
       .filter((attempt) => !context || attempt.context?.surface === context)
