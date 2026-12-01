@@ -730,11 +730,13 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
     const timed = segment.tasks.filter((task) => task.track === 'gold' && task.mode === 'cued' && !task.rhythm && sameParts(task.parts, segment.playableParts));
     return timed.find((task) => task.mastery) ?? [...timed].sort((a, b) => b.tempoPercent - a.tempoPercent)[0] ?? null;
   };
+  const walkRank = (segment) => { const at = goldLap.indexOf(segment); return at >= 0 ? at : goldLap.length + segments.indexOf(segment); };
   const reviewedToday = reviewsPlayedOn(current, dayKey) + (Number.isInteger(reviewedElsewhere) && reviewedElsewhere > 0 ? reviewedElsewhere : 0);
   const dueReviews = !dayKey ? [] : segments
     .filter((segment) => freshness[segment.id]?.due && !segment.silverGated && current.reviewSkipped?.[segment.id] !== dayKey && !setAsideToday(segment.id))
     .map((segment) => ({ segment, task: reviewOf(segment) })).filter((item) => item.task)
-    .sort((a, b) => freshness[a.segment.id].dueDay.localeCompare(freshness[b.segment.id].dueDay))
+    // Ties on the due day follow the Gold lap's walk (units off the walk last, in plan order), so the first review is the next Gold stop.
+    .sort((a, b) => freshness[a.segment.id].dueDay.localeCompare(freshness[b.segment.id].dueDay) || walkRank(a.segment) - walkRank(b.segment))
     .slice(0, Math.max(0, REVIEWS_PER_SITTING - reviewedToday))
     .map(({ task }) => ({ ...task, review: true, reason: 'freshness' }));
   // The unit the lap walks to next, without the reviews (the home strip's next unit).
@@ -1115,7 +1117,9 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
     const count = current.counts[candidate.key] ?? { attempts: 0, passes: 0, streak: 0 };
     const pass = passedCredits.includes(candidate.key);
     next.counts[candidate.key] = { attempts: count.attempts + 1, passes: count.passes + Number(pass), streak: pass ? count.streak + 1 : 0 };
-    if (ready(next, candidate) && !next.achievements[candidate.key]) {
+    // A review is played for freshness and pays nothing: it never writes an achievement, even on a unit certified only by
+    // legacy progress, whose steps are not ready in the coach state (M4, Stage 4 review).
+    if (!task.review && ready(next, candidate) && !next.achievements[candidate.key]) {
       next.achievements[candidate.key] = { at: now, dayKey, provenance: 'demonstrated', evidenceIds: next.evidence.filter((item) => item.passedCredits.includes(candidate.key)).slice(-3).map((item) => item.id) };
     }
   }
@@ -1183,7 +1187,11 @@ export function coachFeedback(result, task, { barLabel = defaultBarLabel, bar = 
     title: 'No notes were received', detail: 'Check the piano connection, then try when you’re ready. Your progress is safe.', reason: 'no-input',
   };
   // A due review that passed (Stage 4): the unit is fresh again. No coin, no ceremony: reviews pay nothing.
-  if (task.review && task.reason === 'freshness' && passedFor(result, task)) return {
+  // A review check is judged on the unit's Silver bar when one is given (`bar`), as its refresh is (`freshnessUpdate`): a take the
+  // bar counts, under the allowance included, is still sharp; one it does not count is not.
+  const sharp = task.review && task.reason === 'freshness'
+    && (bar && task.assist === 'none' ? Boolean(silverBarTake(bar, result).counted) : passedFor(result, task));
+  if (sharp) return {
     title: 'Still sharp!', detail: `You can still play ${lowerFirst(barLabel(task.range.start, task.range.end))}.`, reason: 'still-sharp',
   };
   if (task.assist === 'none') {

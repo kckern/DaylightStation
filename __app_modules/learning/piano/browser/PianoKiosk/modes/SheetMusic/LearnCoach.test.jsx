@@ -481,6 +481,13 @@ describe('Silver bar words', () => {
     let state; for (let i = 0; i < 5; i += 1) state = fail(state, `f${i}`);
     expect(coachFeedback(taken(0.96), check, { bar: barFor(state) })).toMatchObject({ title: 'Close enough: that one counts', reason: 'silver-allowed' });
   });
+  it('a review check is judged on the unit\'s bar, as its refresh is: under the allowance it is still sharp; a pass the bar does not count is not (M3)', () => {
+    const review = { ...check, review: true, reason: 'freshness' };
+    let state; for (let i = 0; i < 5; i += 1) state = fail(state, `f${i}`);
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(state) })).toMatchObject({ title: 'Still sharp!', reason: 'still-sharp' });
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(undefined) }).reason).not.toBe('still-sharp');
+    expect(coachFeedback(taken(1), review, { bar: barFor(undefined) }).reason).toBe('still-sharp');
+  });
   it('asks for a clean check to open Gold when Silver was earned under an older bar', () => {
     expect(silverBarWords('passage')).toBe('Play it with no wrong notes to open Gold');
     expect(silverBarWords('pair')).toBe('Play it with no wrong notes to open Gold');
@@ -563,5 +570,44 @@ describe('due reviews', () => {
   expect(h.lab.coachingTask).toMatchObject({ reason: 'warm-up' });
   expect(coach.skipReview).not.toHaveBeenCalled();
   expect(coach.projection.dueReviews.map((t) => t.passageId)).toEqual(['a']);
+ });
+ it('after "Go for Gold" the warm-up keeps the Gold lane: the next step is the Gold step, not the review (I1)', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  fireEvent.click(screen.getByRole('button', { name: 'Go for Gold' }));
+  expect(h.lab.coachingTask).toMatchObject({ reason: 'warm-up' });
+  await outcome({ ...passed, assessmentId: 'warm' });
+  await act(async () => {});
+  expect(h.lab.coachingTask.track).toBe('gold');
+  expect(h.lab.coachingTask.reason).not.toBe('warm-up');
+  expect(h.lab.coachingTask.review).toBeFalsy();
+ });
+ it('on the day of piece Silver a due unit opens on its review, not on Silver practice (I2)', () => {
+  let n = 0;
+  const play = (s, t, dayKey) => applyCoachEvent(s, { id: `z${n += 1}`, type: 'outcome', task: t, result: passed }, { plan: plan2, now: `${dayKey}T18:00:00Z`, dayKey });
+  let state = ['right', 'left', 'together', 'silver'].reduce((s, skill) => play(s, task('a', skill), '2026-11-30'), null);
+  state = ['right', 'left', 'together', 'silver'].reduce((s, skill) => play(s, task('b', skill), DAY), state);
+  state = play(state, plan2.tasks.find((t) => t.passageId === 'join:a:b' && t.assist === 'none'), DAY);
+  const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan: plan2, state, dayKey: DAY }), state, saveStatus: 'saved',
+   selectTask: vi.fn(), setAside: vi.fn(), skipRhythm: vi.fn(), record: vi.fn(), skipReview: vi.fn() };
+  expect(coach.projection.goldOpensOn).toBe('2026-12-02');
+  render(at('a', coach));
+  expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', review: true, reason: 'freshness' });
+ });
+ it('Try again on a missed review plays the review again, not Silver practice (I3)', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  await outcome({ ...missed, assessmentId: 'r-miss' });
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.lab.coachingTask).toMatchObject({ review: true, reason: 'freshness' });
+  expect(screen.queryByRole('button', { name: 'Back to Gold' })).toBeNull();
+  await outcome({ ...passed, assessmentId: 'r-pass' });
+  expect(screen.queryByRole('button', { name: 'Back to Gold' })).toBeNull();
+ });
+ it('Skip is not offered after a take that received no notes (M2)', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  await outcome({ ...missed, assessmentId: 'silent', diagnostics: { expected_notes: 8, matched_notes: 0 }, verdict: { passed: false } });
+  expect(screen.queryByRole('button', { name: 'Skip the quick check' })).toBeNull();
  });
 });

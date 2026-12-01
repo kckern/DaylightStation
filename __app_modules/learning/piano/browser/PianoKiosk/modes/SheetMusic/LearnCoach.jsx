@@ -93,7 +93,8 @@ const rootOf = (task) => { let at = task; while (at?.parent) at = at.parent; ret
  * Gold work, or a drill under it (the no-beat step is free play under a timed step): the child stays in the Gold lane, so a
  * passed drill returns to its Gold step rather than to a review or Silver step recommended meanwhile.
  */
-const inGoldLane = (task) => { for (let at = task; at; at = at.parent) if (isGoldWork(at)) return true; return false; };
+// The day's warm-up (R4) is free play but belongs to the Gold lane: it leads into the Gold step, never back to a review.
+const inGoldLane = (task) => { for (let at = task; at; at = at.parent) if (isGoldWork(at) || at.reason === 'warm-up') return true; return false; };
 /** A due review (Stage 4), or a recovery drill under one. */
 const isFreshnessReview = (task) => { const root = rootOf(task); return Boolean(root?.review && root.reason === 'freshness'); };
 /** What a drill's pass card says comes next: a smaller or growing drill by its bars, otherwise its step. */
@@ -260,7 +261,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   // chose Gold here ("Go for Gold", a Gold set on the strip) keeps that choice, and the review stays queued.
   const dueReviews = coach.projection.dueReviews ?? EMPTY_LIST;
   const thisReview = dueReviews.find((item) => item.passageId === segment.id) ?? null;
-  const next = replayTask ?? (lane === 'gold' ? goldFirst : null) ?? thisReview ?? silverNext ?? goldFirst
+  // Only a Silver replay the child chose beats the review; the replay a held Gold day opens on comes after it.
+  const next = (replayKey ? replayTask : null) ?? (lane === 'gold' ? goldFirst : null) ?? thisReview ?? replayTask ?? silverNext ?? goldFirst
     ?? projected?.skills.find((task) => !task.ready)
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
   const task = run ?? selected ?? next;
@@ -303,7 +305,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null);
     if (wanted) {
       setLane(inGoldLane(wanted) ? 'gold' : null);
-      if (isGoldWork(wanted)) setReplayKey(null);
+      // A review shares its step's key, but playing it again is the review, not Silver practice.
+      if (isGoldWork(wanted) || wanted.review) setReplayKey(null);
       else if (certification.silver && projected?.skills.some((skill) => skill.key === wanted.key)) setReplayKey(wanted.key);
     }
     setRunNumber((number) => number + 1);
@@ -333,7 +336,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     // Bars named as printed: a score with a pickup numbers it 0 (the owner's "Bar 25" on a bars 21–24 passage).
     // A Silver check is judged against its unit's bar as it stood before this take (certification.silver bars).
     const silverBar = played.assist === 'none' && !played.review ? projected?.silverBar ?? null : null;
-    const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end), bar: silverBar });
+    // A review check is judged on the same bar its refresh reads (M3), without moving the bar or logging a bar take.
+    const reviewBar = played.assist === 'none' && played.review ? projected?.silverBar ?? null : null;
+    const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end), bar: silverBar ?? reviewBar });
     // A warm-up (R4, the free play-through before the day's first Gold step) is done by any take: never a "try again".
     const passed = ['silver', 'passed', 'silver-count', 'silver-allowed', 'gold-open', 'still-sharp'].includes(message.reason) || played.reason === 'warm-up';
     if (silverBar) {
@@ -525,7 +530,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const silverButton = silverToggle ? <button type="button" className="piano-learn-lab__action" aria-label={silverToggle.label} onClick={silverToggle.go}><span>{silverToggle.label}</span></button> : null;
   // A due review is skippable after one try (owner, 2026-12-01): only on the result card of a take of it (or of a drill under it)
   // played here today. The skip leaves it for today; nothing is earned or lost.
-  const reviewTried = Boolean(result && isFreshnessReview(result.task));
+  const reviewTried = Boolean(result && isFreshnessReview(result.task) && result.message?.reason !== 'no-input');
   const skipReview = () => {
     const review = rootOf(result.task);
     logger.info('piano.learn.review.skip', { userId: coach.profileId, scoreId: score.id, passageId: segment.id, depth: result.task.depth ?? 0 });

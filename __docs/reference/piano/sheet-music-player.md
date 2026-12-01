@@ -2607,7 +2607,8 @@ on or after the due day moves it up one level and due again after that level's i
 days). A missed review take on a due unit (a task flagged `review`) puts it back to level 0, due tomorrow, and counts a
 lapse; the coin stays. A review missed on a unit that is not due (early, or before the rollout day) changes nothing. A
 lapse is that day's one write for the unit, so the unit stays at level 0 for the rest of that household day, even if a
-later take passes. Saved per unit in additive state:
+later take passes. Once a unit has a saved entry its schedule runs from that entry: a Gold certificate earned after it does
+not restart the schedule (the entry keeps its level and due day). Saved per unit in additive state:
 `state.retention[unitId] = { level, lapses, lastDay, dueDay }` (read with `?.`; no `COACH_VERSION` change). The
 projection carries `projection.freshness[unitId] = { level, lapses, dueDay, due }`, or null for a unit with no coin.
 
@@ -2616,12 +2617,15 @@ when it is due, and at most one write per unit per household day (`lastDay`). It
 (`assist: 'none'`) that counted under the unit's current Silver bar (`silverBarTake` counted it `clean` or `allowed`;
 a `close` take does not), or a passing score-tempo mastery take. Never: the note steps, drills (any task with a
 parent), step-downs to a join's half, the no-beat step, the R4 warm-up, or a take at a chosen tempo below score tempo.
-A pass before the due day changes nothing.
+A pass before the due day changes nothing. Any proof take on a due unit counts toward the day's two reviews, whether
+it was played as the queued review or not (a **Practice Silver** check that counts, a passing mastery take): it writes the
+unit's `lastDay`, which is what the cap counts.
 
 **What the dull coin means.** The unit is due to be played again. On the score's path, the drill's coach rail (also
 the office keyboard-only screen's menu map, which draws the same rail) and the passage board, a due unit's token
 carries `dull: true` (`railModel`, from `projection.freshness`) and its lettered coin is drawn with class `is-dull`:
-the same coin and letter, its metal about 35% less saturated and 12% of the way toward a mid grey (`dulled` /
+the same coin and letter, its metal about 35% less saturated and 12% of the way toward a mid grey, so dark rims come out a
+little lighter and light metals a little darker (`dulled` /
 `DULL_SATURATION` / `DULL_DARKEN` in `PassageCoin.jsx`), its light sheen ring drawn in the face colour so it reads
 matte, and no shine animation. Silver is nearly achromatic, so the darkening and the missing sheen are what show on a
 joined coin. All of it is mixed into the coin's own fills, since state is never carried by opacity or a CSS filter. The
@@ -2657,7 +2661,8 @@ A certified unit whose freshness is due is reviewed: played once more as its pro
 never forced. Reviews pay nothing and never change a certification.
 
 **The queue** (`projection.dueReviews` in `shared/music/learnCoach.mjs`): every unit whose freshness is `due`, oldest
-`dueDay` first (ties in plan order). Left out: a unit held on its Silver bar (`silverGated`; its clean check is already
+`dueDay` first, ties in the Gold lap's walk order (`goldLapOrder`; units off the walk last, in plan order), so the first
+review is the next Gold stop. Left out: a unit held on its Silver bar (`silverGated`; its clean check is already
 the recommendation), a unit skipped today (`state.reviewSkipped[unitId] === dayKey`) and a unit set aside today. At most
 **two** a household day (`REVIEWS_PER_SITTING`), counting the reviews already played that day (a refresh or a lapse
 writes `state.retention[unitId].lastDay`, counted by `reviewsPlayedOn`). The two are **one cap across the learner's
@@ -2683,13 +2688,22 @@ piece, while a review is queued, one line in the status slot says **Quick check 
 button that opens that unit (`piano.learn.review.open`); the office keyboard-only screen draws the line without the
 button, and its passage picker opens the unit.
 
-**Skip.** Skippable after one try: only the result card of a take of the review (or of a drill under it) offers
+**Skip.** Skippable after one try: only the result card of a take of the review (or of a drill under it) that received
+notes (not a `no-input` take) offers
 **Skip** (on the office screen, **Skip check** in the menu). It sends `review-skip` (`useLearnCoach.skipReview`), which
 sets `state.reviewSkipped[unitId] = dayKey`: the unit leaves the queue until tomorrow, and a saved review or recovery
-drill on it is no longer resumed. Nothing is earned, lapsed or refreshed. The coaching service accepts and persists
+drill on it is no longer resumed (Skip drops the recovery drill too). Nothing is earned, lapsed or refreshed. After a
+missed review the unit has already left the queue for the day: the miss lapsed it, which is that day's write, so a
+Skip there only drops the drill. The coaching service accepts and persists
 it and logs `piano.learn.review.skip`; the kiosk logs the same event with the take's depth.
 
-**A pass** refreshes the unit (`freshnessUpdate`: up one level) and the result card says **Still sharp!**
+**A pass** refreshes the unit (`freshnessUpdate`: up one level) and the result card says **Still sharp!** A review check
+is judged on the unit's Silver bar, the same test the refresh uses (`coachFeedback` with `bar`): a take the bar counts,
+under the allowance included, is a pass; one it does not count is not. **Try again** (and the office retry, and the
+board's Review on the current unit) plays the review again, never Silver practice, though it shares the step's key.
+**Go for Gold** keeps the Gold lane through the day's warm-up: the step after the warm-up is the Gold step, not the
+review. On the day a piece got Silver, a due unit still opens on its review, ahead of the Silver practice that day
+otherwise opens on; only a Silver replay the child chose comes first.
 (`coachFeedback` reason `still-sharp`), with no coin, no ceremony and no chime.
 
 **A miss** lapses a due unit (level 0, due tomorrow, one more lapse; the coin stays) and the normal recovery follows
@@ -2697,7 +2711,8 @@ on the second miss: a Gold unit's score-tempo review steps back to **Without the
 beat, a Silver unit's check to the usual smaller drills. A lapse is that day's write for the unit, so it does not
 refresh again that day.
 
-**Pays nothing.** A review's key is its step's, which is already earned, so no achievement is written; it cannot
+**Pays nothing.** A review's key is its step's, and a review take never writes an achievement (`applyCoachEventToState`
+skips the write for a `review` task, so a unit certified only by legacy progress earns no step by being reviewed); it cannot
 change a certification, so the piece log (`piano-piece`) and the household economy see nothing. Tests:
 `shared/music/learnCoach.freshness.test.mjs` (Stage 4), `learnCoach.joins.test.mjs`, `PianoLearnCoachService.test.mjs`
 (a review take pays nothing; `review-skip` persists), `learnCoachClient.test.js`, `LearnCoach.test.jsx` (due reviews) and

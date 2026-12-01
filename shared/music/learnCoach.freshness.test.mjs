@@ -371,3 +371,28 @@ describe('Stage 5: the summary and the household cap', () => {
     expect(projectCoach({ plan, state: once, dayKey: DAY, reviewedElsewhere: 1 }).dueReviews).toEqual([]);
   });
 });
+
+describe('Stage 4 review fixes', () => {
+  it('a review never writes an achievement, even on a unit certified only by legacy progress (M4)', () => {
+    const plan = planOf(one, OLD_SILVER_POLICY, { rolloutDay: '2026-11-01' });
+    const legacy = { fingerprint: { contentSha256: 'c' }, learn: { passages: { tail: { complete: true } } } };
+    const due = projectCoach({ plan, state: undefined, legacy, dayKey: DAY }).dueReviews;
+    expect(due).toHaveLength(1);
+    let state;
+    for (const id of ['r1', 'r2', 'r3']) state = applyCoachEvent(state, { id, type: 'outcome', task: due[0], result: perfect }, { plan, now: `${DAY}T12:00:00Z`, dayKey: DAY, legacy });
+    expect(state.achievements).toEqual({});
+    expect(state.retention.tail).toMatchObject({ level: 1, lastDay: DAY });
+  });
+
+  it('due reviews on the same day follow the Gold lap\'s walk, so the first one is the next Gold stop', () => {
+    const four = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, inMeasure: i * 4, outMeasure: i * 4 + 3, playableParts: ['rh', 'lh'] }));
+    const plan = planOf(four);
+    let state = ['a', 'b', 'c', 'd'].reduce((s, id) => silverOf(s, plan, id, '2026-11-20'), undefined);
+    state = play(state, plan, check(plan, 'join:a:b'), good, '2026-11-20');
+    expect(view(plan, state, '2026-11-21').goldLapOrder.slice(0, 4)).toEqual(['a', 'b', 'join:a:b', 'c']);
+    // a and b skipped: A+B walks before C, though the plan lists the joins after every passage.
+    const queue = view(plan, { ...state, reviewSkipped: { a: '2026-11-21', b: '2026-11-21' } }, '2026-11-21').dueReviews;
+    expect(queue.map((t) => t.passageId)).toEqual(['join:a:b', 'c']);
+  });
+});
+
