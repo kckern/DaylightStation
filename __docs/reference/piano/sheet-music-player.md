@@ -2424,6 +2424,30 @@ This is the child's own door into the same no-beat lane that R1 enters automatic
 step yet: the manual door plays the Silver-lap steps (hands separate, then together), while R1 plays free
 no-beat play of the failed Gold step's own bars and hands. Unifying them is a later decision.
 
+### Trouble-spot badges
+
+At the end of a **Bronze or Silver run** (a coached free step on a score, including the Silver check; never a
+timed or metronome take) the staff shows where the take took wrong keys. Every wrong key pressed while a note is
+owed adds one to *that* note (the matcher's wrong event carries the owed note's id; a held key counts once per
+key-down). A note with none is green; a note with one or more is red, the owed-note red, with a small circled
+count above its notehead (`1` to `9`, then `9+`). Chords get one badge per onset, over the chord's top note, placed
+above the higher of the staff's top line and the note's own ledger or stem. It says **where and how many, never
+which pitches were played**. The live wrong-note ghost (per-learner `wrongNoteGhosts`) is separate and unchanged.
+It applies to every learner; it is not gated by `sheetmusic.learners`.
+
+- **Passed take with a flagged note.** The finished staff holds with the badges and the caption "Circled notes
+  took extra tries" in the status line until any piano key or `TROUBLE_HOLD_MS` (6 s), then the next take starts.
+  The key that ends the hold is already down when the next take is installed, so it is never one of its notes. A
+  clean pass keeps the ordinary 700 ms resolve hold and shows no badges.
+- **Failed take.** The docked result card already keeps the staff up; the flagged notes carry the same red badges
+  (the notes the child never reached are not painted green).
+- Marks belong to that take only and are gone when the next one begins.
+- Code: `Exercises/scoreTroubleSpots.js` (tally and split), `ExerciseRun.jsx` (tally from the run's events, the
+  hold), `ScorePassage.jsx` (`troubleSpots` prop, `troubleBadge`).
+- Logs: `piano.learn.trouble-spots` `{ passageId, notes, flagged, worst }` once per judged free Learn take, and
+  `piano.learn.trouble-spots.hold` `{ flagged, endedBy: 'key' | 'timer' }` when a hold ends.
+- Journey: `SheetMusic/TroubleSpots.journey.test.jsx` (kiosk 1280x800 and office 1280x720).
+
 ### Regression (R1) and the loop guard (R3)
 
 A timed take that misses on **notes**, not timing, is not helped by more timed takes. The rule lives in

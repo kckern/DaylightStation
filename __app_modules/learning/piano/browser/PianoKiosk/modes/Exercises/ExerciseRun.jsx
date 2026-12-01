@@ -178,6 +178,8 @@ const HINT_REVEAL_MS = 12000;
  * only then does the host hear about it.
  */
 export const RESOLVE_HOLD_MS = 700;
+/** A passed Bronze or Silver take with trouble spots keeps its badges up this long, or until any piano key. */
+export const TROUBLE_HOLD_MS = 6000;
 /**
  * How long a failed take's result card must have been on screen before a key
  * takes its action. The host's action (a slower tempo, one hand, fewer bars)
@@ -858,6 +860,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
    * behaviour it had.
    */
   const learnCued = surface === 'learn-lab' && Boolean(score) && snapshot.mode === 'cued';
+  // A Bronze or Silver run: a coached free step on a score (never timed, never metronome).
+  const troubleStepFree = surface === 'learn-lab' && Boolean(score) && snapshot.mode === 'free';
   const countIn = useMemo(() => {
     // The attempt's own tempo map is the tempo the engine GRADES against, and
     // it is not always `clickBpm`: a single-event cued instance carrying no
@@ -971,6 +975,10 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   onPassedRef.current = onPassed;
   onFailedRef.current = onFailed;
   const [resolveHold, setResolveHold] = useState(null);
+  // A passed free take with trouble spots keeps its staff up with the badges until a piano key or TROUBLE_HOLD_MS.
+  const [troubleHold, setTroubleHold] = useState(null);
+  const troubleEndRef = useRef(null);
+  const troubleBaselineRef = useRef(new Set());
   // The hold has fired and the host has been told (and has recorded the take).
   // A local result card's key waits for this; see RESULT_ARM_MS.
   const [resolveFired, setResolveFired] = useState(false);
@@ -980,6 +988,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     resolveTimersRef.current.forEach((timer) => globalThis.clearTimeout(timer));
     resolveTimersRef.current = [];
     resolveHeldRef.current = false;
+    troubleEndRef.current = null;
+    setTroubleHold(null);
     setResolveHold(null);
     setResolveFired(false);
   }, []);
@@ -996,6 +1006,25 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   useEffect(() => () => {
     resolveTimersRef.current.forEach((timer) => globalThis.clearTimeout(timer));
   }, []);
+  const holdTrouble = useCallback((flagged, fire) => {
+    resolveHeldRef.current = true;
+    troubleBaselineRef.current = new Set([...activeNotesRef.current].map(([midi, note]) => `${midi}:${note?.timestamp ?? ''}`));
+    setResolveHold({ outcome: 'passed', settled: true });
+    setTroubleHold({ flagged });
+    logger.info('piano.exercise-resolve-held', { ...traceFieldsRef.current, outcome: 'passed', holdMs: TROUBLE_HOLD_MS, trouble: true });
+    troubleEndRef.current = (endedBy) => {
+      if (!troubleEndRef.current) return;
+      troubleEndRef.current = null;
+      resolveTimersRef.current.forEach((timer) => globalThis.clearTimeout(timer));
+      resolveTimersRef.current = [];
+      resolveHeldRef.current = false;
+      setTroubleHold(null);
+      logger.info('piano.learn.trouble-spots.hold', { ...traceFieldsRef.current, flagged, endedBy });
+      fire();
+      setResolveFired(true);
+    };
+    resolveTimersRef.current = [globalThis.setTimeout(() => troubleEndRef.current?.('timer'), TROUBLE_HOLD_MS)];
+  }, [logger]);
 
   useEffect(() => {
     if (!snapshot.result || !resultReady || persistedRef.current) return;
@@ -1132,11 +1161,23 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   useEffect(() => {
     if (!judgedResult || !resultPassed || !onPassed || passTakenRef.current) return;
     passTakenRef.current = true;
-    holdResolve('passed', () => {
+    const firePass = () => {
       logger.info('piano.exercise-pass-taken', { ...traceFieldsRef.current, via: 'automatic' });
       onPassedRef.current?.({ ...judgedResult, assessmentId: assessmentIdRef.current });
-    }, true);
-  }, [judgedResult, resultPassed, onPassed, logger, holdResolve]);
+    };
+    const flagged = troubleStepFree
+      ? troubleSpots(wrongTallyRef.current, (instance ? instance.events : snapshot.expectation?.events ?? []).map((event) => event.id)).flagged.length : 0;
+    if (flagged > 0) holdTrouble(flagged, firePass); else holdResolve('passed', firePass, true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once, when the take passes
+  }, [judgedResult, resultPassed, onPassed, logger, holdResolve, holdTrouble]);
+  // Any piano key struck during the trouble hold ends it. It was struck while input was held, so it is never a note
+  // of the next take: that key is already down (the next run's baseline) when the host installs it.
+  useEffect(() => {
+    if (!troubleHold) return;
+    for (const [midi, note] of activeNotes) {
+      if (!troubleBaselineRef.current.has(`${midi}:${note?.timestamp ?? ''}`)) { troubleEndRef.current?.('key'); return; }
+    }
+  }, [activeNotes, troubleHold]);
   // A host that offers a next step (a slower tempo, one hand, fewer bars)
   // gets the key press for it, so the child never has to reach for the
   // glass to take the help the result card recommends. A pedal does the same.
@@ -1749,7 +1790,6 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // PianoEmpty's prop is `message` — `title`/`hint` are silently dropped, which
   // is why these states used to render a bare "Nothing here yet."
   // The end of a Bronze or Silver run (free coached steps only): where the take took wrong keys, once per take.
-  const troubleStepFree = surface === 'learn-lab' && Boolean(score) && snapshot.mode === 'free';
   const troubleJudged = resultReady && JUDGED_STATUSES.has(snapshot.result?.status);
   useEffect(() => {
     if (!troubleJudged || !troubleStepFree || troubleLoggedRef.current === assessmentIdRef.current) return;
@@ -2087,6 +2127,9 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
         remaining={countdown?.remaining} progress={countdown?.progress} play={countdown?.play} />}
     <CountInOverlay active={resuming} remaining={resumeRemaining} progress={null} play={false} />
   </>;
+  // The trouble spots on the finished staff of a free Learn take: a pass paints them green and red, a miss only the red.
+  const troubleView = troubleStepFree && result
+    ? { ...troubleSpots(wrongTallyRef.current, askEvents.map((event) => event.id)), passed } : null;
   const dockedShown = phase === 'done' && result && !hostOwnsFailure && resultPresentation === 'docked' && !passed && resultSettled;
   // THE DOCKED RESULT ON A HOST'S RAIL: the rail's middle, in its place, at its size. A verdict mark, one
   // short line and a meter per thing asked; the take's Right / Wrong beside them. Its way on is the host's
@@ -2257,6 +2300,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             cursorIndex={demo.active ? sourceIndexOf(Math.max(0, demo.index)) : sourceIndexOf(visualCursor.index)}
             wrongMidi={countingDown || demo.active ? null : lastWrong?.midi ?? null}
             wrongNoteGhosts={wrongNoteGhosts}
+            troubleSpots={troubleView}
             {...(verdicts && !demo.active ? { verdicts: scoreVerdicts, windowOpen } : {})}
           />
         )}
@@ -2275,7 +2319,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
         <div className="piano-exercise-run__rail-steps">{listenRail ?? runProgress ?? standingInstruction}</div>
         <div className="piano-exercise-run__rail-tally">{tally}</div>
       </>, railSlot)}
-      {promptSlot && createPortal(<>{counts}{railOnward}</>, promptSlot)}
+      {promptSlot && createPortal(<>{counts}{railOnward}{troubleHold && <p className="piano-exercise-run__next" data-ready="true" role="status">Circled notes took extra tries</p>}</>, promptSlot)}
       {!railSlot && <div className="piano-exercise-run__rail">
       {/* A DRILL SAYS WHERE YOU ARE, NOT WHAT TO DO. Inside a multi-set program
           the pills carry the position and the placard carries the subject, and

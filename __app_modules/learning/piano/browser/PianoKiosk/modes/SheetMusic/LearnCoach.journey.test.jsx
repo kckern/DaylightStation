@@ -299,12 +299,16 @@ describe('real Learn journey',()=>{
     const before=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length);
     await page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,60));window.__hold([]);});
     await page.waitForFunction((n)=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length>n,before);
-    await page.evaluate(async()=>{const log=window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').at(-1);const downbeat=log.at+log.data.countdownRemainingMs;for(let i=0;i<3;i++){await new Promise(r=>setTimeout(r,Math.max(0,downbeat+i*250-Date.now())));window.__hold([[60,48],[62,50],[64,52],[65,53]][i%4]);await new Promise(r=>setTimeout(r,75));window.__hold([]);}});
+    await page.evaluate(async()=>{const log=window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').at(-1);const downbeat=log.at+log.data.countdownRemainingMs;for(let i=0;i<3;i++){await new Promise(r=>setTimeout(r,Math.max(0,downbeat+i*250-Date.now())));window.__hold([[60,48],[62,50],[64,52],[65,53]][i%4]);await new Promise(r=>setTimeout(r,75));window.__hold([]);}
+    // A stray wrong key at the end: a timed take shows no trouble-spot badges and has no trouble hold.
+    window.__hold([70]);await new Promise(r=>setTimeout(r,75));window.__hold([]);});
    };
    const key=()=>page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,80));window.__hold([]);await new Promise(r=>setTimeout(r,80));});
    const cardArmed=()=>page.locator('.piano-exercise-run__result[data-result-armed="true"]').waitFor({timeout:20000});
    const takes=()=>page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.coach.take').length);
    await playPartial();await page.locator('.piano-exercise-run__result').waitFor({timeout:20000});await cardArmed();
+   expect(await page.locator('.piano-score-passage__trouble').count()).toBe(0);
+   expect(await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.trouble-spots.hold').length)).toBe(0);
    await key();await armed(page);
    await playPartial();await expect.poll(takes,{timeout:20000}).toBe(2);await cardArmed();
    // (b) The way on is the no-beat step, in a child's words.
@@ -313,12 +317,15 @@ describe('real Learn journey',()=>{
    await key();await armed(page);
    // (a) The drill is the step named "Without the beat": free play, no count-in.
    await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Without the beat'}).waitFor({timeout:15000});
+   const countIns=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length);
    // (c) Two clean free takes return to the timed step it came from.
    await playFree(page,cleanTake);await expect.poll(takes,{timeout:20000}).toBe(3);
    // A pass goes straight on to the next take of the step (no card to dismiss).
    await armed(page);
    await playFree(page,cleanTake);await expect.poll(takes,{timeout:20000}).toBe(4);
    await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play at score tempo'}).waitFor({timeout:20000});
+   // No count-in ran during the no-beat takes (free play, no clock).
+   expect(await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length)).toBe(countIns);
    const logs=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.coach.step').map(l=>l.data.skill));
    expect(logs).toContain('no-beat');
    expect(errors).toEqual([]);
