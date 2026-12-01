@@ -49,9 +49,10 @@ export class YamlTextAnchorStore extends ITextAnchorStore {
     const colon = s.indexOf(':');
     if (colon <= 0) throw new TypeError('text id has no source');
     const source = safeSegments(s.slice(0, colon), 'text source');
+    if (source.length !== 1) throw new TypeError('text source is not a single segment');
     const local = safeSegments(s.slice(colon + 1), 'text id');
     const rec = safeSegments(recording, 'recording');
-    if (rec.length !== 1 || source.length !== 1) throw new TypeError('recording is not a single segment');
+    if (rec.length !== 1) throw new TypeError('recording is not a single segment');
     return this.#resolve(['history', 'text-anchors', ...source, ...local, ...rec].join('/'));
   }
 

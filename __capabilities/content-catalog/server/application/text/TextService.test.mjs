@@ -3,16 +3,16 @@ import { TextService } from './TextService.mjs';
 
 const items = {
   'readalong:scripture/bom/sebom/34541': {
-    id: 'readalong:scripture/bom/sebom/34541', title: 'Alma 32', metadata: { parentTitle: 'Book of Mormon', resolved: { volume: 'bom', textVersion: 'sebom', audioRecording: 'rex', verseId: '34541' } },
+    id: 'readalong:scripture/bom/sebom/34541', title: 'Alma 32', mediaUrl: '/a', metadata: { parentTitle: 'Book of Mormon', resolved: { volume: 'bom', textVersion: 'sebom', audioRecording: 'rex', verseId: '34541' } },
     content: { data: [{ verse: '1', format: 'prose', headings: { heading: 'Some Success' }, text: 'And it came to pass.' }, { verse: '2', format: 'prose', text: 'And after.' }] },
   },
   'talk:ldsgc/ldsgc202510/12': {
-    id: 'talk:ldsgc/ldsgc202510/12', title: 'Blessed Are the Peacemakers',
+    id: 'talk:ldsgc/ldsgc202510/12', title: 'Blessed Are the Peacemakers', mediaUrl: '/v',
     metadata: { speaker: 'By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles', parentTitle: 'October 2025', date: '2025-10-04', content: ['First.', '## Peace', 'Second.'] },
   },
-  'singalong:hymn/5': { id: 'singalong:hymn/5', title: 'High on the Mountain Top', metadata: { number: 5 }, content: { data: [['High on the mountain top']] } },
-  'readalong:poetry/remedy/01': { id: 'readalong:poetry/remedy/01', title: 'The Peace of Wild Things', metadata: { author: 'Wendell Berry' }, content: { data: [['When despair']] } },
-  'readalong:poetry/remedy/99': { id: 'readalong:poetry/remedy/99', title: 'Empty', metadata: {}, content: { data: [] } },
+  'singalong:hymn/5': { id: 'singalong:hymn/5', mediaUrl: '/h', title: 'High on the Mountain Top', metadata: { number: 5 }, content: { data: [['High on the mountain top']] } },
+  'readalong:poetry/remedy/01': { id: 'readalong:poetry/remedy/01', mediaUrl: '/p', title: 'The Peace of Wild Things', metadata: { author: 'Wendell Berry' }, content: { data: [['When despair']] } },
+  'readalong:poetry/remedy/99': { id: 'readalong:poetry/remedy/99', mediaUrl: '/p', title: 'Empty', metadata: {}, content: { data: [] } },
 };
 const catalog = { resolve: id => (items[id] ? { id } : null), getItem: async r => items[r.id] ?? null };
 const anchors = (saved = {}) => ({ load: (id, rec) => saved[`${id}|${rec}`] ?? [], save: (id, rec, a) => { saved[`${id}|${rec}`] = a; } });
@@ -32,6 +32,7 @@ describe('TextService.item', () => {
     expect(r.text.blocks.map(b => b.t)).toEqual(['heading', 'verse', 'verse']);
     expect(r.text.rev).toMatch(/^[0-9a-f]{12}$/);
     expect(r.etag).toMatch(/^[0-9a-f]{16}$/);
+    expect(Object.keys(r).sort()).toEqual(['etag', 'kind', 'text']);
   });
   it('talk: byline cleaned, office and conference in context; legacy id maps', async () => {
     const r = await svc().item('readalong', 'talks/ldsgc/ldsgc202510/12');
@@ -41,7 +42,7 @@ describe('TextService.item', () => {
     expect(r.text.blocks.map(b => b.t)).toEqual(['para', 'heading', 'para']);
   });
   it('talk: a session only from the data, a YAML date as a day', async () => {
-    const talk = { id: 'talk:ldsgc/x/1', title: 'T', metadata: { speaker: 'Presented by Someone', session: 'Saturday Morning', date: new Date('2025-10-04T00:00:00Z'), content: ['Words.'] } };
+    const talk = { id: 'talk:ldsgc/x/1', title: 'T', mediaUrl: '/v', metadata: { speaker: 'Presented by Someone', session: 'Saturday Morning', date: new Date('2025-10-04T00:00:00Z'), content: ['Words.'] } };
     const cat = { resolve: id => ({ id }), getItem: async () => talk };
     const r = await svc({ contentCatalog: cat }).item('talk', 'ldsgc/x/1');
     expect(r.text).toMatchObject({ byline: 'Someone', context: { session: 'Saturday Morning', date: '2025-10-04' } });
@@ -55,6 +56,26 @@ describe('TextService.item', () => {
     expect((await svc().item('readalong', 'poetry/remedy/99')).kind).toBe('none');
     expect((await svc().item('readalong', 'poetry/remedy/77')).kind).toBe('not_found');
     expect((await svc().item('plex', '1')).kind).toBe('not_found');
+  });
+  it('not_found when the resolved item is a container (not playable), none only for a playable item', async () => {
+    const container = { id: 'talk:ldsgc/ldsgc202510', title: 'October 2025', isPlayable: () => false, metadata: { content: ['Words.'] } };
+    const plain = { id: 'readalong:poetry/remedy', title: 'Remedy', content: { data: [['A line']] } };
+    const cat = { resolve: id => ({ id }), getItem: async r => (r.id.startsWith('talk:') ? container : plain) };
+    expect(await svc({ contentCatalog: cat }).item('talk', 'ldsgc/ldsgc202510')).toEqual({ kind: 'not_found' });
+    expect(await svc({ contentCatalog: cat }).item('readalong', 'poetry/remedy')).toEqual({ kind: 'not_found' });
+    const playableNoText = { id: 'talk:ldsgc/x/2', title: 'T', isPlayable: () => true, metadata: { content: [] } };
+    const cat2 = { resolve: id => ({ id }), getItem: async () => playableNoText };
+    expect((await svc({ contentCatalog: cat2 }).item('talk', 'ldsgc/x/2')).kind).toBe('none');
+  });
+  it('a manifest timing failure falls back to 0 with one warn', async () => {
+    const { lines, logger } = recorder();
+    const r = await svc({ logger, manifestTiming: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); } })
+      .item('readalong', 'scripture/bom/sebom/34541');
+    expect(r.kind).toBe('ok');
+    expect(r.text.timing).toEqual({ source: 'estimated', leadInMs: 0, tailMs: 0 });
+    expect(lines.filter(l => l.event === 'text.timing.manifest-failed')).toEqual([
+      { level: 'warn', event: 'text.timing.manifest-failed', data: { kind: 'scripture', recording: 'rex', error: 'EACCES' } },
+    ]);
   });
   it('a container request answers with the chapter the catalog picked', async () => {
     const cat = { resolve: id => ({ id }), getItem: async () => items['readalong:scripture/bom/sebom/34541'] };
@@ -131,6 +152,27 @@ describe('TextService.anchor', () => {
     await s.anchor('readalong', 'scripture/bom/sebom/34541', { block: 1, positionMs: 4000, rev: text.rev });
     expect(lines).toContainEqual({ level: 'warn', event: 'text.anchor.refused', data: { source: 'readalong', id: 'readalong:scripture/bom/sebom/34541', block: 1, why: 'rev' } });
     expect(lines.find(l => l.event === 'text.anchor.saved')).toMatchObject({ level: 'info', data: { source: 'readalong', id: 'readalong:scripture/bom/sebom/34541', block: 1, recording: 'rex', deltaMs: 0 } });
+  });
+  it('an unreadable anchor file fails the post without saving (no overwrite), logged once', async () => {
+    const { lines, logger } = recorder();
+    let saves = 0;
+    const store = { load: () => { throw new Error('bad yaml'); }, save: () => { saves += 1; } };
+    const s = svc({ logger, anchorStore: store });
+    const { text } = await s.item('hymn', '5');
+    lines.length = 0;
+    expect(await s.anchor('hymn', '5', { block: 0, positionMs: 1000, rev: text.rev })).toEqual({ kind: 'failed' });
+    expect(saves).toBe(0);
+    expect(lines.filter(l => l.event === 'text.anchor.load-failed')).toHaveLength(1);
+  });
+  it('a manifest timing failure while anchoring still saves and answers', async () => {
+    const { lines, logger } = recorder();
+    const saved = {};
+    const s = svc({ logger, anchorStore: anchors(saved), manifestTiming: () => { throw new Error('EIO'); } });
+    const { text } = await s.item('hymn', '5');
+    const r = await s.anchor('hymn', '5', { block: 0, positionMs: 1000, rev: text.rev });
+    expect(r).toMatchObject({ kind: 'ok', timing: { source: 'anchored', leadInMs: 0, tailMs: 0, starts: [1000] } });
+    expect(saved['singalong:hymn/5|default']).toHaveLength(1);
+    expect(lines.some(l => l.event === 'text.timing.manifest-failed')).toBe(true);
   });
   it('failed (logged) when the store cannot write', async () => {
     const { lines, logger } = recorder();

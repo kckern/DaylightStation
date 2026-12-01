@@ -27,6 +27,11 @@ function dayOf(v) {
 }
 
 /** Drops undefined and null fields (the answer never carries `session: null`). */
+/** A playable item (PlayableItem.isPlayable, or a plain item with media). Containers are not text items. */
+function isPlayableItem(item) {
+  return typeof item?.isPlayable === 'function' ? Boolean(item.isPlayable()) : Boolean(item?.mediaUrl);
+}
+
 function compact(obj) {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 }
@@ -63,6 +68,7 @@ export class TextService {
       this.#logger.sampled?.('text.item.served', {
         source, kind: got.text.kind, blocks: got.text.blocks.length, timing: got.text.timing.source, ms: Date.now() - started,
       }, { level: 'debug', maxPerMinute: 30, aggregate: true });
+      return { kind: 'ok', text: got.text, etag: got.etag };
     } else if (got.kind === 'none') {
       this.#logger.info?.('text.item.none', { source, id: got.id });
     }
@@ -77,20 +83,25 @@ export class TextService {
   async anchor(source, localId, { block, positionMs, rev } = {}) {
     const got = await this.#build(source, localId);
     if (got.kind !== 'ok') return got;
+    // An anchor file that could not be read must never be replaced by one holding only
+    // this press: fail the post (already logged once by the load) and save nothing.
+    if (got.anchorsUnreadable) return { kind: 'failed' };
     const { id, kind, blocks } = got.text;
     const recording = got.recording;
-    const merged = mergeAnchor(this.#loadAnchors(id, recording), { block, positionMs, rev }, { blocks, rev: got.text.rev });
+    const merged = mergeAnchor(got.savedAnchors, { block, positionMs, rev }, { blocks, rev: got.text.rev });
     if (!merged.ok) {
       this.#logger.warn?.('text.anchor.refused', { source, id, block, why: merged.why });
       return { kind: 'refused', why: merged.why };
     }
+    // Everything the answer needs is computed before the save, so a save is never
+    // followed by a failed request.
+    const timing = timingAnswer({ blocks, anchors: merged.anchors, ...this.#timing(kind, recording) });
     try {
       this.#anchors.save(id, recording, merged.anchors);
     } catch (err) {
       this.#logger.warn?.('text.anchor.failed', { source, id, recording, error: errorText(err) });
       return { kind: 'failed' };
     }
-    const timing = timingAnswer({ blocks, anchors: merged.anchors, ...this.#manifestTiming(kind, recording) });
     // Best effort, for the log only: how far the press moved the start home had for this block.
     const deltaMs = Math.round(positionMs - (got.text.timing.starts?.[block] ?? positionMs));
     this.#logger.info?.('text.anchor.saved', { source, id, block, recording, deltaMs });
@@ -109,7 +120,8 @@ export class TextService {
       this.#logger.warn?.('text.item.failed', { source, id: requested, error: errorText(err) });
       return { kind: 'failed' };
     }
-    if (!item) return { kind: 'not_found' };
+    // A container (a conference, a collection) is not a text item: 404, never 204.
+    if (!item || !isPlayableItem(item)) return { kind: 'not_found' };
     // A container request (`readalong:scripture/bom`) answers the chapter the catalog picked:
     // the text, its anchors and its id are that chapter's.
     const own = item.id ? canonicalTextId(item.id) : null;
@@ -118,13 +130,16 @@ export class TextService {
     if (!timedIndexes(blocks).length) return { kind: 'none', id };
     const rev = textRev(blocks);
     const recording = this.#recording(kind, item);
-    const anchors = this.#loadAnchors(id, recording).filter(a => a.rev === rev);
-    const timing = timingAnswer({ blocks, anchors, ...this.#manifestTiming(kind, recording) });
+    const { anchors: savedAnchors, unreadable } = this.#loadAnchors(id, recording);
+    const anchors = savedAnchors.filter(a => a.rev === rev);
+    const timing = timingAnswer({ blocks, anchors, ...this.#timing(kind, recording) });
     return {
       kind: 'ok',
       text: { id, kind, ...this.#heading(kind, item, recording), blocks, timing, rev },
       etag: textEtag(rev, timing),
       recording,
+      savedAnchors,
+      anchorsUnreadable: unreadable,
     };
   }
 
@@ -162,12 +177,23 @@ export class TextService {
     return { title, byline: number != null ? `Hymn ${number}` : '', context: compact({ number }) };
   }
 
+  /** The saved anchors; a store that throws is logged once and read as none (`unreadable`). */
   #loadAnchors(id, recording) {
     try {
-      return this.#anchors.load(id, recording) || [];
+      return { anchors: this.#anchors.load(id, recording) || [], unreadable: false };
     } catch (err) {
       this.#logger.warn?.('text.anchor.load-failed', { id, recording, error: errorText(err) });
-      return [];
+      return { anchors: [], unreadable: true };
+    }
+  }
+
+  /** Lead-in and tail; a manifest that cannot be read never fails the request. */
+  #timing(kind, recording) {
+    try {
+      return this.#manifestTiming(kind, recording) || { leadInMs: 0, tailMs: 0 };
+    } catch (err) {
+      this.#logger.warn?.('text.timing.manifest-failed', { kind, recording, error: errorText(err) });
+      return { leadInMs: 0, tailMs: 0 };
     }
   }
 }

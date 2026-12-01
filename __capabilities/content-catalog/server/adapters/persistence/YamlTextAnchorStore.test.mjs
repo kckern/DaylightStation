@@ -36,7 +36,10 @@ describe('YamlTextAnchorStore', () => {
     expect(() => s.load('talk:ldsgc/./x', 'default')).toThrow(TypeError);
     expect(() => s.load('talk:ldsgc/a b', 'default')).toThrow(TypeError);
     expect(() => s.load('nosource', 'default')).toThrow(TypeError);
-    expect(() => s.save(SCRIPTURE, '../rex', [])).toThrow(TypeError);
+    expect(() => s.save(SCRIPTURE, '../rex', [])).toThrow(/recording/);
+    expect(() => s.load('a/b:c', 'default')).toThrow(/text source/);
+    expect(() => s.load('a/b:c', 'default')).not.toThrow(/recording/);
+    expect(() => s.load(SCRIPTURE, 'a/b')).toThrow(/recording/);
   });
 
   it('throws for a damaged file (the caller logs it and treats it as [])', () => {

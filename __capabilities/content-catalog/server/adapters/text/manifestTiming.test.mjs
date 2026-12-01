@@ -26,6 +26,16 @@ describe('createManifestTiming', () => {
     expect(createManifestTiming(dir)('plex', 'default')).toEqual({ leadInMs: 0, tailMs: 0 });
   });
 
+  it('a manifest that does not parse answers 0 and warns (logger optional)', () => {
+    const dir = contentDir();
+    write(dir, 'readalong/poetry/manifest', 'timing: [unclosed\n');
+    const lines = [];
+    const logger = { warn: (event, data) => lines.push({ event, data }) };
+    expect(createManifestTiming(dir, { logger })('poem', 'default')).toEqual({ leadInMs: 0, tailMs: 0 });
+    expect(lines).toEqual([{ event: 'text.timing.manifest-unreadable', data: { kind: 'poem', error: expect.any(String) } }]);
+    expect(createManifestTiming(dir)('poem', 'default')).toEqual({ leadInMs: 0, tailMs: 0 });
+  });
+
   it('falls back to the default recording and ignores bad values', () => {
     const dir = contentDir();
     write(dir, 'readalong/talks/manifest', 'timing:\n  default: { leadIn: 1.25, tail: -4 }\n');
