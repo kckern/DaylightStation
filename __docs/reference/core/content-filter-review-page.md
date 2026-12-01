@@ -568,6 +568,40 @@ normal) says so on its card (`Overlaps "bravo"`, `+ n more`) and its band on the
 its handles (only the ones wholly before or after it do). The part menu's **Set in / out point here** always moves the part in hand's
 edge, wherever the playhead is.
 
+## Films read from their subtitles (2026-12-01)
+
+A film started with **Read its subtitles** (library Start a filter; pipeline and EDL in
+[content-filter.md](./content-filter.md), Films from their subtitles) has no list until Jev has read
+its subtitles. Its page has three states before the ordinary review, and the review then carries
+Jev's reasons and the subtitle lines.
+
+- **Pending** (`GET review` -> `pending: 'subtitles'`, run `queued` or `running`, `PendingSubtitles` in
+  `ReviewPage.jsx`). The page shows the run lock (`RunLock.jsx`): "Reading this film's subtitles", the
+  step's count ("Read n/N stretches"), the time it has run and **Stop**. While the `subtitles` step is
+  the one running the lock says "Its parts appear here when the read finishes. Stopping it keeps
+  nothing, and the film goes back to Start a filter."; a later step (the check) uses the usual
+  "Effects, timing and the card are locked" copy. **Stop** leaves the film with nothing, so it goes back
+  to the films list (`content_filter.review.subtitles_stopped`). The page polls until the list lands.
+- **Failed** (run `failed` or `interrupted`). "Its subtitles were not read", then the run's own error in
+  words (clock mismatch, no decision model, Jev unavailable, "Jev did not answer for n of m stretches;
+  nothing was saved."; an interrupted run: "The read stopped before it finished.") with **Try again**
+  (`POST start { from: 'subtitles' }`) and **Start empty instead** (`POST start`). A refusal shows under
+  them in the server's words (`subtitles_start_refused`). The library says "Subtitles not read" for the
+  film and its card step reads "Subtitles: <why>".
+- **Empty** (read finished, nothing flagged: the film is `household` with a `subtitles` header and no
+  parts). The list and the sign-off card say "Its subtitles had nothing to flag. Press / at a moment to
+  add a part." (not "No parts yet"). A stretch Jev did not read shows as one line, "Its subtitles were not
+  read between 12:10-15:00", on any subtitles film.
+- **The evidence list.** A part read from subtitles (`row.evidence`, up to six `{ at, text }`, merged
+  parts de-duplicated by time) shows **From the subtitles** under its why line in the part card: each
+  line with its time (`clock`), text only, in the film's own case. A word shows its line; a situation
+  shows the anchor line and its neighbours.
+- **The why lines** (`whyLine.js`; reasons from `reviewRows`, `REVIEW_ROWS_VERSION` 7). Jev's doubt comes
+  first, then whatever refine found (a word not found, a safe window, a long rough part):
+  `subtitles-innocent` "Jev thinks this word is innocent here", `subtitles-unjudged` "Jev did not judge
+  this word", `subtitles-unsure` "Jev was not sure about this" (confidence under 0.75). These parts stay
+  filtered until the grown-up decides; they are unsure, never removed.
+
 ## Review station
 
 One capture-phase listener owns the keys (they work while the video has focus; never inside text
@@ -716,6 +750,7 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `mark_refused` | `rk, rowId, edge, at` (+ `span`, or `mark` for an O at the pending mark) |
 | `action_failed` (warn) | `rk, rowId, key, to?, error` |
 | `audit_requested` (server) | `ratingKey, reason` |
+| `subtitles_pending`, `subtitles_retried`, `subtitles_started_empty`, `subtitles_stopped`, `subtitles_start_refused` (warn) | `rk, status, runId` / `rk` / `rk` / `rk` / `rk, how, error`: the pending and failed pages of a film read from its subtitles |
 
 Review clips log under `content-filter.clip.*` (player, frontend), `content-filter.review-clips.*`
 (the page), `content-filter.clips.*` (app) and `content-filter.clips.worker.*` (worker journal):

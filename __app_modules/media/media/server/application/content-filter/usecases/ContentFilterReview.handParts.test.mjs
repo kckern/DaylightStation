@@ -160,4 +160,16 @@ describe('ContentFilterReview: a film started from its subtitles', () => {
     const { review } = setup({ state: household() });
     expect(await review.get({ ratingKey: '9' })).not.toHaveProperty('subtitles');
   });
+  it('sign-off says the subtitles had nothing to flag, not "No parts yet", when a subtitles film has no parts', async () => {
+    const subtitles = { streamId: 3, language: 'eng', lines: 1200, stretches: { total: 12, read: 12, failed: 0 }, unread: [] };
+    const { review } = setup({ state: { ...household(), raw: { ...household().raw, subtitles } } });
+    const { signOff } = await review.get({ ratingKey: '9' });
+    expect(signOff.missing).toContain('Its subtitles had nothing to flag. Press / at a moment to add a part.');
+    expect(signOff.missing.join('|')).not.toContain('No parts yet');
+  });
+  it('a scratch film with no parts keeps the "No parts yet" line', async () => {
+    const { review } = setup({ state: household() });
+    const { signOff } = await review.get({ ratingKey: '9' });
+    expect(signOff.missing).toContain('No parts yet: press / at a moment to add one');
+  });
 });

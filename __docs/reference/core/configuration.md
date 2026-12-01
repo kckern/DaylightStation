@@ -195,6 +195,11 @@ on the provider's integration config. Written by
 `__backend/src/1_adapters/ai/AiUsageLedger.mjs`; recording never breaks the call
 it observes.
 
+The content filter's two `media` features: `content-filter-cards` (card text drafts) and
+`content-filter-subtitles` (reading a film's subtitles, Films from their subtitles in
+`content-filter.md`). The subtitles rows come from the filter worker, which cannot write the data
+volume: it returns them with its results and the app records them (`origin: worker:content-filter`).
+
 Audio is priced too. Whisper asks for `verbose_json` and bills the returned
 `duration` (`audioSeconds` on the row) at the per-minute rate; callers still get
 plain text. Text-to-speech (`1_adapters/ai/OpenAITTSAdapter.mjs`, moved out of
