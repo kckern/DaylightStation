@@ -1,3 +1,4 @@
+import { checkPeaks } from '../../../domain/content-filter/clipPeaks.mjs';
 import { clipWindows, missingWindows, parseClipFileName } from '../../../domain/content-filter/reviewClips.mjs';
 
 /** A claimed batch the worker has not finished in this long is handed out again. */
@@ -44,7 +45,7 @@ export class ContentFilterClips {
   async list(ratingKey) {
     const rk = String(ratingKey);
     const { clips } = await this.#current(rk);
-    return { clips: clips.map(({ name, start, end, bytes }) => ({ name, start, end, bytes })), pending: this.#queue.has(rk) };
+    return { clips: clips.map(({ name, start, end, bytes, peaks }) => ({ name, start, end, bytes, peaks: !!peaks })), pending: this.#queue.has(rk) };
   }
 
   /** Has this film asked for clips before (a list to keep up to date)? */
@@ -64,14 +65,15 @@ export class ContentFilterClips {
     const windows = missingWindows(rows, clips);
     const lastCheck = this.#checked.get(rk);
     const due = lastCheck == null || this.#now() - lastCheck > this.#recheck;
-    if (!rows.length || (!windows.length && !due)) return { queued: false, windows: [] };
+    const peaks = clips.filter((c) => !c.peaks).map(({ name, start, end }) => ({ name, start, end }));
+    if (!rows.length || (!windows.length && !peaks.length && !due)) return { queued: false, windows: [] };
     const prior = this.#queue.get(rk);
-    const entry = { windows, full: clipWindows(rows), sources: source ? [source] : [], wantedAt: this.#now(), reason,
+    const entry = { windows, peaks, full: clipWindows(rows), sources: source ? [source] : [], wantedAt: this.#now(), reason,
       // A batch in the worker's hands stays claimed; it will finish and the next want picks up the rest.
       owner: prior?.owner ?? null, claimedAt: prior?.claimedAt ?? null };
     this.#queue.set(rk, entry);
-    if (!prior || JSON.stringify(prior.windows) !== JSON.stringify(windows)) {
-      this.#logger.info?.('content-filter.clips.wanted', { ratingKey: rk, reason, windows: windows.length, seconds: windows.reduce((s, w) => s + w.end - w.start, 0), have: clips.length });
+    if (!prior || JSON.stringify(prior.windows) !== JSON.stringify(windows) || prior.peaks.length !== peaks.length) {
+      this.#logger.info?.('content-filter.clips.wanted', { ratingKey: rk, reason, windows: windows.length, peaks: peaks.length, seconds: windows.reduce((s, w) => s + w.end - w.start, 0), have: clips.length });
     }
     return { queued: true, windows };
   }
@@ -84,7 +86,7 @@ export class ContentFilterClips {
       if (e.owner) this.#logger.warn?.('content-filter.clips.claim-expired', { ratingKey: rk, owner: e.owner });
       e.owner = owner; e.claimedAt = now;
       this.#logger.info?.('content-filter.clips.claimed', { ratingKey: rk, owner, windows: e.windows.length });
-      return { ratingKey: rk, windows: e.windows, full: e.full, sources: e.sources };
+      return { ratingKey: rk, windows: e.windows, full: e.full, sources: e.sources, peaks: e.peaks };
     }
     return null;
   }
@@ -108,6 +110,26 @@ export class ContentFilterClips {
     const evicted = await this.#evict(rk);
     this.#logger.info?.('content-filter.clips.saved', { ratingKey: rk, name, bytes, ...(evicted.length ? { evicted: evicted.length } : {}) });
     return { bytes, evicted: evicted.length };
+  }
+
+  /** Keep the waveform peaks the worker made for one stored clip (the claimer only). */
+  async savePeaks(ratingKey, { owner, name }, body) {
+    const rk = String(ratingKey);
+    this.#mine(rk, owner);
+    const parsed = parseClipFileName(name);
+    if (!parsed) throw Object.assign(new Error('bad clip name'), { status: 400 });
+    if (!this.#store.pathOf(rk, name)) throw Object.assign(new Error('no such clip'), { status: 404 });
+    const checked = checkPeaks(body, parsed);
+    await this.#store.writePeaks(rk, name, JSON.stringify(checked));
+    const bins = Math.floor(checked.peaks.length * 3 / 4) - (checked.peaks.match(/=+$/)?.[0].length ?? 0);
+    this.#logger.info?.('content-filter.clips.peaks-saved', { ratingKey: rk, name, bins });
+    return { ok: true };
+  }
+
+  /** The clip's peaks file for serving, or null. */
+  async peaksFileOf(ratingKey, name) {
+    if (!parseClipFileName(name)) return null;
+    return this.#store.peaksPathOf(String(ratingKey), name);
   }
 
   /** The worker finished this film's batch (some may have failed). */

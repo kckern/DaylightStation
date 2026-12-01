@@ -170,6 +170,20 @@ describe('review clip routes', () => {
       expect(ranged.status).toBe(206);
       expect(ranged.headers['content-type']).toMatch(/video\/mp4/);
       expect((await request(app).get('/cf/42/clips/nope.mp4')).status).toBe(404);
+      // Peaks: none yet, no link; saved by the claimer, linked and served as cached JSON.
+      expect((await request(app).get('/cf/42/clips/5-9_85-116.mp4/peaks')).status).toBe(404);
+      expect((await request(app).post('/cf/42/clips/want')).body).toMatchObject({ queued: true, windows: [] });
+      await request(app).post('/cf/clips/claim').send({ owner: 'w' });
+      const pk = { v: 1, start: 85, end: 116, rate: 200, peaks: Buffer.from([1, 2, 3]).toString('base64') };
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4/peaks').set('X-Clip-Owner', 'other').send(pk)).status).toBe(409);
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4/peaks').set('X-Clip-Owner', 'w').send({ ...pk, v: 2 })).status).toBe(400);
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4/peaks').set('X-Clip-Owner', 'w').send(pk)).body).toEqual({ ok: true });
+      const withPeaks = await request(app).get('/cf/42/clips');
+      expect(withPeaks.body.clips[0].peaksUrl).toBe('/cf/42/clips/5-9_85-116.mp4/peaks');
+      const got = await request(app).get('/cf/42/clips/5-9_85-116.mp4/peaks');
+      expect(got.status).toBe(200);
+      expect(got.body).toEqual(pk);
+      expect(got.headers['cache-control']).toMatch(/max-age=604800.*immutable/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

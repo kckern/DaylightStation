@@ -39,7 +39,7 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const rk = rkOf(req);
       if (!rk) return res.status(400).json({ error: 'invalid ratingKey' });
       const { clips, pending } = await contentFilterClips.list(rk);
-      res.json({ clips: clips.map((c) => ({ ...c, url: `${req.baseUrl}/${rk}/clips/${c.name}` })), pending });
+      res.json({ clips: clips.map(({ peaks, ...c }) => ({ ...c, url: `${req.baseUrl}/${rk}/clips/${c.name}`, ...(peaks ? { peaksUrl: `${req.baseUrl}/${rk}/clips/${c.name}/peaks` } : {}) })), pending });
     }));
     // POST /:rk/clips/want -> { queued, windows } (the review page opening a film)
     router.post('/:ratingKey/clips/want', asyncHandler(async (req, res) => {
@@ -60,6 +60,18 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     router.put('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {
       if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
       try { res.json(await contentFilterClips.save(rkOf(req), { owner: clipOwner(req), name: req.params.name }, req)); } catch (error) { clipError(res, error); }
+    }));
+    // PUT /:rk/clips/:name/peaks (JSON { v, start, end, rate, peaks }, X-Clip-Owner) -> { ok } (the worker)
+    // Bodies are parsed by the app's JSON parser (50 MB limit), well over a clip's ~80 KB of peaks.
+    router.put('/:ratingKey/clips/:name/peaks', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      try { res.json(await contentFilterClips.savePeaks(rkOf(req), { owner: clipOwner(req), name: req.params.name }, req.body)); } catch (error) { clipError(res, error); }
+    }));
+    // GET /:rk/clips/:name/peaks -> the peaks JSON (a clip's name never changes content)
+    router.get('/:ratingKey/clips/:name/peaks', asyncHandler(async (req, res) => {
+      const file = await contentFilterClips.peaksFileOf(rkOf(req), req.params.name);
+      if (!file) return res.status(404).json({ error: 'no peaks for this clip' });
+      res.sendFile(file, { maxAge: '7d', immutable: true, headers: { 'Content-Type': 'application/json' } });
     }));
     // GET /:rk/clips/:name -> the MP4 (ranges; a clip's name never changes content)
     router.get('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {

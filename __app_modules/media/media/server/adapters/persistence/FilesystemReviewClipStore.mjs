@@ -1,11 +1,12 @@
 import path from 'path';
 import {
   createWriteStream, fileExists, readDirectoryAsync, getFileStatsAsync, ensureDirAsync,
-  readBytesPrefixAsync, renameFileAsync, removeFileAsync, setFileTimes,
+  readBytesPrefixAsync, renameFileAsync, writeTextFileStrictAsync, removeFileAsync, setFileTimes,
 } from '#system/utils/FileIO.mjs';
 import { pipeline } from 'stream/promises';
 import { Transform } from 'stream';
 import { parseClipFileName } from '../../domain/content-filter/reviewClips.mjs';
+import { peaksFileName } from '../../domain/content-filter/clipPeaks.mjs';
 import { IReviewClipStore } from '../../application/content-filter/ports/IReviewClipStore.mjs';
 
 /**
@@ -32,14 +33,20 @@ export class FilesystemReviewClipStore extends IReviewClipStore {
     return path.join(this.#dir(rk), name);
   }
 
+  #peaksFile(rk, name) {
+    this.#file(rk, name); // validates the name
+    return path.join(this.#dir(rk), peaksFileName(name));
+  }
+
   async list(rk) {
     const dir = this.#dir(rk);
     let names;
     try { names = await readDirectoryAsync(dir); } catch { return []; }
     const out = [];
+    const have = new Set(names);
     for (const name of names) {
       if (!parseClipFileName(name)) continue;
-      try { const st = await getFileStatsAsync(path.join(dir, name)); out.push({ name, bytes: st.size, at: st.mtimeMs }); } catch { /* removed meanwhile */ }
+      try { const st = await getFileStatsAsync(path.join(dir, name)); out.push({ name, bytes: st.size, at: st.mtimeMs, peaks: have.has(peaksFileName(name)) }); } catch { /* removed meanwhile */ }
     }
     return out;
   }
@@ -82,8 +89,28 @@ export class FilesystemReviewClipStore extends IReviewClipStore {
     return fileExists(file) ? file : null;
   }
 
+  async writePeaks(rk, name, text) {
+    const file = this.#peaksFile(rk, name);
+    await ensureDirAsync(path.dirname(file));
+    const partial = `${file}.${process.pid}.${Date.now()}.partial`;
+    try {
+      await writeTextFileStrictAsync(partial, text);
+      await renameFileAsync(partial, file);
+    } catch (e) {
+      await removeFileAsync(partial, { force: true });
+      throw e;
+    }
+  }
+
+  peaksPathOf(rk, name) {
+    const file = this.#peaksFile(rk, name);
+    return fileExists(file) ? file : null;
+  }
+
   async remove(rk, name) {
-    await removeFileAsync(this.#file(rk, name), { force: true });
+    const file = this.#file(rk, name);
+    await removeFileAsync(file, { force: true });
+    await removeFileAsync(this.#peaksFile(rk, name), { force: true });
   }
 
   async touch(rk, name) {
