@@ -1036,6 +1036,51 @@ Player: no watch-progress logging.
 While a run's export, refine or scenes step writes a film, every write to that film answers 409
 "A filter run is writing this film. Try again when it finishes."
 
+#### Review clips
+
+The worker also cuts **review clips** (Admin review plays them instead of the live transcode; why and
+how they play: [content-filter-review-page.md](./content-filter-review-page.md#review-clips-2026-11-30)).
+It runs beside the run loop (`cli/contentfilter/clipWorker.mjs`), so a refine that takes hours does
+not hold them back, and nothing more is needed to run it than the worker's existing setup
+(`--data-dir` or `PLEX_HOST`/`PLEX_TOKEN` for Plex, `CONTENT_FILTER_PATH_MAP`,
+`CONTENT_FILTER_PROXY_DIR`, ffmpeg). Without Plex access it logs `content-filter.clips.worker.disabled`
+and runs refine as before. An app without the clip routes answers 404 and the worker keeps polling
+quietly every 10 s.
+
+- **API** (before the write guard: a clip changes nothing the filter does, so it neither waits for a
+  run nor re-audits):
+
+  ```text
+  POST /clips/claim { owner }                       -> 204 | { ratingKey, windows, full, sources }   (worker)
+  POST /{rk}/clips/want                             -> { queued, windows }                           (review page)
+  GET  /{rk}/clips                                  -> { clips: [{ name, start, end, bytes, url }], pending }
+  PUT  /{rk}/clips/{name}  video/mp4, X-Clip-Owner  -> { bytes, evicted }   409 not the claimer, 400 not an MP4, 413 over 200 MB
+  POST /{rk}/clips/done { owner, cut, failed, error? } -> { ok }
+  GET  /{rk}/clips/{name}                           -> the MP4 (ranges, cached 7 days, immutable)
+  ```
+
+- **App** (`ContentFilterClips`, port `IReviewClipStore`, adapter `FilesystemReviewClipStore`): clips
+  live at `<mediaDir>/content-filter/clips/<rk>/<partId>-<size>_<start>-<end>.mp4` (written through a
+  partial file, checked for an MP4 `ftyp`). Requests are kept in memory (a restart loses them; the
+  next page visit or run asks again). A film is queued when a row is uncovered, or every 6 h to let
+  the worker compare the film copy. One worker holds a film's batch; a claim not finished in 10 min
+  goes out again; a film asked for again while it is cut goes out again after `done`. All clips stay
+  under `CONTENT_FILTER_CLIPS_MAX_GB` (app environment, default 4 GB), least recently served first
+  (serving touches a clip), never the film just written.
+- **Worker**: the film's first part (the copy the list is timed on), read through
+  `CONTENT_FILTER_PATH_MAP` when local, else from Plex. Picture: the cached 480p copy
+  (`CONTENT_FILTER_PROXY_DIR`) when it fits the film (`proxyFit`) and is H.264 yuv420p, copied as it is
+  (a keyframe every second, no B-frames; the MP4 edit list hides the lead-in before `start`);
+  re-encoded from the copy when it is another format; scaled and encoded from the film when there
+  is no copy (the worker never builds a copy for clips). Sound: the Plex-selected track of the film,
+  AAC stereo 128 kbps. `+faststart`, no chapters. One film and one ffmpeg at a time, `nice 19`, 2 threads, and only for films asked for (a review page opening one, a run settling, an audit on a film that has clips): never a sweep of the library.
+  Measured 2026-11-30 under host load ~100: a 40 s clip in 3 s CPU copied (about 3 MB) against 22 s
+  re-encoded. A clip whose name carries another `<partId>-<size>` than the film's now (a replaced
+  file) is cut again for the whole list, and the app drops the old copy's clips on the first new one.
+
+The worker's 480p copies: a crashed build's partial file (its pid gone, untouched for an hour) is
+removed by the next prune (2026-11-30: two 0.5 GB partials had sat 8 days).
+
 ### Review
 
 `GET /:rk/review` starts the film's audit when it has none or a stale one and nothing is queued or

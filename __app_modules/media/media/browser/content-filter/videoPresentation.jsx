@@ -9,6 +9,7 @@ import { filterSummary, isProvisional, bumperStartWindowSec } from './filterSumm
 import { useBumper } from './useBumper.js';
 import { previewStore, useTimingDrafts } from './preview/previewStore.js';
 import { useSurroundOverride } from "../../../../../__capabilities/playback/browser/surround-override.mjs";
+import { useClipStage } from './preview/useClipStage.jsx';
 
 /** A Set that reports every change (the unfiltered-peek ids). */
 class PeekSet extends Set {
@@ -50,13 +51,17 @@ const HOLD_WINDOW_MS = 40000;
  * @param {boolean} [args.bumperHeld] - hold the opening bumper back (the provenance
  *   handoff is still covering the opening); it shows once released, if still near the start
  */
-export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHeld = false }) {
+export function useMediaVideoPresentation({ media, isPlex, getMediaEl: getStreamEl, bumperHeld = false }) {
   // --- Content filter: on by default for certified titles; ?filter=0 off, ?filter=1 forced on ---
   const search = typeof window !== 'undefined' ? window.location.search : '';
   const forcedOff = filterMode({ search, certification: null, status: 'idle' }).reason === 'forced-off';
   const filterContentId = (isPlex && !forcedOff)
     ? (media?.assetId || media?.key || media?.plex || null)
     : null;
+  // Admin review's clips (useClipStage): while one plays, the filter and the review transport act on
+  // it, on the film's timeline. Everywhere else there are none and this is the stream's element.
+  const clipStage = useClipStage({ ratingKey: filterContentId ? String(filterContentId).replace(/^plex:/, '') : null, getMediaEl: getStreamEl });
+  const getMediaEl = clipStage.getEl;
   const { data: filterData, status: filterStatus, reload: reloadFilterData } = useFilterData(filterContentId, { enabled: !!filterContentId });
   const mode = filterMode({ search, certification: filterData?.certification ?? null, status: filterStatus,
     force: filterContentId && previewStore.isForced(filterContentId) ? 'on' : null });
@@ -77,9 +82,8 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
     loggedRef.current = key;
     logger().info(mode.enabled ? 'content-filter.default.on' : 'content-filter.default.off', { contentId: filterContentId, reason: mode.reason });
   }, [filterContentId, mode.enabled, mode.reason]);
-  const filterTransport = useMemo(() => ({
-    seek: (s) => { const el = getMediaEl(); if (el && Number.isFinite(s)) { try { el.currentTime = s; } catch (_) { /* ignore */ } } },
-  }), [getMediaEl]);
+  const clipSeek = clipStage.seek;
+  const filterTransport = useMemo(() => ({ seek: (s) => clipSeek(s) }), [clipSeek]);
   // Admin review's unsaved timing (null everywhere else): the preview plays the dragged edges.
   const previewDrafts = useTimingDrafts();
   const { activeOverlays: filterOverlays, activeCard: filterCard, effectiveCues: filterCues, filterActive, lastFired } = useContentFilter({
@@ -88,7 +92,7 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
     edl: filterData?.edl,
     profile: filterData?.profile,
     override: filterData?.override,
-    part: partFromSrc(media?.mediaUrl || media?.url || getMediaEl?.()?.currentSrc),
+    part: partFromSrc(media?.mediaUrl || media?.url || getStreamEl?.()?.currentSrc),
     enabled: filterEnabled && !!filterData?.edl,
     bypass: bypassRef.current,
     drafts: previewDrafts,
@@ -104,7 +108,7 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
     [filterCues, filterData],
   );
   const bumperWindowSec = useMemo(() => bumperStartWindowSec(filterCues), [filterCues]);
-  const bumperShown = useBumper({ getMediaEl, enabled: filterEnabled && hasEdl && !bumperHeld, startWindowSec: bumperWindowSec });
+  const bumperShown = useBumper({ getMediaEl: getStreamEl, enabled: filterEnabled && hasEdl && !bumperHeld, startWindowSec: bumperWindowSec });
   const badgeState = filterStatus === 'failed' ? 'failed' : (provisional ? 'provisional' : 'certified');
   const showChrome = !!filterContentId && ((filterEnabled && hasEdl) || filterStatus === 'failed');
 
@@ -187,6 +191,8 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
   const holdRef = useRef(null);
   const getElRef = useRef(getMediaEl);
   getElRef.current = getMediaEl;
+  const getStreamElRef = useRef(getStreamEl);
+  getStreamElRef.current = getStreamEl;
   const release = useCallback(() => {
     const h = holdRef.current;
     if (!h) return;
@@ -243,7 +249,8 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
     };
     const unbind = previewStore.bind({
       position: () => { const t = getMediaEl?.()?.currentTime; return Number.isFinite(t) ? t : null; },
-      duration: () => { const d = getMediaEl?.()?.duration; return Number.isFinite(d) && d > 0 ? d : null; },
+      // The film's length: the stream's, also while a review clip plays.
+      duration: () => { const d = getStreamElRef.current?.()?.duration; return Number.isFinite(d) && d > 0 ? d : null; },
       seek,
       play,
       hold,
@@ -290,8 +297,7 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
     unbindRef.current?.reset?.(); // only if this player still owns the store
   }, []);
 
-  return {
-    overlay: showChrome && (
+  const filterOverlay = showChrome && (
         <FilterOverlay
           activeOverlays={filterOverlays}
           activeCard={filterCard}
@@ -300,6 +306,9 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl, bumperHel
           bumper={bumperShown ? { summary: filterSummaryLine } : null}
           badge={{ state: badgeState, active: filterActive, onOpen: surround.available === false || badgeState === 'failed' ? undefined : openSurround }}
         />
-      ),
+      );
+  return {
+    // The review clip goes under the filter's overlay, so its effects cover the clip as they do the stream.
+    overlay: clipStage.node ? <>{clipStage.node}{filterOverlay || null}</> : filterOverlay,
   };
 }

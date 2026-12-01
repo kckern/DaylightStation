@@ -106,8 +106,19 @@ export function proxyFit({ original, proxy }) {
  * Keep the cache folder under `maxBytes`: remove finished copies (`*.mkv`), least recently used
  * first (a reused copy is touched), never `keep`, never a partial or a lock. Returns the names
  * removed. Each copy is ~0.5-1.5 GB at 480p (review 2026-11-12: nothing ever removed them).
+ * A crashed build's partial (its pid gone, untouched for an hour) goes too.
  */
-export function pruneProxies({ dir, maxBytes, keep = null }) {
+export function pruneProxies({ dir, maxBytes, keep = null, alive = pidAlive, now = Date.now() }) {
+  // A partial copy whose builder is gone and that has not grown for an hour is a crashed build's:
+  // nothing will finish or remove it (2026-11-30: two such 0.5 GB partials, 8 days old).
+  try {
+    for (const n of readdirSync(dir)) {
+      const m = /\.mkv\.(\d+)\.partial$/.exec(n);
+      if (!m || alive(Number(m[1]))) continue;
+      const f = path.join(dir, n);
+      if (now - statSync(f).mtimeMs > 3600e3) rmSync(f, { force: true });
+    }
+  } catch { /* a cache: never fail for it */ }
   let entries;
   try { entries = readdirSync(dir).filter((n) => n.endsWith('.mkv')).map((n) => { const st = statSync(path.join(dir, n)); return { n, size: st.size, at: st.mtimeMs }; }); } catch { return []; }
   let total = entries.reduce((sum, e) => sum + e.size, 0);

@@ -11,11 +11,63 @@ import { asyncHandler } from '#system/http/middleware/index.mjs';
  * ratingKey is the Plex rating key (contentId `plex:<ratingKey>`); it is
  * digit-sanitized to prevent path traversal.
  */
-export function createContentFilterRouter({ getContentFilter, contentFilterScenes = null, contentFilterArt = null, contentFilterReview = null, contentFilterLibrary = null, jobs = null, logger = console } = {}) {
+export function createContentFilterRouter({ getContentFilter, contentFilterScenes = null, contentFilterArt = null, contentFilterReview = null, contentFilterLibrary = null, contentFilterClips = null, jobs = null, logger = console } = {}) {
   if (!getContentFilter || typeof getContentFilter.execute !== 'function') {
     throw new Error('createContentFilterRouter requires getContentFilter');
   }
   const router = express.Router();
+
+  // Review clips (ContentFilterClips): low-res cuts around each part of a film's review list, made by
+  // the filter worker, so Admin review never waits on a live transcode. Before the write guard below:
+  // a clip changes nothing the filter does, so it neither waits for a run nor re-audits.
+  if (contentFilterClips) {
+    const rkOf = (req) => String(req.params.ratingKey).replace(/[^0-9]/g, '');
+    const clipOwner = (req) => String(req.body?.owner || req.get('x-clip-owner') || '').slice(0, 120);
+    const clipError = (res, error) => {
+      if ([400, 404, 409, 413].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      throw error;
+    };
+    // POST /clips/claim { owner } -> 204 | { ratingKey, windows, full, sources } (the worker)
+    router.post('/clips/claim', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      const claimed = contentFilterClips.claim(clipOwner(req));
+      if (!claimed) return res.status(204).end();
+      res.json(claimed);
+    }));
+    // GET /:rk/clips -> { clips: [{ name, start, end, bytes, url }], pending } (the review player)
+    router.get('/:ratingKey/clips', asyncHandler(async (req, res) => {
+      const rk = rkOf(req);
+      if (!rk) return res.status(400).json({ error: 'invalid ratingKey' });
+      const { clips, pending } = await contentFilterClips.list(rk);
+      res.json({ clips: clips.map((c) => ({ ...c, url: `${req.baseUrl}/${rk}/clips/${c.name}` })), pending });
+    }));
+    // POST /:rk/clips/want -> { queued, windows } (the review page opening a film)
+    router.post('/:ratingKey/clips/want', asyncHandler(async (req, res) => {
+      const rk = rkOf(req);
+      if (!rk) return res.status(400).json({ error: 'invalid ratingKey' });
+      try { res.json(await contentFilterClips.want(rk, { reason: 'page' })); } catch (error) {
+        if (error.status === 404) return res.json({ queued: false, windows: [] });
+        throw error;
+      }
+    }));
+    // POST /:rk/clips/done { owner, cut, failed, error? } -> { ok } (the worker, after its batch)
+    router.post('/:ratingKey/clips/done', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      const b = req.body || {};
+      try { res.json(contentFilterClips.done(rkOf(req), { owner: clipOwner(req), cut: Number(b.cut) || 0, failed: Number(b.failed) || 0, error: b.error || null })); } catch (error) { clipError(res, error); }
+    }));
+    // PUT /:rk/clips/:name (video/mp4 body, X-Clip-Owner) -> { bytes } (the worker, one clip)
+    router.put('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {
+      if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
+      try { res.json(await contentFilterClips.save(rkOf(req), { owner: clipOwner(req), name: req.params.name }, req)); } catch (error) { clipError(res, error); }
+    }));
+    // GET /:rk/clips/:name -> the MP4 (ranges; a clip's name never changes content)
+    router.get('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {
+      const file = await contentFilterClips.fileOf(rkOf(req), req.params.name);
+      if (!file) return res.status(404).json({ error: 'no such clip' });
+      res.sendFile(file, { maxAge: '7d', immutable: true, headers: { 'Content-Type': 'video/mp4' } });
+    }));
+  }
 
   // Every write to a film is refused while a run is writing its files (the child writes the same
   // override and refined EDL). A write that changes what the household gets re-audits the film;

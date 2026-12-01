@@ -139,3 +139,37 @@ describe('POST /jobs/claim keeps the worker build to a safe charset', () => {
     expect(await claim(undefined)).toBeNull();
   });
 });
+
+describe('review clip routes', () => {
+  it('worker claims, uploads and finishes; the page lists and plays the clip with ranges', async () => {
+    const { mkdtempSync, rmSync } = await import('fs');
+    const os = await import('os'); const path = await import('path');
+    const { ContentFilterClips } = await import('../application/content-filter/usecases/ContentFilterClips.mjs');
+    const { FilesystemReviewClipStore } = await import('../adapters/persistence/FilesystemReviewClipStore.mjs');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cf-clip-api-'));
+    try {
+      const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+      const clips = new ContentFilterClips({ store: new FilesystemReviewClipStore({ mediaDir: dir }), rowsOf: async () => [{ in: 100, out: 101 }], logger });
+      const jobs = { ...jobsStub(), busyWriting: async () => true };
+      const app = express();
+      app.use(express.json());
+      app.use('/cf', createContentFilterRouter({ getContentFilter: { execute: async () => null }, contentFilterClips: clips, jobs, logger }));
+      expect((await request(app).post('/cf/clips/claim').send({ owner: 'w' })).status).toBe(204);
+      expect((await request(app).post('/cf/42/clips/want')).body).toEqual({ queued: true, windows: [{ start: 85, end: 116 }] });
+      expect((await request(app).post('/cf/clips/claim').send({ owner: 'w' })).body).toMatchObject({ ratingKey: '42', windows: [{ start: 85, end: 116 }] });
+      const file = Buffer.alloc(1000); file.write('ftypisom', 4, 'latin1');
+      // A film busy with a run still takes clips: they change nothing the filter does.
+      const put = await request(app).put('/cf/42/clips/5-9_85-116.mp4').set('X-Clip-Owner', 'w').set('Content-Type', 'video/mp4').send(file);
+      expect(put.status).toBe(200);
+      expect(put.body).toMatchObject({ bytes: 1000 });
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4').set('X-Clip-Owner', 'other').set('Content-Type', 'video/mp4').send(file)).status).toBe(409);
+      expect((await request(app).post('/cf/42/clips/done').send({ owner: 'w', cut: 1 })).body).toEqual({ ok: true });
+      const list = await request(app).get('/cf/42/clips');
+      expect(list.body).toEqual({ pending: false, clips: [{ name: '5-9_85-116.mp4', start: 85, end: 116, bytes: 1000, url: '/cf/42/clips/5-9_85-116.mp4' }] });
+      const ranged = await request(app).get('/cf/42/clips/5-9_85-116.mp4').set('Range', 'bytes=0-99');
+      expect(ranged.status).toBe(206);
+      expect(ranged.headers['content-type']).toMatch(/video\/mp4/);
+      expect((await request(app).get('/cf/42/clips/nope.mp4')).status).toBe(404);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

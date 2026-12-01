@@ -26,6 +26,8 @@ vi.mock('../../../lib/hooks/useApiResource.js', () => ({
   },
   invalidateApiResources: vi.fn(),
 }));
+// The player's review clips ask the app on their own; these tests count the page's own requests.
+vi.mock('./useReviewClips.js', () => ({ useReviewClips: () => {} }));
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => {
   calls.push({ path, body, method });
   const fail = failNext && failNext(path, method);

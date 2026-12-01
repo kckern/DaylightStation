@@ -15,6 +15,8 @@ export async function createContentFilterRuntime({ configService, rootLogger, ai
   const { ContentFilterReview } = await import("../application/content-filter/usecases/ContentFilterReview.mjs");
   const { ContentFilterLibrary } = await import("../application/content-filter/usecases/ContentFilterLibrary.mjs");
   const { createTitleQueue } = await import("../application/content-filter/titleQueue.mjs");
+  const { ContentFilterClips } = await import("../application/content-filter/usecases/ContentFilterClips.mjs");
+  const { FilesystemReviewClipStore } = await import("../adapters/persistence/FilesystemReviewClipStore.mjs");
   const logger = rootLogger.child({ module: 'content-filter-api' });
   // Heavy runs happen in the filter worker (Debian; the app image cannot install refine's
   // Python stack). CONTENT_FILTER_EXECUTOR=inline runs them in this process instead.
@@ -33,9 +35,21 @@ export async function createContentFilterRuntime({ configService, rootLogger, ai
   const plexClient = contentRegistry?.get?.('plex')?.client || null;
   const contentFilterReview = new ContentFilterReview({ contentFilterRepository, jobs, digestOf, logger, titleQueue });
   const contentFilterLibrary = new ContentFilterLibrary({ contentFilterRepository, jobs, digestOf, plex: plexClient });
-  // A landed audit drops review marks whose row moved or went away.
-  jobs.onAudit(async (rk) => { await contentFilterReview.pruneMarks(rk); contentFilterLibrary.invalidate(rk); });
-  jobs.onSettled(({ ratingKey }) => contentFilterLibrary.invalidate(ratingKey));
+  // Review clips: cut by the filter worker around each part of a film's list (Admin review plays them).
+  const contentFilterClips = new ContentFilterClips({
+    store: new FilesystemReviewClipStore({ mediaDir: configService.getMediaDir() }),
+    rowsOf: async (rk) => (await contentFilterReview.get({ ratingKey: rk }))?.rows || [],
+    logger,
+  });
+  const wantClips = (rk, reason) => contentFilterClips.want(rk, { reason })
+    .catch((err) => logger.debug?.('content-filter.clips.want-skipped', { ratingKey: rk, reason, error: err?.message }));
+  // A landed audit drops review marks whose row moved or went away, and asks for clips its moved rows lack.
+  jobs.onAudit(async (rk) => {
+    await contentFilterReview.pruneMarks(rk); contentFilterLibrary.invalidate(rk);
+    if (await contentFilterClips.known(rk).catch(() => false)) wantClips(rk, 'audit');
+  });
+  // A finished run (refined timing, a new list): gather the film's clips before anyone opens it.
+  jobs.onSettled(({ ratingKey }) => { contentFilterLibrary.invalidate(ratingKey); wantClips(ratingKey, 'run-settled'); });
   // Inline runs die with this process. A worker's runs outlive an app restart: the worker marks a
   // run interrupted when its heartbeat stops, and the app watches the store to see runs settle.
   if (inline) await jobs.recover(); else jobs.watch();
@@ -59,6 +73,7 @@ export async function createContentFilterRuntime({ configService, rootLogger, ai
     contentFilterScenes,
     contentFilterReview,
     contentFilterLibrary,
+    contentFilterClips,
     jobs,
     logger,
   });

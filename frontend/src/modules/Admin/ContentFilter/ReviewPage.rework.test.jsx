@@ -9,6 +9,8 @@ const row = (id, kind, members, verdict) => ({ id, peekId: members[0] || id.spli
 const redo = (reason) => ({ verdict: 'redo', ...(reason ? { reason } : {}) });
 let payload;
 vi.mock('../../../lib/hooks/useApiResource.js', () => ({ useApiResource: () => ({ data: payload, loading: false, error: null, reload: () => {} }) }));
+// The player's review clips ask the app on their own; these tests count the page's own requests.
+vi.mock('./useReviewClips.js', () => ({ useReviewClips: () => {} }));
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); if (failWith) throw new Error(failWith); return {}; } }));
 vi.mock('../../../../../__app_modules/media/media/browser/playback.mjs', () => ({ default: () => <div /> }));
 const { ContentFilterReview } = await import('./ContentFilterAdmin.jsx');

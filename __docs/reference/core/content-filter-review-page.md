@@ -449,6 +449,46 @@ last message, the preview retry and the `?` keymap sheet.
 
 **Review video quality.** The review player requests the film at 360p / 1000 kbps (`REVIEW_QUALITY` in `ReviewPlayer.jsx`; the standard `maxResolution` / `maxVideoBitrate` playback-quality caps, see `__docs/reference/player/playback-quality.md`), so seeks and jumps land fast. Raise it for a closer look at a picture effect.
 
+### Review clips (2026-11-30)
+
+Stepping to a part never waits on a live Plex transcode (owner: "optimistically gather chunks around
+the cues in question … 480p or lower is acceptable … not wasteful of time, compute, or memory";
+before this, far seeks on the 360p transcode stalled 57–67 s under host load). The filter worker
+cuts a short 480p H.264/AAC MP4 around each part of the film's review list ahead of time; inside a
+clip's window the review player plays the clip, everywhere else the stream as before.
+
+- **Windows** (`server/domain/content-filter/reviewClips.mjs`): each row's `in − 15 s` to
+  `out + 15 s` in whole seconds, windows within 10 s merged, a longer one cut in consecutive clips of
+  at most 5 min, at most 40 min of film per title (parts still to judge first, then acting ones,
+  then parts that play). A row counts as covered when clips hold `in − 4 s` (the jump lead) to
+  `out + 2 s` end to end, so a hand fix that moves a part a little needs no new clip.
+- **Asking** (`useReviewClips.js`): opening a film sends `POST /:rk/clips/want`, then reads
+  `GET /:rk/clips` every 5 s while the worker is still cutting (`pending`), else every minute, and
+  hands the clips to the player (`previewStore.setClips`). The app also asks when a run settles (so
+  a freshly refined film has its clips before anyone opens it) and when an audit lands for a film
+  that has clips (moved rows). Nothing waits on a clip: with none, or before they exist, the stream
+  plays.
+- **Playing** (`preview/useClipStage.jsx`, `preview/clipStage.js`, wired in `videoPresentation.jsx`):
+  a seek (`jumpToCue`, ← →, a lane click, the editing loop, a skip-card's own seek) that lands inside
+  a clip shows a clip `<video>` over the stream (under the filter's overlay) and pauses the stream;
+  one outside every clip goes back to the stream at that time, carrying play or pause across. A clip
+  that ends hands on to the next clip that carries on from its end, else back to the stream. The
+  filter and the review transport see the clip through a facade on the film's timeline (clip time +
+  `start`), so mutes, bleeps, blurs, cards and peeks act on the clip exactly as on the stream; the
+  film's length still comes from the stream. While a clip plays the stream stays paused (a Player
+  start-up or recovery play is paused again), the Player's loading spinner and pause overlay stay
+  away (`setClipCovering`, `suppressPauseOverlay`), and a click on the picture plays or pauses the
+  clip. A clip that fails to load goes back to the stream and is not tried again on this visit.
+  Other screens never set clips, so they never get the clip element.
+- **Making** (worker): see content-filter.md, Pipeline runs → Review clips.
+
+**Verify** (Home Alone, rk 655107; Sonic, rk 775444): open the film's review page; the log store shows
+`content-filter.clips.wanted` (server), then `content-filter.clips.worker.cut` lines (worker journal:
+`journalctl --user -u daylight-cf-worker`) and `content-filter.clips.saved`; `GET /api/v1/content-filter/655107/clips`
+lists them. Step through parts: each lands at once, `content-filter.clip.entered` (frontend) per clip,
+the card's mutes and bleeps act on it, and the player container carries `data-clip`. A seek far from
+every part logs `content-filter.clip.left` and streams as before.
+
 ## Observability
 
 Every event is `content_filter.review.<name>`, logged by the review station (frontend, `context.app`
@@ -483,6 +523,19 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `toggle_play` (debug) | `rk, to` |
 | `action_failed` (warn) | `rk, rowId, key, to?, error` |
 | `audit_requested` (server) | `ratingKey, reason` |
+
+Review clips log under `content-filter.clip.*` (player, frontend), `content-filter.review-clips.*`
+(the page), `content-filter.clips.*` (app) and `content-filter.clips.worker.*` (worker journal):
+
+| Event | Fields |
+|-------|--------|
+| `content-filter.review-clips.wanted` / `.loaded` / `.want-failed` / `.load-failed` (warn) | `ratingKey, windows` / `clips, pending` / `error` |
+| `content-filter.clip.entered` | `ratingKey, start, end, at, reason` (`seek`, `end`: run on from the previous clip), `from` (`stream`, `clip`) |
+| `content-filter.clip.left` | `ratingKey, start, end, at, reason` (`seek`, `end`, `error`, `clips-changed`) |
+| `content-filter.clip.failed` (warn) | `ratingKey, start, end, code` (the media error code) |
+| `content-filter.clips.wanted` (server) | `ratingKey, reason` (`page`, `run-settled`, `audit`), `windows, seconds, have` |
+| `content-filter.clips.claimed` / `.claim-expired` (warn) / `.saved` / `.replaced` / `.evicted` / `.done` (server) | `ratingKey, owner, windows` / `owner` / `name, bytes, evicted?` / `source, removed` / `removed, films, bytes` / `cut, failed, error?` |
+| `content-filter.clips.worker.claimed` / `.cut` / `.cut-failed` / `.done` / `.error` / `.disabled` (worker) | `ratingKey, cuts, replaced, picture` (`copy`, `copy-encoded`, `film`), `kind` / `name, bytes, ms` / `error` / `cut, failed` |
 
 `refused` in `session.end` counts `effect_refused` plus `verdict_refused`; `blocked` counts
 `unsaved_timing_blocked`.
