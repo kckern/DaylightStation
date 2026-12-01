@@ -127,9 +127,13 @@ export class TextService {
     }
     // A container (a conference, a collection) is not a text item: 404, never 204.
     if (!item || !isPlayableItem(item)) return { kind: 'not_found' };
-    // A container request (`readalong:scripture/bom`) answers the chapter the catalog picked:
+    // A scripture container request (`readalong:scripture/bom`) answers the chapter the catalog picked:
     // the text, its anchors and its id are that chapter's.
     const own = item.id ? canonicalTextId(item.id) : null;
+    // Talks only: LocalContentAdapter answers a conference id (`talk:ldsgc/ldsgc202510`)
+    // with a talk it picked from the folder. A conference has no text of its own, so a
+    // talk that is not the one asked for is not_found (scripture keeps the chapter pick).
+    if (kind === 'talk' && own && own !== requested) return { kind: 'not_found' };
     const id = own && textKindOf(own) === kind ? own : requested;
     const blocks = this.#blocks(kind, item);
     if (!timedIndexes(blocks).length) return { kind: 'none', id };

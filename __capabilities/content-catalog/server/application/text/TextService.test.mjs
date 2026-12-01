@@ -82,6 +82,12 @@ describe('TextService.item', () => {
     const r = await svc({ contentCatalog: cat }).item('readalong', 'scripture/bom');
     expect(r.text.id).toBe('readalong:scripture/bom/sebom/34541');
   });
+  it('a conference answers not_found even when the catalog picks one of its talks', async () => {
+    const cat = { resolve: id => ({ id }), getItem: async () => items['talk:ldsgc/ldsgc202510/12'] };
+    expect(await svc({ contentCatalog: cat }).item('talk', 'ldsgc/ldsgc202510')).toEqual({ kind: 'not_found' });
+    expect(await svc({ contentCatalog: cat }).anchor('talk', 'ldsgc/ldsgc202510', { block: 0, positionMs: 1, rev: 'r' })).toEqual({ kind: 'not_found' });
+    expect((await svc({ contentCatalog: cat }).item('talk', 'ldsgc/ldsgc202510/12')).kind).toBe('ok');
+  });
   it('failed (logged) when the catalog throws', async () => {
     const { lines, logger } = recorder();
     const cat = { resolve: id => ({ id }), getItem: async () => { throw new Error('disk gone'); } };

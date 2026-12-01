@@ -108,6 +108,22 @@ describe('/text/item over the real registry', () => {
     expect(r.body.blocks[0].t).toBe('stanza');
   });
 
+  it('an encoded id reaches the same item as the plain path', async () => {
+    const plain = await request(app).get('/text/item/talk/ldsgc/ldsgc202510/12').expect(200);
+    const encoded = await request(app).get('/text/item/talk/ldsgc%2Fldsgc202510%2F12').expect(200);
+    expect(encoded.body).toEqual(plain.body);
+  });
+
+  it('404 for a poem id that climbs out of the collection', async () => {
+    await request(app).get('/text/item/readalong/poetry/remedy/..%2F..%2Ftalks%2Fmanifest').expect(404);
+    await request(app).get('/text/item/readalong/poetry%2F..%2Ftalks%2Fldsgc%2Fldsgc202510%2F12').expect(404);
+  });
+
+  it('404 for a real container (a conference), though the adapter picks a talk from it', async () => {
+    await request(app).get('/text/item/talk/ldsgc/ldsgc202510').expect(404);
+    await request(app).get('/text/item/readalong/talks/ldsgc/ldsgc202510').expect(404);
+  });
+
   it('404 for an unknown talk and for a source with no text kind', async () => {
     await request(app).get('/text/item/talk/ldsgc/ldsgc202510/99').expect(404);
     await request(app).get('/text/item/plex/12345').expect(404);
