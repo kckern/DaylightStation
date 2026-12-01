@@ -164,9 +164,17 @@ export const mediaLog = {
   // Household media memory on the start page and item menus (batch A:
   // FIND.7a/9a/10a/11a/12a/13a, PLAY.4a).
   homeShown:              info('home.shown'),
-  // Visual redesign (2026-10): a row stepped with its ‹ › buttons, a tile's editions opened.
-  rowStepped:             debug('home.row-stepped'),
+  // A tile's editions opened.
   tileEditionOpened:      info('home.tile-edition-opened'),
+  // Start page by job (2026-12-01): a line's See all, the line's fit when it
+  // changes, a Find area, Surprise me, the History link, a Playing now control.
+  homeSeeAll:             info('home.see-all'),
+  homeLineFit:            debug('home.line-fit'),
+  homeFindOpened:         info('home.find-opened'),
+  homeSurprise:           info('home.surprise'),
+  homeHistoryOpened:      info('home.history-opened'),
+  homePlayingNowCommand:  info('home.playing-now-command'),
+  homePicksFailed:        warn('home.picks-failed'),
   // The tile's play disc right-clicked or held: the screen picker for this one play.
   tileScreenPickerOpened: info('home.tile-screen-picker-opened'),
   householdLoadFailed:    warn('household.load-failed'),

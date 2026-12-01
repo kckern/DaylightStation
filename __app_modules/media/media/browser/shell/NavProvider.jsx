@@ -15,6 +15,8 @@ import { NavContext } from "./navContext.js";
 // eslint-disable-next-line react-refresh/only-export-components -- primary area metadata must be consumed by shell controls alongside the Provider
 export const AREA_FOR_VIEW = Object.freeze({
   home: 'home',
+  // One start-page section opened whole (its See all).
+  'home-section': 'home',
   browse: 'browse',
   detail: 'browse',
   nowPlaying: 'home',

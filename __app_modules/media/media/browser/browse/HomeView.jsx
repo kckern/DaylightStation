@@ -1,42 +1,42 @@
 // frontend/src/modules/Media/browse/HomeView.jsx
-// The start page (FIND.7a): what is
-// playing on other screens right now ("Now on <screen> · Remote · Move here",
-// FIND.10a/AC3), the server-built suggestions for THIS screen in their order —
-// Favourites as large pictures first (FIND.12b), Carry on with where each
-// screen stopped (FIND.10a), Usually (here) at this time, New — and the
-// household's Recent from every screen, labelled with where it played
-// (FIND.9a). Nothing playing anywhere is ever suggested (the server leaves it
-// out). With nothing to suggest the page leads into Browse.
+// The start page, laid out by job (__docs/reference/media/media-app.md, "Jobs
+// to be done" and "The start page and the household's memory"), most urgent
+// first: Playing now (dense rows, only when something is on), Carry on (the
+// first card larger; absent when empty), [Occasions: a later phase], Something
+// for now (today's picks, Surprise me), Find (library areas, then the
+// favourites), and the link to History. With nothing in the first sections
+// the page leads with Find.
+//
+// No sideways scrolling: each section is ONE line of whole tiles
+// (TileLine.jsx), then "See all (k)", which opens the section as a grid (this
+// view with `section`, the `home-section` nav view).
 //
 // Every item has the whole verb set (⋯) and follows the one tap rule: a
 // picture (or title) opens the item — a collection's list, an item's detail
-// page — and the small ▶ disc on the art plays it where the disc says. Rows share one left edge, scroll sideways with a hidden
-// scrollbar and, with a pointer, step with ‹ › at the heading's right end.
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActionIcon, Button, Group, Stack, Title } from '@mantine/core';
-import { IconDeviceRemote, IconArrowBarToDown, IconLayoutGrid, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+// page — and the small ▶ disc on the art plays it where the disc says.
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Button, Group, Stack } from '@mantine/core';
+import { IconHistory } from '@tabler/icons-react';
 import { useApiResource } from "../../../../../frontend/src/lib/hooks/useApiResource.js";
 import { whileDocumentVisible } from "../../../../../frontend/src/lib/hooks/useVisibleRefresh.js";
 import { getDeviceId } from "../../../../../frontend/src/lib/deviceIdentity.js";
-import { EmptyState } from "../../../../../frontend/src/lib/ui/states.jsx";
 import { LoadErrorLine } from "../shared/LoadErrorLine.jsx";
 import Skeleton from '@/lib/ui/Skeleton.jsx';
 import { useRetryRegion } from '@/lib/ui/useRetryRegion.js';
-import { getPreferredScrollBehavior } from '@/lib/ui/browserMotion.js';
 import { useNav } from "../shell/NavProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { HomeTile } from "./HomeTile.jsx";
-import { tileKind, collapseEditions, editionsLabel, presentTitle, progressPercent } from "./tilePresentation.js";
+import { collapseEditions, editionsLabel, presentTitle, progressPercent } from "./tilePresentation.js";
+import { TileLine, TileGrid } from "./TileLine.jsx";
+import { PicksLine } from "./PicksLine.jsx";
+import { PlayingNow } from "./PlayingNow.jsx";
+import { FindSection } from "./FindSection.jsx";
+import { findAreas } from "./findAreas.js";
 import { HOUSEHOLD_PATHS, suggestionsPath } from "../household/householdApi.js";
-import {
-  toItem, formatLeft, spotLine, differingSpots, whereLine, playedAtLabel, nowOnScreenIds, bareScreenId,
-} from "../household/householdModel.js";
+import { toItem, formatLeft, spotLine, differingSpots, whereLine } from "../household/householdModel.js";
 import { useFavourites, householdResourceLogger } from "../household/useHousehold.js";
 import { useItemVerbs } from "../household/useItemVerbs.jsx";
-import { useMoveHere } from "../household/useMoveHere.js";
 import { useStartingOn } from "../cast/useStartingOn.js";
-import { ItemMenu } from "../household/ItemMenu.jsx";
-import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import "./Home.scss";
 
@@ -61,165 +61,32 @@ function useRetryDegradedResource({ data, resourceKey, revalidating, poll }, dev
   }, [degraded, revalidating, resourceKey, poll, deviceId]);
 }
 
-function rowTestId(rowId) {
-  return `home-row-${rowId}`;
-}
-
 function tileTestId(rowId, id) {
   return `home-tile-${rowId}-${id}`;
 }
 
-// How far a ‹ › step moves: most of the visible row, keeping one tile in view.
-const STEP_FRACTION = 0.85;
-
-function TileRow({ rowId, title, children }) {
-  const scrollRef = useRef(null);
-  const [edges, setEdges] = useState({ start: true, end: true });
-  const measure = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const start = el.scrollLeft <= 1;
-    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
-    setEdges((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
-  }, []);
-  useEffect(() => {
-    measure();
-    const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [measure, children]);
-  const step = (direction) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * Math.max(120, el.clientWidth * STEP_FRACTION), behavior: getPreferredScrollBehavior(el) });
-    mediaLog.rowStepped({ row: rowId, direction: direction < 0 ? 'back' : 'forward' });
-  };
-  return (
-    <section className={`home-row home-row--${rowId}`} data-testid={rowTestId(rowId)} aria-labelledby={`${rowTestId(rowId)}-title`}>
-      <div className="home-row-head">
-        <Title order={2} className="home-row-title" id={`${rowTestId(rowId)}-title`}>{title}</Title>
-        <div className="home-row-steps" hidden={edges.start && edges.end}>
-          <ActionIcon variant="subtle" color="gray" size={44} aria-label={`Scroll ${title} back`} data-testid={`home-step-${rowId}-back`}
-            disabled={edges.start} onClick={() => step(-1)}>
-            <IconChevronLeft size={20} aria-hidden />
-          </ActionIcon>
-          <ActionIcon variant="subtle" color="gray" size={44} aria-label={`Scroll ${title} forward`} data-testid={`home-step-${rowId}-forward`}
-            disabled={edges.end} onClick={() => step(1)}>
-            <IconChevronRight size={20} aria-hidden />
-          </ActionIcon>
-        </div>
-      </div>
-      <div
-        className="home-row-scroll"
-        ref={scrollRef}
-        onScroll={measure}
-        // A tile focused by keyboard is brought wholly into the row. The browser's own focus scroll stops short
-        // and the row's snap then pulls it back, leaving the tile half outside; aligning it to a snap point
-        // (the row's start edge) is the position the snap leaves alone.
-        onFocus={(e) => {
-          const tile = e.target?.closest?.('.home-tile');
-          const row = scrollRef.current;
-          if (!tile || !row) return;
-          const t = tile.getBoundingClientRect();
-          const r = row.getBoundingClientRect();
-          if (t.left < r.left - 1 || t.right > r.right + 1) tile.scrollIntoView({ inline: 'start', block: 'nearest' });
-        }}
-      >{children}</div>
-    </section>
-  );
-}
-
-// A placeholder row in the same tile shape as the row it stands for (Home opens on
-// Carry on: 16:9 stills), so nothing jumps when the real row arrives.
-const SKELETON_SIZE = { wide: [208, 117], poster: [136, 204], square: [152, 152] };
-function RowSkeleton({ kind = 'wide' }) {
-  const [w, h] = SKELETON_SIZE[kind] ?? SKELETON_SIZE.wide;
+// A placeholder line in the shape of Carry on's first card, so nothing jumps
+// when the real section arrives.
+function LineSkeleton() {
   return (
     <div className="home-row" data-testid="home-loading">
       <Skeleton height={22} width="30%" radius="sm" />
-      <div className="home-row-scroll">
-        {[0, 1, 2].map(i => <Skeleton key={i} height={h} width={w} radius="md" />)}
+      <div className="home-line">
+        {[0, 1, 2].map(i => <Skeleton key={i} height={204} width={136} radius="md" />)}
       </div>
     </div>
   );
 }
 
-/**
- * "Now on Living Room TV · Remote · Move here" — never offered as carry on.
- * Remote needs that screen's live session here (the fleet store, keyed by
- * its fleet/peek id, browsers included); Move here additionally needs a
- * playback-owner identity. A screen with no live session here shows
- * "Now on <screen>" with its ⋯ verbs only.
- */
-function NowOnRow({ entries, nameFor, run, favourites }) {
-  const { push } = useNav();
-  const moveHere = useMoveHere();
-  const fleet = useContext(FleetContext);
-  const store = fleet?.store ?? null;
-  // Re-render when screens report state, so the verbs appear once they can work.
-  useSyncExternalStore(store?.subscribeAll ?? noSubscribe, store?.getAll ?? noSnapshot, store?.getAll ?? noSnapshot);
-  if (!entries.length) return null;
-  return (
-    <TileRow rowId="now-on" title="Playing now">
-      {entries.map((entry, position) => {
-        const screen = nameFor(entry.deviceId) ?? 'another screen';
-        const entryPoint = { point: 'home', section: 'now-on', position };
-        const deviceId = bareScreenId(entry.deviceId);
-        // Remote needs only a live session here (browser rows included);
-        // Move here also needs the playback-owner identity createMoveRequest
-        // checks, which browser snapshots do not carry.
-        const fleetEntry = store?.getEntry?.(deviceId) ?? null;
-        const canRemote = Boolean(fleetEntry?.snapshot);
-        const canMove = Boolean(!fleetEntry?.offline && fleetEntry?.snapshot?.meta?.playbackOwner);
-        const testId = tileTestId('now-on', `${deviceId}-${entry.contentId}`);
-        const contextId = `now-on-${encodeURIComponent(deviceId)}-${encodeURIComponent(entry.contentId)}`;
-        const item = toItem(entry);
-        return (
-          <div key={`${entry.deviceId}-${entry.contentId}`} className={`home-tile home-tile--now home-tile--${tileKind(entry)}`} data-testid={testId}>
-            <div className="home-tile-art">
-              <div className="home-tile-picture home-tile-picture--static" aria-hidden>
-                {entry.thumbnail ? <img src={entry.thumbnail} alt="" loading="lazy" /> : null}
-              </div>
-            </div>
-            <div className="home-tile-head">
-              <div className="home-tile-body">
-                <span id={`${contextId}-title`} className="home-tile-title" title={entry.title ?? 'Something'}>{presentTitle(entry) ?? 'Something'}</span>
-                <span id={`${contextId}-where`} className="home-tile-line" data-testid={`${testId}-where`}>Now on {screen}</span>
-              </div>
-              {item && (
-                <div className="home-tile-more">
-                  <ItemMenu item={{ ...item, title: entry.title ?? item.title }} onVerb={kind => run(kind, item, { entry, entryPoint })}
-                    favourite={favourites.has(item.id)} testId={testId} />
-                </div>
-              )}
-            </div>
-            {(canRemote || canMove) && (
-              <Group gap={6} className="home-tile-actions">
-                {canRemote && <Button size="sm" variant="default" data-testid={`${testId}-remote`}
-                  aria-describedby={`${contextId}-title ${contextId}-where`}
-                  leftSection={<IconDeviceRemote size={14} aria-hidden />}
-                  onClick={() => push('peek', { deviceId })}>
-                  Remote
-                </Button>}
-                {canMove && <Button size="sm" variant="default" data-testid={`${testId}-move-here`}
-                  aria-describedby={`${contextId}-title ${contextId}-where`}
-                  leftSection={<IconArrowBarToDown size={14} aria-hidden />}
-                  onClick={() => moveHere(entry.deviceId, entry)}>
-                  Move here
-                </Button>}
-              </Group>
-            )}
-          </div>
-        );
-      })}
-    </TileRow>
-  );
-}
+// The page, by job (media-app.md "The start page, section by section"):
+// what is on, what to carry on, the occasions we are about to start (job 3:
+// not built yet; its section slots in here), something for now, how to find
+// something, then the way to History. A section with nothing to say is absent.
+export const SECTION_ORDER = Object.freeze(['now-on', 'carry-on', 'occasions', 'picks', 'find', 'history']);
 
-const noSubscribe = () => () => {};
-const noSnapshot = () => null;
+// Sections that open whole under See all (the `home-section` view).
+const EXPANDABLE = new Set(['carry-on', 'picks', 'favourites']);
+const SECTION_TITLES = Object.freeze({ 'carry-on': 'Carry on', picks: 'Something for now', favourites: 'Favourites' });
 
 /**
  * The ONE muted meta line under a tile: the most useful fact. Carry on is
@@ -249,56 +116,70 @@ export function tileMeta(rowId, item, entry, nameFor, { editionCount = 1 } = {})
   }
   // A favourite show names its next part (its Continue is in the ⋯ menu).
   if (rowId === 'favourites' && item.continue?.title) return `Next: ${item.continue.title}`;
-  if (rowId === 'time-of-day') return item.days ? `${item.days} days at about this time` : null;
-  if (rowId === 'new') return item.latest?.title ? `New: ${item.latest.title}` : 'Recently added';
+  // A pick says why it is offered, in one line.
+  if (rowId === 'picks') return item.reason?.text ?? null;
   return null;
 }
 
-export function HomeView() {
+const PICKS_PATH = 'api/v1/media/picks';
+const CONFIG_PATH = 'api/v1/media/config';
+
+/**
+ * The start page, or one of its sections opened whole (`section`, from See all).
+ * @param {{section?: 'carry-on'|'picks'|'favourites'|null}} props
+ */
+export function HomeView({ section = null }) {
   // Read each render: the app may adopt its browser id after first paint.
   const deviceId = getDeviceId();
   const suggestions = useApiResource(suggestionsPath(deviceId), { swr: true, label: 'media-suggestions', logger: householdResourceLogger });
   const carryOn = useApiResource(HOUSEHOLD_PATHS.carryOn, { swr: true, label: 'media-carry-on', logger: householdResourceLogger });
-  const recent = useApiResource(HOUSEHOLD_PATHS.recent, { swr: true, label: 'media-recent', logger: householdResourceLogger });
+  const picks = useApiResource(PICKS_PATH, { swr: true, label: 'media-picks', logger: householdResourceLogger });
+  // The same read SearchProvider makes for its scopes (shared request).
+  const config = useApiResource(CONFIG_PATH, { label: 'Media search scopes' });
   const { regionProps: suggestionsRegion, retry: retrySuggestions } = useRetryRegion(suggestions.reload, suggestions.loading || suggestions.revalidating);
-  const { regionProps: recentRegion, retry: retryRecent } = useRetryRegion(recent.reload, recent.loading || recent.revalidating);
   useRetryDegradedResource(suggestions, deviceId);
   useRetryDegradedResource(carryOn, deviceId);
-  useRetryDegradedResource(recent, deviceId);
   const favourites = useFavourites();
   const { run, overlays, nameFor } = useItemVerbs();
   const { labelsFor, destinationFor } = usePlayDestination();
   // The tile's ▶ names its screen, the same words the detail page's Play uses.
   const playLabelFor = (item, title) => labelsFor(item, { verb: `Play ${title}` }).sentence;
   const { startingOnFor } = useStartingOn();
-  const { goToArea } = useNav();
+  const { push } = useNav();
 
   const carryById = useMemo(() => new Map((carryOn.data?.items ?? []).map(entry => [entry.contentId, entry])), [carryOn.data]);
   const nowOn = useMemo(() => (carryOn.data?.nowOn ?? []).filter(entry => entry?.deviceId && entry.deviceId !== deviceId), [carryOn.data, deviceId]);
-  const nowOnIds = useMemo(() => nowOnScreenIds(nowOn), [nowOn]);
   const rows = Array.isArray(suggestions.data?.rows) ? suggestions.data.rows.filter(row => row?.items?.length) : [];
-  const recentItems = Array.isArray(recent.data?.items) ? recent.data.items : [];
+  const rowItems = (id) => rows.find(row => row.id === id)?.items ?? [];
+  const carryItems = rowItems('carry-on');
+  const favouriteItems = rowItems('favourites');
+  const pickItems = Array.isArray(picks.data?.items) ? picks.data.items : [];
+  const areas = useMemo(() => findAreas(config.data?.searchScopes), [config.data]);
 
-  const shownKey = suggestions.data?.generatedAt ?? null;
+  const shownKey = `${suggestions.data?.generatedAt ?? ''}|${picks.data?.date ?? ''}`;
   const loggedRef = useRef(null);
   useEffect(() => {
-    if (!suggestions.data || loggedRef.current === shownKey) return;
+    if (section || !suggestions.data || loggedRef.current === shownKey) return;
     loggedRef.current = shownKey;
     mediaLog.homeShown({
       deviceId,
-      empty: suggestions.data.empty === true,
-      rows: rows.map(row => ({ id: row.id, count: row.items.length })),
-      nowOn: nowOn.length,
-      recent: recentItems.length,
+      sections: [
+        nowOn.length ? 'now-on' : null, carryItems.length ? 'carry-on' : null, pickItems.length ? 'picks' : null,
+        areas.length ? 'find' : null, 'history',
+      ].filter(Boolean),
+      nowOn: nowOn.length, carryOn: carryItems.length, picks: pickItems.length, favourites: favouriteItems.length, areas: areas.length,
     });
-  }, [suggestions.data, shownKey, deviceId, rows, nowOn.length, recentItems.length]);
+  }, [section, suggestions.data, shownKey, deviceId, nowOn.length, carryItems.length, pickItems.length, favouriteItems.length, areas.length]);
   useEffect(() => {
-    for (const [section, resource] of [['suggestions', suggestions], ['carry-on', carryOn], ['recent', recent]]) {
-      if (resource.error) mediaLog.householdLoadFailed({ section, error: resource.error.message });
+    for (const [name, resource] of [['suggestions', suggestions], ['carry-on', carryOn]]) {
+      if (resource.error) mediaLog.householdLoadFailed({ section: name, error: resource.error.message });
     }
-  }, [suggestions.error, carryOn.error, recent.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [suggestions.error, carryOn.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (picks.error) mediaLog.homePicksFailed({ status: picks.error.status ?? null, error: picks.error.message });
+  }, [picks.error]);
 
-  const tileFor = (rowId, raw, group = null, position = null) => {
+  const tileFor = (rowId, raw, group = null, position = null, { large = false } = {}) => {
     const item = toItem(raw);
     if (!item) return null;
     // Where the tap was, for the play's context (media tech doc, "The item channel").
@@ -307,7 +188,6 @@ export function HomeView() {
     const entry = carryById.get(item.id) ?? null;
     const favourite = favourites.has(item.id);
     const testId = tileTestId(rowId, item.id);
-    const big = rowId === 'favourites';
     const cont = raw.continue?.contentId ? { id: raw.continue.contentId, title: raw.continue.title ?? null, itemType: 'leaf' } : null;
     const editionItems = group && group.editions.length > 1 ? group.editions.map(toItem).filter(Boolean) : null;
     const percent = progressPercent(raw.percent ?? entry?.percent ?? null, (entry ?? raw).finished === true);
@@ -317,7 +197,7 @@ export function HomeView() {
         item={item}
         title={title}
         kind={null}
-        size={big ? 'large' : 'normal'}
+        size={large ? 'large' : 'normal'}
         testId={testId}
         meta={startingOnFor(item.id) ?? tileMeta(rowId, raw, entry, nameFor, { editionCount: group?.editions.length ?? 1 })}
         progress={percent}
@@ -341,96 +221,85 @@ export function HomeView() {
     );
   };
 
-  let suggestionBody;
-  if (suggestions.loading && !suggestions.data) suggestionBody = <RowSkeleton />;
-  else if (suggestions.error && !suggestions.data) {
-    suggestionBody = <LoadErrorLine kind="suggestions" testId="home-suggestions-error" onRetry={retrySuggestions} />;
-  } else if (!suggestions.error && (suggestions.data?.empty === true || rows.length === 0)) {
-    suggestionBody = (
-      <div data-testid="home-suggestions-empty">
-        <EmptyState
-          title="Nothing to suggest yet"
-          hint="Browse the library to find something to play."
-          action={{ label: 'Browse', onClick: () => goToArea('browse') }}
-        />
-      </div>
+  const tilesFor = (rowId, items, { firstLarge = false } = {}) =>
+    collapseEditions(items, { idOf: raw => raw?.contentId ?? raw?.id, collapse: rowId !== 'carry-on' })
+      .map((group, position) => tileFor(rowId, group.entry, group, position, { large: firstLarge && position === 0 }))
+      .filter(Boolean);
+  const seeAll = (id) => () => push('home-section', { section: id });
+  const surprise = (item, position) => {
+    const it = toItem(item);
+    if (it) run('playNow', it, { entryPoint: { point: 'home', section: 'picks', position } });
+  };
+
+  // ── One section opened whole (See all) ────────────────────────────────────
+  if (section && EXPANDABLE.has(section)) {
+    let body;
+    if (section === 'picks') {
+      body = <PicksLine items={pickItems} expanded onSurprise={surprise} tileFor={(item, position) => tileFor('picks', item, null, position)} />;
+    } else {
+      const items = section === 'carry-on' ? carryItems : favouriteItems;
+      body = items.length
+        ? <TileGrid id={section} title={SECTION_TITLES[section]} tiles={tilesFor(section, items)} />
+        : null;
+    }
+    return (
+      <Stack data-testid="home-section-view" className="home-view home-view--section" gap="lg">
+        {suggestions.loading && !suggestions.data ? <LineSkeleton /> : body}
+        {overlays}
+      </Stack>
     );
-  } else {
-    suggestionBody = (
+  }
+
+  // ── The start page ───────────────────────────────────────────────────────
+  let carryOnSection = null;
+  if (suggestions.loading && !suggestions.data) carryOnSection = <LineSkeleton />;
+  else if (suggestions.error && !suggestions.data) {
+    carryOnSection = <LoadErrorLine kind="suggestions" testId="home-suggestions-error" onRetry={retrySuggestions} />;
+  } else if (carryItems.length) {
+    carryOnSection = (
       <>
         {suggestions.error ? <LoadErrorLine kind="suggestions" testId="home-suggestions-error" onRetry={retrySuggestions} /> : null}
-        {rows.map(row => (
-          <TileRow key={row.id} rowId={row.id} title={row.title}>
-            {collapseEditions(row.items, { idOf: raw => raw?.contentId ?? raw?.id, collapse: row.id !== 'carry-on' })
-              .map((group, position) => tileFor(row.id, group.entry, group, position))}
-          </TileRow>
-        ))}
+        <TileLine id="carry-on" title="Carry on" tiles={tilesFor('carry-on', carryItems, { firstLarge: true })} onSeeAll={seeAll('carry-on')} />
       </>
     );
   }
 
-  let recentBody;
-  if (recent.loading && !recent.data) recentBody = <RowSkeleton />;
-  else if (recent.error && !recent.data) {
-    recentBody = <LoadErrorLine kind="recent" testId="home-recent-error" onRetry={retryRecent} />;
-  } else if (!recent.error && recentItems.length === 0) {
-    recentBody = <p className="home-recents-empty" data-testid="home-recents-empty">Things played on any screen will show up here.</p>;
-  } else {
-    recentBody = (
-      <>
-        {recent.error ? <LoadErrorLine kind="recent" testId="home-recent-error" onRetry={retryRecent} /> : null}
-        <TileRow rowId="recent" title="Recent">
-          {collapseEditions(recentItems, { idOf: entry => entry?.contentId ?? entry?.id }).map(({ entry, editions }, position) => {
-            const item = toItem(entry);
-            if (!item) return null;
-            const entryPoint = { point: 'home', section: 'recent', position };
-            const title = presentTitle(entry) ?? item.title ?? 'Untitled';
-            const screens = nowOnIds.get(item.id);
-            const where = screens?.length ? `Now on ${nameFor(screens[0])}` : whereLine(entry, nameFor);
-            const editionItems = editions.length > 1 ? editions.map(toItem).filter(Boolean) : null;
-            const base = [playedAtLabel(entry.plays?.[0]?.startedAt ?? entry.lastPlayed), where].filter(Boolean).join(' · ');
-            const label = editionsLabel(editions.length);
-            const meta = label ? [base, label].filter(Boolean).join(' · ') : base;
-            return (
-              <HomeTile
-                key={item.id}
-                item={item}
-                title={title}
-                testId={tileTestId('recent', item.id)}
-                meta={meta || null}
-                progress={progressPercent(entry.percent ?? null, entry.finished === true)}
-                onPicture={() => run('open', item, { entry, via: 'tile' })}
-                pictureLabel={`Open ${title}`}
-                onPlay={() => run('playNow', item, { entry, entryPoint })}
-                onPlayOn={(targetIds) => run('playNow', item, { entry, entryPoint, targetIds })}
-                playAsks={destinationFor(item).source === 'ask'}
-                playLabel={playLabelFor(item, title)}
-                playElsewhere={destinationFor(item).targetIds.length > 0}
-                onVerb={kind => run(kind, item, { entry, entryPoint })}
-                favourite={favourites.has(item.id)}
-                watched={entry.finished === true}
-                removable
-                editions={editionItems}
-                onEdition={(edition) => { mediaLog.tileEditionOpened({ contentId: edition.id, editions: editions.length }); run('open', edition); }}
-              />
-            );
-          })}
-        </TileRow>
-      </>
-    );
-  }
+  // Occasions (job 3) are a later phase: their section goes here, between
+  // Carry on and Something for now (SECTION_ORDER).
+  const occasionsSection = null;
+
+  const picksSection = (
+    <PicksLine items={pickItems} onSurprise={surprise} onSeeAll={seeAll('picks')}
+      tileFor={(item, position) => tileFor('picks', item, null, position)} />
+  );
+
+  const findSection = (
+    <FindSection areas={areas}>
+      {favouriteItems.length > 0 && (
+        <TileLine id="favourites" title="Favourites" level={3} tiles={tilesFor('favourites', favouriteItems)} onSeeAll={seeAll('favourites')} />
+      )}
+    </FindSection>
+  );
+
+  // History (job 6) is its own page; the start page carries the way there.
+  const historyLink = (
+    <Group justify="flex-start">
+      <Button variant="subtle" color="gray" leftSection={<IconHistory size={16} aria-hidden />}
+        data-testid="home-history" onClick={() => { mediaLog.homeHistoryOpened({}); push('history', {}); }}>
+        History
+      </Button>
+    </Group>
+  );
 
   return (
     <Stack data-testid="home-view" className="home-view" gap="lg">
-      <NowOnRow entries={nowOn} nameFor={nameFor} run={run} favourites={favourites} />
-      <Stack component="section" gap="lg" aria-label="Suggestions" {...suggestionsRegion}>{suggestionBody}</Stack>
-      <section aria-label="Recent activity" {...recentRegion}>{recentBody}</section>
-      <Group justify="flex-start">
-        <Button variant="subtle" color="gray" leftSection={<IconLayoutGrid size={16} aria-hidden />}
-          data-testid="home-browse" onClick={() => goToArea('browse')}>
-          Browse everything
-        </Button>
-      </Group>
+      <PlayingNow entries={nowOn} nameFor={nameFor} run={run} favourites={favourites} localId={deviceId} />
+      {/* Always mounted: a Retry that finds Carry on empty keeps focus here. */}
+      <div className="home-section-slot" data-testid="home-carry-on-region" {...suggestionsRegion}>{carryOnSection}</div>
+      {occasionsSection}
+      {picksSection}
+      {findSection}
+      {historyLink}
       {overlays}
     </Stack>
   );
