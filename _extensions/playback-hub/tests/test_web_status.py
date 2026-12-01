@@ -152,9 +152,9 @@ with tempfile.TemporaryDirectory() as td:
         check(st["cast_max_min"] is None, "no cast_max_min -> None")
         # Present -> passed through.
         st3 = web.slot_status({"slot": 9, "mac": "11:22:33:44:55:66", "name": "10-SYNC",
-                               "class": "public", "label": "Upstairs bulb",
+                               "class": "public", "label": "Bedroom Bulb Speaker",
                                "cast_volume": 30, "cast_max_min": 120})
-        check(st3["label"] == "Upstairs bulb", f"label from device (got {st3.get('label')})")
+        check(st3["label"] == "Bedroom Bulb Speaker", f"label from device (got {st3.get('label')})")
         check(st3["cast_volume"] == 30, f"cast_volume from device (got {st3.get('cast_volume')})")
         check(st3["cast_max_min"] == 120, f"cast_max_min from device (got {st3.get('cast_max_min')})")
         check(st3["name"] == "10-SYNC", "name is unchanged when a label is set")

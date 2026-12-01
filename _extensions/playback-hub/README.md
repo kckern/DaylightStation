@@ -166,7 +166,7 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
 | `validate_config.py` | Pre-flight validation of `devices.yml` (schema, MAC format, queue URLs) — called from `playback-hub.sh` on every load |
 | `sync_config.sh` | Cron-driven rsync of `devices.yml` from DaylightStation SSOT in Dropbox |
 | `test_peak_meter.py` | Unit tests for `peak_meter.py` |
-| `devices.yml` | Per-instance config — kept in repo as a reference template; production copy lives on the box and in Dropbox SSOT |
+| `devices.json` | Old legacy-format example config (made-up addresses); `devices.yml` itself is gitignored and lives on the box and in the Dropbox SSOT |
 
 ### Runtime files (on the hub, gitignored)
 
@@ -191,7 +191,7 @@ The central cache (`cache/<plex_id>.mp3`, single-writer via `cache_manager.sh`) 
 
 ## Configuration
 
-Production config lives at `data/household/playback-hub/config.yml` in the DaylightStation Dropbox SSOT — the path the household config registry (`shared/contracts/householdConfig.mjs`) declares for this app. `sync_config.sh` rsyncs it to the box every 60s via a systemd timer, reading its rsync source from `SYNC_SRC` in `~/playback-hub/sync.env` on the hub. The committed `devices.yml` here is a documentation reference, not a deployment artifact.
+Production config lives at `data/household/playback-hub/config.yml` in the DaylightStation Dropbox SSOT — the path the household config registry (`shared/contracts/householdConfig.mjs`) declares for this app. `sync_config.sh` rsyncs it to the box every 60s via a systemd timer, reading its rsync source from `SYNC_SRC` in `~/playback-hub/sync.env` on the hub. There is no committed `devices.yml`: that name is gitignored, so a copy in this folder is a local working file only. The committed `devices.json` is an old example in the legacy JSON format (made-up MAC addresses); the daemon and `web.py` still fall back to a `devices.json` on the box when no `devices.yml` exists, but the schema below is the current one.
 
 ### Device schema (per slot)
 
@@ -215,7 +215,7 @@ devices:
         end: '21:00'
         queue: plex:675465
         shuffle: true
-    label: Upstairs bulb                 # optional name people see (status `label`); defaults to `name`
+    label: Bedroom Bulb Speaker          # optional name people see (status `label`); defaults to `name`
     # For class:public slots only:
     ha_entity_id: switch.1_bedroom_main_lights
     cast_volume: 30                      # start volume for a cast that names no --volume (else volume.default)
@@ -325,6 +325,11 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 | `PUT` | `/api/devices/<slot>` | Update device config |
 | `DELETE` | `/api/devices/<slot>` | Remove device |
 | `POST` | `/api/playback/<slot>/<action>` | `toggle` / `play` / `pause` / `next` / `prev` |
+| `POST` | `/api/playback/<slot>/seek` | `{seconds}` (a number ≥ 0): jump to that point in the current track. 409 when nothing is playing |
+| `POST` | `/api/playback/<slot>/jump` | `{index}` (0 up to the playlist length − 1): play that queue entry |
+| `POST` | `/api/playback/<slot>/volume` | `{volume}`: set the volume, held inside the slot's `volume.min`/`volume.max` (0–100 when unset); answers the volume actually set |
+| `POST` | `/api/playback/<slot>/stop` | No body. Ends the session through the daemon (`playback-hub.sh cmd stop <color>`), same as `/api/play` with `action: stop` |
+| `GET` | `/api/queue/<slot>` | `{ok, slot, current, items: [{index, plex_id, title}]}` from mpv's playlist; `current` is the playing entry's index or null, `plex_id` null for non-Plex files. 409 when nothing is playing |
 | `POST` | `/api/play` | Remote dispatch from DaylightStation — `{action,target,content_id,volume,duration_min,resume_previous}` (target = color, "all", "all-private", "all-public") |
 | `GET` | `/api/verify/<color>` | Peak-meter audio-flow check (sink monitor sample) |
 | `GET` | `/api/bt/scan` / `/api/bt/paired` | BT discovery / known-device list — see below |
