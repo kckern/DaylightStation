@@ -421,6 +421,26 @@ describe('carry on keeps only plays someone would resume, ranked (Phase 4)', () 
     expect(other.items.map((i) => i.contentId)).toEqual(['plex:doc', 'plex:film']);
   });
 
+  it('logs the ranking at info only when something was dropped', async () => {
+    const { service, deps } = withLedger([filmRecord()], [row({ context: { surface: 'media' } })]);
+    await service.carryOn({});
+    expect(deps.logger.info).not.toHaveBeenCalledWith('media.carry-on.ranked', expect.anything());
+    expect(deps.logger.debug).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ kept: 1, dropped: {} }));
+  });
+
+  it('one build ranks for many screens without new catalog lookups', async () => {
+    const records = [
+      P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-a': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+      P('plex:doc', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-b': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+    ];
+    const { service, deps } = build({ records });
+    const built = await service.carryOnBuild({});
+    const lookups = deps.contentCatalog.getItem.mock.calls.length;
+    expect((await service.rankCarryOnBuild(built, { deviceId: 'fleet:test-a' })).items.map((i) => i.contentId)).toEqual(['plex:film', 'plex:doc']);
+    expect((await service.rankCarryOnBuild(built, { deviceId: 'fleet:test-b' })).items.map((i) => i.contentId)).toEqual(['plex:doc', 'plex:film']);
+    expect(deps.contentCatalog.getItem.mock.calls.length).toBe(lookups);
+  });
+
   it('reads 45 days of the ledger and at least 40 candidates before cutting to the limit', async () => {
     const { service, playLedger } = withLedger([filmRecord()], []);
     await service.carryOn({ limit: 1 });

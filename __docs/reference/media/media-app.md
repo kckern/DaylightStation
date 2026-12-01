@@ -1374,9 +1374,11 @@ to carry on is correct, and leads with search and Browse.
   episode by when the one before it was finished). A Continue listening row
   (a book, a talk) has already been judged by
   Continue listening's own rules (`domain/continueListening.mjs`;
-  [technical reference](media-app-technical.md#get-householdcontinuelimit20)) and is dropped only
-  for an app, scheduled or test play: audio is listened to in the car and on
-  a phone, which read as ambient. Forty candidates are read before the cut so
+  [technical reference](media-app-technical.md#get-householdcontinuelimit20)),
+  which leave out a book whose newest play was an app's or a test's, for the
+  phone's Continue and here alike. Ambient (the car, a phone), scheduled (a
+  routine-started bedtime story) and occasion (a talk from a household list)
+  plays keep it: carry on's own kind rule would drop every book. Forty candidates are read before the cut so
   dropped ones do not starve the list.
 - *Order.* How recently, how much time was put in, how much is left, whether a
   series has momentum (several parts this week), whether it played on this
@@ -1385,10 +1387,12 @@ to carry on is correct, and leads with search and Browse.
   + 0.2 time put in (full at 30 minutes; a next episode counts half) + 0.15
   momentum (distinct media plays of the series in the last 7 days, full at 3)
   + 0.1 fit (an hour or less left) + 0.1 this screen (the asking device or any
-  duplicate merged into it, `GET /household/carry-on?deviceId=`; suggestions
-  pass the screen they are built for). After sorting, only the best entry of
-  each series is kept. The usual time and who started it are not yet used.
-  Each answer logs `media.carry-on.ranked {kept, dropped: counts by reason}`.
+  duplicate merged into it: `?deviceId=`, else the page's `X-Daylight-Device`
+  header; suggestions rank for the screen they answer). After sorting, only
+  the best entry of each series is kept. The usual time and who started it are
+  not yet used. An answer that dropped something logs
+  `media.carry-on.ranked {kept, dropped: counts by reason}` at info; one that
+  dropped nothing is sampled.
 - *Shows.* One card per series, course or album, never several parts of the
   same thing. Each card says why it is here: "27 min left · Living Room TV ·
   last night", "Next: episode 4".

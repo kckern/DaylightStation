@@ -10,7 +10,8 @@
  *   current part (the most recently played unfinished one).
  * - A row leaves when the book is finished, when it was removed from Continue
  *   (the household removed list, §10; hiding the book hides its parts), or when
- *   nothing in it was played for `unplayedDays` (90).
+ *   nothing in it was played for `unplayedDays` (90), or when its newest play was
+ *   an app's or a test's (CONTINUE_DROPPED_KINDS).
  * - A row shorter than 20 min in all (LONG_FORM_SECONDS) is not long audio: a
  *   standalone item by its own length, a book by its parts' total when known.
  * - Legacy: progress recorded before listened time was measured is not guessed.
@@ -28,6 +29,15 @@ import { isHiddenByRemoval } from "./householdMediaList.mjs";
 import { isEphemeralContentId } from "../../../../../__capabilities/playback/server/ephemeral-content.mjs";
 
 export const DEFAULT_MIN_LISTENED_MIN = 5;
+
+/**
+ * Kinds of play (playReading.mjs `kindOfPlay`) that take a book out of Continue
+ * listening: an app's own play and a test. Ambient (the car, a phone), scheduled
+ * (a routine-started bedtime story) and occasion (a talk from a household list)
+ * keep it: the book is still one someone is in. The phone's Continue and the
+ * web's carry on read this one set.
+ */
+export const CONTINUE_DROPPED_KINDS = Object.freeze(new Set(['app', 'not-household']));
 export const DEFAULT_UNPLAYED_DAYS = 90;
 /** Long audio with no library kind known (the phone's long-form line). */
 export const LONG_FORM_SECONDS = 20 * 60;
@@ -116,11 +126,12 @@ export function collapsesIntoParent(kind) {
  * @param {Object} [args.decisions] - review decisions {<groupId>: {decision, decidedAt}}
  * @param {number} args.minListenedSec
  * @param {string|null} [args.kind]
+ * @param {string|null} [args.playKind] - kindOfPlay of the current part's newest ledger row; null = unknown (kept)
  * @returns {{status: 'qualified'|'legacy'|'out', reason?: string, row?: Object}}
  */
 export function judgeContinueGroup({
   groupId, current, display = {}, parent = null, parts = null, groupRecords = [],
-  removed = {}, decisions = {}, minListenedSec, kind = null,
+  removed = {}, decisions = {}, minListenedSec, kind = null, playKind = null,
 }) {
   const standalone = groupId === current.contentId;
   const lastPlayed = groupRecords.reduce(
@@ -131,6 +142,7 @@ export function judgeContinueGroup({
   // (a phone that removed the row by its part id hides the whole book).
   const ids = new Set([groupId, ...groupRecords.map((r) => r?.contentId).filter(Boolean)]);
   if ([...ids].some((id) => isHiddenByRemoval(removed, id, lastPlayed))) return { status: 'out', reason: 'hidden' };
+  if (playKind && CONTINUE_DROPPED_KINDS.has(playKind)) return { status: 'out', reason: `kind:${playKind}` };
 
   // Finished: the book itself was marked finished after its parts were last
   // played (a mark keeps lastPlayed, so completedAt is the mark's time), or

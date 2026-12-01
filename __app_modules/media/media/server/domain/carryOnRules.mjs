@@ -5,6 +5,8 @@
  * @module domains/media/carryOnRules
  */
 
+import { CONTINUE_DROPPED_KINDS } from './continueListening.mjs';
+
 export const CARRY_ON_RULES = Object.freeze({
   minDurationSec: 300,
   minPlayedSec: 60,
@@ -13,7 +15,6 @@ export const CARRY_ON_RULES = Object.freeze({
   staleDays: Object.freeze({ movie: 30, episode: 21, default: 14 }),
 });
 
-const LISTENING_DROPPED_KINDS = new Set(['app', 'scheduled', 'not-household']);
 
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/;
 
@@ -38,12 +39,12 @@ function ageDays(entry, now) {
 export function carryOnVerdict(entry, { kind, now, rules = CARRY_ON_RULES }) {
   const drop = (reason) => ({ keep: false, reason });
   // A Continue listening row (a book, a talk) was already judged by its own
-  // rules (listened time, length, finished, unplayed days: continueListening.mjs),
-  // the same answer the phone reads. Audio is listened to in the car and on a
-  // phone, so its plays read as ambient; only an app's, a routine's or a test
-  // play takes it out here.
+  // rules (listened time, length, finished, unplayed days, the kind of its
+  // newest play: continueListening.mjs), the same answer the phone reads. Its
+  // plays read as ambient (the car, a phone), so carry on's own kind rule would
+  // drop every book; it applies Continue listening's set instead.
   if (entry.continueListening === true) {
-    return LISTENING_DROPPED_KINDS.has(kind) ? drop(`kind:${kind}`) : { keep: true, reason: null };
+    return CONTINUE_DROPPED_KINDS.has(kind) ? drop(`kind:${kind}`) : { keep: true, reason: null };
   }
   if (kind && kind !== 'media') return drop(`kind:${kind}`);
   if (entry.type === 'track') return drop('song');

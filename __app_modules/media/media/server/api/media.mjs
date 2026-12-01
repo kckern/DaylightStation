@@ -17,7 +17,7 @@
  * - GET    /household/carry-on     — Unfinished + next episodes; nowOn (long audio is
  *                                     Continue listening's rows, the answer below); only
  *                                     plays someone would resume, one per series, ranked
- *                                     (?deviceId= ranks that screen's spots higher)
+ *                                     (?deviceId= or X-Daylight-Device ranks that screen's spots higher)
  * - GET    /household/continue     — Continue listening (lookup spec §13): long audio heard
  *                                     for ≥ continue.minListenedMin, one row per book
  *                                     or series; {items, reviewCount, minListenedMin}
@@ -270,11 +270,16 @@ export function createMediaRouter(config) {
 
   router.get('/household/carry-on', asyncHandler(async (req, res) => {
     if (!requireHouseholdMemory(res)) return;
-    // ?deviceId= is the asking screen: its own spots rank a little higher.
-    const deviceId = typeof req.query.deviceId === 'string' && req.query.deviceId.trim() ? req.query.deviceId.trim() : null;
-    if (deviceId && !CARRY_ON_SCREEN_ID.test(deviceId)) {
+    // The asking screen (its own spots rank a little higher): ?deviceId=, else the
+    // X-Daylight-Device header every site request carries, the id suggestions use.
+    // A named id that is not a screen id is refused; a header one (an ephemeral
+    // tab) is ignored.
+    const named = typeof req.query.deviceId === 'string' && req.query.deviceId.trim() ? req.query.deviceId.trim() : null;
+    if (named && !CARRY_ON_SCREEN_ID.test(named)) {
       return res.status(400).json({ error: 'deviceId must be a screen id (fleet:|browser:|screen:)', code: 'INVALID_SCREEN_ID' });
     }
+    const header = String(req.get('X-Daylight-Device') ?? '').trim();
+    const deviceId = named ?? (CARRY_ON_SCREEN_ID.test(header) ? header : null);
     res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit, deviceId }));
   }));
 

@@ -12,6 +12,9 @@ const BASE = 'api/v1/media';
 export const HOUSEHOLD_PATHS = Object.freeze({
   recent: `${BASE}/household/recent?limit=24`,
   // 12, not 20: each carry-on entry costs a catalog lookup on a cold start.
+  // No ?deviceId=: the backend ranks for the X-Daylight-Device header DaylightAPI
+  // sends (getDeviceId(), the id suggestionsPath names), so the path stays one
+  // shared cache key and follows a browser id adopted after first paint.
   carryOn: `${BASE}/household/carry-on?limit=12`,
   favourites: `${BASE}/household/favourites`,
 });

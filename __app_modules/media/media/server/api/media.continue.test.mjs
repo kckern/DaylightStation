@@ -23,7 +23,7 @@ const ITEMS = {
 };
 const LISTS = { 900: [part(1), part(2), part(3)], 950: [ITEMS['plex:talk']] };
 
-function makeApp({ records = [], minListenedMin } = {}) {
+function makeApp({ records = [], minListenedMin, ledgerRows = null } = {}) {
   const removed = new Map();
   const decisions = new Map();
   let tick = 0;
@@ -48,6 +48,7 @@ function makeApp({ records = [], minListenedMin } = {}) {
     clock: { now: () => Date.parse('2026-11-26T12:00:00Z') },
     continueConfig: () => (minListenedMin === undefined ? null : { minListenedMin }),
     libraryKinds: () => ({ Audiobooks: 'books', Talks: 'talks', Music: 'music' }),
+    playLedger: ledgerRows ? { plays: async () => ledgerRows } : null,
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   });
   const app = express();
@@ -61,7 +62,7 @@ function makeApp({ records = [], minListenedMin } = {}) {
     logger: { info: vi.fn(), warn: vi.fn() },
   }));
   app.use(errorHandlerMiddleware({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-  return { app, decisions };
+  return { app, decisions, householdMediaMemory };
 }
 
 const P = (contentId, over) => ({ namespaceId: 'plex/7_audiobooks', progress: { contentId, playhead: 0, duration: 3000, lastPlayed: null, ...over } });
@@ -159,5 +160,36 @@ describe('Continue listening review (/household/continue/review)', () => {
     await request(app).post('/api/v1/media/household/continue/review').send({ contentId: BOOK, decision: 'maybe' }).expect(400);
     await request(app).post('/api/v1/media/household/continue/review').send({ decision: 'keep' }).expect(400);
     await request(app).post('/api/v1/media/household/continue/review').send({ all: true, decision: 'keep' }).expect(400);
+  });
+});
+
+describe('the kind of a book\'s newest play: one answer for the phone and the web', () => {
+  const ledgerRow = (contentId, over) => ({
+    startedAt: '2026-11-26T17:00:00.000Z', localTime: '2026-11-26 09:00:00', deviceId: 'fleet:phone', contentId,
+    kind: 'track', parentId: 'plex:900', grandparentId: 'plex:800', origin: null, context: null, ...over,
+  });
+  const answers = async (ledgerRows, records = heard) => {
+    const { app, householdMediaMemory } = makeApp({ records, ledgerRows });
+    const phone = (await request(app).get('/api/v1/media/household/continue').expect(200)).body.items.map((i) => i.contentId);
+    const web = (await householdMediaMemory.carryOn({})).items.filter((i) => i.continueListening).map((i) => i.contentId);
+    return { phone, web };
+  };
+
+  it('a book last heard in the car (ambient) stays; one last played by a test (not household use) leaves both', async () => {
+    expect(await answers([ledgerRow('plex:902', { context: { surface: 'car' } })])).toEqual({ phone: [BOOK], web: [BOOK] });
+    expect(await answers([ledgerRow('plex:902', { context: { surface: 'media', tags: ['test'] } })])).toEqual({ phone: [], web: [] });
+  });
+
+  it('an app play takes the book out of both; a routine-started one (scheduled) keeps it in both', async () => {
+    expect(await answers([ledgerRow('plex:902', { deviceId: 'browser:test-tablet', context: { surface: 'piano' } })])).toEqual({ phone: [], web: [] });
+    const routine = { kind: 'routine', id: 'automation:test_bedtime', name: 'Bedtime story' };
+    expect(await answers([ledgerRow('plex:902', { origin: routine })])).toEqual({ phone: [BOOK], web: [BOOK] });
+  });
+
+  it('a talk played from a household list (an occasion) stays in Continue listening', async () => {
+    const talk = [P('plex:talk', { playhead: 1200, duration: 5000, lastPlayed: '2026-11-26 10:00:00', listenedSec: 1200 })];
+    const row = ledgerRow('plex:talk', { deviceId: 'fleet:livingroom-tv', kind: 'track', parentId: 'plex:950', grandparentId: null,
+      context: { surface: 'media', launchedFrom: { kind: 'list', id: 'menu:test-list' } } });
+    expect(await answers([row], talk)).toEqual({ phone: ['plex:950'], web: ['plex:950'] });
   });
 });
