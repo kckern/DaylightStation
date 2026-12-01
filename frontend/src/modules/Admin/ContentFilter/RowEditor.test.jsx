@@ -169,7 +169,8 @@ describe('RowEditor (the part card)', () => {
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
     expect(calls[0].body).toEqual({ nudge: { in: 70.1, out: 70.75 } });
     rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...hand, in: 70.1, core: [70.1, 70.75] }} onChanged={() => {}} /></MantineProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Undo timing change/ }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1].body).toEqual({ nudge: { in: 70, out: 70.75 } });
   });
@@ -299,17 +300,19 @@ describe('the decision bar on the part card (2026-12-01)', () => {
     expect(btn('Keep it filtered').className).toContain('is-primary');
     expect(document.querySelectorAll('.cf-card-part .is-primary')).toHaveLength(1);
   });
-  it('no button is only an icon: each has text outside its key, except in the timing save column', () => {
+  it('no button is only an icon: each has text outside its key, but the play button', () => {
     show({ ...word, handFixed: true }, { canUndo: true, position: { index: 1, total: 3 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
     for (const b of document.querySelectorAll('.cf-card-part button')) {
       if (b.getAttribute('role') === 'slider' || b.closest('[class*="cf-strip"], .cf-timing-strip')) continue;
       const clone = b.cloneNode(true);
       clone.querySelectorAll('kbd').forEach((k) => k.remove());
       const text = (clone.textContent || '').trim();
-      // The save column's icon-only Undo / Reset get words in Task 6; until then they are exempt.
-      // The play button is an icon beside its "Space" key and has an aria-label; it is the one other exemption.
+      // The play button is an icon beside its "Space" key and has an aria-label.
       if (!text && b.closest('.cf-card-part__play')) continue;
-      if (!text) expect(b.closest('.cf-card-part__save'), `icon-only: ${b.getAttribute('aria-label') || b.outerHTML.slice(0, 100)}`).not.toBeNull();
+      // The fix row's 50 ms steps carry their word in the label, beside the edge's chip.
+      if (!text && b.closest('.cf-fix__edge') && /50 ms/.test(b.getAttribute('aria-label') || '')) continue;
+      expect(text, `icon-only: ${b.getAttribute('aria-label') || b.outerHTML.slice(0, 100)}`).not.toBe('');
     }
   });
   it('a draft shows Saving… and writes itself after a pause; there is no Save button', async () => {
@@ -347,20 +350,43 @@ describe('the decision bar on the part card (2026-12-01)', () => {
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
     // the film refreshes the row to the saved timing
     rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, in: 70.1, handFixed: true }} onChanged={() => {}} /></MantineProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Undo timing change/ }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1]).toEqual({ path: 'api/v1/content-filter/77/cues/w1', body: { nudge: null }, method: 'PUT' });
   });
-  it('Reset is an icon button shown only on a hand-fixed part with no draft', () => {
-    show({ ...word, handFixed: true });
-    expect(screen.getByRole('button', { name: 'Drop the hand fix' })).toBeTruthy();
+  it('Back to measured timing is shown in the fix row only on a hand-fixed part with no draft', () => {
+    const ports = { current: {} };
+    show({ ...word, handFixed: true }, { ports });
+    act(() => ports.current.fix());
+    expect(screen.getByRole('button', { name: /Back to measured timing/ })).toBeTruthy();
     cleanup();
-    show(word);
-    expect(screen.queryByRole('button', { name: 'Drop the hand fix' })).toBeNull();
+    const ports2 = { current: {} };
+    show(word, { ports: ports2 });
+    act(() => ports2.current.fix());
+    expect(screen.queryByRole('button', { name: /Back to measured timing/ })).toBeNull();
   });
-});
-
-describe('I and O set the in and out points at the playhead (owner, 2026-11-22)', () => {
+  it('fix() opens the fix row, a second call makes Out the active chip; closeFix() closes it once', () => {
+    const ports = { current: {} };
+    show(word, { ports });
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('false');
+    act(() => ports.current.fix());
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('true');
+    expect(screen.getByRole('button', { name: /^In \d+:/ }).getAttribute('aria-pressed')).toBe('true');
+    act(() => ports.current.fix());
+    expect(screen.getByRole('button', { name: /^Out \d+:/ }).getAttribute('aria-pressed')).toBe('true');
+    let r; act(() => { r = ports.current.closeFix(); });
+    expect(r).toBe(true);
+    act(() => { r = ports.current.closeFix(); });
+    expect(r).toBe(false);
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('false');
+  });
+  it('a drag on a handle opens the fix row', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });
+    show(word);
+    fireEvent.pointerDown(screen.getByRole('slider', { name: 'End' }), { clientX: 320, button: 0, pointerId: 1 });
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('true');
+  });
   it('mark the start and end of the part in hand as a draft that saves itself', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.0);
     const ports = { current: {} };

@@ -29,7 +29,7 @@ function buildRows() {
     return row(`cue:c${n}`, label, { in: at, out });
   });
   // Three the refine pass could not pin (rows 3, 9 and 20), five already approved (rows 1, 2, 5, 11 and 14).
-  for (const n of [3, 9, 20]) rows[n - 1].unsure = ['refine-not-found'];
+  for (const n of [3, 9, 20]) rows[n - 1].unsure = ['refine-giveup'];
   for (const n of [1, 2, 5, 11, 14]) {
     rows[n - 1].verdict = { verdict: 'approve' };
     rows[n - 1].reviewed = { by: 'fixture', at: '2026-12-01T09:00:00.000Z' };

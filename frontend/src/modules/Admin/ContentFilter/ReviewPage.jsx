@@ -157,6 +157,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
     previewStore.refresh().catch(() => false);
   };
   const baseHandlers = { ...station.handlers, playWithout: playUnfiltered,
+    // Esc: the station's own first (help, a timing draft), then the fix row.
+    escape: () => station.handlers.escape() || cardPorts.current.closeFix?.() || false,
     openEffect: () => cardPorts.current.openEffect?.(),
     // E: fix it. The card's fix port when it has one, else the effect menu. Stays live while a draft is open.
     fix: () => (cardPorts.current.fix ?? cardPorts.current.openEffect)?.(),

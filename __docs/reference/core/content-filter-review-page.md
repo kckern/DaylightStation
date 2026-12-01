@@ -148,24 +148,33 @@ readers), the part in hand marked but never expanded (the card carries its detai
 icon is a control**: it takes that row in hand and opens the effect menu (it stays shut when the
 pick is refused, e.g. while unsaved timing holds the cursor).
 
-**Part card** (`RowEditor.jsx`), one 280 px panel of five lines, none of which grows (the decision bar and the play buttons share line 4):
+**Part card** (`RowEditor.jsx`), one 328 px panel of six lines, none of which grows (the decision bar and the play buttons share line 5):
 
-1. **Identity**: the **effect button** (icon, word, ▾, `E`) that opens the **effect menu**; the
+1. **Identity**: the **effect button** (icon, word, ▾; a click target, no key hint) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
    tooltip); the part state chip. The position and Previous / Next live in the decision bar.
 2. **Why** (`whyLine.js`, one line, full text in its tooltip). Refine is no longer here: it sits in
    the decision bar (More, or alone on the Refine tab).
 3. **Timing**: the strip. There is no Save step: a drag, a ← → nudge or I / O saves itself 0.5 s after
    the last move (never while the pointer is still down), shown as "Saving…" and an amber pulsing
-   marker under the band that settles to grey. Beside it: **Undo** (the last autosaves of this part,
-   back to what each replaced, or to the measured timing if the part had no hand fix) and **Reset**
-   (drop the hand fix). A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
-   an ellipsis when narrow, full name on hover).
-4. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)**, then the **decision bar**
+   marker under the band that settles to grey. A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
+   an ellipsis when narrow, full name on hover). "Saving…" shows at the right end of the fix row.
+4. **Fix row** (`FixRow.jsx`, `.cf-fix`, 40 px, always rendered, so the card never changes height).
+   Closed: one quiet line, "E fix timing or effect · , . nudge · I O mark · drag an edge · wheel
+   zooms". Open (`E` on **Fix it**, a drag on a handle, or I / O; Esc closes it after the station's own
+   Esc work; a new part closes it): the **In** and **Out** chips (time to 0.01 s, tabular, fixed width;
+   the active edge is pressed, a second `E` switches edge) each with "−" / "+" buttons (`In 50 ms
+   earlier`, `In 50 ms later`, same for Out), then one button per effect that fits the part (icon,
+   word, key; the current one pressed; no "off", that is **Let it play**), then **Undo timing change**
+   (the last autosaves of this part, back to what each replaced, or to the measured timing if the part
+   had no hand fix) and **Back to measured timing** (drops the hand fix), each only when it applies.
+   Every control has a word and nothing is filled. On a narrow card the key hints, then the effect
+   icons, give way; a row with still more scrolls sideways instead of clipping.
+5. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)**, then the **decision bar**
    (`DecisionBar.jsx`, `.cf-decide`, `role="toolbar"` "Decide"), left to right: **Undo** `U` (a
    labelled tool, only when there is a verdict to undo), **More** ▾ (menu: **Redo…** `D`, which opens
    the reason prompt, and **Refine** / **Refine again** `R` while refining applies), then the three
-   verbs **Let it play** `L`, **Fix it** `E` (`aria-pressed` while its effect menu is open) and **Keep
+   verbs **Let it play** `L`, **Fix it** `E` (`aria-pressed` while the fix row is open) and **Keep
    it filtered** `F`, a divider, and ‹ **Previous** (Page Up), "17 of 22", **Next** › (Page Down). On
    the Refine tab there are no verbs and no More: one **Refine** `R` button (filled when refining is
    the fix, outlined as "Refine again" once it has tried). A part that plays has no verbs and no
@@ -179,7 +188,7 @@ the card is not on the Refine tab. Everything else is **secondary** (outlined gr
 the play buttons) or **tool** (quiet: Undo, More, Previous, Next). No orange, no green, and no ring
 or check on any verb: a part that has a verdict is told so by the list and the status line, not by a
 lit button. Only gray buttons get a gray border.
-5. **Status** (40 px): the station's last message, the redo reasons (one line), notices and run
+6. **Status** (40 px): the station's last message, the redo reasons (one line), notices and run
    notes. On a card narrower than 600 px (a 1280 window) the play buttons drop their key labels
    (their tooltips keep them) before anything is clipped.
 
@@ -303,7 +312,7 @@ worker's override is saved with the current file's review marks kept (`applyResu
 same per-film write queue as verdicts (`titleQueue`), so a verdict cannot land between its read and
 its write.
 
-**Timing strip** (`TimingStrip.jsx`; owner 2026-11-22: "a mini timeline with handlebars i can
+**Timing strip** (`TimingStrip.jsx`; its edge buttons and times are the fix row's; owner 2026-11-22: "a mini timeline with handlebars i can
 drag", and Fable design 2026-11-22). It fills its grid cell (the strip track is about 500 px for a
 12 s window at 1440x900) and carries **no timecode readout**: the readout changed width and shook
 the row. A window around the part (the part ± 6 s, or ± half its length for a long one, at least
@@ -450,7 +459,7 @@ added on the film's own review page, in the part card's place (`PartDraft.jsx`).
 - **A part added by hand** (`row.hand`) has, in its card's effect menu and in its part menu,
   **Details** (what it is, category, label: `PUT /:rk/parts/:id`, `part_edited`) and **Remove part**
   (`DELETE /:rk/parts/:id`, drops its rulings and mark; `part_removed`). It has no Refine and no
-  "Drop the hand fix"; its timing saves through the usual autosave as its own in/out, and Undo puts
+  "Back to measured timing"; its timing saves through the usual autosave as its own in/out, and Undo puts
   the previous span back. `R` on it says it is not refined; Refine all and rework skip it.
 - **A film started from scratch** (library **Start a filter**) opens with "No parts yet. Press / at a
   moment to add one." in the list and the status card. Its card counts "Parts added by hand".

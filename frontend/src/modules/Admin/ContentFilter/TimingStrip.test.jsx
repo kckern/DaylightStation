@@ -277,7 +277,8 @@ describe('the strip in the part card', () => {
   });
   it('Reset (the hand fix dropped) still posts a null nudge', async () => {
     card();
-    fireEvent.click(screen.getByRole('button', { name: 'Drop the hand fix' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    fireEvent.click(screen.getByRole('button', { name: /Back to measured timing/ }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ nudge: null });
   });

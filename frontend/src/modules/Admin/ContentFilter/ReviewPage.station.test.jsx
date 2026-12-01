@@ -368,8 +368,8 @@ describe('review station keys', () => {
   it('a full-blur part lights Blur; a shown part can have its picture hidden (H)', async () => {
     payload = base([row('subject:p1', 'poster', { kind: 'picture', modality: 'shown', effect: 'full-blur', in: 30, out: 34, members: ['p1'] })]);
     show();
-    // The effects are a menu on the effect button (E); the current one is checked.
-    press('e');
+    // The effects are a menu on the effect button; the current one is checked.
+    fireEvent.click(document.querySelector('.cf-card-part__fx'));
     expect((await screen.findByRole('menuitem', { name: /^Blur/ })).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('menuitem', { name: /^Hide picture/ }).getAttribute('aria-checked')).toBe('false');
     press('Escape');
@@ -459,7 +459,7 @@ describe('review station keys', () => {
     show();
     const start = screen.getByRole('slider', { name: 'Start' });
     start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
-    press('e');
+    fireEvent.click(document.querySelector('.cf-card-part__fx'));
     await screen.findByRole('menu');
     press('Escape');
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
@@ -580,8 +580,8 @@ describe('review station keys', () => {
   it('the header counts the filtered parts with a verdict; the card shows the keys for the part\'s channel', async () => {
     payload = base([row('cue:w1', 'alpha', { verdict: { verdict: 'redo' }, reviewed: { by: 'x' } }), row('cue:w2', 'bravo'), row('subject:p1', 'poster', { kind: 'picture', modality: 'shown', effect: 'blur' })]);
     show(); expect(screen.getByText('1 of 3 reviewed', { selector: '.cf-rail__text' })).toBeTruthy();
-    // The effect keys live in the effect menu (E); the card's own buttons carry the rest.
-    const menuKeys = async () => { press('e'); await screen.findByRole('menu'); const k = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent); press('Escape'); await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); return k; };
+    // The effect keys live in the effect menu (the effect button); the card's own buttons carry the rest.
+    const menuKeys = async () => { fireEvent.click(document.querySelector('.cf-card-part__fx')); await screen.findByRole('menu'); const k = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent); press('Escape'); await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); return k; };
     expect(selected()).toBe('cue:w2');
     expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'F', 'L', 'W']));
     let keys = await menuKeys();

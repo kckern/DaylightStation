@@ -122,3 +122,9 @@ export const LEGEND = [
     [sample(IconClock, 'cf-ico--refining'), 'Waiting for a refine'],
   ]],
 ];
+
+/** An effect's icon by its value (the fix row's buttons), in its family's colour. */
+export function EffectValueIcon({ value, size = 16 }) {
+  const e = EFFECT[value];
+  return e ? <e.Icon size={size} stroke={1.8} aria-hidden="true" className={`cf-ico--fx is-${e.family}`} /> : null;
+}

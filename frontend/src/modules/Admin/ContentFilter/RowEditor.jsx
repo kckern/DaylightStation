@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { ActionIcon, Button, Menu, Popover, SegmentedControl, Select, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { IconArrowBackUp, IconChevronDown, IconEye, IconPlayerPlay, IconRestore } from '@tabler/icons-react';
+import { Button, Menu, Popover, SegmentedControl, Select, Text, TextInput, UnstyledButton } from '@mantine/core';
+import { IconChevronDown, IconEye, IconPlayerPlay } from '@tabler/icons-react';
 import { DaylightAPI } from '../../../lib/api.mjs';
 import { createAppLogger } from '../../../lib/ui/index.js';
 import { queueWrite } from './effectHolds.js';
@@ -14,7 +14,8 @@ import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
 import { RunLock } from './RunLock.jsx';
 import { ChannelIcon, EffectIcon, effectFamily } from './partVisuals.jsx';
 import { PartState } from './PartState.jsx';
-import { EffectMenu } from './EffectMenu.jsx';
+import { EffectMenu, effectOptions } from './EffectMenu.jsx';
+import { FixRow } from './FixRow.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
 import { DecisionBar, Key, KeyButton } from './DecisionBar.jsx';
@@ -67,6 +68,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [span, setSpan] = useState([row.in, row.out]);
   const [drafts, setDrafts] = useState({});
   const [gripped, setGripped] = useState(false);
+  // The fix row (FixRow.jsx): Fix it opens it; a drag or I / O opens it too.
+  const [fixOpen, setFixOpen] = useState(false);
   // The edge , and . nudge: the last one dragged, focused, nudged or marked with I / O.
   const [activeEdge, setActiveEdge] = useState(0);
   const stripApi = useRef(null);
@@ -273,7 +276,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     if (edge === 0 && v > span[1] - gap) { refuse("The playhead is at or after this part's end: move to before the out point, or set the out point first (O)."); return; }
     if (edge === 1 && v < span[0] + gap) { refuse("The playhead is at or before this part's start: move past the in point, or set the in point first (I)."); return; }
     setNotice(null);
-    setActiveEdge(edge);
+    setActiveEdge(edge); setFixOpen(true);
     editSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };
   const resetDrafts = () => { setSpan([row.in, row.out]); setDrafts({}); setNotice(null); };
@@ -315,10 +318,15 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     logger.info('content_filter.review.part_removed', { rk: ratingKey, partId: row.peekId, kind: row.modality, category: row.category, effect: row.effect, in: row.in, out: row.out });
     handlers.partRemoved?.(row);
   };
+  // E: closed, opens the fix row; open, switches the active edge (In / Out).
+  const fixKey = () => { if (fxDisabled) return; if (!fixOpen) setFixOpen(true); else setActiveEdge(activeEdge === 0 ? 1 : 0); };
+  useEffect(() => { setFixOpen(false); }, [row.id]);
   // E opens the effect menu and S saves the timing (ReviewPage wires the keys to these).
   useEffect(() => {
     if (!ports) return undefined;
-    ports.current = { openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
+    ports.current = { fix: fixKey,
+      closeFix: () => { if (!fixOpen) return false; setFixOpen(false); return true; },
+      openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
       nudge: (by) => { if (stripDisabled || !single || playing) return false; return stripApi.current?.nudge(activeEdge, by) ?? false; }, activeEdge: () => activeEdge,
       openBleepLevel: () => { if (!disabled && bleepCue) setPanel('bleep'); }, openDetails, removePart };
     return () => { ports.current = {}; };
@@ -361,11 +369,10 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
               <EffectMenu row={row} maxHideSec={maxHideSec} opened={menuOpen} onChange={setMenuOpen} disabled={fxDisabled}
                 onPick={(letter) => handlers.effect?.(letter)}
                 target={(
-                  <UnstyledButton className={`cf-card-part__fx is-${family || 'plays'}`} aria-label={`Effect: ${fx}. Change it (E)`} disabled={fxDisabled}>
+                  <UnstyledButton className={`cf-card-part__fx is-${family || 'plays'}`} aria-label={`Effect: ${fx}. Change it`} disabled={fxDisabled}>
                     <EffectIcon row={row} size={18} />
                     <span>{fx}</span>
                     <IconChevronDown size={14} aria-hidden="true" />
-                    <Key k="E" />
                   </UnstyledButton>
                 )}>
                 <Menu.Divider />
@@ -429,7 +436,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
+          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={(g) => { setGripped(g); if (g) setFixOpen(true); }} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} onPick={onPickPart} applying={pending === 'nudge'} />
         ) : (
@@ -437,23 +444,14 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
             {playing ? 'This part plays as it is.' : `${timecode(row.in)}–${timecode(row.out)}: several parts together; open one to fit its timing.`}
           </Text>
         )}
-        <div className="cf-card-part__save">
-          {unsaved || pending === 'nudge' ? (
-            <Text size="xs" c="dimmed" role="status" className="cf-card-part__autosave">{pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…'}</Text>
-          ) : (
-            <>
-              {history.current[row.id]?.length ? (
-                <ActionIcon variant="subtle" color="gray" size="md" disabled={disabled} aria-label="Undo the last timing change" title="Undo the last timing change"
-                  onClick={undoTiming}><IconArrowBackUp size={16} aria-hidden="true" /></ActionIcon>
-              ) : null}
-              {row.handFixed && !row.hand ? (
-                <ActionIcon variant="subtle" color="gray" size="md" disabled={disabled} aria-label="Drop the hand fix" title="Drop the hand fix (back to the measured timing)"
-                  onClick={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}><IconRestore size={16} aria-hidden="true" /></ActionIcon>
-              ) : null}
-            </>
-          )}
-        </div>
       </div>
+
+      <FixRow open={fixOpen} row={row} span={span} activeEdge={activeEdge} onActiveEdge={setActiveEdge}
+        onNudge={(edge, by) => { setActiveEdge(edge); stripApi.current?.nudge(edge, by); }}
+        effects={effectOptions(row).filter(([, , v]) => v !== 'off')} onEffect={(letter) => handlers.effect?.(letter)} maxHideSec={maxHideSec}
+        canUndoTiming={!unsaved && pending !== 'nudge' && Boolean(history.current[row.id]?.length)} onUndoTiming={undoTiming}
+        canReset={!unsaved && pending !== 'nudge' && Boolean(row.handFixed && !row.hand)} onReset={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}
+        disabled={stripDisabled} note={unsaved || pending === 'nudge' ? (pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…') : null} />
 
       <div className="cf-card-part__actions">
         <div className="cf-card-part__play">
@@ -463,8 +461,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
             onClick={handlers.playWithout} title={unfiltered ? 'Put the filter back on, where the film is (W)' : 'Lift the filter off this part where the film is, to see what it hides. No setting changes (W)'}><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
         </div>
         <DecisionBar row={row} stage={stage} verdict={verdict} locked={verdictLocked} busy={Boolean(busyText)} original={unfiltered} canUndo={canUndo}
-          position={position} fixOpen={menuOpen} refine={refineOffer}
-          handlers={{ ...handlers, fix: handlers.fix ?? (() => { if (!fxDisabled) setMenuOpen(true); }),
+          position={position} fixOpen={fixOpen} refine={refineOffer}
+          handlers={{ ...handlers, fix: handlers.fix ?? fixKey,
             redo: handlers.redo ?? (() => handlers.verdict?.('redo')) }} />
       </div>
 
