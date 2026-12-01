@@ -1,0 +1,53 @@
+/**
+ * The context of a play: recorded facts about how a playback started,
+ * written once by the surface that started it. Never inferred here.
+ * Spec: __docs/reference/media/media-app.md, "The context of a play".
+ *
+ * @module domains/media/playContext
+ */
+
+/** Which app or system started the play. */
+export const PLAY_SURFACES = Object.freeze([
+  'media', 'screen-menu', 'fitness', 'piano', 'school', 'routine', 'share', 'phone', 'car', 'external',
+]);
+/** How it started. `app` = another app played it as part of its own activity. */
+export const PLAY_INITIATIONS = Object.freeze(['picked', 'resumed', 'queue', 'scheduled', 'sent', 'app']);
+/** Where in an app the pick was made. */
+export const PLAY_ENTRY_POINTS = Object.freeze(['search', 'browse', 'home', 'details', 'queue', 'history', 'link']);
+
+const TAG = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const MAX_TAGS = 8;
+
+function text(value, max) {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
+}
+
+/**
+ * @param {unknown} input
+ * @returns {{surface?:string, initiation?:string, entry?:{point:string, section:string|null, position:number|null},
+ *   launchedFrom?:{kind:string|null, id:string|null, name:string|null}, tags?:string[]}|null}
+ */
+export function normalizePlayContext(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const out = {};
+  if (PLAY_SURFACES.includes(input.surface)) out.surface = input.surface;
+  if (PLAY_INITIATIONS.includes(input.initiation)) out.initiation = input.initiation;
+
+  const entry = input.entry;
+  if (entry && typeof entry === 'object' && PLAY_ENTRY_POINTS.includes(entry.point)) {
+    const position = Number.isInteger(entry.position) && entry.position >= 0 && entry.position < 1000 ? entry.position : null;
+    out.entry = { point: entry.point, section: text(entry.section, 32), position };
+  }
+
+  const from = input.launchedFrom;
+  if (from && typeof from === 'object') {
+    const id = text(from.id, 96);
+    const name = text(from.name, 64);
+    if (id || name) out.launchedFrom = { kind: text(from.kind, 24), id, name };
+  }
+
+  const tags = [...new Set((Array.isArray(input.tags) ? input.tags : []).filter((t) => typeof t === 'string' && TAG.test(t)))].slice(0, MAX_TAGS);
+  if (tags.length) out.tags = tags;
+
+  return Object.keys(out).length ? out : null;
+}
