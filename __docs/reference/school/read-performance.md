@@ -149,8 +149,12 @@ keep an age limit only as a safety net.*
 - **Backstop refreshed, not waited on**: answers that are watched and close to
   their 30-minute age are recomputed at low priority while readers keep the old
   answer, so no reader pays the cold cost for the backstop.
-- **Warm after a start** (`WarmSchoolDayReads`): a minute after boot every
-  learner's board answers are computed once, one at a time.
+- **Warm after a start and at 04:00** (`WarmSchoolDayReads`): a minute after
+  boot, and again 30 s after each 04:00 study-day boundary, every learner's
+  board answers and term grid are computed once, one at a time. A run already
+  in progress is joined, not started twice. The study day is in every key, so
+  without the 04:00 run the first board poll of a new day paid every learner's
+  cold read.
 
 *Pattern: move the unavoidable cold recompute off the reader's path — refill
 right after the event that caused it, or ahead of the age limit.*
@@ -230,9 +234,8 @@ kept.
 - **The first reads after a deploy are cold**: the Portal reconnects within
   seconds and the warm-up starts a minute after boot (measured 2–3.8 s for the
   first board reads, 10.7 s for `/earnings/gems`).
-- **The 4 a.m. study-day rollover is cold**: the study day is in every key, so
-  the first board poll of a new day computes every learner. A 2.1 s event-loop
-  stall was logged at the rollover on 2026-12-01 and is not yet explained.
+- **A 2.1 s event-loop stall** was logged at the 4 a.m. rollover on
+  2026-12-01 and is not yet explained.
 - **Hand edits and synced files** (`school.yml`, curriculum) are seen by the
   parse caches at once, but by the display caches only at their backstop (30
   minutes; 15 for the term grid's live rows), unless a `record-changed` fact is

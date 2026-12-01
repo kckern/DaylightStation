@@ -10,7 +10,7 @@
  * the whole roster.
  */
 export class WarmSchoolDayReads {
-  #listLearners; #reads; #logger; #yield; #now;
+  #listLearners; #reads; #logger; #yield; #now; #running = null;
 
   /**
    * @param {object} deps
@@ -31,7 +31,15 @@ export class WarmSchoolDayReads {
     this.#now = now;
   }
 
-  async run() {
+  /** A run already in progress is joined, not started twice. */
+  run() {
+    if (!this.#running) {
+      this.#running = this.#runOnce().finally(() => { this.#running = null; });
+    }
+    return this.#running;
+  }
+
+  async #runOnce() {
     const startedAt = this.#now();
     let learners = [];
     try {

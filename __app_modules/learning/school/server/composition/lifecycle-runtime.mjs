@@ -505,6 +505,7 @@ try {
     && process.env.DAYLIGHT_SCHOOL_WARM_READS !== 'off') {
     const { WarmSchoolDayReads } = await import("../application/usecases/WarmSchoolDayReads.mjs");
     const liveDay = () => agendaResource?.liveStudyDay?.() ?? null;
+    const termVerdicts = dependencies.schoolLifecycle?.termVerdicts ?? null;
     const warm = new WarmSchoolDayReads({
       // Let requests run between reads: one event-loop turn each.
       yieldTurn: () => new Promise((resolve) => setImmediate(resolve)),
@@ -514,6 +515,8 @@ try {
         agendaResource?.previewData && { name: 'agenda-preview', read: (learnerId) => agendaResource.previewData({
           learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: liveDay(), economy: false,
         }) },
+        // The term grid: the learner's whole term, kept until evidence changes it.
+        termVerdicts?.read && { name: 'term', read: (learnerId) => termVerdicts.read(learnerId) },
         agendaResource?.previewPng && agendaResource.canRender() && { name: 'agenda-png', read: (learnerId) => agendaResource.previewPng({
           learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: null, economy: true,
         }) },
@@ -521,6 +524,15 @@ try {
       logger: schoolLifecycleLogger,
     });
     setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
+    // And again 30 s after each 04:00 study-day boundary: the study day is in
+    // every key, so the new day's first board poll would otherwise be cold.
+    const { scheduleAtStudyDayBoundary: scheduleWarm } = await import("./studyDayBoundaryScheduler.mjs");
+    scheduleWarm({
+      timezone: configService.getTimezone?.() || null,
+      offsetMs: 30_000,
+      run: () => warm.run(),
+      logger: schoolLifecycleLogger,
+    });
   }
 
   // Opt-in CPU profile of the 04:00 study-day rollover
