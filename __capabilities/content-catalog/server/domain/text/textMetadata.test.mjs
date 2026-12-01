@@ -33,3 +33,10 @@ describe('textMetadata', () => {
     expect(textMetadata('plex:1', { speaker: 'x' })).toEqual({});
   });
 });
+
+describe('textMetadata conference of another series', () => {
+  it('keeps the series name; General Conference is the month alone', () => {
+    expect(textMetadata('talk:ldswc/ldswc202505/3', { speaker: 'By Sister A' }).conference).toBe("Women's Conference May 2025");
+    expect(textMetadata('talk:ldsgc/ldsgc202510/12', { speaker: 'By Elder A' }).conference).toBe('October 2025');
+  });
+});

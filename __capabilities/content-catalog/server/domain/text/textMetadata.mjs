@@ -2,24 +2,18 @@
 // The metadata a text item carries in every answer (spec 4.1, 9 B4). Pure.
 import { canonicalTextId, textKindOf } from './textIds.mjs';
 import { talkByline } from './textBlocks.mjs';
-
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December'];
-const CONFERENCE_FOLDER = /^[a-z]+(\d{4})(\d{2})$/i;
+import { conferenceLabel } from './conferenceNames.mjs';
 
 /**
- * "October 2025" from a talk id's conference folder (`talk:ldsgc/ldsgc202510/12`,
- * `talk:ldsgc202510/13`), or null when the id has no dated conference folder.
- * Read from the id because `_getTalk` takes its parentTitle from the first segment,
- * which for a three-segment id is the series ("ldsgc"), not the conference.
+ * A talk id's conference (`talk:ldsgc/ldsgc202510/12`, `talk:ldsgc202510/13`) as the
+ * phone shows it ("October 2025"; another series keeps its name), or null when the id
+ * has no dated conference folder. Read from the id because `_getTalk` takes its
+ * parentTitle from the first segment, which for a three-segment id is the series.
  */
 function conferenceFromId(id) {
   const local = canonicalTextId(id).replace(/^talk:/, '');
   const parts = local.split('/');
-  const m = parts.length > 1 ? CONFERENCE_FOLDER.exec(parts[parts.length - 2]) : null;
-  if (!m) return null;
-  const month = MONTHS[Number(m[2]) - 1];
-  return month ? `${month} ${m[1]}` : null;
+  return parts.length > 1 ? conferenceLabel(parts[parts.length - 2]) : null;
 }
 
 /**

@@ -5,6 +5,7 @@ import { PlayableItem } from "../../../items.mjs";
 import { ListableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { conferenceTitle } from "../../../domain/text/conferenceNames.mjs";
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { parseFile } from 'music-metadata';
@@ -31,25 +32,7 @@ const WATCHED_THRESHOLD = 90;
  * @returns {string} Formatted title, e.g., "General Conference October 2025"
  */
 function formatConferenceName(folderId) {
-  if (!folderId) return null;
-
-  // Extract date pattern YYYYMM from folder name
-  const match = folderId.match(/^([a-z]+)(\d{4})(\d{2})$/i);
-  if (!match) return folderId;
-
-  const [, prefix, year, month] = match;
-  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December'];
-  const monthName = monthNames[parseInt(month, 10) - 1] || month;
-
-  // Map known prefixes to full names
-  const prefixMap = {
-    ldsgc: 'General Conference',
-    ldswc: "Women's Conference"
-  };
-
-  const conferenceName = prefixMap[prefix.toLowerCase()] || prefix;
-  return `${conferenceName} ${monthName} ${year}`;
+  return conferenceTitle(folderId);
 }
 
 /**
