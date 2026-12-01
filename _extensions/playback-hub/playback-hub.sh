@@ -2965,8 +2965,12 @@ spawn_bg_downloader() {
               logev "$name" bg.skip plex_id="$plex_id" reason=cache_fail
           fi
       done < "$dir/.bg_remaining"
-      rm -f "$dir/.bg_remaining" "$dir/downloader.pid"
+      rm -f "$dir/.bg_remaining"
+      # Restore the order while downloader.pid still names this process, so a
+      # newer cast's fetch_and_cache can still kill it first; otherwise its mv
+      # could overwrite the playlist the newer cast has just written.
       playlist_restore_order "$slot"
+      rm -f "$dir/downloader.pid"
       touch "$dir/.bg_done"
       logev "$name" bg.complete file_count="$(grep -c '^/' "$dir/playlist.m3u" 2>/dev/null || echo 0)"
     ) &
