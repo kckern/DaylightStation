@@ -247,6 +247,18 @@ export function createSchoolLifecycleRouter({
     res.setHeader('Content-Disposition', `inline; filename="${result.document.id}.png"`);
     res.send(buffer);
   }
+  // A dry-run PNG: the rendered bytes, which the day-read index keeps
+  // (`previewPng`), never the document (it holds loaded images).
+  async function sendPreviewPng(res, command) {
+    if (!lifecycleAgendaResource.previewPng) {
+      return sendAgendaPng(res, await lifecycleAgendaResource.preview(command));
+    }
+    const { buffer, filename } = await lifecycleAgendaResource.previewPng(command);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    return res.send(buffer);
+  }
 
   // GET is a DRY RUN (readiness punch 5): it used to issue a live agenda,
   // which mints real sessions and tokens on every load — a GET with side
@@ -257,12 +269,11 @@ export function createSchoolLifecycleRouter({
   // same posture as the preview route.
   if (lifecycleAgendaResource?.previewAvailability?.() === 'ready') {
     router.get('/learners/:learnerId/agenda', asyncHandler(async (req, res) => {
-      const result = await lifecycleAgendaResource.preview({
+      await sendPreviewPng(res, {
         learnerId: req.params.learnerId,
         learnerName: learnerName(req),
         studyDay: req.query.studyDay ?? null,
       });
-      await sendAgendaPng(res, result);
     }));
   } else if (lifecycleAgendaResource?.previewAvailability?.() === 'partial') {
     router.get('/learners/:learnerId/agenda', asyncHandler(async (_req, res) => {
@@ -305,10 +316,14 @@ export function createSchoolLifecycleRouter({
         // The JSON answer carries no document, so it skips the bank line.
         economy: req.query.format !== 'json',
       };
-      // The JSON answer is the plan as data only, which the day-read index
-      // keeps until new evidence for the learner (`previewData`). The PNG is
-      // rendered from a fresh document every time.
-      const result = req.query.format === 'json' && lifecycleAgendaResource.previewData
+      // Both answers are kept by the day-read index until new evidence for
+      // the learner: the JSON as plan data (`previewData`), the PNG as its
+      // rendered bytes (`previewPng`).
+      if (req.query.format !== 'json') {
+        res.set('Cache-Control', 'private, no-store').set('X-School-Preview', 'agenda-non-recording');
+        return sendPreviewPng(res, command);
+      }
+      const result = lifecycleAgendaResource.previewData
         ? await lifecycleAgendaResource.previewData(command)
         : await lifecycleAgendaResource.preview(command);
       // The teacher console's morning drill-in (advocacy A3): the same
@@ -333,8 +348,7 @@ export function createSchoolLifecycleRouter({
           makeup: result.makeup ?? null,
         });
       }
-      res.set('Cache-Control', 'private, no-store').set('X-School-Preview', 'agenda-non-recording');
-      await sendAgendaPng(res, result);
+      return undefined;
     }));
   } else if (lifecycleAgendaResource?.previewAvailability?.() === 'partial') {
     // Same not-configured posture as `gratitude.mjs`'s card endpoint: one half

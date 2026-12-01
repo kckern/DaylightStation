@@ -83,3 +83,57 @@ describe('SchoolLifecycleAgendaResource — kept previews', () => {
     expect((await subject.previewData({ learnerId: 'kid1', studyDay: '2026-13-40' })).sections).toEqual([]);
   });
 });
+
+describe('SchoolLifecycleAgendaResource — kept PNG bytes', () => {
+  // The bytes are kept, never the document (it holds loaded images).
+  function pngResource(index = new SchoolDayReadIndex()) {
+    let n = 0;
+    const previewAgenda = { execute: vi.fn(async (command) => ({ document: { id: `agenda-${command.learnerId}`, n: ++n, image: {} } })) };
+    // A deterministic renderer: the bytes are a function of the document.
+    const createCanvas = vi.fn(async (document) => ({ canvas: { toBuffer: () => Buffer.from(`png:${document.id}:${document.n}`) } }));
+    const subject = new SchoolLifecycleAgendaResource({
+      previewAgenda, pngRenderer: { createCanvas }, previewIndex: index, liveStudyDay: () => '2026-11-30',
+    });
+    return { subject, previewAgenda, createCanvas, index };
+  }
+
+  it('two reads render once, and the bytes equal a fresh render of the same document', async () => {
+    const { subject, createCanvas } = pngResource();
+    const command = { learnerId: 'kid1', learnerName: 'Kid', studyDay: null, economy: true };
+    const first = await subject.previewPng(command);
+    const second = await subject.previewPng(command);
+    expect(createCanvas).toHaveBeenCalledTimes(1);
+    expect(Buffer.isBuffer(second.buffer)).toBe(true);
+    expect(second.filename).toBe('agenda-kid1.png');
+    const fresh = await pngResource().subject.previewPng(command);
+    expect(Buffer.compare(second.buffer, first.buffer)).toBe(0);
+    expect(Buffer.compare(second.buffer, fresh.buffer)).toBe(0);
+    // A reader editing its buffer cannot change the kept bytes.
+    second.buffer[0] = 0;
+    expect((await subject.previewPng(command)).buffer.toString()).toBe('png:agenda-kid1:1');
+  });
+
+  it('new evidence, or coins, render again; the printed name and the day are their own keys', async () => {
+    const { subject, createCanvas, index } = pngResource();
+    const command = { learnerId: 'kid1', learnerName: 'Kid', studyDay: '2026-11-30', economy: true };
+    await subject.previewPng(command);
+    index.invalidate('kid1');
+    expect((await subject.previewPng(command)).buffer.toString()).toBe('png:agenda-kid1:2');
+    index.invalidate('kid1', { scope: 'economy' });
+    await subject.previewPng(command);
+    expect(createCanvas).toHaveBeenCalledTimes(3);
+    await subject.previewPng({ ...command, learnerName: 'Other' });
+    await subject.previewPng({ ...command, studyDay: '2026-11-29' });
+    expect(createCanvas).toHaveBeenCalledTimes(5);
+  });
+
+  it('renders every read without an index', async () => {
+    const createCanvas = vi.fn(async () => ({ canvas: { toBuffer: () => Buffer.from('png') } }));
+    const subject = new SchoolLifecycleAgendaResource({
+      previewAgenda: { execute: async () => ({ document: { id: 'agenda-kid1' } }) }, pngRenderer: { createCanvas },
+    });
+    await subject.previewPng({ learnerId: 'kid1' });
+    await subject.previewPng({ learnerId: 'kid1' });
+    expect(createCanvas).toHaveBeenCalledTimes(2);
+  });
+});

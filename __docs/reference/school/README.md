@@ -318,7 +318,8 @@ and the teacher console read, until new evidence for that learner arrives:
 | Read | What is kept | Key |
 |------|--------------|-----|
 | `GET /teacher/day` (v2) | Each learner's evidence row: sessions, scans processed today, holds (`attention`), reflections, score totals, pending-review count and the day verdict (`dayCompletion`). The three activity reads (`readingActivity`, `pianoActivity`, `fitnessActivity`) stay live: game minutes and workouts announce nothing. | study day, and whether it was named (read as of that day) or live |
-| `GET /lifecycle/learners/:id/agenda/preview?format=json` | The dry-run agenda as data (`previewData`: sections, day off, plan entries and errors, makeup). The PNG preview renders a fresh document every time: the document holds loaded images. | study day (a dayless read is kept under the live study day), named or live |
+| `GET /lifecycle/learners/:id/agenda/preview?format=json` | The dry-run agenda as data (`previewData`: sections, day off, plan entries and errors, makeup) | study day (a dayless read is kept under the live study day), named or live |
+| `GET /lifecycle/learners/:id/agenda/preview` (PNG) and the dry-run `GET .../agenda` | The rendered PNG bytes and filename (`previewPng`), never the document (it holds loaded images) | as above, plus the economy line and the printed name |
 
 **What drops an answer.** Everything is driven by the learner's evidence:
 
@@ -339,6 +340,14 @@ and the teacher console read, until new evidence for that learner arrives:
   `/reading/session/ack`) are skipped; the read they lead to announces itself;
 - age: 30 minutes, the backstop for what nothing announces (a file edited on
   disk by another process, an episode added to a Plex course).
+
+**Warm after a start.** A minute after boot, `WarmSchoolDayReads` reads each
+learner's teacher day, JSON preview (the live study day, as the board names
+it) and PNG preview once, one read at a time with an event-loop turn between
+reads, so the first board refresh after a deploy reads kept answers instead of
+every learner's cold projection at once (5-9 s on 2026-11-30). A failed read is
+logged (`school.day-read.warm-failed`) and skipped; the run ends with
+`school.day-read.warmed`. `DAYLIGHT_SCHOOL_WARM_READS=off` turns it off.
 
 A computation that was running when its learner's evidence arrived reaches the
 readers that joined it but is never kept. Failures are not kept. Readers get

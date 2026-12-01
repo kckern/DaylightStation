@@ -1846,6 +1846,8 @@ export async function createSchoolLifecycle({
     // The day-read index, for the teacher day digest and the School router's
     // write hook (`lifecycle-runtime.mjs`).
     dayReadIndex,
+    // The agenda resource, for the post-start warm-up of the board's previews.
+    agendaResource: lifecycleAgendaResource,
     // The thermal notice printer, for the scan consumer's per-feed slips
     // (`app.mjs` wires that consumer against this module's own stores).
     receipts,

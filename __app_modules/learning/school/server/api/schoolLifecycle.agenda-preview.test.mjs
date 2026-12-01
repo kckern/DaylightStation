@@ -81,13 +81,27 @@ describe('agenda preview and the day-read index', () => {
     expect(previewAgenda.execute).toHaveBeenCalledTimes(2);
   });
 
-  it('renders every PNG preview from a new document', async () => {
+  it('keeps the rendered PNG bytes: two reads, one render; new evidence renders again', async () => {
     const previewAgenda = { execute: vi.fn(async () => ({ document: { id: 'agenda-learner3' }, sections: [] })) };
-    const { app, createCanvas } = indexedApp(previewAgenda, new SchoolDayReadIndex());
+    const index = new SchoolDayReadIndex();
+    const { app, createCanvas } = indexedApp(previewAgenda, index);
     const url = '/api/v1/school/lifecycle/learners/learner3/agenda/preview';
-    expect((await request(app).get(url)).status).toBe(200);
-    expect((await request(app).get(url)).status).toBe(200);
-    expect(previewAgenda.execute).toHaveBeenCalledTimes(2);
+    const first = await request(app).get(url);
+    const second = await request(app).get(url);
+    expect(first.status).toBe(200);
+    expect(first.headers['content-type']).toBe('image/png');
+    expect(first.headers['content-disposition']).toBe('inline; filename="agenda-learner3.png"');
+    expect(first.headers['x-school-preview']).toBe('agenda-non-recording');
+    expect(Buffer.compare(first.body, second.body)).toBe(0);
+    expect(previewAgenda.execute).toHaveBeenCalledTimes(1);
+    expect(createCanvas).toHaveBeenCalledTimes(1);
     expect(createCanvas).toHaveBeenCalledWith({ id: 'agenda-learner3' }, { tokens: {} });
+    index.invalidate('learner3');
+    await request(app).get(url);
+    expect(createCanvas).toHaveBeenCalledTimes(2);
+    // The dry-run GET .../agenda is the same picture under the same key.
+    const dryRun = await request(app).get('/api/v1/school/lifecycle/learners/learner3/agenda');
+    expect(dryRun.status).toBe(200);
+    expect(createCanvas).toHaveBeenCalledTimes(2);
   });
 });

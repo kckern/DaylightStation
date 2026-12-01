@@ -47,6 +47,28 @@ export class SchoolLifecycleAgendaResource {
     ].join('|');
     return this.previewIndex.read(learnerId, key, compute);
   }
+  /**
+   * The dry run rendered to PNG: `{buffer, filename}`. The bytes (never the
+   * document, which holds loaded images) are kept in the day-read index under
+   * the same evidence as `previewData`, plus the printed name, and with the
+   * economy line in the key so a coin change re-renders it.
+   */
+  async previewPng(command) {
+    const render = async () => {
+      const result = await this.previewAgenda.execute(command);
+      const buffer = await this.render(result.document);
+      return { bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength), filename: `${result.document.id}.png` };
+    };
+    const learnerId = command?.learnerId;
+    const day = command?.studyDay ?? this.liveStudyDay?.() ?? null;
+    const kept = !this.previewIndex || typeof learnerId !== 'string' || !learnerId || !day
+      ? await render()
+      : await this.previewIndex.read(learnerId, [
+        'agenda-png', day, command.studyDay == null ? 'live' : 'named',
+        command.economy === false ? 'plain' : 'economy', command.learnerName ?? '',
+      ].join('|'), render);
+    return { buffer: Buffer.from(kept.bytes.buffer, kept.bytes.byteOffset, kept.bytes.byteLength), filename: kept.filename };
+  }
   issue(command) { return this.buildAgenda.execute(command); }
   async render(document) {
     const { canvas } = await this.pngRenderer.createCanvas(document, { tokens: {} });

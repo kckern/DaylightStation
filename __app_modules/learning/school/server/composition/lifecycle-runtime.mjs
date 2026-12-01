@@ -494,6 +494,32 @@ try {
     }
   }
 
+  // Warm the status board's answers once after a start (WarmSchoolDayReads):
+  // each learner's teacher day and agenda preview (data and PNG), one read at
+  // a time, a minute after boot, so the first board refresh after a deploy
+  // reads kept answers instead of four cold projections at once. Off with
+  // DAYLIGHT_SCHOOL_WARM_READS=off; the timer never holds the process open.
+  const agendaResource = dependencies.schoolLifecycle?.agendaResource ?? null;
+  if (dependencies.schoolLifecycle?.dayReadIndex && (getTeacherToday || agendaResource)
+    && process.env.DAYLIGHT_SCHOOL_WARM_READS !== 'off') {
+    const { WarmSchoolDayReads } = await import("../application/usecases/WarmSchoolDayReads.mjs");
+    const liveDay = () => agendaResource?.liveStudyDay?.() ?? null;
+    const warm = new WarmSchoolDayReads({
+      listLearners: () => schoolLearnerDirectory.listLearners(),
+      reads: [
+        getTeacherToday && { name: 'teacher-day', read: (learnerId) => getTeacherToday.execute({ version: 'v2', learnerId }) },
+        agendaResource?.previewData && { name: 'agenda-preview', read: (learnerId) => agendaResource.previewData({
+          learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: liveDay(), economy: false,
+        }) },
+        agendaResource?.previewPng && agendaResource.canRender() && { name: 'agenda-png', read: (learnerId) => agendaResource.previewPng({
+          learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: null, economy: true,
+        }) },
+      ].filter(Boolean),
+      logger: schoolLifecycleLogger,
+    });
+    setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
+  }
+
   // Printable report card (Task 7, spec R5b adequacy MUST 2) — a bespoke
   // pdfkit renderer under `1_rendering/school/reportcard/`, sharing the
   // `documents/` theme's fonts but none of the block-pipeline machinery.
