@@ -278,6 +278,11 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     await refusedMove({ currentItem: song, queue: { items: [song] } });
   });
 
+  it('songs added one at a time from an album page are refused (they carry launchedFrom, not a played container)', async () => {
+    const song = (id) => ({ contentId: id, playContext: { launchedFrom: { kind: 'album', id: 'plex:461309' } } });
+    await refusedMove({ currentItem: song('plex:2002'), queue: { items: [song('plex:2002'), song('plex:2003')] } });
+  });
+
   it('a session that is not from a Plex container is refused in plain words', async () => {
     const file = { contentId: 'files:a.mp3', containerContentId: 'files:folder' };
     await refusedMove({ currentItem: file, queue: { items: [file, { ...file, contentId: 'files:b.mp3' }] } });

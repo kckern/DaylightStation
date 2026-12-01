@@ -110,9 +110,11 @@ export function speakerPlayRequest(query = {}) {
 
 /** The container an item was played from: `containerContentId`, else where it was launched from. */
 function itemContainerId(item) {
-  // `containerContentId`: the container that was played (the Media app's queue
-  // expansion stamps it on every child); else the play context's launchedFrom.
-  const id = item?.containerContentId ?? item?.playContext?.launchedFrom?.id ?? null;
+  // Only `containerContentId`: the Media app's queue expansion stamps it when a
+  // whole container was played. `launchedFrom` is not enough: songs added one at
+  // a time from an album page all carry that album, and moving them would play
+  // the whole album, more than the session held.
+  const id = item?.containerContentId ?? null;
   return typeof id === 'string' && id ? id : null;
 }
 

@@ -427,8 +427,9 @@ falls back to the screen path.
   (BULBCAST task B9). Until then the container plays from its start, in order.
 - **A move onto a speaker** (an `adopt` dispatch with the session snapshot) is
   a hub play of the session's queue: the current item's container
-  (`containerContentId`, else `playContext.launchedFrom.id`, read from the
-  current item only) as `contentId`, the current item as `start`, and
+  (its `containerContentId`, stamped when a whole container was played; never
+  `launchedFrom`, which songs added one by one from a page also carry) as
+  `contentId`, the current item as `start`, and
   `shuffle` when `config.shuffle` is on. It is gated on the hub honouring
   `start` (`sendHubCommand.supports?.start === true`, exposed with BULBCAST
   B9); until then it is refused as `no-handoff`. With support, it is refused
