@@ -67,6 +67,18 @@ the snapshot is kept and its clock restarted, with no listing, cloning or
 validating of the ~430 files. An edit is still seen within one TTL; a signature
 that cannot be computed means a full reload. `stats()` reports `{ reused, loads }`.
 
+In production the catalog is `FitnessCourseCurriculumCatalog` over the YAML
+datastore, and its units for authored Fitness courses come from the Fitness
+playable source, which no file signature covers. Its own `catalogSignature()`
+is the base signature plus a fingerprint of what it projects (each authored
+course's projected work and units, or the fact that it is unavailable). To keep
+that honest it refreshes its projection while signing: a changed base means a
+full load; an unchanged base past the wrapper's 15 s TTL re-projects only the
+authored courses from the base items it holds (the Fitness source read and
+compile every TTL paid before, but no YAML re-list); a fresh one costs nothing.
+A new or retitled episode therefore still shows within one TTL. A base that
+cannot sign makes the wrapper's signature null too.
+
 ### 2. Share work already in flight
 
 `GetLearnerDayCompletion` shares a projection already running for the same
@@ -97,8 +109,12 @@ least-recently-used past 2,048 entries. Economy facts (`scope: 'economy'`,
 coins) drop nothing: coins never change a launcher status. A replay that started
 before an invalidation still answers its waiters but is not kept; a replay
 still pending after 15 s is not joined (the next caller starts a fresh one, so
-a hung launcher cannot hold the piano-games gate); a throw or an
-`{ error: true }` is never kept. Grown-up day bypasses are applied outside the
+a hung launcher cannot hold the piano-games gate, and the abandoned replay is
+never kept over its replacement); a throw, an `{ error: true }`, or a
+`{ readFailed: true }` is never kept. `readFailed` marks an answer a launcher
+gave after swallowing its own read failure (`SurfaceProgramLauncher` when the
+DoNow log cannot be read): the agenda treats it as before (offered, not a
+fault), but it is a guess and must be asked again. Grown-up day bypasses are applied outside the
 memo, so a bypass is read fresh every time. `stats()` reports
 `{ hits, misses, joins, size }`.
 
@@ -152,9 +168,16 @@ keep an age limit only as a safety net.*
 - **Warm after a start and at 04:00** (`WarmSchoolDayReads`): a minute after
   boot, and again 30 s after each 04:00 study-day boundary, every learner's
   board answers and term grid are computed once, one at a time. A run already
-  in progress is joined, not started twice. The study day is in every key, so
-  without the 04:00 run the first board poll of a new day paid every learner's
-  cold read.
+  in progress is joined, not started twice. What the 04:00 run buys is
+  narrow. The study day is in every key, so it gets ahead of the board's
+  **first poll after the rollover**, and nothing more: the Portal polls
+  through the night, which keeps its answers watched and refreshed anyway.
+  Warmed answers are not kept until evidence changes them. They age out like
+  any other (30 minutes for day reads, 15 for the term grid's live rows)
+  unless a board keeps reading them. Its lasting effect is the term grid's
+  backfill of the day that just closed: that day is replayed and its row
+  written to the term's file cache. A run still going after 10 minutes is
+  logged (`school.rollover.run-timeout`) and the next 04:00 is armed anyway.
 
 *Pattern: move the unavoidable cold recompute off the reader's path — refill
 right after the event that caused it, or ahead of the age limit.*
@@ -258,8 +281,19 @@ query=_time:24h AND _msg:~"status-board.(event-applied|reread-landed|reconcile-m
 ```
 
 Cold-read stages: every uncached day read logs one `school.day-read.cold-stages`
-line (info at 100 ms or more in total, debug below) with `read`, `learnerId`,
-`key`, `totalMs`, `failed` and `stages`, a map of `{ms, n}` per stage. Stage names:
+line with `read`, `learnerId`, `key`, `totalMs`, `failed` and `stages`, a map of
+`{ms, n}` per stage. A line logs at info whenever `totalMs >= 100`, at debug
+below. `read` is one of two values:
+
+- `day-read`: a board or teacher answer computed for the day-read cache. A term
+  replay inside it adds its stages to this line.
+- `term-day`: a term grid day replayed outside any day-read scope (the term
+  read itself, a backfill). It logs its own line.
+
+A scope that joins a projection another scope already has in flight waits for
+it without timing its stages, so its line shows the full `totalMs` with few
+or no stages. That is the join, not a fast compute: look at the other line for
+the same learner. Stage names:
 `projection.reads`, `projection.plan`, `projection.statuses`, `projection.sections`,
 `status.<launcherId>` (each launcher status call, including weekly and Saturday
 fold replays), `curriculum.load` (only when the curriculum cache was cold),
@@ -283,6 +317,7 @@ of a line each; absence of an `http.response` line is not absence of a request.
 | `school.day-read.prefetched` / `prefetch-failed` | A prefetch round after an invalidation |
 | `school.day-read.backstop-refreshed` / `refreshed` | Answers refreshed ahead of the 30-minute age |
 | `school.day-read.warmed` / `warm-failed` | The warm-up after boot |
+| `school.rollover.run-failed` / `run-timeout` | A 04:00 run threw, or was still going after 10 minutes (the next boundary is armed anyway) |
 | `system.event-loop.lag` | Whether the server itself stalled |
 
 Rollover CPU profile (opt-in, `DAYLIGHT_SCHOOL_ROLLOVER_PROFILE=on`, needs a
@@ -290,7 +325,10 @@ restart): recording starts 10 s before the 04:00 study-day boundary and is
 written 60 s after it to `<media>/logs/school/profiles/rollover-<weekday>.cpuprofile`
 (`school.rollover.profile-written` / `profile-failed`). Seven file names,
 overwritten each week; nothing deletes them. Open one in Chrome DevTools,
-Performance, Load profile.
+Performance, Load profile. Leaving it on has a cost: the profile is serialised
+with one `JSON.stringify`, which blocks the event loop once a night (a stall
+the profile cannot see, as it has already stopped), and the file is rewritten
+on the synced media volume each time.
 
 Switches (environment, default on): `DAYLIGHT_SCHOOL_WARM_READS=off`,
 `DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off` (prefetch and backstop refresh),

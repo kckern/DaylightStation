@@ -515,7 +515,10 @@ try {
         agendaResource?.previewData && { name: 'agenda-preview', read: (learnerId) => agendaResource.previewData({
           learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: liveDay(), economy: false,
         }) },
-        // The term grid: the learner's whole term, kept until evidence changes it.
+        // The term grid: the learner's whole term. At 04:00 this replays the
+        // day that just closed and writes its row to the term's file cache,
+        // the run's lasting effect; the live rows it holds age out after
+        // 15 min unless a board keeps reading them.
         termVerdicts?.read && { name: 'term', read: (learnerId) => termVerdicts.read(learnerId) },
         agendaResource?.previewPng && agendaResource.canRender() && { name: 'agenda-png', read: (learnerId) => agendaResource.previewPng({
           learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: null, economy: true,
@@ -526,6 +529,12 @@ try {
     setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
     // And again 30 s after each 04:00 study-day boundary: the study day is in
     // every key, so the new day's first board poll would otherwise be cold.
+    // That is all it buys for the board: the Portal polls through the night,
+    // which keeps its answers watched and refreshed anyway, so the 04:00 run
+    // only gets ahead of the first poll after the rollover. Warmed answers
+    // age out (30 min day reads, 15 min term rows) unless a board keeps
+    // reading them. Its durable effect is the term backfill of the day that
+    // just closed.
     const { scheduleAtStudyDayBoundary: scheduleWarm } = await import("./studyDayBoundaryScheduler.mjs");
     scheduleWarm({
       timezone: configService.getTimezone?.() || null,
@@ -874,10 +883,12 @@ try {
     const pastDayStatuses = dependencies.schoolLifecycle?.pastDayStatuses ?? null;
     dayReadWriteObserver = createDayReadWriteObserver({
       index: {
+        // Past-day statuses FIRST: dropping the day-read can start a prefetch
+        // on the next turn, and its projection must not find the old replays.
         invalidate: (learnerId) => {
-          dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId); pastDayStatuses?.invalidate?.(learnerId);
+          pastDayStatuses?.invalidate?.(learnerId); dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId);
         },
-        invalidateAll: () => { dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); pastDayStatuses?.invalidateAll?.(); },
+        invalidateAll: () => { pastDayStatuses?.invalidateAll?.(); dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); },
       },
     });
   }

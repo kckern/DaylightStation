@@ -73,4 +73,45 @@ describe('AsyncReadStageTimer', () => {
     expect(Object.keys(lines.find((l) => l.read === 'r1').stages)).toEqual(['one']);
     expect(Object.keys(lines.find((l) => l.read === 'r2').stages)).toEqual(['two']);
   });
+
+  it("a throwing logger does not change the read's result or error", async () => {
+    const throwing = { info: () => { throw new Error('logger down'); }, debug: () => { throw new Error('logger down'); } };
+    const timer = createAsyncReadStageTimer({ logger: throwing, now: () => 0 });
+    expect(await timer.run(meta, async () => timer.stage('a', async () => 42))).toBe(42);
+    await expect(timer.run(meta, async () => { throw new Error('the read failed'); }))
+      .rejects.toThrow('the read failed');
+  });
+
+  it('a run started after its outer scope finished opens its own scope', async () => {
+    const { timer, logger, advance } = build();
+    let later;
+    await timer.run(meta, async () => {
+      // Work the scope started but did not wait for: it keeps the scope's
+      // async context after the scope has logged.
+      later = new Promise((resolve) => { setTimeout(resolve, 0); }).then(() => timer.run(
+        { read: 'term-day', learnerId: 'kid2', key: 'k2' },
+        async () => { await timer.stage('late', async () => { advance(200); }); },
+      ));
+      advance(150);
+    });
+    await later;
+    expect(logger.info).toHaveBeenCalledTimes(2);
+    expect(logger.info.mock.calls[0][1]).toMatchObject({ read: 'teacher-day', totalMs: 150, stages: {} });
+    expect(logger.info.mock.calls[1][1]).toMatchObject({
+      read: 'term-day', learnerId: 'kid2', totalMs: 200, stages: { late: { ms: 200, n: 1 } },
+    });
+  });
+
+  it('a stage after its scope finished is not added to it', async () => {
+    const { timer, logger, advance } = build();
+    let later;
+    await timer.run(meta, async () => {
+      later = new Promise((resolve) => { setTimeout(resolve, 0); })
+        .then(() => timer.stage('late', async () => { advance(500); return 'ran'; }));
+      advance(150);
+    });
+    expect(await later).toBe('ran');
+    expect(logger.info).toHaveBeenCalledTimes(1);
+    expect(logger.info.mock.calls[0][1].stages).toEqual({});
+  });
 });

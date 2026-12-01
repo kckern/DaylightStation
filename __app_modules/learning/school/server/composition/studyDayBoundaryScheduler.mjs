@@ -1,6 +1,9 @@
 import { studyDayForInstant, studyDayWindowForDate } from '../domain/studyDay.mjs';
 import { addDays } from '../domain/termVerdict.mjs';
 
+const DEFAULT_RUN_TIMEOUT_MS = 10 * 60_000;
+const TIMED_OUT = Symbol('timed-out');
+
 /**
  * Run `run(studyDay)` at every study-day boundary (04:00 local) plus `offsetMs`
  * (negative fires before it). `run` always receives the study day that STARTS
@@ -8,10 +11,16 @@ import { addDays } from '../domain/termVerdict.mjs';
  * is armed only after `run` settles, from the clock at that moment; a boundary
  * whose fire time is not in the future is skipped for the following day, so a
  * fire at exactly 04:00:00 cannot select itself again.
+ *
+ * A run that has not settled after `runTimeoutMs` (default 10 min) is logged
+ * as `school.rollover.run-timeout` and the next boundary is armed anyway: one
+ * hung run must not stop every later 04:00. The hung run is not cancelled and
+ * may still finish in the background.
  */
 export function scheduleAtStudyDayBoundary({
   timezone, clock = () => Date.now(), offsetMs = 0, run,
   setTimer = setTimeout, clearTimer = clearTimeout, logger,
+  runTimeoutMs = DEFAULT_RUN_TIMEOUT_MS,
 }) {
   let cancelled = false;
   let timer = null;
@@ -36,10 +45,22 @@ export function scheduleAtStudyDayBoundary({
     timer = setTimer(async () => {
       timer = null;
       lastFiredAt = fireAt;
+      let timeout = null;
       try {
-        await run(day);
+        const outcome = await Promise.race([
+          Promise.resolve().then(() => run(day)),
+          new Promise((resolve) => {
+            timeout = setTimer(() => resolve(TIMED_OUT), runTimeoutMs);
+            timeout?.unref?.();
+          }),
+        ]);
+        if (outcome === TIMED_OUT) {
+          logger?.warn?.('school.rollover.run-timeout', { studyDay: day, timeoutMs: runTimeoutMs });
+        }
       } catch (err) {
         logger?.warn?.('school.rollover.run-failed', { studyDay: day, error: err?.message });
+      } finally {
+        if (timeout != null) clearTimer(timeout);
       }
       arm();
     }, delay);
