@@ -27,3 +27,12 @@ describe('quality on a device load', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('a malformed `?` inside a load key', () => {
+  it('load?tv?play=663034 dispatches play=663034, not a key named "tv?play"', async () => {
+    const { app } = setup();
+    const result = await request(app).get('/api/v1/device/tv/load?tv?play=663034&overlay=672290').expect(200);
+    expect(result.body.query).toMatchObject({ play: '663034', overlay: '672290' });
+    expect(result.body.query).not.toHaveProperty('tv?play');
+  });
+});

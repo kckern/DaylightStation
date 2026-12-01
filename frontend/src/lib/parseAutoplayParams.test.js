@@ -58,3 +58,12 @@ describe('a share\'s load from a cold screen URL', () => {
       .toMatchObject({ queue: { contentId: 'youtube:list/PLx', sharePlaylist: 'pl-0a1b2c3d' } });
   });
 });
+
+describe('a malformed key is never content', () => {
+  it('`tv?play=663034` does not become the id `tv?play:663034`', () => {
+    expect(parseAutoplayParams('?tv%3Fplay=663034&overlay=672290', AUTOPLAY_ACTIONS)).toBeNull();
+  });
+  it('a real source key still aliases to play (?hymn=198)', () => {
+    expect(parseAutoplayParams('?hymn=198', AUTOPLAY_ACTIONS)).toMatchObject({ play: { contentId: 'hymn:198' } });
+  });
+});

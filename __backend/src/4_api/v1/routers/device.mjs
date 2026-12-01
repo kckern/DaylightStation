@@ -12,7 +12,20 @@ import { normalizePlaybackQuality, normalizePlaybackQualityChange } from '#share
 const nonEmpty = value => typeof value === 'string' && value.length > 0;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const HANDOFF_TERMINAL_PHASES = new Set(['captured', 'started', 'stopped', 'cancelled', 'failed']);
-const parseLoadQuery = (query = {}) => {
+// A caller that writes `load?tv?play=663034` (a second `?` where `&` or the
+// path belonged) sends the key `tv?play`. Left alone the screen read it as an
+// unknown source and played a watchlist instead (2026-11-30, Living Room Timer
+// Christmas Music). The part after the last `?` is the real key; the prefix is dropped.
+const repairMalformedKeys = (query = {}) => {
+  const fixed = {};
+  for (const [key, value] of Object.entries(query)) {
+    const real = key.includes('?') ? key.slice(key.lastIndexOf('?') + 1) : key;
+    if (real && !(real in fixed)) fixed[real] = value;
+  }
+  return fixed;
+};
+const parseLoadQuery = (rawQuery = {}) => {
+  const query = repairMalformedKeys(rawQuery);
   const content = { ...query, ...normalizePlaybackQuality(query) };
   delete content.maxVideoResolution;
   if (content.volume != null) {

@@ -190,6 +190,9 @@ export function parseAutoplayParams(searchString, supportedActions) {
   // Alias fallback: unknown key -> play key:value
   for (const [key, value] of Object.entries(queryEntries)) {
     if (CONFIG_KEYS.includes(key) || PASSTHROUGH_KEYS.has(key) || key.includes('.')) continue;
+    // A key is a content source name (`hymn`, `plex`), never a path or a half URL:
+    // `tv?play=663034` once became the id `tv?play:663034` and played a watchlist.
+    if (!/^[a-z][a-z0-9_-]*$/i.test(key)) continue;
     return { play: { contentId: `${key}:${value}`, ...config } };
   }
 

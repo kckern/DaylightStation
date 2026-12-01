@@ -228,7 +228,7 @@ export class QueryAdapter {
 
   /**
    * Resolve a single content entry from the items array.
-   * Dispatches by source type (freshvideo, immich, surround-segments).
+   * Dispatches by source type (freshvideo, immich, plex, surround-segments).
    * @param {Object} entry - Content entry with source, params, etc.
    * @returns {Promise<Array>}
    */
@@ -248,8 +248,39 @@ export class QueryAdapter {
       return this.#resolveSurroundSegments(entry);
     }
 
+    if (src === 'plex') {
+      return this.#resolvePlexEntry(entry);
+    }
+
     console.warn(`[QueryAdapter] Unknown content source: ${src}`);
     return [];
+  }
+
+  /**
+   * Resolve one named Plex item (episode, movie, playlist, show) to its
+   * playables: `- type: plex, contentId: plex:663034`. Lets a saved list hold a
+   * single known video, e.g. a fireplace with the root-level `audio:` playing
+   * under it.
+   * @param {Object} entry - `{ type: 'plex', contentId }`
+   * @returns {Promise<Array>}
+   */
+  async #resolvePlexEntry(entry) {
+    const contentId = entry.contentId;
+    if (typeof contentId !== 'string' || !/^plex:.+/.test(contentId)) {
+      console.warn(`[QueryAdapter] plex entry needs contentId "plex:<id>", got: ${contentId}`);
+      return [];
+    }
+    try {
+      const resolved = this.#registry?.resolve?.(contentId);
+      if (!resolved?.adapter?.resolvePlayables) {
+        console.warn(`[QueryAdapter] plex entry not resolvable: ${contentId}`);
+        return [];
+      }
+      return await resolved.adapter.resolvePlayables(resolved.localId) || [];
+    } catch (err) {
+      console.warn(`[QueryAdapter] plex entry failed: ${contentId}`, err.message);
+      return [];
+    }
   }
 
   /**
