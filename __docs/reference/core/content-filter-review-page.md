@@ -152,7 +152,7 @@ pick is refused, e.g. while unsaved timing holds the cursor).
 
 1. **Identity**: the **effect button** (icon, word, ▾, `E`) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
-   tooltip); the timing chip. The position and Previous / Next live in the decision bar.
+   tooltip); the part state chip. The position and Previous / Next live in the decision bar.
 2. **Why** (`whyLine.js`, one line, full text in its tooltip). Refine is no longer here: it sits in
    the decision bar (More, or alone on the Refine tab).
 3. **Timing**: the strip. There is no Save step: a drag, a ← → nudge or I / O saves itself 0.5 s after
