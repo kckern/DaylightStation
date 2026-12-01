@@ -390,6 +390,12 @@
 .cf-strip__pending[data-shape="flag"], .cf-timeline__pending[data-shape="flag"] { width: 0; margin-left: -1px; background: none; }
 .cf-strip__pending[data-clipped="true"], .cf-timeline__pending[data-clipped="true"] { border-left: 0; }
 .cf-strip__pending[data-clipped="true"]::after, .cf-timeline__pending[data-clipped="true"]::after { display: none; }
+// On the Film lane a pending mark is a line among dozens of teal ticks (review 2026-12-01: hard to find at
+// 1280): there it is a full-height text-high line with a large green flag outlined in text-high.
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending { border-left: 2px solid var(--ds-text-high); box-shadow: 2px 0 0 var(--cf-mark-new); z-index: 3; overflow: visible; }
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending::before { content: ''; position: absolute; top: 0; left: -1px; width: 15px; height: 14px; background: var(--ds-text-high); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending::after { top: 2px; left: 0; width: 11px; height: 10px; }
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending[data-clipped="true"]::before { display: none; }
 .cf-strip__playhead { position: absolute; top: var(--cf-ruler-h); bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
 // The cap sits at the very top of the ruler (tick labels start 11 px down), so the line itself never crosses the ruler's text.
 .cf-strip__playhead::before { content: ''; position: absolute; top: calc(-1 * var(--cf-ruler-h)); left: -2.5px; width: 7px; height: 6px; border-radius: 0 0 3px 3px; background: var(--ds-warning); }

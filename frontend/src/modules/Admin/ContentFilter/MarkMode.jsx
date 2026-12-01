@@ -13,9 +13,10 @@ const POLL_MS = 100;
  * live region: it changes as the film plays, and the key bar is the page's one voice.
  * `alwaysEdges`: the new-part card's caption. While a part is being added, I / O always set that new
  * part's own edges wherever the playhead is, so the label says so and does not follow the playhead.
+ * `offReason`: why a part in hand has no edges to move ('plays' | 'several'), for the 'none' label.
  * With no playhead yet (the player not bound) it shows nothing.
  */
-export function MarkMode({ part = null, adjustable = true, index = null, ratingKey = null, alwaysEdges = false }) {
+export function MarkMode({ part = null, adjustable = true, offReason = 'several', index = null, ratingKey = null, alwaysEdges = false }) {
   const fixed = alwaysEdges ? 'edges' : null;
   const pending = usePendingMark();
   const [t, setT] = useState(() => previewStore.currentTime());
@@ -32,7 +33,7 @@ export function MarkMode({ part = null, adjustable = true, index = null, ratingK
     was.current = mode;
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!fixed && pending == null && t == null) return null;
-  return <span className="cf-markmode" data-mode={mode}>{markLabel(mode, { index, pending })}</span>;
+  return <span className="cf-markmode" data-mode={mode}>{markLabel(mode, { index, pending, reason: offReason })}</span>;
 }
 
 export default MarkMode;

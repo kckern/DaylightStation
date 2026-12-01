@@ -148,6 +148,35 @@ describe('I / O marks a new part away from the part in hand', () => {
     expect(markStore.get()).toBe(60);
   });
 
+  it('O within 0.05 s of the mark is refused like O at the mark', () => {
+    show();
+    at(60); press('i');
+    at(60.03); press('o');
+    expect(newCard()).toBeNull();
+    expect(screen.getByText('The out point is where the in point is: play on, then press O.')).toBeTruthy();
+    expect(markStore.get()).toBe(60);
+    at(59.96); press('o');
+    expect(newCard()).toBeNull();
+    at(60.05); press('o');
+    expect(added()).toMatchObject({ in: 60, out: 60.05 });
+  });
+
+  it('near several parts together, the label says so', () => {
+    vi.useFakeTimers();
+    payload = base([row('subject:g1', 'group', { members: ['a', 'b'], in: 10, out: 12 })]);
+    at(11);
+    show();
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(document.querySelector('.cf-markmode').textContent).toBe('I/O off: several parts together');
+  });
+
+  it('just past the near window after a part, I starts a new part (the card would refuse it)', () => {
+    show();
+    at(13); press('i');
+    expect(markStore.get()).toBe(13);
+    expect(writes()).toHaveLength(0);
+  });
+
   it('the label follows the playhead', () => {
     vi.useFakeTimers();
     at(11);

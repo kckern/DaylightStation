@@ -20,7 +20,7 @@ import { PartMenu } from './PartMenu.jsx';
 import { ApprovePanel, PANEL_ID, ReviewRail, tabId } from './ReviewRail.jsx';
 import { useFilmApproval, useFilmReviewOwner } from './useFilmApproval.js';
 import { PartDraft } from './PartDraft.jsx';
-import { channelOf, draftAt, draftSpan, overlapsOf, withHandEdits } from './handPart.js';
+import { MIN_PART_SEC, channelOf, draftAt, draftSpan, overlapsOf, withHandEdits } from './handPart.js';
 import { markMode } from './markMode.js';
 import { markStore, usePendingMark } from './markStore.js';
 import './ContentFilterAdmin.scss';
@@ -178,7 +178,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
     if (mode === 'new') { station.handlers.say(MARK_I_FIRST); return; }
     if (mode !== 'pending' || t == null) return;
     const mark = markStore.get();
-    if (t === mark) {
+    // O on the mark, or closer to it than the shortest part: no part to open.
+    if (Math.abs(t - mark) < MIN_PART_SEC - 1e-9) {
       station.handlers.say(MARK_SAME);
       logger.info('content_filter.review.mark_refused', { rk: ratingKey, rowId: null, edge: 'out', at: t, mark });
       return;

@@ -124,9 +124,9 @@ refreshes the filter in place and never seeks. Logged: `content_filter.review.pe
 in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
 `Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
 timing handle or rail tab keeps `←` `→` for itself, as before. What I / O mean depends on where the
-playhead is: within 5 s of the part in hand they move its edges, farther away they mark a new part
-(see [Marking with I and O](#marking-with-i-and-o-2026-12-01)). 5 s is the 4 s a step parks the film
-before a part, plus 1, so I / O on arriving at a part adjust that part.
+playhead is: from 5 s before the part in hand to 2 s after it they move its edges, elsewhere they mark
+a new part (see [Marking with I and O](#marking-with-i-and-o-2026-12-01)). 5 s is the 4 s a step parks
+the film before a part, plus 1, so I / O on arriving at a part adjust that part.
 
 **Timeline** (`ReviewTimeline.jsx`): two lanes, **Film** (the whole film) and **Near** (90 s around
 the part in hand; its range is the label's tooltip, so the label never changes width). Everything
@@ -520,27 +520,31 @@ added on the film's own review page, in the part card's place (`PartDraft.jsx`).
 Owner: "whenever it's playing on a space that is sufficiently distant from the segment in question,
 the I and the O buttons should basically create new segments … the trouble is not to confuse it with
 adjusting existing in and out points." So I / O have two modes, decided at the key by the playhead
-(`markMode.js`, `NEAR_PART_SEC = PREVIEW_LEAD_SEC + 1` = 5 s, so the spot a step parks the film,
-4 s before the part, counts as near), and the strip caption's left slot says which
+(`markMode.js`). The window near the part in hand is asymmetric: from `NEAR_PART_SEC = PREVIEW_LEAD_SEC
++ 1` = 5 s before its in point (so the spot a step parks the film, 4 s before the part, counts as near)
+to `NEAR_AFTER_SEC` = 2 s after its out point (an I pressed after the out point is refused by the card,
+so a wide window there sent the parent the wrong way; past 2 s I starts a new part). The mode is only
+the playhead's position, so the label always matches what the key does. The strip caption's left slot says which
 (`MarkMode.jsx`, `.cf-markmode[data-mode]`, not a live region; nothing before the player reports a time):
 
 - **This part's edges** (`I/O → Part 17 edges`, blue like the part in hand's band): the playhead is
-  inside the part in hand or within 5 s of either edge. I / O set its in / out point, as before.
+  inside the part in hand, up to 5 s before it or up to 2 s after it. I / O set its in / out point, as before.
 - **A new part** (`I/O → new part`, a dashed green outline): the playhead is farther away, or no
   part is in hand. `I` marks the new part's in point there (`markStore`); the part in hand is not
   touched. `O` alone says "Press I first to start a new part."
 - **Marking** (`marking new part from 1:00:00.0 — O to finish, Esc to cancel`, solid green): an in
   point is marked. A green band runs from it to the playhead on the Film and Near lanes and on the
   strip (`PendingMark.jsx`), open at the playhead's end; before the playhead passes it, it is a
-  flag. `I` again moves the mark. `O` opens the usual new-part card (Adding a part by hand) with that
+  flag. On the Film lane, among the teal ticks, the mark is a text-high line with a large green flag
+  outlined in text-high. `I` again moves the mark. `O` opens the usual new-part card (Adding a part by hand) with that
   span and plays it once from 1 s before; O before the mark swaps them ("In and out were swapped."),
-  O exactly at the mark is refused ("The out point is where the in point is: play on, then press
-  O."). `Esc` cancels the mark (after the `?` sheet, before everything else Esc does); `/` cancels it
+  O at the mark or closer to it than the shortest part (0.05 s, `MIN_PART_SEC`) is refused ("The
+  out point is where the in point is: play on, then press O."). `Esc` cancels the mark (after the `?` sheet, before everything else Esc does); `/` cancels it
   and opens a part at the playhead as usual; leaving the film drops it. Meanwhile the keys that act
   on the part in hand (verdicts, Page Up / Down, effect letters, `E`, `,` `.`, `U`, `R`, `Shift+R`,
   `Shift+D`, `W`, `[` `]`) only say "Finish the new part (O) or cancel it (Esc) first."
-- **Off** (`I/O off: several parts together`): near a part with no single edge (several parts
-  together, or one that plays). I / O do nothing.
+- **Off**: near a part with no single edge to move. The label says why: `I/O off: several parts
+  together`, or `I/O off: this part plays as it is` for a part that plays. I / O do nothing.
 
 While a new part is open, I / O always set that new part's own edges wherever the playhead is, and
 its caption always reads `I/O → this part's edges` (`<MarkMode alwaysEdges>`). A new part that crosses

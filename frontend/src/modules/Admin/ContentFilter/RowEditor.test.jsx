@@ -573,3 +573,18 @@ describe('the editing loop (owner, 2026-11-30)', () => {
   });
 });
 
+describe('the strip caption says why I / O are off (Task 10 review)', () => {
+  beforeEach(() => { cleanup(); vi.restoreAllMocks(); });
+  it('a part that plays: "this part plays as it is"', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
+    show({ ...word, acts: false });
+    const label = document.querySelector('.cf-markmode');
+    expect(label.getAttribute('data-mode')).toBe('none');
+    expect(label.textContent).toBe('I/O off: this part plays as it is');
+  });
+  it('several parts together: "several parts together"', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
+    show({ ...word, id: 'subject:g', members: ['w1', 'w2'] });
+    expect(document.querySelector('.cf-markmode').textContent).toBe('I/O off: several parts together');
+  });
+});
