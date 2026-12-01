@@ -31,7 +31,7 @@ describe('ContentFilterClips', () => {
     await clips.save('42', { owner: 'w1', name: '7-100_85-116.mp4' }, body(mp4()));
     await expect(clips.save('42', { owner: 'w2', name: '7-100_885-916.mp4' }, body(mp4()))).rejects.toMatchObject({ status: 409 });
     clips.done('42', { owner: 'w1', cut: 1 });
-    expect(await clips.list('42')).toEqual({ clips: [{ name: '7-100_85-116.mp4', start: 85, end: 116, bytes: 64, peaks: false }], pending: false });
+    expect(await clips.list('42')).toEqual({ clips: [{ name: '7-100_85-116.mp4', start: 85, end: 116, bytes: 64, peaks: false }], pending: false, peaksPending: false });
     expect(logger.info).toHaveBeenCalledWith('content-filter.clips.saved', expect.objectContaining({ ratingKey: '42', bytes: 64 }));
   });
 
@@ -152,6 +152,7 @@ describe('ContentFilterClips', () => {
       clips.done('42', { owner: 'w' });
       expect(await clips.want('42')).toEqual({ queued: true, windows: [] });
       expect((await clips.list('42')).pending).toBe(false);
+      expect((await clips.list('42')).peaksPending).toBe(true);
       rows = [{ in: 100, out: 101 }, { in: 900, out: 901 }];
       await clips.want('42');
       expect((await clips.list('42')).pending).toBe(true);

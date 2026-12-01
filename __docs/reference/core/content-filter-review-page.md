@@ -650,7 +650,7 @@ clip's window the review player plays the clip, everywhere else the stream as be
 - **Asking** (`useReviewClips.js`): opening a film sends `POST /:rk/clips/want`, then reads
   `GET /:rk/clips` every 5 s while the worker is still cutting (`pending`), else every minute, and
   hands the clips to the player (`previewStore.setClips`) and to the strip's waveform (`reviewPeaks.setClips`). `pending` is true
-  only while clips are still to be cut: a batch of only peaks, or a re-check, leaves it false, so "preparing clips" stays off and the poll stays at a minute. The app also asks when a run settles (so
+  only while clips are still to be cut: a batch of only peaks, or a re-check, leaves it false, so "preparing clips" stays off; `peaksPending` (peaks still to be cut) makes the poll fast (5 s) so the wave appears soon. The app also asks when a run settles (so
   a freshly refined film has its clips before anyone opens it) and when an audit lands for a film
   that has clips (moved rows). Nothing waits on a clip: with none, or before they exist, the stream
   plays.

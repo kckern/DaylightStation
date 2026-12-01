@@ -165,7 +165,7 @@ describe('review clip routes', () => {
       expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4').set('X-Clip-Owner', 'other').set('Content-Type', 'video/mp4').send(file)).status).toBe(409);
       expect((await request(app).post('/cf/42/clips/done').send({ owner: 'w', cut: 1 })).body).toEqual({ ok: true });
       const list = await request(app).get('/cf/42/clips');
-      expect(list.body).toEqual({ pending: false, clips: [{ name: '5-9_85-116.mp4', start: 85, end: 116, bytes: 1000, url: '/cf/42/clips/5-9_85-116.mp4' }] });
+      expect(list.body).toEqual({ pending: false, peaksPending: false, clips: [{ name: '5-9_85-116.mp4', start: 85, end: 116, bytes: 1000, url: '/cf/42/clips/5-9_85-116.mp4' }] });
       const ranged = await request(app).get('/cf/42/clips/5-9_85-116.mp4').set('Range', 'bytes=0-99');
       expect(ranged.status).toBe(206);
       expect(ranged.headers['content-type']).toMatch(/video\/mp4/);

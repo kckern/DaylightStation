@@ -38,8 +38,8 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     router.get('/:ratingKey/clips', asyncHandler(async (req, res) => {
       const rk = rkOf(req);
       if (!rk) return res.status(400).json({ error: 'invalid ratingKey' });
-      const { clips, pending } = await contentFilterClips.list(rk);
-      res.json({ clips: clips.map(({ peaks, ...c }) => ({ ...c, url: `${req.baseUrl}/${rk}/clips/${c.name}`, ...(peaks ? { peaksUrl: `${req.baseUrl}/${rk}/clips/${c.name}/peaks` } : {}) })), pending });
+      const { clips, pending, peaksPending } = await contentFilterClips.list(rk);
+      res.json({ clips: clips.map(({ peaks, ...c }) => ({ ...c, url: `${req.baseUrl}/${rk}/clips/${c.name}`, ...(peaks ? { peaksUrl: `${req.baseUrl}/${rk}/clips/${c.name}/peaks` } : {}) })), pending, peaksPending });
     }));
     // POST /:rk/clips/want -> { queued, windows } (the review page opening a film)
     router.post('/:ratingKey/clips/want', asyncHandler(async (req, res) => {

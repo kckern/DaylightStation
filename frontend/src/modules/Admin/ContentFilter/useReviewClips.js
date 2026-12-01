@@ -32,7 +32,7 @@ export function useReviewClips(ratingKey, { api = DaylightAPI, pendingMs = CLIPS
         reviewPeaks.setClips(rk, clips);
         if (clips.length !== count) logger().info('content-filter.review-clips.loaded', { ratingKey: rk, clips: clips.length, pending: !!res?.pending });
         count = clips.length;
-        if (res?.pending) next = pendingMs;
+        if (res?.pending || res?.peaksPending) next = pendingMs; // peaks still being cut: look again soon so the wave appears
       } catch (error) {
         if (stopped) return;
         logger().warn('content-filter.review-clips.load-failed', { ratingKey: rk, error: error?.message });

@@ -48,8 +48,11 @@ export class ContentFilterClips {
     const rk = String(ratingKey);
     const { clips } = await this.#current(rk);
     // Pending means clips are still to be cut. A batch of only peaks (or a re-check) leaves every clip in place, so it is not.
-    const pending = (this.#queue.get(rk)?.windows.length ?? 0) > 0;
-    return { clips: clips.map(({ name, start, end, bytes, peaks }) => ({ name, start, end, bytes, peaks: !!peaks })), pending };
+    const e = this.#queue.get(rk);
+    const pending = (e?.windows.length ?? 0) > 0;
+    // Peaks still to be cut: the page looks again soon so the wave appears, without calling the film's clips pending.
+    const peaksPending = (e?.peaks?.length ?? 0) > 0;
+    return { clips: clips.map(({ name, start, end, bytes, peaks }) => ({ name, start, end, bytes, peaks: !!peaks })), pending, peaksPending };
   }
 
   /** Has this film asked for clips before (a list to keep up to date)? */

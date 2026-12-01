@@ -42,3 +42,16 @@ describe('useReviewClips and the peaks', () => {
     expect(reviewPeaks.clips()).toEqual([]);
   });
 });
+
+describe('useReviewClips poll rate', () => {
+  const clip = { name: 'a', start: 85, end: 116, url: '/c/a.mp4' };
+  const run = async (flags) => {
+    const api = vi.fn(async (path, _d, method) => (method === 'POST' ? { queued: false } : { clips: [clip], pending: false, peaksPending: false, ...flags }));
+    const { unmount } = renderHook(() => useReviewClips('42', { api, pendingMs: 10, idleMs: 100000 }));
+    await new Promise((r) => setTimeout(r, 150));
+    unmount();
+    return api.mock.calls.filter((c) => c[2] !== 'POST').length;
+  };
+  it('looks again quickly while peaks are still being cut', async () => { expect(await run({ peaksPending: true })).toBeGreaterThan(3); });
+  it('stays on the idle poll when nothing is pending', async () => { expect(await run({})).toBe(1); });
+});
