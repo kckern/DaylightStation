@@ -405,6 +405,8 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   const rework = () => {
     if (!flagged.length) { setMessage('Nothing is flagged for redo.'); return; }
     if (runBusy) { setMessage('A run is already open for this film.'); return; }
+    // Parts added by hand are fixed in their own card: never sent to the pipeline.
+    if (flagged.every((r) => r.hand)) { setMessage('A part you added is fixed in its own card (its timing, Details or effect), not sent back.'); return; }
     guarded('rework', async () => {
       // A hand part flagged redo is fixed in its own card: never sent to the pipeline.
       const cues = [...new Set(flagged.flatMap((r) => (isSceneRow(r) || r.hand ? [] : (r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : [])))))];

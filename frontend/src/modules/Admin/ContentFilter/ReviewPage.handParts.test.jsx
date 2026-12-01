@@ -62,6 +62,30 @@ describe('review page: adding a part by hand', () => {
     expect(screen.getAllByText('damn').length).toBeGreaterThan(0);
   });
 
+  it('a part removed before the re-audit listed it stays gone', async () => {
+    reply = { part: { id: 'hand-a', source: 'household', kind: 'speech', category: 'language/profanity', label: 'damn', in: 99.9, out: 100.5, precision: 'ms', effect: 'mute' } };
+    const view = show();
+    press('/');
+    const card = within(screen.getByLabelText('New part'));
+    fireEvent.change(card.getByLabelText('Label'), { target: { value: 'damn' } });
+    fireEvent.click(card.getByRole('textbox', { name: 'Category' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Profanity' }));
+    fireEvent.click(card.getByRole('button', { name: /^Save/ }));
+    await screen.findByLabelText('Part under review');
+    reply = { removed: 'hand-a' };
+    fireEvent.click(within(screen.getByLabelText('Part under review')).getByRole('button', { name: /^Effect:/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove part' }));
+    await waitFor(() => expect(screen.queryByLabelText('Part under review')).toBeNull());
+    // A re-read that lands before the re-audit (an older list, still without the part).
+    payload = { ...empty };
+    view.rerender(<MantineProvider><MemoryRouter initialEntries={['/admin/content/filter/700804']}><Routes>
+      <Route path="/admin/content/filter/:ratingKey" element={<ContentFilterReview />} />
+      <Route path="/admin/content/filter/:ratingKey/:rowId" element={<ContentFilterReview />} /></Routes></MemoryRouter></MantineProvider>);
+    await act(async () => {});
+    expect(screen.queryByLabelText('Part under review')).toBeNull();
+    expect(screen.queryAllByText('damn')).toHaveLength(0);
+  });
+
   it('while a draft is open, the verdict and step keys do nothing', () => {
     show();
     const before = calls.length;

@@ -366,7 +366,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
                   </UnstyledButton>
                 )}>
                 <Menu.Divider />
-                {settingsItem}
+                {row.hand ? null : settingsItem}
                 {levelItem}
                 {wordItem}
                 {cardItem}

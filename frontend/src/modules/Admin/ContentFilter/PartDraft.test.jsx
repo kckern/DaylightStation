@@ -71,6 +71,19 @@ describe('PartDraft (a part added by hand)', () => {
     expect(previewStore.getSnapshot().drafts.$add[0]).toMatchObject({ in: 102, out: 104 });
   });
 
+  it('E (the handling port) puts focus on Handling, so the keyboard can choose', () => {
+    const { ports } = show();
+    act(() => { ports().openEffect(); });
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: /Handling/ }));
+  });
+
+  it('Enter in the Label field saves (S is a letter there)', async () => {
+    reply = { part: { id: 'hand-a', source: 'household', kind: 'speech', category: 'language/profanity', label: 'damn', in: 99.9, out: 100.5, precision: 'ms', effect: 'mute' } };
+    const { onSaved } = show({ ...draftAt(100, 'word'), category: 'language/profanity', label: 'damn' });
+    fireEvent.keyDown(screen.getByLabelText('Label'), { key: 'Enter' });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
   it('Cancel drops the draft; the preview forgets it', () => {
     const { onCancel } = show();
     fireEvent.click(screen.getByRole('button', { name: /^Cancel/ }));

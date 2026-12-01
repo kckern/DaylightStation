@@ -149,6 +149,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
   };
   // A hand part removed from its card: hidden at once, the next part in hand.
   const partRemoved = (r) => {
+    // Gone from the held rows too: a re-read that lands before the re-audit must not bring it back.
+    setHeldParts((h) => h.filter((x) => x.id !== r.id));
     setGoneParts((g) => [...g, r.id]);
     const next = station.scoped.find((x) => x.id !== r.id && x.in >= r.in) || station.scoped.find((x) => x.id !== r.id) || null;
     setSelected(next);

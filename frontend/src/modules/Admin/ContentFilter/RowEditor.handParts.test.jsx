@@ -47,6 +47,8 @@ describe('RowEditor: a hand-added part', () => {
 
   it('the part menu offers Details and Remove part, and no Refine', () => {
     const items = partMenuItems(hand);
+    // "Use household settings" would do nothing: a hand part's handling is its own.
+    expect(items.effectExtras.map((i) => i[2])).not.toContain('settings');
     expect(items.judge.map((i) => i[2])).not.toContain('refine');
     expect(items.hand.map((i) => i[2])).toEqual(['details', 'remove-part']);
     expect(partMenuItems({ ...hand, hand: false }).hand).toEqual([]);

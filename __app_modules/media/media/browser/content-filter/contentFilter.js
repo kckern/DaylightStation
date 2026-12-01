@@ -516,9 +516,15 @@ function stacked(a, b) {
  * are never touched. Mutates `out`.
  */
 function resolvePictureStacking(out) {
-  const picture = out.filter((c) => PICTURE.has(c.effect));
-  if (picture.length < 2) return;
+  // A hand-added part (`hand`) is the parent's own span: it is never merged into, or trimmed by,
+  // another piece (ruling 2, 2026-11-30: what you mark is what is hidden). A piece from a cue list is
+  // trimmed around a hand piece of the same area or a stronger one; under a stronger cue-list piece a
+  // hand piece is simply drawn beneath it.
+  const hands = out.filter((c) => PICTURE.has(c.effect) && c.hand);
+  const picture = out.filter((c) => PICTURE.has(c.effect) && !c.hand);
+  if (picture.length + hands.length < 2 || !picture.length) return;
   const rest = out.filter((c) => !PICTURE.has(c.effect));
+  const handCovers = (h, c) => timeOverlap(h, c) && (sameArea(h, c) || (stacked(h, c) && comparePicture(h, c) > 0));
   // 1. same effect, same area: union.
   const merged = [];
   const open = [];
@@ -534,7 +540,7 @@ function resolvePictureStacking(out) {
   // 2. weaker trimmed to outside every stronger piece it is stacked under.
   const kept = [];
   for (const c of merged) {
-    const over = merged.filter((s) => s !== c && stacked(s, c) && comparePicture(s, c) > 0);
+    const over = [...merged.filter((s) => s !== c && stacked(s, c) && comparePicture(s, c) > 0), ...hands.filter((h) => handCovers(h, c))];
     if (!over.length) { kept.push(c); continue; }
     const parts = outsideSpans(c, over);
     if (!parts.length) {
@@ -544,7 +550,7 @@ function resolvePictureStacking(out) {
     logger().sampled('content-filter.picture.stack.trimmed', { id: c.id, effect: c.effect, under: over.map((s) => s.id), parts: parts.length }, { maxPerMinute: 20, aggregate: true, level: 'debug' });
     kept.push(...parts.map((r, k) => ({ ...c, id: parts.length > 1 || r.in !== c.in || r.out !== c.out ? `${c.id}#s${k}` : c.id, in: r.in, out: r.out, ...(c.firstPiece !== undefined ? { firstPiece: c.firstPiece && k === 0 } : {}) })));
   }
-  out.splice(0, out.length, ...rest, ...kept);
+  out.splice(0, out.length, ...rest, ...kept, ...hands);
 }
 
 /**
@@ -560,6 +566,8 @@ export function pictureOverlaps(cues) {
   for (let i = 0; i < pieces.length; i++) {
     for (let j = i + 1; j < pieces.length; j++) {
       if (!stacked(pieces[i], pieces[j])) continue;
+      // A hand part under a stronger cue-list piece, or over another hand part, is the parent's choice.
+      if (pieces[i].hand || pieces[j].hand) continue;
       parent[find(i)] = find(j); linked.add(i); linked.add(j);
     }
   }

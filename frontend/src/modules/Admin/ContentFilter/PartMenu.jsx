@@ -34,7 +34,8 @@ export function partMenuItems(row) {
   const hand = row.hand ? [[null, 'Details…', 'details'], [null, 'Remove part', 'remove-part']] : [];
   const timing = playing || !singleCue(row) ? [] : [['I', 'Set in point here', 'in'], ['O', 'Set out point here', 'out']];
   // One bleeped cue can have its own bleep loudness (over the film's and the household's).
-  const effectExtras = [[null, 'Use household settings', 'settings'],
+  // A part added by hand has its own handling, so "Use household settings" would change nothing.
+  const effectExtras = [...(row.hand ? [] : [[null, 'Use household settings', 'settings']]),
     ...(!playing && singleCue(row) && (row.effect === 'bleep' || typeof row.bleepLevel === 'number') ? [[null, 'Bleep volume for this cue…', 'bleep-level']] : [])];
   return { play, effects, effectExtras, judge: [...verdicts, ...refine], timing, hand };
 }

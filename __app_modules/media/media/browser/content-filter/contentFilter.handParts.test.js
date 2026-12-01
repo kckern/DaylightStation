@@ -46,6 +46,30 @@ describe('hand-added parts in the resolver', () => {
   });
 });
 
+describe('a hand part over an existing picture part keeps its own row', () => {
+  const va = { cues: [{ id: 'va1', type: 'skip', category: 'violence_blood_gore/graphic', label: 'fight', in: 100, out: 104, precision: 'ms' }] };
+  const prof = { categories: { violence_blood_gore: { effect: 'full-blur' } } };
+  it.each(['blur', 'full-blur', 'blackout', 'skip'])('%s over a full-blur cue', (effect) => {
+    const ov = { addCues: [hand({ id: 'hand-abc', kind: 'visual', category: 'violence_blood_gore/gore', label: 'blood', in: 101, out: 106, effect })] };
+    const cues = resolveEffectiveCues({ edl: va, profile: prof, override: ov });
+    const rows = reviewRows({ cues, source: [...va.cues, ...ov.addCues], refined: va, override: ov });
+    const mine = rows.find((r) => r.id === 'cue:hand-abc');
+    expect(mine).toMatchObject({ hand: true, members: ['hand-abc'], in: 101, out: 106 });
+    for (const r of rows.filter((x) => x.id !== 'cue:hand-abc')) {
+      expect(r.members).not.toContain('hand-abc');
+      expect(r.hand).toBe(false);
+    }
+  });
+  it('a hand blur under a stronger cue-list piece stays whole, and the audit reports no stacking', () => {
+    const ov = { addCues: [hand({ id: 'hand-abc', kind: 'visual', category: 'violence_blood_gore/gore', label: 'blood', in: 101, out: 103, effect: 'blur' })] };
+    const strong = { categories: { violence_blood_gore: { effect: 'skip' } } };
+    const cues = resolveEffectiveCues({ edl: va, profile: strong, override: ov });
+    const rows = reviewRows({ cues, source: [...va.cues, ...ov.addCues], refined: va, override: ov });
+    expect(rows.find((r) => r.id === 'cue:hand-abc')).toMatchObject({ hand: true, in: 101, out: 103 });
+    expect(computeAudit({ edl: va, profile: strong, override: ov }).checks.pictureOverlap.ok).toBe(true);
+  });
+});
+
 describe('hand rows in the review list', () => {
   it('rows version 6 carries hand: true, and the row is the marked span', () => {
     expect(REVIEW_ROWS_VERSION).toBe(6);

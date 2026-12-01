@@ -89,7 +89,8 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
           const verdictPath = /^\/review\//.test(req.path);
           return res.status(409).json({ error: verdictPath
             ? 'A refine is running on this film. Approve and Redo work now; Let it play and Undo wait until it finishes.'
-            : 'A refine is running on this film. Effects, timing and cards can change when it finishes.' });
+            : /^\/parts(\/|$)/.test(req.path) ? 'A refine is running on this film. Add the part when it finishes: your draft is kept.'
+              : 'A refine is running on this film. Effects, timing and cards can change when it finishes.' });
         }
       }
       // The bleep tone's loudness is a playback setting: it changes nothing the audit checked.

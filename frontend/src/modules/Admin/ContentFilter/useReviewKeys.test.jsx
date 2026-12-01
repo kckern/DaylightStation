@@ -31,6 +31,14 @@ describe('useReviewKeys', () => {
     press('s', {}, screen.getByTestId('text')); press('/', {}, screen.getByTestId('text'));
     expect(h.save).toHaveBeenCalledTimes(1); expect(h.addPart).toHaveBeenCalledTimes(1);
   });
+  it('an open dropdown (a combobox listing its options) keeps every key, Esc included', () => {
+    const h = handlers(); render(<Host h={h} />);
+    const input = screen.getByTestId('text');
+    input.setAttribute('aria-haspopup', 'listbox'); input.setAttribute('aria-expanded', 'true'); input.readOnly = true;
+    input.focus();
+    press('Escape', {}, input); press('ArrowRight', {}, input); press('Enter', {}, input);
+    expect(h.escape).not.toHaveBeenCalled(); expect(h.seekBy).not.toHaveBeenCalled(); expect(h.replay).not.toHaveBeenCalled();
+  });
   it('Esc in a text field still reaches the station (it cancels a draft part)', () => {
     const h = handlers(); render(<Host h={h} />);
     press('Escape', {}, screen.getByTestId('text'));

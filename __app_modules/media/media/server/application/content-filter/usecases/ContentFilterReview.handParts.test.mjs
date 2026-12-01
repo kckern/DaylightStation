@@ -85,6 +85,16 @@ describe('ContentFilterReview: editing and removing a hand part', () => {
     expect(state.override.cueOverrides[id]).toEqual({ effect: 'bleep' });
   });
 
+  it('a card can be drafted for a hand part (a whole scene skipped behind a card)', async () => {
+    const state = vidangel();
+    const t = setup({ state });
+    const { part } = await t.review.addPart({ ratingKey: '9', part: { ...word, kind: 'visual', category: 'violence_blood_gore/graphic', label: 'the fight', effect: 'skip' } });
+    const scenes = new ContentFilterScenes({ contentFilterRepository: { getEdl: async () => state.raw, getRefinedEdl: async () => state.refined, getOverride: async () => state.override,
+      saveOverride: async (_rk, o) => { state.override = o; }, getProfile: async () => ({}), getTranscript: async () => null },
+    aiGateway: { chat: async () => 'They fight and make up.' }, logger: { info() {}, warn() {} }, clock: () => new Date('2026-11-30T12:00:00Z') });
+    expect(await scenes.draftCueCard({ ratingKey: '9', cueId: part.id })).toEqual({ cardDraft: { text: 'They fight and make up.', at: '2026-11-30' } });
+  });
+
   it('details edit what it is, its category and label', async () => {
     const { review, state, id } = await added();
     const part = await review.editPart({ ratingKey: '9', id, kind: 'sound', category: 'human_functions/bodily_functions', label: 'burp' });

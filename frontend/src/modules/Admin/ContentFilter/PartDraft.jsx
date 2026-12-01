@@ -26,6 +26,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
   const [notice, setNotice] = useState(null);
   const [saving, setSaving] = useState(false);
   const [handlingOpen, setHandlingOpen] = useState(false);
+  const handlingRef = useRef(null);
   const latest = useRef(draft);
   latest.current = draft;
   const set = (patch) => { setNotice(null); onChange({ ...latest.current, ...patch }); };
@@ -67,7 +68,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
 
   useEffect(() => {
     if (!ports) return undefined;
-    ports.current = { markIn: () => mark(0), markOut: () => mark(1), openEffect: () => setHandlingOpen(true), save };
+    ports.current = { markIn: () => mark(0), markOut: () => mark(1), openEffect: () => { handlingRef.current?.focus(); setHandlingOpen(true); }, save };
     return () => { ports.current = {}; };
   });
 
@@ -89,8 +90,9 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
         <Select size="xs" label="Category" placeholder="Choose…" searchable data={categoriesFor(draft.what)} value={draft.category || null}
           disabled={saving} comboboxProps={{ withinPortal: false }} onChange={(v) => set({ category: v || '' })} />
         <TextInput size="xs" label="Label" placeholder={draft.what === 'word' ? 'The word' : 'A few words: what it is'} maxLength={80}
-          value={draft.label} disabled={saving} onChange={(e) => set({ label: e.currentTarget.value })} />
-        <Select size="xs" label={<span>Handling <Key k="E" /></span>} data={handlingFor(draft.what)} value={draft.effect} allowDeselect={false}
+          value={draft.label} disabled={saving} onChange={(e) => set({ label: e.currentTarget.value })}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent?.isComposing) { e.preventDefault(); save(); } }} />
+        <Select ref={handlingRef} size="xs" label={<span>Handling <Key k="E" /></span>} data={handlingFor(draft.what)} value={draft.effect} allowDeselect={false}
           dropdownOpened={handlingOpen} onDropdownOpen={() => setHandlingOpen(true)} onDropdownClose={() => setHandlingOpen(false)}
           disabled={saving} comboboxProps={{ withinPortal: false }} onChange={(v) => { if (v) set({ effect: v, effectChosen: true }); setHandlingOpen(false); }} />
       </div>

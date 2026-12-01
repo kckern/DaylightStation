@@ -70,6 +70,9 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     const { key } = e;
     const lower = key.length === 1 ? key.toLowerCase() : key;
     const active = document.activeElement;
+    // An open dropdown (a Select listing its options) owns every key, Esc included: Esc closes it,
+    // never the part being added behind it (review 2026-11-30).
+    if (active?.getAttribute?.('aria-haspopup') === 'listbox' && active.getAttribute('aria-expanded') === 'true') return;
     if (key !== 'Escape' && isTypingTarget(active)) return;
     // Keep the station shortcuts quiet and leave native dialog navigation alone.
     if (h.helpOpen) {

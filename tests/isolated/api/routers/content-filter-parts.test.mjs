@@ -28,6 +28,15 @@ describe('hand part routes', () => {
     await settle();
     expect(audit).toHaveBeenCalledWith('9');
   });
+  test('while a run writes the film, adding a part says so in its own words', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/cf', createContentFilterRouter({ getContentFilter: { execute: async () => ({}) }, contentFilterReview: { addPart: async () => ({}) },
+      jobs: { busyWriting: async () => true, audit: async () => true }, logger: { info() {}, warn() {} } }));
+    const res = await request(app).post('/cf/9/parts').send({});
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('A refine is running on this film. Add the part when it finishes: your draft is kept.');
+  });
   test('a refused part keeps its status and sentence', async () => {
     const { app } = mk({ review: { addPart: async () => { throw new ReviewError('Choose a category for this part.', 400); } } });
     const res = await request(app).post('/cf/9/parts').send({});
