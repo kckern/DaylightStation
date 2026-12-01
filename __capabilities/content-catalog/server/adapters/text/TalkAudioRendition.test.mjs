@@ -72,6 +72,11 @@ describe('TalkAudioRendition', () => {
     await expect(r.pathFor('ldsgc/c/12')).rejects.toThrow('busy');
     await expect(r.pathFor('ldsgc/c/12')).rejects.toBeInstanceOf(RenditionFailedRecentlyError);
     expect(run).toHaveBeenCalledTimes(1);
+    t += 4 * 60_000;
+    const recent = await r.pathFor('ldsgc/c/12').then(() => null, e => e);
+    expect(recent.code).toBe('RENDITION_FAILED_RECENTLY');
+    expect(recent.retryAfterMs).toBe(6 * 60_000);
+    t -= 4 * 60_000;
 
     t += 10 * 60_000; // the time has passed: tried again (and fails again)
     await expect(r.pathFor('ldsgc/c/12')).rejects.toThrow('busy');
@@ -104,6 +109,18 @@ describe('TalkAudioRendition', () => {
     gates[1].resolve();
     gates[2].resolve();
     expect(await all).toHaveLength(3);
+  });
+
+  it('a failed build gives its slot back: with one slot, a second talk builds after the first fails', async () => {
+    const base = setup(['1', '2']);
+    const run = vi.fn(async (args) => {
+      if (args.includes(path.join(base, 'video/readalong/talks/ldsgc/c/1.mp4'))) throw new Error('ffmpeg 1');
+      fs.writeFileSync(args[args.length - 1], 'm4a');
+    });
+    const r = new TalkAudioRendition({ mediaBasePath: base, run, logger: {}, maxBuilds: 1 });
+    await expect(r.pathFor('ldsgc/c/1')).rejects.toThrow('ffmpeg 1');
+    expect(await r.pathFor('ldsgc/c/2')).toBe(path.join(base, '_derived/talk-audio/ldsgc/c/2.m4a'));
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it('removes temp files left by a killed build (older than the ffmpeg timeout), keeps fresh ones', async () => {

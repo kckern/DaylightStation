@@ -332,10 +332,15 @@ export function createProxyRouter(config = {}) {
       if (file) resource = statLocalFileResource(file, { mimeType: 'audio/mp4' });
     } catch (error) {
       if (error?.code === 'INVALID_TALK_ID') return res.status(400).json({ error: 'invalid_talk_id' });
-      logger.warn?.('proxy.talk-audio.failed', {
-        type, path: relativePath, code: error?.code ?? null, error: error?.message || String(error),
-      });
-      res.set('Retry-After', '30');
+      const fields = { type, path: relativePath, code: error?.code ?? null, error: error?.message || String(error) };
+      if (error?.code === 'RENDITION_FAILED_RECENTLY') {
+        // Already logged as text.rendition.failed when it failed; say when it will be tried again.
+        logger.debug?.('proxy.talk-audio.failed', fields);
+        res.set('Retry-After', String(Math.max(1, Math.ceil((Number(error.retryAfterMs) || 0) / 1000))));
+      } else {
+        logger.warn?.('proxy.talk-audio.failed', fields);
+        res.set('Retry-After', '30');
+      }
       return res.status(503).json({ error: 'rendition_failed' });
     }
     if (!resource) return res.status(404).json({ error: 'Media file not found', type, path: relativePath });

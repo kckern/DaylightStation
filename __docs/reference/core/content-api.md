@@ -264,9 +264,11 @@ codec is copied, the source audio must be one the mp4 muxer accepts (AAC in prac
 Answers: `422 {error:'no_audio_rendition'}` for any other type, `400
 {error:'invalid_talk_id'}` for an id that is not plain `[A-Za-z0-9_-]` segments, `404`
 when the talk has no video, `503 {error:'rendition_failed'}` (with `Retry-After: 30`)
-when it cannot be made. Logs `text.rendition.made {id, ms, bytes}` /
+when it cannot be made (for a remembered failure, `Retry-After` is the seconds left
+in the failure memory). Logs `text.rendition.made {id, ms, bytes}` /
 `text.rendition.failed {id, ms, error}` per build, and `proxy.talk-audio.failed {type,
-path, code, error}` (warn) for every 503.
+path, code, error}` for every 503: warn, or debug when the code is
+`RENDITION_FAILED_RECENTLY` (already logged when it failed).
 Code: `__capabilities/content-catalog/server/adapters/text/TalkAudioRendition.mjs`.
 
 ---

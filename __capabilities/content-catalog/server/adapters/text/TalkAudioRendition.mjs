@@ -47,13 +47,17 @@ export class InvalidTalkIdError extends TypeError {
   }
 }
 
-/** The last build of this talk failed and its mp4 has not changed since (answered 503). */
+/**
+ * The last build of this talk failed and its mp4 has not changed since (answered 503).
+ * `retryAfterMs` is the time left before the failure is forgotten and ffmpeg runs again.
+ */
 export class RenditionFailedRecentlyError extends Error {
-  constructor(id, cause) {
+  constructor(id, cause, retryAfterMs) {
     super(`talk audio rendition failed recently: ${id}`);
     this.name = 'RenditionFailedRecentlyError';
     this.code = 'RENDITION_FAILED_RECENTLY';
     this.cause = cause;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -173,8 +177,9 @@ export class TalkAudioRendition {
 
     const failed = this.#failed.get(final);
     if (failed) {
-      if (failed.srcMtimeMs === srcStat.mtimeMs && this.#now() - failed.at < this.#retryAfterMs) {
-        throw new RenditionFailedRecentlyError(id, failed.error);
+      const left = this.#retryAfterMs - (this.#now() - failed.at);
+      if (failed.srcMtimeMs === srcStat.mtimeMs && left > 0) {
+        throw new RenditionFailedRecentlyError(id, failed.error, left);
       }
       this.#failed.delete(final);
     }

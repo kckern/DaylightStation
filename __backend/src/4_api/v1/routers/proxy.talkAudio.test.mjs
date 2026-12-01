@@ -23,7 +23,7 @@ function wired(getLocalContentAudio) {
     getLocalContentAudio: vi.fn(getLocalContentAudio),
     getLocalContentMedia: vi.fn(async () => ({ kind: 'not_found' })),
   };
-  const logger = { warn: vi.fn(), info: vi.fn() };
+  const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
   const a = express();
   a.use('/proxy', createProxyRouter({ proxyMediaService, logger }));
   return { a, proxyMediaService, logger };
@@ -68,6 +68,18 @@ describe('GET /proxy/local-content/stream/talk/*?stream=audio', () => {
     const res = await request(failed.a).get('/proxy/local-content/stream/talk/a/b/12?stream=audio').expect(503, { error: 'rendition_failed' });
     expect(res.headers['retry-after']).toBe('30');
     expect(failed.logger.warn).toHaveBeenCalledWith('proxy.talk-audio.failed', expect.objectContaining({ type: 'talk', path: 'a/b/12', error: 'ffmpeg 1' }));
+  });
+
+  it('a recently failed talk: Retry-After is the time left in the failure memory, logged at debug', async () => {
+    const recent = (ms) => Object.assign(new Error('talk audio rendition failed recently'), { code: 'RENDITION_FAILED_RECENTLY', retryAfterMs: ms });
+    const w = wired(async () => { throw recent(125_500); });
+    const res = await request(w.a).get('/proxy/local-content/stream/talk/a/b/12?stream=audio').expect(503, { error: 'rendition_failed' });
+    expect(res.headers['retry-after']).toBe('126');
+    expect(w.logger.warn).not.toHaveBeenCalled();
+    expect(w.logger.debug).toHaveBeenCalledWith('proxy.talk-audio.failed', expect.objectContaining({ code: 'RENDITION_FAILED_RECENTLY' }));
+    const nearlyDone = wired(async () => { throw recent(10); });
+    const soon = await request(nearlyDone.a).get('/proxy/local-content/stream/talk/a/b/12?stream=audio').expect(503);
+    expect(soon.headers['retry-after']).toBe('1');
   });
 
   it('only the talk-id error is a 400: any other TypeError (a bug, an unconfigured service) is a logged 503', async () => {
