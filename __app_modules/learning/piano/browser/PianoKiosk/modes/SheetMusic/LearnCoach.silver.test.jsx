@@ -166,6 +166,21 @@ describe('Silver in LearnCoach', () => {
     expect(onPassageChange).toHaveBeenCalledWith('b');
   });
 
+  it('offers "Come back to this later" on a certified unit after its second step-back today (R3)', () => {
+    const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]);
+    let state = null; for (const id of ['a', 'b']) state = apply(state, plan, plan.tasks.find((t) => t.skill === 'silver' && t.passageId === id), clean(`s-${id}`));
+    let coach;
+    const render1 = (regressions) => { coach = fakeCoach(plan, { ...state, regressions }, '2026-11-18');
+      return render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />); };
+    const once = render1({ a: { dayKey: '2026-11-18', count: 1 } });
+    expect(screen.queryByRole('button', { name: 'Come back to this later' })).toBeNull();
+    once.unmount();
+    render1({ a: { dayKey: '2026-11-18', count: 2 } });
+    fireEvent.click(button('Come back to this later'));
+    // The set-aside is the unit's own Silver check, valid for a certified unit.
+    expect(coach.setAside).toHaveBeenCalledWith(expect.objectContaining({ passageId: 'a', assist: 'none' }));
+  });
+
   it('turns Silver into a gold coin on the last Gold step', async () => {
     vi.useFakeTimers();
     const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const gold = plan.tasks.find((t) => t.skill === 'mastery' && t.passageId === 'a');

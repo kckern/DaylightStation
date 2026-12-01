@@ -2424,6 +2424,45 @@ This is the child's own door into the same no-beat lane that R1 enters automatic
 step yet: the manual door plays the Silver-lap steps (hands separate, then together), while R1 plays free
 no-beat play of the failed Gold step's own bars and hands. Unifying them is a later decision.
 
+### Regression (R1) and the loop guard (R3)
+
+A timed take that misses on **notes**, not timing, is not helped by more timed takes. The rule lives in
+`shared/music/learnCoach.mjs` (`noBeat`, `recovery`).
+
+**R1, the step back.** After two misses of a cued Gold take whose completeness is under `NO_BEAT_COMPLETENESS`
+(0.6), the coach hands over free play of the same bars and hands, with no beat, judged on the notes alone
+(`reason: 'no-beat'`, `skill: 'no-beat'`, labelled "Without the beat"; the result card's button reads "Play it
+without the beat"). It lives in the `goldResume` slot because its parent is Gold work, it proves nothing (no
+Silver or Gold achievement, no counts, at any depth below it: its own key carries a `no-beat` tag), and two
+passes return to the timed step it came from. Timing-only misses (every note found, just late) keep the
+slower-beat path. A rhythm take, a no-beat take itself and a take already at the deepest drill never step back
+this way, so the old floor (`find-notes`) is still reachable.
+
+**Ordering.** A join whose misses sit in one half keeps its smaller-join step first (`smallerStep` is asked
+first and wins when it names a half); R1 then applies to that half's own take. Otherwise `noBeat` comes before
+the smaller steps and `findTheNotes`.
+
+**Same-day escalation guard.** After a no-beat child of a parent passed today, a further miss of that parent
+does not step back to no-beat again; it falls through to the smaller steps. A new day starts clean.
+
+**R3, "come back later".** Each new step-back is counted per unit per day in the saved state
+(`state.regressions[unitId] = { dayKey, count }`; additive, so it persists across reloads). On the second
+step-back of a unit in one day, `canSetAside` is true even when the unit already has Silver, so the child gets
+"Come back later". A set-aside clears both the Silver `resume` and the `goldResume` slots of that unit and its
+counter, and records `setAside[unit]` for the day. The count is per unit, so it climbs across different Gold
+steps of one unit (the same-parent guard allows only one no-beat per step per day).
+
+**What to watch in the log store.** `piano.learn.coach.step` and `piano.learn.coach.take` carry `skill:
+'no-beat'` for the step back; `piano.learn.coach.set-aside` marks a set-aside.
+
+```bash
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query=context.app:piano AND "no-beat" AND _time:24h' -d 'limit=50'
+```
+
+The child's own door into the same lane is [Without the beat (manual door)](#without-the-beat-manual-door).
+Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
+
 ### Per-learner assist (`sheetmusic.learners`)
 
 For a child who is just starting and does not yet know where a printed note lives on the

@@ -290,6 +290,40 @@ describe('real Learn journey',()=>{
    expect(await page.locator('.drill-cluster[data-done]').count()).toBe(shown);expect(errors).toEqual([]);
   }catch(error){fs.writeFileSync(path.join(ARTIFACTS,'failure.json'),JSON.stringify({errors,attempts:[...f.attempts.values()],text:await page.locator('body').innerText(),logs:await page.evaluate(()=>window.__logs)},null,2));await page.screenshot({path:path.join(ARTIFACTS,'failure.png'),fullPage:true});throw error;}finally{await page.close();}
  },90000);
+ // R1: a timed take that misses on notes steps back to free play of the same bars, then returns to the timed step.
+ it('steps a lost timed take back to "Without the beat", and two clean takes return to the timed step',async()=>{
+  const{page,f,errors}=await open();try{
+   await openGold(page,'100%');
+   // Three of the eight positions are played, on the beat: the rest are missing notes (completeness well under 0.6).
+   const playPartial=async()=>{
+    const before=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length);
+    await page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,60));window.__hold([]);});
+    await page.waitForFunction((n)=>window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').length>n,before);
+    await page.evaluate(async()=>{const log=window.__logs.filter(l=>l.event==='piano.exercise-countdown-started').at(-1);const downbeat=log.at+log.data.countdownRemainingMs;for(let i=0;i<3;i++){await new Promise(r=>setTimeout(r,Math.max(0,downbeat+i*250-Date.now())));window.__hold([[60,48],[62,50],[64,52],[65,53]][i%4]);await new Promise(r=>setTimeout(r,75));window.__hold([]);}});
+   };
+   const key=()=>page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,80));window.__hold([]);await new Promise(r=>setTimeout(r,80));});
+   const cardArmed=()=>page.locator('.piano-exercise-run__result[data-result-armed="true"]').waitFor({timeout:20000});
+   const takes=()=>page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.coach.take').length);
+   await playPartial();await page.locator('.piano-exercise-run__result').waitFor({timeout:20000});await cardArmed();
+   await key();await armed(page);
+   await playPartial();await expect.poll(takes,{timeout:20000}).toBe(2);await cardArmed();
+   // (b) The way on is the no-beat step, in a child's words.
+   await page.getByRole('button',{name:'Play it without the beat',exact:true}).waitFor({timeout:15000});
+   await page.screenshot({path:path.join(ARTIFACTS,'no-beat-offer.png')});
+   await key();await armed(page);
+   // (a) The drill is the step named "Without the beat": free play, no count-in.
+   await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Without the beat'}).waitFor({timeout:15000});
+   // (c) Two clean free takes return to the timed step it came from.
+   await playFree(page,cleanTake);await expect.poll(takes,{timeout:20000}).toBe(3);
+   // A pass goes straight on to the next take of the step (no card to dismiss).
+   await armed(page);
+   await playFree(page,cleanTake);await expect.poll(takes,{timeout:20000}).toBe(4);
+   await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play at score tempo'}).waitFor({timeout:20000});
+   const logs=await page.evaluate(()=>window.__logs.filter(l=>l.event==='piano.learn.coach.step').map(l=>l.data.skill));
+   expect(logs).toContain('no-beat');
+   expect(errors).toEqual([]);
+  }catch(error){fs.writeFileSync(path.join(ARTIFACTS,'failure.json'),JSON.stringify({errors,text:await page.locator('body').innerText(),logs:await page.evaluate(()=>window.__logs)},null,2));await page.screenshot({path:path.join(ARTIFACTS,'failure.png'),fullPage:true});throw error;}finally{await page.close();}
+ },150000);
  // The field take of 2026-11-20 (Jingle Bells bar 3 at 56 bpm), which used to be scored and named "one beat late"; it now goes back to the count.
  // Its notes:: steady, in order, every note one click late and then
  // +0.20/+0.11/+0.11/+0.08 s of it (1.07 s between notes). Replayed here at the same share of this passage's note
