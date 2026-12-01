@@ -27,6 +27,10 @@ DEVICES_JSON_LEGACY = BASE / "devices.json"
 SLOTS_DIR = BASE / "slots"
 DEFAULT_QUEUE_BASE = "https://daylightlocal.kckern.net/api/v1/queue/plex/"
 REMOTE_ACTIONS = ("seek", "jump", "volume", "stop")
+# Telemetry spool shared with the daemon; telemetry_ship.py sends it to the
+# household log store (see README "Observability").
+TELEMETRY_DIR = BASE / "telemetry"
+TELEMETRY_VALUE_MAX = 500
 TIME_RE = re.compile(r"^(?:[01]?\d|2[0-3]):[0-5]\d$")
 
 # ---------------------------------------------------------------------------
@@ -1497,6 +1501,57 @@ refreshDashboard();
 </html>"""
 
 # ---------------------------------------------------------------------------
+# Telemetry
+# ---------------------------------------------------------------------------
+
+def spool_event(evt, level="info", data=None, slot=None, color=None, label=None):
+    """Append one `playback-hub.<evt>` client-log event to the telemetry spool
+    (same shape the daemon's logev writes). One os.write of one line, so it
+    never interleaves with the daemon's appends. Never raises."""
+    try:
+        flat = {}
+        for k, v in (data or {}).items():
+            if v is None:
+                continue
+            v = v if isinstance(v, str) else json.dumps(v) if isinstance(v, (dict, list, bool)) else str(v)
+            if len(v) > TELEMETRY_VALUE_MAX:
+                v = v[:TELEMETRY_VALUE_MAX] + "..."
+            flat[str(k)] = v
+        context = {"app": "playback-hub", "component": "web"}
+        if slot is not None:
+            flat["slot"] = context["slot"] = str(slot)
+        if color:
+            context["color"] = str(color)
+        if label:
+            context["label"] = str(label)
+        line = json.dumps({
+            "event": f"playback-hub.{evt}",
+            "level": level,
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "data": flat,
+            "context": context,
+        }, separators=(",", ":"), ensure_ascii=False)
+        # %z is +hhmm; ISO-8601 with a colon matches the daemon's lines.
+        line = re.sub(r'("ts":"[^"]*[+-]\d\d)(\d\d)"', r'\1:\2"', line, count=1)
+        TELEMETRY_DIR.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(TELEMETRY_DIR / "spool.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+
+def _level_for_status(status):
+    if status >= 500:
+        return "error"
+    if status >= 400:
+        return "warn"
+    return "info"
+
+
+# ---------------------------------------------------------------------------
 # Request handler
 # ---------------------------------------------------------------------------
 
@@ -1595,6 +1650,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _fix(self, target):
         """POST /api/fix/<color|slot> — reconnect, restart the slot's player
         if needed, confirm it plays. One plain line back in `result`."""
+        return self._observed("web.fix", lambda: self._fix_inner(target), {"target": target})
+
+    def _fix_inner(self, target):
         devices = read_devices()
         device = next((d for d in devices if d.get("color") == target or str(d["slot"]) == target), None)
         if device is None:
@@ -1711,9 +1769,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
         write_devices(devices)
         self._json({"ok": True})
 
+    # ---- telemetry ----
+
+    def _observed(self, evt, fn, data=None, slot=None):
+        """Run a route, then spool one `playback-hub.<evt>` event with its
+        status code, ok, ms, error and the answer's applied/skipped counts.
+        The answer is captured by wrapping self._json for this request only
+        (one handler instance per request). Telemetry never breaks a route."""
+        seen = {}
+        orig = self._json
+
+        def spy(payload, status=200):
+            seen["payload"], seen["status"] = payload, status
+            return orig(payload, status)
+
+        self._json = spy
+        t0 = time.monotonic()
+        try:
+            return fn()
+        except Exception as e:
+            seen.setdefault("status", 500)
+            seen["exception"] = f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            self._json = orig
+            try:
+                payload = seen.get("payload") if isinstance(seen.get("payload"), dict) else {}
+                status = int(seen.get("status", 0) or 0)
+                out = dict(data or {})
+                out.update(status=status, ms=int((time.monotonic() - t0) * 1000))
+                for k in ("ok", "applied", "skipped", "seconds", "index", "volume", "code", "result"):
+                    if k in payload and payload[k] is not None:
+                        out[k] = payload[k]
+                err = seen.get("exception") or payload.get("error")
+                if err:
+                    out["error"] = err
+                color = label = None
+                if slot is not None:
+                    try:
+                        dev = next((d for d in read_devices() if d.get("slot") == slot), None) or {}
+                        color, label = dev.get("color"), dev.get("label") or dev.get("name")
+                    except Exception:
+                        pass
+                spool_event(evt, _level_for_status(status), out, slot=slot, color=color, label=label)
+            except Exception:
+                pass
+
     def _playback(self, slot, action):
         if action in REMOTE_ACTIONS:
-            return self._remote_action(slot, action)
+            return self._observed(f"web.{action}", lambda: self._remote_action(slot, action),
+                                  {"action": action}, slot=slot)
         sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
         cmd_map = {
             "toggle": ["cycle", "pause"],
@@ -1934,9 +2039,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         That keeps a single source of truth for playback state and
         avoids duplicating the daemon's logic in this web process.
         """
-        body = self._read_body()
+        info = {}
+        return self._observed("web.play", lambda: self._post_play_inner(info), info)
+
+    def _post_play_inner(self, info):
+        try:
+            body = self._read_body()
+        except Exception:
+            return self._json({"ok": False, "error": "invalid JSON body"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"ok": False, "error": "body must be an object"}, 400)
         action = body.get("action", "")
         target = body.get("target", "")
+        info.update({k: body.get(k) for k in ("action", "target", "content_id", "volume", "duration_min")
+                     if body.get(k) is not None})
         if not action or not target:
             return self._json({"ok": False, "error": "action and target required"}, 400)
 

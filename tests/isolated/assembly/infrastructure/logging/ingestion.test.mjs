@@ -49,6 +49,12 @@ describe('ingestFrontendLogs', () => {
       expect(dispatchedEvents[0].context.source).toBe('piano-bridge');
       expect(dispatchedEvents[1].context).toMatchObject({ source: 'frontend', component: 'roster' });
     });
+
+    test('the playback hub is a client kind: its source and component survive', () => {
+      ingestFrontendLogs({ event: 'playback-hub.cast.reconnect', level: 'info',
+        context: { source: 'playback-hub', app: 'playback-hub', component: 'slot-3' } });
+      expect(dispatchedEvents[0].context).toMatchObject({ source: 'playback-hub', app: 'playback-hub', component: 'slot-3' });
+    });
   });
 
   describe('payload normalization', () => {

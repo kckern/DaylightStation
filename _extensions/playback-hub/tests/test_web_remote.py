@@ -19,6 +19,20 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import web  # noqa: E402
 
+# Every remote action spools a telemetry event; keep them out of the real
+# ~/playback-hub and read them back below.
+TEL_DIR = Path(tempfile.mkdtemp(prefix="hub-tel-"))
+web.TELEMETRY_DIR = TEL_DIR
+
+
+def spool_events():
+    p = TEL_DIR / "spool.jsonl"
+    return [__import__("json").loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def reset_spool():
+    (TEL_DIR / "spool.jsonl").unlink(missing_ok=True)
+
 FAILED = 0
 RAN = 0
 
@@ -240,5 +254,103 @@ with tempfile.TemporaryDirectory(dir="/tmp") as td:  # short path: AF_UNIX limit
         proc.wait(timeout=5)
 
 
+# --- telemetry: one spool event per remote action, /api/play and /api/fix ----
+with tempfile.TemporaryDirectory() as td:
+    slots = Path(td)
+    for n in (4, 5):
+        (slots / str(n)).mkdir()
+        (slots / str(n) / "mpv-socket").write_text("")
+    cases = [("seek", {"seconds": 12}, 200), ("jump", {"index": 1}, 200),
+             ("volume", {"volume": 95}, 200), ("stop", {}, 200), ("seek", {"seconds": -1}, 400)]
+    for action, body, want in cases:
+        reset_spool()
+        with Harness(slots, DEVICES, body=body) as t:
+            t.h._playback(4, action)
+        evs = spool_events()
+        check(len(evs) == 1, f"{action}: one spool event, got {len(evs)}")
+        if not evs:
+            continue
+        e = evs[0]
+        check(e["event"] == f"playback-hub.web.{action}", f"{action}: event name {e['event']}")
+        check(e["data"]["status"] == str(want) and e["data"]["action"] == action, f"{action}: status {e['data']}")
+        check(e["level"] == ("info" if want < 400 else "warn"), f"{action}: level {e['level']}")
+        check(e["context"] == {"app": "playback-hub", "component": "web", "slot": "4", "color": "grey"},
+              f"{action}: context {e['context']}")
+        check(e["data"]["slot"] == "4" and e["data"]["ms"].isdigit(), f"{action}: slot + ms {e['data']}")
+        check(e["ts"][-6] in "+-" and e["ts"][-3] == ":", f"{action}: ts offset {e['ts']}")
+    reset_spool()
+    with Harness(slots, DEVICES, body={"volume": 95}) as t:
+        t.h._playback(4, "volume")
+    check(spool_events()[0]["data"].get("volume") == "70", "volume event carries the applied volume")
+    reset_spool()
+    with Harness(slots, DEVICES, body={"seconds": -1}) as t:
+        t.h._playback(4, "seek")
+    check("seconds must be" in spool_events()[0]["data"].get("error", ""), "error text carried")
+    reset_spool()
+    with Harness(slots, DEVICES) as t:
+        t.h._playback(4, "toggle")
+    check(spool_events() == [], "non-remote actions are not spooled")
+
+    # /api/play
+    class PlayRun(Harness):
+        def run(self, argv, **kw):
+            self.runs.append((argv, kw))
+            return subprocess.CompletedProcess(argv, 0, stdout='{"ok":true,"action":"play","applied":2,"skipped":1}\n', stderr="")
+    reset_spool()
+    with PlayRun(slots, DEVICES, body={"action": "play", "target": "grey,blue", "content_id": "670208"}) as t:
+        t.h._post_play()
+    e = spool_events()[-1]
+    check(e["event"] == "playback-hub.web.play" and e["data"]["action"] == "play"
+          and e["data"]["target"] == "grey,blue" and e["data"]["content_id"] == "670208",
+          f"play event {e}")
+    check(e["data"]["applied"] == "2" and e["data"]["skipped"] == "1" and e["data"]["status"] == "200",
+          f"play counts {e['data']}")
+    reset_spool()
+    with PlayRun(slots, DEVICES, body={"action": "play"}) as t:
+        t.h._post_play()
+    e = spool_events()[-1]
+    check(e["data"]["status"] == "400" and e["level"] == "warn" and "required" in e["data"]["error"], f"play 400 {e}")
+
+    # /api/fix (slot_link stubbed)
+    saved_sl = (web.slot_link.load_devices, web.slot_link.open_bluez, web.slot_link.fix_slot,
+                web.slot_link.read_records, web.slot_link.Player)
+
+    class BZ:
+        def close(self):
+            pass
+    web.slot_link.load_devices = lambda base: [{"slot": 4, "color": "grey", "mac": "AA"}]
+    web.slot_link.open_bluez = lambda: BZ()
+    web.slot_link.fix_slot = lambda *a, **k: {"ok": True, "code": "playing", "result": "Playing."}
+    web.slot_link.read_records = lambda bz: (_ for _ in ()).throw(RuntimeError("no bus"))
+    web.slot_link.Player = lambda base: None
+    try:
+        reset_spool()
+        with Harness(slots, [{"slot": 4, "color": "grey", "mac": "AA"}]) as t:
+            t.h._fix("grey")
+        e = spool_events()[-1]
+        check(e["event"] == "playback-hub.web.fix" and e["data"]["target"] == "grey"
+              and e["data"]["code"] == "playing" and e["data"]["status"] == "200", f"fix event {e}")
+        reset_spool()
+        with Harness(slots, []) as t:
+            t.h._fix("pink")
+        e = spool_events()[-1]
+        check(e["data"]["status"] == "404" and e["level"] == "warn", f"fix 404 {e}")
+    finally:
+        (web.slot_link.load_devices, web.slot_link.open_bluez, web.slot_link.fix_slot,
+         web.slot_link.read_records, web.slot_link.Player) = saved_sl
+
+# spool_event never raises, even with nowhere to write
+saved_dir = web.TELEMETRY_DIR
+web.TELEMETRY_DIR = Path("/dev/null/nope")
+try:
+    web.spool_event("web.x", data={"a": object()})
+    check(True, "spool_event swallowed an unwritable dir")
+except Exception as e:
+    check(False, f"spool_event raised {e}")
+finally:
+    web.TELEMETRY_DIR = saved_dir
+
+
+__import__("shutil").rmtree(TEL_DIR, ignore_errors=True)
 print(f"Ran {RAN}, failed {FAILED}")
 sys.exit(1 if FAILED else 0)

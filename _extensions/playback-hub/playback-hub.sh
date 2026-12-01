@@ -122,6 +122,13 @@ logev() {
     local tag="$1" evt="$2"; shift 2
     echo "[$(date '+%H:%M:%S')] [$tag] evt=$evt $*" >&2
     local slot; slot=$(slot_for_tag "$tag" 2>/dev/null || echo "")
+    # Every event, slot or not, also goes to the telemetry spool for the log
+    # store (telemetry_ship.py sends it home). Never fails the caller.
+    local _lvl=info _comp="$tag"
+    case "$evt" in *fail*|*error*|*unpaired*) _lvl=warn ;; esac
+    case " $* " in *" result=fail"*|*" result=error"*) _lvl=warn ;; esac
+    if [[ -n "$slot" ]]; then _comp="slot-$slot"; fi
+    tel_spool "$_lvl" "$evt" "$_comp" "$slot" "$@" || true
     [[ -z "$slot" ]] && return 0
     local dir; dir="$(slot_dir "$slot")"; mkdir -p "$dir"
     local jl="$dir/events.jsonl"
@@ -165,6 +172,103 @@ slot_for_tag() { # color | numeric slot | device-tag ("slot=N mac=...") -> slot 
 }
 
 # =====================================================================
+# Telemetry spool — every hub event reaches the household log store
+# =====================================================================
+# logev and dispatch_alert append ONE line per event to
+# $TELEMETRY_DIR/spool.jsonl, already in the client-log event shape
+# ({event, level, ts, data, context}). telemetry_ship.py (run every
+# TELEMETRY_SHIP_INTERVAL by telemetry_ship_loop) renames the spool away and
+# POSTs it to the backend's /api/v1/client-log as source "playback-hub".
+# The append is a single printf of one short line (O_APPEND, under PIPE_BUF),
+# so concurrent writers (daemon loops, subshells, web.py) never interleave.
+# No forks on the hot path except one jq per slot per process (color/label).
+TELEMETRY_DIR="$BASE_DIR/telemetry"
+TELEMETRY_SPOOL="$TELEMETRY_DIR/spool.jsonl"
+TELEMETRY_VALUE_MAX=500          # chars; a longer value is cut and ends in "..."
+TELEMETRY_SHIP_INTERVAL=5        # seconds between telemetry_ship.py --once runs
+TELEMETRY_WINDOW_INTERVAL=60     # seconds between playback-hub.window summaries
+_TEL_CTX_CACHE=""                # "\x1e<slot>\x1f<context fragment>" per slot (bash 3.2-safe, no assoc arrays)
+_TEL_CTX=""
+_TEL_TS=""
+_TEL_ESC=""
+
+# JSON-escape $1 into _TEL_ESC (no subshell): truncate, escape \ and ",
+# flatten every control character to a space.
+_tel_esc() {
+    local v="$1"
+    if (( ${#v} > TELEMETRY_VALUE_MAX )); then v="${v:0:$TELEMETRY_VALUE_MAX}..."; fi
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//[[:cntrl:]]/ }"
+    _TEL_ESC="$v"
+}
+
+# ISO-8601 local time with its offset (2026-12-01T09:30:00-07:00) into
+# _TEL_TS. bash >= 4.2 formats it without a fork; older bash falls back to date.
+_tel_ts() {
+    local t=""
+    printf -v t '%(%Y-%m-%dT%H:%M:%S%z)T' -1 2>/dev/null || t=""
+    [[ "$t" == *'%'* || -z "$t" ]] && t=$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || echo "")
+    if [[ "$t" =~ ^(.*[+-][0-9][0-9])([0-9][0-9])$ ]]; then t="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"; fi
+    _TEL_TS="$t"
+}
+
+# Context fragment for a slot (",\"color\":\"red\",\"label\":\"Kitchen\"")
+# into _TEL_CTX. Looked up once per slot per process and cached; nothing
+# is cached while the runtime config is missing.
+_tel_slot_ctx() {
+    local slot="$1" rest color="" label="" frag=""
+    _TEL_CTX=""
+    [[ -z "$slot" ]] && return 0
+    case "$_TEL_CTX_CACHE" in
+        *$'\x1e'"$slot"$'\x1f'*)
+            rest="${_TEL_CTX_CACHE#*$'\x1e'"$slot"$'\x1f'}"
+            _TEL_CTX="${rest%%$'\x1e'*}"
+            return 0 ;;
+    esac
+    [[ -f "$CONFIG_FILE" && "$slot" =~ ^[0-9]+$ ]] || return 0
+    IFS=$'\t' read -r color label < <(jq -r --argjson s "$slot" \
+        '[.devices[]? | select(.slot == $s)][0] // empty | [(.color // ""), (.label // .name // "")] | @tsv' \
+        "$CONFIG_FILE" 2>/dev/null) || true
+    if [[ -n "$color" ]]; then _tel_esc "$color"; frag+=",\"color\":\"$_TEL_ESC\""; fi
+    if [[ -n "$label" ]]; then _tel_esc "$label"; frag+=",\"label\":\"$_TEL_ESC\""; fi
+    _TEL_CTX_CACHE+=$'\x1e'"$slot"$'\x1f'"$frag"
+    _TEL_CTX="$frag"
+}
+
+# tel_spool <level> <evt> <component> <slot|""> [k=v ...]
+# Appends one client-log event line to the spool. Never fails, never blocks:
+# an unwritable telemetry dir just loses the line.
+tel_spool() {
+    {
+        local level="${1:-info}" evt="${2:-unknown}" comp="${3:-}" slot="${4:-}"
+        shift 4 2>/dev/null || shift $#
+        local data="" ctx tok k
+        for tok; do
+            [[ "$tok" != *=* ]] && continue
+            k="${tok%%=*}"
+            _tel_esc "$k"; k="$_TEL_ESC"
+            _tel_esc "${tok#*=}"
+            data+="\"$k\":\"$_TEL_ESC\","
+        done
+        _tel_esc "$evt"; evt="$_TEL_ESC"
+        _tel_esc "$comp"; comp="$_TEL_ESC"
+        ctx="\"app\":\"playback-hub\""
+        [[ -n "$comp" ]] && ctx+=",\"component\":\"$comp\""
+        if [[ -n "$slot" ]]; then
+            data+="\"slot\":\"$slot\","
+            _tel_slot_ctx "$slot"
+            ctx+=",\"slot\":\"$slot\"$_TEL_CTX"
+        fi
+        _tel_ts
+        [[ -d "$TELEMETRY_DIR" ]] || mkdir -p "$TELEMETRY_DIR"
+        printf '%s\n' "{\"event\":\"playback-hub.$evt\",\"level\":\"$level\",\"ts\":\"$_TEL_TS\",\"data\":{${data%,}},\"context\":{$ctx}}" \
+            >> "$TELEMETRY_SPOOL"
+    } 2>/dev/null || true
+    return 0
+}
+
+# =====================================================================
 # Alerts — log + optional HA notify dispatch
 # =====================================================================
 
@@ -176,6 +280,9 @@ dispatch_alert() {
     local severity="$1" event="$2" message="$3"
     logger -t playback-hub-alert "[$severity] $event: $message" 2>/dev/null || true
     log "alert" "[$severity] $event: $message"
+    local _alvl=info
+    case "$severity" in critical|error) _alvl=error ;; warning|warn) _alvl=warn ;; esac
+    tel_spool "$_alvl" "alert.$event" alert "" severity="$severity" "message=$message" || true
 
     local route
     route=$(jq -r --arg e "$event" '.alerts["on_" + $e] // "log"' "$CONFIG_FILE" 2>/dev/null)
@@ -2278,6 +2385,82 @@ cast_check_loop() {
     done
 }
 
+# =====================================================================
+# Telemetry: ship the spool home, and a once-a-minute window summary
+# =====================================================================
+
+# Sends the spool to the log store every TELEMETRY_SHIP_INTERVAL. Its output
+# goes to the journal. A crash, a hang (bounded by `timeout`) or a dead
+# network never stops the loop: events wait in the spool (capped at 2 MB).
+telemetry_ship_loop() {
+    local shipper="$_SCRIPT_DIR/telemetry_ship.py"
+    while true; do
+        sleep "$TELEMETRY_SHIP_INTERVAL"
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 120 python3 "$shipper" --once --base-dir "$BASE_DIR" || true
+        else
+            python3 "$shipper" --once --base-dir "$BASE_DIR" || true
+        fi
+    done
+}
+
+# pause and volume of a live mpv in ONE IPC round trip: "<pause>\t<volume>"
+# (empty fields when mpv does not answer).
+mpv_pause_volume() { # socket
+    local socket="$1" resp line p="" v=""
+    if [[ -S "$socket" ]]; then
+        resp=$(printf '%s\n%s\n' \
+            '{"command":["get_property","pause"],"request_id":1}' \
+            '{"command":["get_property","volume"],"request_id":2}' \
+            | socat -t 1 - "$socket" 2>/dev/null) || resp=""
+        local d
+        while IFS= read -r line; do
+            [[ "$line" =~ \"data\":[[:space:]]*([^,}[:space:]]*) ]] || continue
+            d="${BASH_REMATCH[1]}"
+            if [[ "$line" =~ \"request_id\":[[:space:]]*1[,}[:space:]] ]]; then p="$d"
+            elif [[ "$line" =~ \"request_id\":[[:space:]]*2[,}[:space:]] ]]; then v="$d"; fi
+        done <<< "$resp"
+    fi
+    printf '%s\t%s\n' "$p" "${v%%.*}"
+}
+
+# One playback-hub.window event: per configured slot s<N>_{color,label,bt,
+# playing,paused,armed,volume}, plus uptime_sec. Cheap: one jq for the
+# device list, one busctl per slot, one mpv IPC per live slot.
+telemetry_window_once() {
+    local now rows slot mac color label dir bt playing armed pv paused vol pid n=0
+    local -a args=()
+    [[ -f "$CONFIG_FILE" ]] || return 0
+    now=$(date +%s)
+    rows=$(jq -r '.devices[]? | [(.slot|tostring), (.mac // ""), (.color // ""), (.label // .name // "")] | @tsv' \
+        "$CONFIG_FILE" 2>/dev/null) || rows=""
+    while IFS=$'\t' read -r slot mac color label; do
+        [[ "$slot" =~ ^[0-9]+$ ]] || continue
+        n=$((n+1))
+        dir="$(slot_dir "$slot")"
+        bt=false; playing=false; paused=""; vol=""
+        if [[ -n "$mac" ]] && bt_connected "$mac" 2>/dev/null; then bt=true; fi
+        armed=false; if is_armed_for_play "$slot"; then armed=true; fi
+        pid=$(cat "$dir/mpv.pid" 2>/dev/null || echo "")
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            playing=true
+            pv=$(mpv_pause_volume "$dir/mpv-socket" 2>/dev/null) || pv=""
+            paused="${pv%%$'\t'*}"; vol="${pv#*$'\t'}"
+        fi
+        args+=("s${slot}_color=$color" "s${slot}_label=$label" "s${slot}_bt=$bt" \
+               "s${slot}_playing=$playing" "s${slot}_paused=${paused:-}" \
+               "s${slot}_armed=$armed" "s${slot}_volume=${vol:-}")
+    done <<< "$rows"
+    tel_spool info window window "" "uptime_sec=$(( now - ${HUB_STARTED_AT:-$now} ))" "slots=$n" ${args[@]+"${args[@]}"}
+}
+
+telemetry_window_loop() {
+    while true; do
+        sleep "$TELEMETRY_WINDOW_INTERVAL"
+        telemetry_window_once || true
+    done
+}
+
 # The BlueZ link of a slot dropped (the gdbus monitor's Connected:false edge).
 # mpv is killed at once either way (no cross-bleed). A public cast that has
 # played stays armed and gets its drop hold now (cast_check_loop is the
@@ -3084,6 +3267,8 @@ stop_all() {
     [[ -n "${SCHEDULED_PID:-}" ]] && kill "$SCHEDULED_PID" 2>/dev/null || true
     [[ -n "${SELFCHECK_PID:-}" ]] && kill "$SELFCHECK_PID" 2>/dev/null || true
     [[ -n "${CAST_CHECK_PID:-}" ]] && kill "$CAST_CHECK_PID" 2>/dev/null || true
+    [[ -n "${TELEMETRY_SHIP_PID:-}" ]] && kill "$TELEMETRY_SHIP_PID" 2>/dev/null || true
+    [[ -n "${TELEMETRY_WINDOW_PID:-}" ]] && kill "$TELEMETRY_WINDOW_PID" 2>/dev/null || true
     [[ -n "${CONNECTIVITY_PID:-}" ]] && kill "$CONNECTIVITY_PID" 2>/dev/null || true
     [[ -n "${CROSS_BLEED_PID:-}" ]] && kill "$CROSS_BLEED_PID" 2>/dev/null || true
 
@@ -3812,6 +3997,7 @@ mpv_watchdog() {
 }
 
 monitor() {
+    HUB_STARTED_AT=$(date +%s)
     profile_loop &
     PROFILE_PID=$!
 
@@ -3944,6 +4130,14 @@ monitor() {
     cast_unbonded_check || true
     cast_check_loop &
     CAST_CHECK_PID=$!
+
+    # Telemetry: every logev/alert line goes to telemetry/spool.jsonl; this
+    # ships it to the log store, and the window loop adds a once-a-minute
+    # per-slot summary (playback-hub.window) so a gap is visible.
+    telemetry_ship_loop &
+    TELEMETRY_SHIP_PID=$!
+    telemetry_window_loop &
+    TELEMETRY_WINDOW_PID=$!
 
 
     while read -r line; do
