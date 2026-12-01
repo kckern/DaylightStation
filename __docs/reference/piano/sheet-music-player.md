@@ -2410,14 +2410,19 @@ hand's staff has no notes anywhere in the piece, the resolver falls back to
 whichever hand(s) actually have content rather than landing the player on a
 silent, undeadlockable staff.
 
-### Silver again
+### Without the beat (manual door)
 
 A unit that already has Silver hands over Gold only (the lap flips once the piece has Silver). A child who
-wants Silver back gets **Silver again** on the drill (touch: beside Later; office: menu key C5, after Leave so
+wants to play without the beat gets **Without the beat** on the drill (touch: beside Later; office: menu key C5, after Leave so
 no other choice moves). It starts the hands-together Silver step (never the Silver check, never a step the
 skipping policy locks) and holds the Silver lap for that unit until **Back to Gold**; picking another Silver
 step keeps it. It is practice: the unit is already certified, so a replay never re-celebrates. Logged as
-`piano.learn.coach.silver-again` (`on: true|false`). Leaving the passage resets it to the coach's choice.
+`piano.learn.coach.silver-again` (`on: true|false`; the event name is unchanged). Leaving the passage resets it to the coach's choice.
+
+This is the child's own door into the same no-beat lane that R1 enters automatically (see
+[Regression (R1) and the loop guard (R3)](#regression-r1-and-the-loop-guard-r3)). The two are not the same
+step yet: the manual door plays the Silver-lap steps (hands separate, then together), while R1 plays free
+no-beat play of the failed Gold step's own bars and hands. Unifying them is a later decision.
 
 ### Per-learner assist (`sheetmusic.learners`)
 

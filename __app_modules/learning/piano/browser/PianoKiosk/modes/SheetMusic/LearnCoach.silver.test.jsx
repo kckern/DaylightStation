@@ -113,6 +113,13 @@ describe('Silver in LearnCoach', () => {
     expect(ceremony().querySelector('.gate-ceremony__behind').textContent).toMatch(/^Next/);
   });
 
+  it('offers the manual door as "Without the beat" on a certified unit\'s Gold step, and "Back to Gold" while replaying', async () => {
+    mount(undefined, { learn: { passages: { a: { complete: true } } } });
+    expect(screen.queryByRole('button', { name: 'Silver again' })).toBeNull();
+    await act(async () => { fireEvent.click(button('Without the beat')); });
+    expect(button('Back to Gold')).toBeInTheDocument();
+  });
+
   it('opens a Silver passage on its next Gold step', () => {
     mount(undefined, { learn: { passages: { a: { rungs: { right: { passCount: 6 }, left: { passCount: 6 }, together: { passCount: 6 } } } } } });
     expect(h.lab.coachingTask.skill).toBe('silver');

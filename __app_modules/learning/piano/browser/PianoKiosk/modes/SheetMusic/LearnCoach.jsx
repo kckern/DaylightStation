@@ -443,12 +443,12 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     coach.skipRhythm?.(task);
     setSelected(null); setRun(null); setResult(null); setMoment(null); setChoice(null); setLane('gold'); setRunNumber((number) => number + 1);
   };
-  // Silver again / back to Gold, for a unit that has Silver. Offered while Gold is what the coach hands over,
+  // Without the beat (was "Silver again") / back to Gold, for a unit that has Silver. Offered while Gold is what the coach hands over,
   // and while Silver is being replayed (the way back); a unit without Silver has no replay to offer.
   const silverToggle = !certification.silver ? null
     : replayTask ? { label: 'Back to Gold', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false });
       setReplayKey(null); setLane('gold'); begin(null); setLane('gold'); } }
-    : replayStart && task && isGoldWork(task) ? { label: 'Silver again', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
+    : replayStart && task && isGoldWork(task) ? { label: 'Without the beat', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
       begin(replayStart); } } : null;
   const silverButton = silverToggle ? <button type="button" className="piano-learn-lab__action" aria-label={silverToggle.label} onClick={silverToggle.go}><span>{silverToggle.label}</span></button> : null;
   const resultActions = result ? <>
