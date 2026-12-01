@@ -6,7 +6,9 @@
 // verb (in the title row, never over the art). The art and the title OPEN the
 // item (a look); the small ▶ disc on the art's corner is the one deliberate
 // play, and its accessible name says where it plays ("Play Sonic on Office
-// Screen"). No Play bar, no slab: a disc on the thumbnail.
+// Screen"). No Play bar, no slab: a disc on the thumbnail. A right-click or a
+// long press on the disc opens the destination list for that one play
+// (search/PlayChoice.jsx).
 import React, { useState } from 'react';
 import { Loader, UnstyledButton } from '@mantine/core';
 import { IconPlayerPlayFilled, IconPlayerPauseFilled, IconCast, IconCheck } from '@tabler/icons-react';
@@ -15,17 +17,20 @@ import { ItemMenu } from "../household/ItemMenu.jsx";
 import { tileKind } from "./tilePresentation.js";
 import { usePlayingOn } from "../fleet/usePlayingOn.js";
 import { useStartingOn } from "../cast/useStartingOn.js";
+import { PlayChoice, DISC_HOLD_MS } from "../search/PlayChoice.jsx";
 
 // Plex serves an audiobook as an "album" with a book cover (taller than wide):
 // a poster on a square tile would lose its title, so art that is clearly
 // portrait switches an album tile to the poster shape once it has loaded.
 const PORTRAIT_RATIO = 1.3;
+// How long the disc is held before it asks where to play instead of playing.
+export { DISC_HOLD_MS };
 
 export function HomeTile({
   item, title: titleOverride = null, meta = null, size = 'normal', onPicture, pictureLabel,
   onVerb, favourite, watched = null, removable = false, testId, progress = null,
   editions = null, onEdition = null, continueLabel = null, kind: kindOverride = null,
-  onPlay = null, playLabel = null, playElsewhere = false,
+  onPlay = null, playLabel = null, playElsewhere = false, onPlayOn = null, playAsks = false,
 }) {
   const title = titleOverride ?? item?.title ?? 'Untitled';
   const pictureName = pictureLabel ?? title;
@@ -59,6 +64,15 @@ export function HomeTile({
   const discLabel = on
     ? `${on.paused ? 'Resume' : 'Pause'} ${title} on ${on.name}`
     : (playLabel ?? `Play ${title}`);
+  // The disc plays where it says. A right-click or a long press asks instead:
+  // it opens the destination list for this one play and leaves the
+  // remembered destination alone. Not offered while the item is on a screen
+  // (the disc is that screen's pause) or while a start is in flight.
+  const canChoose = !on && !starting && typeof onPlayOn === 'function';
+  const onDiscClick = (event) => {
+    event.stopPropagation();
+    if (on) toggle(on, item.id); else onPlay();
+  };
   return (
     <div className={`home-tile home-tile--${size} home-tile--${kind}`} data-testid={testId} data-kind={kind}>
       <div className="home-tile-art">
@@ -97,22 +111,31 @@ export function HomeTile({
           )}
         </UnstyledButton>
         {onPlay && (
-          <UnstyledButton
-            className={`home-tile-play${on ? ' home-tile-play--on' : ''}`}
-            data-testid={`${testId}-play`}
-            data-busy={starting || undefined}
-            aria-busy={starting || undefined}
-            disabled={starting}
-            aria-label={discLabel}
-            title={discLabel}
-            onClick={(event) => { event.stopPropagation(); if (on) toggle(on, item.id); else onPlay(); }}
+          <PlayChoice
+            item={item}
+            enabled={canChoose}
+            asks={playAsks}
+            via="tile"
+            onPlayOn={(ids) => onPlayOn(ids)}
+            onChooseSeveral={typeof onVerb === 'function' ? () => onVerb('playOn') : null}
           >
-            {starting
-              ? <Loader size={16} color="gray" aria-hidden />
-              : on
-                ? (on.paused ? <IconPlayerPlayFilled size={16} aria-hidden /> : <IconPlayerPauseFilled size={16} aria-hidden />)
-                : playElsewhere ? <IconCast size={18} aria-hidden /> : <IconPlayerPlayFilled size={16} aria-hidden />}
-          </UnstyledButton>
+            <UnstyledButton
+              className={`home-tile-play${on ? ' home-tile-play--on' : ''}`}
+              data-testid={`${testId}-play`}
+              data-busy={starting || undefined}
+              aria-busy={starting || undefined}
+              disabled={starting}
+              aria-label={discLabel}
+              title={discLabel}
+              onClick={onDiscClick}
+            >
+              {starting
+                ? <Loader size={18} color="dark.9" aria-hidden />
+                : on
+                  ? (on.paused ? <IconPlayerPlayFilled size={16} aria-hidden /> : <IconPlayerPauseFilled size={16} aria-hidden />)
+                  : playElsewhere ? <IconCast size={18} aria-hidden /> : <IconPlayerPlayFilled size={16} aria-hidden />}
+            </UnstyledButton>
+          </PlayChoice>
         )}
       </div>
       <div className="home-tile-head">

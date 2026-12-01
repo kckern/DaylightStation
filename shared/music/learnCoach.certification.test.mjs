@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import stuck from './__fixtures__/learnCoachStuckLearner.json';
 import { applyCoachEvent, coachFeedback, coachSummary, coachTaskKey, createCoachPlan, normalizeCertification, passageProgress, projectCoach } from './learnCoach.mjs';
 
@@ -8,7 +9,7 @@ const segments = [
   { id: 'two', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] },
   { id: 'solo', inMeasure: 8, outMeasure: 11, playableParts: ['rh'] },
 ];
-const planOf = (over = {}) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], goldLadder: { minBpm: 40 }, ...over });
+const planOf = (over = {}) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], goldLadder: { minBpm: 40 }, certification: OLD_SILVER_POLICY, ...over });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95, placement: 0.95 }, diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, spans: {} };
 const bad = { ...good, criteria: { completeness: 1, cleanliness: 0.5, placement: 0.5 }, diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 8, missed_notes: 0 } };
 const task = (plan, skill, passageId = 'one') => plan.tasks.find((t) => t.skill === skill && t.passageId === passageId);
@@ -19,19 +20,21 @@ const unassisted = ({ assist: _assist, key: _key, ...rest }) => rest;
 
 describe('certification policy', () => {
   it('defaults and rejects invalid values', () => {
-    expect(normalizeCertification()).toEqual({ silver: { stepPasses: 1, checkPasses: 1, cleanliness: 0.8, stallSeconds: 30 }, flower: { after: 'both-hands' }, testOutFirst: true });
+    const bars = { passage: { cleanliness: 1, checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } },
+      pair: { cleanliness: 1, checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }, wide: { cleanliness: 0.9, checkPasses: 1, allowance: null } };
+    expect(normalizeCertification()).toEqual({ silver: { stepPasses: 1, stallSeconds: 30, ...bars }, flower: { after: 'both-hands' }, testOutFirst: true });
     expect(normalizeCertification({ silver: { stepPasses: 0, checkPasses: 2.5, cleanliness: 4, stallSeconds: -1 } }).silver)
-      .toEqual({ stepPasses: 1, checkPasses: 1, cleanliness: 0.8, stallSeconds: 30 });
+      .toEqual({ stepPasses: 1, stallSeconds: 30, ...bars });
   });
   it('applies configured step and check counts', () => {
-    const plan = planOf({ certification: { silver: { stepPasses: 2, checkPasses: 3, cleanliness: 0.9 } } });
+    const plan = planOf({ certification: { silver: { stepPasses: 2, passage: { checkPasses: 3, cleanliness: 0.9 } } } });
     expect(task(plan, 'right').required).toBe(2);
-    expect(task(plan, 'silver')).toMatchObject({ required: 3, criteria: { cleanliness: 0.9 } });
+    expect(task(plan, 'silver')).toMatchObject({ required: 3, criteria: { cleanliness: 0.9 }, unitKind: 'passage' });
   });
   it('keeps Silver when the cleanliness policy changes', () => {
     const plan = planOf();
     const state = play(undefined, plan, task(plan, 'silver'));
-    const stricter = planOf({ certification: { silver: { cleanliness: 0.95 } } });
+    const stricter = planOf({ certification: { silver: { passage: { cleanliness: 0.95 } } } });
     expect(view(stricter, state).certifications.one.silver).toMatchObject({ provenance: 'check' });
   });
 });
@@ -114,7 +117,7 @@ describe('Silver and Gold tasks', () => {
 });
 
 describe('what comes next', () => {
-  const stuckPlan = () => createCoachPlan({ scoreId: stuck.state.scoreId, fingerprint: stuck.state.fingerprint, tempoMap: [{ onsetQuarter: 0, bpm: 90 }],
+  const stuckPlan = () => createCoachPlan({ scoreId: stuck.state.scoreId, fingerprint: stuck.state.fingerprint, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: OLD_SILVER_POLICY,
     segments: Object.keys(stuck.legacy.learn.segments).map((id) => { const [, a, b] = id.match(/^m(\d+)-(\d+)$/); return { id, inMeasure: +a, outMeasure: +b, playableParts: ['rh', 'lh'] }; }) });
   it('sends the stuck learner to the Silver check on bars 1-5, then bars 6-9', () => {
     const plan = stuckPlan();
@@ -170,7 +173,7 @@ describe('what comes next', () => {
     for (const id of ['one', 'two', 'solo']) state = applyCoachEvent(state, { id, type: 'set-aside', task: task(plan, 'silver', id) }, { plan, now: 'x', dayKey: DAY });
     expect(view(plan, state).recommended.passageId).toBe('one');
   });
-  it('recommended is null only when every passage and join has Silver', () => {
+  it('the Silver laps recommend a Silver step; once every passage and join has Silver the Gold lap starts at the first Gold stop', () => {
     const plan = planOf(); let state;
     // Laps: every passage to Bronze first, then the joins.
     for (const id of ['one', 'two']) state = play(state, plan, task(plan, 'silver', id));
@@ -179,8 +182,8 @@ describe('what comes next', () => {
     expect(view(plan, state).recommended.passageId).toBe('join:one:two');
     for (const id of ['join:one:two', 'join:one:solo']) state = play(state, plan, task(plan, 'silver', id));
     const done = view(plan, state);
-    expect(done.recommended).toBeNull();
-    expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: null, nextGoldPassageId: 'one' });
+    expect(done.recommended).toMatchObject({ passageId: 'one', track: 'gold' });
+    expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: 'one' });
   });
   it('canSetAside is true after two straight misses of any Silver-track task or drill', () => {
     const plan = planOf(); const right = task(plan, 'right');

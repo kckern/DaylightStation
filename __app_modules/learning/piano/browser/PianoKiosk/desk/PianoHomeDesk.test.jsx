@@ -23,7 +23,7 @@ if (typeof window.PointerEvent === 'undefined') {
 }
 
 const piece = { scoreId: 'files:docs/sheet-music/jesu.mxl', practicedAt: '2026-11-18T10:00:00Z', total: 3, silver: 1, gold: 0,
-  next: { passageId: 'b' }, nextGoldPassageId: 'a',
+  next: { passageId: 'b' }, nextPassageId: 'a',
   passages: [{ id: 'a', start: 0, end: 4, state: 'silver' }, { id: 'b', start: 5, end: 8, state: 'learning' }, { id: 'c', start: 9, end: 12, state: 'todo' }] };
 const course = { courseId: 'plex:9', courseTitle: 'Piano University', thumbnail: null, completed: 11, total: 173, lastPlayedAt: '2026-11-17T10:00:00Z',
   next: { id: 'plex:91', title: 'Lesson 12: Swing', thumbnail: '/api/still.jpg' } };
@@ -500,7 +500,7 @@ describe('PianoHomeDesk progress strip', () => {
 
   it('draws an assigned piece not yet practised as a fresh card that opens the score', async () => {
     const fresh = { scoreId: 'files:docs/sheet-music/first-notes/01-middle-c.musicxml', practicedAt: null, cover: null, total: 0, silver: 0, gold: 0,
-      pieceSilver: false, polishReady: false, joins: { total: 0, silver: 0, gold: 0 }, next: null, nextGoldPassageId: null, passages: [], fresh: true, polish: { gem: false, diamond: false } };
+      pieceSilver: false, polishReady: false, joins: { total: 0, silver: 0, gold: 0 }, next: null, nextPassageId: null, passages: [], fresh: true, polish: { gem: false, diamond: false } };
     h.desk = { players: [{ userId: 'kid', name: 'Kid', piece: fresh }] };
     h.recent = { players: [] };
     const handlers = mount();

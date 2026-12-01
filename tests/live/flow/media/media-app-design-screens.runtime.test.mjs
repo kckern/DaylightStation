@@ -40,13 +40,13 @@ test.describe('MediaApp — design screenshots', () => {
     await snap(page, '03-result-actions');
     await page.keyboard.press('Escape');
 
-    // 04 destination chip — the search box's "▶ <where>" chip, one click along its cycle
-    // (the phone has the same chip at the right end of its search launcher).
+    // 04 destination control — "Plays on <where>" beside the search box, its list open
+    // (the phone has the compact form at the right end of its search launcher).
     await page.keyboard.press('Escape');
     await page.getByTestId('search-destination-chip').click();
-    // deliberate: screenshot settle — the chip's cycle change has no distinct end signal
-    await page.waitForTimeout(200);
+    await expect(page.getByTestId('dest-list')).toBeVisible();
     await snap(page, '04-destination-chip');
+    await page.keyboard.press('Escape');
 
     // 05 search empty state — stub SSE to return instant empty complete so Immich
     // results don't prevent the empty state from appearing.

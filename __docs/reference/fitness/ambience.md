@@ -54,6 +54,8 @@ hidden goes back to `/fitness`.
   (`config.ambience`): the video loops via `queue.continuous`, the playlist
   plays, and the party extras (strobe, BPM publishing, accents,
   video-advance-per-song) are off.
+- The looping backdrop video is an auxiliary Player, so it is not recorded in
+  the play ledger, resume progress or Plex sessions; the playlist's songs are.
 - `video_audio: true` leaves the video unmuted. The volume sheet then shows
   two strips, Music and Video sound. Each level is saved separately: the music
   per playlist, the video per video.

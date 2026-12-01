@@ -242,6 +242,9 @@ export async function main() {
   server.listen(port, '0.0.0.0', () => {
     server.once('close', accessObservation.start());
     logger.info('server.started', {
+      // Process start to listening: a deploy leaves the house without a
+      // backend for this long (4 min 40 s on 2026-12-01).
+      bootMs: Math.round(process.uptime() * 1000),
       port,
       appPort,
       host: '0.0.0.0',
@@ -251,6 +254,17 @@ export async function main() {
         : `Development: backend on ${port}, Vite expected on ${appPort}`
     });
   });
+
+  // A stop is a line in the store, not only a gap: without it a deploy and a
+  // crash read the same (2026-12-01). Drained at once, because the remote
+  // sink otherwise sends on a timer the process may not live to see.
+  const logStopping = (signal) => {
+    logger.info('server.stopping', { signal, uptimeSec: Math.round(process.uptime()) });
+    dispatcher.flush().catch(() => {});
+  };
+  // SIGTERM only: it already has listeners (app.mjs), so this changes nothing
+  // about how the process exits. A SIGINT listener would stop Ctrl-C ending dev.
+  process.once('SIGTERM', () => logStopping('SIGTERM'));
 
   // ==========================================================================
   // Self-memory watchdog

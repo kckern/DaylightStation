@@ -10,6 +10,9 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
   // from the same media memory play/log writes; lists live beside the
   // household media queue. See __docs/reference/media/media-app-technical.md §2.4.
   let householdMediaMemory = null;
+  // The screen registry is built with the media house module below; carry on
+  // reaches it late, for the asking screen's merged duplicates.
+  let screenRegistry = null;
   {
     const { HouseholdMediaMemoryService } = await import("../application/HouseholdMediaMemoryService.mjs");
     const { LivenessNowPlayingReader } = await import("../application/LivenessNowPlayingReader.mjs");
@@ -35,6 +38,10 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // that make an item a book or a talk, read per answer so a reload applies.
       continueConfig: () => configService.getHouseholdAppConfig?.(null, 'media')?.continue ?? null,
       libraryKinds: () => configService.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds ?? null,
+      // Screens that belong to an app (play_reading.app_screens), for reading
+      // plays recorded before play contexts existed.
+      playReadingConfig: () => configService.getHouseholdAppConfig?.(null, 'media') ?? null,
+      screenAliases: async (id, householdId) => (screenRegistry ? screenRegistry.aliasesOf(id, householdId) : [id]),
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }
@@ -70,6 +77,7 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       logger: rootLogger,
     });
   })();
+  screenRegistry = mediaHouse.screenRegistry ?? null;
   v1Routers.media.use(mediaHouse.router);
 
   // Media source healing — when Plex refuses a file (the NAS zeroing modes,

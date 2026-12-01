@@ -32,6 +32,8 @@ export function createFitnessServices(config) {
     haGateway: preloadedHaGateway,
     loadFitnessConfig,
     openaiAdapter,
+    // Late-bound economy hook: a race or glider run saved drops the Gem Board's kept board.
+    onEvidenceChanged = null,
     logger = console
   } = config;
 
@@ -49,14 +51,14 @@ export function createFitnessServices(config) {
   });
 
   const cycleRaceStore = new YamlCycleRaceDatastore({ configService, logger });
-  const cycleRaceService = new CycleRaceService({ datastore: cycleRaceStore, logger });
+  const cycleRaceService = new CycleRaceService({ datastore: cycleRaceStore, logger, onEvidenceChanged });
   const skylineGliderRunStore = new YamlSkylineGliderRunDatastore({ configService });
   const skylineGliderProgressService = new SkylineGliderProgressService({
     progressStore: new YamlSkylineGliderProgressDatastore({ configService }),
     runStore: skylineGliderRunStore,
     logger,
   });
-  const skylineGliderRunService = new SkylineGliderRunService({ datastore: skylineGliderRunStore, progress: skylineGliderProgressService, logger });
+  const skylineGliderRunService = new SkylineGliderRunService({ datastore: skylineGliderRunStore, progress: skylineGliderProgressService, logger, onEvidenceChanged });
   const skylineGliderCourseCatalog = new SkylineGliderCourseCatalog({ configService, logger });
   const skylineInvadersRunStore = new YamlSkylineInvadersRunDatastore({ configService });
   const skylineInvadersProgressService = new SkylineInvadersProgressService({

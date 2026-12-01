@@ -529,6 +529,8 @@ it is `ops:docs/_wip/audits/2026-11-28-log-quality-audit.md`):
 | Which screen wrote a frontend line | `context.deviceId` (fleet name) and `context.clientId` (exactly the `X-Daylight-Device` value, joinable to `http.response` `data.deviceId`). |
 | Error lines that say nothing about why | `level:error AND data.causeMissing:true` — the dispatcher marks them; fix the call site. |
 | Real traffic only, without test harnesses (headless browsers) | add `NOT context.harness:true` (frontend lines) / `NOT data.harness:true` (`http.response`). |
+| A backend restart or deploy | `server.stopping {signal, uptimeSec}` then `server.started {bootMs}`. The gap between them is how long the house had no backend. A `server.started` with no `server.stopping` before it was a crash or a kill. |
+| Browser events that arrived late, after the page's socket died | `context.redelivered:true`, behind one `logging.transport.redelivered {count}` per resend. The backend drops repeats by `eid`. |
 | A kiosk that stopped answering | `fullykiosk.device.stillUnreachable` / `fullykiosk.device.reachable`, `adb.device.stillUnreachable` / `adb.device.reachable` — not one line per poll. |
 
 Useful LogsQL: `_time:5m`, `AND`/`OR`/`NOT`, `field:value`, `"exact phrase"`,

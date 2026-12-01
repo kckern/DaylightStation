@@ -6,6 +6,7 @@
  */
 
 import { getSharedWsTransport } from './sharedTransport.js';
+import { newEventId } from './index.js';
 import { withConsoleEmit } from './consoleEmitGuard.js';
 import { readHeap } from '../perf/memoryProbe.js';
 import {
@@ -154,6 +155,7 @@ const emit = (level, eventName, data = {}, options = {}) => {
   if (!isLevelEnabled(level)) return;
 
   const event = {
+    eid: newEventId(),
     ts: new Date().toISOString(),
     level,
     event: eventName,

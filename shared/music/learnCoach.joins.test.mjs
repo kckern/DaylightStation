@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import { createCoachPlan, projectCoach, applyCoachEvent, coachSummary, buildJoinTree } from './learnCoach.mjs';
 
 const seg = (n, parts = ['rh', 'lh']) => ({ id: `p${n}`, inMeasure: (n - 1) * 4, outMeasure: n * 4 - 1, printedMeasures: [String((n - 1) * 4 + 1), String(n * 4)], playableParts: parts });
 const many = (count, parts) => Array.from({ length: count }, (_, i) => seg(i + 1, parts));
-const planOf = (count = 6, parts) => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: many(count, parts), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } });
+const planOf = (count = 6, parts) => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: many(count, parts), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 }, certification: OLD_SILVER_POLICY });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95, placement: 0.95 }, verdict: { passed: true }, diagnostics: { expected_notes: 10, matched_notes: 10, wrong_notes: 0, missed_notes: 0 } };
 const bad = { ...good, criteria: { completeness: 0.4, cleanliness: 0.4, placement: 0.4 }, diagnostics: { expected_notes: 10, matched_notes: 4, wrong_notes: 6, missed_notes: 6 } };
 const dayKey = '2026-11-23';
@@ -227,8 +228,10 @@ describe('laps (2026-11-23 night)', () => {
   const walk = (plan) => {
     let state; const seen = [];
     for (let guard = 0; guard < 40; guard += 1) {
-      const next = proj(plan, state).recommended;
-      if (!next) break;
+      const view = proj(plan, state);
+      // The Silver laps only: from the Gold lap on the recommendation is a Gold stop (see learnCoach.goldLap.test.mjs).
+      if (!view.recommended || !['bronze', 'silver'].includes(view.lap)) break;
+      const next = view.recommended;
       seen.push(next.passageId); state = play(state, plan, check(plan, next.passageId));
     }
     return { seen, state };
@@ -277,18 +280,17 @@ describe('laps (2026-11-23 night)', () => {
     expect(proj(plan, state).segments.find((s) => s.id === 'p1').certification.gold).toBeTruthy();
     expect(proj(plan, state).recommended.passageId).toBe('p3');
   });
-  it('the Gold lap follows lap order (passages, then the joins below the top) and only after piece Silver', () => {
+  it('the Gold lap is interleaved (A, B, A+B, C, D, C+D) and only starts after piece Silver', () => {
     const plan = planOf(4);
     let state = bronze(undefined, plan, ['p1', 'p2', 'p3', 'p4']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBeNull();
+    expect(proj(plan, state).piece.nextPassageId).toBeNull();
     state = silverAll(state, plan, ['join:p1:p2', 'join:p3:p4', 'join:p1:p4']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBe('p1');
-    state = goldAll(state, plan, ['p1', 'p2', 'p3', 'p4']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBe('join:p1:p2');
-    state = goldAll(state, plan, ['join:p1:p2']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBe('join:p3:p4');
-    state = goldAll(state, plan, ['join:p3:p4']);
-    expect(proj(plan, state)).toMatchObject({ lap: 'diamond', piece: { nextGoldPassageId: null, polishReady: true } });
+    for (const id of ['p1', 'p2', 'join:p1:p2', 'p3', 'p4', 'join:p3:p4']) {
+      expect(proj(plan, state).piece.nextPassageId).toBe(id);
+      expect(proj(plan, state).recommended.passageId).toBe(id);
+      state = goldAll(state, plan, [id]);
+    }
+    expect(proj(plan, state)).toMatchObject({ lap: 'diamond', recommended: null, piece: { nextPassageId: null, polishReady: true } });
   });
 });
 

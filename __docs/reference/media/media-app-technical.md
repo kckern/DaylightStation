@@ -57,7 +57,16 @@ never on a random part (`play.shuffle.ignored_ordered_work`).
 #### `GET /api/v1/queue/:source/*`
 Resolves a container ID to an ordered list of `PlayableItem`s.
 
-**Query:** `shuffle` (bool), `limit` (int), `skip` (int).
+**Query:** `shuffle` (bool), `limit` (int), `skip` (int), `start` (content id).
+
+`start=<contentId>` begins the queue at that item: in order, the order is kept
+and `startIndex` points at it (the same field an ordered work, a book, answers
+with); with `shuffle`, it is placed first and the rest follow shuffled
+(`startIndex` 0). A book is never reordered; only its start moves. An id not in
+the queue is ignored (log `queue.start.unknown`). Known limit: a station-sequence
+playlist (pinned head, station IDs between songs; `__docs/reference/player/surround/sequences.md`)
+is ordered before `start` is applied, so a shuffled `start` goes first, ahead
+of the pinned head, rather than after it.
 
 **Response (200):**
 ```json
@@ -402,6 +411,62 @@ as `deviceFactory.screenPath.fuzzy` (info) or `deviceFactory.screenPath.default`
 screen's widgets and guardrails, so give such a device its own screen or an
 explicit `screen_path`.
 
+**A playback-hub speaker loads through the hub.** A `speaker-<colour>` device
+with `type: speaker` has no screen, socket or power to wake: WakeAndLoad hands
+its load to `HubSpeakerLoad` (`__backend/src/3_applications/devices/services/`),
+which sends it as the hub's play command (`SendHubCommand`, the use case behind
+`POST /api/v1/playback-hub/command` `{action:'play', target:<colour>, contentId,
+volume?, shuffle?, start?}`). It is built even when no hub is configured, so a speaker never
+falls back to the screen path.
+
+- **Shuffle and start.** A `shuffle` item action, or `shuffle=1` on the load
+  query, adds `shuffle: true` to the command; `start=<content id>` adds
+  `start`. `SendHubCommand` destructures its input, so today it takes both
+  without complaint and does not pass them on: the hub path (PlayCommand, the
+  hub adapter) gains optional `shuffle` and `start` in a separate change
+  (BULBCAST task B9). Until then the container plays from its start, in order.
+- **A move onto a speaker** (an `adopt` dispatch with the session snapshot) is
+  a hub play of the session's queue: the current item's container
+  (its `containerContentId`, stamped when a whole container was played; never
+  `launchedFrom`, which songs added one by one from a page also carry) as
+  `contentId`, the current item as `start`, and
+  `shuffle` when `config.shuffle` is on. It is gated on the hub honouring
+  `start` (`sendHubCommand.supports?.start === true`, exposed with BULBCAST
+  B9); until then it is refused as `no-handoff`. With support, it is refused
+  as `handoff-unsupported` unless every queue item carries the current item's
+  container and there is more than one item (a search-built queue, a mixed
+  queue and a single song launched from an album page all refuse), or when
+  the container is not a Plex rating key.
+- **What it plays.** The item action's `item.contentId` (Play Now, Shuffle),
+  else `play`, `queue`, `contentId` or `plex`. The hub resolves a queue under
+  its Plex queue base, so only a Plex rating key (`plex:<n>` or `<n>`) can play
+  (`hubPlayableContentId`, `shared/contracts/media/hubSpeaker.mjs`).
+- **Answered as sent** (`ok: true`, `delivery: "playback-hub"`): `hubAck:
+  "applied"` when the colour is in the command's `applied`; `hubAck:
+  "timeout"` when the use case reports it `unreachable` (an older hub can hold
+  `/api/play` past its request timeout for a speaker that is off and still
+  play; the use case does not say whether it was a timeout or a dead network,
+  so every `unreachable` is treated this way). Neither waits for sound: the
+  Media app's 60 s rule on the speaker's own state decides.
+- **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
+  <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
+  add, Play Next or Play First), `handoff-unsupported`, `nothing-to-play`,
+  `invalid-request`, `unknown_target` (a colour the hub config lacks), and
+  every hub skip reason other than `unreachable` (`unknown_target`,
+  `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
+  older hubs' `contention`, `not-found`, `invalid-target`). A skip's own
+  `message` is the `error`; else the plain words for its code
+  (`speakerRefusalText`). A reason code is never the `error`.
+
+Progress events are the screen ones: `power`, `verify`, `prepare`, `prewarm`
+(and `volume` when none was asked) are published as `skipped` with `reason:
+"not-applicable"`, then `load` running → done (with `hubAck`) or failed (with
+`refusal`). Nothing is retried, and no `playback` watchdog step follows.
+`POST /device/:id/prepare` skips a speaker. The item action's `playContext` is
+not carried: the hub command has no field for it. Logs:
+`wake-and-load.hub-speaker.start`, `.sent`, `.unacknowledged` (warn),
+`.refused` (warn).
+
 **Response (200):**
 ```json
 {
@@ -502,6 +567,138 @@ or `name`; anything else is dropped to null) or legacy free text (≤ 64).
 When a start reports none, the ledger takes the origin a load noted for that
 screen within the last 3 min (routine or remote send, §2.6).
 
+`play/log` also accepts an optional `context`: how the play started, as the
+surface that started it recorded it (spec: `media-app.md`, "The context of a
+play"; shape in `domain/playContext.mjs`):
+
+- `surface`: `media`, `screen-menu`, `fitness`, `piano`, `school`, `routine`,
+  `share`, `phone`, `car`, `external`
+- `initiation`: `picked`, `resumed`, `queue`, `scheduled`, `sent`, `app`
+- `entry`: `{point, section, position}`; `point` is `search`, `browse`,
+  `home`, `details`, `queue`, `history` or `link`
+- `launchedFrom`: `{kind, id, name}`
+- `tags`: up to 8 lowercase slugs; `audience`: up to 8 household user ids
+
+Limits: `entry.section` ≤ 32 chars, `entry.position` 0..999,
+`launchedFrom.kind` ≤ 24, `id` ≤ 96, `name` ≤ 64; `tags` and `audience` at
+most 8 (only the first 64 entries sent are read).
+
+Unknown values are dropped, and a context with nothing left is null. Send
+`context` on every report of a playback session: a row is also opened for a
+different item, after 15 quiet minutes and after a backend restart, and the
+ledger keeps the context on the report that opens the row (later heartbeats'
+are ignored). A row opened by the same item resuming on the same screen after
+the gap stores `initiation: "resumed"`, other fields as sent; after a backend
+restart that cannot be told and the client's `initiation` is kept. Absent
+means unknown and is never guessed.
+
+**The item channel.** The shared Player posts `play/log` itself (position
+heartbeats, the unmount save, a keyboard skip, scroller progress and
+completion), and those reports usually open the row before the host app's
+own. So an app that hands an item to the shared Player puts its context on
+the item as `playContext`, and the Player forwards it as `context` on every
+progress report it makes (`player/lib/playContextFields.js`; SinglePlayer
+keeps it on the resolved media info). Build it with the same function the
+app's own reports use (Fitness `fitnessPlayContext`, Piano
+`pianoPlayContext`) so both paths send the same context. The item's context
+is fixed when the item is first resolved: an audience that changes mid-item
+(a rider joining) shows only in the app's own reports, and the row keeps
+whichever context opened it.
+
+The Media app builds its context once per play in `useContentDispatch`
+(`lib/mediaPlayContext.js`): `surface: media`, the initiation, `entry` from
+the surface that was tapped and `launchedFrom` for a container. A local play
+puts it on the queue item; a play sent to a screen puts it on the item
+action's `item`, which travels unchanged through `/device/:id/load`
+(`itemAction`) to the screen's item-action owner, whose queue items the
+screen's Player then reports. Screens loaded by URL (not Media sessions) get
+no item action and so no context. `queueOps` marks every entry that does not
+start now (behind the started one, or added with Add / Play next / Up next)
+`initiation: 'queue'`, so an advancing queue never starts a new started-by
+run. A person starting an entry makes it `picked` again: Play on a held
+queue (local session and a screen's Player), Play after an end, a tap on a
+queue row (local session; screens have no row jump), Play next into an empty
+queue. A book continued at its part in progress starts that part `resumed`.
+A reload of a persisted session, a Move here, a claim and a screen restore or
+handoff mark the current item `resumed`; a quality change keeps the visit's
+context. `decodeItemAction` passes only the known context fields to a screen.
+
+Limits, all deliberate or accepted:
+- Add, Play next and Up next are `queue`, so on a screen a second person
+  adding to a queue someone else started joins that person's "started by".
+- Previous and repeat-all revisiting a picked entry keep `picked`, so that
+  revisit opens a new started-by run.
+- A play continued on another screen (the spot chooser, Play on…) is `sent`,
+  not `resumed`.
+- Plays from embedders with no session controller (the `castTo` branches of
+  `dispatchLeafVerb`, `playContainerAsQueue` and `addContainerToQueue` in
+  `useContentDispatch.js`) carry no context: they send `play:` with no item
+  action.
+
+**The item's source.** The row's `kind`, `parentId` and `grandparentId` come
+from the server's own lookup of the item, which is keyed by the report's
+`type` (an exact source name first, then a prefix alias). So `type` must name
+the item's real source. The shared AudioPlayer takes it from the item's own
+id (`player/lib/playLogItem.js`): the id's prefix (`plex:`, `libby:`,
+`files:` ...), a legacy `plex` field, or `files` for an id with none. It never
+reads `type` or `metadata.type`: a Plex play response has no top-level `type`,
+and a Libby audiobook part says `track` in its metadata. Until 2026-12-01 it
+read the missing `type` and reported every Plex song from a browser as
+`files`; the files source knows no `plex:` id, so those rows have
+`kind: null`, no parents, and the client-built title `Song (Artist -
+undefined)` (a track's album is `metadata.album`, not `parentTitle`).
+`playLogTitle` now builds the client title from the parts that exist. Readers
+must not guess a kind from those titles. With the right type, browser Plex
+audio progress is stored in the library's namespace (`plex/<library>`, was
+`files`), so long Plex audio (resumable at 20 minutes or more) resumes from
+browser progress, and completion follows the library's `watch_completion`.
+Nothing is synced to Plex by this (progress sync is Audiobookshelf only; Plex
+already had the session reports). Known limit: Audiobookshelf items
+(`abs:`) still report `files`, because the browser plays only a book's first
+audio file while Audiobookshelf sync marks a book finished at 90%, so
+reporting `abs` could mark a multi-file book finished after its first file.
+
+**One reporting Player per screen.** The recorder keeps one session per
+screen and opens a row whenever the reported item changes. Two Players on one
+page that both report (music behind a video, a backdrop behind music) flip the
+session on every heartbeat, and the ledger gets a row about every 5 seconds
+alternating the two items, though neither restarted. A Player that plays
+behind the main one is `auxiliary` (`player/lib/auxiliaryPlayerContext.js`):
+it posts no `play/log`, so it writes no ledger row, spot or progress, and it
+takes no screen queue commands. Auxiliary today: music behind a slideshow
+(`MusicBehindLayer`), the audio layer, Fitness workout music
+(`FitnessMusicPlayer`) and the Dance Party / ambience backdrop video (its songs
+still report). Fitness music and the dance backdrop were not auxiliary before
+2026-12-01, which is where most rows that restart the same item on the same
+screen within 60 s came from (garage Fitness browser, 2026-10 to 2026-11).
+
+A report may name its player with `sessionId` (the phone app sends one per
+app run, `phone-<8 hex>`; browsers and kiosks send none). With one, the
+recorder keeps a session per player on the device: two players each open one
+row, and an item change within a player still opens one. Without one, the
+device has one session, exactly as above. A stop (`naturalEnd`, or `status`
+`completed`/`stopped`/`ended`) with a `sessionId` ends only that player's
+session; without one it ends every session on the device. The phone's id
+changes on every app run, often mid-item, so a new id on an item already live
+on the device (within the 15-minute gap) carries that session over instead of
+starting the item again. A new id on a different item marks the device's other
+id'd sessions as an old run: they leave "now playing" at once and the
+carry-over no longer matches them, so replaying their item later is a new
+start. An old run that reports again (it was still playing alongside) carries
+on in its own session with no new row. Sessions without an id are never
+retired. (One phone install never has two ids live at once: one process,
+one player. The two seen on 2026-11-28 were the owner's phone and an Android
+emulator that also sent `fleet:phone`; from phone shell 298 an emulator posts
+no progress unless a test opts in, and then as `fleet:phone-emulator` with
+`phone-emulator-` session ids. See `__docs/reference/android/phone.md`.) The media-server session reporter (`ReportPlaybackSession`) keys by
+the same player session, so two playbacks on one phone each keep their own
+Plex client session instead of closing and reopening each other. "Now
+playing" lists every live session, the most recently started first on each
+device; the composite reader keeps all of the
+winning source's rows for a device. Carry on (`nowOn`) and the suggestions
+exclusion take every item playing; started-by and Played earlier take a
+screen's first entry.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides
@@ -578,7 +775,7 @@ closes when the item changes.
 ```
 
 `origin` is null when unknown; rows written before 2026-10-03 may hold a
-legacy string.
+legacy string. `context` (above) is null when the start reported none.
 
 #### `GET /household/recent?limit=24`
 
@@ -634,7 +831,10 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
 - **Leaves** when finished (every part finished, or the book id marked finished after
   its parts were last played), removed from Continue (the book or any of its parts,
   until played again after the removal), or unplayed for `continue.unplayedDays`
-  (default 90). Progress is read fresh on every call, so a finish or a hide shows at
+  (default 90), or when the current part's newest play-ledger row (45 days) reads as
+  an `app` or `not-household` play (`kindOfPlay`, `CONTINUE_DROPPED_KINDS`). Ambient,
+  scheduled (a routine's bedtime story) and occasion (a talk from a household list)
+  plays keep it. Progress is read fresh on every call, so a finish or a hide shows at
   once.
 - **Legacy entries** (progress from before listened time was measured) are not guessed:
   undecided they stay with `legacy: true` and are counted in `reviewCount`.
@@ -658,7 +858,7 @@ continue:
 A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
 `media.continue.review` (route), `media.continue.review_decided` (service).
 
-#### `GET /household/carry-on?limit=20`
+#### `GET /household/carry-on?limit=20&deviceId=`
 
 ```json
 { "items": [HouseholdEntry & { "reason": "unfinished" | "next-episode" }],
@@ -673,13 +873,30 @@ A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
   `afterPlayedAt`, and empty `spots`. At most one per show and 8 in all,
   scanning up to 40 recently finished items (24 lookups) so finished songs
   cannot hide an episode.
-- Both kinds are ranked together by recency (when the spot was left / the
-  previous episode finished), then cut to `limit`.
+- Up to 40 candidates of both kinds (newest first) are qualified and ranked by
+  `domain/carryOnRules.mjs` (`rankCarryOn`): only media plays someone would
+  resume (the newest ledger row's `kindOfPlay`, 45 days, with
+  `play_reading.app_screens`; no ledger row = kept), not songs, finished,
+  under 5 min, barely started, in the credits or stale; scored on recency, time
+  put in, momentum, fit and this screen; one entry per series; then cut to
+  `limit`. Each kept entry carries `score`. The asking screen is `deviceId`
+  (a screen id, else 400 `INVALID_SCREEN_ID`), else the `X-Daylight-Device`
+  header when it is a screen id (the web start page sends it; an `ephemeral:`
+  tab ranks for no screen); its spots and its merged duplicates'
+  (`ScreenRegistryService.aliasesOf`) rank higher. Rules and weights:
+  media-app.md, "Carry on (job 2)". The service splits into `carryOnBuild`
+  (catalog lookups, ledger reading; screen-independent) and
+  `rankCarryOnBuild(build, {deviceId})` (cheap). Log event:
+  `media.carry-on.ranked {candidates, kept, dropped: {reason: count}, ledgerRows}`,
+  info when something was dropped, otherwise sampled.
 - Songs (`type: "track"`) are never carry on.
 - Long audio (books, talks, audiobooks, podcasts) is not judged by open spots: carry on
   takes Continue listening's rows (`GET /household/continue`, above: listened, one row
   per book, legacy rows included) as `reason: "unfinished"` entries keyed by the book id,
-  with `playContentId`, and leaves out a row whose part is on a screen now.
+  with `playContentId` and `continueListening: true`, and leaves out a row whose part is on
+  a screen now. Such a row was already judged by Continue listening, the kind of its
+  newest play included; the ranking applies only that same set (`app`, `not-household`),
+  never carry on's own rules (audio plays read as ambient).
 - `nowOn`: items on a screen right now — online, with `state` in
   `playing | paused | buffering | loading | stalled` — are moved here instead
   of `items` ("Now on <screen> · Remote · Move here"). Two sources, fleet
@@ -1133,14 +1350,16 @@ favourites > carry on > time of day > new, matching through show/album ids (a
 dropped carry-on episode of a favourite show becomes that favourite's
 `continue`); anything **playing on any screen now** (and its show/album) and
 anything **removed from the household list** is left out. Nothing at all →
-`{ rows: [], empty: true }`: lead into Browse. The build (carry on, ledger
-scan, catalog lookups, recently added) is cached per household + screen for
+`{ rows: [], empty: true }`: lead into Browse. The build (carry on's
+candidates, ledger scan, catalog lookups, recently added) is cached for
 **5 min** — but only **10 s** when the build's carry on was `degraded`, and the response then says
 `degraded: true` — and is dropped on any household-list change (§2.4); favourites, now-playing and
 removals are applied on every request.
 A failing section is logged and left empty. The household-wide parts (carry
-on, New, the ledger scan) are cached once per household; only "Usually here
-at this time" is cached per screen, in a map capped at 200 screens.
+on's build, New, the ledger scan) are cached once per household; carry on is
+ranked on every request for the asking screen (`rankCarryOnBuild`, no catalog
+lookups); only "Usually here at this time" is cached per screen, in a map
+capped at 200 screens.
 
 Log events: `media.suggestions.built` (info: household build, counts, ms);
 `media.suggestions.section_failed`, `.ledger_read_failed`,
@@ -2965,9 +3184,10 @@ dot-delimited namespaces. Every event SHOULD include `clientId`,
 | `media-app.mounted` | info | App mounts. | `clientId`, `displayName`, `viewport{width,height}`, `orientation`, `devicePixelRatio` |
 | `media-app.unmounted` | info | App unmounts. | — |
 | `item.opened` | info | A tap opened a playable item's detail page (a look — nothing played). | `contentId`, `via` (`tap`, `tile`, `open`, `played-earlier`) |
-| `search.destination-cycled` | info | Tab, Shift+Tab or a click moved the search box's destination chip. | `from`, `to`, `via` (`tab`\|`click`) |
-| `dest.list-opened` | info | The destination chip's ▾ list opened (▾, Alt+↓ or ↓ on the chip). Opening contacts nothing. | `current` (row id or null), `screens` |
-| `dest.list-picked` | info | A destination was picked from that list (sticky, like a cycle step). | `from`, `to` (`local` = This device), `rank` |
+| `dest.list-opened` | info | The destination list opened: the header's "Plays on" control (a press, ↓, or Alt+↓ in the search box), a Play control's ▾, or a right-click / long press on a ▶ or tile disc. Opening contacts nothing. | `current` (row id, `local`, or null when ▶ asks), `screens`, `via` (`header`\|`play-control`\|`row`\|`tile`), `oneOff` |
+| `dest.list-picked` | info | A destination was picked from that list, once per change: the header's sticky choice (`oneOff: false`) or one play somewhere else (`oneOff: true`). Replaced `search.destination-cycled` (2026-12-01). | `from`, `to` (`local` = This device), `via`, `rank`, `oneOff`, `contentId` |
+| `aim.app-screen-released` | info | A destination restored from storage named another app's screen (`play_reading.app_screens`) and was let go. | `targetIds`, `kept` |
+| `browse.shuffle-toggled` | info | A container page's Shuffle switch was turned on or off (remembered per container in this browser). | `contentId`, `on` |
 | `search.returned` | info | Back or Esc from a search-opened info view restored the search. | `contentId`, `surface` (`dock`\|`sheet`) |
 | `play.prepared` | info | The look-time prepare answered (never started anything). | `contentId`, `targetIds`, `ms` |
 | `play.prepare-unavailable` | warn | The server has no prepare route; logged once. | — |

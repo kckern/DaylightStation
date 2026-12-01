@@ -126,10 +126,13 @@ describe('skipping policy', () => {
 describe('certification policy', () => {
   it('resolves through the configuration layers without changing the plan revision', () => {
     const base = resolveLearnPlan({ score: score() });
-    expect(base.certification.silver).toEqual({ stepPasses: 1, checkPasses: 1, cleanliness: 0.8, stallSeconds: 30 });
+    expect(base.certification.silver).toEqual({ stepPasses: 1, stallSeconds: 30,
+      passage: { cleanliness: 1, checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } },
+      pair: { cleanliness: 1, checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }, wide: { cleanliness: 0.9, checkPasses: 1, allowance: null } });
+    // Nested per-unit overrides merge over the defaults; an old flat `cleanliness` still reaches `wide` after the merge.
     const tuned = resolveLearnPlan({ score: score(),
-      category: { certification: { silver: { stepPasses: 2 } } }, piece: { certification: { silver: { cleanliness: 0.9 } } } });
-    expect(tuned.certification.silver).toMatchObject({ stepPasses: 2, cleanliness: 0.9, checkPasses: 1 });
+      category: { certification: { silver: { stepPasses: 2, passage: { checkPasses: 3 } } } }, piece: { certification: { silver: { cleanliness: 0.85 } } } });
+    expect(tuned.certification.silver).toMatchObject({ stepPasses: 2, passage: { checkPasses: 3, cleanliness: 1 }, wide: { cleanliness: 0.85, checkPasses: 1 } });
     expect(tuned.revision).toBe(base.revision);
   });
 });

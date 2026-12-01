@@ -179,7 +179,8 @@ describe('HomeView start page', () => {
     // The next part is one entry of the tile's ⋯ menu, not a bar under it.
     fireEvent.click(within(fav).getByTestId('home-tile-favourites-plex:100-more'));
     fireEvent.click(await screen.findByTestId('home-tile-favourites-plex:100-verb-continue'));
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:105', expect.objectContaining({ id: 'plex:105' }));
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:105', expect.objectContaining({ id: 'plex:105' }),
+      { entry: { point: 'home', section: 'favourites', position: 0 } });
   });
 
   it('a carry-on picture opens the item; only its ▶ disc plays, continuing from its spot', async () => {
@@ -190,7 +191,20 @@ describe('HomeView start page', () => {
     expect(dispatchLeafVerb).not.toHaveBeenCalled();
     fireEvent.click(within(tile).getByTestId('home-tile-carry-on-plex:1-play'));
     // The named spot itself, not the server's last-write playhead (review B2).
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:1', expect.objectContaining({ id: 'plex:1' }), { startAt: 1800 });
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:1', expect.objectContaining({ id: 'plex:1' }),
+      { startAt: 1800, entry: { point: 'home', section: 'carry-on', position: 0 } });
+  });
+
+  it('a tile play says where the tap was: the row and the place in it', async () => {
+    renderHome();
+    const tile = await screen.findByTestId('home-tile-new-plex:400');
+    fireEvent.click(within(tile).getByTestId('home-tile-new-plex:400-play'));
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:400', expect.objectContaining({ id: 'plex:400' }),
+      { entry: { point: 'home', section: 'new', position: 0 } });
+    const album = await screen.findByTestId('home-tile-time-of-day-plex:300');
+    fireEvent.click(within(album).getByTestId('home-tile-time-of-day-plex:300-play'));
+    expect(playContainerAsQueue).toHaveBeenCalledWith('plex:300', expect.objectContaining({ id: 'plex:300' }),
+      { entry: { point: 'home', section: 'time-of-day', position: 0 } });
   });
 
   it('asks which spot when screens hold different spots', async () => {
@@ -201,7 +215,8 @@ describe('HomeView start page', () => {
     const choice = await screen.findByTestId('spot-choice-1');
     expect(choice).toHaveTextContent('1:20:00 on Living Room TV');
     fireEvent.click(choice);
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:2', expect.objectContaining({ id: 'plex:2' }), { startAt: 4800 });
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:2', expect.objectContaining({ id: 'plex:2' }),
+      { startAt: 4800, entry: { point: 'home', section: 'carry-on', position: 1 } });
   });
 
   it('a screen whose playback cannot be steered from here shows "Now on" without Remote or Move here', async () => {

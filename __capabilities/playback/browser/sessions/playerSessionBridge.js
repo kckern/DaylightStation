@@ -26,6 +26,7 @@ import { readContentPosition } from '../player/lib/recovery/contentTimeline.js';
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 import { normalizePlaybackQuality } from '../../../../shared/contracts/media/playbackQuality.mjs';
 import { readItemShare, shareOfItem } from '../../../../shared/contracts/media/shareRef.mjs';
+import { withCurrentInitiation } from '../player/lib/playContextFields.js';
 
 let _logger;
 function logger() {
@@ -736,7 +737,8 @@ export function createPlayerSessionBridge({
       return handle.adoptSessionSnapshot(snapshot, { ...options, requiredObserverIds });
     },
     adoptAndBeginHandoffStart({ operationId, snapshot, targetSeconds }) {
-      const adopted = this.adopt({ ...snapshot, position: targetSeconds }, {
+      // A moved play continues someone's play: its context says `resumed`.
+      const adopted = this.adopt({ ...withCurrentInitiation(snapshot, 'resumed'), position: targetSeconds }, {
         operationId,
         autoplay: snapshot.state !== 'paused',
       });

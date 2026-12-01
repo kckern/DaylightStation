@@ -81,17 +81,11 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker.mjs", () =
         <Button bare data-testid="more-add" onClick={() => props.onMore?.('add', leaf)}>add</Button>
         <Button bare data-testid="more-detail" onClick={() => { globalThis.__lastMoreReturn = props.onMore?.('detail', leaf); }}>open detail</Button>
         <Button bare data-testid="close-search" onClick={() => props.onClose?.('escape')}>close</Button>
-        {/* Mirrors ContentCombobox's opt-in Tab contract: the input's own
-            keydown asks onTabKey first; unhandled, Tab closes the search. */}
+        {/* The combobox's own Tab: it closes the search and focus moves on. */}
         <input
           data-testid="mock-search-input"
-          onKeyDown={(e) => {
-            if (e.key !== 'Tab') return;
-            if (props.onTabKey?.(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
-            props.onClose?.('tab');
-          }}
+          onKeyDown={(e) => { if (e.key === 'Tab') props.onClose?.('tab'); }}
         />
-        <div data-testid="mock-input-accessory">{props.inputAccessory}</div>
         <div role="menu" data-testid="mock-more-menu"><Button bare role="menuitem" data-testid="mock-menu-item">Play next</Button></div>
       </>
     );
@@ -119,6 +113,7 @@ import { MantineProvider } from '@mantine/core';
 import { CastTargetProvider, CAST_TARGET_KEY } from "../cast/CastTargetProvider.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { resetHabitsStoreForTests } from "../habits/mediaHabits.js";
+import { DestinationInteractionContext } from "../cast/destinationInteraction.js";
 
 const office = { id: 'office-tv', type: 'linux-pc', name: 'Office Screen', content_control: { provider: 'ws' } };
 const livingRoom = { id: 'livingroom-tv', type: 'shield-tv', name: 'Living Room TV', content_control: { provider: 'fully-kiosk' } };
@@ -264,7 +259,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('play-all-container'));
 
-      expect(playContainerAsQueue).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }));
+      expect(playContainerAsQueue).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(notificationsShow).not.toHaveBeenCalled();
     });
 
@@ -280,7 +275,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('more-play-next'));
 
-      expect(dispatchLeafVerb).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerb).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
     });
 
     it('⋯ Play Now routes the leaf through the current aim instead of a local applier', () => {
@@ -289,7 +284,7 @@ describe('MediaContentSearch', () => {
       fireEvent.click(screen.getByTestId('more-play-now'));
 
       expect(dispatchLeafVerb).toHaveBeenCalledWith(
-        'playNow', 'plex:685088', { id: 'plex:685088', title: 'Episode 3', type: 'episode' }
+        'playNow', 'plex:685088', { id: 'plex:685088', title: 'Episode 3', type: 'episode' }, expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) })
       );
       expect(queuePlayNow).not.toHaveBeenCalled();
     });
@@ -301,7 +296,7 @@ describe('MediaContentSearch', () => {
 
       expect(dispatchLeafVerb).toHaveBeenCalledWith(
         'add', 'plex:685088',
-        { id: 'plex:685088', title: 'Episode 3', type: 'episode' }
+        { id: 'plex:685088', title: 'Episode 3', type: 'episode' }, expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) })
       );
       expect(queueAdd).not.toHaveBeenCalled();
     });
@@ -311,7 +306,7 @@ describe('MediaContentSearch', () => {
       render(<MediaContentSearch />);
       fireEvent.click(screen.getByTestId('more-add'));
 
-      expect(dispatchLeafVerb).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerb).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(queueAdd).not.toHaveBeenCalled();
       expect(queuePlayNow).not.toHaveBeenCalled();
     });
@@ -327,83 +322,70 @@ describe('MediaContentSearch', () => {
     });
   });
 
-  // ── The destination lives in the search box; Tab cycles it ──
-  describe('destination chip', () => {
+  // ── Where ▶ plays is not part of the box (owner ruling 2026-12-01) ──
+  describe('the destination is beside the box, not in it', () => {
     beforeEach(() => {
       localStorage.clear();
       resetHabitsStoreForTests();
-      localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['office-tv'], activityAt: Date.now() }));
+      localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['office-tv'] }));
     });
-    const chipText = () => screen.getByTestId('search-destination-chip').textContent;
 
-    it('mounts the chip inside the search input and opts in to Tab', () => {
+    it('the box carries no destination control', () => {
       render(withAim(<MediaContentSearch />));
-      expect(screen.getByTestId('mock-input-accessory')).toContainElement(screen.getByTestId('search-destination-chip'));
-      expect(typeof comboboxProps.onTabKey).toBe('function');
-      expect(chipText()).toBe('▶ Office Screen');
+      expect(screen.queryByTestId('search-destination-chip')).toBeNull();
     });
 
-    it('typing then Tab moves the chip on; Shift+Tab moves it back; the search stays open', () => {
-      const onClose = vi.fn();
+    it('Tab moves focus out of the search box (not captured, nothing changes)', () => {
       render(withAim(<MediaContentSearch />));
       const input = screen.getByTestId('mock-search-input');
       fireEvent.change(input, { target: { value: 'termin' } });
-
-      expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(false);
-      expect(chipText()).toBe('▶ This device');
-      fireEvent.keyDown(input, { key: 'Tab' });
-      expect(chipText()).toBe('▶ Living Room TV');
-      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
-      expect(chipText()).toBe('▶ This device');
-      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
-      expect(chipText()).toBe('▶ Office Screen');
-      expect(onClose).not.toHaveBeenCalled();
-      expect(info).toHaveBeenCalledWith('search.destination-cycled', { from: 'local', to: 'livingroom-tv', via: 'tab' });
-    });
-
-    it('a click on the chip cycles too, logged as a click', () => {
-      render(withAim(<MediaContentSearch />));
-      fireEvent.click(screen.getByTestId('search-destination-chip'));
-      expect(chipText()).toBe('▶ This device');
-      expect(info).toHaveBeenCalledWith('search.destination-cycled', { from: 'office-tv', to: 'local', via: 'click' });
-    });
-
-    it('Alt+↓ in the box opens the destination list (not a move through the results) and keeps the search open', () => {
-      render(withAim(<MediaContentSearch />));
-      const input = screen.getByTestId('mock-search-input');
-      expect(screen.queryByTestId('dest-list')).toBeNull();
-      expect(comboboxProps.destinationInteractionActive).toBe(false);
-      let notPrevented;
-      act(() => { notPrevented = fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true }); });
-      expect(notPrevented).toBe(false);
-      expect(screen.getByTestId('dest-list')).toBeInTheDocument();
-      // While the list is open the search's words, results and list stay put.
-      expect(comboboxProps.destinationInteractionActive).toBe(true);
-      act(() => { fireEvent.keyDown(document.activeElement, { key: 'Escape' }); });
-      expect(screen.queryByTestId('dest-list')).toBeNull();
-      // A plain ↓ is still the results' own key.
-      expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(true);
-      expect(screen.queryByTestId('dest-list')).toBeNull();
-    });
-
-    it('Tab inside a ⋯ menu does not cycle the destination', () => {
-      render(withAim(<MediaContentSearch />));
-      fireEvent.keyDown(screen.getByTestId('mock-menu-item'), { key: 'Tab' });
-      expect(chipText()).toBe('▶ Office Screen');
+      expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
       expect(info).not.toHaveBeenCalledWith('search.destination-cycled', expect.anything());
     });
 
-    it('the aimed screen leaving the fleet falls back to where ▶ would go', () => {
-      const { rerender } = render(withAim(<MediaContentSearch />));
-      expect(chipText()).toBe('▶ Office Screen');
-      rerender(withAim(<MediaContentSearch />, [livingRoom]));
-      expect(chipText()).toBe('▶ Choose a screen');
+    it('Alt+↓ in the box opens the dock\'s destination list (not a move through the results)', () => {
+      const openList = vi.fn();
+      render(withAim(
+        <DestinationInteractionContext.Provider value={{ active: false, setActive: () => {}, openList }}>
+          <MediaContentSearch />
+        </DestinationInteractionContext.Provider>,
+      ));
+      const input = screen.getByTestId('mock-search-input');
+      let notPrevented;
+      act(() => { notPrevented = fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true }); });
+      expect(notPrevented).toBe(false);
+      expect(openList).toHaveBeenCalledTimes(1);
+      // A plain ↓ is still the results' own key.
+      expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(true);
+      expect(openList).toHaveBeenCalledTimes(1);
     });
 
-    it('without an aim provider Tab is left to the combobox (closes as before)', () => {
-      render(<MediaContentSearch />);
-      expect(screen.queryByTestId('search-destination-chip')).toBeNull();
-      expect(comboboxProps.onTabKey?.(1) ?? false).toBe(false);
+    it('while the dock\'s destination list is in use the search stays open', () => {
+      render(withAim(
+        <DestinationInteractionContext.Provider value={{ active: true, setActive: () => {}, openList: () => {} }}>
+          <MediaContentSearch />
+        </DestinationInteractionContext.Provider>,
+      ));
+      expect(comboboxProps.destinationInteractionActive).toBe(true);
+    });
+
+    it('a row ▶ is an icon named for where it plays, with the destination list on a right-click', () => {
+      render(withAim(<MediaContentSearch />));
+      const labels = comboboxProps.resultRowLabels({ id: 'plex:685088', title: 'Episode 3', type: 'episode' });
+      expect(labels.playIconOnly).toBe(true);
+      expect(labels.playTitle).toBe('Play Episode 3 on Office Screen');
+      expect(typeof labels.wrapPlay).toBe('function');
+    });
+
+    it('a pick from a row ▶\'s list plays that row there, once', () => {
+      render(withAim(<MediaContentSearch />));
+      const leaf = { id: 'plex:685088', title: 'Episode 3', type: 'episode' };
+      const labels = comboboxProps.resultRowLabels(leaf);
+      render(withAim(labels.wrapPlay(<button type="button" data-testid="row-play" onClick={() => comboboxProps.onPlayAll(leaf)}>▶</button>)));
+      act(() => { fireEvent.contextMenu(screen.getByTestId('row-play')); });
+      act(() => { fireEvent.click(screen.getByTestId('row-dest-list-row-livingroom-tv')); });
+      expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:685088', leaf,
+        expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }), targetIds: ['livingroom-tv'] }));
     });
   });
 });

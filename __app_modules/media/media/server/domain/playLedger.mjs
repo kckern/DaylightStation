@@ -2,7 +2,9 @@
  * Per-screen play ledger — pure row shape and query rules.
  *
  * One row per playback START on a screen (see PlayLedgerRecorder): which
- * device, which item, when, and how it started when that is known. It is the
+ * device, which item, when, and how it started when that is known: `origin`
+ * (who or what sent it) and `context` (the surface's recorded facts about the
+ * start, see playContext.mjs; null when none were given). It is the
  * household's record of WHERE things played; progress records say how far.
  *
  * Backs household recent's "played on" history today, and is the intended
@@ -11,6 +13,8 @@
  *
  * @module domains/media/playLedger
  */
+
+import { normalizePlayContext } from './playContext.mjs';
 
 export const PLAY_LEDGER_RETENTION_DAYS = 90;
 const MAX_ORIGIN = 64;
@@ -51,9 +55,9 @@ function qualify(id, contentId) {
 }
 
 /**
- * @param {{deviceId:string, contentId:string, startedAt:string, localTime:string, metadata?:Object, origin?:string|Object|null}} input
+ * @param {{deviceId:string, contentId:string, startedAt:string, localTime:string, metadata?:Object, origin?:string|Object|null, context?:Object|null}} input
  */
-export function buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata = null, origin = null }) {
+export function buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata = null, origin = null, context = null }) {
   const meta = metadata || {};
   return {
     startedAt,
@@ -65,6 +69,7 @@ export function buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, 
     parentId: qualify(meta.parentId ?? meta.albumId, contentId),
     grandparentId: qualify(meta.grandparentId ?? meta.artistId, contentId),
     origin: normalizeLedgerOrigin(origin),
+    context: normalizePlayContext(context),
   };
 }
 

@@ -158,11 +158,13 @@ describe('focused recovery and honest feedback', () => {
   it('below the deepest drill, missed notes find the notes with the click running, then go back to the beat', () => {
     // 2026-11-24: a child missed 19 times in a row on the deepest drill at the slowest speed, every one a missing note.
     const plan = planOf(); const task = choose(plan, 'timed-50-rh');
+    // Every note is reached (completeness above the no-beat line) but too many are wrong: a notes miss that is not R1's.
+    const dirty = { ...bad, criteria: { completeness: 0.8, cleanliness: 0.5, placement: 0.5 } };
     let state;
     for (let take = 0; take < 40; take++) {
       const current = projection(plan, state).goldResume;
       if (current?.reason === 'find-notes') break;
-      state = outcome(state, plan, current ?? task, bad);
+      state = outcome(state, plan, current ?? task, dirty);
     }
     const floor = projection(plan, state).goldResume;
     expect(floor).toMatchObject({ reason: 'find-notes', mode: 'metronome', label: 'Find the notes', criteria: { completeness: 1, cleanliness: 0.8 } });

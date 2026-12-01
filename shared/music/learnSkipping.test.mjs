@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { applyCoachEvent, createCoachPlan, projectCoach } from './learnCoach.mjs';
+import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import { currentStep, normalizeSkipping, passageAccess, resolveSkipMode, stepAccess } from './learnSkipping.mjs';
 
 const DAY = '2026-11-19';
 const SCORE = 'files:docs/sheet-music/carol.mxl';
-const plan = createCoachPlan({ scoreId: SCORE, fingerprint: 'c', segments: [{ id: 'one', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+const plan = createCoachPlan({ scoreId: SCORE, fingerprint: 'c', segments: [{ id: 'one', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }], certification: OLD_SILVER_POLICY });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1, placement: 1 }, diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, spans: {} };
 const step = (skill) => plan.tasks.find((task) => task.skill === skill);
 let ids = 0;

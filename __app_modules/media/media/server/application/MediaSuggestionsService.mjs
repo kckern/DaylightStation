@@ -4,7 +4,9 @@
  * New. Rules: #domains/media/mediaSuggestions.mjs.
  *
  * The expensive part (carry on, ledger scan, catalog lookups, Plex recently
- * added) is cached per household + screen for `ttlMs` (5 min). What changes
+ * added) is cached per household for `ttlMs` (5 min). Carry on's build
+ * (candidates described) is part of it; ranking it is cheap and runs per
+ * request, for the asking screen (its own spots rank a little higher). What changes
  * on a tap is read on every request: favourites, anything playing anywhere
  * right now and anything removed from the household list (left out); then
  * rows are cut to 6 each / 20 in all.
@@ -45,7 +47,7 @@ export class MediaSuggestionsService {
   #ttl;
   #logger;
   #maxScreens;
-  /** household → {at, value} (carry on, new, ledger rows, parents) */
+  /** household → {at, value} (carry-on build, new, ledger rows, parents) */
   #households = new Map();
   /** `${household}|${screen}` → {at, value} (time of day only); capped */
   #screenCache = new Map();
@@ -54,7 +56,7 @@ export class MediaSuggestionsService {
 
   /**
    * @param {Object} deps
-   * @param {Object} deps.memory - HouseholdMediaMemoryService (favourites, carry on, removed, describeMany, nowPlaying)
+   * @param {Object} deps.memory - HouseholdMediaMemoryService (favourites, carryOnBuild + rankCarryOnBuild, removed, describeMany, nowPlaying)
    * @param {Object} [deps.playLedger] - PlayLedgerRecorder
    * @param {{list: Function}} [deps.recentAdditions] - catalog additions ({since, limit} → entries with addedAt)
    * @param {Object} [deps.screens] - ScreenRegistryService (aliasesOf)
@@ -89,16 +91,19 @@ export class MediaSuggestionsService {
       error.code = 'INVALID_SCREEN_ID';
       throw error;
     }
+    const screenKey = `${householdId ?? ''}|${deviceId ?? ''}`;
     const house = await this.#cached(this.#households, householdId ?? '', () => this.#buildHousehold(householdId));
-    const tod = await this.#cached(this.#screenCache, `${householdId ?? ''}|${deviceId ?? ''}`,
+    const tod = await this.#cached(this.#screenCache, screenKey,
       () => this.#section('time-of-day', () => this.#timeOfDay(householdId, deviceId, house.ledgerRows)), true);
-    // Favourites and exclusions are cheap and change on a tap: read every time.
-    const [favourites, exclude] = await Promise.all([
+    // Favourites and exclusions are cheap and change on a tap: read every time;
+    // so is ranking carry on for this screen (no catalog lookups).
+    const [favourites, exclude, carryOn] = await Promise.all([
       this.#section('favourites', () => this.#favourites(householdId)),
       this.#excluded(householdId, house.parentsOf),
+      this.#section('carry-on', () => this.#rankCarryOn(house.carryBuild, householdId, deviceId)),
     ]);
     const { rows, empty } = assembleSuggestions({
-      favourites, carryOn: house.carryOn, fresh: house.fresh, timeOfDay: tod.items ?? [],
+      favourites, carryOn, fresh: house.fresh, timeOfDay: tod.items ?? [],
       timeOfDayLabel: tod.label ?? TIME_OF_DAY_LABELS.household, exclude,
     });
     return { deviceId, generatedAt: house.generatedAt, rows, empty, degraded: house.degraded === true };
@@ -145,21 +150,22 @@ export class MediaSuggestionsService {
 
   async #buildHousehold(householdId) {
     const started = this.#clock.now();
-    const ledgerRows = await this.#ledgerRows();
-    const [carry, fresh] = await Promise.all([
-      this.#section('carry-on', () => this.#carryOn(householdId)),
+    const [ledgerRows, fresh, carryBuild] = await Promise.all([
+      this.#ledgerRows(),
       this.#section('new', () => this.#fresh()),
+      this.#section('carry-on', () => this.#memory.carryOnBuild({ householdId, limit: CANDIDATES_PER_ROW })),
     ]);
-    const carryOn = Array.isArray(carry) ? carry : carry.items;
-    const degraded = !Array.isArray(carry) && carry.degraded === true;
+    const build = Array.isArray(carryBuild) ? null : carryBuild;
     const parentsOf = {};
     for (const row of ledgerRows) {
       if (!parentsOf[row.contentId]) parentsOf[row.contentId] = [row.parentId, row.grandparentId].filter(Boolean);
     }
     this.#logger.info?.('media.suggestions.built', {
-      householdId: householdId ?? null, ms: this.#clock.now() - started, carryOn: carryOn.length, fresh: fresh.length, ledgerRows: ledgerRows.length,
+      householdId: householdId ?? null, ms: this.#clock.now() - started, carryOnCandidates: build?.candidates?.length ?? 0,
+      fresh: fresh.length, ledgerRows: ledgerRows.length,
     });
-    return { generatedAt: new Date(this.#clock.now()).toISOString(), ledgerRows, carryOn, fresh, parentsOf, degraded };
+    // `degraded`: carry on's catalog lookups ran out of time (cached briefly).
+    return { generatedAt: new Date(this.#clock.now()).toISOString(), ledgerRows, fresh, parentsOf, carryBuild: build, degraded: build?.degraded === true };
   }
 
   async #ledgerRows() {
@@ -183,16 +189,17 @@ export class MediaSuggestionsService {
     }));
   }
 
-  async #carryOn(householdId) {
-    const { items, degraded } = await this.#memory.carryOn({ householdId, limit: CANDIDATES_PER_ROW });
-    return { degraded: degraded === true, items: (items || []).map((e) => ({
+  async #rankCarryOn(build, householdId, deviceId) {
+    if (!build) return [];
+    const { items } = await this.#memory.rankCarryOnBuild(build, { householdId, deviceId, limit: CANDIDATES_PER_ROW });
+    return (items || []).map((e) => ({
       id: e.contentId, kind: 'item', type: e.type ?? null, title: e.title ?? null, thumbnail: e.thumbnail ?? null,
       reason: e.reason ?? null, percent: e.percent ?? null, playhead: e.playhead ?? null, duration: e.duration ?? null,
       playedOn: e.playedOn?.deviceId ?? null,
       parentId: qualify(e.parentId, e.contentId),
       grandparentId: qualify(e.grandparentId, e.contentId),
       parentTitle: e.parentTitle ?? null, grandparentTitle: e.grandparentTitle ?? null,
-    })) };
+    }));
   }
 
   async #timeOfDay(householdId, deviceId, rows) {

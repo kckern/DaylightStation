@@ -188,3 +188,35 @@ describe('ReportPlaybackSession.keepAlive', () => {
     expect(gateway.heartbeat).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('ReportPlaybackSession with player sessions', () => {
+  it('two player sessions on one surface each keep their own Plex session', async () => {
+    const { useCase, gateway } = build();
+    for (let i = 0; i < 3; i += 1) {
+      await useCase.execute(report({ surfaceId: 'phone', sessionId: 'p-a', contentId: 'plex:1', at: T0 + i * 10_000 }));
+      await useCase.execute(report({ surfaceId: 'phone', sessionId: 'p-b', contentId: 'plex:2', at: T0 + i * 10_000 + 5_000 }));
+    }
+    expect(gateway.openSession).toHaveBeenCalledTimes(2);
+    expect(gateway.closeSession).not.toHaveBeenCalled();
+    expect(gateway.heartbeat).toHaveBeenCalledTimes(4);
+  });
+
+  it('completing one player session closes only that one', async () => {
+    const { useCase, gateway } = build();
+    await useCase.execute(report({ surfaceId: 'phone', sessionId: 'p-a', contentId: 'plex:1', at: T0 }));
+    await useCase.execute(report({ surfaceId: 'phone', sessionId: 'p-b', contentId: 'plex:2', at: T0 + 1 }));
+    await useCase.execute(report({ surfaceId: 'phone', sessionId: 'p-a', contentId: 'plex:1', completed: true, at: T0 + 2 }));
+    expect(gateway.closeSession).toHaveBeenCalledTimes(1);
+    expect(gateway.closeSession.mock.calls[0][1].contentId).toBe('plex:1');
+    await useCase.execute(report({ surfaceId: 'phone', sessionId: 'p-b', contentId: 'plex:2', at: T0 + 3 }));
+    expect(gateway.openSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports without a session id still alternate one session per surface, as before', async () => {
+    const { useCase, gateway } = build();
+    await useCase.execute(report({ surfaceId: 'phone', contentId: 'plex:1', at: T0 }));
+    await useCase.execute(report({ surfaceId: 'phone', contentId: 'plex:2', at: T0 + 1 }));
+    expect(gateway.closeSession).toHaveBeenCalledTimes(1);
+    expect(gateway.openSession).toHaveBeenCalledTimes(2);
+  });
+});

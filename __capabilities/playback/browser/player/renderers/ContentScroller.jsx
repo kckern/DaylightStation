@@ -15,6 +15,7 @@ import { useMediaReporter } from '../hooks/useMediaReporter.js';
 import { useEndOfContentWatchdog } from '../hooks/useEndOfContentWatchdog.js';
 import { useScreenVolume } from '../../../../../frontend/src/lib/volume/ScreenVolumeContext.js';
 import { recordPlaybackProgress } from '../lib/recordPlaybackProgress.js';
+import { playContextFields } from '../lib/playContextFields.js';
   import { playbackLog } from '../lib/playbackLogger.js';
   
   /**
@@ -66,6 +67,8 @@ import { recordPlaybackProgress } from '../lib/recordPlaybackProgress.js';
     onProgress,
     shaders,
     listId,
+    // The item's play context (from its meta), forwarded on every report.
+    playContext = null,
     yStartTime = 15,
     playbackKeys = {},
     ignoreKeys = false,
@@ -212,8 +215,8 @@ import { recordPlaybackProgress } from '../lib/recordPlaybackProgress.js';
       if (!assetId || seconds < 10) return;
       const logType = resolvePlayLogType(type, assetId);
       lastLoggedTimeRef.current = now;
-      recordPlaybackProgress({ title, type: logType, assetId, seconds, percent: Math.round(percent), listId });
-    }, [duration, resolvePlayLogType, listId]);
+      recordPlaybackProgress({ title, type: logType, assetId, seconds, percent: Math.round(percent), listId, ...playContextFields({ playContext }) });
+    }, [duration, resolvePlayLogType, listId, playContext]);
 
     const onTimeUpdate = useCallback(() => {
       const mainEl = mainRef.current;
@@ -375,8 +378,8 @@ import { recordPlaybackProgress } from '../lib/recordPlaybackProgress.js';
       completionLoggedRef.current = mainMediaUrl;
       const logType = resolvePlayLogType(type, assetId);
       const seconds = Math.round(total);
-      recordPlaybackProgress({ title, type: logType, assetId, seconds, percent: 100, listId }, { completion: true });
-    }, [assetId, duration, listId, mainMediaUrl, resolvePlayLogType, title, type]);
+      recordPlaybackProgress({ title, type: logType, assetId, seconds, percent: 100, listId, ...playContextFields({ playContext }) }, { completion: true });
+    }, [assetId, duration, listId, mainMediaUrl, playContext, resolvePlayLogType, title, type]);
 
     const handleEnded = useCallback(() => {
       logCompletion();

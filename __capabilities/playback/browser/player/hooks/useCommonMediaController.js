@@ -2,6 +2,7 @@ import { toContentSeconds } from '../lib/recovery/contentTimeline.js';
 import { sameRecoveryTarget } from '../lib/recovery/recoveryIdentity.js';
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { recordPlaybackProgress } from '../lib/recordPlaybackProgress.js';
+import { playLogTitle } from '../lib/playLogItem.js';
 import { getProgressPercent } from '../lib/helpers.js';
 import { shouldLogAtDurationStuck, buildAtDurationStuckPayload } from '../lib/atDurationStuck.js';
 import { decideStallVerdict, readVideoFrames } from '../lib/stallVerdict.js';
@@ -27,6 +28,7 @@ import { getLogger } from '../../../../../frontend/src/lib/logging/Logger.js';
 import { evaluatePlayheadProgress } from '../lib/playheadProgress.js';
 import { getRecoveryLedger } from '../lib/recoveryLedger.js';
 import { shouldArmAutoplay } from './shouldArmAutoplay.js';
+import { playContextFields } from '../lib/playContextFields.js';
 
 // UI clips use a relative clock; durable play logs always use original content seconds.
 function contentProgress(nativeSeconds, nativeDuration, meta, isVideo) {
@@ -1163,12 +1165,13 @@ export function useCommonMediaController({
         lastLoggedTimeRef.current = now;
         const secs = progress.contentSeconds;
         if (secs > 10) {
-          const title = meta.title + (meta.grandparentTitle ? ` (${meta.grandparentTitle} - ${meta.parentTitle})` : '');
+          const title = playLogTitle(meta);
           recordPlaybackProgress({
             title, type, assetId, seconds: secs, percent: pct, listId: meta?.listId || null,
             // Speed scales the listened time home measures between reports (lookup spec §13).
             ...(Number.isFinite(mediaEl.playbackRate) && mediaEl.playbackRate !== 1 ? { rate: mediaEl.playbackRate } : {}),
             ...(meta?.origin ? { origin: meta.origin } : {}),
+            ...playContextFields(meta),
           });
         }
       }
@@ -1766,12 +1769,13 @@ export function useCommonMediaController({
       // shorter than itself — that item's position could then never be saved.
       // A near-complete watch counts at any length.
       if (pos < 10 && parseFloat(pct) < 90) return;
-      const title = capturedMeta.title + (capturedMeta.grandparentTitle ? ` (${capturedMeta.grandparentTitle} - ${capturedMeta.parentTitle})` : '');
+      const title = playLogTitle(capturedMeta);
       if (isAuxiliaryRef.current) return;
       mcLog().info('playback.unmount-progress-save', { assetId: capturedAssetId, pos, pct });
       recordPlaybackProgress({
         title, type: capturedType, assetId: capturedAssetId, seconds: pos, percent: pct,
         listId: capturedMeta?.listId || null, ...(capturedMeta?.origin ? { origin: capturedMeta.origin } : {}),
+        ...playContextFields(capturedMeta),
       });
     };
   }, [assetId]); // eslint-disable-line react-hooks/exhaustive-deps

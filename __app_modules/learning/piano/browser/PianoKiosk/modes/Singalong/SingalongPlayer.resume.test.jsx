@@ -86,4 +86,14 @@ describe('SingalongPlayer — resume directive', () => {
     expect(play.resume).toBeUndefined();
     expect(play.seconds).toBeUndefined();
   });
+
+  it('hands the Player the play context: Piano app, pupil, and the song collection', async () => {
+    render(<SingalongPlayer lecture={{ plex: '662041', label: 'Song 2' }} source="Test Songs" onBack={vi.fn()} />);
+    await findPlayer();
+    const play = playPropSpy.mock.calls.at(-1)[0];
+    expect(play.playContext).toEqual({
+      surface: 'piano', initiation: 'app', audience: ['user_1'],
+      launchedFrom: { kind: 'collection', id: null, name: 'Test Songs' },
+    });
+  });
 });

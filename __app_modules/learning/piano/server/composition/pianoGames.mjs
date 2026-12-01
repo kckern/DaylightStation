@@ -21,16 +21,18 @@ import { createPianoRungLog } from "./rungLog.mjs";
 export function createPianoGamesModule({
   dataService, configService, logger, nativeRouters = {},
   boardGameDayService = null, aiGateway = null, rungLog = null,
+  // Late-bound economy hook: a game saved drops the Gem Board's kept board.
+  onEvidenceChanged = null,
 }) {
   // One rung log for the process: pass the same instance the chess runtime
   // got. Built here when omitted so checkers/connect-four promotions are dated
   // regardless.
-  const pianoRungLog = rungLog ?? createPianoRungLog({ dataService, logger });
+  const pianoRungLog = rungLog ?? createPianoRungLog({ dataService, logger, onEvidenceChanged });
   const connectFourGateway = createConnectFourEngine({ logger: logger?.child?.({ module: 'connect-four-engine' }) });
   const checkersGateway = createCheckersEngine({ logger: logger?.child?.({ module: 'checkers-engine' }) });
   const chessLogger = logger?.child?.({ module: 'chess-engine' });
   const chessGateway = createChessEngine({ engine: createStockfishEngine({ logger: chessLogger }) });
-  const repository = new DataServicePianoGameRepository({ dataService, configService });
+  const repository = new DataServicePianoGameRepository({ dataService, configService, onEvidenceChanged });
   const games = {
       'connect-four': {
         opponentGateway: connectFourGateway,

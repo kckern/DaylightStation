@@ -29,13 +29,15 @@ function rungNumber(value) {
 }
 
 export class PianoRungLog {
-  #store; #logger; #clock;
+  #store; #logger; #clock; #onEvidenceChanged;
 
-  constructor({ store, logger = null, clock = () => new Date() }) {
+  /** `onEvidenceChanged(source)` is told after an entry lands (the economy's Gem Board). */
+  constructor({ store, logger = null, clock = () => new Date(), onEvidenceChanged = null }) {
     if (!store) throw new Error('PianoRungLog requires a store');
     this.#store = store;
     this.#logger = logger;
     this.#clock = clock;
+    this.#onEvidenceChanged = onEvidenceChanged;
   }
 
   /**
@@ -55,6 +57,7 @@ export class PianoRungLog {
         return null;
       }
       this.#logger?.info?.('piano.rung-log.appended', { userId, game, ladder, from: before, to: after });
+      try { this.#onEvidenceChanged?.('piano.rung-log'); } catch { /* never fails the note */ }
       return entry;
     } catch (error) {
       this.#logger?.warn?.('piano.rung-log.append-failed', { userId, game, ladder, from, to, error: error?.message ?? String(error) });

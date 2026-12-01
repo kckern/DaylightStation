@@ -20,6 +20,7 @@ import Icon from '../../../ui/icons/Icon.jsx';
 import usePauseMediaOnUnmount from './usePauseMediaOnUnmount.js';
 import useABLoop from './useABLoop.js';
 import usePianoWatchLog from './usePianoWatchLog.js';
+import { pianoPlayContext } from './watchLog.js';
 import { useLessonPractice } from './useLessonPractice.js';
 import useSyncedPlaybackRate from './useSyncedPlaybackRate.js';
 import { lectureContentId, resumeSecondsFor } from './lectureMeta.js';
@@ -43,7 +44,7 @@ const EMPTY_NOTES = new Map();
 export const END_POST_DEADLINE_MS = 10000;
 
 /** Custom student video player for a single piano lecture, with MIDI play-along. */
-export default function PianoVideoPlayer({ lecture, source, onBack, isSequential = false, speedEnabled = false, engagementTimeoutSeconds = 90, engagementGateEnabled = true, onAutoAdvance = null, completionThresholdPercent = 90, presenceLadder = null }) {
+export default function PianoVideoPlayer({ lecture, source, course = null, onBack, isSequential = false, speedEnabled = false, engagementTimeoutSeconds = 90, engagementGateEnabled = true, onAutoAdvance = null, completionThresholdPercent = 90, presenceLadder = null }) {
   const playerRef = useRef(null);
   const ctrl = usePlayerController(playerRef);
   const { el: mediaEl, timedOut } = useResolvedMediaEl(playerRef);
@@ -216,6 +217,7 @@ export default function PianoVideoPlayer({ lecture, source, onBack, isSequential
   const { postNow } = usePianoWatchLog({
     mediaEl, contentId, title, resumeSeconds, userId: currentUser, engagedRef,
     practiceReport: practice.report,
+    course,
     // The gate's own timeout: a lecture shorter than this is never asked.
     askAfterSeconds: isSequential && engagementGateEnabled ? engagementTimeoutSeconds : undefined,
   });
@@ -277,13 +279,18 @@ export default function PianoVideoPlayer({ lecture, source, onBack, isSequential
   endLessonRef.current = endLesson;
   proceedRef.current = proceed;
 
-  // Own memo, keyed ONLY on content. The Player derives its media identity from
-  // this object; a fresh object for the same lecture remounts the video and
-  // opens a new Plex transcode session, so its identity must not ride along
-  // with anything render-frequency.
+  // Own memo, keyed on content plus `playContext` (so on the current user and
+  // course), never on anything render-frequency. A new object for the same
+  // lecture is safe: the Player's key and queue signature come from a content
+  // hash (ensureEntryGuid in Player.jsx), so it neither remounts the video nor
+  // re-fetches. The user and course do not change during a lecture anyway.
+  // The shared Player's own play/log reports forward `playContext` as the
+  // report's context; they usually open the ledger row, so it is the same
+  // context usePianoWatchLog sends.
+  const playContext = useMemo(() => pianoPlayContext({ userId: currentUser, course }), [currentUser, course]);
   const playSpec = useMemo(
-    () => ({ contentId, shader: 'focused', seconds: resumeSeconds, resume: false }),
-    [contentId, resumeSeconds]
+    () => ({ contentId, shader: 'focused', seconds: resumeSeconds, resume: false, playContext }),
+    [contentId, resumeSeconds, playContext]
   );
 
   // Memoize the heavy Player element so high-frequency re-renders (timeupdate

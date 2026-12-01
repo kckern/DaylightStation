@@ -7,10 +7,11 @@ import { PianoRungLog } from "../application/game-platform/PianoRungLog.mjs";
  * (checkers, connect-four, and both addressing ladders through it) and the
  * native chess runtime (chess match + chess addressing).
  */
-export function createPianoRungLog({ dataService, logger = null }) {
+export function createPianoRungLog({ dataService, logger = null, onEvidenceChanged = null }) {
   return new PianoRungLog({
     store: new DataServicePianoRungLogStore({ dataService }),
     logger: logger?.child?.({ component: 'piano-rung-log' }) ?? logger,
+    onEvidenceChanged,
   });
 }
 

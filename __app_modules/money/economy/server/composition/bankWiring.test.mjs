@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EntityNotFoundError } from '#domains/core/errors/index.mjs';
-import { cachedEvidenceLabels, cachedWeekPreview, cachedSheetRewards, createEconomyEarningsRuntime } from "./earnings.mjs";
+import { cachedEvidenceLabels, cachedWeekPreview, cachedSheetRewards, createEconomyEarningsRuntime, createEvidenceChangedHook } from "./earnings.mjs";
 import { createEconomyApi } from "./economyApi.mjs";
 
 const quiet = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child() { return this; } });
@@ -165,6 +165,23 @@ describe('createEconomyApi + createEconomyEarningsRuntime', () => {
     return { economyApi, runtime, bind };
   };
 
+  it('returns the evidence watch\'s stop and an onEvidenceChanged that drops the kept board', async () => {
+    const handlers = new Map();
+    const eventBus = { subscribe: (topic, fn) => { handlers.set(topic, fn); return () => handlers.delete(topic); } };
+    const configService = { getHouseholdAppConfig: () => ({}), getUserProfile: () => null, getUserDir: () => '/nonexistent', getHouseholdPath: () => '/nonexistent', getDataDir: () => '/nonexistent' };
+    const economyApi = createEconomyApi({ configService, logger: quiet(), timezone: 'UTC' });
+    const runtime = await createEconomyEarningsRuntime({ schoolLifecycle: null, economyApi, fitnessRings: { standings: async () => [] },
+      schoolLearnerDirectory: { listLearners: async () => [] }, measuresTimezone: 'UTC', rootLogger: quiet(), eventBus });
+    const drop = vi.spyOn(runtime.gemBoard, 'invalidate');
+    const achievements = vi.spyOn(runtime.earningsPreview, 'invalidateAchievements');
+    runtime.onEvidenceChanged('fitness.cycle-race');
+    expect(drop).toHaveBeenCalledWith('fitness.cycle-race');
+    expect(achievements).toHaveBeenCalled();
+    expect(handlers.size).toBeGreaterThan(0);
+    runtime.evidenceWatch.stop();
+    expect(handlers.size).toBe(0);
+  });
+
   it('one timezone reaches the service and the preview: 03:59 PDT is still yesterday for both', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-20T10:59:00.000Z'));
@@ -204,5 +221,18 @@ describe('createEconomyApi + createEconomyEarningsRuntime', () => {
     const { economyApi, runtime } = await build();
     expect(economyApi.earningsQuote()).toBe(runtime.earningsPreview);
     expect(typeof economyApi.earningsQuote().ifDone).toBe('function');
+  });
+});
+
+describe('createEvidenceChangedHook', () => {
+  it('is late-bound: a notify before bind does nothing, after bind reaches the target, and a throwing target never reaches the writer', () => {
+    const hook = createEvidenceChangedHook();
+    expect(() => hook.notify('piano.rung-log')).not.toThrow();
+    const seen = [];
+    hook.bind((source) => seen.push(source));
+    hook.notify('piano.rung-log');
+    expect(seen).toEqual(['piano.rung-log']);
+    hook.bind(() => { throw new Error('boom'); });
+    expect(() => hook.notify('fitness.session')).not.toThrow();
   });
 });

@@ -59,6 +59,23 @@ describe('ScreenActionHandler — media:restore-snapshot', () => {
     expect(options).toMatchObject({ autoplay: false });
   });
 
+  it('a restored play continues someone\'s play: its current item says resumed', async () => {
+    const { source, results, view } = setup();
+    const playContext = { surface: 'media', initiation: 'sent', entry: { point: 'home', section: 'new', position: 0 } };
+    const withContext = {
+      ...snapshot,
+      currentItem: { ...snapshot.currentItem, playContext },
+      queue: { ...snapshot.queue, items: snapshot.queue.items.map(item => ({ ...item, playContext: { ...playContext, initiation: 'queue' } })) },
+    };
+    withContext.queue.items[0].playContext = playContext;
+    act(() => getActionBus().emit('media:restore-snapshot', { snapshot: withContext, autoplay: false, reason: 'power-restore', requestId: 'r-ctx' }));
+    await view.findByTestId('player');
+    await waitFor(() => expect(results).toHaveBeenCalledWith({ requestId: 'r-ctx', ok: true }));
+    const [adopted] = source.adopt.mock.calls[0];
+    expect(adopted.currentItem.playContext).toEqual({ ...playContext, initiation: 'resumed' });
+    expect(adopted.queue.items.map(item => item.playContext.initiation)).toEqual(['resumed', 'queue']);
+  });
+
   it('reports a failed adoption', async () => {
     const { source, results } = setup();
     source.adopt.mockReturnValue({ ok: false, code: 'INVALID_SNAPSHOT' });

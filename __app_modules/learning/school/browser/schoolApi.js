@@ -57,8 +57,13 @@ function buildSchoolApi(transport, legacy = false) {
   // A learner's wallet: `balances.gold` is the lasting coin; `balance` is the silver figure.
   wallet: (learnerId) => reqAbsolute(`/api/v1/economy/users/${encodeURIComponent(learnerId)}/wallet`),
   earnRules: () => reqAbsolute('/api/v1/earnings/rules'),
-  // Fresh achievement read; the personal rewards view renders only its learner's cells.
-  gems: () => reqAbsolute('/api/v1/earnings/gems?fresh=1', { timeoutMs: 15_000 }),
+  // The shared board: the rewards cache re-reads it on every School event, in
+  // the background, and the server drops its kept board on those same events
+  // (coins, School facts, workouts), so `fresh` would only re-read every
+  // achievement source each time. Races, glider runs and board games drop the
+  // kept board from their own writers. The personal rewards view
+  // renders only its learner's cells.
+  gems: () => reqAbsolute('/api/v1/earnings/gems', { timeoutMs: 15_000 }),
   putEarnRates: (learnerId, body) => req(`/teacher/economy/earn-rates/${encodeURIComponent(learnerId)}`, body, 'PUT'),
   teacherDebriefs: (learnerId, by) => req(`/debrief/teacher/${encodeURIComponent(learnerId)}/history?by=${encodeURIComponent(by)}`),
   teacherDebriefAction: (learnerId, day, action, body) => req(`/debrief/teacher/${encodeURIComponent(learnerId)}/day/${encodeURIComponent(day)}/${action}`, body, 'POST'),

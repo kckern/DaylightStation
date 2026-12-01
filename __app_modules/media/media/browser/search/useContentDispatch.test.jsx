@@ -196,7 +196,7 @@ describe('useContentDispatch', () => {
   it('the ▶ plays locally when nothing is aimed or learned', () => {
     const { dispatchLeafVerb } = setup();
     act(() => { dispatchLeafVerb('playNow', 'plex:1'); });
-    expect(playNow).toHaveBeenCalledWith({ contentId: 'plex:1', title: null, thumbnail: null });
+    expect(playNow).toHaveBeenCalledWith({ contentId: 'plex:1', title: null, thumbnail: null, playContext: { surface: 'media', initiation: 'picked' } });
     expect(dispatchToTarget).not.toHaveBeenCalled();
   });
 
@@ -401,7 +401,8 @@ describe('useContentDispatch', () => {
       const { playContainerAsQueue } = setup();
       act(() => { playContainerAsQueue('plex:5150', null); });
       expect(playNow).toHaveBeenCalledWith(
-        { contentId: 'plex:5150', title: null, thumbnail: null },
+        { contentId: 'plex:5150', title: null, thumbnail: null,
+          playContext: { surface: 'media', initiation: 'picked', launchedFrom: { kind: 'list', id: 'plex:5150', name: null } } },
         { clearRest: true }
       );
     });

@@ -127,6 +127,9 @@ export class RecordPlaybackProgress {
     // {kind:'device'|'routine', id, name} or legacy free text. The ledger
     // normalizes it (see #domains/media/playLedger normalizeLedgerOrigin).
     origin = null,
+    // How this playback started, as the starting surface recorded it ({surface,
+    // initiation, entry, launchedFrom, tags, audience}); the ledger normalizes it.
+    context = null,
     // When the client heard this position (epoch ms): a phone sends progress it
     // kept while offline later. Such a report must never move the place backwards
     // or call itself the newest play (ops:docs/superpowers/plans/
@@ -143,7 +146,13 @@ export class RecordPlaybackProgress {
     let itemFacts = null;
     const compoundId = assetId.includes(':') ? assetId : `${type}:${assetId}`;
 
-    const resolved = this.contentCatalog.resolveSource(type, compoundId);
+    // Some reporters send the item's kind as `type` when the item carries no
+    // source (FitnessPlayer's `source || plex || currentItem.type`, the keyboard
+    // skip in useMediaKeyboardHandler): a `files:` video reported as `video`.
+    // A type that names no source falls back to the compound id's own prefix.
+    const resolved = this.contentCatalog.resolveSource(type, compoundId)
+      ?? this.contentCatalog.resolve?.(compoundId)
+      ?? null;
     if (resolved) {
       try {
         progressNamespace = await this.contentCatalog.progressNamespace(resolved, compoundId);
@@ -308,6 +317,11 @@ export class RecordPlaybackProgress {
       });
     }
 
+    // The player on this screen that reported (the phone app's run id): the ledger
+    // and the media-server session keep one session per player, so two playbacks
+    // on one device do not flip either.
+    const ledgerSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim().slice(0, 96) : null;
+
     // Present this playback to the media server as a real client session.
     //
     // ONE-WAY and strictly advisory: nothing it returns is read back, and a
@@ -317,6 +331,7 @@ export class RecordPlaybackProgress {
       try {
         await this.reportPlaybackSession.execute({
           surfaceId: deviceId,
+          sessionId: ledgerSessionId,
           contentId: compoundId,
           positionMs: Math.round(normalizedSeconds * 1000),
           durationMs: Math.round(estimatedDuration * 1000),
@@ -339,7 +354,7 @@ export class RecordPlaybackProgress {
     if (this.playLedger && spotDevice && terminal) {
       // A stop/finish report ends the screen's session; it is never a start.
       try {
-        await this.playLedger.end?.({ deviceId: spotDevice, at: atEpoch });
+        await this.playLedger.end?.({ deviceId: spotDevice, sessionId: ledgerSessionId, at: atEpoch });
       } catch (error) {
         this.logger.warn?.('play.log.ledger_failed', { assetId, error: error.message });
       }
@@ -347,6 +362,7 @@ export class RecordPlaybackProgress {
       try {
         await this.playLedger.observe({
           deviceId: spotDevice,
+          sessionId: ledgerSessionId,
           contentId: compoundId,
           atEpoch,
           startedAt: observedMs !== null ? new Date(observedMs).toISOString() : this.nowIso(),
@@ -357,6 +373,7 @@ export class RecordPlaybackProgress {
             type: itemMetadata?.type || itemFacts?.type || null,
           },
           origin: typeof origin === 'string' || (origin && typeof origin === 'object') ? origin : null,
+          context: context && typeof context === 'object' && !Array.isArray(context) ? context : null,
         });
       } catch (error) {
         this.logger.warn?.('play.log.ledger_failed', { assetId, error: error.message });

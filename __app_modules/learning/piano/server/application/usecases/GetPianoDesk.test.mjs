@@ -26,6 +26,8 @@ test('shows the most recently practiced piece with its next step', () => {
   assert.equal(players[0].piece.scoreId, SCORE);
   assert.equal(players[0].name, 'A');
   assert.deepEqual(players[0].piece.next, { passageId: 'm0-4', skill: 'left', label: 'Find the left-hand notes', start: 0, end: 4 });
+  assert.equal(players[0].piece.nextPassageId, players[0].piece.next.passageId);
+  assert.equal('nextGoldPassageId' in players[0].piece, false);
   // One hand earned is real progress, but the passage is still a tomato.
   assert.deepEqual(players[0].piece.passages.map((p) => p.state), ['todo', 'todo', 'todo']);
   assert.deepEqual(players[0].piece.passages[0].steps, { done: 1, total: 4 });

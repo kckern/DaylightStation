@@ -8,6 +8,27 @@ import { createChessRouter } from "../api/chess.mjs";
 import { chessArchiveDayDir } from "../../portable/archivePaths.mjs";
 import { buildChessArchiveFilename } from "../adapters/persistence/ChessRecordNames.mjs";
 
+/**
+ * The household chess archive: one file per game, under the day it was
+ * played, named for the player. `onEvidenceChanged(source)` is told after a
+ * game lands (a win can be a board-game gem: the economy's Gem Board).
+ */
+export function createChessArchiveStore({ dataService, onEvidenceChanged = null }) {
+  return {
+    save: (record, userSegment) => {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(record.played_on || '')
+        ? record.played_on
+        : new Date().toISOString().slice(0, 10);
+      const written = dataService.household.write(
+        `${chessArchiveDayDir(day)}/${buildChessArchiveFilename(record, userSegment)}`,
+        { ...record, archived_at: new Date().toISOString() },
+      );
+      try { onEvidenceChanged?.('chess.archive'); } catch { /* never fails the save */ }
+      return written;
+    },
+  };
+}
+
 function noteRung(rungLog, change) {
   try { rungLog?.note?.(change); } catch { /* best-effort: never fails the write */ }
 }
@@ -50,7 +71,7 @@ export function createChessRungLoggedWriters({ configService, dataService, rungL
   };
 }
 
-export function createChessRuntime({configService,dataService,rootLogger,server,rungLog = null}) {
+export function createChessRuntime({configService,dataService,rootLogger,server,rungLog = null,onEvidenceChanged = null}) {
   // Chess: server-side Stockfish behind a worker thread + household/user config layers.
   const chessEngine = createStockfishEngine({ logger: rootLogger.child({ module: 'chess-engine' }) });
   // A SECOND engine, never handicapped, for hints and analysis. Separate from
@@ -99,17 +120,7 @@ export function createChessRuntime({configService,dataService,rootLogger,server,
     // instrument's history — the basis for comparing progress across the
     // children who share this piano, and the corpus the engine reads back when
     // asked where a game went wrong.
-    archiveStore: {
-      save: (record, userSegment) => {
-        const day = /^\d{4}-\d{2}-\d{2}$/.test(record.played_on || '')
-          ? record.played_on
-          : new Date().toISOString().slice(0, 10);
-        return dataService.household.write(
-          `${chessArchiveDayDir(day)}/${buildChessArchiveFilename(record, userSegment)}`,
-          { ...record, archived_at: new Date().toISOString() },
-        );
-      },
-    },
+    archiveStore: createChessArchiveStore({ dataService, onEvidenceChanged }),
     resumeService: chessResumeService,
     ladderService: chessLadderService,
     commentaryService: sharedChessCommentary,

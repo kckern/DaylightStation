@@ -354,13 +354,13 @@ describe('SearchMode', () => {
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
   });
 
-  it('mounts ScopeChips and the destination chip in the input row', async () => {
+  it('mounts ScopeChips and the compact destination control in the input row', async () => {
     render(<Harness />);
     await screen.findByTestId('search-mode');
     expect(screen.getByTestId('scope-chips')).toBeInTheDocument();
     const chip = screen.getByTestId('search-destination-chip');
     expect(chip.closest('.search-mode-header')).toContainElement(screen.getByTestId('search-mode-input'));
-    expect(chip).toHaveTextContent('▶ This device');
+    expect(chip).toHaveTextContent('This device');
     expect(screen.queryByTestId('destination-line')).toBeNull();
     expect(screen.queryByTestId('search-learned-where')).toBeNull();
   });
@@ -381,18 +381,17 @@ describe('SearchMode', () => {
     expect(screen.getByTestId('dest-list')).toBeInTheDocument();
     act(() => { fireEvent.click(screen.getByTestId('dest-list-row-livingroom-tv')); });
     expect(screen.queryByTestId('dest-list')).toBeNull();
-    expect(screen.getByTestId('search-destination-chip')).toHaveTextContent('▶ Living Room TV');
+    expect(screen.getByTestId('search-destination-chip')).toHaveTextContent('Living Room TV');
     expect(document.activeElement).toBe(input);
     // Still searching: the pick never closes Search.
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
   });
 
-  it('Tab / Shift+Tab in the input cycle the chip and keep focus in the box', async () => {
+  it('Tab in the input is not captured; a tap on the control opens the list and changes nothing', async () => {
     const devices = [
       { id: 'office-tv', type: 'linux-pc', name: 'Office Screen', content_control: { provider: 'ws' } },
       { id: 'livingroom-tv', type: 'shield-tv', name: 'Living Room TV', content_control: { provider: 'fully-kiosk' } },
     ];
-    seedHabits().recordScreen('video', ['office-tv']);
     render(
       <FleetContext.Provider value={{ devices, loading: false, error: null, identity: { deviceId: 'browser:me' } }}>
         <Harness />
@@ -400,18 +399,12 @@ describe('SearchMode', () => {
     );
     const input = await screen.findByTestId('search-mode-input');
     const chip = () => screen.getByTestId('search-destination-chip');
-    // Unaimed, the chip already names the learned screen; Tab moves on from it.
-    expect(chip()).toHaveTextContent('▶ Office Screen');
-    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(false);
-    expect(chip()).toHaveTextContent('▶ Living Room TV');
-    expect(mediaLog.searchDestinationCycled).toHaveBeenCalledWith({ from: 'unaimed', to: 'livingroom-tv', via: 'tab' });
-    fireEvent.keyDown(input, { key: 'Tab' });
-    expect(chip()).toHaveTextContent('▶ This device');
-    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
-    expect(chip()).toHaveTextContent('▶ Living Room TV');
-    // A tap on the chip cycles too.
-    fireEvent.click(chip());
-    expect(chip()).toHaveTextContent('▶ This device');
+    expect(chip()).toHaveTextContent('This device');
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+    expect(chip()).toHaveTextContent('This device');
+    act(() => { fireEvent.click(chip()); });
+    expect(screen.getByTestId('dest-list')).toBeInTheDocument();
+    expect(chip()).toHaveTextContent('This device');
     expect(screen.getByTestId('search-mode')).toBeInTheDocument();
   });
 
@@ -578,7 +571,7 @@ describe('SearchMode', () => {
       await screen.findByTestId('result-play-all-plex:663508');
       fireEvent.click(screen.getByTestId('result-play-all-plex:663508'));
 
-      expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }));
+      expect(playContainerAsQueueMock).toHaveBeenCalledWith('plex:663508', expect.objectContaining({ id: 'plex:663508' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
 
@@ -612,7 +605,7 @@ describe('SearchMode', () => {
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
       fireEvent.click(await screen.findByTestId('result-action-playNext-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNext', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
 
@@ -627,7 +620,7 @@ describe('SearchMode', () => {
       fireEvent.click(await screen.findByTestId('result-action-more-plex:685088-more'));
       fireEvent.click(await screen.findByTestId('result-action-upNext-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playFirst', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playFirst', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
 
@@ -642,7 +635,7 @@ describe('SearchMode', () => {
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
       fireEvent.click(await screen.findByTestId('result-action-playNow-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(queuePlayNow).not.toHaveBeenCalled();
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
     });
@@ -658,7 +651,7 @@ describe('SearchMode', () => {
       fireEvent.click(screen.getByTestId('result-more-plex:685088'));
       fireEvent.click(await screen.findByTestId('result-action-add-plex:685088'));
 
-      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }));
+      expect(dispatchLeafVerbMock).toHaveBeenCalledWith('add', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), expect.objectContaining({ entry: expect.objectContaining({ point: 'search' }) }));
       expect(queueAdd).not.toHaveBeenCalled();
       expect(screen.getByTestId('search-mode')).toBeInTheDocument();
       expect(screen.getByTestId('search-mode-input')).toHaveValue('bluey');

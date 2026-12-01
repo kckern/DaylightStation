@@ -21,7 +21,7 @@ import { useDevice } from "../fleet/useDevice.js";
 import { useFleetContext } from "../fleet/useFleetContext.js";
 import { deviceName } from "../fleet/deviceDisplay.js";
 import { useNav } from "../shell/NavProvider.jsx";
-import { friendlyStepLabel, friendlyStepPhrase, deviceKind, notSentReason, heldForFileRepair } from "./castCopy.js";
+import { friendlyStepLabel, friendlyStepPhrase, deviceKind, notSentReason, heldForFileRepair, speakerRefusal } from "./castCopy.js";
 import { pickHandlePlay } from "../shell/screenHandleModel.js";
 import { rowPhase } from "./dispatchRowPhase.js";
 import mediaLog from "../logging/mediaLog.js";
@@ -30,6 +30,7 @@ import { rankScreens, SCREEN_TOP_N } from "../fleet/screenRanking.js";
 import { canPlayOn } from "../habits/playDestination.js";
 import { itemKind } from "../habits/mediaHabits.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
+import { isHubSpeaker, SPEAKER_DID_NOT_CONNECT } from "./speakerStart.js";
 import "./Cast.scss";
 
 // Confirmed playback lingers long enough to be seen, then clears.
@@ -196,6 +197,9 @@ function localCopy(d, phase, name) {
   };
 }
 
+/** Why a play to a playback-hub speaker was refused, in plain words, or null. */
+const hubRefusal = (d) => speakerRefusal(d);
+
 function farCopy(d, phase, name, kind) {
   const rawTitle = d.item?.title ?? d.title ?? null;
   const title = phase === 'confirmed' ? titleWithCount(rawTitle, d) : rawTitle;
@@ -213,6 +217,8 @@ function farCopy(d, phase, name, kind) {
       };
     }
     case 'sent':
+      // A playback-hub speaker took the play and may still be connecting (speakerStart.js).
+      if (isHubSpeaker(d.targetId ?? d.deviceId)) return { primary: `Starting on ${name}…`, secondary: title };
       return { primary: `Sent to ${name}`, secondary: title };
     case 'confirmed':
       if (isAdd && d.appliedAs === 'add') {
@@ -235,6 +241,7 @@ function farCopy(d, phase, name, kind) {
       return { primary: `▶ Playing on ${name}`, secondary: title };
     case 'unconfirmed':
       if (isAdd) return { primary: `The item may not have been added to ${name}`, secondary: title };
+      if (d.reason === SPEAKER_DID_NOT_CONNECT) return { primary: "Didn't connect", secondary: title ? `${title} · ${name}` : name };
       return {
         primary: `It may not have started on ${name}`,
         secondary: title ? `${title} · check it or try again` : 'Check it or try again',
@@ -242,9 +249,13 @@ function farCopy(d, phase, name, kind) {
     case 'not-sent':
       return {
         primary: `Not sent to ${name}`,
-        secondary: [title, notSentReason(d, kind)].filter(Boolean).join(' · '),
+        secondary: [title, hubRefusal(d) ?? notSentReason(d, kind)].filter(Boolean).join(' · '),
       };
     case 'failed': {
+      const refusal = hubRefusal(d);
+      if (refusal) {
+        return { primary: isAdd ? `Couldn't add ${title ?? 'it'} to ${name}` : `Couldn't play ${title ?? 'it'} on ${name}`, secondary: refusal };
+      }
       const phrase = friendlyStepPhrase(d.failedStep, kind);
       return {
         primary: isAdd ? `Couldn't add ${title ?? 'it'} to ${name}` : `Couldn't play ${title ?? 'it'} on ${name}`,

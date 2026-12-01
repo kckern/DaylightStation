@@ -109,7 +109,7 @@ export function deskPieces(count = 10) {
       total, silver: bronze, gold: kind === 1 ? 1 : 0,
       pieceSilver: kind === 1, polishReady: false, joins: 1,
       next: { passageId: list[kind === 2 ? Math.min(bronze, total - 1) : 0].id, skill: 'right', label: 'Find the right-hand notes', start: 0, end: 1 },
-      nextGoldPassageId: null,
+      nextPassageId: null,
       passages: list,
       polish: { gem: false, diamond: false },
     };

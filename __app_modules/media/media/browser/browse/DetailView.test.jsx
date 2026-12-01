@@ -39,6 +39,11 @@ vi.mock("../actions/ItemDestinationPicker.jsx", () => ({
 // Owner ruling 2026-11-26: everything past row 1 sits behind More ⋯.
 const openMore = () => { fireEvent.click(screen.getByTestId('detail-more')); return screen.getByTestId('detail-more-menu'); };
 const pickMore = (testId) => { openMore(); fireEvent.click(screen.getByTestId(testId)); };
+// The Play control's ▾: the destination list for this one play.
+const pickDestination = (rowId) => {
+  fireEvent.click(screen.getByTestId('detail-play-choose'));
+  fireEvent.click(screen.getByTestId(`detail-play-choose-list-row-${rowId}`));
+};
 
 import { DetailView } from "./DetailView.jsx";
 import { PhoneKeepsProvider } from "../cast/usePhoneKeeps.jsx";
@@ -71,7 +76,7 @@ describe('DetailView PLAY names the resume point (owner-approved 2026-11-27)', (
     render(<MantineProvider><DetailView contentId="plex:55854" /></MantineProvider>);
     await waitFor(() => expect(screen.getByTestId('detail-play-now')).toHaveTextContent('Resume here · 26:00'));
     pickMore('detail-from-start');
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:55854', expect.objectContaining({ id: 'plex:55854' }), { startAt: 0 });
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:55854', expect.objectContaining({ id: 'plex:55854' }), { entry: { point: 'details' }, startAt: 0 });
   });
   it('without a saved spot PLAY says Play and More has no From the start', () => {
     contentState.info = { title: 'Arrival', type: 'movie', duration: 6000 };
@@ -96,12 +101,16 @@ describe('DetailView parent chip (browse headers 2026-11-27)', () => {
     expect(navPush).toHaveBeenCalledWith('browse', { path: 'plex/196996', label: 'Mario Livio' });
     expect(mediaLog.parentOpened).toHaveBeenCalledWith({ from: 'plex:505134', to: 'plex:196996', surface: 'detail' });
   });
-  it('when ▶ itself asks where, there is no second "Play on…" beside it', () => {
+  it('when ▶ itself asks where, PLAY opens the destination list and plays nothing', async () => {
     localStorage.clear();
+    localStorage.setItem('media-app.cast-target', JSON.stringify({ targetIds: [], here: false }));
     contentState.info = { title: 'Arrival', type: 'movie', metadata: { type: 'movie' } };
     render(<MantineProvider><DetailView contentId="plex:55854" /></MantineProvider>);
     expect(screen.getByTestId('detail-play-now')).toHaveTextContent('Play on…');
-    expect(screen.queryByTestId('detail-play-on')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('detail-play-now')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('detail-play-now'));
+    expect(screen.getByTestId('detail-play-choose-list')).toBeInTheDocument();
+    expect(dispatchLeafVerb).not.toHaveBeenCalled();
   });
   it('a film has no parent chip', () => {
     contentState.info = { title: 'Arrival', type: 'movie', metadata: { type: 'movie' } };
@@ -169,7 +178,7 @@ describe('DetailView Play Now', () => {
     expect(screen.getByTestId('detail-progress')).toHaveTextContent(progress);
     expect(play).toBeEnabled();
     fireEvent.click(play);
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:55854', expect.any(Object), { startAt });
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:55854', expect.any(Object), { entry: { point: 'details' }, startAt });
   });
 
   it('lets the playback resolver start the item when both household reads fail', async () => {
@@ -179,7 +188,7 @@ describe('DetailView Play Now', () => {
     const play = screen.getByTestId('detail-play-now');
     await waitFor(() => expect(play).toBeEnabled());
     fireEvent.click(play);
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:685088', expect.any(Object));
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:685088', expect.any(Object), { entry: { point: 'details' } });
   });
 
   // A browser activates a focused button on Enter keydown unless that keydown
@@ -197,7 +206,7 @@ describe('DetailView Play Now', () => {
     expect(play).toHaveTextContent('Play here');
     // The second Enter is the focused button's own activation (a click).
     fireEvent.click(document.activeElement);
-    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:685088', expect.any(Object));
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:685088', expect.any(Object), { entry: { point: 'details' } });
   });
 
   it('a held Enter never plays: an auto-repeat Enter on PLAY is ignored, a first press is not', async () => {
@@ -227,34 +236,35 @@ describe('DetailView Play Now', () => {
   it('names where its one primary Play goes: here, when nothing is aimed or learned', () => {
     render(<MantineProvider><DetailView contentId="plex:685088" /></MantineProvider>);
     expect(screen.getByTestId('detail-play-now')).toHaveTextContent('Play here');
-    // Already here: no second "Play here".
+    // One Play control: no separate Play here or Play on… buttons.
     expect(screen.queryByTestId('detail-play-here')).toBeNull();
+    expect(screen.queryByTestId('detail-play-on')).toBeNull();
     expect(screen.getByTestId('detail-play-now')).toBeVisible();
     openMore();
     expect(screen.getByTestId('detail-play-next')).toHaveTextContent(/^Play Next$/);
     expect(screen.getByTestId('detail-up-next')).toHaveTextContent(/^Play First$/);
     expect(screen.getByTestId('detail-add')).toHaveTextContent(/^Add to Queue$/);
   });
-  it('plays on the screen this browser learned for films, and still offers Play here', () => {
+  it('plays on the screen this browser learned for films; its ▾ offers This device for this one play', () => {
     habitsStore().recordScreen('video', ['office-tv']);
     const fleet = { devices: [{ id: 'office-tv', name: 'Office Screen', type: 'linux-pc', content_control: { type: 'websocket' } }], identity: { deviceId: 'browser:me' } };
     render(<MantineProvider><FleetContext.Provider value={fleet}><DetailView contentId="plex:685088" /></FleetContext.Provider></MantineProvider>);
     expect(screen.getByTestId('detail-play-now')).toHaveTextContent('Play on Office Screen');
-    fireEvent.click(screen.getByTestId('detail-play-here'));
-    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), { targetIds: [] });
+    pickDestination('local');
+    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }), { entry: { point: 'details' }, targetIds: [] });
   });
   it('offers explicit Shuffle for a collection, under More', () => {
     contentState.info = { title: 'Album', type: 'album' };
     render(<MantineProvider><DetailView contentId="plex:album" /></MantineProvider>);
     openMore();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Shuffle' }));
-    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('shuffle', 'plex:album', expect.objectContaining({ type: 'album' }));
+    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('shuffle', 'plex:album', expect.objectContaining({ type: 'album' }), { entry: { point: 'details' } });
   });
   it('routes Next, First and Add through the displayed destination', () => {
     render(<MantineProvider><DetailView contentId="plex:685088" /></MantineProvider>);
     for (const [testId, verb] of [['detail-play-next', 'playNext'], ['detail-up-next', 'playFirst'], ['detail-add', 'add']]) {
       pickMore(testId);
-      expect(dispatchLeafVerb).toHaveBeenLastCalledWith(verb, 'plex:685088', expect.objectContaining({ title: 'Episode 3' }));
+      expect(dispatchLeafVerb).toHaveBeenLastCalledWith(verb, 'plex:685088', expect.objectContaining({ title: 'Episode 3' }), { entry: { point: 'details' } });
     }
   });
   it('shows a Back destination and uses the route pop seam', () => {
@@ -287,7 +297,7 @@ describe('DetailView Play Now', () => {
 
     expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({
       id: 'plex:685088', title: 'Episode 3', thumbnail: 'episode.jpg',
-    }));
+    }), { entry: { point: 'details' } });
     expect(queuePlayNow).not.toHaveBeenCalled();
   });
 });
@@ -395,13 +405,12 @@ describe('DetailView: already playing is shown; only PLAY spins (addendum 5, 6)'
     expect(dispatchLeafVerb).not.toHaveBeenCalled();
   });
 
-  it('an item on a screen, with nothing aimed: PLAY starts over there and Play here plays it on this device', async () => {
+  it('an item on a screen, with nothing aimed: PLAY starts over there and the ▾ plays it on this device', async () => {
     entries['office-tv'] = { snapshot: { state: 'playing', currentItem: { contentId: 'plex:266151', title: 'Hospital' } } };
     mount();
     expect(screen.getByTestId('detail-play-now')).toHaveTextContent('Start over on Office Screen');
-    // ▶ goes to a screen, so the row offers Play here (spec: row 1 is PLAY, Play here, Play on…).
-    fireEvent.click(screen.getByTestId('detail-play-here'));
-    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('playNow', 'plex:266151', expect.objectContaining({ id: 'plex:266151' }), { targetIds: [] });
+    pickDestination('local');
+    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('playNow', 'plex:266151', expect.objectContaining({ id: 'plex:266151' }), { entry: { point: 'details' }, targetIds: [] });
     expect(transport.restartCurrent).not.toHaveBeenCalled();
   });
 
@@ -418,7 +427,7 @@ describe('DetailView: already playing is shown; only PLAY spins (addendum 5, 6)'
     mount(outcomes);
     expect(screen.getByTestId('detail-play-now')).toHaveAttribute('data-busy', 'true');
     expect(screen.getByTestId('detail-play-now')).toBeDisabled();
-    expect(screen.getByTestId('detail-play-on')).not.toBeDisabled();
+    expect(screen.getByTestId('detail-play-choose')).not.toBeDisabled();
     expect(screen.getByTestId('detail-more')).not.toBeDisabled();
   });
 
@@ -434,7 +443,7 @@ describe('DetailView: already playing is shown; only PLAY spins (addendum 5, 6)'
 describe('DetailView: row 1 and More ⋯', () => {
   const officeFleet = { devices: [{ id: 'office-tv', name: 'Office Screen', type: 'linux-pc', content_control: { type: 'websocket' } }], identity: { deviceId: 'browser:me' } };
   const onOffice = (ui) => { habitsStore().recordScreen('video', ['office-tv']); habitsStore().recordScreen('audio', ['office-tv']); return <MantineProvider><FleetContext.Provider value={officeFleet}>{ui}</FleetContext.Provider></MantineProvider>; };
-  const rowOne = () => [...screen.getByTestId('detail-row-one').querySelectorAll('button')].map((b) => b.textContent.trim());
+  const rowOne = () => [...screen.getByTestId('detail-row-one').querySelectorAll('button')].map((b) => b.textContent.trim() || b.getAttribute('aria-label'));
   const menuGroups = () => {
     const groups = [[]];
     for (const el of screen.getByTestId('detail-more-menu').querySelectorAll('[role="menuitem"], .mantine-Menu-divider')) {
@@ -444,10 +453,10 @@ describe('DetailView: row 1 and More ⋯', () => {
     return groups;
   };
 
-  it('a film aimed at a screen: PLAY, Play here, Play on… and More — no queue caption', () => {
+  it('a film aimed at a screen: one Play control (its ▾) and More — no queue caption', () => {
     contentState.info = { title: 'Arrival', type: 'movie' };
     render(onOffice(<DetailView contentId="plex:55854" />));
-    expect(rowOne()).toEqual(['Play on Office Screen', 'Play here', 'Play on…', 'More']);
+    expect(rowOne()).toEqual(['Play on Office Screen', 'Choose where to play Arrival', 'More']);
     expect(screen.queryByTestId('detail-queue-where')).toBeNull();
     for (const id of ['detail-play-next', 'detail-up-next', 'detail-add', 'detail-show-briefly', 'detail-favourite', 'detail-watched']) {
       expect(screen.queryByTestId(id)).toBeNull();
@@ -467,14 +476,14 @@ describe('DetailView: row 1 and More ⋯', () => {
     ]);
     expect(mediaLog.detailMoreOpened).toHaveBeenCalledWith(expect.objectContaining({ contentId: 'plex:55854' }));
     fireEvent.click(screen.getByTestId('detail-add'));
-    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('add', 'plex:55854', expect.objectContaining({ title: 'Arrival' }));
+    expect(dispatchLeafVerb).toHaveBeenLastCalledWith('add', 'plex:55854', expect.objectContaining({ title: 'Arrival' }), { entry: { point: 'details' } });
     expect(mediaLog.detailMorePicked).toHaveBeenCalledWith({ contentId: 'plex:55854', verb: 'add' });
   });
 
   it('a track: no Quality; the queue still names its screen', () => {
     contentState.info = { title: 'Song', type: 'track' };
     render(onOffice(<DetailView contentId="plex:777" />));
-    expect(rowOne()).toEqual(['Play on Office Screen', 'Play here', 'Play on…', 'More']);
+    expect(rowOne()).toEqual(['Play on Office Screen', 'Choose where to play Song', 'More']);
     openMore();
     expect(menuGroups()).toEqual([
       ['Play Next on Office Screen', 'Play First on Office Screen', 'Add to Queue on Office Screen', 'Add on…'],
@@ -486,8 +495,7 @@ describe('DetailView: row 1 and More ⋯', () => {
   it('a show: Shuffle leads the queue, no watched marks', () => {
     contentState.info = { title: 'Bluey', type: 'show', childCount: 3 };
     render(<MantineProvider><DetailView contentId="plex:9" /></MantineProvider>);
-    // Played here: no second Play here.
-    expect(rowOne()).toEqual(['Play here', 'Play on…', 'More']);
+    expect(rowOne()).toEqual(['Play here', 'Choose where to play Bluey', 'More']);
     openMore();
     expect(menuGroups()).toEqual([
       ['Shuffle', 'Play Next', 'Play First', 'Add to Queue', 'Add on…'],
@@ -517,9 +525,9 @@ describe('DetailView: row 1 and More ⋯', () => {
       const more = screen.getByTestId('detail-more');
       expect(more.tagName).toBe('BUTTON');
       expect(more).not.toHaveAttribute('tabindex', '-1');
-      // Tab order: PLAY → Play here → Play on… → More.
+      // Tab order: PLAY → its ▾ → More.
       const tabbable = [...screen.getByTestId('detail-row-one').querySelectorAll('button')].filter((b) => b.tabIndex >= 0);
-      expect(tabbable.map((b) => b.dataset.testid)).toEqual(['detail-play-now', 'detail-play-here', 'detail-play-on', 'detail-more']);
+      expect(tabbable.map((b) => b.dataset.testid)).toEqual(['detail-play-now', 'detail-play-choose', 'detail-more']);
       more.focus();
       fireEvent.click(more);
       const menu = screen.getByTestId('detail-more-menu');
