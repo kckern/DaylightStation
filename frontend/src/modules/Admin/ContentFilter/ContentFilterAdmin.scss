@@ -111,10 +111,11 @@
 // its height (cqh) and the fix row and decision bar narrow by its width.
 .cf-review__side { --cf-head-min: 180px; display: grid; container-type: size; gap: var(--ds-space-sm); min-width: 0; min-height: 0; overflow: hidden;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(160px, 38%) 36px auto 20px minmax(96px, 1fr) 40px 48px 28px;
+  grid-template-rows: minmax(160px, auto) 36px auto 20px minmax(96px, 1fr) 40px 48px 28px;
   grid-template-areas: "video head" "transport transport" "lanes lanes" "caption caption" "strip strip" "fix fix" "decide decide" "status status"; }
-// 16:9 at the first row's height; a narrow column (1280 wide windows) keeps the head panel readable,
-// so there the picture is as wide as the column allows less the head's minimum.
+// 16:9 at 38 % of the column's height; a narrow column (1280 wide windows) keeps the head panel
+// readable, so there the picture is as wide as the column allows less the head's minimum. Row 1 is the
+// picture's height (the head is size-contained, so it stretches without growing the row).
 .cf-review__player { grid-area: video; align-self: start; aspect-ratio: 16 / 9; height: auto; min-height: 0;
   width: max(284px, min(calc(38cqh * 16 / 9), calc(100cqw - var(--cf-head-min) - var(--ds-space-sm))));
   background: var(--ds-background); border-radius: var(--admin-radius-md); overflow: hidden; position: relative; }
@@ -203,7 +204,7 @@
 // The head panel beside the picture carries the family colour; every row below has a fixed height
 // except the strip, so the page never scrolls and nothing moves.
 .cf-card-part--spread { display: contents; }
-.cf-card-part--spread > .cf-card-part__head { grid-area: head; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 12px;
+.cf-card-part--spread > .cf-card-part__head { grid-area: head; contain: size; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 12px;
   display: flex; flex-direction: column; gap: 8px;
   background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); border-left: 3px solid var(--ds-border); }
 .cf-card-part--spread > .cf-strip-caption { grid-area: caption; min-width: 0; }
@@ -218,6 +219,8 @@
 .cf-card-part__head .cf-card-part__identity { flex-wrap: wrap; row-gap: 8px; }
 .cf-card-part__head .cf-card-part__title { flex: 1 1 120px; }
 .cf-card-part__head .cf-card-part__facts { max-width: 100%; }
+.cf-card-part__head .cf-state { height: auto; min-height: 22px; padding: 3px 8px; white-space: normal; line-height: 16px; }
+.cf-card-part__head .cf-state__text { overflow: visible; text-overflow: clip; }
 .cf-card-part__head .cf-card-part__whytext { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .cf-card-part__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cf-card-part__fx { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--admin-radius-sm);
@@ -298,6 +301,11 @@
 .cf-decide .cf-card-part__btn[aria-pressed="true"] { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
 .cf-decide .cf-card-part__btn.is-tool:disabled, .cf-decide .cf-card-part__btn.is-tool[data-disabled] { background: transparent; }
 .cf-card-part__btn.is-on { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
+// With Undo showing the decision bar needs about 750 px with its key hints (measured at 1440, a 668 px
+// column, where Next was clipped), so below 780 px the hints go first (the titles keep the keys).
+@container (max-width: 780px) {
+  .cf-decide .cf-keybar__key { display: none; }
+}
 // A narrow card (1280 wide windows) keeps every button whole: the play buttons drop their key
 // labels (their tooltips still name the key) before anything is clipped.
 @container (max-width: 600px) {
@@ -305,8 +313,11 @@
   // The decision bar takes its own line, keys hidden (titles keep them), and tightens to fit whole.
   .cf-decide { flex: 1 1 100%; gap: 2px; }
   .cf-decide .cf-keybar__key { display: none; }
-  .cf-decide .cf-card-part__btn { padding: 0 6px; }
-  .cf-decide__divider { margin: 6px 4px; }
+  .cf-decide .cf-card-part__btn { padding: 0 5px; }
+  .cf-decide__divider { margin: 6px 1px; }
+  .cf-decide__where { padding: 0 2px; }
+  // With Undo showing the bar is at its widest: Undo keeps its word, not its arrow, so Next stays whole.
+  .cf-decide__undo .cf-card__btn > svg { display: none; }
 }
 .cf-card-part__panel { display: flex; flex-direction: column; gap: 8px; }
 /* A part being added by hand (PartDraft.jsx): a boxed panel over the part's rows, its fields on one line. */

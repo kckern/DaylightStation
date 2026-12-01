@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { FixRow } from './FixRow.jsx';
 import { effectOptions } from './EffectMenu.jsx';
@@ -60,5 +60,47 @@ describe('FixRow', () => {
     const buttons = screen.getAllByRole('button');
     expect(buttons.length).toBeGreaterThan(6);
     for (const b of buttons) if (b.className.includes('cf-fix__chip')) continue; else expect(b.disabled, b.textContent).toBe(true);
+  });
+
+  describe('collapses when the full row does not fit (measured overflow)', () => {
+    // A fake layout: the controls need `need` px and get `width` px; a fake ResizeObserver the test fires.
+    let width = 500; let need = 900; let fire = () => {};
+    const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    const isControls = (el) => el.classList?.contains('cf-fix__controls');
+    const install = () => {
+      Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return isControls(this) ? (({ 0: Math.max(width, need), 1: Math.max(width, 420), 2: Math.max(width, 380) })[this.closest('.cf-fix')?.getAttribute('data-step') ?? '0']) : 0; } });
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isControls(this) ? width : 0; } });
+      window.ResizeObserver = class { constructor(cb) { fire = () => act(() => cb([])); } observe() {} disconnect() {} };
+    };
+    afterEach(() => {
+      // jsdom keeps these on Element.prototype: put back what HTMLElement had (nothing, usually).
+      for (const [k, d] of [['scrollWidth', sw], ['clientWidth', cw]]) { if (d) Object.defineProperty(HTMLElement.prototype, k, d); else delete HTMLElement.prototype[k]; }
+      delete window.ResizeObserver; width = 500; need = 900;
+    });
+    it('a row that overflows collapses: one Effect menu, "Undo timing" and "Measured"', () => {
+      install(); show({ canUndoTiming: true, canReset: true });
+      expect(document.querySelector('.cf-fix').getAttribute('data-narrow')).toBe('true');
+      expect(screen.getByRole('button', { name: /^Effect/ })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Undo timing change' }).textContent).toBe('Undo timing');
+      expect(screen.getByRole('button', { name: 'Back to measured timing' }).textContent).toBe('Measured');
+    });
+    it('a row that fits stays full, whatever its width in px', () => {
+      install(); width = 700; need = 650; show({ canUndoTiming: true });
+      expect(document.querySelector('.cf-fix').getAttribute('data-narrow')).toBe('false');
+      expect(screen.getByRole('button', { name: 'Undo timing change' }).textContent).toBe('Undo timing change');
+    });
+    it('a collapsed row that still overflows shortens "Undo timing" to "Undo"', () => {
+      install(); width = 380; show({ canUndoTiming: true, canReset: true });
+      expect(document.querySelector('.cf-fix').getAttribute('data-step')).toBe('2');
+      expect(screen.getByRole('button', { name: 'Undo timing change' }).textContent).toBe('Undo');
+      expect(screen.getByRole('button', { name: 'Back to measured timing' }).textContent).toBe('Measured');
+    });
+    it('goes back to the full row once the column is wide enough for it', () => {
+      install(); show({ canUndoTiming: true });
+      expect(document.querySelector('.cf-fix').getAttribute('data-narrow')).toBe('true');
+      width = 1000; fire();
+      expect(document.querySelector('.cf-fix').getAttribute('data-narrow')).toBe('false');
+    });
   });
 });

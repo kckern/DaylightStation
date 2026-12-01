@@ -6,7 +6,7 @@
  * aborted, so a render never joins a live session or writes anything.
  *
  *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
- *     [--state default|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
+ *     [--state default|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
  *
  * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
  * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
@@ -40,6 +40,8 @@ const STATE_ACTIONS = {
   original: async ({ press }) => press('w'),
   refine: async ({ page }) => page.getByRole('tab', { name: /Refine/ }).click(),
   approve: async ({ page }) => page.getByRole('tab', { name: /Approve/ }).click(),
+  // A verdict given (F), so the decision bar carries Undo: the widest it gets.
+  verdict: async ({ press, page }) => { await press('f'); await page.waitForTimeout(1500); },
   'pending-mark': async ({ press, setPosition }) => { await setPosition(3600); await press('i'); await setPosition(3604); },
   'nudge-out': async ({ press, setPosition }) => { await setPosition(3508.2); await press('o'); await press('.'); }, // Out becomes the active handle, then moves 50 ms
   draft: async ({ press }) => press('/'),
@@ -174,6 +176,8 @@ try {
       ratio: side && picture ? Math.round((picture.h / side.h) * 1000) / 1000 : null,
       // The document can scroll for the Admin shell's own nav; the review page itself must end inside the viewport.
       pageScrolls: doc.scrollHeight > doc.clientHeight, reviewBottom: Math.round(document.querySelector('.cf-review-page')?.getBoundingClientRect().bottom ?? 0), viewport: window.innerHeight,
+      // Rows that must never clip: px their content needs beyond their box (0 = whole).
+      clipped: Object.fromEntries(['.cf-decide', '.cf-fix__controls', '.cf-transport'].map((q) => { const e = document.querySelector(q); return [q, e ? Math.max(0, e.scrollWidth - e.clientWidth) : null]; })),
       sideOverflows: (() => { const s = document.querySelector('.cf-review__side'); return s ? s.scrollHeight > s.clientHeight + 1 : null; })() };
   });
   process.stdout.write(`${JSON.stringify(measures)}\n`);

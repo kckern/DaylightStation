@@ -64,7 +64,7 @@ grid and a size container:
 
 | Row | Height | Areas |
 |-----|--------|-------|
-| 1 | `minmax(160px, 38%)` | `video` (the picture) and `head` (the part's head panel) |
+| 1 | `minmax(160px, auto)` | `video` (the picture) and `head` (the part's head panel; `contain: size`, so it stretches without growing the row) |
 | 2 | 36 px | `transport` (Filtered \| Original, Play / pause, Play part, + Part) |
 | 3 | auto | `lanes` (the Film and Near timeline lanes) |
 | 4 | 20 px | `caption` (`.cf-strip-caption`, empty for now) |
@@ -75,9 +75,10 @@ grid and a size container:
 
 Columns are `auto minmax(0, 1fr)`: the picture is 16:9 at `38cqh` tall, but never wider than the
 column less the head's minimum (`--cf-head-min`, 180 px), so on a narrow column the head panel stays
-readable and the picture is sized by width instead. Measured with the render harness: 1920x1080
-picture 619x348 (0.38 of the column), strip 288 px; 1440x900 picture 480x270 (0.37), strip 177 px;
-1280x800 picture 368x207 (0.32, width-bound), strip 118 px. A new part and the Approve panel are
+readable and the picture is sized by width instead; row 1 is the picture's height, so what it gives up
+goes to the strip. Measured with the render harness: 1920x1080 picture 619x348 (0.38 of the column),
+strip 288 px; 1440x900 picture 480x270 (0.37), strip 187 px; 1280x800 picture 368x207 (0.32,
+width-bound), strip 155 px. In the head the state chip wraps rather than cut its words. A new part and the Approve panel are
 boxed panels over rows 4 to 8, both columns. Arriving without a
 permalink selects the first part still to do on the opening tab (no URL change) and puts the film
 4 s before it, **paused** (`previewStore.jumpToCue(cue, { play: false })`). A paused film is the
@@ -191,10 +192,12 @@ nothing ever moves:
    word, key; the current one pressed; no "off", that is **Let it play**), then **Undo timing change**
    (the last autosaves of this part, back to what each replaced, or to the measured timing if the part
    had no hand fix) and **Back to measured timing** (drops the hand fix), each only when it applies.
-   Every control has a word and nothing is filled. The row is the column's full width; at 1000 px
-   or less (`NARROW_PX`, measured: the full row needs about 990 px) the effects collapse into one
-   **Effect** ▾ menu and the ways back read **Undo** and **Measured**. Under 600 px the key hints
-   go and the edges tighten (`@container`, on the review column).
+   Every control has a word and nothing is filled. The full row is drawn first; when it overflows
+   (`scrollWidth > clientWidth`, checked after each layout and on resize) it collapses before paint:
+   the effects become one **Effect** ▾ menu and the ways back read **Undo timing** and **Measured**;
+   if that still overflows, **Undo timing** becomes **Undo**. It widens again once the row is as wide
+   as the looser form needed. `NARROW_PX` (600) is only the fallback without a ResizeObserver. Under
+   600 px the key hints go and the edges tighten (`@container`, on the review column).
 5. **Actions**: the film's own controls are not on the card: they sit under the picture (see **Filtered | Original**
    below). The card's row is the **decision bar**
    (`DecisionBar.jsx`, `.cf-decide`, `role="toolbar"` "Decide"), left to right: **Undo** `U` (a
@@ -215,8 +218,9 @@ the play buttons) or **tool** (quiet: Undo, More, Previous, Next). No orange, no
 or check on any verb: a part that has a verdict is told so by the list and the status line, not by a
 lit button. Only gray buttons get a gray border.
 6. **Status** (28 px): the station's last message, the redo reasons (one line), notices and run
-   notes. On a column narrower than 600 px (a 1280 window) the decision bar drops its key labels
-   (their tooltips keep them) before anything is clipped.
+   notes. The decision bar drops its key labels at 780 px and under (with Undo showing it needs about
+   750 px with them; their tooltips keep the keys); under 600 px (a 1280 window) its buttons tighten and
+   Undo drops its arrow, so Next › stays whole.
 
 The **effect menu** (`EffectMenu.jsx`; a menu, not a cycle, so no effect is saved on the way): the
 effects that fit the part's channel with their keys (said `M` mute, `P` bleep, `K` skip, off (no key: menu only);

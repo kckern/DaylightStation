@@ -32,7 +32,7 @@ export function DecisionBar({ row, stage = 'review', verdict = null, locked = fa
   return (
     <div className="cf-decide" role="toolbar" aria-label="Decide">
       {canUndo ? (
-        <KeyButton k="U" role="tool" color="gray" icon={<IconArrowBackUp size={16} aria-hidden="true" />} title="Undo the last verdict (U)" disabled={busy} onClick={handlers.undo}>Undo</KeyButton>
+        <KeyButton k="U" role="tool" color="gray" className="cf-decide__undo" icon={<IconArrowBackUp size={16} aria-hidden="true" />} title="Undo the last verdict (U)" disabled={busy} onClick={handlers.undo}>Undo</KeyButton>
       ) : null}
       {verbs ? (
         <Menu position="top-start" withinPortal>
