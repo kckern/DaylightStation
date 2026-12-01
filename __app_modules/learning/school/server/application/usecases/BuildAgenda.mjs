@@ -31,6 +31,7 @@
  */
 import { ValidationError } from '#domains/core/errors/index.mjs';
 import { PlanProjection } from "../PlanProjection.mjs";
+import { NO_READ_STAGES } from "../readStages.mjs";
 import { mintToken } from "../../domain/sessions/tokens.mjs";
 import { mintAccessCode } from "../../domain/sessions/accessCode.mjs";
 import { agendaDocument, agendaEconomyLine, noticeDocument, reviewNoteLines } from "../../domain/documents/receipts.mjs";
@@ -107,7 +108,7 @@ export class BuildAgenda {
   #sessions; #tokens; #launchers; #timezone; #teacherNotes;
   #clock; #rng; #newSessionId; #ttlMs; #logger; #reviewQueue; #schoolCalcStudies; #schoolCalcMode;
   #selfService; #languageReelService; #previewOnly; #planProjection; #accessCodeMaxUses;
-  #economy; #economyTimeoutMs; #scheduler; #getMakeupWork;
+  #economy; #economyTimeoutMs; #scheduler; #getMakeupWork; #stages;
 
   /**
    * @param {object} deps
@@ -182,6 +183,8 @@ export class BuildAgenda {
     economy = null, economyTimeoutMs = DEFAULT_ECONOMY_TIMEOUT_MS, scheduler = null,
     getMakeupWork = null,
     logger = console,
+    // Read stage timer (instrumentation only): marks `agenda.build`.
+    stages = NO_READ_STAGES,
   } = {}) {
     if (!curriculum || !assignments || !sessions || !tokens) {
       throw new Error('BuildAgenda requires curriculum, assignments, sessions and tokens');
@@ -207,6 +210,7 @@ export class BuildAgenda {
     this.#schoolCalcStudies = schoolCalcStudies;
     this.#schoolCalcMode = schoolCalcMode;
     this.#languageReelService = languageReelService;
+    this.#stages = stages;
     this.#previewOnly = previewOnly === true;
     // One switch, read once: `selfService.enabled !== true` is today's agenda,
     // byte for byte — no code minted, no key on the record, no line on the paper.
@@ -246,7 +250,11 @@ export class BuildAgenda {
    *                     token: string, tokenClass: 'subject_next', label: string}>,
    *                     createdSessions: string[], document: object }>}
    */
-  async execute({ learnerId, learnerName = null, studyDay = null, economy = true } = {}) {
+  async execute(args = {}) {
+    return this.#stages.stage('agenda.build', () => this.#execute(args));
+  }
+
+  async #execute({ learnerId, learnerName = null, studyDay = null, economy = true } = {}) {
     if (typeof learnerId !== 'string' || !learnerId.trim()) {
       // No identity means no session and no records (§ guest path). The child
       // still gets paper — an explanation is the whole point of the slip.

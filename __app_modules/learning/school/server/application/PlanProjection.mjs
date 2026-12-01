@@ -63,6 +63,7 @@ import { pausedExceptionFor, withCurriculumExceptions } from "./curriculumExcept
 import { appendAssignedProgramEntries, projectProgramEntry } from "./assignedProgramPlan.mjs";
 import { studyDayForInstant } from "../domain/studyDay.mjs";
 import { withRemediationLineage } from "./remediationDepth.mjs";
+import { NO_READ_STAGES } from "./readStages.mjs";
 
 /**
  * Attestation gate-unlock (spec D2): an attested unit enters the planner's
@@ -105,7 +106,7 @@ function historyBefore(history, untilMs) {
 export class PlanProjection {
   #practiceAssessments;
   #curriculum; #assignments; #sessions; #attestations; #curriculumExceptions;
-  #launchers; #timezone; #clock; #logger; #planErrorEvent; #launcherFailedEvent;
+  #launchers; #timezone; #clock; #logger; #stages; #planErrorEvent; #launcherFailedEvent;
   #declaredEntryActions; #householdSchedule; #dayOffPolicy; #dayBypasses; #remediationMaxRounds;
   #remediationHoldAfterStudyDays; #logHolds;
   /** `${studyDay}|${sessionId}` of every stale hold already logged today. */
@@ -165,6 +166,7 @@ export class PlanProjection {
     dayBypasses = null, practiceAssessments = null,
     remediationMaxRounds = null, remediationHoldAfterStudyDays = null, logHolds = true,
     logger = console,
+    stages = NO_READ_STAGES,
   } = {}) {
     if (!curriculum || !assignments || !sessions) {
       throw new Error('PlanProjection requires curriculum, assignments and sessions');
@@ -188,6 +190,7 @@ export class PlanProjection {
     this.#remediationHoldAfterStudyDays = remediationHoldAfterStudyDays;
     this.#logHolds = logHolds;
     this.#logger = logger;
+    this.#stages = stages;
   }
 
   /**
@@ -339,12 +342,12 @@ export class PlanProjection {
     // BuildAgenda's read set, in BuildAgenda's shape: one parallel fan-out, and
     // `listWorks` tolerated as absent because a catalog adapter predating work
     // configs simply has none.
-    const [assignment, units, works, listedHistory] = await Promise.all([
+    const [assignment, units, works, listedHistory] = await this.#stages.stage('projection.reads', () => Promise.all([
       this.#assignments.get(learnerId),
       this.#curriculum.listUnits(),
       this.#curriculum.listWorks?.() ?? [],
       this.#sessions.listForLearner(learnerId),
-    ]);
+    ]));
     // The remediation cap counts rounds over these rows' `remediationOf`; a
     // row that left it out is read from events here rather than counted as an
     // original (see `remediationDepth.mjs`). A no-op for the YAML store.
@@ -387,13 +390,16 @@ export class PlanProjection {
       ? { ...s, outcome: { ...s.outcome, result: 'needs_remediation' }, practiceRewrittenPass: true } : s);
     const coursePolicies = Object.fromEntries((works ?? [])
       .map((work) => [work.work, work.progression]).filter(([, p]) => p));
-    const plan = planLearnerWork({
-      learnerId, assignment, units, sessions: effectiveHistory, now: nowIso,
-      timezone: this.#timezone, coursePolicies, remediationMaxRounds: this.#remediationMaxRounds,
-      remediationHoldAfterStudyDays: this.#remediationHoldAfterStudyDays,
-      householdSchedule: this.#householdSchedule(),
+    const plan = this.#stages.stage('projection.plan', () => {
+      const planned = planLearnerWork({
+        learnerId, assignment, units, sessions: effectiveHistory, now: nowIso,
+        timezone: this.#timezone, coursePolicies, remediationMaxRounds: this.#remediationMaxRounds,
+        remediationHoldAfterStudyDays: this.#remediationHoldAfterStudyDays,
+        householdSchedule: this.#householdSchedule(),
+      });
+      if (untilMs == null) this.#logStaleHolds(planned, learnerId, studyDayForInstant(at.getTime(), { timezone: this.#timezone }));
+      return planned;
     });
-    if (untilMs == null) this.#logStaleHolds(plan, learnerId, studyDayForInstant(at.getTime(), { timezone: this.#timezone }));
     for (const [unitId, assessment] of assessmentByUnit) {
       const entry = plan.entries.find((e) => e.unitId === unitId);
       const paused = pausedExceptionFor(activeExceptions, unitId);
@@ -427,7 +433,8 @@ export class PlanProjection {
       || !['completed', 'locked', 'dormant', 'upcoming'].includes(entry.status)) };
     const judgedDay = day ?? studyDayForInstant(at.getTime(), { timezone: this.#timezone });
     const liveDay = studyDayForInstant(this.#clock().getTime(), { timezone: this.#timezone });
-    const statuses = programStatuses ?? await collectProgramStatuses({
+    const statuses = programStatuses ?? await this.#stages.stage('projection.statuses', () => collectProgramStatuses({
+      stages: this.#stages,
       plan: agendaPlan, learnerId, launchers: this.#launchers, logger: this.#logger,
       logEvent: launcherFailedEvent,
       declaredEntryActions: this.#resolveDeclaredEntryActions(),
@@ -437,15 +444,15 @@ export class PlanProjection {
       // not leak into it. See `collectProgramStatuses`'s `futureDay`.
       futureDay: day == null && judgedDay > liveDay ? judgedDay : null,
       dayBypasses: this.#dayBypasses,
-    });
+    }));
 
     // RAW history, never the overlaid one — see the class header, subtlety 1.
-    const { sections: rawSections, dayOff } = planDailyAgenda({
+    const { sections: rawSections, dayOff } = this.#stages.stage('projection.sections', () => planDailyAgenda({
       plan: agendaPlan, sessions: rawHistory, programStatuses: statuses, now: nowIso,
       timezone: this.#timezone, logger: this.#logger,
       householdSchedule: this.#householdSchedule(),
       ...(this.#dayOffPolicy() ? { dayOffPolicy: this.#dayOffPolicy() } : {}),
-    });
+    }));
     const sections = rawSections.map((section) => (section.next?.program
       ? { ...section, next: projectProgramEntry(section.next, programStatusFor(statuses, section.next)) }
       : section));

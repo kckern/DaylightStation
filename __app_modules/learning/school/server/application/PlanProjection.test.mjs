@@ -409,3 +409,32 @@ describe('PlanProjection — a preview of a coming day', () => {
     expect(sections.find((s) => s.subject === 'writing').obligation.state).toBe('served');
   });
 });
+
+describe('PlanProjection — read stages', () => {
+  it('a projection marks reads, plan, statuses and sections, and each launcher status', async () => {
+    const names = [];
+    const stages = { run: (meta, fn) => fn(), stage: (name, fn) => { names.push(name); return fn(); } };
+    const launcher = {
+      id: 'piano', entryAction: null, surface: null, replayable: false,
+      async status() { return { doneToday: false, progressLabel: 'Not started', score: null, servedWork: [] }; },
+      async launch() {},
+    };
+    const { curriculum, sessions, clock } = build();
+    const assignments = new FakeAssignmentStore([{ learnerId: LEARNER, courses: ['math-fractions'] }]);
+    const projection = new PlanProjection({
+      curriculum, assignments, sessions, launchers: new Map([['piano', launcher]]),
+      clock: clock.now, logger: silentLogger, stages,
+    });
+    await projection.project({
+      learnerId: LEARNER,
+      // A launcher-backed entry, the way a program enrollment reaches the plan.
+      augmentPlan: (plan) => plan.entries.push({
+        unitId: 'piano:daily', title: 'Piano', subject: 'music', program: 'piano', programInstance: null,
+        status: 'available', cadence: 'daily', schedule: null, timingState: 'available',
+      }),
+    });
+    expect(new Set(names)).toEqual(new Set([
+      'projection.reads', 'projection.plan', 'projection.statuses', 'projection.sections', 'status.piano',
+    ]));
+  });
+});

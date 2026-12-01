@@ -7,6 +7,7 @@ import { entryActionIsReachable } from "../domain/reachability.mjs";
 import { weekWindowFor } from "../domain/measures/weeklyWindow.mjs";
 import { addDays } from "../domain/termVerdict.mjs";
 import { isoWeekday } from "../domain/schoolCalendar.mjs";
+import { NO_READ_STAGES } from "./readStages.mjs";
 
 /**
  * A weekly program's status for the day being judged, with the rest of its
@@ -183,6 +184,9 @@ export async function collectProgramStatuses({
   // bypass is on file for this learner, program and `studyDay`, a day the
   // launcher did not report done reads done — see `withDayBypass`.
   dayBypasses = null,
+  // Read stage timer: each `launcher.status` call (and its weekly / Saturday
+  // fold replays) is marked `status.<programId>`. Instrumentation only.
+  stages = NO_READ_STAGES,
   // A study-day key AFTER today (a dry-run preview of a coming day). Nothing
   // can have been done on it yet, so today's live answer must not leak into
   // it: a debrief finished this afternoon read as Saturday's "done" on a
@@ -208,8 +212,12 @@ export async function collectProgramStatuses({
   await Promise.all([...programs.values()].map(async ({ programId, programInstance, weekly, daily }) => {
     let status;
     try {
-      const launcher = launchers.get(programId);
-      if (!launcher) throw new Error(`no launcher registered for program "${programId}"`);
+      const registered = launchers.get(programId);
+      if (!registered) throw new Error(`no launcher registered for program "${programId}"`);
+      // Same launcher, its `status` timed; every other property reads through.
+      const launcher = stages === NO_READ_STAGES ? registered : Object.create(registered, {
+        status: { value: (args) => stages.stage(`status.${programId}`, () => registered.status(args)) },
+      });
       const entryAction = launcher.entryAction;
       const needsEntryAction = typeof entryAction === 'string' && entryAction.trim() !== '';
       // REACHABILITY IS ASKED BEFORE `status()`, NOT AFTER.

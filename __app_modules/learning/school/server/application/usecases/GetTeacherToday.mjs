@@ -13,6 +13,7 @@ import { projectReadingActivity, readingMinutes } from "../../domain/readingActi
 import { projectFitnessActivity } from "../../domain/fitnessActivity.mjs";
 import { curriculumPosterRef, schoolArtifactRef } from '#apps/common/resources/publicResourceRefs.mjs';
 import { dayReadKeys } from "../SchoolDayReadIndex.mjs";
+import { NO_READ_STAGES } from "../readStages.mjs";
 
 const DEFAULT_BOUNDARY_HOUR = 4;
 // A session has something reviewable only once it has been submitted; before
@@ -129,7 +130,7 @@ function remediationHoldItems(entries, { learnerId, statesById }) {
 export class GetTeacherToday {
   #learnerDirectory; #datastore; #sessions; #reviewQueue; #evidence; #curriculum; #bookLog;
   #fitnessSessions; #pianoDayActivity; #timezone; #boundaryHour; #clock; #logger; #planProjection; #dayCompletion;
-  #dayReadIndex;
+  #dayReadIndex; #stages;
 
   constructor({
     learnerDirectory, datastore, sessions, reviewQueue = null, evidenceRepository = null,
@@ -146,6 +147,8 @@ export class GetTeacherToday {
     // new evidence for that learner arrives. Null computes every read.
     dayReadIndex = null,
     clock = () => new Date(), logger = console,
+    // Read stage timer (instrumentation only).
+    stages = NO_READ_STAGES,
   } = {}) {
     if (!learnerDirectory) throw new Error('GetTeacherToday requires learnerDirectory');
     if (!datastore) throw new Error('GetTeacherToday requires datastore');
@@ -166,6 +169,7 @@ export class GetTeacherToday {
     this.#dayReadIndex = typeof dayReadIndex?.read === 'function' ? dayReadIndex : null;
     this.#clock = clock;
     this.#logger = logger;
+    this.#stages = stages;
   }
 
   /** The server's day verdict for one learner, or null when it is not wired or cannot be read. */
@@ -186,17 +190,19 @@ export class GetTeacherToday {
    * changes only with the learner's own evidence.
    */
   async #learnerCore(learner, { days, window, pending, unitsById, worksById, selectedStudyDay, studyDay, isV2 }) {
-    const indexRows = await this.#sessions.listForLearner(learner.id);
+    const { indexRows, eventsByRow } = await this.#stages.stage('teacher-day.sessions', async () => {
+      const rows = await this.#sessions.listForLearner(learner.id);
+      // Every session's events are requested at once and then handled in index
+      // order. One at a time, a learner's ~140 sessions were ~140 sequential
+      // filesystem round trips on every row build (2026-11-30).
+      return { indexRows: rows, eventsByRow: await Promise.all(rows.map((row) => this.#sessions.readEvents(row.sessionId))) };
+    });
     const attempts = uniqueAttempts(days.flatMap((day) => this.#datastore.readAttemptDay(learner.id, day) ?? [])
       .filter((attempt) => withinStudyWindow(attempt.processedAt ?? attempt.at, window)));
     const sessions = [];
     const processedToday = [];
     const reduced = [];
 
-    // Every session's events are requested at once and then handled in index
-    // order. One at a time, a learner's ~140 sessions were ~140 sequential
-    // filesystem round trips on every row build (2026-11-30).
-    const eventsByRow = await Promise.all(indexRows.map((row) => this.#sessions.readEvents(row.sessionId)));
     for (const [rowIndex, row] of indexRows.entries()) {
       const events = eventsByRow[rowIndex];
       if (!events.length) continue;
@@ -263,7 +269,7 @@ export class GetTeacherToday {
     let reflections = [];
     if (this.#evidence) {
       try {
-        const entries = await this.#evidence.listEvidence({ learnerIds: [learner.id] });
+        const entries = await this.#stages.stage('teacher-day.events', () => this.#evidence.listEvidence({ learnerIds: [learner.id] }));
         reflections = entries.filter((entry) => entry.kind === 'reflection' && withinStudyWindow(entry.occurredAt, window))
           .map((entry) => ({
             selfAssessment: entry.selfRegulation?.selfAssessment ?? null,
@@ -283,13 +289,13 @@ export class GetTeacherToday {
         // A named study day is read AS OF that day — evidence before its
         // window closes, idle days counted to its midpoint — so a past
         // board never shows a hold that only formed later.
-        const { plan } = await this.#planProjection.project({
+        const { plan } = await this.#stages.stage('teacher-day.holds', () => this.#planProjection.project({
           learnerId: learner.id, assignedPrograms: false, programStatuses: {},
           ...(studyDay ? {
             now: new Date((window.startAtMs + window.endAtMs) / 2).toISOString(),
             historyUntil: new Date(window.endAtMs).toISOString(),
           } : {}),
-        });
+        }));
         attention = remediationHoldItems(plan?.entries, {
           learnerId: learner.id, statesById: new Map(reduced.map((state) => [state.sessionId, state])),
         });
@@ -396,7 +402,7 @@ export class GetTeacherToday {
       if (isV2 && this.#bookLog) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          const items = await this.#bookLog.listForLearner(learner.id);
+          const items = await this.#stages.stage('teacher-day.activities', () => this.#bookLog.listForLearner(learner.id));
           readingActivity = {
             status: 'ok',
             // Minutes logged today — beside the projection's counts, for Home.
@@ -421,9 +427,9 @@ export class GetTeacherToday {
       if (isV2 && this.#pianoDayActivity) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          const piano = await this.#pianoDayActivity.forLearnerDay({
+          const piano = await this.#stages.stage('teacher-day.activities', () => this.#pianoDayActivity.forLearnerDay({
             learnerId: learner.id, studyDay: selectedStudyDay, fromMs: window.startAtMs, toMs: window.endAtMs,
-          });
+          }));
           pianoActivity = { status: 'ok', studyDay: selectedStudyDay, ...piano };
         } catch (error) {
           this.#logger.warn?.('school.teacher-day.piano-activity-failed', { learnerId: learner.id, error: error?.message });

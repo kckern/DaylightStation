@@ -222,6 +222,20 @@ query=_time:1h AND _msg:"http.response" AND data.deviceId:portal
 query=_time:24h AND _msg:~"status-board.(event-applied|reread-landed|reconcile-mismatch)"
 ```
 
+Cold-read stages: every uncached day read logs one `school.day-read.cold-stages`
+line (info at 100 ms or more in total, debug below) with `read`, `learnerId`,
+`key`, `totalMs`, `failed` and `stages`, a map of `{ms, n}` per stage. Stage names:
+`projection.reads`, `projection.plan`, `projection.statuses`, `projection.sections`,
+`status.<launcherId>` (each launcher status call, including weekly and Saturday
+fold replays), `curriculum.load` (only when the curriculum cache was cold),
+`teacher-day.sessions`, `teacher-day.events`, `teacher-day.holds`,
+`teacher-day.activities`, `agenda.build` and `agenda.render`. Stages can nest
+(`agenda.build` contains the projection stages), so do not add them up.
+
+```bash
+query=_time:1h AND _msg:"school.day-read.cold-stages" | sort by (data.totalMs desc) | limit 20
+```
+
 Fast successful requests can be folded into `http.response.aggregated` instead
 of a line each; absence of an `http.response` line is not absence of a request.
 

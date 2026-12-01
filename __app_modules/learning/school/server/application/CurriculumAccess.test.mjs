@@ -145,3 +145,22 @@ describe('CurriculumAccess — a program poster that belongs to one instance', (
     expect(asked).toEqual([['book-log', null]]);
   });
 });
+
+describe('CurriculumAccess — read stages', () => {
+  it('a load is marked curriculum.load; a cached read marks nothing', async () => {
+    const names = [];
+    const stages = { run: (meta, fn) => fn(), stage: (name, fn) => { names.push(name); return fn(); } };
+    const catalog = {
+      listUnits: async () => ({ items: [], errors: [] }),
+      listDocuments: async () => ({ items: [], errors: [] }),
+      listManifests: async () => ({ items: [], errors: [] }),
+    };
+    const curriculum = new CurriculumAccess({
+      catalog, stages, logger: { warn: () => {}, info: () => {}, error: () => {} },
+    });
+    await curriculum.listUnits();
+    expect(names).toEqual(['curriculum.load']);
+    await curriculum.listUnits();
+    expect(names).toEqual(['curriculum.load']);
+  });
+});

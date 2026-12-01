@@ -28,6 +28,7 @@ import { validateUnit, isPublishable } from "../domain/curriculum/unitValidation
 import { validateDocument } from "../domain/documents/documentValidation.mjs";
 import { validateManifest } from "../domain/curriculum/manifestValidation.mjs";
 import { validateWork } from "../domain/curriculum/workValidation.mjs";
+import { NO_READ_STAGES } from "./readStages.mjs";
 
 const DEFAULT_TTL_MS = 15_000;
 
@@ -40,7 +41,7 @@ const DEFAULT_TTL_MS = 15_000;
 const DRAFT_ID_SAMPLE_LIMIT = 10;
 
 export class CurriculumAccess {
-  #catalog; #bankIds; #programIds; #surfaceValidators; #activityValidators; #ttlMs; #clock; #logger;
+  #catalog; #bankIds; #programIds; #surfaceValidators; #activityValidators; #ttlMs; #clock; #logger; #stages;
   #snapshot = null;
   #loading = null;
   // The dropped-draft set last WARNED about (sorted, joined ids), so #load can
@@ -69,6 +70,7 @@ export class CurriculumAccess {
     catalog, bankIds = () => [], programIds = () => [], surfaceValidators = () => new Map(),
     activityValidators = () => new Map(),
     ttlMs = DEFAULT_TTL_MS, clock = () => Date.now(), logger = console,
+    stages = NO_READ_STAGES,
   } = {}) {
     if (!catalog) throw new Error('CurriculumAccess requires a catalog');
     this.#catalog = catalog;
@@ -79,6 +81,7 @@ export class CurriculumAccess {
     this.#ttlMs = ttlMs;
     this.#clock = clock;
     this.#logger = logger;
+    this.#stages = stages;
   }
 
   /** Drop the cache — for a parent who just edited a unit and wants it now. */
@@ -176,7 +179,7 @@ export class CurriculumAccess {
     if (this.#snapshot && this.#clock() - this.#snapshot.at < this.#ttlMs) return this.#snapshot;
     // Deduped: several use cases woken by one scan share a single catalog read.
     if (!this.#loading) {
-      this.#loading = this.#load()
+      this.#loading = Promise.resolve(this.#stages.stage('curriculum.load', () => this.#load()))
         .then((snapshot) => { this.#snapshot = snapshot; return snapshot; })
         .finally(() => { this.#loading = null; });
     }

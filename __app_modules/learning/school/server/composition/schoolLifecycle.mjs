@@ -882,7 +882,10 @@ export async function createSchoolLifecycle({
   // entropy above what the mixed-case 8 gave. Existing ids stay valid.
   const newSessionId = () => createSchoolSessionId();
   const bankReader = new SchoolServiceBankReader({ schoolService });
+  // One read stage timer for every cold School read (see readStages.mjs).
+  const readStages = createAsyncReadStageTimer({ logger });
   const curriculum = new CurriculumAccess({
+    stages: readStages,
     catalog: stores.catalog,
     // Read per call, never captured: banks warm asynchronously after boot, and
     // a set snapshotted at construction would be empty for the first minute.
@@ -979,6 +982,7 @@ export async function createSchoolLifecycle({
     getAssessment: (args) => practiceAssessments.forDeck(args),
   });
   const planProjection = new PlanProjection({
+    stages: readStages,
     curriculum, assignments: stores.assignments, sessions: stores.sessions,
     attestations, curriculumExceptions: curriculumExceptionStore,
     launchers, timezone, clock, logger,
@@ -1014,6 +1018,7 @@ export async function createSchoolLifecycle({
     sessions: stores.sessions, getMakeupWork, clock, logger,
   });
   const buildAgenda = new BuildAgenda({
+    stages: readStages,
     planProjection,
     attestations, teacherNotes,
     curriculum, assignments: stores.assignments, sessions: stores.sessions, tokens: stores.tokens,
@@ -1072,6 +1077,7 @@ export async function createSchoolLifecycle({
   // one for a preview to be accurate.
   const previewSessions = new PreviewSchoolSessionStore({ sessions: stores.sessions });
   const previewPlanProjection = new PlanProjection({
+    stages: readStages,
     curriculum, assignments: stores.assignments, sessions: previewSessions,
     attestations, curriculumExceptions: curriculumExceptionStore,
     launchers, timezone, clock, householdSchedule: liveCalendar.schedule, dayOffPolicy: liveCalendar.policy,
@@ -1086,6 +1092,7 @@ export async function createSchoolLifecycle({
     logger: logger.child ? logger.child({ preview: true }) : logger,
   });
   const previewAgenda = new BuildAgenda({
+    stages: readStages,
     planProjection: previewPlanProjection,
     attestations, teacherNotes,
     curriculum, assignments: stores.assignments, sessions: previewSessions,
@@ -1710,7 +1717,6 @@ export async function createSchoolLifecycle({
   // One verdict per study day since the term began, replayed honestly through
   // `getLearnerDayCompletion.execute({studyDay})` and cached as derived,
   // disposable rows. Unwired without academic periods: a grid needs a term.
-  const readStages = createAsyncReadStageTimer({ logger });
   let termVerdicts = null;
   let getLearnerTerm = null;
   let rebuildLearnerTerm = null;
@@ -1778,6 +1784,7 @@ export async function createSchoolLifecycle({
   const lifecycleAgendaResource = new SchoolLifecycleAgendaResource({
     buildAgenda, previewAgenda, pngRenderer: receiptPngRenderer, roster: schoolRoster,
     previewIndex: dayReadIndex,
+    stages: readStages,
     liveStudyDay: () => studyDayForInstant(clock().getTime(), { timezone }),
   });
   const lifecycleReadService = new SchoolLifecycleReadService({

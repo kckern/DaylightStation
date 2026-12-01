@@ -466,6 +466,7 @@ try {
         logger: rootLogger.child({ module: 'school-report-card' })
       });
       getTeacherToday = new GetTeacherToday({
+        stages: dependencies.schoolLifecycle.readStages,
         learnerDirectory: schoolLearnerDirectory,
         datastore: schoolDatastore,
         sessions: dependencies.schoolLifecycle.stores.sessions,
