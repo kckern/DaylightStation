@@ -81,6 +81,8 @@ export class GetPianoDesk {
       pieceSilver: projection.piece.pieceSilver, polishReady: projection.piece.polishReady, joins: projection.piece.joins,
       next: next ? { passageId: next.passageId, skill: next.skill, label: next.label, start: next.range.start, end: next.range.end } : null,
       nextPassageId: projection.piece.nextPassageId,
+      // The day the Gold lap's Gold steps open, on the day the piece got Silver (else null): the card says so.
+      goldOpensOn: projection.goldOpensOn ?? null,
       passages,
     };
   }

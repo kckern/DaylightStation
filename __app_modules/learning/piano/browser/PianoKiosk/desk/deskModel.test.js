@@ -123,6 +123,8 @@ describe('deskModel', () => {
     expect(nextSkill({ kind: 'piece', piece })).toBe('Settle into a beat');
     expect(nextSkill({ kind: 'piece', piece: { ...piece, next: { passageId: 'a' } } })).toBe('');
     expect(nextSkill({ kind: 'piece', piece: { ...piece, next: null } })).toBe('');
+    // On the day the piece got Silver its Gold steps wait for tomorrow, and the card says so.
+    expect(nextSkill({ kind: 'piece', piece: { ...piece, next: null, goldOpensOn: '2026-11-19' } })).toBe('Gold opens tomorrow');
     expect(nextSkill({ kind: 'piece', piece: { ...piece, gold: 3, polishReady: true } })).toBe('');
     expect(nextSkill({ kind: 'course', course: {} })).toBe('');
   });

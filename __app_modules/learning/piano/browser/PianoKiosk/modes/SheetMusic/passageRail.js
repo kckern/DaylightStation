@@ -2,6 +2,9 @@
 // the drill) and the passage board. Spec: ops:docs/superpowers/specs/2026-11-23-piano-learn-rail-path-design.md
 import { passageProgress } from '../../../../../../../shared/music/learnCoach.mjs';
 
+/** The words on the rail and the home strip on the day the piece got Silver, while its Gold steps wait for tomorrow. */
+export const GOLD_OPENS_TOMORROW = 'Gold opens tomorrow';
+
 /** The narrowest token a child can reliably tap, the size it has when there is room, and the link between two. */
 export const TOKEN_MIN_PX = 44;
 export const TOKEN_MAX_PX = 56;
@@ -111,8 +114,11 @@ export function railModel({ segments = [], projection, selectedId = null, polish
   const picked = selectedId != null ? unitById.get(selectedId) ?? null : null;
   const recommended = unitById.get(projection?.recommended?.passageId) ?? null;
   const next = recommended;
+  // On the day the piece got Silver the Gold lap's Gold steps wait for tomorrow (`projection.goldOpensOn`): with nothing
+  // else recommended the target RESTS on the first passage, and the caption says when Gold opens.
+  const resting = Boolean(projection?.goldOpensOn);
   const target = picked ? { unit: picked, kind: 'selected' } : recommended ? { unit: recommended, kind: 'next' }
-    : passages[0] ? { unit: passages[0], kind: 'again' } : null;
+    : passages[0] ? { unit: passages[0], kind: resting ? 'rest' : 'again' } : null;
 
   // The coach's lap (2026-11-23 night): no join is offered while a passage is still short of Bronze.
   const coachLap = projection?.lap ?? (!allBronze ? 'bronze' : !pieceSilver && joinTotals.total > 0 ? 'silver' : !allGold ? 'gold' : 'diamond');
@@ -170,7 +176,7 @@ export function railModel({ segments = [], projection, selectedId = null, polish
   // A step down (a join missed twice in one half) practises that half first: the caption names it, and its
   // token wears the ring of the unit being worked on.
   const stepUnit = stepDown ? unitById.get(stepDown) ?? null : null;
-  const caption = stepUnit && target && covers(target.unit, stepUnit) && target.unit.id !== stepUnit.id
+  const caption = target?.kind === 'rest' ? GOLD_OPENS_TOMORROW : stepUnit && target && covers(target.unit, stepUnit) && target.unit.id !== stepUnit.id
     ? `Play ${nameOf(stepUnit)} first` : captionFor(target);
   const targetId = target?.unit.id ?? null;
   // The token that holds the target: itself, or the fold around it.

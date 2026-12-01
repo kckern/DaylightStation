@@ -1,5 +1,6 @@
 // deskModel.js — pure view rules for the progress strip above the home menu.
 import { polishStone } from '../modes/SheetMusic/polishAwards.js';
+import { GOLD_OPENS_TOMORROW } from '../modes/SheetMusic/passageRail.js';
 
 export const passageBars = (passage) => (passage ? `Bars ${passage.start + 1}–${passage.end + 1}` : '');
 
@@ -135,9 +136,15 @@ export function nextStep(card) {
 
 /**
  * What to do in those bars: the coach's next skill ("Settle into a beat"), from
- * the desk's `piece.next`. Nothing while polishing: the card opens Polish, not that skill.
+ * the desk's `piece.next`, or "Gold opens tomorrow" on the day the piece got Silver (`piece.goldOpensOn`).
+ * Nothing while polishing: the card opens Polish, not that skill.
  */
-export const nextSkill = (card) => (card.kind === 'piece' && !piecePolishing(card.piece) ? String(card.piece?.next?.label ?? '').trim() : '');
+export const nextSkill = (card) => {
+  if (card.kind !== 'piece' || piecePolishing(card.piece)) return '';
+  const label = String(card.piece?.next?.label ?? '').trim();
+  // On the day the piece got Silver nothing is next until its Gold steps open: the same words as the Learn rail.
+  return label || (card.piece?.goldOpensOn ? GOLD_OPENS_TOMORROW : '');
+};
 
 /**
  * The card a swipe brings in: a swipe left shows the next card, right the one

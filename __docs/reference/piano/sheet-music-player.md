@@ -2562,6 +2562,13 @@ the recommendation waits: a child who picks a Gold step plays it and it records 
 an earlier day is unaffected. Rule: `projectCoach` (`goldHeld`) in `shared/music/learnCoach.mjs`; tests:
 `shared/music/learnCoach.consolidation.test.mjs`.
 
+**On the screen.** With `goldOpensOn` set and nothing else recommended, the rail's target is `kind: 'rest'` on the
+first passage, no token is drawn as next, and the caption reads **Gold opens tomorrow** (`railModel`,
+`GOLD_OPENS_TOMORROW` in `passageRail.js`). A unit the child picks is still the target, with its own caption. The
+home strip says the same words in its what-to-do line (`GetPianoDesk` sends `piece.goldOpensOn`; `nextSkill` in
+`desk/deskModel.js`). Opening a unit that day still starts its first unready step, a Gold step included: only the
+recommendation waits.
+
 ### Per-learner assist (`sheetmusic.learners`)
 
 For a child who is just starting and does not yet know where a printed note lives on the

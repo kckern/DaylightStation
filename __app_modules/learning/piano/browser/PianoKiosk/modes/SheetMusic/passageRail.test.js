@@ -107,6 +107,19 @@ describe('the path', () => {
     expect(railModel({ segments: projection.segments, projection: { ...projection, recommended: null }, selectedId: null }).target.kind).toBe('again');
   });
 
+  it('on the day the piece got Silver the target rests and the caption says Gold opens tomorrow', () => {
+    const plan = planOf(2);
+    const state = earn(plan, bronze(plan, null, ['m0-3', 'm4-7']), 'join:m0-3:m4-7', 'silver', 'j');
+    const rail = model(plan, state);
+    expect(rail.lap).toBe('gold');
+    expect(rail).toMatchObject({ caption: 'Gold opens tomorrow', target: { passageId: 'm0-3', kind: 'rest' }, nextId: null });
+    // A unit the child picks is still the target (its Gold steps can be chosen; only the recommendation waits).
+    expect(model(plan, state, 'm4-7')).toMatchObject({ caption: 'Play B again', target: { passageId: 'm4-7', kind: 'selected' } });
+    // The next day Gold is the target again.
+    const tomorrow = projectCoach({ plan, state, dayKey: '2026-11-19' });
+    expect(railModel({ segments: tomorrow.segments, projection: tomorrow }).target.kind).toBe('next');
+  });
+
   it('opens out for Gold once the piece is played through: silver links, A in time', () => {
     const plan = planOf(2);
     let state = bronze(plan, null, ['m0-3', 'm4-7']);
@@ -145,8 +158,9 @@ describe('the path', () => {
   it('has no joins for a one-passage piece, whose Bronze is the piece played through', () => {
     const plan = planOf(1); const state = earn(plan, null, 'm0-3', 'silver', 'a');
     const rail = model(plan, state);
-    // Piece Silver today: nothing is next until Gold opens tomorrow.
+    // Piece Silver today: nothing is next until Gold opens tomorrow, and the target rests on A.
     expect(path(rail)).toBe('A:silver>');
+    expect(rail).toMatchObject({ caption: 'Gold opens tomorrow', target: { kind: 'rest' } });
     expect(rail.cards).toHaveLength(1);
     // No Silver rung: the one passage's Bronze is the piece played through.
     expect(rail.ladder.levels.map((item) => `${item.level}:${item.state}`)).toEqual(['bronze:earned', 'gold:current', 'diamond:later']);

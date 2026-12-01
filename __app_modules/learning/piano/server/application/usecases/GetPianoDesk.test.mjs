@@ -339,3 +339,21 @@ test("the office picker's first piece is always the strip's card", () => {
   assert.deepEqual(desk.forPlayer('little').pieces.map((p) => p.scoreId), [MIDDLE_C, FUGUE]);
   assert.equal(desk.forPlayer('little').pieces[0].fresh, true);
 });
+
+test('on the day a piece got Silver the strip has no next step and says when Gold opens', async () => {
+  const { applyCoachEvent } = await import('#shared/music/learnCoach.mjs');
+  const plan = createCoachPlan({ scoreId: SCORE, fingerprint: 'c', segments: [{ id: 'm0-3', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+  const check = plan.tasks.find((t) => t.assist === 'none');
+  const clean = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1, placement: 1 },
+    diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, spans: {} };
+  const on = (dayKey) => ['c1', 'c2'].reduce((state, id) => applyCoachEvent(state, { id, type: 'outcome', task: check, result: clean }, { plan, now: `${dayKey}T12:00:00Z`, dayKey }), undefined);
+  const recordOn = (dayKey) => ({ fingerprint: { contentSha256: 'c' }, updatedAt: `${dayKey}T12:00:00Z`,
+    learnCoach: { ...on(dayKey), summary: { passages: [{ id: 'm0-3', start: 0, end: 3, parts: ['rh', 'lh'] }] } } });
+  const today = learnDesk(recordOn('2026-11-18'), () => null);
+  assert.equal(today.pieceSilver, true);
+  assert.equal(today.next, null);
+  assert.equal(today.goldOpensOn, '2026-11-19');
+  const earlier = learnDesk(recordOn('2026-11-17'), () => null);
+  assert.equal(earlier.goldOpensOn, null);
+  assert.equal(earlier.next.passageId, 'm0-3');
+});
