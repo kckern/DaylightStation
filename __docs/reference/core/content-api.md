@@ -246,14 +246,26 @@ Stream local content media.
 
 **`?stream=audio` (talks only):** the talk's sound alone, as `audio/mp4`. The mp4's
 first audio track is stream-copied (no re-encode) into an `.m4a`, so it shares the
-mp4's timeline (resume positions, text anchors and timings carry over). It is made
-once, on the first request, into
-`<mediaBasePath>/_derived/talk-audio/<series>/<conference>/<n>.m4a` (temp file then
-rename; concurrent first requests share one ffmpeg run) and made again when the mp4
-is newer. Served with ranges. Answers: `422 {error:'no_audio_rendition'}` for any
-other type, `400` for an id that is not plain `[A-Za-z0-9_-]` segments, `404` when the
-talk has no video, `503 {error:'rendition_failed'}` (with `Retry-After`) when ffmpeg
-fails. Logs `text.rendition.made {id, ms, bytes}` / `text.rendition.failed {id, ms, error}`.
+mp4's timeline (resume positions, text anchors and timings carry over). Because the
+codec is copied, the source audio must be one the mp4 muxer accepts (AAC in practice).
+
+- Made once, on the first request, into
+  `<mediaBasePath>/_derived/talk-audio/<series>/<conference>/<n>.m4a` (temp file, then
+  rename). Staleness is by mtime: an `.m4a` older than its mp4 is made again.
+- Requests for one talk that arrive while it is being answered share that answer (one
+  ffmpeg run). At most two ffmpeg runs at once across talks; others wait.
+- A failed build is remembered for that mp4 (by its mtime) for 10 minutes: until the
+  mp4 changes or the time passes, the talk answers 503 without running ffmpeg again.
+- Temp files left by a killed build (older than the 120 s ffmpeg timeout) are removed
+  the next time that talk is built.
+- Served with ranges, `ETag` and `Last-Modified` (a rebuilt file gets a new `ETag`).
+
+Answers: `422 {error:'no_audio_rendition'}` for any other type, `400
+{error:'invalid_talk_id'}` for an id that is not plain `[A-Za-z0-9_-]` segments, `404`
+when the talk has no video, `503 {error:'rendition_failed'}` (with `Retry-After: 30`)
+when it cannot be made. Logs `text.rendition.made {id, ms, bytes}` /
+`text.rendition.failed {id, ms, error}` per build, and `proxy.talk-audio.failed {type,
+path, code, error}` (warn) for every 503.
 Code: `__capabilities/content-catalog/server/adapters/text/TalkAudioRendition.mjs`.
 
 ---

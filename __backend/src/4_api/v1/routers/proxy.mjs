@@ -1,6 +1,6 @@
 import express from 'express';
 import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/index.mjs';
-import { createLocalFileResource, streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
+import { statLocalFileResource, streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
 import { sendPlaceholderSvg } from '#system/proxy/placeholders.mjs';
 import { splatPath } from '#api/utils/wildcard.mjs';
 import { parseStreamParams } from '#shared-contracts/media/playerFeatures.mjs';
@@ -326,16 +326,20 @@ export function createProxyRouter(config = {}) {
   // Read plays it). Only talks have one.
   async function sendLocalContentAudio(req, res, type, relativePath) {
     if (type !== 'talk') return res.status(422).json({ error: 'no_audio_rendition' });
-    let file;
+    let resource = null;
     try {
-      file = await proxyMediaService.getLocalContentAudio({ type, mediaRef: relativePath });
+      const file = await proxyMediaService.getLocalContentAudio({ type, mediaRef: relativePath });
+      if (file) resource = statLocalFileResource(file, { mimeType: 'audio/mp4' });
     } catch (error) {
-      if (error instanceof TypeError) return res.status(400).json({ error: 'invalid_talk_id' });
+      if (error?.code === 'INVALID_TALK_ID') return res.status(400).json({ error: 'invalid_talk_id' });
+      logger.warn?.('proxy.talk-audio.failed', {
+        type, path: relativePath, code: error?.code ?? null, error: error?.message || String(error),
+      });
       res.set('Retry-After', '30');
       return res.status(503).json({ error: 'rendition_failed' });
     }
-    if (!file) return res.status(404).json({ error: 'Media file not found', type, path: relativePath });
-    return streamMediaResourceWithRanges(req, res, createLocalFileResource(file, { mimeType: 'audio/mp4' }), {
+    if (!resource) return res.status(404).json({ error: 'Media file not found', type, path: relativePath });
+    return streamMediaResourceWithRanges(req, res, resource, {
       'Cache-Control': LONG_CACHE,
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',

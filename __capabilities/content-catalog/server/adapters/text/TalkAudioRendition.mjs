@@ -7,24 +7,55 @@
  *   cached  <mediaBasePath>/_derived/talk-audio/<localId>.m4a
  *
  * Made once, on the first request, into a temp name beside the final file and
- * renamed into place, so a reader never sees a partial file. Concurrent first
- * requests for one talk share one build. A cached file older than its mp4 is
- * made again. A failed build leaves no file behind and is retried by the next
- * request.
+ * renamed into place, so a reader never sees a partial file. Staleness is by
+ * mtime: a cached file older than its mp4 is made again.
  *
- * The talk id is user input: every segment must be [A-Za-z0-9_-]+, and both
- * paths are checked to stay inside their folders.
+ * - Requests for one talk that arrive while one is being answered share that
+ *   whole answer (the checks and the build), so one talk never runs ffmpeg twice.
+ * - At most `maxBuilds` (2) ffmpeg runs at once across talks; the rest wait.
+ * - A failed build leaves no file and is remembered for that mp4 (by its mtime)
+ *   for `retryAfterMs` (10 min): until the mp4 changes or the time passes, the
+ *   talk answers RenditionFailedRecentlyError without running ffmpeg again.
+ * - Temp files left by a killed process (older than the ffmpeg timeout) are
+ *   removed the next time that talk is built.
+ *
+ * The copy keeps the mp4's codec, so the audio must be one the mp4 muxer takes
+ * (AAC in practice); anything else fails and is remembered as above.
+ *
+ * The talk id is user input: every segment must be [A-Za-z0-9_-]+ (else
+ * InvalidTalkIdError), and both paths are checked to stay inside their folders.
  *
  * Layer: ADAPTER (reads the media tree, runs ffmpeg).
  */
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import {
-  ensureDirAsync, getFileStatsAsync, renameFileAsync, removeFileAsync,
+  ensureDirAsync, getFileStatsAsync, readDirectoryAsync, renameFileAsync, removeFileAsync,
 } from '#system/utils/FileIO.mjs';
 
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const FFMPEG_TIMEOUT_MS = 120_000;
+const RETRY_AFTER_MS = 10 * 60_000;
+const MAX_BUILDS = 2;
+
+/** A talk id that is not plain path segments (user input; answered 400). */
+export class InvalidTalkIdError extends TypeError {
+  constructor(message = 'talk id must be plain path segments') {
+    super(message);
+    this.name = 'InvalidTalkIdError';
+    this.code = 'INVALID_TALK_ID';
+  }
+}
+
+/** The last build of this talk failed and its mp4 has not changed since (answered 503). */
+export class RenditionFailedRecentlyError extends Error {
+  constructor(id, cause) {
+    super(`talk audio rendition failed recently: ${id}`);
+    this.name = 'RenditionFailedRecentlyError';
+    this.code = 'RENDITION_FAILED_RECENTLY';
+    this.cause = cause;
+  }
+}
 
 /** Run ffmpeg (from PATH, as FileAudioRendition does) with the given arguments. */
 export function defaultRun(args) {
@@ -51,73 +82,159 @@ export function renditionArgs(src, out) {
 function contained(root, relative) {
   const resolvedRoot = path.resolve(root);
   const full = path.resolve(resolvedRoot, relative);
-  if (!full.startsWith(resolvedRoot + path.sep)) throw new TypeError('talk id leaves its folder');
+  if (!full.startsWith(resolvedRoot + path.sep)) throw new InvalidTalkIdError('talk id leaves its folder');
   return full;
-}
-
-async function statOrNull(file) {
-  try {
-    return await getFileStatsAsync(file);
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
-    throw error;
-  }
 }
 
 export class TalkAudioRendition {
   #mediaBasePath;
   #run;
   #logger;
+  #stat;
+  #now;
+  #retryAfterMs;
+  #staleTmpMs;
+  #maxBuilds;
+  #running = 0;
+  #waiting = [];
   #inFlight = new Map();
+  #failed = new Map();
 
-  constructor({ mediaBasePath, run = defaultRun, logger = {} } = {}) {
+  /**
+   * @param {object} deps
+   * @param {string} deps.mediaBasePath
+   * @param {(args: string[]) => Promise<void>} [deps.run] - runs ffmpeg; the last arg is the output
+   * @param {object} [deps.logger]
+   * @param {number} [deps.maxBuilds=2] - ffmpeg runs at once across talks
+   * @param {number} [deps.retryAfterMs=600000] - how long a failure is remembered for an unchanged mp4
+   * @param {number} [deps.staleTmpMs=120000] - a temp file older than this is a leftover
+   * @param {() => number} [deps.now]
+   * @param {(file: string) => Promise<import('node:fs').Stats>} [deps.stat]
+   */
+  constructor({
+    mediaBasePath, run = defaultRun, logger = {}, maxBuilds = MAX_BUILDS,
+    retryAfterMs = RETRY_AFTER_MS, staleTmpMs = FFMPEG_TIMEOUT_MS,
+    now = Date.now, stat = getFileStatsAsync,
+  } = {}) {
     if (!mediaBasePath) throw new Error('TalkAudioRendition requires mediaBasePath');
     this.#mediaBasePath = mediaBasePath;
     this.#run = run;
     this.#logger = logger || {};
+    this.#maxBuilds = Math.max(1, maxBuilds);
+    this.#retryAfterMs = retryAfterMs;
+    this.#staleTmpMs = staleTmpMs;
+    this.#now = now;
+    this.#stat = stat;
   }
 
   /**
    * The cached .m4a for a talk, made first when missing or stale.
    * @param {string} localId - e.g. "ldsgc/ldsgc202510/12"
    * @returns {Promise<string|null>} absolute path, or null when the talk has no mp4
-   * @throws {TypeError} for an id that is not plain segments; Error when ffmpeg fails
+   * @throws {InvalidTalkIdError} for an id that is not plain segments
+   * @throws {RenditionFailedRecentlyError} when the last build failed and the mp4 is unchanged
+   * @throws {Error} when ffmpeg fails, or a stat other than ENOENT fails
    */
-  async pathFor(localId) {
-    const segments = typeof localId === 'string' ? localId.split('/') : [];
-    if (!segments.length || !segments.every(s => SEGMENT.test(s))) {
-      throw new TypeError('talk id must be plain path segments');
+  pathFor(localId) {
+    let relative, src, final;
+    try {
+      const segments = typeof localId === 'string' ? localId.split('/') : [];
+      if (!segments.length || !segments.every(s => SEGMENT.test(s))) throw new InvalidTalkIdError();
+      relative = segments.join('/');
+      src = contained(path.join(this.#mediaBasePath, 'video', 'readalong', 'talks'), `${relative}.mp4`);
+      final = contained(path.join(this.#mediaBasePath, '_derived', 'talk-audio'), `${relative}.m4a`);
+    } catch (error) {
+      return Promise.reject(error);
     }
-    const relative = segments.join('/');
-    const src = contained(path.join(this.#mediaBasePath, 'video', 'readalong', 'talks'), `${relative}.mp4`);
-    const final = contained(path.join(this.#mediaBasePath, '_derived', 'talk-audio'), `${relative}.m4a`);
+    // Shared before any await: a request arriving while another for this talk is
+    // being answered (checks included) gets the same answer, so no double build.
+    let answer = this.#inFlight.get(final);
+    if (!answer) {
+      answer = this.#answer(relative, src, final).finally(() => this.#inFlight.delete(final));
+      this.#inFlight.set(final, answer);
+    }
+    return answer;
+  }
 
-    const srcStat = await statOrNull(src);
+  async #statOrNull(file) {
+    try {
+      return await this.#stat(file);
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
+      throw error;
+    }
+  }
+
+  async #answer(id, src, final) {
+    const srcStat = await this.#statOrNull(src);
     if (!srcStat?.isFile()) return null;
-    const outStat = await statOrNull(final);
+    const outStat = await this.#statOrNull(final);
     if (outStat?.isFile() && outStat.mtimeMs >= srcStat.mtimeMs) return final;
 
-    let build = this.#inFlight.get(final);
-    if (!build) {
-      build = this.#build(relative, src, final).finally(() => this.#inFlight.delete(final));
-      this.#inFlight.set(final, build);
+    const failed = this.#failed.get(final);
+    if (failed) {
+      if (failed.srcMtimeMs === srcStat.mtimeMs && this.#now() - failed.at < this.#retryAfterMs) {
+        throw new RenditionFailedRecentlyError(id, failed.error);
+      }
+      this.#failed.delete(final);
     }
-    return build;
+
+    await this.#acquire();
+    try {
+      return await this.#build(id, src, final);
+    } catch (error) {
+      this.#failed.set(final, { srcMtimeMs: srcStat.mtimeMs, at: this.#now(), error });
+      throw error;
+    } finally {
+      this.#release();
+    }
+  }
+
+  #acquire() {
+    if (this.#running < this.#maxBuilds) {
+      this.#running += 1;
+      return Promise.resolve();
+    }
+    return new Promise(resolve => this.#waiting.push(resolve));
+  }
+
+  #release() {
+    const next = this.#waiting.shift();
+    if (next) next(); // the slot passes straight to the next waiter
+    else this.#running -= 1;
+  }
+
+  /** Remove `<final>.*.tmp` leftovers older than the ffmpeg timeout (a killed build). */
+  async #sweepLeftovers(final, ownTmp) {
+    const dir = path.dirname(final);
+    const prefix = `${path.basename(final)}.`;
+    let names;
+    try { names = await readDirectoryAsync(dir); } catch { return; }
+    for (const name of names) {
+      if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+      const file = path.join(dir, name);
+      if (file === ownTmp) continue;
+      try {
+        const st = await this.#stat(file);
+        if (this.#now() - st.mtimeMs > this.#staleTmpMs) await removeFileAsync(file, { force: true });
+      } catch { /* gone already, or unreadable: leave it */ }
+    }
   }
 
   async #build(id, src, final) {
-    const started = Date.now();
+    const started = this.#now();
     const tmp = `${final}.${process.pid}.tmp`;
     try {
       await ensureDirAsync(path.dirname(final));
+      await this.#sweepLeftovers(final, tmp);
       await this.#run(renditionArgs(src, tmp));
       await renameFileAsync(tmp, final);
-      const { size } = await getFileStatsAsync(final);
-      this.#logger.info?.('text.rendition.made', { id, ms: Date.now() - started, bytes: size });
+      const { size } = await this.#stat(final);
+      this.#logger.info?.('text.rendition.made', { id, ms: this.#now() - started, bytes: size });
       return final;
     } catch (error) {
       await removeFileAsync(tmp, { force: true }).catch(() => {});
-      this.#logger.warn?.('text.rendition.failed', { id, ms: Date.now() - started, error: error?.message || String(error) });
+      this.#logger.warn?.('text.rendition.failed', { id, ms: this.#now() - started, error: error?.message || String(error) });
       throw error;
     }
   }
