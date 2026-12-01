@@ -1195,6 +1195,23 @@
   &--done { align-items: center; text-align: center; justify-content: center; min-height: 60vh; }
   &__done-title { margin: 0; font-size: 2rem; font-weight: 800; }
   &__done-sub { margin: 0; color: var(--school-muted); }
+  // The result card (2026-11-30): one opaque block, three figures, one way on.
+  &__result {
+    display: flex; flex-direction: column; align-items: center; gap: 1.25rem;
+    width: min(720px, 100%); padding: 2rem 2.25rem 1.75rem; border-radius: 24px;
+    background: var(--school-surface); border: 2px solid var(--school-border);
+  }
+  &__figures {
+    display: flex; justify-content: center; gap: 1rem; width: 100%; margin: 0; padding: 0; list-style: none;
+    li {
+      flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
+      padding: 0.9rem 0.5rem; border-radius: 14px; background: var(--school-surface-2); border: 1px solid var(--school-border);
+    }
+    strong { font-size: 2.5rem; font-weight: 800; color: var(--school-fg); line-height: 1.1; }
+    span { font-size: 1rem; color: var(--school-muted); font-weight: 700; }
+  }
+  &__all-done { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--school-fg); }
+  .ds-touch.school-typing__go { min-width: 320px; min-height: 80px; font-size: 1.75rem; }
 }
 
 // --- print center: worksheet grid + quota + parent approvals ----------------

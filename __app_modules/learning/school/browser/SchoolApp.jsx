@@ -617,7 +617,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     if (target?.kind === 'program' && target.program === 'flashcards' && isCardLadderPolicy(target.policy)) {
       const learnerId = launchedLearnerId ?? target.learnerId ?? null;
       if (!target.deckId || !learnerId) return false;
-      setActive({ mountRequestId: mountRequest.id, mode: 'card_ladder', descriptor: { deckId: target.deckId, userId: learnerId, test: target.test === true, scenario: target.test === true ? target.scenario ?? null : null, entry: target.entry ?? null } });
+      setActive({ mountRequestId: mountRequest.id, mode: 'card_ladder', descriptor: { deckId: target.deckId, userId: learnerId, test: target.test === true, scenario: target.test === true ? target.scenario ?? null : null, entry: target.entry ?? null, unitId: target.unitId ?? null } });
       openSection('flashcards', mountRequest);
       return true;
     }
@@ -1375,7 +1375,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   surfaceId: surfaceId
 }} />}
         {section === 'print' && <SchoolActivityHost activityId="print" renderProps={{}} />}
-        {section === 'typing' && <SchoolActivityHost activityId="typing" renderProps={{}} />}
+        {section === 'typing' && <SchoolActivityHost activityId="typing" renderProps={{ learnerId: currentUser?.id ?? null, onExit: goHome }} />}
         {section === 'geography' && !active && <SchoolActivityHost activityId="geography" renderProps={{
   onLaunch: onLaunch
 }} />}

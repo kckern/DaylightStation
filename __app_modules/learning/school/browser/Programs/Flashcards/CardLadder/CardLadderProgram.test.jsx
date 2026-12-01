@@ -368,23 +368,27 @@ describe('CardLadderProgram', () => {
     expect(api.close).toHaveBeenCalledWith('s', { userId: 'test-learner', reason: 'leave' });
   });
 
-  it('the summary closes itself as goal when under the cap', async () => {
+  it('the result card\'s primary closes the sitting as goal when under the cap', async () => {
     const api = fakeApi();
     const onExit = vi.fn();
     api.open.mockResolvedValue({ ...openWith({ id: 'summary', type: 'summary', quizzed: 4, doneToday: true }), data: { ...openWith(null).data, item: { id: 'summary', type: 'summary', quizzed: 4, doneToday: true }, progress: { phase: 'summary', rechecksLeft: 0, round: null, activeMs: 300000, capMs: 900000 } } });
     renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} onExit={onExit} />);
     await screen.findByTestId('summary-card');
-    await waitFor(() => expect(onExit).toHaveBeenCalled(), { timeout: 5000 });
+    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
+    fireEvent.click(await screen.findByRole('button', { name: /back to my day/i }));
+    await waitFor(() => expect(onExit).toHaveBeenCalled());
     expect(api.close).toHaveBeenCalledWith('s', { userId: 'test-learner', reason: 'goal' });
   });
 
-  it('the summary closes itself as cap when the time cap was reached', async () => {
+  it('the result card\'s primary closes the sitting as cap when the time cap was reached', async () => {
     const api = fakeApi();
     const onExit = vi.fn();
     api.open.mockResolvedValue({ ...openWith(null), data: { ...openWith(null).data, item: { id: 'summary', type: 'summary', quizzed: 4, doneToday: true }, progress: { phase: 'summary', rechecksLeft: 0, round: null, activeMs: 900000, capMs: 900000 } } });
     renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} onExit={onExit} />);
     await screen.findByTestId('summary-card');
-    await waitFor(() => expect(onExit).toHaveBeenCalled(), { timeout: 5000 });
+    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
+    fireEvent.click(await screen.findByRole('button', { name: /back to my day/i }));
+    await waitFor(() => expect(onExit).toHaveBeenCalled());
     expect(api.close).toHaveBeenCalledWith('s', { userId: 'test-learner', reason: 'cap' });
     expect(api.close).toHaveBeenCalledTimes(1);
   });

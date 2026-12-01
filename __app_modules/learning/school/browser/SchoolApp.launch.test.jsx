@@ -1051,7 +1051,7 @@ describe('SchoolApp — card-ladder flashcards target', () => {
     expect(await mounted).toBe(true);
     expect(await screen.findByTestId('card-ladder-stub')).toBeInTheDocument();
     const props = cardLadderProps.mock.calls.at(-1)[0];
-    expect(props.descriptor).toEqual({ deckId: 'language/korean/week-01-classroom', userId: 'kid1', test: false, scenario: null, entry: null });
+    expect(props.descriptor).toEqual({ deckId: 'language/korean/week-01-classroom', userId: 'kid1', test: false, scenario: null, entry: null, unitId: null });
     expect(typeof props.onExit).toBe('function');
     expect(typeof props.resolveAssetUrl).toBe('function');
   });
@@ -1116,7 +1116,7 @@ describe('SchoolApp — the /test door', () => {
       // The reserved final segment is a flag, never an instance.
       expect(directLaunchMock).toHaveBeenCalledWith('test-learner', 'card-ladder', null);
       expect(cardLadderProps.mock.calls.at(-1)[0].descriptor).toEqual({
-        deckId: 'language/korean/week-01-classroom', userId: 'test-learner', test: true, scenario: 'round-end', entry: null,
+        deckId: 'language/korean/week-01-classroom', userId: 'test-learner', test: true, scenario: 'round-end', entry: null, unitId: null,
       });
     } finally {
       window.history.replaceState({}, '', oldUrl);

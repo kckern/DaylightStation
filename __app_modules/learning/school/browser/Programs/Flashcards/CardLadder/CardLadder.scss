@@ -253,6 +253,44 @@
 // so there is no question which one ends the day.
 .ds-touch.wl-summary__done { min-width: 320px; min-height: 80px; font-size: 1.75rem; }
 
+// The result the cheer settles into (2026-11-30). ONE opaque block, sized by
+// its content and centred: what counted, what climbed, the one way on. Rows
+// that have nothing to say are not drawn, so the block never holds an empty
+// cell. Budget at 1280x800: the header (~140px) leaves ~600px; the block with
+// a full cap row is ~440px. The climb row is ONE row of
+// fixed-width caps (MAX_CAPS cells), so it never leaves a ragged half row.
+.wl-dayresult__block {
+  display: flex; flex-direction: column; align-items: center; gap: 1.1rem;
+  width: min(860px, 100%); padding: 1.75rem 2.25rem 1.5rem;
+  background: var(--ds-surface); border: 3px solid var(--ds-success); border-radius: 24px;
+  .wl-controls--minor { opacity: 1; }
+}
+.wl-dayresult__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; width: 100%; }
+.wl-dayresult__counts {
+  display: inline-flex; align-items: center; gap: 0.5rem; margin: 0;
+  font-size: 2.25rem; font-weight: 800; color: var(--ds-success);
+}
+.wl-dayresult__counts-tick { display: inline-flex; font-size: 1.1em; }
+.wl-dayresult__time {
+  margin: 0; font-size: 1.25rem; color: var(--ds-text-mid); white-space: nowrap;
+  strong { font-size: 1.75rem; color: var(--ds-text-high); }
+}
+.wl-dayresult .wl-summary__tally { align-self: flex-start; font-size: 1.5rem; }
+.wl-dayresult__climb { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
+.wl-dayresult__label { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-low); }
+.wl-dayresult__caps { display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+// A key cap: the trail's tick under the card's face, one per rung climbed.
+.wl-dayresult__cap {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem;
+  flex: none; width: 6.25rem; height: 5.25rem; box-sizing: border-box; padding: 0.35rem 0.5rem;
+  background: var(--ds-background); border: 2px solid var(--ds-border); border-bottom-width: 5px; border-radius: 12px;
+}
+.wl-dayresult__term { font-size: 1.75rem; font-weight: 700; line-height: 1.1; color: var(--ds-text-high); }
+.wl-dayresult__ticks { display: inline-flex; align-items: center; gap: 0.1rem; font-size: 0.95rem; }
+.wl-dayresult__more-ticks { margin-left: 0.2rem; font-weight: 700; color: var(--ds-success); }
+.wl-dayresult__cap--more { justify-content: center; font-size: 1.25rem; font-weight: 700; color: var(--ds-text-mid); }
+.wl-dayresult__all-done { margin: 0; font-size: 1.375rem; font-weight: 700; color: var(--ds-success); }
+
 // --- Start screen: the launch card -----------------------------------------
 // Poster (2:3) left, copy right, centred in the stage. Sized from the stage's
 // own box (percentages of wl-main), never the viewport and never fixed px.
@@ -415,7 +453,6 @@
 .wl-start__action { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 .wl-start__dictation { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--ds-success); }
 // Day-done card: the drill is the big button above Done; "ready" is a line.
-.ds-touch.wl-summary__dictation-go { min-width: 320px; min-height: 80px; font-size: 1.75rem; }
 .wl-summary__dictation { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--ds-success); }
 // Header: one dot per word of the week in place of the round steps.
 .wl-trail--dictation { display: flex; gap: 0.5rem; align-items: center; list-style: none; margin: 0; padding: 0; }
