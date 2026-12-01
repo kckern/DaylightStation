@@ -15,12 +15,15 @@ export function scheduleAtStudyDayBoundary({
 }) {
   let cancelled = false;
   let timer = null;
+  let lastFiredAt = -Infinity;
 
   const next = () => {
     const now = clock();
     let day = addDays(studyDayForInstant(now, { timezone }), 1);
     let fireAt = studyDayWindowForDate(day, { timezone }).startAtMs + offsetMs;
-    if (fireAt <= now) {
+    // Never in the past, and never a boundary already fired (a timer that
+    // fires a millisecond early would otherwise select it again).
+    while (fireAt <= now || fireAt <= lastFiredAt) {
       day = addDays(day, 1);
       fireAt = studyDayWindowForDate(day, { timezone }).startAtMs + offsetMs;
     }
@@ -29,9 +32,10 @@ export function scheduleAtStudyDayBoundary({
 
   const arm = () => {
     if (cancelled) return;
-    const { day, delay } = next();
+    const { day, fireAt, delay } = next();
     timer = setTimer(async () => {
       timer = null;
+      lastFiredAt = fireAt;
       try {
         await run(day);
       } catch (err) {

@@ -65,4 +65,23 @@ describe('scheduleAtStudyDayBoundary', () => {
     await vi.advanceTimersByTimeAsync(48 * H);
     expect(run).not.toHaveBeenCalled();
   });
+
+  it('a timer that fires early does not fire the same boundary twice', async () => {
+    const t0 = Date.parse('2026-12-01T11:59:50Z');
+    const boundary = Date.parse('2026-12-01T12:00:00Z');
+    let now = t0;
+    const timers = [];
+    const run = vi.fn();
+    scheduleAtStudyDayBoundary({
+      timezone: TZ, run, clock: () => now,
+      setTimer: (fn, delay) => { timers.push({ fn, delay }); return {}; },
+      clearTimer() {},
+    });
+    expect(timers[0].delay).toBe(boundary - t0);
+    now = boundary - 1; // fires 1 ms early
+    await timers[0].fn();
+    expect(run.mock.calls).toEqual([['2026-12-01']]);
+    expect(timers).toHaveLength(2);
+    expect(timers[1].delay).toBe(Date.parse('2026-12-02T12:00:00Z') - now);
+  });
 });

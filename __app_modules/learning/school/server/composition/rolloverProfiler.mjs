@@ -10,7 +10,7 @@ const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'frida
  * nothing is ever deleted. Any failure is logged and resolves null.
  */
 export function createRolloverProfiler({
-  openSession, writeFile, mediaDir, logger, leadMs = 10_000, tailMs = 60_000, // eslint-disable-line no-unused-vars
+  openSession, writeFile, mediaDir, logger,
 }) {
   let session = null;
 
