@@ -366,8 +366,13 @@ configured_slots() {
 # `played` records whether the override ever actually reached mpv, which is
 # what separates a live override riding out a flap from a wake that never
 # landed at all.
+#
+# `lit_by_play` (6th arg, true|false, default false) records that this play
+# switched the speaker's light on, so the end of the session turns it off again.
 arm_slot() {
     local slot="$1" queue="$2" volume="$3" duration_min="$4" source="$5"
+    local lit_by_play="${6:-false}"
+    [[ "$lit_by_play" == "true" ]] || lit_by_play=false
     local dir armed_path payload ttl_sec
     dir=$(slot_dir "$slot")
     mkdir -p "$dir"
@@ -388,11 +393,12 @@ arm_slot() {
         --arg src "$source" \
         --arg t "$(date +%s)" \
         --arg ttl "$ttl_sec" \
+        --argjson lit "$lit_by_play" \
         '{queue:$queue, volume:($vol|tonumber? // null),
           duration_min:($dur|tonumber? // null), source:$src,
           armed_at: ($t|tonumber),
           expires_at: (($t|tonumber) + ($ttl|tonumber)),
-          played: false}')
+          played: false, lit_by_play: $lit}')
     atomic_write_json "$armed_path" "$payload"
 }
 
@@ -1599,6 +1605,9 @@ stop_playback() {
 # optional HA turn_off, ending the logical "play session" entirely.
 end_session() {
     local slot="$1" name="$2" mode="${3:-graceful}"
+    # Read before disarming: whether this session's play switched the light on.
+    local lit
+    lit=$(armed_field "$slot" lit_by_play)
     stop_playback "$slot" "$name" "$mode"
     disarm_slot "$slot"
 
@@ -1614,7 +1623,47 @@ end_session() {
             log "$name" "ha_turn_off_on_stop set, firing switch.turn_off $ha_eid"
             ha_call_service switch turn_off "$ha_eid" || true
         fi
+        # A cast that switched the light on puts it back off. A light that was
+        # already on when the cast came in is left alone. Skipped when
+        # ha_turn_off_on_stop has just turned it off.
+        if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
+            log "$name" "cast lit $ha_eid; firing switch.turn_off"
+            ha_call_service switch turn_off "$ha_eid" || true
+            logev "$name" cast.light_restored entity="$ha_eid"
+        fi
     fi
+}
+
+# Before a play on a public slot: make sure the speaker's light (its power) is
+# on, and say whether this play is what turned it on. Echoes true|false
+# (lit_by_play); human log lines go to stderr so the caller can capture it.
+#   light off            -> turn it on; true when the turn_on succeeded
+#   light unreadable     -> turn it on only when the speaker is not connected,
+#                           and never claim it (false): end of the cast leaves it
+#   light on             -> touch nothing
+# A play arriving while an earlier play's claim is still armed keeps the claim:
+# the light is on now because of that earlier play.
+#   args: slot ha_entity_id connected(true|false) [tag]
+cast_light_before_play() {
+    local slot="$1" ha_entity_id="$2" connected="$3" tag="${4:-$1}"
+    local light_before lit=false prior
+    prior=$(armed_field "$slot" lit_by_play)
+    light_before=$(ha_get_state "$ha_entity_id" 2>/dev/null) || light_before=""
+    if [[ "$light_before" == "off" ]]; then
+        log "cmd" "$tag: light $ha_entity_id is off; calling HA turn_on" >&2
+        if ha_call_service switch turn_on "$ha_entity_id" >&2; then
+            lit=true
+        else
+            log "cmd" "HA turn_on failed for $tag" >&2
+        fi
+    elif [[ -z "$light_before" && "$connected" != "true" ]]; then
+        log "cmd" "$tag: light $ha_entity_id unreadable and speaker disconnected; calling HA turn_on" >&2
+        ha_call_service switch turn_on "$ha_entity_id" >&2 || \
+            log "cmd" "HA turn_on failed for $tag" >&2
+    fi
+    [[ "$prior" == "true" ]] && lit=true
+    logev "$tag" cast.light before="${light_before:-unknown}" lit_by_play="$lit"
+    echo "$lit"
 }
 
 # Build playlist.m3u (central-cache paths) from a queue JSON, priming the first
@@ -3425,21 +3474,21 @@ handle_cmd() {
                 fi
                 log "cmd" "play target=$color slot=$slot queue=$content_id volume=$volume duration=$duration_min"
                 rm -f "$(slot_dir "$slot")/.released"
-                arm_slot "$slot" "$content_id" "$volume" "$duration_min" "api"
-                # If public + disconnected, wake via HA. Don't block on BT
-                # connect — the watchdog will spawn mpv when BT comes up.
-                if [[ "$cls" == "public" ]]; then
-                    local conn_state
+                # Public slot: its light powers the speaker. Turn it on when it
+                # is off and remember that this play did it (lit_by_play), so
+                # end_session turns it back off. Don't block on BT connect —
+                # the watchdog will spawn mpv when BT comes up.
+                local lit=false
+                if [[ "$cls" == "public" && -n "$ha_entity_id" ]]; then
+                    local conn_state=""
                     if device_path=$(device_path_for_mac "$mac" 2>/dev/null); then
                         conn_state=$(busctl --system get-property org.bluez "$device_path" \
                             org.bluez.Device1 Connected 2>/dev/null | awk '{print $NF}')
                     fi
-                    if [[ "$conn_state" != "true" && -n "$ha_entity_id" ]]; then
-                        log "cmd" "$color disconnected; calling HA turn_on $ha_entity_id"
-                        ha_call_service switch turn_on "$ha_entity_id" || \
-                            log "cmd" "HA turn_on failed for $color"
-                    fi
+                    [[ "$conn_state" == "true" ]] || conn_state=false
+                    lit=$(cast_light_before_play "$slot" "$ha_entity_id" "$conn_state" "$tag")
                 fi
+                arm_slot "$slot" "$content_id" "$volume" "$duration_min" "api" "$lit"
                 # If currently playing, send loadlist override via mpv IPC.
                 # No saved-state-restore in v1 — the new content replaces
                 # the old in place. Watchdog handles fresh start otherwise.
