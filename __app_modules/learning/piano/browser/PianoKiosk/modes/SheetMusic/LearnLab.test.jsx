@@ -205,6 +205,17 @@ describe('LearnLab', () => {
     expect(exercise.props).toMatchObject({ keyboardHintPolicy: 'never', incompleteAfterMs: 45000 });
   });
 
+  it('draws the played-note ghost by default on a free note step, not on the check, and not for a learner set to false', () => {
+    const { rerender } = render(<LearnLab {...base} coachingTask={{ tempoPercent: null, parts: ['rh'] }} />);
+    expect(exercise.props.wrongNoteGhosts).toBe(true);
+    rerender(<LearnLab {...base} coachingTask={{ assist: 'none', tempoPercent: null, parts: ['rh'] }} />);
+    expect(exercise.props.wrongNoteGhosts).toBe(false);
+    rerender(<LearnLab {...base} assist={{ wrongNoteGhosts: false }} coachingTask={{ tempoPercent: null, parts: ['rh'] }} />);
+    expect(exercise.props.wrongNoteGhosts).toBe(false);
+    rerender(<LearnLab {...base} rung={{ ...rung, mode: 'cued' }} coachingTask={{ tempoPercent: null, parts: ['rh'] }} />);
+    expect(exercise.props.wrongNoteGhosts).toBe(false);
+  });
+
   it('keeps ordinary coached practice hinted and without a stall', () => {
     render(<LearnLab {...base} coachingTask={{ tempoPercent: null, parts: ['rh'] }} />);
     expect(exercise.props.keyboardHintPolicy).toBe('after-wrong');

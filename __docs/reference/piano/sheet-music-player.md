@@ -2604,7 +2604,7 @@ sheetmusic:
       collection: files:docs/sheet-music/<folder>  # their track: the score grid opens on this tab
       piece: files:docs/sheet-music/<folder>/<file> # their piece: the home strip's card (home-desk.md)
       keyboardHints: always                         # always | after-wrong | never
-      wrongNoteGhosts: true
+      wrongNoteGhosts: false                        # default: on for free note steps
 ```
 
 Each entry is that one learner's; a key off the roster (or a catch-all like `*`) is refused.
@@ -2617,13 +2617,18 @@ children's tries out of their cards: see [Which piece](home-desk.md#which-piece)
   **`after-wrong`** (the default) lights it after a wrong note, pulsing beside the wrong key in red,
   nothing on the check; **`never`**
   keeps the keyboard off. The pitch-free rhythm step stays dark.
-- **`wrongNoteGhosts: true`** draws a wrong key on the staff as a see-through red copy of the
+- **`wrongNoteGhosts`** (the played-note ghost) draws a wrong key on the staff as a see-through red copy of the
   owed notehead at the pitch played (`Exercises/scoreWrongGhost.js`, painted by
   `ScorePassage`): moved by letter steps from the owed note, beside it when a second or a
   unison away, with its ledger lines and a hand-drawn sharp or flat. It sits beside the red
   owed note, so the page says both "you played this" and "this is the one to find". It is
   cleared by the next correct note. Drawn in judged (verdict-marked) takes too, from the live
-  wrong pitch.
+  wrong pitch. **On by default on free note steps** (Bronze and Silver practice, hands alone and
+  together, and Custom practice); **off** on the Silver check (`assist: 'none'`: it is the test), on
+  the rhythm step and on timed (cued) steps. `wrongNoteGhosts: false` turns it off for that learner;
+  `true` keeps it on every pitched step, the check and cued steps included (the rhythm step stays
+  dark). `resolveLearnerAssist` answers `true | false | null` (null: the step decides) and
+  `wrongNoteGhostsFor(assist, { mode, rhythm, check })` makes the call.
 - **`collection`** opens that tab of the score grid for the learner, over the remembered tab
   and again when they are picked.
 
