@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveExerciseRunAccess } from './authorization.js';
-import { keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
+import { huntKeyLabels, keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
 
 describe('ExerciseRun authorization', () => {
   it('allows guest practice but never downgrades a guest challenge into practice', () => {
@@ -155,5 +155,19 @@ describe('keyboard hint drawing', () => {
   it('never (the Silver check) lights no target and no correct key', () => {
     expect(keyboardHintSets({ ...base, policy: 'never', lastWrong: { midi: 50, eventId: 'e' }, held: [69] }))
       .toMatchObject({ target: [], correct: [], pulse: false });
+  });
+});
+
+describe('stuck help key labels', () => {
+  const notes = [{ midi: 60, finger: 1 }, { midi: 64 }];
+  it('names the lit keys, with the finger when the note carries one, only at the reveal rung', () => {
+    const labels = huntKeyLabels({ help: 'reveal', notes, target: [60, 64], accidental: 'sharp' });
+    expect([...labels]).toEqual([[60, { name: 'C', finger: 1 }], [64, { name: 'E', finger: null }]]);
+    expect(huntKeyLabels({ help: 'recue', notes, target: [60, 64] })).toBeNull();
+    expect(huntKeyLabels({ help: null, notes, target: [60, 64] })).toBeNull();
+  });
+  it('labels only keys that are lit: none when nothing is lit (the Silver check)', () => {
+    expect(huntKeyLabels({ help: 'reveal', notes, target: [] })).toBeNull();
+    expect([...huntKeyLabels({ help: 'reveal', notes, target: [64] }).keys()]).toEqual([64]);
   });
 });

@@ -58,8 +58,9 @@ vi.mock('../../PianoMidiContext.jsx', () => ({
 }));
 vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUser: 'learner4' }) }));
 vi.mock('../../../components/PianoKeyboard.jsx', () => ({
-  PianoKeyboard: ({ startNote, endNote, targetNotes, wrongNotes, dimTarget }) => <div data-testid="keyboard"
+  PianoKeyboard: ({ startNote, endNote, targetNotes, wrongNotes, dimTarget, keyLabels }) => <div data-testid="keyboard"
     data-range={`${startNote}-${endNote}`}
+    data-labels={[...(keyLabels ?? new Map())].map(([midi, label]) => `${midi}:${label.name}${label.finger ?? ''}`).join(',')}
     data-target={[...(targetNotes ?? new Map()).keys()].join(',')}
     data-wrong={[...(wrongNotes ?? new Set())].join(',')}
     data-dim={String(Boolean(dimTarget))} />,
@@ -386,6 +387,26 @@ describe('ExerciseRun — score material, handed down as props', () => {
 
     press(view, current, 65);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', ''));
+  });
+
+  it('names the lit key on the keyboard once the child is stuck on it, and not before', async () => {
+    const current = props({
+      intent: 'practice', practiceMode: 'free', requirement: null,
+      keyboardHintPolicy: 'after-wrong',
+    });
+    const view = render(<ExerciseRun {...current} />);
+    await screen.findByText('Play the first note to begin.');
+    press(view, current, 64);
+    await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
+    // Owed F4 (65). Five wrong keys: lit, unlabelled.
+    for (const midi of [61, 62, 63, 66, 67]) press(view, current, midi);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65'));
+    expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '');
+    // The sixth climbs to the reveal rung: the lit key says its letter (no fingering in this score).
+    press(view, current, 68);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '65:F'));
+    press(view, current, 65);
+    await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', ''));
   });
 
   it('keeps the legacy always-visible keyboard target as the default', async () => {

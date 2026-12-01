@@ -333,6 +333,23 @@ export function keyboardHintSets({ notes = [], policy = 'always', lastWrong = nu
   };
 }
 
+/**
+ * The stuck help's words on the keyboard: at the `reveal` rung (stuckLadder.js), each lit key
+ * shows its letter, spelled as `huntNames` spells it, and the finger when the event's note
+ * carries one (`finger`, as bank drills author it). Nothing is labelled unless it is lit.
+ */
+export function huntKeyLabels({ help, notes = [], target = [], accidental }) {
+  if (help !== 'reveal' || !target.length) return null;
+  const lit = new Set(target);
+  const labels = new Map();
+  for (const note of notes) {
+    if (!lit.has(note.midi) || labels.has(note.midi)) continue;
+    const finger = Number(note.finger ?? note.fingering);
+    labels.set(note.midi, { name: getNoteName(note.midi, accidental).replace(/-?\d+$/, ''), finger: finger >= 1 && finger <= 5 ? finger : null });
+  }
+  return labels.size ? labels : null;
+}
+
 /** The pitches of `event` the attempt has already credited in this onset. */
 function hitMidisOf(attempt, event) {
   if (!event || !attempt?.hits) return [];
@@ -2018,6 +2035,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const huntNames = huntHelp === 'reveal'
     ? (currentEvent?.notes ?? []).map((note) => getNoteName(note.midi, accidental).replace(/-?\d+$/, ''))
     : [];
+  const huntLabels = huntKeyLabels({ help: huntHelp, notes: currentEvent?.notes ?? [], target: keyboardHint.target, accidental });
   const huntSentence = huntNames.length
     ? `Look for ${huntNames.length > 1 ? `${huntNames.slice(0, -1).join(', ')} and ${huntNames.at(-1)}` : huntNames[0]} — the key that is lit up.`
     : null;
@@ -2457,6 +2475,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
           <PianoKeyboard
             activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={keyboardHint.dim}
             correctNotes={demo.active ? null : correctNotes}
+            keyLabels={demo.active || countingDown ? null : huntLabels}
             pulseTarget={!demo.active && keyboardHint.pulse}
             {...resolveBoardRange(keyboardConfig)}
           />
