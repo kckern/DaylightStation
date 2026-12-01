@@ -383,6 +383,43 @@ export class PlexClient {
 
     return { results, collectionTags };
   }
+
+  /**
+   * Search seasons by title. `/hubs/search` has no season hub, so a season
+   * named "Ancient Philosophy" (Peterson Academy) never came back from it;
+   * `/search?type=3` does match season titles.
+   * @param {string} query
+   * @param {Object} [options]
+   * @param {number} [options.limit]
+   * @returns {Promise<Array>} Season results in the same shape as hubSearch results
+   */
+  async searchSeasons(query, options = {}) {
+    const { limit = 10 } = options;
+    const response = await this.request(
+      `/search?query=${encodeURIComponent(query)}&type=3&limit=${limit}`
+    );
+    return (response.MediaContainer?.Metadata || [])
+      .filter(item => item.type === 'season')
+      .map(item => ({
+        ratingKey: item.ratingKey,
+        id: item.ratingKey,
+        title: item.title,
+        parent: item.parentTitle || null, // The show
+        grandparent: null,
+        original: null,
+        year: item.year,
+        type: 'season',
+        guid: item.guid,
+        thumb: item.thumb || null,
+        parentThumb: item.parentThumb || null,
+        grandparentThumb: null,
+        composite: null,
+        leafCount: item.leafCount || null,
+        childCount: item.childCount || null,
+        librarySectionTitle: item.librarySectionTitle || null,
+        librarySectionID: item.librarySectionID || null
+      }));
+  }
 }
 
 export default PlexClient;

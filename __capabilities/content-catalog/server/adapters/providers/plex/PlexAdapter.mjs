@@ -2736,15 +2736,21 @@ export class PlexAdapter {
       const libraryIds = rawLibraryId ? String(rawLibraryId).split(',').map(s => s.trim()) : [undefined];
 
       // Execute hub search + playlist search in parallel
-      const [allResults, playlists] = await Promise.all([
+      const [allResults, playlists, seasons] = await Promise.all([
         Promise.all(
           libraryIds.map(libId =>
             this.client.hubSearch(query.text, { limit: query.take || 50, libraryId: libId })
           )
         ),
         this._searchPlaylists(query.text),
+        // The hub has no season hub; a season title ("Ancient Philosophy") is
+        // only findable through the typed search. Never fail the search on it.
+        Promise.resolve(this.client.searchSeasons?.(query.text, { limit: query.take || 50 }))
+          .catch(() => []),
       ]);
       let items = allResults.flatMap(r => r.results || []);
+      const knownKeys = new Set(items.map(i => String(i.ratingKey)));
+      items = [...(seasons || []).filter(s => !knownKeys.has(String(s.ratingKey))), ...items];
 
       // Plex hub search leaks results from other libraries even with sectionId.
       // Post-filter to only include items from the requested libraries.
@@ -2783,7 +2789,7 @@ export class PlexAdapter {
         // NOTE: `episode` surfaces episodes for EVERY tier-1 caller (admin content
         // search, Media search, etc.), not just Media — an exact-title episode was
         // previously unfindable because it was filtered out here (RC1, 2026-07-16).
-        const TIER1_DEFAULT_TYPES = ['show', 'movie', 'artist', 'album', 'collection', 'track', 'episode'];
+        const TIER1_DEFAULT_TYPES = ['show', 'season', 'movie', 'artist', 'album', 'collection', 'track', 'episode'];
         const topLevelTypes = Array.isArray(query.tier1AllowedTypes) && query.tier1AllowedTypes.length > 0
           ? query.tier1AllowedTypes
           : TIER1_DEFAULT_TYPES;
@@ -2894,7 +2900,11 @@ export class PlexAdapter {
       id: `plex:${item.ratingKey}`,
       source: 'plex',
       localId: String(item.ratingKey),
-      title: item.title || `[${item.type || 'Untitled'}]`,
+      // A season's own title ("Ancient Philosophy") says nothing about which
+      // show it belongs to, so lead with the show.
+      title: item.type === 'season' && item.parent
+        ? `${item.parent}: ${item.title}`
+        : (item.title || `[${item.type || 'Untitled'}]`),
       itemType: isContainer ? 'container' : 'leaf',
       childCount: item.leafCount || item.childCount || 0,
       thumbnail,
