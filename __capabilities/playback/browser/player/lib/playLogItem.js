@@ -1,25 +1,38 @@
 // What a play/log report says about the item playing: its source and its title.
 //
 // The server looks the item up by the report's `type` (RecordPlaybackProgress
-// resolves the content source from it), and that lookup supplies the play
-// ledger's kind, parent and grandparent. A Plex play response carries no
-// top-level `type` (the Plex PlayableItem sets none; `metadata.type` holds
-// 'track'), so a renderer that asks `media.type === 'track'` reports every Plex
-// song as `files` and the server finds nothing.
+// resolves the content source from it, an exact source name first, then a
+// prefix alias), and that lookup supplies the play ledger's kind, parent and
+// grandparent, and the progress namespace. So the type is the item id's own
+// source. It is never read from `type` / `metadata.type`: a Plex play response
+// has no top-level `type`, and a Libby audiobook part says `track` in its metadata.
 
-const PLEX_ID = /^plex:/;
+const SOURCE_PREFIX = /^([a-z][a-z0-9-]*):/i;
 
-/** True when the item is a Plex item, by any of the ways a play response names it. */
-export function isPlexMedia(media) {
-  if (!media || typeof media !== 'object') return false;
-  if (media.type === 'track' || media.metadata?.type === 'track') return true;
-  if (media.plex != null) return true;
-  return [media.id, media.assetId, media.contentId].some((id) => typeof id === 'string' && PLEX_ID.test(id));
+// Audiobookshelf stays `files` until the browser streams the whole book. The
+// browser plays only the book's first audio file (AudiobookshelfAdapter
+// #toPlayableItem), so its percent is of that file, while a report typed `abs`
+// is synced to Audiobookshelf, which marks a book finished at 90%
+// (ProgressSyncService). Reporting `abs` could mark a multi-file book finished
+// after its first file.
+const REPORTED_AS_FILES = new Set(['abs']);
+
+/** The source named by the item's own id (`plex:1` -> 'plex'), or null when it has none. */
+export function idSource(media) {
+  if (!media || typeof media !== 'object') return null;
+  for (const id of [media.assetId, media.id, media.contentId]) {
+    const match = typeof id === 'string' ? id.match(SOURCE_PREFIX) : null;
+    if (match) return match[1].toLowerCase();
+  }
+  // A Plex play response also names its rating key as `plex` (a legacy field).
+  return media.plex != null ? 'plex' : null;
 }
 
-/** The play/log `type` for an audio item: 'plex' for a Plex item, else 'files'. */
+/** The play/log `type` for an audio item: the id's own source, else 'files'. */
 export function audioPlayLogType(media) {
-  return isPlexMedia(media) ? 'plex' : 'files';
+  const source = idSource(media);
+  if (!source || REPORTED_AS_FILES.has(source)) return 'files';
+  return source;
 }
 
 /**

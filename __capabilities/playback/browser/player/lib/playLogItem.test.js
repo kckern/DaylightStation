@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { audioPlayLogType, isPlexMedia, playLogTitle } from './playLogItem.js';
+import { audioPlayLogType, playLogTitle } from './playLogItem.js';
 
-describe('audioPlayLogType', () => {
-  it('is plex for a Plex play response with no top-level type', () => {
-    expect(audioPlayLogType({ id: 'plex:9001', metadata: { type: 'track' } })).toBe('plex');
-    expect(audioPlayLogType({ assetId: 'plex:9001' })).toBe('plex');
+describe('audioPlayLogType: the item id\'s own source', () => {
+  it('plex for a Plex item (a play response has no top-level type)', () => {
+    expect(audioPlayLogType({ id: 'plex:9001', assetId: 'plex:9001', metadata: { type: 'track' } })).toBe('plex');
     expect(audioPlayLogType({ plex: '9001' })).toBe('plex');
-    expect(audioPlayLogType({ type: 'track' })).toBe('plex');
   });
-  it('is files for anything else', () => {
+  it('libby for a Libby part, though its metadata says track', () => {
+    expect(audioPlayLogType({ id: 'libby:loan/c1/t1/part/p1', metadata: { type: 'track' } })).toBe('libby');
+  });
+  it('files for an Audiobookshelf book (the browser plays only its first audio file)', () => {
+    expect(audioPlayLogType({ id: 'abs:book-1', assetId: 'abs:book-1' })).toBe('files');
+  });
+  it('the prefix of a local file, and files for an id with none', () => {
     expect(audioPlayLogType({ id: 'files:audio/a.mp3' })).toBe('files');
+    expect(audioPlayLogType({ mediaUrl: '/a.mp3', id: 'a.mp3' })).toBe('files');
+    expect(audioPlayLogType({ type: 'track' })).toBe('files');
     expect(audioPlayLogType(null)).toBe('files');
-    expect(isPlexMedia({ contentId: 'immich:abc' })).toBe(false);
   });
 });
 

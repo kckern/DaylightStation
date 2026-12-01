@@ -542,16 +542,26 @@ whichever context opened it.
 
 **The item's source.** The row's `kind`, `parentId` and `grandparentId` come
 from the server's own lookup of the item, which is keyed by the report's
-`type` (an exact source name wins over the id's prefix). So `type` must name
-the item's real source. A Plex play response has no top-level `type` (only
-`metadata.type`), so the shared AudioPlayer decides by the item's id
-(`player/lib/playLogItem.js`: `plex:` ids, a `plex` field or a track type
-report `plex`, else `files`). Until 2026-12-01 it read the missing field and
-reported every Plex song from a browser as `files`; the files source knows no
-`plex:` id, so those rows have `kind: null`, no parents, and the client-built
-title `Song (Artist - undefined)` (a track's album is `metadata.album`, not
-`parentTitle`). `playLogTitle` now builds the client title from the parts
-that exist. Readers must not guess a kind from those titles.
+`type` (an exact source name first, then a prefix alias). So `type` must name
+the item's real source. The shared AudioPlayer takes it from the item's own
+id (`player/lib/playLogItem.js`): the id's prefix (`plex:`, `libby:`,
+`files:` ...), a legacy `plex` field, or `files` for an id with none. It never
+reads `type` or `metadata.type`: a Plex play response has no top-level `type`,
+and a Libby audiobook part says `track` in its metadata. Until 2026-12-01 it
+read the missing `type` and reported every Plex song from a browser as
+`files`; the files source knows no `plex:` id, so those rows have
+`kind: null`, no parents, and the client-built title `Song (Artist -
+undefined)` (a track's album is `metadata.album`, not `parentTitle`).
+`playLogTitle` now builds the client title from the parts that exist. Readers
+must not guess a kind from those titles. With the right type, browser Plex
+audio progress is stored in the library's namespace (`plex/<library>`, was
+`files`), so long Plex audio (resumable at 20 minutes or more) resumes from
+browser progress, and completion follows the library's `watch_completion`.
+Nothing is synced to Plex by this (progress sync is Audiobookshelf only; Plex
+already had the session reports). Known limit: Audiobookshelf items
+(`abs:`) still report `files`, because the browser plays only a book's first
+audio file while Audiobookshelf sync marks a book finished at 90%, so
+reporting `abs` could mark a multi-file book finished after its first file.
 
 **One reporting Player per screen.** The recorder keeps one session per
 screen and opens a row whenever the reported item changes. Two Players on one
