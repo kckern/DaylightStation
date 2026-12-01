@@ -42,7 +42,7 @@ export function createContentRegistry(config, deps = {}) {
 
   registerArtCanvasSources({ registry, config, httpClient, app });
 
-  registerTextCatalogSources(registry, config, mediaProgressMemory);
+  registerTextCatalogSources(registry, config, mediaProgressMemory, deps.logger ?? null);
 
   // Register AppRegistryAdapter for native app content IDs (app:webcam, app:gratitude, etc.)
   // App definitions mirror the frontend registry (label + param only, no component imports).

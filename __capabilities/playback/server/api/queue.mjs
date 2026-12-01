@@ -147,6 +147,12 @@ export function createQueueRouter(config) {
     return res.json({ items: await contentAccessService.audioLibraries(), default: 'music' });
   }));
 
+  // The Read along section (spec 8.1): text collections with their counts.
+  router.get('/catalog/text-collections', asyncHandler(async (req, res) => {
+    if (req.query.profile !== 'audio-only') return res.status(400).json({ error: 'Unknown playback profile' });
+    return res.json({ items: await contentAccessService.textCollections() });
+  }));
+
   router.get('/catalog/audio-lists', asyncHandler(async (req, res) => {
     const { source, profile } = req.query;
     const skip = Number(req.query.skip ?? 0);

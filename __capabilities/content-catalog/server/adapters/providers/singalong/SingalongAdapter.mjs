@@ -378,9 +378,23 @@ export class SingalongAdapter {
   }
 
   /**
+   * A collection's songs for browsing (the text: source, spec 8.2): id, number and
+   * title from the search index, in number order. No song is built.
+   * @param {string} collection - e.g. "hymn"
+   * @returns {Promise<Array<{id: string, number: number, title: string}>>}
+   */
+  async songEntries(collection) {
+    const index = await this._searchIndex();
+    return index.entries
+      .filter(entry => entry.collection === collection)
+      .map(entry => ({ id: `singalong:${collection}/${Number(entry.number)}`, number: Number(entry.number), title: entry.title }))
+      .sort((a, b) => a.number - b.number);
+  }
+
+  /**
    * The search index (see SEARCH_INDEX_TTL_MS). One build at a time, shared by
    * every caller; a stale index is served while its replacement builds.
-   * @returns {Promise<{entries: Array<{collection: string, number: string, titleLower: string}>, items: Map}>}
+   * @returns {Promise<{entries: Array<{collection: string, number: string, title: string, titleLower: string}>, items: Map}>}
    * @private
    */
   _searchIndex() {
@@ -419,7 +433,7 @@ export class SingalongAdapter {
       ));
       songs.forEach(({ number }, i) => {
         const title = metadata[i]?.title || `${coll} ${number}`;
-        entries.push({ collection: coll, number, titleLower: String(title).toLowerCase() });
+        entries.push({ collection: coll, number, title: String(title), titleLower: String(title).toLowerCase() });
       });
     }
     return { entries, items: new Map() };

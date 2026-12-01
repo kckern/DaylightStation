@@ -1,0 +1,510 @@
+// __capabilities/content-catalog/server/adapters/providers/text/TextCollectionAdapter.mjs
+import { generateReference } from 'scripture-guide';
+import { isNonTalkTitle } from '../../../domain/text/textIds.mjs';
+import { conferenceLabel, CONFERENCE_SERIES_TITLES } from '../../../domain/text/conferenceNames.mjs';
+
+/** How long a built level is served before it is built again (stale answers while it rebuilds). */
+const LEVEL_TTL_MS = 10 * 60 * 1000;
+
+/** Volumes in canon order, and their titles when the scripture manifest names none. */
+const VOLUMES = ['ot', 'nt', 'bom', 'dc', 'pgp'];
+const VOLUME_TITLES = {
+  ot: 'Old Testament', nt: 'New Testament', bom: 'Book of Mormon',
+  dc: 'Doctrine and Covenants', pgp: 'Pearl of Great Price',
+};
+
+const ROOT_TITLES = { scripture: 'Scripture', hymn: 'Hymns', poem: 'Poems' };
+
+/** A path segment that can name a folder: no traversal, no separators. */
+const SAFE_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/i;
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const minutes = (sec) => `${Math.max(1, Math.round(sec / 60))} min`;
+const lineOf = (...parts) => parts.filter(Boolean).join(' · ');
+
+/**
+ * A book's title from its first verse ("Alma 1:1" → "Alma"), or from its slug when the
+ * reference library has no proper name for it (it answers "solomon_s_song 1:1").
+ */
+function bookTitle(verseId, slug) {
+  let ref = null;
+  try { ref = generateReference(Number(verseId)); } catch { ref = null; }
+  const name = ref ? ref.replace(/\s+\d+:\d+(-\d+)?$/, '') : '';
+  return name && !name.includes('_') ? name : titleCase(slug);
+}
+
+/** A chapter's title: "Alma 32" (a one-chapter book is "Enos 1", as its item is titled). */
+function chapterTitle(ch, book) {
+  return ch.chapter != null ? `${book} ${ch.chapter}` : book;
+}
+
+/**
+ * One chapter per first verse id. A text version can hold a chapter twice under two
+ * book names (the KJV's Song of Solomon is filed as both `song-of-solomon` and
+ * `solomon_s_song`); the plain slug (letters, digits, hyphens) is kept.
+ */
+function onePerVerseId(chapters) {
+  const plain = (slug) => /^[a-z0-9-]+$/.test(slug);
+  const byVerse = new Map();
+  for (const ch of chapters) {
+    const kept = byVerse.get(ch.verseId);
+    if (!kept || (!plain(kept.book) && plain(ch.book))) byVerse.set(ch.verseId, ch);
+  }
+  return chapters.filter(ch => byVerse.get(ch.verseId) === ch);
+}
+
+/** Words kept lower case inside a title made from a slug. */
+const MINOR_WORDS = new Set(['of', 'and', 'the', 'to', 'in']);
+
+function titleCase(name) {
+  return String(name).split(/[-_ ]+/).filter(Boolean)
+    .map((w, i) => (i > 0 && MINOR_WORDS.has(w) ? w : w[0].toUpperCase() + w.slice(1)))
+    .join(' ');
+}
+
+function container(id, title, line2, kind) {
+  return { id, title, line2, kind, playable: false, browsable: true };
+}
+
+/**
+ * `<vol>/<verseId>` for a scripture progress key in any of its forms
+ * (`readalong:scripture/<vol>/<ver>/<id>`, legacy `plex:<vol>/<ver>/<id>`,
+ * `narrated:scripture/<vol>/<ver>/<id>`), or null.
+ */
+function scriptureKey(contentId) {
+  const m = /^(?:readalong:scripture\/|narrated:scripture\/|plex:)([a-z]+)\/[^/]+\/(\d+)$/.exec(String(contentId ?? ''));
+  return m && VOLUMES.includes(m[1]) ? `${m[1]}/${Number(m[2])}` : null;
+}
+
+/** 0..1 heard from a progress record (`percent`, else playhead over duration). */
+function heardFraction(state) {
+  if (!state) return 0;
+  let fraction = state.percent == null ? NaN : Number(state.percent) / 100;
+  if (!Number.isFinite(fraction) && state.duration > 0) fraction = Number(state.playhead) / state.duration;
+  return Number.isFinite(fraction) ? fraction : 0;
+}
+
+const roundFraction = (fraction) => Math.min(1, Math.round(fraction * 1000) / 1000);
+
+/** An item with metadata.listId set, the original left untouched (same prototype, so isPlayable stays). */
+function withListId(item, listId) {
+  const copy = Object.assign(Object.create(Object.getPrototypeOf(item)), item);
+  copy.metadata = { ...(item.metadata || {}), listId };
+  return copy;
+}
+
+/**
+ * The `text:` content source (plan P12, spec 8.2): the phone's Read along library.
+ *
+ * | id | kind | rows |
+ * |---|---|---|
+ * | `text:scripture` | collection | the volumes in canon order, "66 books" |
+ * | `text:scripture/<vol>` | collection | its books in canonical order, "22 chapters" |
+ * | `text:scripture/<vol>/<book>` | book | chapters in the volume's default text version |
+ * | `text:talk/<series>` | collection | conferences newest first, "33 talks" |
+ * | `text:talk/<series>/<conf>` | series | talks in file-number order, "<speaker> · <m> min" |
+ * | `text:hymn` | collection | hymns by number (they play alone) |
+ * | `text:poem` | collection | poem collections, "<n> poems" |
+ * | `text:poem/<coll>` | series | poems, "<author> · <m> min" |
+ *
+ * Rows come from the readalong adapter (scripture chapter index, talks, poems) and the
+ * singalong adapter (hymns), looked up in the registry per call. Non-talks
+ * (isNonTalkTitle) are left out. A level's rows are built once and served for
+ * LEVEL_TTL_MS (a stale level is answered while the next one builds); progress is
+ * read on every answer. A book, a conference and a poem collection are containers:
+ * their playables carry `metadata.listId` = the container id, so speed memory and
+ * Continue treat them as one collection, and they queue in their own order.
+ */
+export class TextCollectionAdapter {
+  #registry;
+  #progress;
+  #logger;
+  #now;
+  #ttlMs;
+  /** @type {Map<string, {level?: object|null, builtAt?: number, building?: Promise}>} */
+  #levels = new Map();
+
+  /**
+   * @param {object} deps
+   * @param {{get: Function, resolve: Function}} deps.registry - the content source registry
+   * @param {{findProgress: Function}} [deps.mediaProgressMemory]
+   * @param {object} [deps.logger]
+   * @param {() => number} [deps.now]
+   * @param {number} [deps.ttlMs]
+   */
+  constructor({ registry, mediaProgressMemory = null, logger = null, now = Date.now, ttlMs = LEVEL_TTL_MS } = {}) {
+    if (!registry?.get) throw new TypeError('TextCollectionAdapter requires registry');
+    this.#registry = registry;
+    this.#progress = mediaProgressMemory;
+    this.#logger = logger;
+    this.#now = now;
+    this.#ttlMs = ttlMs;
+  }
+
+  get source() { return 'text'; }
+
+  get prefixes() { return [{ prefix: 'text' }]; }
+
+  canResolve(id) { return String(id).startsWith('text:'); }
+
+  /** Ordered like a readalong collection. */
+  getContainerType() { return 'watchlist'; }
+
+  /**
+   * A level as a container item (`/info`, `/display`), or null.
+   * @param {string} id
+   */
+  async getItem(id) {
+    const level = await this.#level(this.#localId(id));
+    if (!level) return null;
+    return { id: level.id, source: 'text', title: level.title, itemType: 'container', type: level.kind };
+  }
+
+  /**
+   * A browse level (spec 8.2): `{ id, title, kind, parents, items, total }`, or null
+   * for an id that is not one.
+   * @param {string} id - `text:<path>` or the local `<path>`
+   */
+  async getList(id) {
+    const level = await this.#level(this.#localId(id));
+    if (!level) return null;
+    const heard = level.kind === 'book' ? await this.#scriptureHeard(level) : null;
+    const items = await Promise.all(level.rows.map(row => this.#withProgress(row, heard)));
+    return {
+      id: level.id,
+      source: 'text',
+      itemType: 'container',
+      title: level.title,
+      kind: level.kind,
+      parents: level.parents,
+      items,
+      total: items.length,
+    };
+  }
+
+  /**
+   * The playables of a book, a conference or a poem collection, in order, each with
+   * `metadata.listId` = this id. Anything else (hymns, the upper levels) is not a
+   * container: []. The array is marked `orderedWork`, so the queue keeps its order.
+   * @param {string} id
+   */
+  async resolvePlayables(id) {
+    const localId = this.#localId(id);
+    const level = await this.#level(localId);
+    if (!level?.children) return [];
+    const items = (await Promise.all(level.children.map(ref => this.#child(ref))))
+      .filter(item => item && (typeof item.isPlayable !== 'function' || item.isPlayable()))
+      .map(item => withListId(item, level.id));
+    return Object.assign(items, { orderedWork: true });
+  }
+
+  /**
+   * Builds every level ahead of the first browse (called once at boot, in the
+   * background): the roots, then each level below them, one sibling at a time so the
+   * chapter and video reads stay few at once. A book or a conference read cold takes
+   * one to four seconds (each chapter or talk is read for its length); warmed, every
+   * level answers from memory, and a stale level is answered while it rebuilds.
+   * Logged `text.browse.warmed {levels, ms}`.
+   * @returns {Promise<{entries: number}>}
+   */
+  async prepareSearch() {
+    const started = this.#now();
+    let built = 0;
+    const warm = async (localId) => {
+      const level = await this.#level(localId).catch(() => null);
+      if (!level) return;
+      built += 1;
+      for (const row of level.rows) {
+        if (row.browsable && row.id.startsWith('text:')) await warm(this.#localId(row.id));
+      }
+    };
+    await Promise.all(['scripture', 'talk/ldsgc', 'hymn', 'poem'].map(warm));
+    this.#logger?.info?.('text.browse.warmed', { levels: built, ms: Math.round(this.#now() - started) });
+    return { entries: built };
+  }
+
+  // ---------------------------------------------------------------------------
+
+  #localId(id) {
+    return String(id ?? '').replace(/^text:/, '').replace(/\/+$/, '');
+  }
+
+  #readalong() { return this.#registry.get('readalong') ?? null; }
+
+  #singalong() { return this.#registry.get('singalong') ?? null; }
+
+  /** A built level from the cache: fresh, or stale while the next one builds. */
+  async #level(localId) {
+    const segments = localId.split('/');
+    if (!localId || !segments.every(s => SAFE_SEGMENT.test(s))) return null;
+    const now = this.#now();
+    const entry = this.#levels.get(localId);
+    if (entry?.level && now - entry.builtAt < this.#ttlMs) return entry.level;
+    if (!entry?.building) {
+      const building = this.#build(segments).then((level) => {
+        if (level) this.#levels.set(localId, { level, builtAt: this.#now() });
+        else this.#levels.delete(localId);
+        return level;
+      }, (error) => {
+        const kept = this.#levels.get(localId);
+        if (kept?.level) this.#levels.set(localId, { level: kept.level, builtAt: kept.builtAt });
+        else this.#levels.delete(localId);
+        this.#logger?.warn?.('text.browse.build-failed', { path: localId, error: String(error?.message ?? error) });
+        throw error;
+      });
+      this.#levels.set(localId, { ...entry, building });
+      if (entry?.level) {
+        building.catch(() => {});
+        return entry.level;
+      }
+      return building;
+    }
+    return entry.level ?? entry.building;
+  }
+
+  async #build([root, ...rest]) {
+    if (root === 'scripture') return this.#scripture(rest);
+    if (root === 'talk') return this.#talks(rest);
+    if (root === 'hymn' && rest.length === 0) return this.#hymns();
+    if (root === 'poem') return this.#poems(rest);
+    return null;
+  }
+
+  // ----- scripture -----------------------------------------------------------
+
+  async #scripture(rest) {
+    const readalong = this.#readalong();
+    if (typeof readalong?.scriptureIndex !== 'function' || rest.length > 2) return null;
+    const index = await readalong.scriptureIndex();
+    const chapters = onePerVerseId(index?.chapters || []);
+    const volumeTitles = index?.volumeTitles || {};
+    const volumeTitle = (vol) => volumeTitles[vol] || VOLUME_TITLES[vol] || vol.toUpperCase();
+    const books = (vol) => {
+      const byBook = new Map();
+      for (const ch of chapters) {
+        if (ch.volume !== vol) continue;
+        if (!byBook.has(ch.book)) byBook.set(ch.book, []);
+        byBook.get(ch.book).push(ch);
+      }
+      return byBook;
+    };
+    const root = { id: 'text:scripture', title: ROOT_TITLES.scripture };
+
+    if (rest.length === 0) {
+      const rows = VOLUMES.map((vol) => {
+        const n = books(vol).size;
+        return n ? container(`text:scripture/${vol}`, volumeTitle(vol), plural(n, 'book', 'books'), 'collection') : null;
+      }).filter(Boolean);
+      return { ...root, kind: 'collection', parents: [], rows };
+    }
+
+    const [vol, bookSlug] = rest;
+    if (!VOLUMES.includes(vol)) return null;
+    const volumeBooks = books(vol);
+    if (!volumeBooks.size) return null;
+    const volume = { id: `text:scripture/${vol}`, title: volumeTitle(vol) };
+
+    if (!bookSlug) {
+      const rows = [...volumeBooks.entries()].map(([slug, chs]) => container(
+        `text:scripture/${vol}/${slug}`,
+        bookTitle(chs[0].verseId, slug),
+        plural(chs.length, 'chapter', 'chapters'),
+        'book'));
+      return { ...volume, kind: 'collection', parents: [root], rows };
+    }
+
+    const chs = volumeBooks.get(bookSlug);
+    if (!chs) return null;
+    const id = `text:scripture/${vol}/${bookSlug}`;
+    const book = bookTitle(chs[0].verseId, bookSlug);
+    // A book is at most 176 chapters (Psalms has 150): each chapter is read for its length.
+    const items = await Promise.all(chs.map(ch => readalong.getItem(ch.localId).catch(() => null)));
+    const rows = chs.map((ch, i) => {
+      const item = items[i];
+      const durationSec = Number(item?.duration) > 0 ? Math.round(item.duration) : null;
+      return this.#playableRow({
+        id: `readalong:${ch.localId}`,
+        title: chapterTitle(ch, book),
+        line2: durationSec ? minutes(durationSec) : '',
+        kind: 'scripture',
+        listId: id,
+        durationSec,
+      });
+    });
+    return {
+      id,
+      title: book,
+      kind: 'book',
+      parents: [root, volume],
+      rows,
+      children: chs.map(ch => ({ adapter: 'readalong', localId: ch.localId })),
+    };
+  }
+
+  // ----- talks ---------------------------------------------------------------
+
+  #talkEntries(readalong, folder) {
+    return (readalong.talkEntries(folder) || []).filter(entry => !isNonTalkTitle(entry.title));
+  }
+
+  async #talks(rest) {
+    const readalong = this.#readalong();
+    if (typeof readalong?.talkEntries !== 'function' || rest.length < 1 || rest.length > 2) return null;
+    const [series, conf] = rest;
+    const seriesLevel = { id: `text:talk/${series}`, title: CONFERENCE_SERIES_TITLES[series] || titleCase(series) };
+
+    if (!conf) {
+      const conferences = readalong.talkConferences?.(series) || [];
+      if (!conferences.length) return null;
+      const rows = conferences.map((name) => {
+        const n = this.#talkEntries(readalong, `${series}/${name}`).length;
+        return n ? container(`text:talk/${series}/${name}`, conferenceLabel(name) || name, plural(n, 'talk', 'talks'), 'series') : null;
+      }).filter(Boolean);
+      return { ...seriesLevel, kind: 'collection', parents: [], rows };
+    }
+
+    const entries = this.#talkEntries(readalong, `${series}/${conf}`);
+    if (!entries.length) return null;
+    const id = `text:talk/${series}/${conf}`;
+    const items = await Promise.all(entries.map(e => readalong.getItem(`talks/${e.localId}`).catch(() => null)));
+    const rows = [];
+    const children = [];
+    entries.forEach((entry, i) => {
+      const item = items[i];
+      if (!item) return;
+      const durationSec = Number(item.duration) > 0 ? Math.round(item.duration) : null;
+      // The byline from the talk's own YAML (metadata.speaker is the byline alone).
+      const speaker = item.metadata?.speaker || null;
+      // Session only when the talk's YAML names one (plan P2, as metadata.session).
+      const session = item.metadata?.session || entry.session || null;
+      rows.push(this.#playableRow({
+        id: item.id,
+        title: entry.title,
+        line2: lineOf(speaker, durationSec ? minutes(durationSec) : null),
+        kind: 'talk',
+        listId: id,
+        durationSec,
+        ...(session ? { session } : {}),
+      }));
+      children.push({ adapter: 'readalong', localId: `talks/${entry.localId}` });
+    });
+    if (!rows.length) return null;
+    return { id, title: conferenceLabel(conf) || conf, kind: 'series', parents: [seriesLevel], rows, children };
+  }
+
+  // ----- hymns ---------------------------------------------------------------
+
+  async #hymns() {
+    const singalong = this.#singalong();
+    if (typeof singalong?.songEntries !== 'function') return null;
+    const songs = await singalong.songEntries('hymn');
+    // The length of a song is read from its audio file, one per hymn: not here. A row
+    // shows no minutes (the phone then shows none); playing it reads the length.
+    const rows = songs.map(song => this.#playableRow({
+      id: song.id, title: song.title, line2: '', kind: 'hymn', number: song.number,
+    }));
+    return { id: 'text:hymn', title: ROOT_TITLES.hymn, kind: 'collection', parents: [], rows };
+  }
+
+  // ----- poems ---------------------------------------------------------------
+
+  async #poems(rest) {
+    const readalong = this.#readalong();
+    if (typeof readalong?.poemCollections !== 'function' || rest.length > 1) return null;
+    const root = { id: 'text:poem', title: ROOT_TITLES.poem };
+    if (rest.length === 0) {
+      const rows = readalong.poemCollections()
+        .filter(c => c.count > 0)
+        .map(c => container(`text:poem/${c.collection}`, titleCase(c.collection), plural(c.count, 'poem', 'poems'), 'series'));
+      return { ...root, kind: 'collection', parents: [], rows };
+    }
+    const [collection] = rest;
+    const ids = readalong.poemIds(collection);
+    if (!ids.length) return null;
+    const id = `text:poem/${collection}`;
+    const items = await Promise.all(ids.map(pid => readalong.getItem(pid).catch(() => null)));
+    const rows = [];
+    const children = [];
+    items.forEach((item) => {
+      if (!item) return;
+      const durationSec = Number(item.duration) > 0 ? Math.round(item.duration) : null;
+      rows.push(this.#playableRow({
+        id: item.id,
+        title: item.title,
+        line2: lineOf(item.metadata?.author || null, durationSec ? minutes(durationSec) : null),
+        kind: 'poem',
+        listId: id,
+        durationSec,
+      }));
+      children.push({ adapter: 'readalong', localId: item.id });
+    });
+    if (!rows.length) return null;
+    return { id, title: titleCase(collection), kind: 'series', parents: [root], rows, children };
+  }
+
+  // ---------------------------------------------------------------------------
+
+  /** A playable row: the browse fields, durationSec only when known. */
+  #playableRow({ id, title, line2, kind, listId = null, durationSec = null, ...extra }) {
+    return {
+      id, title, line2, kind, playable: true, browsable: false,
+      ...(listId ? { listId } : {}),
+      ...(durationSec ? { durationSec } : {}),
+      ...extra,
+    };
+  }
+
+  async #child({ adapter, localId }) {
+    try {
+      return (await this.#registry.get(adapter)?.getItem(localId)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The row with `progress` (0..1 heard) when the listener has started it. */
+  async #withProgress(row, heard = null) {
+    if (!row.playable) return row;
+    if (heard) {
+      const fraction = heard.get(scriptureKey(row.id));
+      return fraction > 0 ? { ...row, progress: roundFraction(fraction) } : row;
+    }
+    if (typeof this.#progress?.findProgress !== 'function') return row;
+    try {
+      const state = await this.#progress.findProgress(row.id, this.#namespace(row.id));
+      const fraction = heardFraction(state);
+      return fraction > 0 ? { ...row, progress: roundFraction(fraction) } : row;
+    } catch {
+      return row;
+    }
+  }
+
+  #namespace(id) {
+    const owner = this.#registry.resolve?.(id)?.adapter;
+    return owner?.getStoragePath?.(id) ?? id.slice(0, id.indexOf(':'));
+  }
+
+  /**
+   * How much of each chapter of a book's volume was heard, in any text version or
+   * recording (a chapter heard in the ESV on a screen is heard): `<vol>/<verseId>` →
+   * the most heard. One read of the scripture progress file per answer.
+   */
+  async #scriptureHeard(level) {
+    const first = level.rows.find(row => row.playable);
+    if (!first || typeof this.#progress?.listProgress !== 'function') return null;
+    try {
+      const records = await this.#progress.listProgress(this.#namespace(first.id));
+      const heard = new Map();
+      for (const record of records || []) {
+        const key = scriptureKey(record?.contentId);
+        const fraction = key ? heardFraction(record) : 0;
+        if (fraction > 0 && !(heard.get(key) >= fraction)) heard.set(key, fraction);
+      }
+      return heard;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export default TextCollectionAdapter;

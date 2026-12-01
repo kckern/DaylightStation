@@ -3,6 +3,14 @@ import { sequenceQueue } from '../domain/utils/stationSequence.mjs';
 /** What an audio library may hold (play_on_demand.library_kinds). */
 const AUDIO_LIBRARY_KINDS = new Set(['music', 'books', 'talks']);
 
+/** The Read along rows when play_on_demand.text_collections names none (spec 8.1). */
+const DEFAULT_TEXT_COLLECTIONS = Object.freeze([
+  { id: 'text:scripture', title: 'Scripture' },
+  { id: 'text:talk/ldsgc', title: 'General Conference' },
+  { id: 'text:hymn', title: 'Hymns' },
+  { id: 'text:poem', title: 'Poems' },
+]);
+
 /** Semantic content resolution facade for display, info, and queue queries. */
 export class ContentAccessService {
   /**
@@ -97,6 +105,38 @@ export class ContentAccessService {
       const kind = (sectionId && kinds.get(sectionId)) || kinds.get(String(library.title).trim().toLowerCase()) || 'music';
       return [{ id: library.id, title: library.title, sectionId, kind }];
     });
+  }
+
+  /**
+   * The phone's Read along section (spec 8.1): `play_on_demand.text_collections` (an
+   * ordered `{id, title}` list of `text:` ids; a row without a title takes the default
+   * row's) or the four defaults. A row is answered only when its level has items, with
+   * `count` = how many; one that does not resolve, is empty or fails is left out.
+   * @returns {Promise<Array<{id: string, title: string, kind: 'collection', count: number}>>}
+   */
+  async textCollections() {
+    const configured = this.audioListConfig()?.text_collections;
+    const defaults = new Map(DEFAULT_TEXT_COLLECTIONS.map(row => [row.id, row.title]));
+    const entries = Array.isArray(configured) ? configured : DEFAULT_TEXT_COLLECTIONS;
+    const rows = entries.flatMap((entry) => {
+      const id = typeof entry === 'string' ? entry : entry?.id;
+      if (typeof id !== 'string' || !id.startsWith('text:')) return [];
+      const title = (typeof entry?.title === 'string' && entry.title.trim()) || defaults.get(id);
+      return title ? [{ id, title }] : [];
+    });
+    const answered = await Promise.all(rows.map(async (row) => {
+      try {
+        const resolution = this.resolver.resolve(row.id);
+        if (!resolution) return null;
+        const list = await this.catalog.getList(resolution, row.id);
+        const items = Array.isArray(list) ? list : list?.items ?? [];
+        return items.length ? { ...row, kind: 'collection', count: items.length } : null;
+      } catch (error) {
+        this.logger?.warn?.('queue.catalog.text_collection_failed', { id: row.id, error: error?.message });
+        return null;
+      }
+    }));
+    return answered.filter(Boolean);
   }
 
   async audioListCatalog({ source, skip, take }) {
@@ -203,7 +243,10 @@ export class ContentAccessService {
    * never bury the jingle. Fails open: any fault returns the plain queue.
    */
   async #orderQueue(playables, source, finalId, shuffle) {
-    const plain = () => this.queueService.resolveQueue(playables, source, { shuffle });
+    // A source may mark its playables an ordered work (a scripture book, a conference:
+    // TextCollectionAdapter): kept in order with a start, whatever the library kinds say.
+    const ordered = playables?.orderedWork === true ? { ordered: true } : {};
+    const plain = () => this.queueService.resolveQueue(playables, source, { shuffle, ...ordered });
     let sequence = null;
     try {
       if (Array.isArray(playables) && playables.length) sequence = this.sequenceStore?.lookup(finalId) ?? null;

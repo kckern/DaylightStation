@@ -113,12 +113,19 @@ export class ContentSourceRegistry {
   /**
    * Resolve source param to adapter list.
    * Priority: exact source → provider → category → all
+   * A comma list (`readalong,singalong,local`) is each part resolved in order, each
+   * adapter once.
    * @param {string} [sourceParam] - Source filter (source name, provider, or category)
    * @returns {Array} Array of adapters matching the filter
    */
   resolveSource(sourceParam) {
     if (!sourceParam) {
       return this.#allAdapters();
+    }
+
+    if (sourceParam.includes(',')) {
+      const parts = sourceParam.split(',').map(s => s.trim()).filter(Boolean);
+      return [...new Set(parts.flatMap(part => this.resolveSource(part)))];
     }
 
     // 1. Exact source match

@@ -161,3 +161,42 @@ describe('POST /text/anchors', () => {
     expect(logger.warn).toHaveBeenCalledWith('text.anchor.failed', expect.objectContaining({ source: 'talk', id: 'x', error: 'boom' }));
   });
 });
+
+describe('GET /text/browse', () => {
+  const level = { id: 'text:hymn', title: 'Hymns', kind: 'collection', parents: [], items: [{ id: 'singalong:hymn/5' }], total: 1 };
+  const browseApp = (browse) => {
+    const a = express();
+    a.use('/text', createTextRouter({ textService: { item: vi.fn(), anchor: vi.fn() }, textBrowse: { browse }, logger: quietLogger() }));
+    return a;
+  };
+
+  it('200 with the level for a path', async () => {
+    const browse = vi.fn(async () => ({ kind: 'ok', level }));
+    const r = await request(browseApp(browse)).get('/text/browse/hymn').expect(200);
+    expect(browse).toHaveBeenCalledWith('hymn');
+    expect(r.body).toEqual(level);
+  });
+
+  it('passes a deep and an encoded path whole', async () => {
+    const browse = vi.fn(async () => ({ kind: 'ok', level }));
+    await request(browseApp(browse)).get('/text/browse/scripture/bom/alma').expect(200);
+    await request(browseApp(browse)).get('/text/browse/talk%2Fldsgc').expect(200);
+    expect(browse.mock.calls.map(c => c[0])).toEqual(['scripture/bom/alma', 'talk/ldsgc']);
+  });
+
+  it('404 for an unknown path and for no path', async () => {
+    const browse = vi.fn(async () => ({ kind: 'not_found' }));
+    await request(browseApp(browse)).get('/text/browse/nope').expect(404);
+    await request(browseApp(browse)).get('/text/browse').expect(404);
+    await request(browseApp(browse)).get('/text/browse/').expect(404);
+  });
+
+  it('502 when the level cannot be read, 500 when the service throws', async () => {
+    await request(browseApp(async () => ({ kind: 'failed' }))).get('/text/browse/hymn').expect(502);
+    await request(browseApp(async () => { throw new Error('boom'); })).get('/text/browse/hymn').expect(500);
+  });
+
+  it('404 when the router has no browse service', async () => {
+    await request(app({})).get('/text/browse/hymn').expect(404);
+  });
+});

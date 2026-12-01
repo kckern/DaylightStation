@@ -39,15 +39,22 @@ function anchorBody(body) {
  *   409 `{error:'refused', why}` (`rev` | `not-timed` | `position` | `order`)
  *   502 the catalog or the anchor file could not be read or written
  *
- * Browse (8.2) is added by a later task. Served, saved and refused events
- * (`text.item.served`, `text.item.none`, `text.anchor.saved`, `text.anchor.refused`,
- * `text.anchor.failed`) are logged by TextService; the router logs only a throw.
+ * GET /browse/<path>   one level of the Read along library (spec 8.2), the `text:<path>` level
+ *   200 `{id, title, kind, parents: [{id, title}], items: [{id, title, line2, kind, playable,
+ *       browsable, durationSec?, progress?, listId?, session?, number?}], total}`
+ *   404 no path, a path that is no level, or no browse service composed
+ *   502 the level could not be read (logged by TextBrowseService as text.browse.failed)
+ *
+ * Served, saved and refused events (`text.item.served`, `text.item.none`,
+ * `text.anchor.saved`, `text.anchor.refused`, `text.anchor.failed`, `text.browse.served`)
+ * are logged by the services; the router logs only a throw.
  *
  * @param {object} deps
  * @param {{item:Function, anchor:Function}} deps.textService
+ * @param {{browse:Function}} [deps.textBrowse] TextBrowseService
  * @param {object} [deps.logger] structured logger
  */
-export function createTextRouter({ textService, logger = {} } = {}) {
+export function createTextRouter({ textService, textBrowse = null, logger = {} } = {}) {
   if (typeof textService?.item !== 'function' || typeof textService?.anchor !== 'function') {
     throw new TypeError('createTextRouter requires textService with item and anchor');
   }
@@ -93,6 +100,20 @@ export function createTextRouter({ textService, logger = {} } = {}) {
       return res.status(404).json({ error: 'not_found' });
     } catch (err) {
       logger.warn?.('text.anchor.failed', { source, id: localId, error: String(err?.message ?? err) });
+      return res.status(500).json({ error: 'failed' });
+    }
+  });
+
+  router.get('/browse{/*splat}', async (req, res) => {
+    const browsePath = splatPath(req);
+    if (!browsePath || typeof textBrowse?.browse !== 'function') return res.status(404).json({ error: 'not_found' });
+    try {
+      const out = await textBrowse.browse(browsePath);
+      if (out?.kind === 'ok') return res.json(out.level);
+      if (out?.kind === 'failed') return res.status(502).json({ error: 'failed' });
+      return res.status(404).json({ error: 'not_found' });
+    } catch (err) {
+      logger.warn?.('text.browse.failed', { path: browsePath, error: String(err?.message ?? err) });
       return res.status(500).json({ error: 'failed' });
     }
   });

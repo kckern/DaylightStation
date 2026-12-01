@@ -1,6 +1,7 @@
 import { createContentRouter } from "../api/content.mjs";
 import { createTextRouter } from "../api/text.mjs";
 import { TextService } from "../application/text/TextService.mjs";
+import { TextBrowseService } from "../application/text/TextBrowseService.mjs";
 import { YamlTextAnchorStore } from "../adapters/persistence/YamlTextAnchorStore.mjs";
 import { NullTextAnchorStore } from "../adapters/persistence/NullTextAnchorStore.mjs";
 import { createManifestTiming } from "../adapters/text/manifestTiming.mjs";
@@ -124,9 +125,10 @@ export function createContentQueryRouter({ cacheBasePath, composePresentationUse
 }
 
 /**
- * The readalong text route (`/api/v1/text`, spec 4.2): TextService over the content
+ * The readalong text route (`/api/v1/text`, spec 4.2, 8.2): TextService over the content
  * catalog, anchors in the household tree (`history/text-anchors/...`), lead-in and
- * tail from the collection manifests under `<dataPath>/content`.
+ * tail from the collection manifests under `<dataPath>/content`; TextBrowseService for
+ * the browse levels of the text: source.
  *
  * @param {object} deps
  * @param {object} deps.contentCatalog the content catalog gateway (createContentQueryContext)
@@ -151,5 +153,7 @@ export function createTextApi({ contentCatalog, configService, dataPath, logger 
     manifestTiming: dataPath ? createManifestTiming(path.join(dataPath, 'content'), { logger: textLogger }) : null,
     logger: textLogger,
   });
-  return { textService, textRouter: createTextRouter({ textService, logger: textLogger }) };
+  // The Read along library (spec 8.2): levels of the text: source.
+  const textBrowse = new TextBrowseService({ contentCatalog, logger: textLogger });
+  return { textService, textBrowse, textRouter: createTextRouter({ textService, textBrowse, logger: textLogger }) };
 }

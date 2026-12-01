@@ -31,6 +31,19 @@ describe('ContentAccessService', () => {
     expect(queueService.resolveQueue).toHaveBeenCalledWith({ items: ['raw'], audio: { mode: 'stereo' } }, 'query', { shuffle: true });
   });
 
+  it('asks for an ordered queue when the source marks its playables an ordered work', async () => {
+    const chapters = Object.assign([{ id: 'readalong:scripture/bom/sebom/33578' }], { orderedWork: true });
+    const queueService = { resolveQueue: vi.fn().mockResolvedValue(Object.assign([...chapters], { startIndex: 0 })) };
+    const service = new ContentAccessService({
+      contentIdResolver: { resolve: () => ({ source: 'text', localId: 'scripture/bom/alma' }) },
+      contentCatalog: { getItem: vi.fn(), resolvePlayables: async () => chapters },
+      queueService,
+    });
+    const result = await service.queue({ compoundId: 'text:scripture/bom/alma', shuffle: true });
+    expect(queueService.resolveQueue).toHaveBeenCalledWith(chapters, 'text', { shuffle: true, ordered: true });
+    expect(result.startId).toBe('readalong:scripture/bom/sebom/33578');
+  });
+
   it('projects mixed lists to native audio and declared audio renditions', async () => {
     const audio = { id: 'files:a', mediaType: 'audio', mediaUrl: '/audio' };
     const video = { id: 'files:v', mediaType: 'video', mediaUrl: '/video',
