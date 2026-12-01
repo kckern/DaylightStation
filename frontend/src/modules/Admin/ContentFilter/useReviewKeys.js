@@ -9,13 +9,14 @@ import { useHotkey } from '../../../lib/hooks/useHotkey.js';
  *
  * handlers: next, prev, togglePlay, replay, playWithout, verdict(verdict, reason), undo, effect(key),
  * refine(), refineAll(), rework(), help(), escape() -> true when it closed something, bleepLevel(delta),
- * retryPreview().
+ * retryPreview(), addPart(), save().
  *
  * Keymap (owner, 2026-11-21; ops design cf-journey): Space play/pause (always, even on a focused
  * button), Enter play the part with its effect, W without it, ← → seek 1 s (Shift 5 s), Page Up /
  * Page Down step parts (owner, 2026-11-30), A approve, X let it play,
  * D redo (then 1-4 / Enter), U undo, R refine this part, Shift+R refine every rough filtered part,
- * M P B H K O effect, [ ] bleep level, Shift+D rework flagged, ? keys. Bulk refine confirms first
+ * M P B H K O effect, [ ] bleep level, Shift+D rework flagged, ? keys, / add a part at the playhead,
+ * S save the part being added (Esc cancels it). Bulk refine confirms first
  * when any target has hand-fixed timing.
  *
  * `partKeys: false` (the Approve tab, where no part card is on screen) keeps only Space, ? and Esc.
@@ -122,6 +123,9 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     if (key === 'Enter') return take(h.replay);
     if (key === '[') return take(() => h.bleepLevel?.(-BLEEP_LEVEL_STEP));
     if (key === ']') return take(() => h.bleepLevel?.(BLEEP_LEVEL_STEP));
+    // / adds a part at the playhead; S saves the part being added (hand-added parts, owner 2026-11-30).
+    if (key === '/') return take(h.addPart);
+    if (lower === 's' && !e.shiftKey) return take(h.save);
     if (lower === 'a') return take(() => h.verdict?.('approve', undefined));
     if (lower === 'x') return take(() => h.verdict?.('remove', undefined));
     if (lower === 'r' && e.shiftKey) return take(h.refineAll);

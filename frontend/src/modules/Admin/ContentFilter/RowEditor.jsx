@@ -16,6 +16,7 @@ import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisual
 import { EffectMenu } from './EffectMenu.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
+import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js';
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
@@ -95,6 +96,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [refused, setRefused] = useState(null);
   const [, bump] = useReducer((n) => n + 1, 0);
   const [cardText, setCardText] = useState(row.card?.text || '');
+  // A part added by hand (`row.hand`): its Details (what it is, category, label) and Remove part.
+  const [details, setDetails] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   // The popover under the effect button: the skip's card, or this word's rulings.
   const [panel, setPanel] = useState(null);
@@ -297,11 +300,28 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       ...(refusedError ? { refused: refusedError } : {}) } : undefined);
   }, [unsaved, row.in, row.out, autoKey, refusedError]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => dirtyPort?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const openDetails = () => {
+    if (!row.hand || disabled) return;
+    setDetails({ what: whatOfRow(row), category: row.category || '', label: row.label || '' });
+    setPanel('details');
+  };
+  const saveDetails = async () => {
+    const body = { kind: PART_KINDS[details.what].kind, category: details.category, label: details.label.trim() };
+    const ok = await act('details', [[`${base}/parts/${encodeURIComponent(row.peekId)}`, body, 'PUT']], 'Details saved.');
+    if (ok) { logger.info('content_filter.review.part_edited', { rk: ratingKey, partId: row.peekId, ...body }); setPanel(null); }
+  };
+  const removePart = async () => {
+    if (!row.hand || disabled) return;
+    const ok = await act('remove', [[`${base}/parts/${encodeURIComponent(row.peekId)}`, {}, 'DELETE']], null);
+    if (!ok) return;
+    logger.info('content_filter.review.part_removed', { rk: ratingKey, partId: row.peekId, kind: row.modality, category: row.category, effect: row.effect, in: row.in, out: row.out });
+    handlers.partRemoved?.(row);
+  };
   // E opens the effect menu and S saves the timing (ReviewPage wires the keys to these).
   useEffect(() => {
     if (!ports) return undefined;
     ports.current = { openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
-      openBleepLevel: () => { if (!disabled && bleepCue) setPanel('bleep'); } };
+      openBleepLevel: () => { if (!disabled && bleepCue) setPanel('bleep'); }, openDetails, removePart };
     return () => { ports.current = {}; };
   });
 
@@ -316,6 +336,13 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     <Menu.Item onClick={() => setPanel('card')}>{row.card ? 'Card shown in place of the skip…' : 'Add a card in place of the skip…'}</Menu.Item>
   ) : null;
   const levelItem = bleepCue ? <Menu.Item onClick={() => setPanel('bleep')}>Bleep volume for this cue…</Menu.Item> : null;
+  const handItems = row.hand ? (
+    <>
+      <Menu.Divider />
+      <Menu.Item onClick={openDetails}>Details (what it is, category, label)…</Menu.Item>
+      <Menu.Item color="red" onClick={removePart}>Remove part</Menu.Item>
+    </>
+  ) : null;
   const word = String(row.label).toLowerCase();
   const filmShown = filmLevel ?? BLEEP_LEVEL_DEFAULT;
 
@@ -343,11 +370,24 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
                 {levelItem}
                 {wordItem}
                 {cardItem}
+                {handItems}
               </EffectMenu>
             </span>
           </Popover.Target>
           <Popover.Dropdown>
-            {panel === 'bleep' ? (
+            {panel === 'details' && details ? (
+              <div className="cf-card-part__panel">
+                <SegmentedControl size="xs" fullWidth aria-label="What is it" value={details.what} disabled={disabled}
+                  data={WHAT_ORDER.map((w) => ({ value: w, label: PART_KINDS[w].label }))}
+                  onChange={(w) => setDetails((x) => ({ ...x, what: w, category: categoriesFor(w).some((g) => g.items.some((i) => i.value === x.category)) ? x.category : '' }))} />
+                <Select size="xs" label="Category" placeholder="Choose…" searchable data={categoriesFor(details.what)} value={details.category || null} disabled={disabled}
+                  comboboxProps={{ withinPortal: false }} onChange={(v) => setDetails((x) => ({ ...x, category: v || '' }))} />
+                <TextInput size="xs" label="Label" maxLength={80} value={details.label} disabled={disabled} onChange={(e) => { const v = e.currentTarget.value; setDetails((x) => ({ ...x, label: v })); }} />
+                <div className="cf-card-part__cardbtns">
+                  <Button size="compact-xs" disabled={disabled || !details.category || !details.label.trim()} onClick={saveDetails}>Save details</Button>
+                </div>
+              </div>
+            ) : panel === 'bleep' ? (
               <div className="cf-card-part__panel">
                 <CueBleepLevel value={cueLevel} film={filmShown} onSet={saveCueLevel} onTest={(l) => playTestBleep(l)} />
               </div>
@@ -391,7 +431,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__why">
         <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
-        {!isScene && !playing && !refining ? (
+        {!isScene && !playing && !refining && !row.hand ? (
           // Filled only where refine is the next step; a part it already tried gets a quiet "Refine again".
           <KeyButton k="R" role="tool" size="compact-sm" variant={why.refine && row.timing === 'rough' && !why.tried ? 'light' : undefined} color={why.tried ? 'gray' : undefined} disabled={Boolean(pending)} onClick={handlers.refine}>
             {row.timing === 'rough' && !why.tried ? 'Refine' : 'Refine again'}
@@ -418,7 +458,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
                 <ActionIcon variant="subtle" color="gray" size="md" disabled={disabled} aria-label="Undo the last timing change" title="Undo the last timing change"
                   onClick={undoTiming}><IconArrowBackUp size={16} aria-hidden="true" /></ActionIcon>
               ) : null}
-              {row.handFixed ? (
+              {row.handFixed && !row.hand ? (
                 <ActionIcon variant="subtle" color="gray" size="md" disabled={disabled} aria-label="Drop the hand fix" title="Drop the hand fix (back to the measured timing)"
                   onClick={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}><IconRestore size={16} aria-hidden="true" /></ActionIcon>
               ) : null}

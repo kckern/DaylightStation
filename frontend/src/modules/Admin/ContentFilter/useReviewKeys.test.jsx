@@ -22,6 +22,20 @@ describe('useReviewKeys', () => {
     press('?'); expect(h.help).toHaveBeenCalledTimes(1);
     press('Escape'); expect(h.escape).toHaveBeenCalledTimes(1);
   });
+  it('/ adds a part at the playhead and S saves it (hand-added parts, owner 2026-11-30)', () => {
+    const h = { ...handlers(), addPart: vi.fn(), save: vi.fn() }; render(<Host h={h} />);
+    press('/'); expect(h.addPart).toHaveBeenCalledTimes(1);
+    press('s'); expect(h.save).toHaveBeenCalledTimes(1);
+    // Typing a label never adds or saves.
+    screen.getByTestId('text').focus();
+    press('s', {}, screen.getByTestId('text')); press('/', {}, screen.getByTestId('text'));
+    expect(h.save).toHaveBeenCalledTimes(1); expect(h.addPart).toHaveBeenCalledTimes(1);
+  });
+  it('Esc in a text field still reaches the station (it cancels a draft part)', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('Escape', {}, screen.getByTestId('text'));
+    expect(h.escape).toHaveBeenCalledTimes(1);
+  });
   it('I and O mark the in and out points of the part in hand (owner, 2026-11-22)', () => {
     const h = handlers(); render(<Host h={h} />);
     press('i'); press('o');

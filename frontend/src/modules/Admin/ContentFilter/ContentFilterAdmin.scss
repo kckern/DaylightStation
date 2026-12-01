@@ -230,6 +230,13 @@
   .cf-card-part__btn { padding: 0 8px; }
 }
 .cf-card-part__panel { display: flex; flex-direction: column; gap: 8px; }
+/* A part being added by hand (PartDraft.jsx): the part card's size, its fields on one line. */
+.cf-part-draft { grid-template-rows: 32px 56px 72px 44px 40px; }
+.cf-part-draft .cf-card-part__identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cf-part-draft__fields { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: end; min-width: 0; }
+.cf-part-draft__fields .mantine-SegmentedControl-root { align-self: end; }
+/* + Part under the film (not a slab): a small button with its key. */
+.cf-review__add { display: flex; align-items: center; gap: var(--ds-space-sm); min-height: 26px; }
 .cf-card-part__status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 6px; }
 .cf-card-part__status .cf-keybar { flex-direction: row; align-items: center; min-width: 0; }
 .cf-card-part__status .cf-keybar__message { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

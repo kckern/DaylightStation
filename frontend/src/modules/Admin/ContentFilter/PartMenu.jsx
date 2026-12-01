@@ -16,7 +16,7 @@ import { timecode } from './ReviewList.jsx';
  *
  * `onAction(action, value)`: play | unfiltered | jump | effect (value = letter) | settings |
  * verdict (value = approve | remove | redo) | refine | in | out | bleep-level (opens the card's
- * cue bleep volume).
+ * cue bleep volume) | details | remove-part (a part added by hand: its card's Details and Remove part).
  */
 const membersOf = (r) => r?.members ?? (String(r?.id || '').startsWith('cue:') ? [r.peekId] : []);
 /** One cue: the only kind of part whose in and out points the card sets (I / O). */
@@ -29,12 +29,14 @@ export function partMenuItems(row) {
   const play = [['↵', 'Play filtered', 'play'], ['W', 'Play unfiltered', 'unfiltered'], [null, 'Jump to it', 'jump']];
   const effects = effectOptions(row).map(([k, label, v]) => [k, label === 'Off' ? 'No effect' : label, 'effect', k.toLowerCase(), v]);
   const verdicts = playing ? [] : [['A', 'Approve', 'verdict', 'approve'], ['X', 'Let it play', 'verdict', 'remove'], ['D', 'Redo', 'verdict', 'redo']];
-  const refine = playing || scene ? [] : [['R', 'Refine', 'refine']];
+  // A part added by hand keeps its timing (never refined); its card edits and removes it.
+  const refine = playing || scene || row.hand ? [] : [['R', 'Refine', 'refine']];
+  const hand = row.hand ? [[null, 'Details…', 'details'], [null, 'Remove part', 'remove-part']] : [];
   const timing = playing || !singleCue(row) ? [] : [['I', 'Set in point here', 'in'], ['O', 'Set out point here', 'out']];
   // One bleeped cue can have its own bleep loudness (over the film's and the household's).
   const effectExtras = [[null, 'Use household settings', 'settings'],
     ...(!playing && singleCue(row) && (row.effect === 'bleep' || typeof row.bleepLevel === 'number') ? [[null, 'Bleep volume for this cue…', 'bleep-level']] : [])];
-  return { play, effects, effectExtras, judge: [...verdicts, ...refine], timing };
+  return { play, effects, effectExtras, judge: [...verdicts, ...refine], timing, hand };
 }
 
 export function PartMenu({ row, at = null, onClose = () => {}, onAction = () => {} }) {
@@ -96,6 +98,7 @@ export function PartMenu({ row, at = null, onClose = () => {}, onAction = () => 
         {items.effectExtras.map(item)}
         {items.judge.length ? <><Menu.Divider />{items.judge.map(item)}</> : null}
         {items.timing.length ? <><Menu.Divider />{items.timing.map(item)}</> : null}
+        {items.hand.length ? <><Menu.Divider />{items.hand.map(item)}</> : null}
       </Menu.Dropdown>
     </Menu>
   );

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Anchor, Stack, Text } from '@mantine/core';
+import { Anchor, Button, Stack, Text } from '@mantine/core';
+import { IconPlus } from '@tabler/icons-react';
 import { useVisibleRefresh } from '../../../lib/hooks/useVisibleRefresh.js';
 import { useApiResource } from '../../../lib/hooks/useApiResource.js';
 import { previewStore, useFilterPreview } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
@@ -14,10 +15,12 @@ import { useEffectHolds } from './effectHolds.js';
 import { isOpen, plays } from './reviewScope.js';
 import { ReviewHeader } from './ReviewHeader.jsx';
 import { ReviewPlayer } from './ReviewPlayer.jsx';
-import { RowEditor } from './RowEditor.jsx';
+import { RowEditor, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
 import { PartMenu } from './PartMenu.jsx';
 import { ApprovePanel, PANEL_ID, ReviewRail, tabId } from './ReviewRail.jsx';
 import { useFilmApproval, useFilmReviewOwner } from './useFilmApproval.js';
+import { PartDraft } from './PartDraft.jsx';
+import { draftAt, withHandEdits } from './handPart.js';
 import './ContentFilterAdmin.scss';
 
 /**
@@ -36,7 +39,10 @@ const EMPTY = {
   running: 'The list appears when the run finishes.',
   'check-failed': 'The check failed, so there is no list yet.',
   none: 'This film has no filters yet.',
+  // A film started here (hand-added parts, 2026-11-30): add its parts by hand.
+  'add-parts': 'No parts yet. Press / at a moment to add one.',
 };
+const DRAFT_OPEN = 'Save the new part (S) or cancel it (Esc) first.';
 
 export function ReviewPage() {
   const { ratingKey, rowId } = useParams();
@@ -57,7 +63,18 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const readGen = useCallback(() => reloadGen.current, []);
   // An effect just chosen shows at once, until the re-audit settles it (effectHolds.js).
   const effectHolds = useEffectHolds(served, { rk: String(ratingKey), logger, gen: readGen });
-  const { data } = effectHolds;
+  // Hand parts saved or removed here show at once, until the re-audit lists (or drops) them.
+  const [heldParts, setHeldParts] = useState([]);
+  const [goneParts, setGoneParts] = useState([]);
+  const data = useMemo(() => withHandEdits(effectHolds.data, heldParts, goneParts), [effectHolds.data, heldParts, goneParts]);
+  useEffect(() => {
+    const listed = new Set((effectHolds.data?.rows || []).map((r) => r.id));
+    setHeldParts((h) => (h.some((r) => listed.has(r.id)) ? h.filter((r) => !listed.has(r.id)) : h));
+    setGoneParts((g) => (g.some((id) => !listed.has(id)) ? g.filter((id) => listed.has(id)) : g));
+  }, [effectHolds.data]);
+  // A part being added by hand (PartDraft): the card's place while it is open; never saved on its own.
+  const [draft, setDraft] = useState(null);
+  const [draftNote, setDraftNote] = useState(null);
   const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState(null);
   // Unfiltered is what the player reports (its peek set), never a guessed timer (review 2026-11-22).
@@ -110,7 +127,34 @@ function FilmReview({ ratingKey, rowId, owner }) {
     station.handlers.playWithout();
     logger.info('content_filter.review.unfiltered', { rk: ratingKey, rowId: row0.id });
   };
-  const keyHandlers = { ...station.handlers, playWithout: playUnfiltered,
+  const addPart = () => {
+    if (draft) return;
+    if (stage === 'approve') station.setStage('review', 'add-part', { keepCursor: true });
+    const t = previewStore.currentTime() ?? 0;
+    previewStore.pause();
+    const next = draftAt(t, 'word');
+    setDraft(next); setDraftNote(null);
+    logger.info('content_filter.review.part_draft', { rk: ratingKey, at: t, in: next.span[0], out: next.span[1] });
+  };
+  const cancelDraft = (via) => {
+    if (!draft) return;
+    logger.info('content_filter.review.part_cancelled', { rk: ratingKey, via, kind: draft.kind, in: draft.span[0], out: draft.span[1] });
+    setDraft(null); setDraftNote(null);
+  };
+  const draftSaved = (savedRow) => {
+    setDraft(null); setDraftNote(null);
+    if (savedRow) { setHeldParts((h) => [...h.filter((r) => r.id !== savedRow.id), savedRow]); select(savedRow); }
+    previewStore.refresh().catch(() => false);
+    reload();
+  };
+  // A hand part removed from its card: hidden at once, the next part in hand.
+  const partRemoved = (r) => {
+    setGoneParts((g) => [...g, r.id]);
+    const next = station.scoped.find((x) => x.id !== r.id && x.in >= r.in) || station.scoped.find((x) => x.id !== r.id) || null;
+    setSelected(next);
+    previewStore.refresh().catch(() => false);
+  };
+  const baseHandlers = { ...station.handlers, playWithout: playUnfiltered,
     openEffect: () => cardPorts.current.openEffect?.(),
     markIn: () => cardPorts.current.markIn?.(), markOut: () => cardPorts.current.markOut?.(),
     // ← → seek the film; the part in hand stays (owner, 2026-11-30).
@@ -119,7 +163,17 @@ function FilmReview({ ratingKey, rowId, owner }) {
       if (t == null) return;
       previewStore.seekTo(Math.round((t + by) * 10) / 10);
       logger.debug('content_filter.review.seek', { rk: ratingKey, by, to: Math.max(0, t + by) });
-    } };
+    },
+    addPart, partRemoved };
+  // While a part is being added, the keys that act on the part in hand wait: S saves, Esc cancels,
+  // Enter plays the new part filtered, I / O / E reach its card.
+  const inert = () => setDraftNote(DRAFT_OPEN);
+  const keyHandlers = draft ? { ...baseHandlers, next: inert, prev: inert, verdict: inert, effect: inert, refine: inert, refineAll: inert, rework: inert, undo: inert,
+    playWithout: inert, bleepLevel: inert, addPart: () => {},
+    save: () => cardPorts.current.save?.(),
+    replay: () => previewStore.playSpan(draft.span[0] - LOOP_LEAD_SEC, draft.span[1] + LOOP_TAIL_SEC),
+    escape: () => (station.helpOpen ? station.handlers.escape() : (cancelDraft('key'), true)),
+  } : baseHandlers;
   const { redoOpen, openRedo, closeRedo } = useReviewKeys(keyHandlers, {
     enabled: Boolean(data?.rows), partKeys: stage !== 'approve', redoOwner: `${ratingKey}\u001f${selected?.id ?? ''}`,
   });
@@ -145,6 +199,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
     else if (action === 'in') keyHandlers.markIn();
     else if (action === 'out') keyHandlers.markOut();
     else if (action === 'bleep-level') cardPorts.current.openBleepLevel?.();
+    else if (action === 'details') cardPorts.current.openDetails?.();
+    else if (action === 'remove-part') cardPorts.current.removePart?.();
   };
   // An action runs on the render it was queued for, and only on its own part: a cursor that moved
   // meanwhile (a verdict's save stepped on) drops it, so it never fires on a later visit (review 2026-11-22).
@@ -222,6 +278,11 @@ function FilmReview({ ratingKey, rowId, owner }) {
       <div className="cf-review" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(stage)}>
         <div className="cf-review__side">
           <ReviewPlayer ratingKey={ratingKey} unfiltered={unfiltered} />
+          <div className="cf-review__add">
+            <Button size="compact-sm" variant="subtle" color="gray" leftSection={<IconPlus size={14} aria-hidden="true" />} disabled={Boolean(draft) || notMatched}
+              onClick={addPart} title="Add a part at the playhead (/)">Part <kbd className="cf-keybar__key">/</kbd></Button>
+            {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed">{EMPTY['add-parts']}</Text> : null}
+          </div>
           {data.rows.length ? <ReviewTimeline rows={station.scoped} selectedId={row?.id ?? null} onSelect={pickPart}
             onPartMenu={(r, at) => openPartMenu(r, at, 'timeline')} /> : null}
           {stage === 'approve' ? (
@@ -229,6 +290,9 @@ function FilmReview({ ratingKey, rowId, owner }) {
               <ApprovePanel data={data} approval={approval} tally={station.tally} running={running} onReview={() => station.setStage('review', 'approve-panel')} />
               {keyBar}
             </>
+          ) : draft ? (
+            <PartDraft ratingKey={ratingKey} draft={draft} onChange={setDraft} onSaved={draftSaved} onCancel={() => cancelDraft('button')}
+              ports={cardPorts} neighbours={data.rows} status={<>{keyBar}{draftNote ? <Text size="sm" role="status">{draftNote}</Text> : null}</>} />
           ) : row ? (
             <RowEditor key={row.id} ratingKey={ratingKey} row={row} onChanged={reload} busyText={busyText} run={running ? data.job : null}
               maxHideSec={data.maxHideSec ?? null} wordRulings={data.wordRulings || {}} handlers={cardHandlers} canUndo={station.canUndo} stage={stage}
