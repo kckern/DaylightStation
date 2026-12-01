@@ -58,6 +58,15 @@ The shared cache (`adapters/persistence/yamlParseCache.mjs`) is bounded at
 *Pattern: cache the expensive, pure transform of a file, keyed by the file's
 own change signature. Exact by construction; no invalidation to forget.*
 
+The curriculum snapshot (`CurriculumAccess`, 15 s TTL) follows the same rule one
+level up. When the TTL expires, the catalog's `catalogSignature()` (an async,
+bounded-concurrency walk of every shelf, nested folders included, hashing each
+entry's path, mtime, size and inode) is compared with the one taken before the
+last load. If it and the set of bank, program and validator ids are unchanged,
+the snapshot is kept and its clock restarted, with no listing, cloning or
+validating of the ~430 files. An edit is still seen within one TTL; a signature
+that cannot be computed means a full reload. `stats()` reports `{ reused, loads }`.
+
 ### 2. Share work already in flight
 
 `GetLearnerDayCompletion` shares a projection already running for the same

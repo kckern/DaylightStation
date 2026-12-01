@@ -164,3 +164,80 @@ describe('CurriculumAccess — read stages', () => {
     expect(names).toEqual(['curriculum.load']);
   });
 });
+
+describe('CurriculumAccess — snapshot reuse while the catalog is unchanged', () => {
+  function rig({ signature = 'sig-1', bankIds = [] } = {}) {
+    const state = { signature, bankIds, lists: 0, nowMs: 0, listGate: null };
+    const catalog = {
+      listUnits: async () => {
+        state.lists += 1;
+        if (state.listGate) await state.listGate;
+        return { items: [{ id: 'u1', raw: unit('u1', 'approved') }], errors: [] };
+      },
+      listDocuments: async () => ({ items: [], errors: [] }),
+      listManifests: async () => ({ items: [], errors: [] }),
+      catalogSignature: async () => state.signature,
+    };
+    const curriculum = new CurriculumAccess({
+      catalog, ttlMs: 100, clock: () => state.nowMs, bankIds: () => state.bankIds,
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+    });
+    return { state, curriculum };
+  }
+
+  it('after the TTL an unchanged signature reuses the snapshot without listing', async () => {
+    const { state, curriculum } = rig();
+    await curriculum.listUnits();
+    state.nowMs = 500;
+    await curriculum.listUnits();
+    expect(state.lists).toBe(1);
+    expect(curriculum.stats()).toEqual({ reused: 1, loads: 1 });
+    state.nowMs = 550; // reuse refreshed the clock
+    await curriculum.listUnits();
+    expect(curriculum.stats().reused).toBe(1);
+  });
+
+  it('a changed signature reloads', async () => {
+    const { state, curriculum } = rig();
+    await curriculum.listUnits();
+    state.nowMs = 500; state.signature = 'sig-2';
+    await curriculum.listUnits();
+    expect(state.lists).toBe(2);
+  });
+
+  it('a null signature reloads', async () => {
+    const { state, curriculum } = rig({ signature: null });
+    await curriculum.listUnits();
+    state.nowMs = 500;
+    await curriculum.listUnits();
+    expect(state.lists).toBe(2);
+  });
+
+  it('a new bank id reloads even with the same signature', async () => {
+    const { state, curriculum } = rig();
+    await curriculum.listUnits();
+    state.nowMs = 500; state.bankIds = ['b1'];
+    await curriculum.listUnits();
+    expect(state.lists).toBe(2);
+  });
+
+  it('a change during load is seen next time', async () => {
+    const { state, curriculum } = rig();
+    let release; state.listGate = new Promise((r) => { release = r; });
+    const first = curriculum.listUnits();
+    await new Promise((r) => setTimeout(r, 5));
+    state.signature = 'sig-2'; // edit lands while listUnits is pending
+    release(); await first;
+    state.listGate = null; state.nowMs = 500;
+    await curriculum.listUnits();
+    expect(state.lists).toBe(2);
+  });
+
+  it('invalidate forces a reload', async () => {
+    const { state, curriculum } = rig();
+    await curriculum.listUnits();
+    curriculum.invalidate(); state.nowMs = 10;
+    await curriculum.listUnits();
+    expect(state.lists).toBe(2);
+  });
+});
