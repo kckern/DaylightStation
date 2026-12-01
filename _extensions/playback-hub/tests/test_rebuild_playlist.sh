@@ -78,4 +78,55 @@ rebuild_playlist_from_queue "$SLOT" "$SLOT" "$qjson" false; rc=$?
 assert_eq "1" "$rc" "rebuild returns 1 when nothing can be primed"
 assert_false "[[ -f '$dir/playlist.m3u' ]]" "no playlist.m3u written when all prime fails"
 
+# === Case 4: awkward fields survive the single-pass extraction ===
+# Tab/newline/run of spaces in a title, a null title, an empty title, and an
+# empty mediaUrl in the MIDDLE field (a tab separator would collapse it and
+# shift the title into the url).
+get_cached_path() { echo "/fake/cache/$1.mp3"; return 0; }
+rm -f "$dir/playlist.m3u" "$dir/.bg_remaining"
+qjson='{"items":[
+  {"contentId":"plex:1","mediaUrl":"/m/1","title":"Silent\tNight\n  Holy"},
+  {"contentId":"plex:2","mediaUrl":"/m/2","title":null},
+  {"contentId":"plex:3","mediaUrl":"/m/3","title":""},
+  {"contentId":"plex:4","mediaUrl":"/m/4","title":"Back\\slash"},
+  {"contentId":"plex:5","mediaUrl":"/m/5","title":"Five"},
+  {"contentId":"plex:6","mediaUrl":"","title":"No url"}
+]}'
+rebuild_playlist_from_queue "$SLOT" "$SLOT" "$qjson" false; rc=$?
+assert_eq "0" "$rc" "rebuild returns 0 for awkward fields"
+titles=$(grep '^#EXTINF' "$dir/playlist.m3u" | sed 's/^#EXTINF:-1,//')
+assert_eq "Silent Night Holy" "$(sed -n 1p <<< "$titles")" "tab, newline and space runs become single spaces"
+assert_eq "2" "$(sed -n 2p <<< "$titles")" "null title falls back to the plex id"
+assert_eq "3" "$(sed -n 3p <<< "$titles")" "empty title falls back to the plex id"
+assert_eq 'Back\slash' "$(sed -n 4p <<< "$titles")" "backslash in a title is kept as is"
+rem=$(head -1 "$dir/.bg_remaining")
+assert_eq "6" "$(cut -f1 <<< "$rem")" "empty-url row keeps its id"
+assert_eq "${API_BASE}" "$(cut -f2 <<< "$rem")" "empty url stays empty (no field shift)"
+assert_eq "No url" "$(cut -f3 <<< "$rem")" "title after an empty url stays in place"
+
+# === Case 5: shuffle keeps id, url and title together ===
+# macOS has no coreutils shuf; the hub (Linux) does.
+command -v shuf >/dev/null 2>&1 || shuf() { awk 'BEGIN{srand()}{print rand()"\t"$0}' | sort -n | cut -f2-; }
+rm -f "$dir/playlist.m3u" "$dir/.bg_remaining"
+qjson=$(make_queue 8)
+rebuild_playlist_from_queue "$SLOT" "$SLOT" "$qjson" true; rc=$?
+assert_eq "0" "$rc" "rebuild returns 0 when shuffled"
+mismatch=$(paste -d' ' <(grep '^#EXTINF' "$dir/playlist.m3u" | sed 's/.*Track //') \
+                       <(grep '^/fake/cache/' "$dir/playlist.m3u" | sed 's|.*/||; s|\.mp3||') \
+           | awk '$1*100 != $2' | wc -l | tr -d ' ')
+assert_eq "0" "$mismatch" "each shuffled title sits with its own id"
+mismatch=$(awk -F'\t' '{ t=$3; sub(/Track /,"",t); if (t*100 != $1 || $2 != "'"${API_BASE}"'/m/" $1) print }' "$dir/.bg_remaining" | wc -l | tr -d ' ')
+assert_eq "0" "$mismatch" "each shuffled remaining row keeps its own url and title"
+
+# === Case 6: a 350-track queue is extracted in seconds, not minutes ===
+rm -f "$dir/playlist.m3u" "$dir/.bg_remaining"
+qjson=$(make_queue 350)
+t0=$(date +%s)
+rebuild_playlist_from_queue "$SLOT" "$SLOT" "$qjson" true; rc=$?
+elapsed=$(( $(date +%s) - t0 ))
+assert_eq "0" "$rc" "rebuild returns 0 for 350 tracks"
+assert_true "[[ $elapsed -le 5 ]]" "350-track rebuild took ${elapsed}s (limit 5s)"
+rem_lines=$(wc -l < "$dir/.bg_remaining" | tr -d ' ')
+assert_eq "345" "$rem_lines" "350 - LAZY_PRIME_COUNT rows remain"
+
 teardown_tmp; finish

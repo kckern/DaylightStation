@@ -415,6 +415,17 @@ armed_field() {
     jq -r --arg f "$field" '.[$f] // empty' "$path" 2>/dev/null
 }
 
+# The volume an armed play asked for, clamped to [min, max]; empty when the
+# slot is not armed or the play named no volume (the caller keeps its default).
+armed_start_volume() {
+    local slot="$1" vmin="$2" vmax="$3" v
+    v=$(armed_field "$slot" "volume")
+    [[ "$v" =~ ^[0-9]+$ ]] || { echo ""; return; }
+    (( v < vmin )) && v=$vmin
+    (( v > vmax )) && v=$vmax
+    echo "$v"
+}
+
 # Poll BlueZ until the device is Connected, or timeout. Returns 0 on
 # connect, non-zero on timeout.
 wait_for_bt_connect() {
@@ -1623,20 +1634,31 @@ rebuild_playlist_from_queue() {
         while IFS= read -r _oi; do ordered_indices+=("$_oi"); done < <(seq 0 $((count - 1)))
     fi
 
-    # Extract per-track metadata once into parallel arrays (avoids
-    # re-parsing the queue JSON repeatedly).
+    # Extract per-track metadata in ONE jq pass, then order it. This used to
+    # fork `echo | jq` three times per track plus tr and sed: a 350-track
+    # playlist spent ~4 minutes here before the first note (2026-12-01, the
+    # 10-SYNC bulb with Gentle Christmas). One jq call takes well under a second.
+    # Fields are joined by the ASCII unit separator, not a tab: IFS whitespace
+    # would collapse an empty field and shift the ones after it.
+    local -a all_ids=() all_urls=() all_titles=()
+    local _id _url _title
+    while IFS=$'\x1f' read -r _id _url _title; do
+        [[ -z "$_title" || "$_title" == "null" ]] && _title="$_id"
+        all_ids+=("$_id")
+        all_urls+=("${API_BASE}${_url}")
+        all_titles+=("$_title")
+    done < <(jq -r '.items[] | [
+            (.contentId | tostring | sub("plex:"; "")),
+            (.mediaUrl | tostring),
+            (.title | tostring | gsub("[\t\n\r\u001f]"; " ") | gsub("  +"; " "))
+        ] | join("\u001f")' <<< "$queue_json")
+
     local -a track_ids=() track_urls=() track_titles=()
     local orig_idx
     for orig_idx in "${ordered_indices[@]}"; do
-        local plex_id media_path title safe_title
-        plex_id=$(echo "$queue_json" | jq -r ".items[$orig_idx].contentId" | sed 's/plex://')
-        media_path=$(echo "$queue_json" | jq -r ".items[$orig_idx].mediaUrl")
-        title=$(echo "$queue_json" | jq -r ".items[$orig_idx].title")
-        safe_title=$(printf '%s' "$title" | tr '\t\n\r' '   ' | sed 's/  */ /g')
-        [[ -z "$safe_title" || "$safe_title" == "null" ]] && safe_title="$plex_id"
-        track_ids+=("$plex_id")
-        track_urls+=("${API_BASE}${media_path}")
-        track_titles+=("$safe_title")
+        track_ids+=("${all_ids[$orig_idx]}")
+        track_urls+=("${all_urls[$orig_idx]}")
+        track_titles+=("${all_titles[$orig_idx]}")
     done
 
     # THE LEAD-IN BUMPER goes to the head of the list, after the shuffle has
@@ -2212,6 +2234,13 @@ start_playback() {
     local vol_default vol_min vol_max
     read -r vol_default vol_min vol_max <<< "$(slot_volume "$slot")"
     : "${vol_default:=60}" "${vol_min:=0}" "${vol_max:=100}"
+    # A volume sent with the play (`/api/play` or a scheduled fire) is the
+    # start volume, inside the slot's bounds. Before 2026-12-01 it was applied
+    # only when mpv was already running, so a play that woke the speaker
+    # started at the slot default instead of the volume asked for.
+    local armed_vol
+    armed_vol=$(armed_start_volume "$slot" "$vol_min" "$vol_max")
+    [[ -n "$armed_vol" ]] && vol_default="$armed_vol"
 
     # Spawn mpv in a subshell that closes FD 9 — without this, mpv
     # inherits the lock fd and keeps the flock held until it dies,
