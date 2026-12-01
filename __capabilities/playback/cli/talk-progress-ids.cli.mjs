@@ -9,6 +9,10 @@
 //   node cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml           # dry run (default)
 //   node cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml --apply   # backup, then write
 //
+// Run --apply on the prod host, against the file the backend writes, never from the
+// laptop's Dropbox copy: a sync can race the backend's own writes and lose either side.
+// A dry run anywhere is read-only.
+//
 // --apply copies the file to <dir>/_backups/talk.yml.bak-<date>-talk-id-migration
 // (never overwriting an earlier one) before an atomic write.
 import path from 'node:path';
@@ -34,9 +38,19 @@ function lastPlayedMs(record) {
   return Number.isFinite(t) ? t : -Infinity;
 }
 
+/** Per-device spots of two records: every device kept, the newer spot wins per device. */
+function mergeSpots(a, b) {
+  if (!a && !b) return undefined;
+  const out = { ...(a || {}) };
+  for (const [device, spot] of Object.entries(b || {})) {
+    out[device] = out[device] && lastPlayedMs(out[device]) > lastPlayedMs(spot) ? out[device] : spot;
+  }
+  return out;
+}
+
 /**
  * Two records for one talk: the newer one's fields (playhead, lastPlayed, …), the
- * larger percent, and playCount and watchTime summed.
+ * larger percent, playCount and watchTime summed, spots merged per device.
  */
 function mergeRecords(a, b) {
   const [older, newer] = lastPlayedMs(a) > lastPlayedMs(b) ? [b, a] : [a, b];
@@ -44,6 +58,8 @@ function mergeRecords(a, b) {
   const percents = [a?.percent, b?.percent].filter(Number.isFinite);
   if (percents.length) merged.percent = Math.max(...percents);
   merged.playCount = (a?.playCount ?? 0) + (b?.playCount ?? 0);
+  const spots = mergeSpots(older?.spots, newer?.spots);
+  if (spots) merged.spots = spots;
   merged.watchTime = (a?.watchTime ?? 0) + (b?.watchTime ?? 0);
   return merged;
 }

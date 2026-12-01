@@ -855,7 +855,7 @@ export class LocalContentAdapter {
     // A talk id from before talks moved under a series folder ("ldsgc202510/26"): find the
     // conference's series and answer the talk under its long id ("ldsgc/ldsgc202510/26"),
     // the one its stream and progress key use.
-    const shortTalk = !metadata && /^([a-z]+\d{6})\/([^/]+)$/i.exec(localId);
+    const shortTalk = !metadata && /^([a-z]+\d{6})\/([^/]+)$/.exec(localId);
     if (shortTalk) {
       const mediaTalks = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
       const conferencePath = resolveNestedConferencePath(shortTalk[1], basePath, mediaTalks);

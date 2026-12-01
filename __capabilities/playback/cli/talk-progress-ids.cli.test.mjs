@@ -43,6 +43,20 @@ describe('migrateTalkProgress', () => {
     expect(changes).toContainEqual({ kind: 'merge', from: 'talk:ldsgc202510/13', to: 'talk:ldsgc/ldsgc202510/13' });
   });
 
+  it('merges spots per device, the newer spot winning on each device', () => {
+    const tv1 = { playhead: 1, lastPlayed: '2026-01-01 10:00:00' };
+    const tv2 = { playhead: 2, lastPlayed: '2026-11-01 10:00:00' };
+    const phoneOld = { playhead: 3, lastPlayed: '2026-01-02 10:00:00' };
+    const phoneNew = { playhead: 4, lastPlayed: '2026-12-02 10:00:00' };
+    const office = { playhead: 5, lastPlayed: '2025-12-01 10:00:00' };
+    const { data } = migrateTalkProgress({
+      'talk:ldsgc202510/12': { playhead: 1, lastPlayed: '2026-01-02 10:00:00', spots: { tv: tv1, phone: phoneNew, office } },
+      'talk:ldsgc/ldsgc202510/12': { playhead: 2, lastPlayed: '2026-11-01 10:00:00', spots: { tv: tv2, phone: phoneOld } },
+    });
+    expect(data['talk:ldsgc/ldsgc202510/12'].spots).toEqual({ tv: tv2, phone: phoneNew, office });
+    expect(data['talk:ldsgc/ldsgc202510/12'].playhead).toBe(2);
+  });
+
   it('leaves series-less and already-long keys untouched', () => {
     const { data, changes } = migrateTalkProgress(SAMPLE);
     expect(data['talk:ldsgc/15']).toEqual(SAMPLE['talk:ldsgc/15']);

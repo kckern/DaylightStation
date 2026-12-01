@@ -45,6 +45,11 @@ describe('LocalContentAdapter talk ids', () => {
     expect(await adapter.getItem('talk:ldsgc202510/99')).toBeNull();
   });
 
+  it('a conference id is lower case, as in textIds and the progress CLI', async () => {
+    expect(await adapter.getItem('talk:LDSGC202510/12')).toBeNull();
+    expect(await adapter.getItem('talk:LDSGC202510/26')).toBeNull();
+  });
+
   it('a conference that is in no series answers no item', async () => {
     expect(await adapter.getItem('talk:ldsgc209912/26')).toBeNull();
   });
