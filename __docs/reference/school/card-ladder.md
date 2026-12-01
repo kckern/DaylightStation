@@ -955,6 +955,17 @@ and the secondary choices smaller underneath — **Practise more** (1) and, whil
 new words remain, **Learn more words** (2). Reduced motion swaps the sides
 instantly.
 
+**Leaving the sitting lands on the child's day.** A deck opens as the whole
+page (School section `flashcards`, which draws nothing of its own), so every
+exit from it (Done, Leave, the error screen's Back, and the quiz a deck's test
+hands over to) goes through SchoolApp's `exitActivity`, which takes a
+runner-only section home exactly as the corner Done does: the subject wall on
+an open screen, the keypad on the locked Portal. A runner opened from a section
+with its own view (the catalog, the library) still returns to that view. Each
+exit logs `school.nav.activity-exit` `{mode, section, to: home|section}`
+(2026-11-30: a finished deck left the child on a blank page holding only the
+corner Done).
+
 ## The practice menu (anytime — owner, 2026-11-06)
 
 **Review is open anytime, goal or not** (overrules spec §6's "post-goal").

@@ -1056,6 +1056,42 @@ describe('SchoolApp — card-ladder flashcards target', () => {
     expect(typeof props.resolveAssetUrl).toBe('function');
   });
 
+  // 2026-11-30: a finished deck's summary closes itself and calls onExit.
+  // Launching set BOTH the activity and the page to `flashcards`, and the exit
+  // cleared only the activity — nothing draws a `flashcards` page without one,
+  // so the child was left on a blank page with only the corner Done. Leaving
+  // the program must land on the day exactly as that Done does.
+  it('finishing the deck returns the open screen to the day, never a blank page', async () => {
+    render(<SchoolApp clear={() => {}} mode="open" />);
+    await screen.findByText('Civilization');
+    let mounted;
+    await act(async () => {
+      launchHook.claim('kid1');
+      mounted = launchHook.onLaunch(TARGET, 'kid1');
+    });
+    expect(await mounted).toBe(true);
+    expect(await screen.findByTestId('card-ladder-stub')).toBeInTheDocument();
+    await act(async () => { cardLadderProps.mock.calls.at(-1)[0].onExit(); });
+    expect(screen.queryByTestId('card-ladder-stub')).toBeNull();
+    expect(screen.getByText('Civilization')).toBeInTheDocument();
+  });
+
+  it('finishing the deck on the locked panel returns to the keypad, not a page holding only Done', async () => {
+    render(<SchoolApp mode="locked" />);
+    await screen.findByTestId('selfservice-keypad');
+    let mounted;
+    await act(async () => {
+      launchHook.claim('kid1');
+      mounted = launchHook.onLaunch(TARGET, 'kid1');
+    });
+    expect(await mounted).toBe(true);
+    expect(screen.getByTestId('card-ladder-stub')).toBeInTheDocument();
+    await act(async () => { cardLadderProps.mock.calls.at(-1)[0].onExit(); });
+    expect(screen.queryByTestId('card-ladder-stub')).toBeNull();
+    expect(screen.queryByTestId('selfservice-section-exit')).toBeNull();
+    expect(screen.getByTestId('selfservice-keypad')).toBeInTheDocument();
+  });
+
   it('answers false without a deck', async () => {
     render(<SchoolApp clear={() => {}} mode="open" />);
     await screen.findByText('Civilization');
